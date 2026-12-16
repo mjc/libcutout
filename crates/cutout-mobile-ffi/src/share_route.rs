@@ -37,6 +37,10 @@ pub fn mobile_share_route_radii_m() -> Vec<u32> {
 /// Project the entire ordered route before sharing. Never run on just a viewport.
 #[uniffi::export]
 #[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes vectors by value"
+)]
 pub fn mobile_shared_ride_route(
     points: Vec<MobileShareRoutePointDto>,
     radius_m: u32,
@@ -141,7 +145,7 @@ mod tests {
                 radius,
                 vec![],
             );
-            assert!(result.points.is_empty());
+            assert_eq!(result.points, []);
             assert!(result.geo_json.is_none());
         }
     }

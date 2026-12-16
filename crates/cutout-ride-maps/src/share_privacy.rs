@@ -233,7 +233,7 @@ mod tests {
             point(0.0, 0.0),
         ];
         assert_eq!(indices(&route, 500, &[]), vec![1, 2]);
-        assert!(trim_shared_route(&route, 5_000, &[]).is_empty());
+        assert_eq!(trim_shared_route(&route, 5_000, &[]), []);
     }
 
     #[test]
@@ -334,20 +334,21 @@ mod tests {
     #[test]
     fn invalid_coordinates_or_zero_radius_fail_closed() {
         let route = [point(0.0, 0.0), point(f64::NAN, 0.0)];
-        assert!(trim_shared_route(&route, 10, &[]).is_empty());
-        assert!(trim_shared_route(&[point(0.0, 0.0)], 0, &[]).is_empty());
-        let valid = [point(0.0, 0.0)];
+        assert_eq!(trim_shared_route(&route, 10, &[]), []);
+        assert_eq!(trim_shared_route(&[point(0.0, 0.0)], 0, &[]), []);
+        let valid = [point(0.0, 0.0), point(0.0, 0.01), point(0.0, 0.02)];
+        assert_eq!(indices(&valid, 10, &[]), [1]);
         let invalid_zone = ShareRouteZone {
             latitude_degrees: 91.0,
             longitude_degrees: 0.0,
             radius_m: 100,
         };
-        assert!(trim_shared_route(&valid, 10, &[invalid_zone]).is_empty());
+        assert_eq!(trim_shared_route(&valid, 10, &[invalid_zone]), []);
         let zero_radius_zone = ShareRouteZone {
             latitude_degrees: 0.0,
             longitude_degrees: 0.0,
             radius_m: 0,
         };
-        assert!(trim_shared_route(&valid, 10, &[zero_radius_zone]).is_empty());
+        assert_eq!(trim_shared_route(&valid, 10, &[zero_radius_zone]), []);
     }
 }
