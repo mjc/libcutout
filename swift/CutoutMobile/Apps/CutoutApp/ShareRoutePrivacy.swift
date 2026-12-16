@@ -41,6 +41,22 @@ enum ShareRoutePrivacySettings {
         radii.contains(radiusM) ? radiusM : defaultRadius
     }
 
+    static func coversRide(
+        _ points: [MobileRideMapRouteDisplayPoint],
+        endpointMetadata: MobileRideMapRouteEndpointMetadata
+    ) -> Bool {
+        guard endpointMetadata.sourcePointCount > 0,
+            endpointMetadata.candidatePointCount == endpointMetadata.sourcePointCount,
+            endpointMetadata.canonicalStartVisible,
+            endpointMetadata.canonicalEndVisible,
+            let startSequence = endpointMetadata.canonicalStartSequence,
+            let endSequence = endpointMetadata.canonicalEndSequence,
+            points.first?.sequence == startSequence,
+            points.last?.sequence == endSequence
+        else { return false }
+        return true
+    }
+
     static func project(
         _ points: [MobileRideMapRouteDisplayPoint],
         radiusM: UInt32

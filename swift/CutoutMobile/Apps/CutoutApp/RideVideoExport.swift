@@ -310,10 +310,17 @@ struct RideVideoExportSheet: View {
     @State private var previewTask: Task<Void, Never>?
     @State private var previewFraction = 0.0
 
+    private var sharedPoints: [MobileShareRoutePointDto] {
+        guard options.route, routeIsComplete else { return [] }
+        let projection = ShareRoutePrivacySettings.project(routePoints, radiusM: routeRadiusM)
+        return projection.geoJson == nil ? [] : projection.points
+    }
+
     private var frameCount: Int { Int(handle.videoFrameCount()) }
     private var durationText: String { RideUnits.durationText(milliseconds: UInt64(frameCount * 1000 / 15)) }
 
     var body: some View {
+        let previewPoints = sharedPoints
         NavigationStack {
             Form {
                 if selectedClipURL == nil {
@@ -373,13 +380,21 @@ struct RideVideoExportSheet: View {
                         .accessibilityIdentifier("ride-video.route-radius")
                         Text(localizedAppText("ride_video.location_notice"))
                             .font(.footnote).foregroundStyle(.secondary)
-                        if routeIsSimplified {
+                        if previewPoints.isEmpty {
+                            Text(localizedAppText("ride_map.share_route_unavailable"))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            ShareRoutePreview(points: previewPoints)
+                                .frame(height: 136)
+                                .accessibilityLabel(localizedAppText("ride_map.share_preview"))
+                        }
+                        if routeIsSimplified && !previewPoints.isEmpty {
                             Text(localizedAppText("ride_map.share_simplified"))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     if !routeIsComplete {
-                        Text(localizedAppText("ride_map.share_route_unavailable"))
+                        Text(localizedAppText("ride_map.share_route_incomplete"))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -414,7 +429,9 @@ struct RideVideoExportSheet: View {
                             }
                         }
                         .disabled(
-                            exportTask == nil && ((selectedClipURL == nil && frameCount == 0) || !options.hasTelemetry)
+                            exportTask == nil
+                                && ((selectedClipURL == nil && frameCount == 0) || !options.hasTelemetry
+                                    || (options.route && previewPoints.isEmpty))
                         )
                         .accessibilityIdentifier("ride-video.create")
                     }
@@ -456,6 +473,11 @@ struct RideVideoExportSheet: View {
             cancelExport()
             refreshClipPreview()
         }
+        .onChange(of: routeIsComplete) { _, complete in
+            if !complete { options.route = false }
+            cancelExport()
+            refreshClipPreview()
+        }
         .onChange(of: routeRadiusM) { _, _ in
             cancelExport()
             refreshClipPreview()
@@ -475,9 +497,7 @@ struct RideVideoExportSheet: View {
                 let rendered = try await RideVideoExporter.render(
                     handle: handle,
                     options: options,
-                    points: options.route
-                        ? ShareRoutePrivacySettings.project(routePoints, radiusM: routeRadiusM).points
-                        : [],
+                    points: sharedPoints,
                     isCancelled: { Task.isCancelled }
                 )
                 guard generation == exportGeneration, !Task.isCancelled else {
@@ -524,9 +544,7 @@ struct RideVideoExportSheet: View {
                 let cursor = handle.videoFrame(presentationUs: UInt64(max(0, relativeUs.value)), rideOffsetMs: offset)
                 let frame = RideVideoExportFrame(
                     cursor: cursor, options: previewOptions,
-                    points: previewOptions.route
-                        ? ShareRoutePrivacySettings.project(routePoints, radiusM: routeRadiusM).points
-                        : [],
+                    points: sharedPoints,
                     sourceFrame: cgImage)
                 let renderer = ImageRenderer(content: frame)
                 renderer.scale = 0.25
@@ -548,9 +566,7 @@ struct RideVideoExportSheet: View {
                 let rendered = try await RideVideoExporter.renderSelectedClip(
                     sourceURL: selectedClipURL, handle: handle, rideOffsetMs: clipOffsetMs,
                     options: options,
-                    points: options.route
-                        ? ShareRoutePrivacySettings.project(routePoints, radiusM: routeRadiusM).points
-                        : [],
+                    points: sharedPoints,
                     isCancelled: { Task.isCancelled })
                 guard generation == exportGeneration, !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: rendered)

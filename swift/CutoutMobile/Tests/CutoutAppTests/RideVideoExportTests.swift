@@ -8,6 +8,27 @@ import XCTest
 
 @MainActor
 final class RideVideoExportTests: XCTestCase {
+    func testRouteSharingRejectsCroppedMapsAndHonorsRadiusChanges() {
+        let points = (0..<4).map { index in
+            MobileRideMapRouteDisplayPoint(
+                sequence: UInt64(index), segmentId: 1, latitudeDegrees: 0,
+                longitudeDegrees: Double(index) * 0.003, privacyClass: .precise,
+                connectedToPrevious: index > 0)
+        }
+        func metadata(_ count: UInt64) -> MobileRideMapRouteEndpointMetadata {
+            .init(
+                canonicalStartSequence: 0, canonicalEndSequence: 3, canonicalStartVisible: true,
+                canonicalEndVisible: true, sourcePointCount: 4, candidatePointCount: count)
+        }
+        XCTAssertTrue(ShareRoutePrivacySettings.coversRide(points, endpointMetadata: metadata(4)))
+        XCTAssertFalse(ShareRoutePrivacySettings.coversRide(points, endpointMetadata: metadata(3)))
+        XCTAssertFalse(ShareRoutePrivacySettings.coversRide(Array(points.dropFirst()), endpointMetadata: metadata(4)))
+        let trimmed = ShareRoutePrivacySettings.project(points, radiusM: 200)
+        XCTAssertNotNil(trimmed.geoJson)
+        XCTAssertEqual(trimmed.points.map(\.longitudeDegrees), [0.003, 0.006])
+        XCTAssertNil(ShareRoutePrivacySettings.project(points, radiusM: 500).geoJson)
+    }
+
     func testSharePrivacyOmitsRouteCrossingSavedZone() {
         let points = [-0.02, -0.01, 0.01, 0.02].map {
             MobileShareRoutePointDto(

@@ -399,16 +399,7 @@ struct RideMapHistoryDetailSummary: View {
     }
 
     private var routeIsCompleteForSharing: Bool {
-        guard endpointMetadata.sourcePointCount > 0,
-            endpointMetadata.candidatePointCount == endpointMetadata.sourcePointCount,
-            endpointMetadata.canonicalStartVisible,
-            endpointMetadata.canonicalEndVisible,
-            let startSequence = endpointMetadata.canonicalStartSequence,
-            let endSequence = endpointMetadata.canonicalEndSequence,
-            videoRoutePoints.first?.sequence == startSequence,
-            videoRoutePoints.last?.sequence == endSequence
-        else { return false }
-        return true
+        ShareRoutePrivacySettings.coversRide(videoRoutePoints, endpointMetadata: endpointMetadata)
     }
 
     var body: some View {
@@ -699,7 +690,8 @@ private struct RideMapShareReviewSheet: View {
     var body: some View {
         let sharedRoute = ShareRoutePrivacySettings.project(routePoints, radiusM: radiusM)
         let geometry = hasRoute && includeRoute ? sharedRoute.geoJson : nil
-        let payload = [shareText, geometry].compactMap { $0 }.joined(separator: "\n")
+        let simplification = geometry != nil && pointsTruncated ? localizedAppText("ride_map.share_simplified") : nil
+        let payload = [shareText, simplification, geometry].compactMap { $0 }.joined(separator: "\n")
         let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         let buttonShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
@@ -870,7 +862,7 @@ private struct RideMapShareReviewSheet: View {
     }
 }
 
-private struct ShareRoutePreview: View {
+struct ShareRoutePreview: View {
     let points: [MobileShareRoutePointDto]
 
     var body: some View {

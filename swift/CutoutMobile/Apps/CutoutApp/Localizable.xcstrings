@@ -21388,6 +21388,12 @@
         "es": {"stringUnit": {"state": "translated", "value": "Vista previa simplificada de la ruta"}}
       }
     },
+    "ride_map.share_route_incomplete": {
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The full ride isn’t in view. Show the whole route to include it."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se ve todo el recorrido. Muestra la ruta completa para incluirla."}}
+      }
+    },
     "ride_map.share_route_unavailable": {
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "No connected route remains at this distance. Choose a shorter radius to include a route."}},
