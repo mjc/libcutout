@@ -1,4 +1,4 @@
-use crate::RideDatabase;
+use crate::{RideDatabase, StorageError};
 use cutout_core::{
     HorizonScenePreferences, HorizonSeason, HorizonSkyTime, RideDisplayPreferences, RideFaceStyle,
     RidePalette, RideTelemetryTileKind, VehicleKind,
@@ -211,6 +211,173 @@ fn ride_display_preferences_adds_metric_choice_without_changing_range_choice() {
         |row| row.get(0),
     ).unwrap();
     assert_eq!(metric_columns, 1);
+}
+
+#[test]
+fn ride_display_preferences_failed_legacy_rebuild_rolls_back_schema_and_rows() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("ride-display-failed-migration.sqlite");
+    {
+        let db = RideDatabase::open(&db_path).unwrap();
+        db.save_ride_display_preferences(
+            "wheel-preserved",
+            RideDisplayPreferences {
+                face_style: RideFaceStyle::Horizon,
+                palette: RidePalette::GraphiteSignal,
+                tiles: vec![
+                    RideTelemetryTileKind::Power,
+                    RideTelemetryTileKind::TripDistance,
+                ],
+                show_session_strip: false,
+                show_estimated_range: false,
+                use_metric_units: true,
+                alarm_headroom_permille: 220,
+            },
+        )
+        .unwrap();
+        db.shutdown().unwrap();
+    }
+    {
+        let connection = rusqlite::Connection::open(&db_path).unwrap();
+        connection
+            .execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE ride_display_preferences RENAME TO ride_display_preferences_current;
+                 CREATE TABLE ride_display_preferences (
+                     device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
+                     face_style TEXT NOT NULL CHECK (face_style IN ('fused', 'trail_map', 'envelope_ribbon', 'road_sign', 'mechanical_counter', 'swept_arc')),
+                     palette TEXT NOT NULL CHECK (palette IN ('trail_pine', 'graphite_signal', 'system_adaptive')),
+                     tiles_csv TEXT NOT NULL CHECK (length(tiles_csv) <= 512),
+                     show_session_strip INTEGER NOT NULL CHECK (show_session_strip IN (0, 1)),
+                     show_envelope_ribbon INTEGER NOT NULL DEFAULT 1 CHECK (show_envelope_ribbon IN (0, 1)),
+                     alarm_headroom_permille INTEGER NOT NULL,
+                     show_estimated_range INTEGER NOT NULL DEFAULT 1 CHECK (show_estimated_range IN (0, 1))
+                 );
+                 INSERT INTO ride_display_preferences
+                     (device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille, show_estimated_range)
+                 SELECT device_identity, 'swept_arc', palette, tiles_csv, show_session_strip, 1, 501, show_estimated_range
+                   FROM ride_display_preferences_current;
+                 DROP TABLE ride_display_preferences_current;
+                 COMMIT;",
+            )
+            .unwrap();
+    }
+
+    let connection = rusqlite::Connection::open(&db_path).unwrap();
+    let old_schema: String = connection
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut old_columns_statement = connection
+        .prepare("PRAGMA table_info(ride_display_preferences)")
+        .unwrap();
+    let old_columns: Vec<String> = old_columns_statement
+        .query_map([], |row| row.get(1))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let old_row: (String, String, String, String, i64, i64, i64, i64) = connection
+        .query_row(
+            "SELECT device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille, show_estimated_range
+               FROM ride_display_preferences WHERE device_identity = 'wheel-preserved'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
+        )
+        .unwrap();
+    drop(connection);
+
+    assert!(RideDatabase::open(&db_path).is_err());
+
+    let connection = rusqlite::Connection::open(&db_path).unwrap();
+    let rolled_back_schema: String = connection
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut rolled_back_columns_statement = connection
+        .prepare("PRAGMA table_info(ride_display_preferences)")
+        .unwrap();
+    let rolled_back_columns: Vec<String> = rolled_back_columns_statement
+        .query_map([], |row| row.get(1))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let rolled_back_row: (String, String, String, String, i64, i64, i64, i64) = connection
+        .query_row(
+            "SELECT device_identity, face_style, palette, tiles_csv, show_session_strip, show_envelope_ribbon, alarm_headroom_permille, show_estimated_range
+               FROM ride_display_preferences WHERE device_identity = 'wheel-preserved'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?)),
+        )
+        .unwrap();
+    assert_eq!(rolled_back_schema, old_schema);
+    assert_eq!(rolled_back_columns, old_columns);
+    assert_eq!(rolled_back_row, old_row);
+    assert_eq!(
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'ride_display_preferences_migrated'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+        0,
+        "failed rebuild leaves no migration table behind"
+    );
+}
+
+#[test]
+fn ride_display_preferences_rejects_invalid_persisted_flags_and_thresholds() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("ride-display-invalid-values.sqlite");
+    {
+        let db = RideDatabase::open(&db_path).unwrap();
+        db.save_ride_display_preferences(
+            "wheel-invalid-units",
+            RideDisplayPreferences::default_for_vehicle(VehicleKind::ElectricUnicycle),
+        )
+        .unwrap();
+        db.save_ride_display_preferences(
+            "wheel-invalid-threshold",
+            RideDisplayPreferences::default_for_vehicle(VehicleKind::ElectricUnicycle),
+        )
+        .unwrap();
+        db.shutdown().unwrap();
+    }
+    {
+        let connection = rusqlite::Connection::open(&db_path).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA ignore_check_constraints = ON;
+                 UPDATE ride_display_preferences SET use_metric_units = 2 WHERE device_identity = 'wheel-invalid-units';
+                 UPDATE ride_display_preferences SET alarm_headroom_permille = 501 WHERE device_identity = 'wheel-invalid-threshold';",
+            )
+            .unwrap();
+    }
+
+    let db = RideDatabase::open(&db_path).unwrap();
+    assert!(matches!(
+        db.ride_display_preferences("wheel-invalid-units", VehicleKind::ElectricUnicycle),
+        Err(StorageError::InvalidStoredValue {
+            field: "ride display use_metric_units",
+            value,
+        }) if value == "2"
+    ));
+    assert!(matches!(
+        db.ride_display_preferences("wheel-invalid-threshold", VehicleKind::ElectricUnicycle),
+        Err(StorageError::InvalidStoredValue {
+            field: "ride display alarm headroom",
+            value,
+        }) if value == "501"
+    ));
+    db.shutdown().unwrap();
 }
 
 #[test]
