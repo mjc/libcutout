@@ -91,7 +91,8 @@ class BatterySetupPanel(
     }
 
     fun bind(nextToken: MobileConnectionAttemptTokenDto?, nextSetup: MobileBatterySetupDto?) {
-        if (token != nextToken) {
+        val tokenChanged = token != nextToken
+        if (tokenChanged) {
             token = nextToken
             setup = null
             selectedVariant = null
@@ -101,9 +102,9 @@ class BatterySetupPanel(
             inputMode = "wh"
             clearDraft()
         }
-        val changed = setup != nextSetup
+        val setupChanged = setup != nextSetup
         setup = nextSetup
-        if (changed) {
+        if (tokenChanged || setupChanged) {
             if (selectedVariant == null) selectedVariant = nextSetup?.selectedVariantId
             if (nextSetup?.candidates.isNullOrEmpty() && inputMode == "variant") inputMode = "wh"
             if (nextSetup != null && nextSetup.canEdit &&
