@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
@@ -97,6 +98,7 @@ class MainActivity : Activity() {
     private var debug: VescDebugPanel? = null
     private var captures: DiagnosticCapturePanel? = null
     private var captureImageResult: ((List<Uri>) -> Unit)? = null
+    private var rideMediaResult: ((Uri?) -> Unit)? = null
     private var permissionsPanel: PermissionsPanel? = null
     private var communityAccountPanel: CommunityAccountPanel? = null
     private var camera: CameraPanel? = null
@@ -346,6 +348,12 @@ class MainActivity : Activity() {
     @Deprecated("The capture picker uses the Activity document result contract")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == RIDE_MEDIA_PICKER_REQUEST) {
+            val callback = rideMediaResult
+            rideMediaResult = null
+            callback?.invoke(if (resultCode == RESULT_OK) data?.data else null)
+            return
+        }
         if (requestCode != 7401) return
         val callback = captureImageResult
         captureImageResult = null
@@ -356,8 +364,26 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Opens the system photo picker without requesting broad media access. */
+    internal fun pickRideMedia(mimeType: String, onPicked: (Uri?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            onPicked(null)
+            return
+        }
+        rideMediaResult = onPicked
+        try {
+            startActivityForResult(Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = mimeType
+            }, RIDE_MEDIA_PICKER_REQUEST)
+        } catch (_: Exception) {
+            rideMediaResult = null
+            onPicked(null)
+        }
+    }
+
     override fun onDestroy() {
         captureImageResult = null
+        rideMediaResult = null
         if (::demoController.isInitialized) demoController.close()
         observations.forEach { it.close() }; observations.clear()
         map?.onHostDestroy()
@@ -1490,6 +1516,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) { Toast.makeText(this, R.string.export_failed, Toast.LENGTH_LONG).show() }
     }
     companion object {
+        private const val RIDE_MEDIA_PICKER_REQUEST = 7402
         private const val TAG = "CutoutMainActivity"
         private const val BLUETOOTH_PERMISSION = 1
         private const val LOCATION_PERMISSION = 2
