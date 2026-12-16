@@ -23,6 +23,7 @@ const demoCatalog = {
       ["Map","ride-cockpit/horizon-app.html#app/map"],
       ["Charging","ride-cockpit/horizon-app.html#app/charging"],
       ["Tune","ride-cockpit/horizon-app.html#app/tune"],
+      ["Battery capacity","ride-cockpit/horizon-app.html#app/battery"],
       ["Pack","ride-cockpit/horizon-app.html#app/pack"],
       ["Drivetrain","ride-cockpit/horizon-app.html#app/drivetrain"],
       ["Controls","ride-cockpit/horizon-app.html#app/controls"],

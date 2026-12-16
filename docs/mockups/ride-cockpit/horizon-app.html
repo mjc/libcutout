@@ -3080,6 +3080,7 @@
         Map: ["map", "history", "detail"],
         Charging: ["charging", "spot", "editor"],
         Tune: ["tune", "deck", "board", "scooter", "ebike", "emoto"],
+        Battery: ["batterySetup", "batteryKnown", "batteryReview"],
         Pack: ["pack", "cells", "cell"],
         Drivetrain: ["drive", "kind", "review"],
         Controls: ["alternate", "catalog", "editSetting"],
@@ -3119,6 +3120,9 @@
         remove: "Remove vehicle",
         help: "Privacy and support",
         devices: "Devices",
+        batterySetup: "Battery capacity",
+        batteryKnown: "Factory battery",
+        batteryReview: "Battery changed",
         garage: "Garage",
         vehicle: "Saved vehicle",
         permission: "Bluetooth access",
@@ -3636,6 +3640,102 @@
           search("settings") + rows.map(item).join(""),
         );
       }
+      // Each preview owns a separate battery choice for each vehicle.
+      function packExample(id) {
+        return {
+          auto: id === "batteryKnown" ? 1110 : null,
+          saved: id === "batteryReview" ? 900 : null,
+          series: id === "batteryKnown" ? 20 : 24,
+          review: id === "batteryReview",
+          mode: "wh", wh: "", ah: "", volts: "", choice: null,
+        };
+      }
+      function batteryEditor(s) {
+        const b = s.profile.battery;
+        const t = (en, es) => b.es ? es : en;
+        const capacity = b.saved || b.auto;
+        const summary = b.review ? t("Check battery", "Revisar batería") : capacity ? capacity + " Wh" : "—";
+        const source = b.saved ? t("Your selection", "Tu selección") : b.auto ? t("Factory specification", "De fábrica") : t("Unknown", "Desconocida");
+        const input = (key, label) =>
+          `<label>${label}<input inputmode="decimal" autocomplete="off" data-bat="${key}" value="${escapeText(b[key]).replaceAll('"', "&quot;")}"></label>`;
+        const title = t("Battery capacity", "Capacidad de la batería");
+        const controls = btn("bat-lang", b.es ? "EN" : "ES", "round", 'aria-label="English / Español"');
+        let body = pair(t("Capacity", "Capacidad"), summary) + pair(t("Source", "Origen"), source) +
+          pair(t("Reported by BMS", "Datos del BMS"), b.series + "S");
+        if (b.review) body += note(t("Your saved 900 Wh pack was 20S. The BMS now reports 24S. Check the label before confirming.", "Guardaste 900 Wh para una batería 20S. El BMS ahora indica 24S. Revisa la etiqueta antes de confirmar."));
+        if (b.moving) return page(title, s.profile.kind, body + note(t("Stop to edit battery capacity.", "Detente para editar la capacidad.")) + cta("bat-move", t("Simulate stop", "Simular parada")), controls);
+        if (b.edit || !capacity || b.review) {
+          body += '<p>' + t("Use the rating on the battery label to estimate range. This only changes CutOut.", "Usa la etiqueta de la batería para estimar la autonomía. Este ajuste solo afecta a CutOut.") + '</p>';
+          if (!b.auto && !b.review) body += row("bat-variant", "pack", t("Standard pack", "Batería estándar"), "24S · 900 Wh" + (b.choice ? " ✓" : ""));
+          body += segment([["bat-wh", "Wh"], ["bat-ah", "Ah × V"]], b.choice ? "" : "bat-" + b.mode);
+          if (!b.choice) body += b.mode === "wh" ? input("wh", t("Rated capacity (Wh)", "Capacidad nominal (Wh)")) :
+            input("ah", t("Capacity (Ah)", "Capacidad (Ah)")) + input("volts", t("Nominal voltage (V)", "Voltaje nominal (V)")) +
+            note(t("Use nominal volts. Charger voltage and full-charge voltage give the wrong range.", "Usa el voltaje nominal. El del cargador o el de carga máxima daría una autonomía incorrecta."));
+          body += '<p role="alert" tabindex="-1"></p>' +
+            cta("bat-save", b.failed ? t("Retry", "Reintentar") : b.review ? t("Confirm battery", "Confirmar batería") : t("Save", "Guardar")) +
+            cta("bat-cancel", t("Cancel", "Cancelar"), true);
+        } else {
+          body += cta("bat-edit", t("Edit capacity", "Editar capacidad")) +
+            cta("bat-replace", t("Replace battery", "Cambiar batería"), true);
+        }
+        if (b.saved) body += row("bat-reset", "back", t("Use automatic capacity", "Usar capacidad automática"));
+        body += '<p role="status">' + (b.notice || "") + '</p><hr><small>' + t("Preview controls", "Controles de prueba") + '</small>' +
+          row("bat-move", "play", t("Simulate motion", "Simular movimiento")) +
+          row("bat-fail", "x", t("Fail next save", "Simular error al guardar"), b.fail ? "✓" : "");
+        return page(title, s.profile.kind, body, controls);
+      }
+      function batteryAction(s, action, phone, open, render) {
+        const b = s.profile.battery;
+        const t = (en, es) => b.es ? es : en;
+        const number = (str) => /^\d+(?:[.,]\d{1,3})?$/.test(str.trim()) ? Number(str.trim().replace(",", ".")) : NaN;
+        function error(message) {
+          const el = phone.querySelector('[role="alert"]');
+          el.textContent = message;
+          el.focus();
+        }
+        b.notice = "";
+        switch (action) {
+          case "lang": b.es = !b.es; break;
+          case "move": b.moving = !b.moving; break;
+          case "fail": b.fail = !b.fail; break;
+          case "variant": b.choice = 900; break;
+          case "wh": case "ah": b.mode = action; b.choice = null; break;
+          case "cancel":
+            b.edit = false;
+            b.wh = b.ah = b.volts = "";
+            b.choice = null;
+            return open("back");
+          case "edit": case "replace":
+            b.edit = true;
+            b.choice = null;
+            b.mode = "wh";
+            b.wh = action === "edit" ? String(b.saved || b.auto) : "";
+            b.ah = b.volts = "";
+            break;
+          case "reset":
+            b.review = b.edit = false;
+            b.saved = b.choice = null;
+            b.wh = b.ah = b.volts = "";
+            b.notice = t("Using automatic lookup.", "Búsqueda automática activada.");
+            break;
+          case "save": {
+            const wh = b.choice || Math.round(b.mode === "wh" ? number(b.wh) : number(b.ah) * number(b.volts));
+            if (!(wh > 0 && wh <= 4294967295)) return error(t("Enter a positive battery rating.", "Introduce un valor positivo."));
+            if (b.fail) {
+              b.fail = false;
+              b.failed = true;
+              render();
+              return error(t("Couldn’t save. Your entries are still here.", "No se pudo guardar. Tus datos siguen aquí."));
+            }
+            b.saved = wh;
+            b.review = b.failed = b.edit = false;
+            b.notice = t("Saved on this phone.", "Guardado en este teléfono.");
+            break;
+          }
+        }
+        render();
+      }
+
       function tune(s, name, intro) {
         const j = s.vehicleIndex;
         const descriptors = settingsFor(s);
@@ -3683,6 +3783,8 @@
               : "") +
             (s.board ? row("debug", "signal", "VESC debug") : "") +
             intro("On this phone") +
+            row("batterySetup", "pack", "Battery capacity", s.profile.battery?.review ? "Check battery" :
+              (s.profile.battery?.saved || s.profile.battery?.auto) ? (s.profile.battery.saved || s.profile.battery.auto) + " Wh" : "Set capacity") +
             row(
               "alarms",
               "bell",
@@ -6398,6 +6500,11 @@
               "Simulated vehicles",
               [0, 2, 1, 4, 5, 6].map((i) => vehicleRow(i, kinds[i], "ride")).join(""),
             );
+          case "batterySetup":
+          case "batteryKnown":
+          case "batteryReview":
+            s.profile.battery ??= packExample(id);
+            return batteryEditor(s);
           case "garage": {
             const saved = [0, 1, 2].filter((i) => !s.removed.includes(i));
             return page(
@@ -7014,6 +7121,9 @@
         cell: "cells",
         cells: "pack",
         vehicle: "garage",
+        batterySetup: "tune",
+        batteryKnown: "tune",
+        batteryReview: "tune",
         pack: "tune",
         alarms: "tune",
         worksheet: "record",
@@ -7200,6 +7310,7 @@
           const button = e.target.closest("button");
           if (!button) return;
           let to = button.dataset.to;
+          if (to?.startsWith("bat-")) return batteryAction(s, to.slice(4), phone, open, render);
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
           if (to?.startsWith("led-")) return ledAction(s, phone, button, open, render, top);
           if (to === "lightPatterns") s.searches.lightPatterns = "";
@@ -7478,6 +7589,10 @@
           open(to, 0, replace);
         };
         phone.oninput = ({ target: el }) => {
+          if (el.dataset.bat) {
+            s.profile.battery[el.dataset.bat] = el.value;
+            return;
+          }
           if (ledInput(s, phone, el, render)) return;
           if (el.matches("[data-clock]")) {
             const n = s.social.progress.notice;
