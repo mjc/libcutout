@@ -3,7 +3,6 @@ package lol.cutout.local
 import android.app.Activity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
 import lol.cutout.BlePresentation
@@ -152,14 +151,14 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             val conflict = MobileBatterySetupDto(
                 revision = 8UL,
                 source = MobileBatteryCapacitySourceDto.RIDER,
-                capacityWh = 900u,
+                capacityWh = null,
                 savedWh = 900u,
                 automaticWh = null,
                 seriesCells = 24u.toUShort(),
                 candidates = emptyList(),
                 needsReview = true,
                 canEdit = true,
-                packRevision = 9UL,
+                packRevision = 8UL,
                 selectedVariantId = null,
                 confirmedSeriesCells = 20u.toUShort(),
             )
@@ -167,10 +166,14 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             val panel = SettingsPanel(
                 activity,
                 "battery-capacity-conflict-test",
-                saveBatterySetup = { _, draft, complete ->
+                saveBatterySetup = { attempt, draft, complete ->
+                    assertEquals(token, attempt)
                     submitted = draft
                     complete(Result.success(conflict.copy(
                         revision = 9UL,
+                        packRevision = 9UL,
+                        capacityWh = 960u,
+                        savedWh = 960u,
                         needsReview = false,
                         confirmedSeriesCells = 24u.toUShort(),
                     )))
@@ -182,7 +185,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             panel.findViewWithTag<View>("tune.open-battery-setup").performClick()
 
             assertEquals(View.VISIBLE, panel.findViewWithTag<View>("battery.setup.conflict-explanation").visibility)
-            assertEquals("Confirm battery", panel.findViewWithTag<Button>("battery.setup.save").text.toString())
+            assertEquals("Confirm battery", panel.findViewWithTag<TextView>("battery.setup.save").text.toString())
             panel.findViewWithTag<View>("battery.setup.mode.wh").performClick()
             panel.findViewWithTag<EditText>("battery.setup.input.watt-hours").setText("960")
             panel.findViewWithTag<View>("battery.setup.save").performClick()
