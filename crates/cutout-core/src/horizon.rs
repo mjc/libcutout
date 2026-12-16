@@ -130,6 +130,7 @@ struct EfficiencySample {
 pub const RIDE_EFFICIENCY_MIN_DISTANCE_MM: u64 = 250_000;
 /// Gaps longer than this are ignored so reconnect silence is not counted as riding.
 pub const RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS: u64 = 5_000;
+const MILLIMETRES_PER_MILE: u128 = 1_609_344;
 
 impl RideEfficiencyTracker {
     /// Creates an empty rolling tracker.
@@ -284,18 +285,14 @@ pub fn estimate_ride_efficiency(
             estimated_range_meters: None,
         };
     }
-    let km_tenths = u32::try_from(
-        u128::from(energy_milliwatt_hours)
-            .saturating_mul(10_000)
-            .div_ceil(u128::from(distance_millimetres)),
-    )
-    .unwrap_or(u32::MAX);
-    let mile_tenths = u32::try_from(
-        u64::from(km_tenths)
-            .saturating_mul(1_609_344)
-            .div_ceil(1_000_000),
-    )
-    .unwrap_or(u32::MAX);
+    let distance = u128::from(distance_millimetres);
+    let energy = u128::from(energy_milliwatt_hours);
+    // Round each display unit from the original measurements, not from the other rounded unit.
+    let km_tenths = u32::try_from((energy * 10_000 + distance / 2) / distance).unwrap_or(u32::MAX);
+    let mile_denominator = distance * 1_000;
+    let mile_numerator = energy * MILLIMETRES_PER_MILE * 10;
+    let mile_tenths = u32::try_from((mile_numerator + mile_denominator / 2) / mile_denominator)
+        .unwrap_or(u32::MAX);
     let remaining_wh = match (
         remaining_battery_percent.filter(|p| *p <= 100),
         pack_capacity_wh.filter(|v| *v > 0),
@@ -303,9 +300,9 @@ pub fn estimate_ride_efficiency(
         (Some(percent), Some(capacity)) => Some(u64::from(capacity) * u64::from(percent) / 100),
         _ => None,
     };
-    let range = remaining_wh.map(|wh| {
-        u32::try_from(u128::from(wh) * 10_000 / u128::from(km_tenths)).unwrap_or(u32::MAX)
-    });
+    // The estimate uses raw consumption so display rounding cannot affect distance.
+    let range = remaining_wh
+        .map(|wh| u32::try_from(u128::from(wh) * distance / energy).unwrap_or(u32::MAX));
     RideEfficiencyProjection {
         status: RideEfficiencyStatus::Ready,
         wh_per_km_tenths: Some(km_tenths),
@@ -596,6 +593,14 @@ mod tests {
             estimate_ride_efficiency(50_000, 0, None, None, false).status,
             RideEfficiencyStatus::Learning
         );
+    }
+
+    #[test]
+    fn efficiency_units_are_rounded_from_the_same_unrounded_measurements() {
+        let projection = estimate_ride_efficiency(20_000, 1_609_344, None, None, false);
+
+        assert_eq!(projection.wh_per_mile_tenths, Some(200));
+        assert_eq!(projection.wh_per_km_tenths, Some(124));
     }
 
     #[test]
