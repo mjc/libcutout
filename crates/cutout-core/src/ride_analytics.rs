@@ -672,6 +672,39 @@ pub fn project_ride_detail_cursor(
     }
 }
 
+/// Projects a video presentation timestamp onto the ride timeline.
+///
+/// `presentation_us` is measured from the clip's first displayed frame. The ride offset
+/// is added to that timestamp, so a positive offset places frame zero later in the ride.
+/// The timestamp is floored to whole milliseconds, matching manual ride replay seeks.
+/// Returns `None` for empty or malformed timelines and timestamps outside the ride span.
+#[must_use]
+pub fn project_ride_video_frame(
+    timeline: &RideDetailTimelineTrack,
+    presentation_us: u64,
+    ride_offset_ms: i64,
+) -> Option<RideDetailCursorState> {
+    let first = timeline.points.first()?;
+    let last = timeline.points.last()?;
+    if first.elapsed_ms > last.elapsed_ms
+        || last.elapsed_ms > timeline.total_duration_ms
+        || timeline
+            .points
+            .windows(2)
+            .any(|pair| pair[0].elapsed_ms > pair[1].elapsed_ms)
+    {
+        return None;
+    }
+
+    let presentation_ms = i128::from(presentation_us / 1_000);
+    let ride_elapsed_ms = presentation_ms.checked_add(i128::from(ride_offset_ms))?;
+    if ride_elapsed_ms < 0 || ride_elapsed_ms > i128::from(timeline.total_duration_ms) {
+        return None;
+    }
+    let cursor_elapsed_ms = u64::try_from(ride_elapsed_ms).ok()?;
+    Some(project_ride_detail_cursor(timeline, &[], cursor_elapsed_ms))
+}
+
 /// Aggregated ride metrics for one 7-day bucket in an 8-week series.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RideHistoryWeeklyBucket {
@@ -2243,5 +2276,94 @@ mod tests {
         let agg = compute_ride_detail_aggregates(&samples);
         assert_eq!(agg.elevation_gain_mm, Some(5_400));
         assert_eq!(agg.elevation_loss_mm, Some(3_600));
+    }
+
+    fn video_test_timeline() -> RideDetailTimelineTrack {
+        build_ride_detail_timeline(&[
+            RideDetailSampleInput {
+                elapsed_ms: 0,
+                latitude_e7: 10,
+                longitude_e7: 20,
+                speed_mm_per_s: Some(1_000),
+                headroom_permille: Some(500),
+                battery_percent: Some(80),
+                segment_id: 1,
+            },
+            RideDetailSampleInput {
+                elapsed_ms: 1_003,
+                latitude_e7: 30,
+                longitude_e7: 40,
+                speed_mm_per_s: Some(2_000),
+                headroom_permille: None,
+                battery_percent: Some(79),
+                segment_id: 1,
+            },
+            RideDetailSampleInput {
+                elapsed_ms: 8_019,
+                latitude_e7: 50,
+                longitude_e7: 60,
+                speed_mm_per_s: None,
+                headroom_permille: Some(300),
+                battery_percent: None,
+                segment_id: 1,
+            },
+        ])
+    }
+
+    #[test]
+    fn video_frame_projection_uses_timestamp_floor_and_matches_manual_replay() {
+        let timeline = video_test_timeline();
+        for presentation_us in [0, 1_002_999, 1_003_000, 4_511_999, 8_019_000] {
+            let actual = project_ride_video_frame(&timeline, presentation_us, 0).unwrap();
+            let manual = project_ride_detail_cursor(&timeline, &[], presentation_us / 1_000);
+            assert_eq!(actual, manual);
+            assert_eq!(actual.active_listening_event_index, None);
+        }
+        assert_eq!(timeline.total_duration_ms, 8_019);
+    }
+
+    #[test]
+    fn video_frame_projection_applies_positive_and_negative_ride_offsets() {
+        let timeline = video_test_timeline();
+        assert_eq!(
+            project_ride_video_frame(&timeline, 0, 1_003).unwrap(),
+            project_ride_detail_cursor(&timeline, &[], 1_003)
+        );
+        assert_eq!(
+            project_ride_video_frame(&timeline, 2_004_999, -1_001).unwrap(),
+            project_ride_detail_cursor(&timeline, &[], 1_003)
+        );
+        assert!(project_ride_video_frame(&timeline, 0, -1).is_none());
+    }
+
+    #[test]
+    fn video_frame_projection_preserves_gaps_and_missing_channels() {
+        let timeline = video_test_timeline();
+        let in_gap = project_ride_video_frame(&timeline, 4_511_000, 0).unwrap();
+        assert!(in_gap.in_gap);
+        assert_eq!(in_gap.speed_mm_per_s, None);
+        assert_eq!(in_gap.latitude_e7, Some(30));
+        assert_eq!(in_gap.active_listening_event_index, None);
+
+        let at_missing_channels = project_ride_video_frame(&timeline, 8_019_000, 0).unwrap();
+        assert!(!at_missing_channels.in_gap);
+        assert_eq!(at_missing_channels.speed_mm_per_s, None);
+        assert_eq!(at_missing_channels.headroom_permille, Some(300));
+        assert_eq!(at_missing_channels.battery_percent, None);
+        assert_eq!(at_missing_channels.active_listening_event_index, None);
+    }
+
+    #[test]
+    fn video_frame_projection_enforces_exact_bounds_and_rejects_invalid_inputs() {
+        let timeline = video_test_timeline();
+        assert!(project_ride_video_frame(&timeline, 8_019_000, 0).is_some());
+        assert!(project_ride_video_frame(&timeline, 8_020_000, 0).is_none());
+        assert!(project_ride_video_frame(&timeline, 0, i64::MAX).is_none());
+        assert!(project_ride_video_frame(&timeline, u64::MAX, i64::MIN).is_none());
+        assert!(project_ride_video_frame(&RideDetailTimelineTrack::default(), 0, 0).is_none());
+
+        let mut invalid = timeline;
+        invalid.total_duration_ms = 8_018;
+        assert!(project_ride_video_frame(&invalid, 0, 0).is_none());
     }
 }
