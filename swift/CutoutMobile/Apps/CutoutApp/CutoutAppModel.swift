@@ -77,6 +77,7 @@ final class CutoutAppModel {
     private(set) var rideDisplayPreferencesLoadError: String?
     private(set) var rideDisplayPreferencesError: String?
     private(set) var batterySetup: MobileBatterySetupDto?
+    @ObservationIgnored private var batterySetupConnectionToken: ConnectionAttemptToken?
     @ObservationIgnored private var batterySetupRestoreToken: ConnectionAttemptToken?
     @ObservationIgnored private var batterySetupRestoreTask: Task<Void, Never>?
     @ObservationIgnored private var batterySetupRestoreGeneration: UInt64 = 0
@@ -522,13 +523,14 @@ final class CutoutAppModel {
 
     private func restoreBatterySetupIfNeeded(_ snapshot: MobileDeviceSessionSnapshotDto) {
         let currentToken = snapshot.connection.token
-        if batterySetupRestoreToken != currentToken {
+        if batterySetupConnectionToken != currentToken {
             batterySetupRestoreGeneration &+= 1
             batterySetupRestoreTask?.cancel()
             batterySetupRestoreTask = nil
             batterySetup = nil
             batterySetupPackRevision = nil
             batterySetupPollKey = nil
+            batterySetupConnectionToken = currentToken
             batterySetupRestoreToken = nil
         }
         guard let token = currentToken,
@@ -542,37 +544,33 @@ final class CutoutAppModel {
         batterySetupRestoreToken = token
         let state = activeCore.rideSessionStateHandle
         batterySetupRestoreTask = Task { [weak self] in
+            let result: Result<MobileBatterySetupDto, Error>
             do {
-                let result = try await Task.detached(priority: .utility) {
-                    try state.restoreConnectionBatterySetup(token: token)
-                }.value
-                guard let self, self.batterySetupRestoreGeneration == generation else { return }
-                guard !Task.isCancelled,
-                    self.device.deviceSessionSnapshot?.connection.token == token,
-                    self.device.deviceSessionSnapshot?.connection.readiness == .verified,
-                    self.device.deviceSessionSnapshot?.identity != nil
-                else {
-                    self.batterySetupRestoreToken = nil
-                    self.batterySetupRestoreTask = nil
-                    return
-                }
-                self.applyBatterySetup(result)
-                self.batterySetupRestoreTask = nil
+                result = .success(
+                    try await Task.detached(priority: .utility) {
+                        try state.restoreConnectionBatterySetup(token: token)
+                    }.value)
             } catch {
-                guard let self, self.batterySetupRestoreGeneration == generation else { return }
-                guard !Task.isCancelled,
-                    self.device.deviceSessionSnapshot?.connection.token == token,
-                    self.device.deviceSessionSnapshot?.connection.readiness == .verified,
-                    self.device.deviceSessionSnapshot?.identity != nil
-                else {
-                    self.batterySetupRestoreToken = nil
-                    self.batterySetupRestoreTask = nil
-                    return
-                }
-                self.applyBatterySetup(state.connectionBatterySetup(token: token))
+                result = .failure(error)
+            }
+            guard let self, self.batterySetupRestoreGeneration == generation else { return }
+            guard !Task.isCancelled,
+                self.device.deviceSessionSnapshot?.connection.token == token,
+                self.device.deviceSessionSnapshot?.connection.readiness == .verified,
+                self.device.deviceSessionSnapshot?.identity != nil
+            else {
                 self.batterySetupRestoreToken = nil
                 self.batterySetupRestoreTask = nil
+                return
             }
+            switch result {
+            case .success(let setup):
+                self.applyBatterySetup(setup)
+            case .failure:
+                self.applyBatterySetup(state.connectionBatterySetup(token: token))
+                self.batterySetupRestoreToken = nil
+            }
+            self.batterySetupRestoreTask = nil
         }
     }
 
