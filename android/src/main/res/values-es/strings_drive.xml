@@ -1,0 +1,28 @@
+<resources>
+    <string name="tune_phone_control">Control con el teléfono</string>
+    <string name="drive_board">Monopatín eléctrico</string>
+    <string name="drive_preview">Monopatín · Simulación</string>
+    <string name="drive_loading">Cargando ajustes…</string>
+    <string name="drive_load_error">No se pudieron cargar los ajustes. Comprueba la conexión e inténtalo de nuevo.</string>
+    <string name="drive_save_error">No se pudieron guardar los ajustes. Comprueba la conexión e inténtalo de nuevo.</string>
+    <string name="drive_bad_limits">Introduce entre 0,001 y 500 A con un máximo de tres decimales.</string>
+    <string name="drive_activation_error">El control está desactivado. Abre los ajustes de conducción e inténtalo de nuevo.</string>
+    <string name="drive_retry">Reintentar</string>
+    <string name="drive_brake_amps">Freno (A)</string>
+    <string name="drive_throttle_amps">Acelerador (A)</string>
+    <string name="drive_input_mode">Modo de control</string>
+    <string name="drive_activate">Activar</string>
+    <string name="drive_save">Guardar sin activar</string>
+    <string name="drive_limits_note">El mando y el teléfono pueden anularse entre sí. El tiempo de espera del controlador y los límites de la batería afectan al frenado y a la respuesta al soltar.</string>
+    <string name="drive_off">Desactivado</string>
+    <string name="drive_buttons">Botones</string>
+    <string name="drive_area">Pantalla</string>
+    <string name="drive_off_hint">Elige cómo usar el freno y el acelerador durante la marcha.</string>
+    <string name="drive_buttons_hint">Mantén pulsado un botón para usarlo. Levanta el dedo para soltarlo.</string>
+    <string name="drive_area_hint">Mantén pulsada la mitad izquierda para frenar o la derecha para acelerar. Levanta el dedo antes de cambiar de lado.</string>
+    <string name="drive_brake">Freno</string>
+    <string name="drive_throttle">Acelerador</string>
+    <string name="drive_hold">Mantén pulsado</string>
+    <string name="drive_held">Pulsado</string>
+    <string name="drive_area_action">%1$s · %2$s</string>
+</resources>

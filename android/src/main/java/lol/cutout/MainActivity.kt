@@ -42,6 +42,7 @@ import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveCancelReasonDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
@@ -82,6 +83,12 @@ class MainActivity : Activity() {
     private lateinit var horizonWarningEdgeView: HorizonWarningEdgeView
     private lateinit var content: FrameLayout
     private lateinit var ride: RideDashboardView
+    private val phoneDrive by lazy {
+        PhoneDriveRide(this, ride) { target, event, reply ->
+            if (target.demo != null) reply(demoController.phoneDrive(target, event))
+            else client.phoneDrive(target.token, event, reply)
+        }
+    }
     private lateinit var picker: DevicePickerPanel
     private lateinit var settings: SettingsPanel
     private lateinit var bottomNavigationDivider: View
@@ -240,7 +247,7 @@ class MainActivity : Activity() {
             onOpenVescDebug = { showPage(R.string.vesc_debug) },
             onOpenGarage = { showPage(R.string.devices) })
         settings.restoreUiState(savedInstanceState?.getBundle("settings-ui"))
-        addPanel(R.string.ride, ride)
+        addPanel(R.string.ride, phoneDrive)
         addPanel(R.string.devices, picker)
         addPanel(R.string.configuration, settings)
         compactPlayer = MusicCompactPlayer(this, app.music,
@@ -337,7 +344,12 @@ class MainActivity : Activity() {
         (panels[page] as? WatchesPanel)?.refresh()
         scanIfNeeded(); maintainForegroundWork()
     }
-    override fun onPause() { resumed = false; map?.onHostPause(); super.onPause() }
+    override fun onPause() {
+        resumed = false
+        phoneDrive.cancel(MobilePhoneDriveCancelReasonDto.SCENE_INACTIVE)
+        map?.onHostPause()
+        super.onPause()
+    }
     override fun onStop() {
         app.music.sceneDidEnterBackground()
         client.observe(null); client.stopScan(); lighting?.setActive(false); camera?.setActive(false)
@@ -384,7 +396,10 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         captureImageResult = null
         rideMediaResult = null
-        if (::demoController.isInitialized) demoController.close()
+        if (::demoController.isInitialized) {
+            phoneDrive.leave()
+            demoController.close()
+        }
         observations.forEach { it.close() }; observations.clear()
         map?.onHostDestroy()
         if (lighting != null) app.lighting.observe(null)
@@ -969,6 +984,7 @@ class MainActivity : Activity() {
             }
             else -> return
         }
+        if (page == R.string.ride && id != page) phoneDrive.leave()
         page = id
         panels.forEach { (panelId, panel) -> panel.visibility = if (panelId == id) View.VISIBLE else View.GONE }
         map?.setActive(id == R.string.map)
@@ -1457,6 +1473,15 @@ class MainActivity : Activity() {
         visibleIds.forEach { id ->
             val item = navigation[id] ?: return@forEach
             bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        if (page == R.string.ride) {
+            val active = activePresentation()
+            val token = active.session?.connection?.token
+            val target = token?.let { DriveTarget(it, demoController.drive) }
+            phoneDrive.bind(target, active.phoneDrive)
+            if (phoneDrive.hasSettings) {
+                bottomNavigation.addView(phoneDrive.gear, LinearLayout.LayoutParams(ui.dp(54), ui.dp(58)))
+            }
         }
         val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
             else if (page == R.string.pack || page == R.string.vesc_debug) R.string.configuration

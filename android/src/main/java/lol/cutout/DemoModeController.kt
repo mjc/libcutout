@@ -16,7 +16,9 @@ import uniffi.cutout_mobile_ffi.MobileDeviceSettingRequestException
 import uniffi.cutout_mobile_ffi.MobileFakeDemoDevice
 import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
 import uniffi.cutout_mobile_ffi.MobileParserDiagnosticsDto
+import uniffi.cutout_mobile_ffi.MobilePhoneControlException
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveSnapshotDto
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveTransportStatusDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileSettingIdDto
 import uniffi.cutout_mobile_ffi.MobileSettingValueDto
@@ -57,6 +59,8 @@ class DemoModeController(
 ) : Closeable {
     private data class DropoutWindow(val startMs: ULong, val endMs: ULong)
 
+    internal var drive: PhoneDriveSession? = null
+        private set
     private var fakeDevice: MobileFakeDemoDevice? = null
     private var ownedSessionState: CutoutSessionStateHandle? = null
     private var latestState: DemoDashboardState? = null
@@ -77,6 +81,20 @@ class DemoModeController(
 
     fun sessionState(): CutoutSessionStateHandle? = fakeDevice?.sessionState()
 
+    internal fun phoneDrive(target: DriveTarget, event: DriveEvent): Result<MobilePhoneDriveSnapshotDto> {
+        val device = fakeDevice
+        val current = drive
+        if (current == null || device == null || target.demo !== current || target.token != device.token()) {
+            return Result.failure(MobilePhoneControlException.DeviceChanged())
+        }
+        return try {
+            val input = if (event is DriveEvent.Contact) event.copy(at = device.monotonicMs()) else event
+            Result.success(current.handle(input))
+        } catch (error: MobilePhoneControlException) {
+            Result.failure(error)
+        }
+    }
+
     fun isParked(): Boolean = fakeDevice?.isParked() == true
 
     fun setParked(parked: Boolean) {
@@ -94,7 +112,15 @@ class DemoModeController(
         val baseMs = monotonicNowMs().coerceAtLeast(0L).toULong()
         val device = MobileFakeDemoDevice.withBaseMs(profile, baseMs)
         fakeDevice = device
-        ownedSessionState = device.sessionState()
+        val session = device.sessionState()
+        ownedSessionState = session
+        val token = device.token()
+        // Synthetic receipts live exclusively in the fake session. No Android BLE client is involved.
+        drive = PhoneDriveSession(session, token, device::monotonicMs) { output ->
+            output.phoneDrive?.let { write ->
+                session.markPhoneDriveTransport(token, write, MobilePhoneDriveTransportStatusDto.SUBMITTED, device.monotonicMs())
+            }
+        }
         publishAt(device, 0uL)
         scheduleNextTick()
     }
@@ -284,6 +310,7 @@ class DemoModeController(
         tickerPaused = false
         tickRunnable?.let(handler::removeCallbacks)
         tickRunnable = null
+        drive = null
         ownedSessionState?.close()
         ownedSessionState = null
         fakeDevice?.close()
@@ -328,6 +355,7 @@ class DemoModeController(
         val settingsSnapshot = state.settings()
         val bmsSnapshot = state.bmsSnapshot()
         val drivetrainDraft = device.drivetrainDraft()
+        drive?.tick(true)
         val phoneDriveSnapshot = state.phoneDriveSnapshot()
         val frame = device.latestFrame()
         val trace = device.headroomTrace(atMs, STALE_AFTER_MS, alarm)
@@ -350,6 +378,7 @@ class DemoModeController(
             selectedVehicleIdentifier = sessionSnapshot.connection.token?.platformIdentifier,
             notificationCount = revision,
             chargeEstimate = null,
+            phoneDrive = phoneDriveSnapshot,
         )
         val published = DemoDashboardState(
             profile = frame.profile,

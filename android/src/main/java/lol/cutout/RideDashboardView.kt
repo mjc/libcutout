@@ -230,6 +230,14 @@ class RideDashboardView(
         efficiencyTracker = null
     }
 
+    private var phoneDriveButtons = false
+
+    internal fun setPhoneDriveButtons(visible: Boolean) {
+        if (visible == phoneDriveButtons) return
+        phoneDriveButtons = visible
+        updateHorizonDisclosureState()
+    }
+
     internal fun isHorizonChromeActive(): Boolean =
         surfaceKey?.showInstruments == true
 
@@ -1867,7 +1875,8 @@ class RideDashboardView(
         val row = horizonDisclosureRow ?: return
         val chevron = horizonDisclosureChevron ?: return
         val container = horizonMoreReadingsContainer ?: return
-        if (!hasDisclosureContent) {
+        row.visibility = if (phoneDriveButtons) GONE else VISIBLE
+        if (phoneDriveButtons || !hasDisclosureContent) {
             row.isClickable = false
             row.isFocusable = false
             row.contentDescription = null

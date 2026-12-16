@@ -1,0 +1,27 @@
+<resources>
+    <string name="drive_board">Skateboard</string>
+    <string name="drive_preview">Skateboard · Preview only</string>
+    <string name="drive_loading">Loading settings…</string>
+    <string name="drive_load_error">Couldn’t load settings for this board. Check the connection and try again.</string>
+    <string name="drive_save_error">Couldn’t save these settings. Check the connection and try again.</string>
+    <string name="drive_bad_limits">Enter 0.001 to 500 A with up to three decimal places.</string>
+    <string name="drive_activation_error">Phone control is off. Open the Ride gear to check settings and try again.</string>
+    <string name="drive_retry">Retry</string>
+    <string name="drive_brake_amps">Brake (A)</string>
+    <string name="drive_throttle_amps">Throttle (A)</string>
+    <string name="drive_input_mode">Input mode</string>
+    <string name="drive_activate">Activate</string>
+    <string name="drive_save">Save without activating</string>
+    <string name="drive_limits_note">Phone and remote inputs can override each other. Controller timeout and battery limits affect release and braking.</string>
+    <string name="drive_off">Disabled</string>
+    <string name="drive_buttons">Buttons</string>
+    <string name="drive_area">Screen area</string>
+    <string name="drive_off_hint">Choose how to hold Brake and Throttle on Ride.</string>
+    <string name="drive_buttons_hint">Hold a button to apply input. Lift to release.</string>
+    <string name="drive_area_hint">Hold the left side to brake or the right side for throttle. Lift before switching sides.</string>
+    <string name="drive_brake">Brake</string>
+    <string name="drive_throttle">Throttle</string>
+    <string name="drive_hold">Hold</string>
+    <string name="drive_held">Held</string>
+    <string name="drive_area_action">%1$s · %2$s</string>
+</resources>

@@ -1,0 +1,105 @@
+package lol.cutout.local
+
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.widget.EditText
+import lol.cutout.CutoutApplication
+import lol.cutout.MainActivity
+import lol.cutout.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveAvailabilityDto
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveInputPhaseDto
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LocalPhoneDriveTest {
+    @Test
+    fun skateboardGearLoadsLimitsAndHoldsCancelAcrossRegionsAndPages() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val root = activity.window.decorView
+        val app = activity.application as CutoutApplication
+        app.bluetooth.observe(null)
+        val demo = activity.demoControllerForTest()
+        fun idle() = shadowOf(activity.mainLooper).idle()
+        fun click(parent: View, tag: String) {
+            val view = requireNotNull(parent.findViewWithTag<View>(tag)) { tag }
+            assertTrue(tag, view.performClick())
+            idle()
+        }
+        fun settings(): View {
+            click(root, "ride.phone-control.settings")
+            return requireNotNull(ShadowDialog.getLatestDialog()?.window?.decorView)
+        }
+        fun snapshot() = requireNotNull(demo.sessionState()).use { it.phoneDriveSnapshot() }
+        fun touch(tag: String, action: Int, yFraction: Float = 0.5f) {
+            val view = requireNotNull(root.findViewWithTag<View>(tag)) { tag }
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, location[0] + view.width / 2f,
+                location[1] + view.height * yFraction, 0)
+            try {
+                assertTrue(activity.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+        try {
+            controller.windowFocusChanged(true)
+            click(root, "demo_profile_eskate")
+            demo.setParked(true)
+            NativeSurfaceCapture.save(root, "skate-ride")
+            assertNull(root.findViewWithTag<View>("drive.BRAKE"))
+            val sheet = settings()
+            click(sheet, "drive.mode.BUTTONS")
+            val brake = requireNotNull(sheet.findViewWithTag<EditText>("drive.brake.amps"))
+            brake.setText("0")
+            click(sheet, "drive.activate")
+            assertTrue(ShadowDialog.getLatestDialog().isShowing)
+            brake.setText("2.125")
+            NativeSurfaceCapture.save(sheet, "skate-settings")
+            click(sheet, "drive.activate")
+            controller.windowFocusChanged(true)
+            idle()
+            NativeSurfaceCapture.save(root, "skate-buttons")
+            assertTrue(snapshot().availability is MobilePhoneDriveAvailabilityDto.Active)
+            touch("drive.THROTTLE", MotionEvent.ACTION_DOWN)
+            assertTrue(snapshot().phase is MobilePhoneDriveInputPhaseDto.Pressed)
+            touch("drive.BRAKE", MotionEvent.ACTION_MOVE)
+            assertTrue(snapshot().phase is MobilePhoneDriveInputPhaseDto.Cancelled)
+            touch("drive.BRAKE", MotionEvent.ACTION_UP)
+            assertEquals(MobilePhoneDriveInputPhaseDto.Idle, snapshot().phase)
+
+            val reopened = settings()
+            assertEquals("2.125", requireNotNull(reopened.findViewWithTag<EditText>("drive.brake.amps")).text.toString())
+            click(reopened, "drive.mode.AREA")
+            click(reopened, "drive.activate")
+            controller.windowFocusChanged(true)
+            idle()
+            NativeSurfaceCapture.save(root, "skate-area")
+            touch("drive.BRAKE", MotionEvent.ACTION_DOWN, 0.08f)
+            assertTrue(snapshot().phase is MobilePhoneDriveInputPhaseDto.Pressed)
+            touch("drive.BRAKE", MotionEvent.ACTION_UP)
+            click(root, "navigation.${R.string.configuration}")
+            assertFalse(snapshot().availability is MobilePhoneDriveAvailabilityDto.Active)
+            click(root, "navigation.${R.string.ride}")
+            assertNull(root.findViewWithTag<View>("drive.BRAKE"))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+}
