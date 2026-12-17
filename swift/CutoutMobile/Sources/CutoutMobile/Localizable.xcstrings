@@ -5841,6 +5841,310 @@
         }
       }
     },
+    "ride_analytics.measurements.title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Energy & measured peaks"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Energía y picos medidos"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.used": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Energy used"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Energía usada"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.regen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regenerated"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regenerada"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.recharged": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recharged"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recargada"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.net_change": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Net change"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cambio neto"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.recharge_stops": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plug-in recharge stops"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paradas de recarga"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.phase_peak": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Peak phase"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corriente fase máx."
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.pwm_peak": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instant PWM"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PWM instantáneo"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.sustained_duty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sustained 1s duty"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carga 1s sostenida"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.verified_speed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verified speed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velocidad verificada"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.raw_speed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Raw wheel speed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vel. bruta de rueda"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.evidence.corroborated": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS match"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Coincide con GPS"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.evidence.wheel_spin": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wheel spin spike"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pico por giro en vacío"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.evidence.disagreement": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS mismatch"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diferencia con GPS"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.evidence.gps_missing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPS missing"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin GPS"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.quality_clean": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld qualified intervals"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld intervalos válidos"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.quality_mixed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld qualified · %2$lld excluded"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld válidos · %2$lld excluidos"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.quality_no_qualified": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Electrical energy unavailable (%1$lld excluded)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Energía eléctrica no disponible (%1$lld excluidos)"
+          }
+        }
+      }
+    },
+    "ride_analytics.measurements.quality_unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Electrical energy unavailable"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Energía eléctrica no disponible"
+          }
+        }
+      }
+    },
     "demo.section.title": {
       "localizations": {
         "en": {

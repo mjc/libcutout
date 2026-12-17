@@ -56,6 +56,7 @@ struct RideMapHistoryDetailView: View {
     var detailTimeline: MobileRideDetailTimelineDto? = nil
     var detailTimelineOriginWallClockMs: UInt64 = 0
     var detailAggregates: MobileRideDetailTelemetryAggregatesDto? = nil
+    var detailMeasurements: MobileRideMeasurementsDto? = nil
     /// Rust's bounded projection supplies the camera; the default keeps older route-shell
     /// callers source-compatible until they pass the projection metadata through.
     var cameraRegion: MobileRideMapCameraRegion? = nil
@@ -379,6 +380,7 @@ struct RideMapHistoryDetailView: View {
                                     isApplyingCamera: $isApplyingCamera,
                                     detailTimeline: detailTimeline,
                                     detailAggregates: detailAggregates,
+                                    detailMeasurements: detailMeasurements,
                                     timelineListeningEvents: timelineListeningEvents,
                                     timelineProjectionHandle: timelineProjectionHandle,
                                     videoRoutePoints: displayPoints,

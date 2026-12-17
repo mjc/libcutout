@@ -2321,3 +2321,441 @@ public struct RideDetailPeakTelemetrySection: View {
         .accessibilityIdentifier("ride-detail.peak-telemetry")
     }
 }
+
+public struct RideDetailMeasurementCell: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let label: String
+    public let value: String
+    public let detail: String?
+    public let isAvailable: Bool
+    public let isSpikeWarning: Bool
+
+    public init(
+        id: String,
+        label: String,
+        value: String,
+        detail: String? = nil,
+        isAvailable: Bool,
+        isSpikeWarning: Bool = false
+    ) {
+        self.id = id
+        self.label = label
+        self.value = value
+        self.detail = detail
+        self.isAvailable = isAvailable
+        self.isSpikeWarning = isSpikeWarning
+    }
+}
+
+public struct RideDetailRechargeStopItem: Equatable, Identifiable, Sendable {
+    public let id: Int
+    public let windowText: String
+    public let energyText: String
+    public let isAvailable: Bool
+
+    public init(id: Int, windowText: String, energyText: String, isAvailable: Bool) {
+        self.id = id
+        self.windowText = windowText
+        self.energyText = energyText
+        self.isAvailable = isAvailable
+    }
+}
+
+public struct RideDetailMeasurementPresentation: Equatable, Sendable {
+    public let energyCells: [RideDetailMeasurementCell]
+    public let peakCells: [RideDetailMeasurementCell]
+    public let qualityNote: String
+    public let rechargeStops: [RideDetailRechargeStopItem]
+    public let hasAnyMeasuredData: Bool
+}
+
+/// Truthful formatting for separated ride energy totals, recharge stops, sustained duty,
+/// and verified vs. raw peak speed. Never fabricates zero when electrical data is unavailable.
+public enum RideDetailMeasurementsFormatter {
+    public static func wattHoursText(
+        microwattHours: UInt64,
+        locale: Locale = .current
+    ) -> String {
+        let wh = Double(microwattHours) / 1_000_000.0
+        return "\(RideUnits.decimalString(wh, fractionDigits: 1, locale: locale)) Wh"
+    }
+
+    public static func signedWattHoursText(
+        microwattHours: Int64,
+        locale: Locale = .current
+    ) -> String {
+        let wh = Double(microwattHours.magnitude) / 1_000_000.0
+        let formatted = "\(RideUnits.decimalString(wh, fractionDigits: 1, locale: locale)) Wh"
+        if microwattHours > 0 { return "+\(formatted)" }
+        if microwattHours < 0 { return "-\(formatted)" }
+        return formatted
+    }
+
+    public static func present(
+        measurements: MobileRideMeasurementsDto?,
+        speedUnit: String = RideUnits.speedUnit,
+        locale: Locale = .current
+    ) -> RideDetailMeasurementPresentation {
+        let placeholder = RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let metricUnit = RideUnits.speedUnit(useMetricUnits: true)
+        let useMetric = speedUnit == metricUnit
+        let effectiveSpeedUnit = RideUnits.speedUnit(useMetricUnits: useMetric)
+
+        let energy = measurements?.energy
+        let energyCells: [RideDetailMeasurementCell] = [
+            RideDetailMeasurementCell(
+                id: "used",
+                label: pevLocalizedText("ride_analytics.measurements.used"),
+                value: energy.map { wattHoursText(microwattHours: $0.usedUwh, locale: locale) } ?? placeholder,
+                isAvailable: energy != nil
+            ),
+            RideDetailMeasurementCell(
+                id: "regenerated",
+                label: pevLocalizedText("ride_analytics.measurements.regen"),
+                value: energy.map { wattHoursText(microwattHours: $0.regeneratedUwh, locale: locale) } ?? placeholder,
+                isAvailable: energy != nil
+            ),
+            RideDetailMeasurementCell(
+                id: "recharged",
+                label: pevLocalizedText("ride_analytics.measurements.recharged"),
+                value: energy.map { wattHoursText(microwattHours: $0.rechargedUwh, locale: locale) } ?? placeholder,
+                isAvailable: energy != nil
+            ),
+            RideDetailMeasurementCell(
+                id: "net_change",
+                label: pevLocalizedText("ride_analytics.measurements.net_change"),
+                value: energy.map { signedWattHoursText(microwattHours: $0.netChangeUwh, locale: locale) }
+                    ?? placeholder,
+                isAvailable: energy != nil
+            ),
+        ]
+
+        let rawEvidenceDetail: String? = measurements.flatMap { data in
+            guard let raw = data.rawSpeedMmPerS else { return nil }
+            let timestamp = "@ \(RideUnits.durationText(milliseconds: raw.atMs))"
+            switch data.rawSpeedEvidence {
+            case .gpsCorroborated:
+                return "\(timestamp) · \(pevLocalizedText("ride_analytics.measurements.evidence.corroborated"))"
+            case .wheelSpin:
+                return "\(timestamp) · \(pevLocalizedText("ride_analytics.measurements.evidence.wheel_spin"))"
+            case .gpsDisagreement:
+                return "\(timestamp) · \(pevLocalizedText("ride_analytics.measurements.evidence.disagreement"))"
+            case .gpsMissing:
+                return "\(timestamp) · \(pevLocalizedText("ride_analytics.measurements.evidence.gps_missing"))"
+            case .noSpeed:
+                return timestamp
+            }
+        }
+
+        var peakCells: [RideDetailMeasurementCell] = [
+            RideDetailMeasurementCell(
+                id: "phase_peak",
+                label: pevLocalizedText("ride_analytics.measurements.phase_peak"),
+                value: measurements?.phaseCurrentPeakMa.map {
+                    "\(RideUnits.currentText(milliamps: $0.value, fractionDigits: 1)) \(RideUnits.currentUnit)"
+                } ?? placeholder,
+                detail: measurements?.phaseCurrentPeakMa.map { "@ \(RideUnits.durationText(milliseconds: $0.atMs))" },
+                isAvailable: measurements?.phaseCurrentPeakMa != nil
+            ),
+            RideDetailMeasurementCell(
+                id: "pwm_peak",
+                label: pevLocalizedText("ride_analytics.measurements.pwm_peak"),
+                value: measurements?.instantaneousPwmPermille.map {
+                    "\(RideUnits.permillePercentText($0.value))%"
+                } ?? placeholder,
+                detail: measurements?.instantaneousPwmPermille.map {
+                    "@ \(RideUnits.durationText(milliseconds: $0.atMs))"
+                },
+                isAvailable: measurements?.instantaneousPwmPermille != nil
+            ),
+            RideDetailMeasurementCell(
+                id: "sustained_duty",
+                label: pevLocalizedText("ride_analytics.measurements.sustained_duty"),
+                value: measurements?.sustainedDuty.map {
+                    "\(RideUnits.permillePercentText($0.averagePwmPermille))%"
+                } ?? placeholder,
+                detail: measurements?.sustainedDuty.map {
+                    "\(RideUnits.durationText(milliseconds: $0.startMs))–\(RideUnits.durationText(milliseconds: $0.endMs))"
+                },
+                isAvailable: measurements?.sustainedDuty != nil
+            ),
+            RideDetailMeasurementCell(
+                id: "verified_speed",
+                label: pevLocalizedText("ride_analytics.measurements.verified_speed"),
+                value: measurements?.corroboratedSpeedMmPerS.map {
+                    "\(RideUnits.speedText(millimetersPerSecond: Int64($0.value), useMetricUnits: useMetric)) \(effectiveSpeedUnit)"
+                } ?? placeholder,
+                detail: measurements?.corroboratedSpeedMmPerS.map {
+                    "@ \(RideUnits.durationText(milliseconds: $0.atMs))"
+                },
+                isAvailable: measurements?.corroboratedSpeedMmPerS != nil
+            ),
+        ]
+
+        if let rawSpeed = measurements?.rawSpeedMmPerS {
+            let isSpikeWarning =
+                measurements?.rawSpeedEvidence == .wheelSpin
+                || measurements?.rawSpeedEvidence == .gpsDisagreement
+                || measurements?.rawSpeedEvidence == .gpsMissing
+            peakCells.append(
+                RideDetailMeasurementCell(
+                    id: "raw_speed",
+                    label: pevLocalizedText("ride_analytics.measurements.raw_speed"),
+                    value:
+                        "\(RideUnits.speedText(millimetersPerSecond: Int64(rawSpeed.value), useMetricUnits: useMetric)) \(effectiveSpeedUnit)",
+                    detail: rawEvidenceDetail,
+                    isAvailable: true,
+                    isSpikeWarning: isSpikeWarning
+                )
+            )
+        }
+
+        let excludedCount: UInt64 =
+            measurements.map {
+                let gaps = $0.excludedIntervals
+                return gaps.invalidTime
+                    + gaps.gapTooLarge
+                    + gaps.missingOrUntrusted
+                    + gaps.ambiguousFlow
+                    + gaps.packChangedOrUnknown
+                    + gaps.anomalousValue
+            } ?? 0
+
+        let qualityNote: String = {
+            guard let measurements else {
+                return pevLocalizedText("ride_analytics.measurements.quality_unavailable")
+            }
+            if measurements.energy != nil {
+                if excludedCount > 0 {
+                    return pevLocalizedText(
+                        "ride_analytics.measurements.quality_mixed",
+                        Int64(measurements.qualifiedIntervals),
+                        Int64(excludedCount)
+                    )
+                }
+                return pevLocalizedText(
+                    "ride_analytics.measurements.quality_clean",
+                    Int64(measurements.qualifiedIntervals)
+                )
+            }
+            if excludedCount > 0 || measurements.unknownSamples > 0 {
+                return pevLocalizedText(
+                    "ride_analytics.measurements.quality_no_qualified",
+                    Int64(excludedCount)
+                )
+            }
+            return pevLocalizedText("ride_analytics.measurements.quality_unavailable")
+        }()
+
+        let rechargeStops: [RideDetailRechargeStopItem] = (measurements?.rechargeStops ?? []).enumerated().map {
+            index, stop in
+            let energyText: String
+            if let uwh = stop.rechargedUwh {
+                let formatted = wattHoursText(microwattHours: uwh, locale: locale)
+                energyText = uwh > 0 ? "+\(formatted)" : formatted
+            } else {
+                energyText = placeholder
+            }
+            return RideDetailRechargeStopItem(
+                id: index,
+                windowText:
+                    "\(RideUnits.durationText(milliseconds: stop.startMs))–\(RideUnits.durationText(milliseconds: stop.endMs))",
+                energyText: energyText,
+                isAvailable: stop.rechargedUwh != nil
+            )
+        }
+
+        let hasAnyMeasuredData =
+            energy != nil
+            || measurements?.phaseCurrentPeakMa != nil
+            || measurements?.instantaneousPwmPermille != nil
+            || measurements?.sustainedDuty != nil
+            || measurements?.corroboratedSpeedMmPerS != nil
+            || measurements?.rawSpeedMmPerS != nil
+            || !rechargeStops.isEmpty
+
+        return RideDetailMeasurementPresentation(
+            energyCells: energyCells,
+            peakCells: peakCells,
+            qualityNote: qualityNote,
+            rechargeStops: rechargeStops,
+            hasAnyMeasuredData: hasAnyMeasuredData
+        )
+    }
+}
+
+/// Hairline-divided energy, plug-in recharge stop, sustained duty, and verified speed section
+/// backed by Rust `MobileRideMeasurementsDto`.
+public struct RideDetailMeasurementsSection: View {
+    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    public let measurements: MobileRideMeasurementsDto?
+    public let speedUnit: String
+
+    public init(
+        measurements: MobileRideMeasurementsDto?,
+        speedUnit: String = RideUnits.speedUnit
+    ) {
+        self.measurements = measurements
+        self.speedUnit = speedUnit
+    }
+
+    private var palette: RideCockpitPaletteTokens {
+        environmentPalette
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
+
+    public var body: some View {
+        let presentation = RideDetailMeasurementsFormatter.present(
+            measurements: measurements,
+            speedUnit: speedUnit
+        )
+        let columnsCount = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+
+        VStack(alignment: .leading, spacing: 12) {
+            Text(pevLocalizedText("ride_analytics.measurements.title"))
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(palette.ink)
+
+            Text(presentation.qualityNote)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.mutedInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("ride-detail.measurements.quality")
+
+            measurementGrid(cells: presentation.energyCells, columnsCount: columnsCount)
+
+            if !presentation.rechargeStops.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(pevLocalizedText("ride_analytics.measurements.recharge_stops"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.mutedInk)
+                    ForEach(presentation.rechargeStops) { stop in
+                        HStack(spacing: 8) {
+                            Text(stop.windowText)
+                                .font(.caption.weight(.medium).monospacedDigit())
+                                .foregroundStyle(palette.ink)
+                            Spacer(minLength: 8)
+                            Text(stop.energyText)
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(stop.isAvailable ? palette.safe : palette.mutedInk)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(stop.windowText)
+                        .accessibilityValue(
+                            stop.isAvailable
+                                ? stop.energyText
+                                : pevLocalizedText("metric.availability.unavailable")
+                        )
+                        .accessibilityIdentifier("ride-detail.recharge-stop.\(stop.id)")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(palette.card)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(palette.border, lineWidth: palette.borderWidth)
+                        )
+                )
+            }
+
+            measurementGrid(cells: presentation.peakCells, columnsCount: columnsCount)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(palette.elevatedCard)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(palette.border, lineWidth: palette.borderWidth)
+                )
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ride-detail.measurements")
+    }
+
+    @ViewBuilder
+    private func measurementGrid(
+        cells: [RideDetailMeasurementCell],
+        columnsCount: Int
+    ) -> some View {
+        let rows = stride(from: 0, to: cells.count, by: columnsCount).map { start in
+            Array(cells[start..<min(start + columnsCount, cells.count)])
+        }
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, rowCells in
+                if rowIndex > 0 {
+                    Rectangle()
+                        .fill(palette.border)
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
+                }
+                HStack(spacing: 0) {
+                    ForEach(Array(rowCells.enumerated()), id: \.element.id) { colIndex, cell in
+                        if colIndex > 0 {
+                            Rectangle()
+                                .fill(palette.border)
+                                .frame(width: 1)
+                                .accessibilityHidden(true)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(cell.label)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(cell.value)
+                                .font(.subheadline.weight(.bold).monospacedDigit())
+                                .foregroundStyle(
+                                    cell.isSpikeWarning
+                                        ? palette.caution
+                                        : (cell.isAvailable ? palette.ink : palette.mutedInk)
+                                )
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let detail = cell.detail {
+                                Text(detail)
+                                    .font(.caption2.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(cell.isSpikeWarning ? palette.caution : palette.mutedInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(cell.label)
+                        .accessibilityValue(
+                            cell.isAvailable
+                                ? (cell.detail.map { "\(cell.value), \($0)" } ?? cell.value)
+                                : pevLocalizedText("metric.availability.unavailable")
+                        )
+                        .accessibilityIdentifier("ride-detail.measurement.\(cell.id)")
+                    }
+                    if rowCells.count < columnsCount {
+                        Spacer(minLength: 0)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(palette.card)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(palette.border, lineWidth: palette.borderWidth)
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}

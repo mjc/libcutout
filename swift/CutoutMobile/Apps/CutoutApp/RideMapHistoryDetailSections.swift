@@ -301,6 +301,7 @@ struct RideMapHistoryDetailSummary: View {
     @Binding var isApplyingCamera: Bool
     let detailTimeline: MobileRideDetailTimelineDto?
     let detailAggregates: MobileRideDetailTelemetryAggregatesDto?
+    let detailMeasurements: MobileRideMeasurementsDto?
     let timelineListeningEvents: [MobileRideDetailListeningEventInputDto]
     let timelineProjectionHandle: MobileRideDetailTimelineHandle?
     let videoRoutePoints: [MobileRideMapRouteDisplayPoint]
@@ -345,6 +346,7 @@ struct RideMapHistoryDetailSummary: View {
         isApplyingCamera: Binding<Bool>,
         detailTimeline: MobileRideDetailTimelineDto? = nil,
         detailAggregates: MobileRideDetailTelemetryAggregatesDto? = nil,
+        detailMeasurements: MobileRideMeasurementsDto? = nil,
         timelineListeningEvents: [MobileRideDetailListeningEventInputDto] = [],
         timelineProjectionHandle: MobileRideDetailTimelineHandle? = nil,
         videoRoutePoints: [MobileRideMapRouteDisplayPoint] = [],
@@ -384,6 +386,7 @@ struct RideMapHistoryDetailSummary: View {
         self._isApplyingCamera = isApplyingCamera
         self.detailTimeline = detailTimeline
         self.detailAggregates = detailAggregates
+        self.detailMeasurements = detailMeasurements
         self.timelineListeningEvents = timelineListeningEvents
         self.timelineProjectionHandle = timelineProjectionHandle
         self.videoRoutePoints = videoRoutePoints
@@ -441,6 +444,10 @@ struct RideMapHistoryDetailSummary: View {
                 }
                 if let detailAggregates {
                     RideDetailPeakTelemetrySection(aggregates: detailAggregates)
+                        .padding(.top, 4)
+                }
+                if detailMeasurements != nil || detailAggregates != nil {
+                    RideDetailMeasurementsSection(measurements: detailMeasurements)
                         .padding(.top, 4)
                 }
                 RideMapRouteTruthView(

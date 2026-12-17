@@ -1873,6 +1873,16 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
+    public func projectRideMeasurements(
+        rideID: String
+    ) throws -> MobileRideMeasurementsDto {
+        try withDatabase { database in
+            try database.projectRideMeasurements(
+                rideId: try ffiRideID(rideID)
+            )
+        }
+    }
+
     public func rideHistoryRollup(
         period: MobileRideHistoryPeriodDto,
         nowWallClockMs: UInt64,

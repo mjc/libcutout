@@ -44,6 +44,9 @@ protocol RideHistoryQuerying: Sendable {
         rideID: String,
         maxPoints: UInt32
     ) throws -> MobileProjectedRideDetailTimelineDto
+    func projectRideDetailMeasurements(
+        rideID: String
+    ) throws -> MobileRideMeasurementsDto?
     func rideHistoryRollup(
         period: MobileRideHistoryPeriodDto,
         nowWallClockMs: UInt64,
@@ -141,9 +144,22 @@ extension RideHistoryQuerying {
         _ = (rideIDs, maxPointsPerRide)
         return [:]
     }
+
+    func projectRideDetailMeasurements(
+        rideID: String
+    ) throws -> MobileRideMeasurementsDto? {
+        _ = rideID
+        return nil
+    }
 }
 
-extension MobileRideMapState: RideHistoryQuerying {}
+extension MobileRideMapState: RideHistoryQuerying {
+    func projectRideDetailMeasurements(
+        rideID: String
+    ) throws -> MobileRideMeasurementsDto? {
+        try projectRideMeasurements(rideID: rideID)
+    }
+}
 
 @MainActor
 @Observable
@@ -220,6 +236,7 @@ final class RideHistoryModel {
     private(set) var detailTimeline: MobileRideDetailTimelineDto?
     private(set) var detailTimelineOriginWallClockMs: UInt64 = 0
     private(set) var detailAggregates: MobileRideDetailTelemetryAggregatesDto?
+    private(set) var detailMeasurements: MobileRideMeasurementsDto?
     private(set) var detailAggregatesByRideID = [String: MobileRideDetailTelemetryAggregatesDto]()
     private(set) var routeThumbnailsByRideID = [String: [MobileRouteThumbnailPointDto]]()
     private var routeThumbnailPointCountsByRideID = [String: UInt64]()
@@ -533,7 +550,11 @@ final class RideHistoryModel {
                                     rideID: request.rideID,
                                     maxPoints: 600
                                 )
-                            return (projection, musicHistory, projectedTimeline)
+                            let projectedMeasurements: MobileRideMeasurementsDto? =
+                                try? state.projectRideDetailMeasurements(
+                                    rideID: request.rideID
+                                )
+                            return (projection, musicHistory, projectedTimeline, projectedMeasurements)
                         }
                     },
                     onCancel: {
@@ -542,7 +563,8 @@ final class RideHistoryModel {
                 guard let self,
                     self.admits(request, isCancelled: Task.isCancelled)
                 else { return }
-                let (projection, musicHistory, projectedTimeline) = result
+                let (projection, musicHistory, projectedTimeline, projectedMeasurements) = result
+                self.detailMeasurements = projectedMeasurements
                 self.cameraFitVersion &+= 1
                 self.detailCameraFitVersion &+= 1
                 self.routeError = nil
@@ -638,6 +660,7 @@ final class RideHistoryModel {
                 self.detailTimeline = nil
                 self.detailTimelineOriginWallClockMs = 0
                 self.detailAggregates = nil
+                self.detailMeasurements = nil
                 self.detailProjectionRideID = nil
                 self.detailRoutePresence = .emptyRide
                 self.replaceDisplayPoints([], truncated: false)
@@ -723,6 +746,7 @@ final class RideHistoryModel {
         detailTimeline = nil
         detailTimelineOriginWallClockMs = 0
         detailAggregates = nil
+        detailMeasurements = nil
         detailProjectionRideID = nil
         detailSourcePointsOmittedByBudget = false
         detailSourceSegmentsOmittedByBudget = false

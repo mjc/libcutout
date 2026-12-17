@@ -442,6 +442,7 @@ struct RideMapRouteView: View {
                 detailTimeline: history.detailTimeline,
                 detailTimelineOriginWallClockMs: history.detailTimelineOriginWallClockMs,
                 detailAggregates: history.detailAggregates,
+                detailMeasurements: history.detailMeasurements,
                 cameraRegion: history.detailCameraRegion,
                 endpointMetadata: history.detailEndpointMetadata,
                 segments: history.detailSegments,
