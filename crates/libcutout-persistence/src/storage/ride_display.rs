@@ -1,7 +1,7 @@
 use super::{Reply, StorageError};
 use cutout_core::{
-    HorizonScenePreferences, HorizonSeason, HorizonSkyTime, MAX_ALARM_HEADROOM_PERMILLE,
-    MIN_ALARM_HEADROOM_PERMILLE, RideDisplayPreferences, RideFaceStyle, RidePalette, VehicleKind,
+    HeadroomPermille, HorizonScenePreferences, HorizonSeason, HorizonSkyTime,
+    RideDisplayPreferences, RideDisplayTarget, RideFaceStyle, RidePalette, VehicleKind,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
@@ -158,21 +158,21 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
 
 pub(super) enum Command {
     LoadForDevice {
-        device_identity: String,
+        target: RideDisplayTarget,
         vehicle_kind: VehicleKind,
         reply: Reply<RideDisplayPreferences>,
     },
     SaveForDevice {
-        device_identity: String,
+        target: RideDisplayTarget,
         preferences: RideDisplayPreferences,
         reply: Reply<RideDisplayPreferences>,
     },
     LoadScene {
-        device_identity: String,
+        target: RideDisplayTarget,
         reply: Reply<HorizonScenePreferences>,
     },
     SaveScene {
-        device_identity: String,
+        target: RideDisplayTarget,
         preferences: HorizonScenePreferences,
         reply: Reply<HorizonScenePreferences>,
     },
@@ -181,47 +181,40 @@ pub(super) enum Command {
 pub(super) fn dispatch(connection: &mut Connection, command: Command) {
     match command {
         Command::LoadForDevice {
-            device_identity,
+            target,
             vehicle_kind,
             reply,
         } => {
-            let _ = reply.send(load_for_device(connection, &device_identity, vehicle_kind));
+            let _ = reply.send(load_for_device(connection, &target, vehicle_kind));
         }
         Command::SaveForDevice {
-            device_identity,
+            target,
             preferences,
             reply,
         } => {
-            let _ = reply.send(save_for_device(connection, &device_identity, preferences));
+            let _ = reply.send(save_for_device(connection, &target, preferences));
         }
-        Command::LoadScene {
-            device_identity,
-            reply,
-        } => {
-            let _ = reply.send(load_scene_for_device(connection, &device_identity));
+        Command::LoadScene { target, reply } => {
+            let _ = reply.send(load_scene_for_device(connection, &target));
         }
         Command::SaveScene {
-            device_identity,
+            target,
             preferences,
             reply,
         } => {
-            let _ = reply.send(save_scene_for_device(
-                connection,
-                &device_identity,
-                preferences,
-            ));
+            let _ = reply.send(save_scene_for_device(connection, &target, preferences));
         }
     }
 }
 
 fn load_scene_for_device(
     connection: &Connection,
-    device_identity: &str,
+    target: &RideDisplayTarget,
 ) -> Result<HorizonScenePreferences, StorageError> {
     let stored: Option<(String, String)> = connection
         .query_row(
             "SELECT season, sky_time FROM horizon_scene_preferences WHERE device_identity = ?1",
-            [device_identity],
+            [target.as_storage_key()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -246,13 +239,17 @@ fn load_scene_for_device(
 
 fn save_scene_for_device(
     connection: &Connection,
-    device_identity: &str,
+    target: &RideDisplayTarget,
     preferences: HorizonScenePreferences,
 ) -> Result<HorizonScenePreferences, StorageError> {
     let affected = connection.execute(
         "INSERT INTO horizon_scene_preferences (device_identity, season, sky_time) VALUES (?1, ?2, ?3)
          ON CONFLICT(device_identity) DO UPDATE SET season = excluded.season, sky_time = excluded.sky_time",
-        rusqlite::params![device_identity, preferences.season.storage_key(), preferences.sky_time.storage_key()],
+        rusqlite::params![
+            target.as_storage_key(),
+            preferences.season.storage_key(),
+            preferences.sky_time.storage_key()
+        ],
     )?;
     if affected == 1 {
         Ok(preferences)
@@ -260,9 +257,6 @@ fn save_scene_for_device(
         Err(StorageError::InvalidDatabaseIdentity)
     }
 }
-
-/// Shared fallback device key used for pre-connection Setup display edits.
-const DEFAULT_RIDE_DISPLAY_DEVICE_IDENTITY: &str = "default";
 
 struct StoredRideDisplayRow {
     face_style: String,
@@ -276,14 +270,14 @@ struct StoredRideDisplayRow {
 
 fn query_device_row(
     connection: &Connection,
-    device_identity: &str,
+    target: &RideDisplayTarget,
 ) -> Result<Option<StoredRideDisplayRow>, StorageError> {
     connection
         .query_row(
             "SELECT face_style, palette, tiles_csv, show_session_strip, show_estimated_range, use_metric_units, alarm_headroom_permille
                FROM ride_display_preferences
               WHERE device_identity = ?1",
-            [device_identity],
+            [target.as_storage_key()],
             |row| {
                 Ok(StoredRideDisplayRow {
                     face_style: row.get(0)?,
@@ -302,12 +296,12 @@ fn query_device_row(
 
 fn load_for_device(
     connection: &Connection,
-    device_identity: &str,
+    target: &RideDisplayTarget,
     vehicle_kind: VehicleKind,
 ) -> Result<RideDisplayPreferences, StorageError> {
-    let mut stored = query_device_row(connection, device_identity)?;
-    if stored.is_none() && device_identity != DEFAULT_RIDE_DISPLAY_DEVICE_IDENTITY {
-        stored = query_device_row(connection, DEFAULT_RIDE_DISPLAY_DEVICE_IDENTITY)?;
+    let mut stored = query_device_row(connection, target)?;
+    if stored.is_none() && !target.is_default() {
+        stored = query_device_row(connection, &RideDisplayTarget::Default)?;
     }
 
     let Some(row) = stored else {
@@ -339,20 +333,13 @@ fn load_for_device(
         row.show_estimated_range,
     )?;
     let use_metric_units = decode_flag("ride display use_metric_units", row.use_metric_units)?;
-    let alarm_headroom_permille = u16::try_from(row.alarm_headroom_permille).map_err(|_| {
-        StorageError::InvalidStoredValue {
+    let alarm_headroom = u16::try_from(row.alarm_headroom_permille)
+        .ok()
+        .and_then(HeadroomPermille::checked_alarm)
+        .ok_or_else(|| StorageError::InvalidStoredValue {
             field: "ride display alarm headroom",
             value: row.alarm_headroom_permille.to_string(),
-        }
-    })?;
-    if !(MIN_ALARM_HEADROOM_PERMILLE..=MAX_ALARM_HEADROOM_PERMILLE)
-        .contains(&alarm_headroom_permille)
-    {
-        return Err(StorageError::InvalidStoredValue {
-            field: "ride display alarm headroom",
-            value: row.alarm_headroom_permille.to_string(),
-        });
-    }
+        })?;
 
     Ok(RideDisplayPreferences {
         face_style,
@@ -361,13 +348,13 @@ fn load_for_device(
         show_session_strip,
         show_estimated_range,
         use_metric_units,
-        alarm_headroom_permille,
+        alarm_headroom_permille: alarm_headroom.as_permille(),
     })
 }
 
 fn save_for_device(
     connection: &Connection,
-    device_identity: &str,
+    target: &RideDisplayTarget,
     preferences: RideDisplayPreferences,
 ) -> Result<RideDisplayPreferences, StorageError> {
     let normalized = preferences.normalized();
@@ -386,14 +373,14 @@ fn save_for_device(
              use_metric_units = excluded.use_metric_units,
              alarm_headroom_permille = excluded.alarm_headroom_permille",
         rusqlite::params![
-            device_identity,
+            target.as_storage_key(),
             normalized.face_style.storage_key(),
             normalized.palette.storage_key(),
             tiles_csv,
             i64::from(normalized.show_session_strip),
             i64::from(normalized.show_estimated_range),
             i64::from(normalized.use_metric_units),
-            i64::from(normalized.alarm_headroom_permille),
+            i64::from(normalized.alarm_headroom().as_permille()),
         ],
     )?;
     if affected_rows == 1 {
@@ -411,5 +398,70 @@ fn decode_flag(field: &'static str, value: i64) -> Result<bool, StorageError> {
             field,
             value: value.to_string(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ride_display_target_round_trips_and_validates_headroom_bounds_in_sqlite() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        ensure_schema(&mut connection).unwrap();
+
+        let default_prefs =
+            RideDisplayPreferences::default_for_vehicle(VehicleKind::ElectricUnicycle)
+                .with_alarm_headroom(HeadroomPermille::clamped(900));
+        let saved_default =
+            save_for_device(&connection, &RideDisplayTarget::Default, default_prefs).unwrap();
+        assert_eq!(saved_default.alarm_headroom(), HeadroomPermille::MAX_ALARM);
+
+        let wheel_target = RideDisplayTarget::parse("  wheel-typed  ").unwrap();
+        assert_eq!(
+            load_for_device(&connection, &wheel_target, VehicleKind::ElectricUnicycle).unwrap(),
+            saved_default
+        );
+
+        let custom_prefs = RideDisplayPreferences {
+            palette: RidePalette::GraphiteSignal,
+            use_metric_units: true,
+            ..RideDisplayPreferences::default_for_vehicle(VehicleKind::Onewheel)
+        }
+        .with_alarm_headroom(HeadroomPermille::clamped(150));
+        let saved_wheel =
+            save_for_device(&connection, &wheel_target, custom_prefs.clone()).unwrap();
+        assert_eq!(saved_wheel, custom_prefs);
+        assert_eq!(
+            load_for_device(&connection, &wheel_target, VehicleKind::Onewheel).unwrap(),
+            saved_wheel
+        );
+
+        let scene = HorizonScenePreferences {
+            season: HorizonSeason::Autumn,
+            sky_time: HorizonSkyTime::Dusk,
+        };
+        assert_eq!(
+            save_scene_for_device(&connection, &wheel_target, scene).unwrap(),
+            scene
+        );
+        assert_eq!(
+            load_scene_for_device(&connection, &wheel_target).unwrap(),
+            scene
+        );
+
+        connection
+            .execute_batch(
+                "PRAGMA ignore_check_constraints = ON;
+                 UPDATE ride_display_preferences SET alarm_headroom_permille = 49 WHERE device_identity = 'wheel-typed';",
+            )
+            .unwrap();
+        assert!(matches!(
+            load_for_device(&connection, &wheel_target, VehicleKind::Onewheel),
+            Err(StorageError::InvalidStoredValue {
+                field: "ride display alarm headroom",
+                value,
+            }) if value == "49"
+        ));
     }
 }

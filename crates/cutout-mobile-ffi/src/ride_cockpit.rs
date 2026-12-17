@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cutout_core::{
     BatteryCurrent as CoreBatteryCurrent, BatteryLevel as CoreBatteryLevel,
-    DutyCycle as CoreDutyCycle, HeadroomTraceBuffer, HeadroomTracePoint, HeadroomTraceProjection,
-    HeadroomTrend, Measured, MonotonicTimestamp, Power as CorePower, RideDisplayPreferences,
-    RideFaceStyle, RidePalette, RideSessionPeaks, RideSessionPeaksTracker, RideTelemetryTileKind,
-    Speed as CoreSpeed, TelemetrySnapshot, Temperature as CoreTemperature, VehicleKind,
-    Voltage as CoreVoltage,
+    DutyCycle as CoreDutyCycle, HeadroomPermille, HeadroomTraceBuffer, HeadroomTracePoint,
+    HeadroomTraceProjection, HeadroomTrend, Measured, MonotonicTimestamp, Power as CorePower,
+    RideDisplayPreferences, RideDisplayTarget, RideFaceStyle, RidePalette, RideSessionPeaks,
+    RideSessionPeaksTracker, RideTelemetryTileKind, Speed as CoreSpeed, TelemetrySnapshot,
+    Temperature as CoreTemperature, VehicleKind, Voltage as CoreVoltage,
 };
 
 use crate::{
@@ -183,6 +183,7 @@ pub struct MobileRideDisplayPreferencesDto {
 
 impl From<RideDisplayPreferences> for MobileRideDisplayPreferencesDto {
     fn from(value: RideDisplayPreferences) -> Self {
+        let alarm_headroom_permille = value.alarm_headroom().as_permille();
         Self {
             face_style: value.face_style.into(),
             palette: value.palette.into(),
@@ -190,7 +191,7 @@ impl From<RideDisplayPreferences> for MobileRideDisplayPreferencesDto {
             show_session_strip: value.show_session_strip,
             show_estimated_range: value.show_estimated_range,
             use_metric_units: value.use_metric_units,
-            alarm_headroom_permille: value.alarm_headroom_permille,
+            alarm_headroom_permille,
         }
     }
 }
@@ -204,7 +205,8 @@ impl From<MobileRideDisplayPreferencesDto> for RideDisplayPreferences {
             show_session_strip: value.show_session_strip,
             show_estimated_range: value.show_estimated_range,
             use_metric_units: value.use_metric_units,
-            alarm_headroom_permille: value.alarm_headroom_permille,
+            alarm_headroom_permille: HeadroomPermille::alarm_clamped(value.alarm_headroom_permille)
+                .as_permille(),
         }
     }
 }
@@ -485,13 +487,14 @@ impl MobileRideCockpitTracker {
         stale_after_ms: u64,
         alarm_threshold_permille: u16,
     ) -> MobileHeadroomTraceProjectionDto {
+        let alarm_threshold = HeadroomPermille::alarm_clamped(alarm_threshold_permille);
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state
             .headroom_trace
             .project(
                 MonotonicTimestamp::from_milliseconds(now_ms),
                 stale_after_ms,
-                alarm_threshold_permille,
+                alarm_threshold.as_permille(),
             )
             .into()
     }
@@ -568,6 +571,12 @@ fn core_snapshot_for_cockpit(snapshot: &MobileTelemetrySnapshotDto) -> Telemetry
     core_snapshot
 }
 
+fn parse_ride_display_target(
+    device_identity: &str,
+) -> Result<RideDisplayTarget, MobileRideDatabaseError> {
+    RideDisplayTarget::parse(device_identity).ok_or(MobileRideDatabaseError::StorageFailure)
+}
+
 #[uniffi::export]
 impl RideDatabaseHandle {
     /// Loads durable Ride cockpit display preferences for one device identity, falling back to
@@ -585,8 +594,9 @@ impl RideDatabaseHandle {
         device_identity: String,
         vehicle_kind: MobileVehicleKindDto,
     ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
+        let target = parse_ride_display_target(&device_identity)?;
         self.inner
-            .ride_display_preferences(&device_identity, VehicleKind::from(vehicle_kind))
+            .ride_display_preferences_for_target(target, VehicleKind::from(vehicle_kind))
             .map(Into::into)
             .map_err(map_ride_database_error)
     }
@@ -606,9 +616,10 @@ impl RideDatabaseHandle {
         device_identity: String,
         preferences: MobileRideDisplayPreferencesDto,
     ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
+        let target = parse_ride_display_target(&device_identity)?;
         self.inner
-            .save_ride_display_preferences(
-                &device_identity,
+            .save_ride_display_preferences_for_target(
+                target,
                 RideDisplayPreferences::from(preferences),
             )
             .map(Into::into)
@@ -847,5 +858,50 @@ mod tests {
         });
         assert!(!hidden.show_estimated_range);
         assert!(hidden.show_session_strip);
+    }
+
+    #[test]
+    fn ride_display_preferences_validate_target_and_round_trip_through_database_handle() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let path = std::env::temp_dir().join(format!(
+            "cutout-ride-display-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+
+        assert_eq!(
+            db.ride_display_preferences("   ".to_owned(), MobileVehicleKindDto::ElectricUnicycle),
+            Err(MobileRideDatabaseError::StorageFailure)
+        );
+        assert_eq!(
+            db.save_ride_display_preferences(
+                String::new(),
+                mobile_default_ride_display_preferences(MobileVehicleKindDto::ElectricUnicycle)
+            ),
+            Err(MobileRideDatabaseError::StorageFailure)
+        );
+
+        let default_prefs = MobileRideDisplayPreferencesDto {
+            palette: MobileRidePaletteDto::GraphiteSignal,
+            alarm_headroom_permille: 10,
+            ..mobile_default_ride_display_preferences(MobileVehicleKindDto::ElectricUnicycle)
+        };
+        let saved_default = db
+            .save_ride_display_preferences("  default  ".to_owned(), default_prefs)
+            .unwrap();
+        assert_eq!(saved_default.alarm_headroom_permille, 50);
+
+        let loaded_for_new = db
+            .ride_display_preferences(
+                "  wheel-ffi  ".to_owned(),
+                MobileVehicleKindDto::ElectricUnicycle,
+            )
+            .unwrap();
+        assert_eq!(loaded_for_new, saved_default);
+
+        db.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
     }
 }

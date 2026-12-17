@@ -19,6 +19,9 @@ pub const HEADROOM_TRACE_COALESCE_MS: u64 = 100;
 /// Maximum retained samples inside one rolling headroom buffer.
 pub const MAX_HEADROOM_TRACE_SAMPLES: usize = 128;
 
+/// Maximum valid remaining headroom in permille (`100%` remaining).
+pub const MAX_HEADROOM_PERMILLE: u16 = 1_000;
+
 /// Minimum configurable remaining-headroom alarm marker in permille (5%).
 pub const MIN_ALARM_HEADROOM_PERMILLE: u16 = 50;
 
@@ -27,6 +30,148 @@ pub const MAX_ALARM_HEADROOM_PERMILLE: u16 = 500;
 
 /// Default remaining-headroom alarm marker in permille (20%, i.e. 80% PWM).
 pub const DEFAULT_ALARM_HEADROOM_PERMILLE: u16 = 200;
+
+/// Maximum UTF-8 character length permitted for a persisted Ride display target identity.
+pub const MAX_RIDE_DISPLAY_DEVICE_IDENTITY_CHARS: usize = 512;
+
+/// Canonical storage key representing the pre-connection shared `"default"` Ride profile.
+pub const DEFAULT_RIDE_DISPLAY_TARGET_KEY: &str = "default";
+
+/// Bounded remaining-headroom quantity in permille (`0..=1_000`).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct HeadroomPermille(u16);
+
+impl HeadroomPermille {
+    /// Minimum valid remaining headroom permille (`0`, i.e. 0%).
+    pub const MIN: Self = Self(0);
+
+    /// Maximum valid remaining headroom permille (`1_000`, i.e. 100%).
+    pub const MAX: Self = Self(MAX_HEADROOM_PERMILLE);
+
+    /// Minimum configurable visual-alarm threshold (`50`, i.e. 5%).
+    pub const MIN_ALARM: Self = Self(MIN_ALARM_HEADROOM_PERMILLE);
+
+    /// Maximum configurable visual-alarm threshold (`500`, i.e. 50%).
+    pub const MAX_ALARM: Self = Self(MAX_ALARM_HEADROOM_PERMILLE);
+
+    /// Default visual-alarm threshold (`200`, i.e. 20% headroom / 80% PWM).
+    pub const DEFAULT_ALARM: Self = Self(DEFAULT_ALARM_HEADROOM_PERMILLE);
+
+    /// Constructs a [`HeadroomPermille`] when `raw` lies within `0..=1_000`.
+    #[must_use]
+    pub const fn new(raw: u16) -> Option<Self> {
+        if raw <= MAX_HEADROOM_PERMILLE {
+            Some(Self(raw))
+        } else {
+            None
+        }
+    }
+
+    /// Clamps `raw` into the valid headroom domain `0..=1_000`.
+    #[must_use]
+    pub const fn clamped(raw: u16) -> Self {
+        if raw > MAX_HEADROOM_PERMILLE {
+            Self::MAX
+        } else {
+            Self(raw)
+        }
+    }
+
+    /// Constructs a [`HeadroomPermille`] when `raw` lies within the alarm range `50..=500`.
+    #[must_use]
+    pub const fn checked_alarm(raw: u16) -> Option<Self> {
+        if raw >= MIN_ALARM_HEADROOM_PERMILLE && raw <= MAX_ALARM_HEADROOM_PERMILLE {
+            Some(Self(raw))
+        } else {
+            None
+        }
+    }
+
+    /// Clamps `raw` into the configurable visual-alarm range `50..=500`.
+    #[must_use]
+    pub const fn alarm_clamped(raw: u16) -> Self {
+        if raw < MIN_ALARM_HEADROOM_PERMILLE {
+            Self::MIN_ALARM
+        } else if raw > MAX_ALARM_HEADROOM_PERMILLE {
+            Self::MAX_ALARM
+        } else {
+            Self(raw)
+        }
+    }
+
+    /// Clamps this value into the configurable visual-alarm range `50..=500`.
+    #[must_use]
+    pub const fn clamp_alarm(self) -> Self {
+        Self::alarm_clamped(self.0)
+    }
+
+    /// Returns the underlying permille value (`0..=1_000`).
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
+    /// Returns the underlying permille value (`0..=1_000`).
+    #[must_use]
+    pub const fn as_permille(self) -> u16 {
+        self.0
+    }
+}
+
+impl From<HeadroomPermille> for u16 {
+    fn from(value: HeadroomPermille) -> Self {
+        value.0
+    }
+}
+
+/// Typed target identifying either the shared `"default"` profile or one physical vehicle.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub enum RideDisplayTarget {
+    /// Shared fallback profile edited before connecting to a specific vehicle.
+    #[default]
+    Default,
+    /// Stable trimmed device identity (`1..=512` chars, excluding `"default"`).
+    Device(String),
+}
+
+impl RideDisplayTarget {
+    /// Parses a raw target string into a validated [`RideDisplayTarget`].
+    ///
+    /// Surrounding whitespace is trimmed. `"default"` maps to [`RideDisplayTarget::Default`],
+    /// blank strings or values exceeding `512` characters return `None`, and any other bounded
+    /// non-empty identity maps to [`RideDisplayTarget::Device`].
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > MAX_RIDE_DISPLAY_DEVICE_IDENTITY_CHARS {
+            return None;
+        }
+        if trimmed == DEFAULT_RIDE_DISPLAY_TARGET_KEY {
+            Some(Self::Default)
+        } else {
+            Some(Self::Device(trimmed.to_owned()))
+        }
+    }
+
+    /// Returns the canonical storage key (`"default"` for [`RideDisplayTarget::Default`], or the
+    /// device identity string for [`RideDisplayTarget::Device`]).
+    #[must_use]
+    pub fn as_storage_key(&self) -> &str {
+        match self {
+            Self::Default => DEFAULT_RIDE_DISPLAY_TARGET_KEY,
+            Self::Device(id) => id.as_str(),
+        }
+    }
+
+    /// Returns `true` when this target refers to the shared `"default"` profile.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        match self {
+            Self::Default => true,
+            Self::Device(_) => false,
+        }
+    }
+}
 
 /// Maximum number of telemetry tiles retained in one ride display configuration.
 pub const MAX_RIDE_TELEMETRY_TILES: usize = 12;
@@ -272,6 +417,19 @@ impl RideDisplayPreferences {
         }
     }
 
+    /// Returns the alarm headroom threshold clamped to the configurable `50..=500` domain.
+    #[must_use]
+    pub const fn alarm_headroom(&self) -> HeadroomPermille {
+        HeadroomPermille::alarm_clamped(self.alarm_headroom_permille)
+    }
+
+    /// Returns a copy of these preferences with the alarm headroom threshold clamped and updated.
+    #[must_use]
+    pub const fn with_alarm_headroom(mut self, threshold: HeadroomPermille) -> Self {
+        self.alarm_headroom_permille = threshold.clamp_alarm().as_permille();
+        self
+    }
+
     /// Deduplicates tiles, enforces the tile cap, and clamps the alarm headroom gate.
     #[must_use]
     pub fn normalized(self) -> Self {
@@ -291,9 +449,8 @@ impl RideDisplayPreferences {
             show_session_strip: self.show_session_strip,
             show_estimated_range: self.show_estimated_range,
             use_metric_units: self.use_metric_units,
-            alarm_headroom_permille: self
-                .alarm_headroom_permille
-                .clamp(MIN_ALARM_HEADROOM_PERMILLE, MAX_ALARM_HEADROOM_PERMILLE),
+            alarm_headroom_permille: HeadroomPermille::alarm_clamped(self.alarm_headroom_permille)
+                .as_permille(),
         }
     }
 
@@ -446,7 +603,7 @@ impl HeadroomTraceBuffer {
     /// latest observation separate so recovery surfaces immediately.
     pub fn record(&mut self, at: MonotonicTimestamp, headroom_permille: u16) {
         let at_ms = at.as_milliseconds();
-        let clamped = headroom_permille.min(1_000);
+        let clamped = HeadroomPermille::clamped(headroom_permille).as_permille();
         let is_rejected = match self.live_state {
             LiveHeadroomState::Empty => false,
             LiveHeadroomState::Live { at_ms: prev, .. } => at_ms < prev,
@@ -535,8 +692,8 @@ impl HeadroomTraceBuffer {
     ) -> HeadroomTraceProjection {
         let now_ms = now.as_milliseconds();
         let window_start = now_ms.saturating_sub(HEADROOM_TRACE_WINDOW_MS);
-        let alarm_threshold = alarm_threshold_permille
-            .clamp(MIN_ALARM_HEADROOM_PERMILLE, MAX_ALARM_HEADROOM_PERMILLE);
+        let alarm_threshold =
+            HeadroomPermille::alarm_clamped(alarm_threshold_permille).as_permille();
         let window_ms = u32::try_from(HEADROOM_TRACE_WINDOW_MS).unwrap_or(u32::MAX);
 
         let mut points = Vec::new();
@@ -1384,5 +1541,78 @@ mod tests {
             Some(RideFaceStyle::Horizon)
         );
         assert_eq!(RideFaceStyle::from_storage_key("unknown_face"), None);
+    }
+
+    #[test]
+    fn headroom_permille_enforces_domain_and_alarm_bounds() {
+        assert_eq!(HeadroomPermille::MIN.get(), 0);
+        assert_eq!(HeadroomPermille::MAX.get(), 1_000);
+        assert_eq!(HeadroomPermille::MIN_ALARM.as_permille(), 50);
+        assert_eq!(HeadroomPermille::MAX_ALARM.as_permille(), 500);
+        assert_eq!(HeadroomPermille::DEFAULT_ALARM.as_permille(), 200);
+
+        assert_eq!(HeadroomPermille::new(0), Some(HeadroomPermille::MIN));
+        assert_eq!(HeadroomPermille::new(1_000), Some(HeadroomPermille::MAX));
+        assert_eq!(HeadroomPermille::new(1_001), None);
+
+        assert_eq!(HeadroomPermille::clamped(0), HeadroomPermille::MIN);
+        assert_eq!(HeadroomPermille::clamped(1_500), HeadroomPermille::MAX);
+        assert_eq!(u16::from(HeadroomPermille::clamped(325)), 325);
+
+        assert_eq!(HeadroomPermille::checked_alarm(49), None);
+        assert_eq!(
+            HeadroomPermille::checked_alarm(50),
+            Some(HeadroomPermille::MIN_ALARM)
+        );
+        assert_eq!(
+            HeadroomPermille::checked_alarm(500),
+            Some(HeadroomPermille::MAX_ALARM)
+        );
+        assert_eq!(HeadroomPermille::checked_alarm(501), None);
+
+        assert_eq!(
+            HeadroomPermille::alarm_clamped(0),
+            HeadroomPermille::MIN_ALARM
+        );
+        assert_eq!(
+            HeadroomPermille::alarm_clamped(900),
+            HeadroomPermille::MAX_ALARM
+        );
+        assert_eq!(HeadroomPermille::clamped(900).clamp_alarm().get(), 500);
+
+        let updated = RideDisplayPreferences::default_for_vehicle(VehicleKind::ElectricUnicycle)
+            .with_alarm_headroom(HeadroomPermille::clamped(10));
+        assert_eq!(updated.alarm_headroom(), HeadroomPermille::MIN_ALARM);
+        assert_eq!(updated.alarm_headroom_permille, 50);
+    }
+
+    #[test]
+    fn ride_display_target_parses_default_and_bounded_device_identities() {
+        assert_eq!(
+            RideDisplayTarget::parse("default"),
+            Some(RideDisplayTarget::Default)
+        );
+        assert_eq!(
+            RideDisplayTarget::parse("  default \t "),
+            Some(RideDisplayTarget::Default)
+        );
+        assert!(RideDisplayTarget::Default.is_default());
+        assert_eq!(RideDisplayTarget::Default.as_storage_key(), "default");
+
+        let device = RideDisplayTarget::parse("  wheel-1  ").unwrap();
+        assert_eq!(device, RideDisplayTarget::Device("wheel-1".to_owned()));
+        assert!(!device.is_default());
+        assert_eq!(device.as_storage_key(), "wheel-1");
+
+        assert_eq!(RideDisplayTarget::parse(""), None);
+        assert_eq!(RideDisplayTarget::parse("   \n\t "), None);
+
+        let max_chars = "é".repeat(MAX_RIDE_DISPLAY_DEVICE_IDENTITY_CHARS);
+        assert_eq!(
+            RideDisplayTarget::parse(&max_chars),
+            Some(RideDisplayTarget::Device(max_chars))
+        );
+        let oversized = "é".repeat(MAX_RIDE_DISPLAY_DEVICE_IDENTITY_CHARS + 1);
+        assert_eq!(RideDisplayTarget::parse(&oversized), None);
     }
 }

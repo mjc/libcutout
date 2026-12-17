@@ -1250,6 +1250,30 @@ pub struct PevcapImportPreview {
     warnings: Arc<[PevcapImportWarning]>,
 }
 
+fn parse_ride_display_target(
+    device_identity: &str,
+) -> Result<cutout_core::RideDisplayTarget, StorageError> {
+    cutout_core::RideDisplayTarget::parse(device_identity).ok_or_else(|| {
+        StorageError::InvalidStoredValue {
+            field: "device identity",
+            value: device_identity
+                .trim()
+                .chars()
+                .take(MAX_STORED_TEXT_CHARS)
+                .collect(),
+        }
+    })
+}
+
+fn normalize_ride_display_target(
+    target: cutout_core::RideDisplayTarget,
+) -> Result<cutout_core::RideDisplayTarget, StorageError> {
+    match target {
+        cutout_core::RideDisplayTarget::Default => Ok(cutout_core::RideDisplayTarget::Default),
+        cutout_core::RideDisplayTarget::Device(raw) => parse_ride_display_target(&raw),
+    }
+}
+
 fn normalize_stored_text(value: &str, field: &'static str) -> Result<String, StorageError> {
     let value = value.trim();
     if value.is_empty() || value.chars().count() > MAX_STORED_TEXT_CHARS {
@@ -3893,10 +3917,25 @@ impl RideDatabase {
         device_identity: &str,
         vehicle_kind: cutout_core::VehicleKind,
     ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
-        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        let target = parse_ride_display_target(device_identity)?;
+        self.ride_display_preferences_for_target(target, vehicle_kind)
+    }
+
+    /// Loads per-device ride display preferences for a typed [`cutout_core::RideDisplayTarget`],
+    /// falling back to [`cutout_core::RideDisplayTarget::Default`] and then to
+    /// capability-appropriate vehicle-class defaults.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the target is invalid or stored values are corrupt.
+    pub fn ride_display_preferences_for_target(
+        &self,
+        target: cutout_core::RideDisplayTarget,
+        vehicle_kind: cutout_core::VehicleKind,
+    ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
+        let target = normalize_ride_display_target(target)?;
         self.request(|reply| {
             Command::RideDisplay(ride_display::Command::LoadForDevice {
-                device_identity,
+                target,
                 vehicle_kind,
                 reply,
             })
@@ -3913,10 +3952,24 @@ impl RideDatabase {
         device_identity: &str,
         preferences: cutout_core::RideDisplayPreferences,
     ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
-        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        let target = parse_ride_display_target(device_identity)?;
+        self.save_ride_display_preferences_for_target(target, preferences)
+    }
+
+    /// Atomically persists normalized per-device ride display preferences for a typed
+    /// [`cutout_core::RideDisplayTarget`] and returns the stored normalized configuration.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the target is invalid or the database cannot commit.
+    pub fn save_ride_display_preferences_for_target(
+        &self,
+        target: cutout_core::RideDisplayTarget,
+        preferences: cutout_core::RideDisplayPreferences,
+    ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
+        let target = normalize_ride_display_target(target)?;
         self.request(|reply| {
             Command::RideDisplay(ride_display::Command::SaveForDevice {
-                device_identity,
+                target,
                 preferences,
                 reply,
             })
@@ -3932,12 +3985,23 @@ impl RideDatabase {
         &self,
         device_identity: &str,
     ) -> Result<cutout_core::HorizonScenePreferences, StorageError> {
-        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        let target = parse_ride_display_target(device_identity)?;
+        self.horizon_scene_preferences_for_target(target)
+    }
+
+    /// Loads saved Horizon scene preferences for a typed [`cutout_core::RideDisplayTarget`],
+    /// defaulting to Summer at Sunset.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the target is invalid, the database is closed, or stored
+    /// values cannot be decoded.
+    pub fn horizon_scene_preferences_for_target(
+        &self,
+        target: cutout_core::RideDisplayTarget,
+    ) -> Result<cutout_core::HorizonScenePreferences, StorageError> {
+        let target = normalize_ride_display_target(target)?;
         self.request(|reply| {
-            Command::RideDisplay(ride_display::Command::LoadScene {
-                device_identity,
-                reply,
-            })
+            Command::RideDisplay(ride_display::Command::LoadScene { target, reply })
         })
     }
 
@@ -3951,10 +4015,25 @@ impl RideDatabase {
         device_identity: &str,
         preferences: cutout_core::HorizonScenePreferences,
     ) -> Result<cutout_core::HorizonScenePreferences, StorageError> {
-        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        let target = parse_ride_display_target(device_identity)?;
+        self.save_horizon_scene_preferences_for_target(target, preferences)
+    }
+
+    /// Persists Horizon season and sky-time preferences for a typed
+    /// [`cutout_core::RideDisplayTarget`].
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the target is invalid, the database is closed, or `SQLite`
+    /// cannot persist the preference row.
+    pub fn save_horizon_scene_preferences_for_target(
+        &self,
+        target: cutout_core::RideDisplayTarget,
+        preferences: cutout_core::HorizonScenePreferences,
+    ) -> Result<cutout_core::HorizonScenePreferences, StorageError> {
+        let target = normalize_ride_display_target(target)?;
         self.request(|reply| {
             Command::RideDisplay(ride_display::Command::SaveScene {
-                device_identity,
+                target,
                 preferences,
                 reply,
             })
