@@ -844,12 +844,10 @@ fn process_vesc_setting_handshake(
 }
 
 fn matches_accepted_or_queued(transport: Option<MobileSettingTransportStatusDto>) -> bool {
-    match transport {
-        Some(
-            MobileSettingTransportStatusDto::Accepted | MobileSettingTransportStatusDto::Queued,
-        ) => true,
-        _ => false,
-    }
+    transport.is_some_and(|status| {
+        status == MobileSettingTransportStatusDto::Accepted
+            || status == MobileSettingTransportStatusDto::Queued
+    })
 }
 
 #[derive(Clone, Copy)]

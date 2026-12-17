@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use crate::{
     ChargeMode, FootpadContactState, FootpadTelemetry, HeadroomTrend, RIDE_SESSION_STALE_AFTER,
-    RideOperatingState, RideWarning, VehicleKind,
+    RideOperatingState, RideWarning, Speed, VehicleKind,
 };
 
 /// Per-field observation timestamps retained while projecting mobile telemetry into Ride.
@@ -548,6 +548,25 @@ pub struct HorizonScenePreferences {
     pub season: HorizonSeason,
     /// Selected sky time.
     pub sky_time: HorizonSkyTime,
+}
+
+/// Whether a retained Refloat switch stop belongs in the live Ride warning banner.
+///
+/// Ready boards can keep the last dismount reason until the next engagement.
+/// Leave the diagnostic stop reason intact. Motion overrides a parked state.
+#[must_use]
+pub fn horizon_ride_shows_footpad_stop(
+    operating_state: RideOperatingState,
+    speed: Option<Speed>,
+) -> bool {
+    match operating_state {
+        RideOperatingState::Parked | RideOperatingState::Charging => {
+            speed.is_some_and(Speed::is_moving)
+        }
+        RideOperatingState::Riding | RideOperatingState::Standing | RideOperatingState::Unknown => {
+            true
+        }
+    }
 }
 
 /// Returns the Horizon layout for a vehicle class.
@@ -2174,6 +2193,35 @@ mod tests {
             }),
             HorizonRangeSlotDecision::Unavailable
         );
+    }
+
+    #[test]
+    fn footpad_stop_is_hidden_when_parked_or_charging_without_motion() {
+        for state in [RideOperatingState::Parked, RideOperatingState::Charging] {
+            for speed in [None, Some(0), Some(-1), Some(1), Some(499)] {
+                assert!(!horizon_ride_shows_footpad_stop(
+                    state,
+                    speed.map(Speed::from_millimetres_per_second),
+                ));
+            }
+            for speed in [-5_000, -500, 500, 5_000] {
+                assert!(horizon_ride_shows_footpad_stop(
+                    state,
+                    Some(Speed::from_millimetres_per_second(speed)),
+                ));
+            }
+        }
+        for state in [
+            RideOperatingState::Riding,
+            RideOperatingState::Standing,
+            RideOperatingState::Unknown,
+        ] {
+            assert!(horizon_ride_shows_footpad_stop(
+                state,
+                Some(Speed::from_millimetres_per_second(0)),
+            ));
+            assert!(horizon_ride_shows_footpad_stop(state, None));
+        }
     }
 
     #[test]

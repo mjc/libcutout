@@ -10,6 +10,7 @@ use cutout_core::{
     RideDisplayPreferences, RideDisplayTarget, RideFaceStyle, RidePalette, RideSessionPeaks,
     RideSessionPeaksTracker, RideTelemetryTileKind, Speed as CoreSpeed, TelemetrySnapshot,
     Temperature as CoreTemperature, VehicleKind, Voltage as CoreVoltage,
+    horizon_ride_shows_footpad_stop,
 };
 
 use crate::{
@@ -28,13 +29,10 @@ pub fn mobile_ride_shows_footpad_stop(
     operating_state: crate::RideOperatingState,
     speed_mm_per_s: Option<i32>,
 ) -> bool {
-    use crate::RideOperatingState::{Charging, Parked, Riding, Standing, Unknown};
-    match operating_state {
-        Parked | Charging => speed_mm_per_s
-            .map(CoreSpeed::from_millimetres_per_second)
-            .is_some_and(CoreSpeed::is_moving),
-        Riding | Standing | Unknown => true,
-    }
+    horizon_ride_shows_footpad_stop(
+        crate::core_ride_operating_state(operating_state),
+        speed_mm_per_s.map(CoreSpeed::from_millimetres_per_second),
+    )
 }
 
 /// Configurable primary Ride instrument presentation.

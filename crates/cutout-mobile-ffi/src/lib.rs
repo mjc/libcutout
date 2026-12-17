@@ -3499,13 +3499,9 @@ impl CutoutSessionStateHandle {
         device_identity: String,
         headroom_percent: u8,
     ) -> Result<MobilePhoneAlarmActionsDto, MobilePhoneAlarmError> {
-        let Some(duty_percent) = 100_u8.checked_sub(headroom_percent) else {
-            return Err(MobilePhoneAlarmError::InvalidPwmHeadroomThreshold);
-        };
-        if duty_percent == 0 {
-            return Err(MobilePhoneAlarmError::InvalidPwmHeadroomThreshold);
-        }
-        self.set_phone_alarm_pwm_duty_percent(device_identity, duty_percent)
+        let threshold =
+            cutout_core::PwmDutyAlarmThreshold::from_headroom_percent(headroom_percent)?;
+        self.set_phone_alarm_pwm_duty_percent(device_identity, threshold.duty_percent())
     }
 
     /// Updates native notification capability and returns deliveries invalidated by the change.
@@ -4325,7 +4321,6 @@ pub fn mobile_conflicting_discovery_candidate(
 #[must_use]
 #[allow(
     clippy::needless_pass_by_value,
-    clippy::too_many_lines,
     reason = "UniFFI exports owned records"
 )]
 #[uniffi::export]
@@ -4446,202 +4441,111 @@ pub fn mobile_discovery_candidate_from_detection_resolution(
         );
     }
 
-    if match resolution.protocol_family.as_ref() {
-        Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet) => true,
-        _ => false,
-    } {
-        return DiscoveryCandidate {
-            platform_identifier,
-            display_name,
-            product_category: "Electric unicycle".to_owned(),
-            evidence: "Veteran/NOSFET protocol family".to_owned(),
-            detail: "Veteran/NOSFET protocol detected; model identity probe required".to_owned(),
-            is_picker_candidate: true,
-            support: DiscoveryCandidateSupport::ProbeRecommended,
-            recommended_action: DiscoveryCandidateSupport::ProbeRecommended.recommended_action(),
-            section: DiscoveryCandidateSupport::ProbeRecommended.picker_section(),
-            connection_route: None,
-            electric_unicycle_model: None,
-            protocol_family: None,
-            disabled_reason: Some("Veteran/NOSFET model identity probe required".to_owned()),
-        };
-    }
-
-    if match resolution.protocol_family.as_ref() {
-        Some(MobileProtocolFamilyDto::Vesc) => true,
-        _ => false,
-    } {
-        return DiscoveryCandidate {
-            platform_identifier,
-            display_name,
-            product_category: "VESC controller".to_owned(),
-            evidence: "VESC protocol family".to_owned(),
-            detail: "Vehicle type is still unknown.".to_owned(),
-            is_picker_candidate: true,
-            support: DiscoveryCandidateSupport::Supported,
-            recommended_action: DiscoveryCandidateSupport::Supported.recommended_action(),
-            section: DiscoveryCandidateSupport::Supported.picker_section(),
-            connection_route: None,
-            electric_unicycle_model: None,
-            protocol_family: Some(MobileProtocolFamilyDto::Vesc),
-            disabled_reason: None,
-        };
-    }
-
-    if match resolution.protocol_family.as_ref() {
-        Some(MobileProtocolFamilyDto::Backfire) => true,
-        _ => false,
-    } {
-        return DiscoveryCandidate {
-            platform_identifier,
-            display_name,
-            product_category: "Electric skateboard".to_owned(),
-            evidence: "Backfire telemetry report".to_owned(),
-            detail: "Read-only battery, pack voltage, trip and odometer.".to_owned(),
-            is_picker_candidate: true,
-            support: DiscoveryCandidateSupport::Supported,
-            recommended_action: DiscoveryCandidateSupport::Supported.recommended_action(),
-            section: DiscoveryCandidateSupport::Supported.picker_section(),
-            connection_route: Some(DiscoveryConnectionRoute::Eskate),
-            electric_unicycle_model: None,
-            protocol_family: Some(MobileProtocolFamilyDto::Backfire),
-            disabled_reason: None,
-        };
-    }
-
-    if resolution.protocol_family == Some(MobileProtocolFamilyDto::Catalog) {
-        let Some(descriptor) = resolution
-            .catalog_protocol_id
-            .as_deref()
-            .and_then(cutout_protocols::find_protocol_descriptor)
-        else {
+    match resolution.protocol_family {
+        Some(MobileProtocolFamilyDto::VeteranLeaperkimNosfet) => {
             return DiscoveryCandidate {
                 platform_identifier,
                 display_name,
-                product_category: "Catalog device".to_owned(),
-                evidence: "Unresolved catalog protocol".to_owned(),
-                detail: "Detected catalog protocol is missing a registered descriptor.".to_owned(),
-                is_picker_candidate: false,
-                support: DiscoveryCandidateSupport::Unsupported,
-                recommended_action: DiscoveryCandidateSupport::Unsupported.recommended_action(),
-                section: DiscoveryCandidateSupport::Unsupported.picker_section(),
+                product_category: "Electric unicycle".to_owned(),
+                evidence: "Veteran/NOSFET protocol family".to_owned(),
+                detail: "Veteran/NOSFET protocol detected; model identity probe required"
+                    .to_owned(),
+                is_picker_candidate: true,
+                support: DiscoveryCandidateSupport::ProbeRecommended,
+                recommended_action: DiscoveryCandidateSupport::ProbeRecommended
+                    .recommended_action(),
+                section: DiscoveryCandidateSupport::ProbeRecommended.picker_section(),
                 connection_route: None,
                 electric_unicycle_model: None,
-                protocol_family: Some(MobileProtocolFamilyDto::Catalog),
-                disabled_reason: Some("Catalog protocol identity is unresolved".to_owned()),
+                protocol_family: None,
+                disabled_reason: Some("Veteran/NOSFET model identity probe required".to_owned()),
             };
-        };
-        let (product_category, connection_route) =
-            match (descriptor.endpoint_role, descriptor.inherent_vehicle_kind) {
-                (cutout_protocols::ProtocolEndpointRole::StandaloneBms, _) => ("Smart BMS", None),
-                (cutout_protocols::ProtocolEndpointRole::Bridge, _) => ("Telemetry bridge", None),
-                (cutout_protocols::ProtocolEndpointRole::CyclingSensor, _) => {
-                    ("Cycling sensor", None)
-                }
-                (cutout_protocols::ProtocolEndpointRole::Controller, None) => {
-                    ("Motor controller", None)
-                }
-                (_, Some(cutout_protocols::VehicleKind::ElectricUnicycle)) => (
-                    "Electric unicycle",
-                    Some(DiscoveryConnectionRoute::ElectricUnicycle),
-                ),
-                (_, Some(cutout_protocols::VehicleKind::Onewheel)) => {
-                    ("Float board", Some(DiscoveryConnectionRoute::Onewheel))
-                }
-                (_, Some(cutout_protocols::VehicleKind::Eskate)) => (
-                    "Electric skateboard",
-                    Some(DiscoveryConnectionRoute::Eskate),
-                ),
-                (_, Some(cutout_protocols::VehicleKind::Scooter)) => {
-                    ("Electric scooter", Some(DiscoveryConnectionRoute::Scooter))
-                }
-                (_, Some(cutout_protocols::VehicleKind::Ebike)) => ("Electric bike", None),
-                (_, Some(cutout_protocols::VehicleKind::Emoto)) => ("Electric motorcycle", None),
-                (_, Some(cutout_protocols::VehicleKind::Unknown) | None) => {
-                    ("Electric vehicle", None)
-                }
+        }
+        Some(MobileProtocolFamilyDto::Vesc) => {
+            return DiscoveryCandidate {
+                platform_identifier,
+                display_name,
+                product_category: "VESC controller".to_owned(),
+                evidence: "VESC protocol family".to_owned(),
+                detail: "Vehicle type is still unknown.".to_owned(),
+                is_picker_candidate: true,
+                support: DiscoveryCandidateSupport::Supported,
+                recommended_action: DiscoveryCandidateSupport::Supported.recommended_action(),
+                section: DiscoveryCandidateSupport::Supported.picker_section(),
+                connection_route: None,
+                electric_unicycle_model: None,
+                protocol_family: Some(MobileProtocolFamilyDto::Vesc),
+                disabled_reason: None,
             };
-        return DiscoveryCandidate {
-            platform_identifier,
-            display_name,
-            product_category: product_category.to_owned(),
-            evidence: format!("{} telemetry", descriptor.display_name),
-            detail: format!("Read-only {} protocol confirmed.", descriptor.display_name),
-            is_picker_candidate: true,
-            support: DiscoveryCandidateSupport::Supported,
-            recommended_action: DiscoveryCandidateSupport::Supported.recommended_action(),
-            section: DiscoveryCandidateSupport::Supported.picker_section(),
-            connection_route,
-            electric_unicycle_model: None,
-            protocol_family: Some(MobileProtocolFamilyDto::Catalog),
-            disabled_reason: None,
-        };
-    }
-
-    if (match resolution.protocol_family.as_ref() {
-        Some(MobileProtocolFamilyDto::BegodeGotway) => true,
-        _ => false,
-    }) && resolution.missing_probe_response.is_none()
-        && resolution.malformed_probe_response.is_none()
-        && resolution.model_banner.is_none()
-    {
-        return DiscoveryCandidate {
-            platform_identifier,
-            display_name,
-            product_category: "Electric unicycle".to_owned(),
-            evidence: "Begode/Gotway protocol family".to_owned(),
-            detail: "Begode/Gotway protocol detected; model identity probe required".to_owned(),
-            is_picker_candidate: true,
-            support: DiscoveryCandidateSupport::ProbeRecommended,
-            recommended_action: DiscoveryCandidateSupport::ProbeRecommended.recommended_action(),
-            section: DiscoveryCandidateSupport::ProbeRecommended.picker_section(),
-            connection_route: None,
-            electric_unicycle_model: None,
-            protocol_family: None,
-            disabled_reason: Some("Begode/Gotway model identity probe required".to_owned()),
-        };
+        }
+        Some(MobileProtocolFamilyDto::Backfire) => {
+            return DiscoveryCandidate {
+                platform_identifier,
+                display_name,
+                product_category: "Electric skateboard".to_owned(),
+                evidence: "Backfire telemetry report".to_owned(),
+                detail: "Read-only battery, pack voltage, trip and odometer.".to_owned(),
+                is_picker_candidate: true,
+                support: DiscoveryCandidateSupport::Supported,
+                recommended_action: DiscoveryCandidateSupport::Supported.recommended_action(),
+                section: DiscoveryCandidateSupport::Supported.picker_section(),
+                connection_route: Some(DiscoveryConnectionRoute::Eskate),
+                electric_unicycle_model: None,
+                protocol_family: Some(MobileProtocolFamilyDto::Backfire),
+                disabled_reason: None,
+            };
+        }
+        Some(MobileProtocolFamilyDto::Catalog) => {
+            return catalog_discovery_candidate(
+                platform_identifier,
+                display_name,
+                resolution.catalog_protocol_id.as_deref(),
+            );
+        }
+        Some(MobileProtocolFamilyDto::BegodeGotway)
+            if resolution.missing_probe_response.is_none()
+                && resolution.malformed_probe_response.is_none()
+                && resolution.model_banner.is_none() =>
+        {
+            return DiscoveryCandidate {
+                platform_identifier,
+                display_name,
+                product_category: "Electric unicycle".to_owned(),
+                evidence: "Begode/Gotway protocol family".to_owned(),
+                detail: "Begode/Gotway protocol detected; model identity probe required".to_owned(),
+                is_picker_candidate: true,
+                support: DiscoveryCandidateSupport::ProbeRecommended,
+                recommended_action: DiscoveryCandidateSupport::ProbeRecommended
+                    .recommended_action(),
+                section: DiscoveryCandidateSupport::ProbeRecommended.picker_section(),
+                connection_route: None,
+                electric_unicycle_model: None,
+                protocol_family: None,
+                disabled_reason: Some("Begode/Gotway model identity probe required".to_owned()),
+            };
+        }
+        Some(MobileProtocolFamilyDto::BegodeGotway) | None => {}
     }
 
     mobile_discovery_candidate_from_begode_identity_probe(
         platform_identifier,
         display_name,
         MobileBegodeIdentityProbeDto {
-            reported_model: match (
-                resolution.missing_probe_response,
-                resolution.malformed_probe_response,
-            ) {
-                (Some(MobilePendingProbeDto::BegodeName), _)
-                | (_, Some(MobilePendingProbeDto::BegodeName)) => None,
-                _ => resolution
-                    .model_banner
-                    .as_deref()
-                    .and_then(|banner| std::str::from_utf8(banner).ok())
-                    .map(ToOwned::to_owned),
-            },
-            reported_code_name: match (
-                resolution.missing_probe_response,
-                resolution.malformed_probe_response,
-            ) {
-                (Some(MobilePendingProbeDto::BegodeFirmware), _)
-                | (_, Some(MobilePendingProbeDto::BegodeFirmware)) => None,
-                _ => resolution
-                    .firmware_banner
-                    .as_deref()
-                    .and_then(|banner| std::str::from_utf8(banner).ok())
-                    .map(ToOwned::to_owned),
-            },
-            reported_imu: match (
-                resolution.missing_probe_response,
-                resolution.malformed_probe_response,
-            ) {
-                (Some(MobilePendingProbeDto::BegodeImu), _)
-                | (_, Some(MobilePendingProbeDto::BegodeImu)) => None,
-                _ => resolution
-                    .imu_banner
-                    .as_deref()
-                    .and_then(|banner| std::str::from_utf8(banner).ok())
-                    .map(ToOwned::to_owned),
-            },
+            reported_model: begode_probe_banner(
+                &resolution,
+                MobilePendingProbeDto::BegodeName,
+                resolution.model_banner.as_deref(),
+            ),
+            reported_code_name: begode_probe_banner(
+                &resolution,
+                MobilePendingProbeDto::BegodeFirmware,
+                resolution.firmware_banner.as_deref(),
+            ),
+            reported_imu: begode_probe_banner(
+                &resolution,
+                MobilePendingProbeDto::BegodeImu,
+                resolution.imu_banner.as_deref(),
+            ),
             reported_firmware_version: None,
             reported_serial: None,
             nominal_voltage_hint_mv: None,
@@ -4649,6 +4553,87 @@ pub fn mobile_discovery_candidate_from_detection_resolution(
             malformed_probe_response: resolution.malformed_probe_response,
         },
     )
+}
+
+fn begode_probe_banner(
+    resolution: &DeviceDetectionResolutionRecord,
+    probe: MobilePendingProbeDto,
+    banner: Option<&[u8]>,
+) -> Option<String> {
+    if resolution.missing_probe_response == Some(probe)
+        || resolution.malformed_probe_response == Some(probe)
+    {
+        return None;
+    }
+    banner
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .map(ToOwned::to_owned)
+}
+
+fn catalog_discovery_candidate(
+    platform_identifier: String,
+    display_name: String,
+    catalog_protocol_id: Option<&str>,
+) -> DiscoveryCandidate {
+    let Some(descriptor) = catalog_protocol_id.and_then(cutout_protocols::find_protocol_descriptor)
+    else {
+        return DiscoveryCandidate {
+            platform_identifier,
+            display_name,
+            product_category: "Catalog device".to_owned(),
+            evidence: "Unresolved catalog protocol".to_owned(),
+            detail: "Detected catalog protocol is missing a registered descriptor.".to_owned(),
+            is_picker_candidate: false,
+            support: DiscoveryCandidateSupport::Unsupported,
+            recommended_action: DiscoveryCandidateSupport::Unsupported.recommended_action(),
+            section: DiscoveryCandidateSupport::Unsupported.picker_section(),
+            connection_route: None,
+            electric_unicycle_model: None,
+            protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+            disabled_reason: Some("Catalog protocol identity is unresolved".to_owned()),
+        };
+    };
+    let (product_category, connection_route) =
+        match (descriptor.endpoint_role, descriptor.inherent_vehicle_kind) {
+            (cutout_protocols::ProtocolEndpointRole::StandaloneBms, _) => ("Smart BMS", None),
+            (cutout_protocols::ProtocolEndpointRole::Bridge, _) => ("Telemetry bridge", None),
+            (cutout_protocols::ProtocolEndpointRole::CyclingSensor, _) => ("Cycling sensor", None),
+            (cutout_protocols::ProtocolEndpointRole::Controller, None) => {
+                ("Motor controller", None)
+            }
+            (_, Some(cutout_protocols::VehicleKind::ElectricUnicycle)) => (
+                "Electric unicycle",
+                Some(DiscoveryConnectionRoute::ElectricUnicycle),
+            ),
+            (_, Some(cutout_protocols::VehicleKind::Onewheel)) => {
+                ("Float board", Some(DiscoveryConnectionRoute::Onewheel))
+            }
+            (_, Some(cutout_protocols::VehicleKind::Eskate)) => (
+                "Electric skateboard",
+                Some(DiscoveryConnectionRoute::Eskate),
+            ),
+            (_, Some(cutout_protocols::VehicleKind::Scooter)) => {
+                ("Electric scooter", Some(DiscoveryConnectionRoute::Scooter))
+            }
+            (_, Some(cutout_protocols::VehicleKind::Ebike)) => ("Electric bike", None),
+            (_, Some(cutout_protocols::VehicleKind::Emoto)) => ("Electric motorcycle", None),
+            (_, Some(cutout_protocols::VehicleKind::Unknown) | None) => ("Electric vehicle", None),
+        };
+    DiscoveryCandidate {
+        platform_identifier,
+        display_name,
+        product_category: product_category.to_owned(),
+        evidence: format!("{} telemetry", descriptor.display_name),
+        detail: format!("Read-only {} protocol confirmed.", descriptor.display_name),
+        is_picker_candidate: true,
+        support: DiscoveryCandidateSupport::Supported,
+        recommended_action: DiscoveryCandidateSupport::Supported.recommended_action(),
+        section: DiscoveryCandidateSupport::Supported.picker_section(),
+        connection_route,
+        electric_unicycle_model: None,
+        protocol_family: Some(MobileProtocolFamilyDto::Catalog),
+        disabled_reason: None,
+    }
 }
 
 /// Resolve the closest supported model after the normal detector has exhausted its probes.
@@ -11883,7 +11868,6 @@ fn millimetres_to_meters(value: u64) -> f64 {
     }
 }
 
-#[allow(clippy::missing_errors_doc)]
 fn map_ride_map_error(error: &MobileRideDatabaseError) -> MobileRideMapCoreErrorDto {
     match error {
         MobileRideDatabaseError::InvalidMusicInput(message) => {
@@ -13870,10 +13854,12 @@ fn map_start_recording_error(
 fn is_unknown_recording_storage_outcome(
     error: &cutout_application::ride_recording::RideRecordingError,
 ) -> bool {
+    use cutout_application::ride_recording::RideRecordingError;
+    use persistence::StorageError;
+
     match error {
-        cutout_application::ride_recording::RideRecordingError::Storage(
-            persistence::StorageError::ResponseDropped
-            | persistence::StorageError::DeadlineExceeded,
+        RideRecordingError::Storage(
+            StorageError::ResponseDropped | StorageError::DeadlineExceeded,
         ) => true,
         _ => false,
     }
@@ -16574,13 +16560,7 @@ fn power_flow_from_current(
     observed_at: Option<MonotonicTimestamp>,
     now: Option<MonotonicTimestamp>,
 ) -> PowerFlowDirection {
-    let state = match operating_state {
-        RideOperatingState::Unknown => CoreRideOperatingState::Unknown,
-        RideOperatingState::Parked => CoreRideOperatingState::Parked,
-        RideOperatingState::Standing => CoreRideOperatingState::Standing,
-        RideOperatingState::Riding => CoreRideOperatingState::Riding,
-        RideOperatingState::Charging => CoreRideOperatingState::Charging,
-    };
+    let state = core_ride_operating_state(operating_state);
     match CoreBatteryCurrent::from(current.value).power_flow_fresh(state, observed_at, now) {
         CorePowerFlowDirection::Discharge => PowerFlowDirection::Discharge,
         CorePowerFlowDirection::Zero => PowerFlowDirection::Zero,
@@ -16854,7 +16834,7 @@ fn core_rider_dashboard_input(
     }
 }
 
-fn core_ride_operating_state(state: RideOperatingState) -> CoreRideOperatingState {
+pub(crate) const fn core_ride_operating_state(state: RideOperatingState) -> CoreRideOperatingState {
     match state {
         RideOperatingState::Unknown => CoreRideOperatingState::Unknown,
         RideOperatingState::Parked => CoreRideOperatingState::Parked,

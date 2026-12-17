@@ -35,6 +35,24 @@ impl PwmDutyAlarmThreshold {
         }
     }
 
+    /// Creates a threshold from unused PWM headroom percent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhoneAlarmManagerError::InvalidPwmHeadroomThreshold`] unless `headroom_percent`
+    /// is 0 through 99.
+    pub const fn from_headroom_percent(
+        headroom_percent: u8,
+    ) -> Result<Self, PhoneAlarmManagerError> {
+        if headroom_percent < 100 {
+            Ok(Self(100 - headroom_percent))
+        } else {
+            Err(PhoneAlarmManagerError::InvalidPwmHeadroomThreshold(
+                headroom_percent,
+            ))
+        }
+    }
+
     /// Returns consumed PWM duty percent.
     #[must_use]
     pub const fn duty_percent(self) -> u8 {
@@ -97,6 +115,22 @@ impl PhoneAlarmPreferences {
         Ok(Self {
             enabled,
             pwm_duty_threshold: PwmDutyAlarmThreshold::new(duty_percent)?,
+        })
+    }
+
+    /// Creates validated phone alarm preferences from unused PWM headroom percent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PhoneAlarmManagerError::InvalidPwmHeadroomThreshold`] unless headroom is 0
+    /// through 99 percent.
+    pub fn from_headroom_percent(
+        enabled: bool,
+        headroom_percent: u8,
+    ) -> Result<Self, PhoneAlarmManagerError> {
+        Ok(Self {
+            enabled,
+            pwm_duty_threshold: PwmDutyAlarmThreshold::from_headroom_percent(headroom_percent)?,
         })
     }
 
@@ -647,13 +681,10 @@ impl PhoneAlarmManager {
         &mut self,
         headroom_percent: u8,
     ) -> Result<(), PhoneAlarmManagerError> {
-        if headroom_percent >= 100 {
-            return Err(PhoneAlarmManagerError::InvalidPwmHeadroomThreshold(
-                headroom_percent,
-            ));
-        }
-        let duty_percent = 100 - headroom_percent;
-        self.set_duty_percent(duty_percent)
+        let threshold = PwmDutyAlarmThreshold::from_headroom_percent(headroom_percent)?;
+        self.update_active_preferences(|preferences| {
+            preferences.pwm_duty_threshold = threshold;
+        })
     }
 
     /// Reserves every independent delivery due for the active device.
@@ -801,6 +832,42 @@ mod tests {
             0
         );
         assert!(PwmDutyAlarmThreshold::new(101).is_err());
+    }
+
+    #[test]
+    fn pwm_threshold_and_preferences_invert_and_validate_headroom_percent() {
+        let threshold = PwmDutyAlarmThreshold::from_headroom_percent(20).unwrap();
+        assert_eq!(threshold.duty_percent(), 80);
+        assert_eq!(threshold.headroom_percent(), 20);
+        assert_eq!(
+            PwmDutyAlarmThreshold::from_headroom_percent(0)
+                .unwrap()
+                .duty_percent(),
+            100
+        );
+        assert_eq!(
+            PwmDutyAlarmThreshold::from_headroom_percent(99)
+                .unwrap()
+                .duty_percent(),
+            1
+        );
+        assert_eq!(
+            PwmDutyAlarmThreshold::from_headroom_percent(100),
+            Err(PhoneAlarmManagerError::InvalidPwmHeadroomThreshold(100))
+        );
+        assert_eq!(
+            PwmDutyAlarmThreshold::from_headroom_percent(255),
+            Err(PhoneAlarmManagerError::InvalidPwmHeadroomThreshold(255))
+        );
+
+        let preferences = PhoneAlarmPreferences::from_headroom_percent(true, 15).unwrap();
+        assert!(preferences.enabled());
+        assert_eq!(preferences.duty_percent(), 85);
+        assert_eq!(preferences.headroom_percent(), 15);
+        assert_eq!(
+            PhoneAlarmPreferences::from_headroom_percent(false, 100),
+            Err(PhoneAlarmManagerError::InvalidPwmHeadroomThreshold(100))
+        );
     }
 
     #[test]
