@@ -145,7 +145,9 @@ struct ConnectionAccessibilityAnnouncements {
         case .failed:
             guard !hasAnnouncedFailure else { return nil }
             hasAnnouncedFailure = true
-        default: break
+        case .bluetoothPermissionDenied, .bluetoothUnavailable, .scanning, .connecting, .discoveringServices,
+            .subscribing:
+            break
         }
         return phase.accessibilityAnnouncement
     }

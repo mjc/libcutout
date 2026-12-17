@@ -47,7 +47,8 @@ struct EucRideScreenView: View {
         if rideState.operatingState == .charging {
             switch rideState.chargeEstimate.kind {
             case .full, .balancing: return rideState.chargeEstimate.displayValue
-            default: return pevLocalizedText("euc.status.charging")
+            case .collectingSamples, .available, .unavailable, .stale, .failed:
+                return pevLocalizedText("euc.status.charging")
             }
         }
         if !headroomIsStale, rideState.warningState.severity == .reduceAcceleration {

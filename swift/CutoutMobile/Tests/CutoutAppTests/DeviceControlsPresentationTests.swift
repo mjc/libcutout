@@ -5,6 +5,19 @@ import XCTest
 @testable import CutoutApp
 
 final class DeviceControlsPresentationTests: XCTestCase {
+    func testNumericSettingHelpersCrossTheFFIBoundary() {
+        XCTAssertEqual(mobileSettingFormatFixed(value: 5, precision: 2), "0.05")
+        XCTAssertEqual(mobileSettingParseFixed(text: " -12.0 ", precision: 1), -120)
+        XCTAssertNil(mobileSettingParseFixed(text: "1.25", precision: 1))
+        XCTAssertEqual(
+            mobileSettingStepNumber(minimum: 0, maximum: 100, step: 10, editorStep: 3, current: 18, increasing: true),
+            20)
+        XCTAssertEqual(mobileSettingSliderMaximum(minimum: 0, maximum: 100, editorStep: 3), 34)
+        XCTAssertEqual(mobileSettingSliderProgress(minimum: 0, maximum: 100, editorStep: 10, value: 50), 5)
+        XCTAssertEqual(mobileSettingSliderValue(minimum: 0, maximum: 100, editorStep: 10, progress: 5), 50)
+        XCTAssertEqual(mobileSettingKphToMmPerS(value: 18, precision: 1), 500)
+    }
+
     func testPWMDutyKeepsWireValueAndOffDistinctFromUnknown() {
         let control = DeviceSettingControl.number(
             minimum: 10, maximum: 90, step: 1, editorStep: 1, precision: 0, unit: .pwmDutyPercent, canDisable: true)

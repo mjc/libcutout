@@ -62,7 +62,7 @@ struct DevicePickerView: View {
         switch connectionPhase {
         case .bluetoothPermissionDenied, .bluetoothUnavailable:
             true
-        default:
+        case .starting, .scanning, .connecting, .discoveringServices, .subscribing, .live, .failed, nil:
             false
         }
     }

@@ -1,6 +1,7 @@
 import CutoutMobile
 import CutoutMobileFFI
 import Foundation
+import OSLog
 import Observation
 import SwiftUI
 
@@ -860,7 +861,7 @@ struct VescRideRouteView: View {
                 if let disconnect {
                     HorizonPrimaryButton(localizedAppText("device.type.back_to_connect"), action: disconnect)
                 }
-            default:
+            case .notRequested?, .queued?, .awaitingResponse?, .responseExpired?, .resolved?, nil:
                 ProgressView()
                 Text(localizedAppText("device.type.discovery_pending"))
             }
@@ -1117,6 +1118,7 @@ extension MelkLightingPeripheralState {
 @MainActor
 @Observable
 final class LightingRouteModel {
+    private static let logger = Logger(subsystem: "lol.cutout.app", category: "lighting")
 
     private let session: any MelkLightingPeripheralSessionProtocol
     private let persistence: LightingAccessoryPersistence
@@ -1306,7 +1308,7 @@ final class LightingRouteModel {
         state.blue = blue
         let sent: Bool
         if !wasSolid {
-            sent = (try? session.applyState(state)) == true
+            sent = sendSessionCommand("applyState(solidColor)") { try session.applyState(state) }
         } else {
             sent = session.setSolidColor(red: red, green: green, blue: blue)
         }
@@ -1341,7 +1343,7 @@ final class LightingRouteModel {
     func setBrightness(_ percentage: UInt8) -> Bool {
         var state = requestedState
         state.brightness = percentage
-        guard (try? session.setBrightness(percentage)) == true else {
+        guard sendSessionCommand("setBrightness", { try session.setBrightness(percentage) }) else {
             controlError = localizedAppText("lighting.error.brightness_not_ready")
             return false
         }
@@ -1364,7 +1366,11 @@ final class LightingRouteModel {
         state.green = green
         state.blue = blue
         state.playback = .solid
-        return (try? session.applyState(state)) == true
+        guard sendSessionCommand("applyState(previewSolidColor)", { try session.applyState(state) }) else {
+            controlError = localizedAppText("lighting.error.color_not_ready")
+            return false
+        }
+        return true
     }
 
     func setPlayback(_ playback: MobileLightingPlaybackDto) {
@@ -1399,7 +1405,7 @@ final class LightingRouteModel {
     }
 
     private func applyState(_ state: MobileMelkLightingRestoreStateDto) {
-        guard (try? session.applyState(state)) == true else {
+        guard sendSessionCommand("applyState", { try session.applyState(state) }) else {
             controlError = localizedAppText("lighting.error.state_failed")
             return
         }
@@ -1420,7 +1426,7 @@ final class LightingRouteModel {
             hour: UInt8(hour), minute: UInt8(minute), second: UInt8(second),
             weekday: UInt8((weekday + 5) % 7 + 1)
         )
-        guard (try? session.setSchedule(schedule, clock: clock)) == true else {
+        guard sendSessionCommand("setSchedule", { try session.setSchedule(schedule, clock: clock) }) else {
             controlError = localizedAppText("lighting.error.schedule_failed")
             return false
         }
@@ -1433,31 +1439,51 @@ final class LightingRouteModel {
     func markConfirmed() {
         guard commandStatus == .requested, pendingCommandScope != .none else { return }
         guard session.markLastCommandConfirmed() else { return }
-        commandStatus = .confirmed
         switch pendingCommandScope {
         case .none:
             break
         case .power:
-            confirmPartialState(field: .power)
+            commandStatus = confirmPartialState(field: .power) ? .confirmed : .unconfirmed
         case .color:
-            confirmPartialState(field: .color)
+            commandStatus = confirmPartialState(field: .color) ? .confirmed : .unconfirmed
         case .brightness:
-            confirmPartialState(field: .brightness)
+            commandStatus = confirmPartialState(field: .brightness) ? .confirmed : .unconfirmed
         case .effectSpeed:
-            confirmPartialState(field: .effectSpeed)
+            commandStatus = confirmPartialState(field: .effectSpeed) ? .confirmed : .unconfirmed
         case .schedule:
             persistence.markScheduleConfirmed()
+            commandStatus = .confirmed
         case .completeState:
-            try? persistence.confirm(requestedState)
+            do {
+                try persistence.confirm(requestedState)
+                commandStatus = .confirmed
+            } catch {
+                Self.logger.error(
+                    "Failed to persist lighting confirmation: \(String(describing: error), privacy: .public)"
+                )
+                persistence.markUnconfirmed()
+                commandStatus = .unconfirmed
+                controlError = localizedAppText("lighting.error.state_failed")
+            }
         }
         pendingCommandScope = .none
         restoreAttempted = true
     }
 
-    private func confirmPartialState(field: MobileRgbLightingPartialStateDto) {
-        guard (try? persistence.confirmPartialState(requestedState, field: field)) == true else {
+    private func confirmPartialState(field: MobileRgbLightingPartialStateDto) -> Bool {
+        do {
+            guard try persistence.confirmPartialState(requestedState, field: field) else {
+                persistence.markUnconfirmed()
+                return true
+            }
+            return true
+        } catch {
+            Self.logger.error(
+                "Failed to confirm partial lighting state (\(String(describing: field), privacy: .public)): \(String(describing: error), privacy: .public)"
+            )
             persistence.markUnconfirmed()
-            return
+            controlError = localizedAppText("lighting.error.state_failed")
+            return false
         }
     }
 
@@ -1544,8 +1570,16 @@ final class LightingRouteModel {
     func saveAccessoryName(_ alias: String) {
         guard canEditMetadata else { return }
         let trimmed = alias.trimmingCharacters(in: .whitespacesAndNewlines)
-        try? persistence.setAlias(trimmed.isEmpty ? nil : trimmed)
-        accessoryAlias = persistence.alias
+        do {
+            try persistence.setAlias(trimmed.isEmpty ? nil : trimmed)
+            accessoryAlias = persistence.alias
+            controlError = nil
+        } catch {
+            Self.logger.error(
+                "Failed to save lighting accessory alias: \(String(describing: error), privacy: .public)"
+            )
+            controlError = localizedAppText("lighting.error.state_failed")
+        }
     }
 
     func selectVehicle(_ identifier: String?) {
@@ -1588,7 +1622,7 @@ final class LightingRouteModel {
         switch connectionState {
         case .disconnected, .failed:
             true
-        default:
+        case .idle, .scanning, .connecting, .retrying, .discovering, .ready:
             false
         }
     }
@@ -1653,8 +1687,27 @@ final class LightingRouteModel {
         presets = persistence.presets
     }
 
+    private func sendSessionCommand(_ operation: String, _ body: () throws -> Bool) -> Bool {
+        do {
+            return try body()
+        } catch {
+            Self.logger.error(
+                "Lighting command '\(operation, privacy: .public)' failed: \(String(describing: error), privacy: .public)"
+            )
+            return false
+        }
+    }
+
     private func updatePersistedRequestedState() {
-        try? persistence.updateRequestedState(requestedState)
+        do {
+            try persistence.updateRequestedState(requestedState)
+        } catch {
+            Self.logger.error(
+                "Failed to persist requested lighting state: \(String(describing: error), privacy: .public)"
+            )
+            persistence.markUnconfirmed()
+            controlError = localizedAppText("lighting.error.state_failed")
+        }
     }
 
     private func restoreIfEligible() {
@@ -1675,7 +1728,17 @@ final class LightingRouteModel {
             return
         }
         restoreAttempted = true
-        guard (try? session.applyState(candidate.requestedState)) == true else {
+        let sent: Bool
+        do {
+            sent = try session.applyState(candidate.requestedState)
+        } catch {
+            Self.logger.error(
+                "Failed to apply restored lighting state: \(String(describing: error), privacy: .public)"
+            )
+            controlError = localizedAppText("lighting.error.state_failed")
+            sent = false
+        }
+        guard sent else {
             restoreAttempted = false
             return
         }
@@ -1712,7 +1775,8 @@ extension MelkLightingPeripheralState {
         case .ready: "checkmark.circle"
         case .failed: "exclamationmark.triangle"
         case .disconnected: "bolt.horizontal.circle"
-        default: "antenna.radiowaves.left.and.right"
+        case .idle, .scanning, .connecting, .retrying, .discovering:
+            "antenna.radiowaves.left.and.right"
         }
     }
 }

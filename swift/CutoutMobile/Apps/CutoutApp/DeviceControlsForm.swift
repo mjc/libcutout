@@ -474,17 +474,42 @@ private struct DeviceSettingRow: View {
                         : AnyLayout(HStackLayout(spacing: 12))
                     layout {
                         if minimum < maximum, step > 0, editorStep > 0 {
+                            let sliderMax = mobileSettingSliderMaximum(
+                                minimum: minimum,
+                                maximum: maximum,
+                                editorStep: UInt32(editorStep)
+                            )
                             Slider(
                                 value: Binding(
                                     get: {
                                         if case .number(let value) = draft ?? state?.current {
-                                            return Double(min(max(value, minimum), maximum))
+                                            return Double(
+                                                mobileSettingSliderProgress(
+                                                    minimum: minimum,
+                                                    maximum: maximum,
+                                                    editorStep: UInt32(editorStep),
+                                                    value: value
+                                                )
+                                            )
                                         }
-                                        return Double(minimum)
+                                        return 0
                                     },
-                                    set: { value in
-                                        edit(.number(value: Int32(value.rounded())))
-                                    }), in: Double(minimum)...Double(maximum), step: Double(editorStep)
+                                    set: { progress in
+                                        let clamped =
+                                            progress.isFinite
+                                            ? UInt16(min(max(progress.rounded(), 0), Double(sliderMax)))
+                                            : 0
+                                        edit(
+                                            .number(
+                                                value: mobileSettingSliderValue(
+                                                    minimum: minimum,
+                                                    maximum: maximum,
+                                                    editorStep: UInt32(editorStep),
+                                                    progress: clamped
+                                                )
+                                            )
+                                        )
+                                    }), in: 0...Double(sliderMax), step: 1
                             )
                             .accessibilityLabel(localizedAppText(descriptor.labelKey))
                             .accessibilityValue(displayedValue)
@@ -974,36 +999,25 @@ enum DeviceControlPresentation {
         // Unknown wheel state is not a default. Do not manufacture the
         // minimum as a first draft from a +/− tap. Explicit Off is a known
         // value, so it can step back onto the numeric lattice.
-        let source = draft ?? current
-        let value: Int32
-        switch source {
+        let currentNumber: Int32?
+        switch draft ?? current {
         case .number(let number):
-            value = number
+            currentNumber = number
         case .disabled:
-            return .number(value: minimum)
+            currentNumber = nil
         case .boolean, .choice, nil:
             return nil
         }
-        let lower = Int64(minimum)
-        let wireStep = Int64(step)
-        let editorIncrement = Int64(editorStep)
-        let lastIndex = (Int64(maximum) - lower) / wireStep
-        let offset = Int64(value) - lower
-        let isWireRepresentable = offset >= 0 && offset % wireStep == 0
-        let index: Int64
-        if isWireRepresentable {
-            let target = offset + (increasing ? editorIncrement : -editorIncrement)
-            if increasing {
-                index = target <= 0 ? 0 : (target + wireStep - 1) / wireStep
-            } else {
-                index = target < 0 ? 0 : target / wireStep
-            }
-        } else if increasing {
-            index = offset < 0 ? 0 : (offset + wireStep - 1) / wireStep
-        } else {
-            index = offset <= 0 ? 0 : (offset - 1) / wireStep
-        }
-        return .number(value: Int32(lower + min(max(index, 0), lastIndex) * wireStep))
+        return .number(
+            value: mobileSettingStepNumber(
+                minimum: minimum,
+                maximum: maximum,
+                step: UInt32(step),
+                editorStep: UInt32(editorStep),
+                current: currentNumber,
+                increasing: increasing
+            )
+        )
     }
 
     static func options(_ control: DeviceSettingControl) -> [DeviceSettingValue] {
@@ -1035,15 +1049,20 @@ enum DeviceControlPresentation {
             return localizedAppText(choice.labelKey)
         case .number(let value):
             guard case .number(_, _, _, _, let precision, let unit, _) = control else { return String(value) }
-            let amount = Double(value) / pow(10, Double(precision))
-            let text = amount.formatted(.number.precision(.fractionLength(Int(precision))))
+            if case .kilometresPerHour = unit {
+                let speed = SpeedReadout(
+                    millimetersPerSecond: mobileSettingKphToMmPerS(value: value, precision: precision))
+                return "\(speed.displayValue) \(speed.displayUnit)"
+            }
+            let fixed = mobileSettingFormatFixed(value: value, precision: precision)
+            let text =
+                Decimal(string: fixed, locale: Locale(identifier: "en_US_POSIX"))?
+                .formatted(.number.precision(.fractionLength(Int(precision)))) ?? fixed
             switch unit {
             case .pwmDutyPercent, .percent: return "\(text)%"
-            case .kilometresPerHour:
-                let speed = SpeedReadout(millimetersPerSecond: Int32((amount / 3.6 * 1_000).rounded()))
-                return "\(speed.displayValue) \(speed.displayUnit)"
+            case .kilometresPerHour: return text
             case .degrees: return "\(text)°"
-            case .level: return text
+            case .level, .scalar, .raw: return text
             case .seconds: return "\(text) s"
             case .minutes: return "\(text) min"
             case .volts: return "\(text) V"
@@ -1051,13 +1070,11 @@ enum DeviceControlPresentation {
             case .hertz: return "\(text) Hz"
             case .degreesPerSecond: return "\(text)°/s"
             case .celsius: return "\(text)°C"
-            case .scalar: return text
             case .watts: return "\(text) W"
             case .milliseconds: return "\(text) ms"
             case .revolutionsPerMinute: return "\(text) rpm"
             case .millimetres: return "\(text) mm"
             case .ampHours: return "\(text) Ah"
-            case .raw: return text
             }
         }
     }
