@@ -650,6 +650,9 @@ final class CutoutAppModel {
             guard let self, let driver, self.demoDriver === driver else { return }
             self.device.displayState = displayState
             self.observeCockpitTelemetry(from: displayState)
+            #if os(iOS)
+                self.watch?.publish()
+            #endif
         }
         driver.onDeviceSessionSnapshotChange = { [weak self, weak driver] snapshot in
             guard let self, let driver, self.demoDriver === driver else { return }
@@ -703,6 +706,9 @@ final class CutoutAppModel {
         device.displayState = driver.displayState
         phoneDrive.refresh()
         driver.start()
+        #if os(iOS)
+            watch?.publish(force: true)
+        #endif
     }
 
     func exitDemoSession(restorePickerState: Bool = true) {
@@ -723,6 +729,9 @@ final class CutoutAppModel {
             device.displayState = RideDisplayState()
             phoneDrive.refresh()
             refreshRideDisplayPreferencesForActiveDevice(force: true)
+            #if os(iOS)
+                watch?.publish(force: true)
+            #endif
         }
     }
 
@@ -837,6 +846,9 @@ final class CutoutAppModel {
         isRideDisplayPreferencesLoading = false
         rideDisplayPreferencesError = nil
         rideDisplayPreferencesLoadError = nil
+        #if os(iOS)
+            watch?.publish(force: true)
+        #endif
         if let demoDriver {
             demoDriver.alarmHeadroomPermille = normalized.alarmHeadroomPermille
             return
@@ -2989,50 +3001,50 @@ final class CutoutAppModel {
         func startWatch() {
             watch = WatchPublisher { [weak self] in self?.watchFrame() }
         }
-
-        func watchFrame() -> WatchSnapshot {
-            let now = Date()
-            let useMetric = rideDisplayPreferences.useMetricUnits
-            var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
-            frame.authorized = phoneAlarmAuthorization.capability.canSchedule
-            frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
-            frame.alarmLimit = phoneAlarmSettings.map { Int($0.pwmDutyPercent) }
-            if let ride = currentRecordingSnapshot, ride.state.isOpen, let selectedRideIdentifier,
-                recordingMatchesConnectedVehicle(
-                    associatedVehicle: ride.associatedVehicle, connectedPlatformId: selectedRideIdentifier)
-            {
-                frame.setRide(ride, useMetricUnits: useMetric)
-            }
-            switch phase {
-            case .live where !isRecordOnlyCapture:
-                let displayed = latestPlatformDisplayState ?? displayState
-                var vehicleKind = currentCockpitVehicleKind
-                if vehicleKind == .unknown,
-                    device.deviceSessionSnapshot?.identity?.vescApplication == .refloat
-                        || displayed.telemetry?.footpad != nil
-                {
-                    vehicleKind = .onewheel
-                }
-                frame.setTelemetry(
-                    displayed,
-                    now: core.now(),
-                    board: device.deviceSessionSnapshot?.identity?.protocol == .vesc,
-                    vehicleKind: vehicleKind,
-                    useMetricUnits: useMetric,
-                    alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille)
-                let peaks = cockpitSessionPeaks
-                frame.minimum = peaks.minHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }
-                frame.peak = peaks.maxSpeedMmPerS.map {
-                    RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetric)
-                        + " " + RideUnits.speedUnit(useMetricUnits: useMetric)
-                }
-            case .failed, .bluetoothUnavailable, .bluetoothPermissionDenied: frame.state = .disconnected
-            case .connecting, .discoveringServices, .subscribing: frame.state = .connecting
-            default: break
-            }
-            return frame
-        }
     #endif
+
+    func watchFrame() -> WatchSnapshot {
+        let now = Date()
+        let useMetric = rideDisplayPreferences.useMetricUnits
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        frame.authorized = phoneAlarmAuthorization.capability.canSchedule
+        frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
+        frame.alarmLimit = phoneAlarmSettings.map { Int($0.pwmDutyPercent) }
+        if let ride = currentRecordingSnapshot, ride.state.isOpen, let selectedRideIdentifier,
+            recordingMatchesConnectedVehicle(
+                associatedVehicle: ride.associatedVehicle, connectedPlatformId: selectedRideIdentifier)
+        {
+            frame.setRide(ride, useMetricUnits: useMetric)
+        }
+        switch phase {
+        case .live where !isRecordOnlyCapture:
+            let displayed = latestPlatformDisplayState ?? displayState
+            var vehicleKind = currentCockpitVehicleKind
+            if vehicleKind == .unknown,
+                device.deviceSessionSnapshot?.identity?.vescApplication == .refloat
+                    || displayed.telemetry?.footpad != nil
+            {
+                vehicleKind = .onewheel
+            }
+            frame.setTelemetry(
+                displayed,
+                now: demoDriver?.now() ?? core.now(),
+                board: device.deviceSessionSnapshot?.identity?.protocol == .vesc,
+                vehicleKind: vehicleKind,
+                useMetricUnits: useMetric,
+                alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille)
+            let peaks = cockpitSessionPeaks
+            frame.minimum = peaks.minHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }
+            frame.peak = peaks.maxSpeedMmPerS.map {
+                RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetric)
+                    + " " + RideUnits.speedUnit(useMetricUnits: useMetric)
+            }
+        case .failed, .bluetoothUnavailable, .bluetoothPermissionDenied: frame.state = .disconnected
+        case .connecting, .discoveringServices, .subscribing: frame.state = .connecting
+        default: break
+        }
+        return frame
+    }
 
     private func currentLiveActivitySnapshot() -> LiveActivityRideSnapshot? {
         let displayed = latestPlatformDisplayState ?? displayState

@@ -5451,4 +5451,57 @@ extension CutoutAppModelTests {
         XCTAssertEqual(freshReady.label, .ready)
         XCTAssertFalse(freshReady.isRestoredTransition)
     }
+
+    @MainActor
+    func testDemoSessionProducesFreshWatchFrameAndUnitPreferenceToggle() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver, garageDatabase: database)
+        model.start()
+        await model.waitForRideDisplayPreferences()
+
+        model.startDemoSession(profile: .electricUnicycle, baseMonotonicMs: 50_000)
+        model.demoStep(toMs: 24_000)
+
+        let metricPrefs = MobileRideDisplayPreferencesDto(
+            faceStyle: .horizon,
+            palette: .graphiteSignal,
+            tiles: [.packVoltage, .batteryCurrent, .motorCurrent, .controllerTemperature],
+            showSessionStrip: true,
+            showEstimatedRange: true,
+            useMetricUnits: true,
+            alarmHeadroomPermille: 200
+        )
+        model.saveRideDisplayPreferences(metricPrefs)
+        await model.waitForRideDisplayPreferences()
+
+        let metricFrame = model.watchFrame()
+        XCTAssertEqual(metricFrame.state, .live)
+        XCTAssertTrue(metricFrame.fresh(at: Date()))
+        XCTAssertEqual(metricFrame.rideMode, .balance)
+        XCTAssertEqual(metricFrame.unit, "km/h")
+        XCTAssertNotNil(metricFrame.speed)
+
+        let imperialPrefs = MobileRideDisplayPreferencesDto(
+            faceStyle: .horizon,
+            palette: .graphiteSignal,
+            tiles: [.packVoltage, .batteryCurrent, .motorCurrent, .controllerTemperature],
+            showSessionStrip: true,
+            showEstimatedRange: true,
+            useMetricUnits: false,
+            alarmHeadroomPermille: 250
+        )
+        model.saveRideDisplayPreferences(imperialPrefs)
+        await model.waitForRideDisplayPreferences()
+
+        let imperialFrame = model.watchFrame()
+        XCTAssertEqual(imperialFrame.state, .live)
+        XCTAssertEqual(imperialFrame.unit, "mph")
+
+        model.startDemoSession(profile: .electricSkateboard)
+        XCTAssertEqual(model.watchFrame().rideMode, .drive)
+
+        model.exitDemoSession()
+        XCTAssertNotEqual(model.watchFrame().state, .live)
+    }
 }

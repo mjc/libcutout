@@ -252,9 +252,39 @@ struct WatchHorizonRideView: View {
         GeometryReader { geometry in
             let w = max(1, geometry.size.width)
             let h = max(1, geometry.size.height)
-            let u = min(w / 210.0, h / 248.0)
+            let u = w / 210.0
+            let v = min(u, h / 190.0)
 
-            ZStack {
+            VStack(spacing: 0) {
+                headerRow(u: max(0.76, u))
+                    .padding(.top, 2 * v)
+                    .padding(.horizontal, 10 * u)
+
+                Spacer(minLength: 2)
+
+                heroBlock(u: u, v: v)
+
+                if let alert = activeAlert {
+                    badgePill(
+                        alert.title, fill: alert.critical ? WatchHorizonPalette.red : WatchHorizonPalette.amber,
+                        textColor: WatchHorizonPalette.alertInk, u: max(0.76, v)
+                    )
+                    .padding(.top, 4 * v)
+                } else if reconnected {
+                    badgePill(
+                        "Back online", fill: WatchHorizonPalette.recoveredPill, textColor: WatchHorizonPalette.ink,
+                        u: max(0.76, v)
+                    )
+                    .padding(.top, 4 * v)
+                }
+
+                Spacer(minLength: 4 * v)
+
+                bottomPair(u: max(0.76, v))
+                    .padding(.bottom, 4 * v)
+            }
+            .foregroundStyle(WatchHorizonPalette.ink)
+            .background {
                 WatchHorizonMountainView(
                     preset: preset,
                     sunRadius: frame.isParked ? 26 : 17,
@@ -267,36 +297,8 @@ struct WatchHorizonRideView: View {
                     reduceMotion: reduceMotion
                 )
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: reconnected)
-
-                VStack(spacing: 0) {
-                    headerRow(u: u)
-                        .padding(.top, 8 * u)
-                        .padding(.horizontal, 14 * u)
-
-                    heroBlock(u: u)
-                        .padding(.top, 10 * u)
-
-                    if let alert = activeAlert {
-                        badgePill(
-                            alert.title, fill: alert.critical ? WatchHorizonPalette.red : WatchHorizonPalette.amber,
-                            textColor: WatchHorizonPalette.alertInk, u: u
-                        )
-                        .padding(.top, 8 * u)
-                    } else if reconnected {
-                        badgePill(
-                            "Back online", fill: WatchHorizonPalette.recoveredPill, textColor: WatchHorizonPalette.ink,
-                            u: u
-                        )
-                        .padding(.top, 8 * u)
-                    }
-
-                    Spacer(minLength: 4 * u)
-
-                    bottomPair(u: u)
-                        .padding(.bottom, 12 * u)
-                }
+                .ignoresSafeArea()
             }
-            .foregroundStyle(WatchHorizonPalette.ink)
             .overlay {
                 if let alert = activeAlert {
                     let tone = alert.critical ? WatchHorizonPalette.red : WatchHorizonPalette.amber
@@ -311,7 +313,6 @@ struct WatchHorizonRideView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .ignoresSafeArea()
         }
     }
 
@@ -335,15 +336,15 @@ struct WatchHorizonRideView: View {
     }
 
     @ViewBuilder
-    private func heroBlock(u: CGFloat) -> some View {
+    private func heroBlock(u: CGFloat, v: CGFloat) -> some View {
         if frame.isParked {
-            VStack(spacing: 2 * u) {
+            VStack(spacing: 2 * v) {
                 Text("Parked")
-                    .font(.system(size: 40 * u, weight: .semibold, design: .rounded))
+                    .font(.system(size: max(28, 40 * v), weight: .semibold, design: .rounded))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 Text(parkedSubtitle)
-                    .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                    .font(.system(size: max(12, 15 * v), weight: .semibold, design: .rounded))
                     .foregroundStyle(WatchHorizonPalette.ink)
             }
             .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
@@ -352,14 +353,14 @@ struct WatchHorizonRideView: View {
             let speedText = frame.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—"
             let unitBase = frame.unit.isEmpty ? "mph" : frame.unit
             let subtitle = frame.isBalancing ? "\(unitBase) · Balancing" : unitBase
-            VStack(spacing: -4 * u) {
+            VStack(spacing: -4 * v) {
                 Text(speedText)
-                    .font(.system(size: 74 * u, weight: .bold, design: .rounded))
+                    .font(.system(size: max(46, 68 * v), weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .minimumScaleFactor(0.55)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(size: 16 * u, weight: .semibold, design: .rounded))
+                    .font(.system(size: max(12.5, 16 * v), weight: .semibold, design: .rounded))
                     .minimumScaleFactor(0.75)
                     .lineLimit(1)
             }
@@ -464,9 +465,81 @@ struct WatchHorizonChargeView: View {
         GeometryReader { geometry in
             let w = max(1, geometry.size.width)
             let h = max(1, geometry.size.height)
-            let u = min(w / 210.0, h / 248.0)
+            let u = w / 210.0
+            let v = min(u, h / 190.0)
 
-            ZStack {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Charge")
+                        .font(.system(size: max(12, 15 * u), weight: .semibold, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.green)
+                    Spacer()
+                }
+                .padding(.top, 2 * v)
+                .padding(.horizontal, 10 * u)
+
+                Spacer(minLength: 2)
+
+                ZStack(alignment: .bottom) {
+                    Canvas { context, size in
+                        let sx = size.width / 168.0
+                        let sy = size.height / 66.0
+                        let cu = min(sx, sy)
+                        let arcTransform = CGAffineTransform(translationX: -21, y: -39)
+                            .concatenating(CGAffineTransform(scaleX: sx, y: sy))
+                        let arc = WatchHorizonGeometry.chargeArcPath.applying(arcTransform)
+                        context.stroke(
+                            arc,
+                            with: .color(Color.white.opacity(0.19)),
+                            style: StrokeStyle(lineWidth: 3.5 * cu, lineCap: .round)
+                        )
+                        if chargeFraction > 0 {
+                            let litArc = WatchHorizonGeometry.chargeArcPath
+                                .trimmedPath(from: 0, to: chargeFraction)
+                                .applying(arcTransform)
+                            context.stroke(
+                                litArc,
+                                with: .color(WatchHorizonPalette.green),
+                                style: StrokeStyle(lineWidth: 3.5 * cu, lineCap: .round)
+                            )
+                        }
+                    }
+                    .frame(width: 168 * v, height: 66 * v)
+                    .allowsHitTesting(false)
+
+                    VStack(spacing: 1 * v) {
+                        Text(frame.battery.map { "\($0)%" } ?? "—")
+                            .font(.system(size: max(30, (isFull ? 40 : 48) * v), weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                frame.battery == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.ink
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Text(isFull ? "Battery full" : "Charging")
+                            .font(.system(size: max(12, 15 * v), weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                    }
+                    .offset(y: 12 * v)
+                    .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
+                }
+                .padding(.bottom, 12 * v)
+
+                Spacer(minLength: 4 * v)
+
+                VStack(spacing: 1 * v) {
+                    Text("Pack voltage")
+                        .font(.system(size: max(10.5, 13 * v), weight: .medium, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.mutedInk)
+                    Text(frame.voltage ?? "—")
+                        .font(.system(size: max(15, 19 * v), weight: .semibold, design: .rounded))
+                        .foregroundStyle(
+                            frame.voltage == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green)
+                }
+                .padding(.bottom, 6 * v)
+                .accessibilityElement(children: .combine)
+            }
+            .background {
                 WatchHorizonMountainView(
                     preset: .dusk,
                     sunRadius: 17,
@@ -478,72 +551,8 @@ struct WatchHorizonChargeView: View {
                     footpad: nil,
                     reduceMotion: reduceMotion
                 )
-
-                Canvas { context, size in
-                    let sx = size.width / 210.0
-                    let sy = size.height / 248.0
-                    let cu = min(sx, sy)
-                    let arc = WatchHorizonGeometry.chargeArcPath.applying(CGAffineTransform(scaleX: sx, y: sy))
-                    context.stroke(
-                        arc,
-                        with: .color(Color.white.opacity(0.19)),
-                        style: StrokeStyle(lineWidth: 3.5 * cu, lineCap: .round)
-                    )
-                    if chargeFraction > 0 {
-                        let litArc = WatchHorizonGeometry.chargeArcPath
-                            .trimmedPath(from: 0, to: chargeFraction)
-                            .applying(CGAffineTransform(scaleX: sx, y: sy))
-                        context.stroke(
-                            litArc,
-                            with: .color(WatchHorizonPalette.green),
-                            style: StrokeStyle(lineWidth: 3.5 * cu, lineCap: .round)
-                        )
-                    }
-                }
-                .allowsHitTesting(false)
-
-                VStack(spacing: 0) {
-                    HStack {
-                        Text("Charge")
-                            .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.green)
-                        Spacer()
-                    }
-                    .padding(.top, 8 * u)
-                    .padding(.horizontal, 14 * u)
-
-                    VStack(spacing: 2 * u) {
-                        Text(frame.battery.map { "\($0)%" } ?? "—")
-                            .font(.system(size: (isFull ? 42 : 50) * u, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(
-                                frame.battery == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.ink
-                            )
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Text(isFull ? "Battery full" : "Charging")
-                            .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.ink)
-                    }
-                    .padding(.top, 26 * u)
-                    .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
-
-                    Spacer(minLength: 8 * u)
-
-                    VStack(spacing: 2 * u) {
-                        Text("Pack voltage")
-                            .font(.system(size: 13 * u, weight: .medium, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.mutedInk)
-                        Text(frame.voltage ?? "—")
-                            .font(.system(size: 19 * u, weight: .semibold, design: .rounded))
-                            .foregroundStyle(
-                                frame.voltage == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green)
-                    }
-                    .padding(.bottom, 14 * u)
-                    .accessibilityElement(children: .combine)
-                }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
         }
     }
 }
@@ -559,9 +568,55 @@ struct WatchHorizonQuietView: View {
         GeometryReader { geometry in
             let w = max(1, geometry.size.width)
             let h = max(1, geometry.size.height)
-            let u = min(w / 210.0, h / 248.0)
+            let u = w / 210.0
+            let v = min(u, h / 190.0)
 
-            ZStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 5 * u) {
+                    if isCharging {
+                        Text("Charge")
+                            .font(.system(size: max(12, 15 * u), weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.green)
+                    } else if isParked {
+                        Text("Board")
+                            .font(.system(size: max(12, 15 * u), weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.gold)
+                    } else {
+                        Circle()
+                            .fill(WatchHorizonPalette.mutedInk)
+                            .frame(width: 7.2 * u, height: 7.2 * u)
+                        Text("Ride")
+                            .font(.system(size: max(12, 15 * u), weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.mutedInk)
+                    }
+                    Spacer()
+                }
+                .padding(.top, 2 * v)
+                .padding(.horizontal, 10 * u)
+
+                Spacer(minLength: 2)
+
+                VStack(spacing: 2 * v) {
+                    Text(hasRecording ? (frame.duration ?? "—") : "CutOut")
+                        .font(.system(size: max(30, (hasRecording ? 48 : 38) * v), weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(WatchHorizonPalette.quietHero)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    Text(hasRecording ? "Ride time" : "CutOut")
+                        .font(.system(size: max(12, 15 * v), weight: .medium, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.quietSub)
+                        .opacity(hasRecording ? 1 : 0)
+                }
+
+                Spacer(minLength: 4 * v)
+
+                Text("Raise your wrist")
+                    .font(.system(size: max(11, 14 * v), weight: .medium, design: .rounded))
+                    .foregroundStyle(WatchHorizonPalette.quietSub)
+                    .padding(.bottom, 8 * v)
+            }
+            .background {
                 WatchHorizonMountainView(
                     preset: .night,
                     sunRadius: 17,
@@ -573,53 +628,8 @@ struct WatchHorizonQuietView: View {
                     footpad: nil,
                     reduceMotion: true
                 )
-
-                VStack(spacing: 0) {
-                    HStack(spacing: 5 * u) {
-                        if isCharging {
-                            Text("Charge")
-                                .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
-                                .foregroundStyle(WatchHorizonPalette.green)
-                        } else if isParked {
-                            Text("Board")
-                                .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
-                                .foregroundStyle(WatchHorizonPalette.gold)
-                        } else {
-                            Circle()
-                                .fill(WatchHorizonPalette.mutedInk)
-                                .frame(width: 7.2 * u, height: 7.2 * u)
-                            Text("Ride")
-                                .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
-                                .foregroundStyle(WatchHorizonPalette.mutedInk)
-                        }
-                        Spacer()
-                    }
-                    .padding(.top, 8 * u)
-                    .padding(.horizontal, 14 * u)
-
-                    VStack(spacing: 2 * u) {
-                        Text(hasRecording ? (frame.duration ?? "—") : "CutOut")
-                            .font(.system(size: (hasRecording ? 48 : 38) * u, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(WatchHorizonPalette.quietHero)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Text(hasRecording ? "Ride time" : "CutOut")
-                            .font(.system(size: 15 * u, weight: .medium, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.quietSub)
-                            .opacity(hasRecording ? 1 : 0)
-                    }
-                    .padding(.top, 20 * u)
-
-                    Spacer(minLength: 8 * u)
-
-                    Text("Raise your wrist")
-                        .font(.system(size: 14 * u, weight: .medium, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.quietSub)
-                        .padding(.bottom, 20 * u)
-                }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
         }
     }
 }
@@ -633,9 +643,33 @@ struct WatchHorizonOfflineView: View {
         GeometryReader { geometry in
             let w = max(1, geometry.size.width)
             let h = max(1, geometry.size.height)
-            let u = min(w / 210.0, h / 248.0)
+            let u = w / 210.0
+            let v = min(u, h / 190.0)
 
-            ZStack {
+            VStack(spacing: 0) {
+                Spacer()
+
+                VStack(spacing: 2 * v) {
+                    Text("—")
+                        .font(.system(size: max(38, 56 * v), weight: .semibold, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.mutedInk)
+                    Text(subtitle)
+                        .font(.system(size: max(13, 17 * v), weight: .semibold, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.ink)
+                }
+
+                Spacer()
+
+                Button(action: onRetry) {
+                    Text("Waiting for data")
+                        .font(.system(size: max(12, 15 * v), weight: .medium, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.mutedInk)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 8 * v)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
                 WatchHorizonMountainView(
                     preset: .sunset,
                     sunRadius: 17,
@@ -647,30 +681,8 @@ struct WatchHorizonOfflineView: View {
                     footpad: nil,
                     reduceMotion: reduceMotion
                 )
-
-                VStack(spacing: 0) {
-                    VStack(spacing: 2 * u) {
-                        Text("—")
-                            .font(.system(size: 56 * u, weight: .semibold, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.mutedInk)
-                        Text(subtitle)
-                            .font(.system(size: 17 * u, weight: .semibold, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.ink)
-                    }
-                    .padding(.top, 44 * u)
-
-                    Spacer()
-
-                    Button(action: onRetry) {
-                        Text("Waiting for data")
-                            .font(.system(size: 15 * u, weight: .medium, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.mutedInk)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.bottom, 20 * u)
-                }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
         }
     }
 }

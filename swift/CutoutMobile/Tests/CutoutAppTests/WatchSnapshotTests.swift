@@ -435,6 +435,19 @@ final class WatchSnapshotTests: XCTestCase {
             try render(
                 WatchHorizonCircularBackdrop(showScenery: true, progress: 0.76, accent: WatchHorizonPalette.green),
                 size: CGSize(width: 58, height: 58), name: "native-circular-bg")
+            // Apple Watch SE 40mm proportions (162×197 pt screen, 41×41 circular, 148×68 rectangular)
+            try render(
+                WatchHorizonMountainView(
+                    preset: .sunset, sunRadius: 17, litAmount: 1, trailColorOverride: nil,
+                    isFlowing: true, isNightMode: false, isOffline: false,
+                    footpad: balanceFrame.footpad, reduceMotion: true),
+                size: CGSize(width: 162, height: 197), name: "native-se40-bg")
+            try render(
+                WatchHorizonValleyCardBackdrop(quiet: false, night: false),
+                size: CGSize(width: 148, height: 68), name: "native-se40-rect-bg")
+            try render(
+                WatchHorizonCircularBackdrop(showScenery: true, progress: 0.76, accent: WatchHorizonPalette.green),
+                size: CGSize(width: 41, height: 41), name: "native-se40-circular-bg")
         #endif
     }
 }

@@ -209,23 +209,26 @@ private struct ComplicationView: View {
                 showScenery: false,
                 compactValue: false)
         default:
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text("CutOut")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.mutedInk)
-                    Spacer()
-                    if let last = entry.snapshot {
-                        Text(last.sent, style: .time)
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+            GeometryReader { geometry in
+                let u = min(geometry.size.width / 188.0, geometry.size.height / 98.0)
+                VStack(alignment: .leading, spacing: 3 * u) {
+                    HStack {
+                        Text("CutOut")
+                            .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
                             .foregroundStyle(WatchHorizonPalette.mutedInk)
+                        Spacer()
+                        if let last = entry.snapshot {
+                            Text(last.sent, style: .time)
+                                .font(.system(size: max(10, 12 * u), weight: .medium, design: .rounded))
+                                .foregroundStyle(WatchHorizonPalette.mutedInk)
+                        }
                     }
+                    Spacer(minLength: 0)
+                    Text("No recent data")
+                        .font(.system(size: max(12.5, 16 * u), weight: .semibold, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.ink)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                Text("No recent data")
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundStyle(WatchHorizonPalette.ink)
-                Spacer(minLength: 0)
             }
         }
     }
@@ -238,17 +241,21 @@ private struct ComplicationView: View {
         showScenery: Bool,
         compactValue: Bool
     ) -> some View {
-        ZStack {
-            WatchHorizonCircularBackdrop(showScenery: showScenery, progress: progress, accent: color)
-            VStack(spacing: showScenery ? 4 : 1) {
-                Text(value)
-                    .font(.system(size: compactValue ? 12 : 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(color)
-                Text(label)
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(WatchHorizonPalette.mutedInk)
+        GeometryReader { geometry in
+            let s = min(geometry.size.width, geometry.size.height) / 58.0
+            ZStack {
+                WatchHorizonCircularBackdrop(showScenery: showScenery, progress: progress, accent: color)
+                VStack(spacing: (showScenery ? 4 : 1) * s) {
+                    Text(value)
+                        .font(.system(size: (compactValue ? 12 : 16) * s, weight: .bold, design: .rounded))
+                        .foregroundStyle(color)
+                    Text(label)
+                        .font(.system(size: max(8.5, 10 * s), weight: .medium, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.mutedInk)
+                }
+                .padding(.horizontal, 4 * s)
             }
-            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .widgetAccentable()
     }
@@ -271,67 +278,71 @@ private struct ComplicationView: View {
 
     private func rectangularSummary(_ frame: WatchSnapshot, stale: Bool) -> some View {
         let quiet = stale || monochrome
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(stale ? "Last observed" : "CutOut")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
-                Spacer()
-                if stale {
-                    Text(frame.sent, style: .relative)
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.ink)
-                } else {
-                    Text(frame.sent, style: .time)
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.ink)
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            if frame.state == .charging {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(Instrument.battery.value(frame))
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.ink)
-                    Text(frame.battery == 100 ? "Full" : "Charging")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.ink)
-                }
-            } else if frame.isParked {
-                Text("Parked")
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
-                    .foregroundStyle(WatchHorizonPalette.ink)
-            } else {
-                let unitText = frame.unit.isEmpty ? "mph" : frame.unit
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(frame.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
-                        .font(.system(size: 30, weight: .bold, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.ink)
-                    Text(unitText)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.ink)
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            HStack {
-                if frame.isParked || frame.rideMode == .drive {
-                    Text("Power \(frame.wristPowerText ?? "—")")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+        return GeometryReader { geometry in
+            let u = min(geometry.size.width / 188.0, geometry.size.height / 98.0)
+            VStack(alignment: .leading, spacing: 2 * u) {
+                HStack {
+                    Text(stale ? "Last observed" : "CutOut")
+                        .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
                         .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
-                } else {
-                    Text("\(frame.marginName) \(Instrument.margin.value(frame))")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(
-                            quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.headroomColor(frame.margin))
+                    Spacer()
+                    if stale {
+                        Text(frame.sent, style: .relative)
+                            .font(.system(size: max(10, 12 * u), weight: .medium, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                    } else {
+                        Text(frame.sent, style: .time)
+                            .font(.system(size: max(10, 12 * u), weight: .medium, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                    }
                 }
-                Spacer()
-                Text(Instrument.battery.value(frame))
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green)
+
+                Spacer(minLength: 0)
+
+                if frame.state == .charging {
+                    HStack(alignment: .firstTextBaseline, spacing: 4 * u) {
+                        Text(Instrument.battery.value(frame))
+                            .font(.system(size: max(20, 28 * u), weight: .bold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                        Text(frame.battery == 100 ? "Full" : "Charging")
+                            .font(.system(size: max(10.5, 13 * u), weight: .medium, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                    }
+                } else if frame.isParked {
+                    Text("Parked")
+                        .font(.system(size: max(18, 24 * u), weight: .bold, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.ink)
+                } else {
+                    let unitText = frame.unit.isEmpty ? "mph" : frame.unit
+                    HStack(alignment: .firstTextBaseline, spacing: 4 * u) {
+                        Text(frame.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—")
+                            .font(.system(size: max(21, 30 * u), weight: .bold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                        Text(unitText)
+                            .font(.system(size: max(10.5, 13 * u), weight: .medium, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                HStack {
+                    if frame.isParked || frame.rideMode == .drive {
+                        Text("Power \(frame.wristPowerText ?? "—")")
+                            .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
+                            .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                    } else {
+                        Text("\(frame.marginName) \(Instrument.margin.value(frame))")
+                            .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
+                            .foregroundStyle(
+                                quiet
+                                    ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.headroomColor(frame.margin))
+                    }
+                    Spacer()
+                    Text(Instrument.battery.value(frame))
+                        .font(.system(size: max(11, 14 * u), weight: .semibold, design: .rounded))
+                        .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green)
+                }
             }
         }
     }
