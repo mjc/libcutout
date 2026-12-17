@@ -9,6 +9,11 @@ import com.garmin.android.connectiq.IQApp
 import com.garmin.android.connectiq.IQDevice
 import com.garmin.android.connectiq.exception.InvalidStateException
 import com.garmin.android.connectiq.exception.ServiceUnavailableException
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto
+import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
+import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
 /** Routes the bounded, Rust-backed dashboard projection to the installed Connect IQ app. */
@@ -104,7 +109,8 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
 
     fun publish(presentation: BlePresentation, headroomPermille: Int?) {
         val connected = presentation.session?.connection?.let {
-            it.readiness.name == "VERIFIED" && it.transport.name == "CONNECTED"
+            it.readiness == MobileConnectionReadinessDto.VERIFIED &&
+                it.transport == MobileConnectionTransportStateDto.CONNECTED
         } == true
         val snapshot = presentation.telemetry
         val now = android.os.SystemClock.elapsedRealtime().toULong()
@@ -141,7 +147,30 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             "publishedAtEpochMs" to (nowEpochMs - frameAgeMs),
             "publishedAtEpochSeconds" to ((nowEpochMs - frameAgeMs) / 1_000L),
         )
-        speed?.takeIf { hasSpeed }?.let { message["speed"] = it.value.value / 1000.0 * 2.236936 }
+        speed?.takeIf { hasSpeed }?.let {
+            val display = rideSpeedDisplayForUnits(it.value.value.toLong(), false)
+            message["speed"] = display.scaled / 10.0
+            message["speedUnit"] = when (display.unit) {
+                MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
+                MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
+                MobileRideDisplayUnitDto.MILES -> "mi"
+                MobileRideDisplayUnitDto.KILOMETRES -> "km"
+                MobileRideDisplayUnitDto.KILOWATTS -> "kW"
+                MobileRideDisplayUnitDto.PERCENT -> "%"
+            }
+        }
+        snapshot?.tripDistance?.let {
+            val display = rideDistanceDisplayForUnits(it.value.value, false)
+            message["distance"] = display.scaled / 10.0
+            message["distanceUnit"] = when (display.unit) {
+                MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
+                MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
+                MobileRideDisplayUnitDto.MILES -> "mi"
+                MobileRideDisplayUnitDto.KILOMETRES -> "km"
+                MobileRideDisplayUnitDto.KILOWATTS -> "kW"
+                MobileRideDisplayUnitDto.PERCENT -> "%"
+            }
+        }
         battery?.takeIf { hasBattery }?.let { message["battery"] = it.value.value.toInt() }
         pwm?.takeIf { hasPwm }?.let { message["duty"] = it.permille.toInt() / 10 }
         if (hasPwm && headroomPermille != null) message["headroom"] = headroomPermille / 10

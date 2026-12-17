@@ -69,10 +69,11 @@ public final class RideTileService extends TileService {
         LayoutElementBuilders.Column column = new LayoutElementBuilders.Column.Builder()
                 .addContent(text("CutOut", 14f, gold))
                 .addContent(text(status, 11f, gray))
-                .addContent(text(state.speedText() + " mph", 28f, white))
+                .addContent(text(state.speedText() + " " + state.speedUnit(), 28f, white))
                 .addContent(text("Battery " + (state.getBatteryPercent() == null
                         ? "--" : state.getBatteryPercent() + "%"), 14f, green))
-                .addContent(text("Margin " + (state.getHeadroomPermille() == null
+                .addContent(text("Margin " + state.getMarginSeverity() + " "
+                        + (state.getHeadroomPermille() == null
                         ? "--" : (state.getHeadroomPermille() / 10) + "%"), 14f, blue))
                 .build();
         LayoutElementBuilders.Box root = new LayoutElementBuilders.Box.Builder()

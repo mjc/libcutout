@@ -51,10 +51,10 @@ class RideComplicationService : ComplicationDataSourceService() {
 
     private fun speedData(state: WearRideState) = ShortTextComplicationData.Builder(
         text = PlainComplicationText.Builder(
-            "${state.speedText()} mph",
+            "${state.speedText()} ${state.speedUnit()}",
         ).build(),
         contentDescription = PlainComplicationText.Builder(
-            "CutOut speed",
+            "CutOut speed, margin ${state.marginSeverity}",
         ).build(),
     ).setValidTimeRange(TimeRange.ALWAYS).build()
 }

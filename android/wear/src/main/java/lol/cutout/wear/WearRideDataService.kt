@@ -18,6 +18,7 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import android.content.ComponentName
+import android.util.Log
 
 class WearApplication : Application() {
     override fun onCreate() {
@@ -28,6 +29,8 @@ class WearApplication : Application() {
                     .addExcludedTag(WEAR_ALARM_BRIDGE_TAG)
                     .build(),
             )
+        }.onFailure { error ->
+            Log.w("WearApplication", "Could not configure notification bridging", error)
         }
     }
 

@@ -8,7 +8,13 @@ import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import java.util.UUID
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmEventDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileHorizonMarginSeverityDto
+import uniffi.cutout_mobile_ffi.MobileHorizonWristMarginPolicyDto
 import uniffi.cutout_mobile_ffi.MobileRideCockpitTracker
+import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
+import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
+import uniffi.cutout_mobile_ffi.mobileResolveHorizonWristMargin
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
 /** Publishes only Rust-owned presentation values and Rust-approved alarm events to paired watches. */
@@ -51,7 +57,8 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val snapshot = presentation.telemetry
         val now = SystemClock.elapsedRealtime().toULong()
         val connected = presentation.session?.connection?.let {
-            it.readiness.name == "VERIFIED" && it.transport.name == "CONNECTED"
+            it.readiness == MobileConnectionReadinessDto.VERIFIED &&
+                it.transport == uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto.CONNECTED
         } == true
         val platformIdentifier = presentation.session?.connection?.token?.platformIdentifier
         if (!connected || observedToken != platformIdentifier) {
@@ -91,6 +98,17 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val headroom = if (connected && pwmFresh) {
             cockpitTracker.projectHeadroomTrace(now, 2_000UL, 0.toUShort()).latestHeadroomPermille
         } else null
+        val margin = mobileResolveHorizonWristMargin(
+            headroom?.toUShort(),
+            !connected || snapshot == null || !(hasSpeed || hasBattery || hasPwm),
+            MobileHorizonWristMarginPolicyDto.WEAR_BANDS,
+        )
+        val speedDisplay = speed?.takeIf { hasSpeed }?.let {
+            rideSpeedDisplayForUnits(it.value.value.toLong(), false)
+        }
+        val distanceDisplay = snapshot?.tripDistance?.let {
+            rideDistanceDisplayForUnits(it.value.value.toLong(), false)
+        }
         val data = DataMap().apply {
             putString("type", "ride")
             putBoolean("connected", connected)
@@ -101,12 +119,22 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             putLong("validUntilEpochMs", validUntilEpochMs)
             putBoolean("hasSpeed", hasSpeed)
             speed?.takeIf { hasSpeed }?.let { putInt("speedMmPerSecond", it.value.value) }
+            speedDisplay?.let {
+                putString("speedDisplayText", it.text)
+                putString("speedDisplayUnit", rideDisplayUnit(it.unit))
+            }
+            distanceDisplay?.let {
+                putString("distanceDisplayText", it.text)
+                putString("distanceDisplayUnit", rideDisplayUnit(it.unit))
+            }
             putBoolean("hasBattery", hasBattery)
             battery?.takeIf { hasBattery }?.let { putInt("batteryPercent", it.value.value.toInt()) }
             putBoolean("hasPwm", hasPwm)
             pwm?.takeIf { hasPwm }?.let { putInt("dutyPermille", it.permille.toInt()) }
             putBoolean("hasHeadroom", connected && headroom != null)
             headroom?.let { putInt("headroomPermille", it.toInt()) }
+            putString("marginSeverity", margin.severity.wireValue())
+            putBoolean("showsWarningRing", margin.showsWarningRing)
         }
         val request = PutDataMapRequest.create(RIDE_PATH).apply { dataMap.putAll(data) }
             .asPutDataRequest().setUrgent()
@@ -148,5 +176,22 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         const val ALARM_PATH = "/cutout/alarm/v1"
         private const val MAX_TELEMETRY_AGE_MS = 2_000L
         private const val WEAR_ALARM_MAX_AGE_MS = 30_000L
+    }
+
+    private fun MobileHorizonMarginSeverityDto.wireValue(): String = when (this) {
+        MobileHorizonMarginSeverityDto.ALARM -> "ALARM"
+        MobileHorizonMarginSeverityDto.CAUTION -> "CAUTION"
+        MobileHorizonMarginSeverityDto.HEALTHY -> "HEALTHY"
+        MobileHorizonMarginSeverityDto.STALE -> "STALE"
+        MobileHorizonMarginSeverityDto.UNAVAILABLE -> "UNAVAILABLE"
+    }
+
+    private fun rideDisplayUnit(unit: uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto): String = when (unit) {
+        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
+        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
+        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.MILES -> "mi"
+        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.KILOMETRES -> "km"
+        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.KILOWATTS -> "kW"
+        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.PERCENT -> "%"
     }
 }

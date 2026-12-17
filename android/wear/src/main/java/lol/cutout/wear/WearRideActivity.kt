@@ -237,7 +237,7 @@ private class RideDial(context: Context) : View(context) {
         } else absent
         margin = if (fresh && ride.headroomPermille != null) "${ride.headroomPermille / 10}%" else absent
         battery = if (fresh && ride.batteryPercent != null) "${ride.batteryPercent}%" else absent
-        contentDescription = if (fresh) context.getString(R.string.readings, status, "$speed mph", margin, battery)
+        contentDescription = if (fresh) context.getString(R.string.readings, status, "$speed ${ride.speedUnit()}", margin, battery)
             else status + ". " + context.getString(R.string.open_phone)
     }
 
@@ -342,14 +342,14 @@ private class RideDial(context: Context) : View(context) {
         canvas.drawRect(0f, 182f * sy, w, h, fillPaint)
         fillPaint.shader = null
 
-        val headroomPercent = liveRide?.headroomPermille?.div(10f)?.coerceIn(0f, 100f)
-        val warningColor = when {
-            headroomPercent == null -> muted
-            headroomPercent < 10f -> coral
-            headroomPercent < 25f -> amber
-            else -> blue
+        val marginSeverity = liveRide?.marginSeverity
+        val warningColor = when (marginSeverity) {
+            "ALARM" -> coral
+            "CAUTION" -> amber
+            "HEALTHY" -> blue
+            "STALE", "UNAVAILABLE", null -> muted
         }
-        if (headroomPercent != null && headroomPercent < 15f) {
+        if (liveRide?.showsWarningRing == true) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 3f * u
             paint.color = warningColor
@@ -367,7 +367,7 @@ private class RideDial(context: Context) : View(context) {
         }
 
         label(canvas, speed, 105f * sx, 96f * sy, 68f * u, 145f * sx, ink)
-        label(canvas, "mph", 105f * sx, 117f * sy, 15f * u, 70f * sx, ink)
+        label(canvas, liveRide?.speedUnit() ?: "mph", 105f * sx, 117f * sy, 15f * u, 70f * sx, ink)
         paint.setShadowLayer(0f, 0f, 0f, 0)
 
         paint.color = 0x38FFFFFF

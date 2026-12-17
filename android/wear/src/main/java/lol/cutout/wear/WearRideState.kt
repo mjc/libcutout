@@ -15,10 +15,15 @@ data class WearRideState(
     val validUntilEpochMs: Long,
     val receivedAtElapsedMs: Long,
     val validUntilElapsedMs: Long = 0L,
+    val speedDisplayText: String? = null,
+    val speedDisplayUnit: String? = null,
+    val distanceDisplayText: String? = null,
+    val distanceDisplayUnit: String? = null,
+    val marginSeverity: String = SEVERITY_UNAVAILABLE,
+    val showsWarningRing: Boolean = false,
 ) {
-    val speedMph: Double? get() = speedMmPerSecond?.let { it / 1000.0 * 2.236936 }
-
-    fun speedText() = speedMph?.let { "%.1f".format(it) } ?: "--"
+    fun speedText() = speedDisplayText ?: "--"
+    fun speedUnit() = speedDisplayUnit ?: "mph"
     fun remainingLifetimeMs(
         nowEpochMs: Long = 0L,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
@@ -71,6 +76,12 @@ data class WearRideState(
                 validUntilElapsedMs = storedDeadline.takeIf { it > 0L }
                     ?: (SystemClock.elapsedRealtime() + remainingFromWall).takeIf { remainingFromWall > 0L }
                     ?: 0L,
+                speedDisplayText = p.getString("speedDisplayText", null),
+                speedDisplayUnit = p.getString("speedDisplayUnit", null),
+                distanceDisplayText = p.getString("distanceDisplayText", null),
+                distanceDisplayUnit = p.getString("distanceDisplayUnit", null),
+                marginSeverity = p.getString("marginSeverity", SEVERITY_UNAVAILABLE) ?: SEVERITY_UNAVAILABLE,
+                showsWarningRing = p.getBoolean("showsWarningRing", false),
             )
         }
 
@@ -103,10 +114,17 @@ data class WearRideState(
                     putInt("dutyPermille", data.getInt("dutyPermille", Int.MIN_VALUE))
                     putBoolean("hasHeadroom", data.getBoolean("hasHeadroom", false))
                     putInt("headroomPermille", data.getInt("headroomPermille", Int.MIN_VALUE))
+                    data.getString("speedDisplayText")?.let { putString("speedDisplayText", it) }
+                    data.getString("speedDisplayUnit")?.let { putString("speedDisplayUnit", it) }
+                    data.getString("distanceDisplayText")?.let { putString("distanceDisplayText", it) }
+                    data.getString("distanceDisplayUnit")?.let { putString("distanceDisplayUnit", it) }
                 }
+                putString("marginSeverity", data.getString("marginSeverity", SEVERITY_UNAVAILABLE))
+                putBoolean("showsWarningRing", data.getBoolean("showsWarningRing", false))
             }.apply()
         }
 
         private const val MAX_AGE_MS = 2_000L
+        private const val SEVERITY_UNAVAILABLE = "UNAVAILABLE"
     }
 }
