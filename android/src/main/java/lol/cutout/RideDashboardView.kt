@@ -41,6 +41,11 @@ import uniffi.cutout_mobile_ffi.MobileDurationDto
 import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileEstimateKindDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
+import uniffi.cutout_mobile_ffi.MobileHorizonConnectionConditionDto
+import uniffi.cutout_mobile_ffi.MobileHorizonOperatingInputDto
+import uniffi.cutout_mobile_ffi.MobileHorizonOperatingLabelDto
+import uniffi.cutout_mobile_ffi.MobileHorizonOperatingProjectionDto
+import uniffi.cutout_mobile_ffi.MobileHorizonOperatingTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
@@ -195,7 +200,25 @@ class RideDashboardView(
     private var horizonMoreReadingsExpanded = false
     private var lastKnownHorizonTripMm: ULong? = null
     private var speedView: TextView? = null
+    private var horizonSpeedStackView: View? = null
     private var horizonUnitView: TextView? = null
+    private var horizonStateLabelView: TextView? = null
+    private var horizonChargingArcView: HorizonChargingArcView? = null
+    private var horizonStandardSummaryRow: View? = null
+    private var horizonChargeSummaryRow: LinearLayout? = null
+    private var horizonChargeVoltageView: TextView? = null
+    private var horizonChargeRightLabelView: TextView? = null
+    private var horizonChargeRightValueView: TextView? = null
+    private var horizonChargeRightSubtitleView: TextView? = null
+    private var horizonChargeRightBar: HorizonBatteryBarView? = null
+    private var operatingTracker: MobileHorizonOperatingTrackerHandle? = null
+    private var lastOperatingInput: MobileHorizonOperatingInputDto? = null
+    private var lastOperatingProjection: MobileHorizonOperatingProjectionDto? = null
+    private var restoredBannerVisible = false
+    private val restoredBannerHideRunnable = Runnable {
+        restoredBannerVisible = false
+        latestPresentation?.let { render(it, latestChargeEstimate) }
+    }
     private var phoneSpeedReadback: MobilePhoneLocationReadbackDto? = null
     private var footpadCockpitView: CockpitFootpadView? = null
     private var sessionStripView: CockpitSessionStripView? = null
@@ -228,6 +251,12 @@ class RideDashboardView(
         lastObservedAtMs = null
         efficiencyTracker?.close()
         efficiencyTracker = null
+        operatingTracker?.close()
+        operatingTracker = null
+        lastOperatingInput = null
+        lastOperatingProjection = null
+        restoredBannerVisible = false
+        removeCallbacks(restoredBannerHideRunnable)
     }
 
     private var phoneDriveButtons = false
@@ -1623,60 +1652,85 @@ class RideDashboardView(
         return horizonTopInsetPx + minOf(naturalHeroHeight, (safeH * maxShare).roundToInt()).coerceAtLeast(ui.dp(300))
     }
 
-    private fun horizonSpeedBlock(maxTextWidthPx: Int, maxPointSizeSp: Int): LinearLayout = ui.column().apply {
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(ui.dp(12), 0, ui.dp(12), 0)
-        val speed = ui.text(context.getString(R.string.unavailable), maxPointSizeSp.toFloat(), true, HorizonTokens.INK).apply {
-            typeface = cockpitSemiboldTypeface()
-            includeFontPadding = false
-            letterSpacing = -0.065f
-            gravity = Gravity.CENTER
-            setSingleLine(true)
-            maxLines = 1
-            maxWidth = maxTextWidthPx
-            fontFeatureSettings = "tnum"
-            setHorizontallyScrolling(false)
-            setShadowLayer(8f, 0f, 2f, HORIZON_TEXT_SHADOW)
-            setAutoSizeTextTypeUniformWithConfiguration(28, maxPointSizeSp.coerceAtLeast(32), 1, TypedValue.COMPLEX_UNIT_SP)
-            tag = "ride.hero.speed"
-        }.also { speedView = it }
-        addView(
-            speed,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = -ui.dp(10)
-            },
-        )
+    private fun horizonSpeedBlock(maxTextWidthPx: Int, maxPointSizeSp: Int): FrameLayout = FrameLayout(context).apply {
+        val speedStack = ui.column().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(ui.dp(12), 0, ui.dp(12), 0)
+            val speed = ui.text(context.getString(R.string.unavailable), maxPointSizeSp.toFloat(), true, HorizonTokens.INK).apply {
+                typeface = cockpitSemiboldTypeface()
+                includeFontPadding = false
+                letterSpacing = -0.065f
+                gravity = Gravity.CENTER
+                setSingleLine(true)
+                maxLines = 1
+                maxWidth = maxTextWidthPx
+                fontFeatureSettings = "tnum"
+                setHorizontallyScrolling(false)
+                setShadowLayer(8f, 0f, 2f, HORIZON_TEXT_SHADOW)
+                setAutoSizeTextTypeUniformWithConfiguration(28, maxPointSizeSp.coerceAtLeast(32), 1, TypedValue.COMPLEX_UNIT_SP)
+                tag = "ride.hero.speed"
+            }.also { speedView = it }
+            addView(
+                speed,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = -ui.dp(10)
+                },
+            )
 
-        val unit = ui.text(
-            RideMetricFormatting.speedUnit(context),
-            23f,
-            true,
-            HorizonTokens.INK,
-        ).apply {
-            tag = "ride.hero.speed.unit"
-            horizonUnitView = this
-            typeface = cockpitSemiboldTypeface()
-            includeFontPadding = false
-            gravity = Gravity.CENTER
-            setSingleLine(true)
-            maxLines = 1
-            setShadowLayer(4f, 0f, 1.5f, HORIZON_TEXT_SHADOW)
-        }
-        addView(
-            unit,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = -ui.dp(16)
-            },
-        )
-        horizonStatusPill = ui.text("", 11f, true, HorizonTokens.INK).apply {
-            gravity = Gravity.CENTER
-            setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4))
-            background = cockpitCardDrawable(context, 0xB51B1B24.toInt(), 0x00FFFFFF, radiusDp = 14f, strokeDp = 0f)
+            val subtitleRow = ui.row().apply { gravity = Gravity.CENTER_HORIZONTAL }
+            val unit = ui.text(
+                RideMetricFormatting.speedUnit(context),
+                21f,
+                true,
+                HorizonTokens.INK,
+            ).apply {
+                tag = "ride.hero.speed.unit"
+                horizonUnitView = this
+                typeface = cockpitSemiboldTypeface()
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                setSingleLine(true)
+                maxLines = 1
+                setShadowLayer(4f, 0f, 1.5f, HORIZON_TEXT_SHADOW)
+            }
+            val stateLabel = ui.text(
+                "",
+                21f,
+                true,
+                HorizonTokens.INK,
+            ).apply {
+                tag = "ride.hero.speed.state"
+                horizonStateLabelView = this
+                typeface = cockpitSemiboldTypeface()
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                setSingleLine(true)
+                maxLines = 1
+                setShadowLayer(4f, 0f, 1.5f, HORIZON_TEXT_SHADOW)
+            }
+            subtitleRow.addView(unit)
+            subtitleRow.addView(stateLabel)
+            addView(
+                subtitleRow,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = -ui.dp(16)
+                },
+            )
+            horizonStatusPill = ui.text("", 11f, true, HorizonTokens.INK).apply {
+                gravity = Gravity.CENTER
+                setPadding(ui.dp(9), ui.dp(4), ui.dp(9), ui.dp(4))
+                background = cockpitCardDrawable(context, 0xB51B1B24.toInt(), 0x00FFFFFF, radiusDp = 14f, strokeDp = 0f)
+                visibility = GONE
+                tag = "ride.hero.context"
+            }
+            addView(horizonStatusPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
+        }.also { horizonSpeedStackView = it }
+        val chargingArc = HorizonChargingArcView(context).apply {
             visibility = GONE
-            tag = "ride.hero.context"
-        }
-        addView(horizonStatusPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
-
+            tag = "ride.hero.charging_arc"
+        }.also { horizonChargingArcView = it }
+        addView(chargingArc, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(186), Gravity.CENTER_HORIZONTAL or Gravity.TOP))
+        addView(speedStack, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP))
     }
 
     private fun updateHorizonSceneInk() {
@@ -1685,6 +1739,8 @@ class RideDashboardView(
         headingView?.setTextColor(ink)
         speedView?.setTextColor(ink)
         horizonUnitView?.setTextColor(ink)
+        horizonStateLabelView?.setTextColor(ink)
+        horizonChargingArcView?.setSceneInk(ink, ink == 0xFF102238.toInt())
         headingLogoView?.setImageDrawable(HorizonLogoDrawable(if (ink == 0xFF102238.toInt()) ink else backdrop.sceneAccent()))
         customizeView?.setImageDrawable(HorizonHeaderIconDrawable(HorizonHeaderIconKind.SLIDERS, ink, ui.dp(24)))
         closeView?.apply {
@@ -1710,7 +1766,53 @@ class RideDashboardView(
         }
         val battery = HorizonBatteryView(context, ::showDetails).also { horizonBatteryView = it }
         summary.addView(battery, LinearLayout.LayoutParams(0, ui.dp(108), 1f))
+        horizonStandardSummaryRow = summary
         panel.addView(summary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val chargeSummary = ui.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = ui.dp(108)
+            visibility = GONE
+            val leftCol = ui.column().apply {
+                addView(ui.text("Pack voltage", 16f, false, HorizonTokens.MUTED))
+                addView(
+                    ui.text("—", 47f, true, HorizonTokens.INK).apply {
+                        fontFeatureSettings = "tnum"
+                        tag = "ride.horizon.charge.voltage"
+                    }.also { horizonChargeVoltageView = it },
+                )
+            }
+            val rightCol = ui.column().apply {
+                gravity = Gravity.END
+                addView(
+                    ui.text("Charge power", 16f, false, HorizonTokens.MUTED).apply {
+                        gravity = Gravity.END
+                    }.also { horizonChargeRightLabelView = it },
+                )
+                addView(
+                    ui.text("—", 47f, true, HorizonTokens.INK).apply {
+                        gravity = Gravity.END
+                        fontFeatureSettings = "tnum"
+                    }.also { horizonChargeRightValueView = it },
+                )
+                addView(
+                    ui.text("Unavailable", 14f, false, HorizonTokens.MUTED).apply {
+                        gravity = Gravity.END
+                    }.also { horizonChargeRightSubtitleView = it },
+                )
+                addView(
+                    HorizonBatteryBarView(context).apply {
+                        visibility = GONE
+                    }.also { horizonChargeRightBar = it },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(10)).apply {
+                        topMargin = ui.dp(4)
+                    },
+                )
+            }
+            addView(leftCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(18) })
+            addView(rightCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }.also { horizonChargeSummaryRow = it }
+        panel.addView(chargeSummary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         panel.addView(
             View(context).apply { setBackgroundColor(HorizonTokens.DIVIDER) },
@@ -2001,15 +2103,93 @@ class RideDashboardView(
         }
         val previousLevel = currentHorizonAlertLevel
         currentHorizonAlertLevel = if (useHorizon) horizonLevel else HorizonAlertLevel.NONE
-        horizonBackdropDrawable?.setAlertLevel(currentHorizonAlertLevel)
-        horizonWashDrawable?.setAlertLevel(currentHorizonAlertLevel)
-        horizonEdgeView?.setAlertLevel(if (hostOwnsWarningChrome) HorizonAlertLevel.NONE else currentHorizonAlertLevel)
+        val condition = when {
+            demoState?.inDropout == true -> MobileHorizonConnectionConditionDto.SIGNAL_LOST
+            demoState != null -> MobileHorizonConnectionConditionDto.LIVE
+            latestPresentation?.session?.connection?.readiness != MobileConnectionReadinessDto.VERIFIED -> when (latestPresentation?.phase) {
+                NativePhase.CONNECTING, NativePhase.DISCOVERING, NativePhase.IDENTIFYING -> MobileHorizonConnectionConditionDto.CONNECTING
+                else -> MobileHorizonConnectionConditionDto.SIGNAL_LOST
+            }
+            snapshot == null -> MobileHorizonConnectionConditionDto.WAITING_FOR_DATA
+            !telemetryFresh -> MobileHorizonConnectionConditionDto.DATA_STALE
+            else -> MobileHorizonConnectionConditionDto.LIVE
+        }
+        val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
+        val footpadActive = snapshot?.footpad?.contactState in setOf(
+            uniffi.cutout_mobile_ffi.MobileFootpadContactState.LEFT,
+            uniffi.cutout_mobile_ffi.MobileFootpadContactState.RIGHT,
+            uniffi.cutout_mobile_ffi.MobileFootpadContactState.BOTH,
+        )
+        val identity = latestPresentation?.session?.identity
+        val resolvedVehicleKind = when {
+            identity?.vehicleKind != null && identity.vehicleKind != MobileVehicleKindDto.UNKNOWN -> identity.vehicleKind
+            identity?.protocol == MobileProtocolFamilyDto.VESC &&
+                identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT && snapshot?.footpad != null -> MobileVehicleKindDto.ONEWHEEL
+            else -> MobileVehicleKindDto.UNKNOWN
+        }
+        val projectedPowerMw = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
+            ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
+            ?.firstOrNull()?.power?.value
+            ?: snapshot?.power?.value?.value
+        val opInput = MobileHorizonOperatingInputDto(
+            condition = condition,
+            vehicleKind = resolvedVehicleKind,
+            operatingState = snapshot?.operatingState,
+            chargeMode = snapshot?.chargeMode?.value,
+            speedMmPerS = snapshot?.speed?.value?.value?.toLong()?.let { kotlin.math.abs(it).toUInt() },
+            powerMilliwatts = projectedPowerMw,
+            batteryPercent = batteryPercent?.toUByte(),
+            isRefloatPackage = displayKind == DisplayKind.VESC,
+            footpadActive = footpadActive,
+        )
+        val tracker = operatingTracker ?: MobileHorizonOperatingTrackerHandle().also { operatingTracker = it }
+        val opProjection = if (lastOperatingInput == opInput && lastOperatingProjection != null) {
+            lastOperatingProjection!!
+        } else {
+            val next = tracker.update(opInput)
+            lastOperatingInput = opInput
+            lastOperatingProjection = next
+            if (next.isRestoredTransition) {
+                restoredBannerVisible = true
+                removeCallbacks(restoredBannerHideRunnable)
+                postDelayed(restoredBannerHideRunnable, 2500L)
+            } else if (next.isMissing) {
+                restoredBannerVisible = false
+                removeCallbacks(restoredBannerHideRunnable)
+            }
+            next
+        }
+
+        val effectiveMissing = opProjection.isMissing || !telemetryFresh
+        val suppressWarning = effectiveMissing && (snapshot == null || demoState?.inDropout == true || telemetryFresh)
+        horizonBackdropDrawable?.setAlertLevel(if (effectiveMissing) HorizonAlertLevel.NONE else currentHorizonAlertLevel)
+        horizonWashDrawable?.setAlertLevel(if (suppressWarning) HorizonAlertLevel.NONE else currentHorizonAlertLevel)
+        horizonEdgeView?.setAlertLevel(if (hostOwnsWarningChrome || suppressWarning) HorizonAlertLevel.NONE else currentHorizonAlertLevel)
         if (previousLevel != currentHorizonAlertLevel) onHorizonChromeChanged?.invoke()
 
+        horizonBackdropDrawable?.setOperatingVisuals(
+            moving = opProjection.isMoving,
+            charging = opProjection.usesChargeHero && !effectiveMissing,
+            percent = batteryPercent,
+            sparkActive = opProjection.chargeSparkActive,
+            offline = effectiveMissing,
+            restoredTrigger = opProjection.isRestoredTransition,
+        )
+
+        val unitString = RideMetricFormatting.rideSpeedUnit(context, displayPreferences.useMetricUnits)
+        horizonUnitView?.text = unitString
+        val showChargeHero = opProjection.usesChargeHero && !effectiveMissing
+        horizonSpeedStackView?.visibility = if (showChargeHero) GONE else VISIBLE
+        horizonChargingArcView?.visibility = if (showChargeHero) VISIBLE else GONE
+        if (showChargeHero) {
+            horizonChargingArcView?.setProgress(batteryPercent, opProjection.displayText)
+        }
+        horizonUnitView?.visibility = if (effectiveMissing) GONE else VISIBLE
+        horizonStateLabelView?.text = if (effectiveMissing) opProjection.displayText else "  ·  ${opProjection.displayText}"
         speedView?.text = speed
-        horizonUnitView?.text = RideMetricFormatting.rideSpeedUnit(context, displayPreferences.useMetricUnits)
         speedView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
         horizonUnitView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
+        horizonStateLabelView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
         headingLogoView?.setImageDrawable(HorizonLogoDrawable(if (horizonBackdropDrawable?.sceneInk() == 0xFF102238.toInt()) 0xFF102238.toInt() else horizonBackdropDrawable?.sceneAccent() ?: HorizonTokens.PEACH))
         val updateNowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val controllerTemperature = snapshot?.controllerTemperature?.takeIf {
@@ -2019,20 +2199,43 @@ class RideDashboardView(
             snapshot?.motorTemperatureObservedAtMs?.milliseconds?.let { observed -> telemetrySampleIsFresh(observed, updateNowMs) } != false
         }
         val contextText = when {
-            !telemetryFresh -> null
+            effectiveMissing -> null
+            restoredBannerVisible -> "Signal restored"
             controllerTemperature?.value?.value != null -> "Controller ${format(controllerTemperature.value.value.toDouble() / 1000.0, 0)}°C"
             motorTemperature?.value?.value != null -> "Motor ${format(motorTemperature.value.value.toDouble() / 1000.0, 0)}°C"
             else -> null
         }
         horizonStatusPill?.apply { text = contextText.orEmpty(); visibility = if (contextText == null) GONE else VISIBLE }
-        val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
+
+        if (opProjection.usesChargePanel && !effectiveMissing) {
+            horizonStandardSummaryRow?.visibility = GONE
+            horizonChargeSummaryRow?.visibility = VISIBLE
+            val activeVoltage = if (displayKind == DisplayKind.VESC) vescVoltage else voltageText
+            horizonChargeVoltageView?.text = activeVoltage
+            if (opProjection.label == MobileHorizonOperatingLabelDto.CHARGING_STOPPED) {
+                horizonChargeRightLabelView?.setText(R.string.battery)
+                horizonChargeRightValueView?.text = batteryPercent?.let { "$it%" } ?: "—"
+                horizonChargeRightSubtitleView?.visibility = GONE
+                horizonChargeRightBar?.visibility = VISIBLE
+                horizonChargeRightBar?.update(batteryPercent)
+            } else {
+                horizonChargeRightLabelView?.text = "Charge power"
+                horizonChargeRightValueView?.text = "—"
+                horizonChargeRightSubtitleView?.visibility = VISIBLE
+                horizonChargeRightBar?.visibility = GONE
+            }
+        } else {
+            horizonChargeSummaryRow?.visibility = GONE
+            horizonStandardSummaryRow?.visibility = VISIBLE
+        }
+
         horizonBatteryView?.update(
-            batteryPercent = batteryPercent,
+            batteryPercent = if (effectiveMissing) null else batteryPercent,
             batteryEstimated = batteryReading?.source == MobileValueSourceDto.ESTIMATED,
-            voltageText = if (displayKind == DisplayKind.VESC) vescVoltage else voltageText,
-            cellSpreadMv = bms?.cellDelta?.value?.value,
+            voltageText = if (effectiveMissing) context.getString(R.string.unavailable) else if (displayKind == DisplayKind.VESC) vescVoltage else voltageText,
+            cellSpreadMv = if (effectiveMissing) null else bms?.cellDelta?.value?.value,
         )
-        val liveHeadroom = if (headroomFresh) {
+        val liveHeadroom = if (headroomFresh && !effectiveMissing) {
             (headroom as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
                 ?: traceProjection.latestHeadroomPermille?.toInt()
         } else null
@@ -2043,15 +2246,15 @@ class RideDashboardView(
             liveHeadroom <= alarmBoundary + 120 || traceProjection.trend == MobileHeadroomTrendDto.DIPPING -> HorizonAlertLevel.CAUTION
             else -> HorizonAlertLevel.NONE
         }
-        horizonHeadroomView?.update(liveHeadroom, alarmBoundary, headroomAlert, !headroomFresh, supportsHeadroom && !horizonDriveMode)
+        horizonHeadroomView?.update(liveHeadroom, alarmBoundary, headroomAlert, !headroomFresh || effectiveMissing, supportsHeadroom && !horizonDriveMode)
         val unavailable = context.getString(R.string.unavailable)
         setHorizonQuantity(horizonTripValueView, resolveHorizonTripText(snapshot, demoState, telemetryFresh))
-        setHorizonQuantity(horizonPowerValueView, if (telemetryFresh) powerText else unavailable)
-        setHorizonQuantity(horizonEfficiencyValueView, efficiencyText)
+        setHorizonQuantity(horizonPowerValueView, if (!effectiveMissing && telemetryFresh) powerText else unavailable)
+        setHorizonQuantity(horizonEfficiencyValueView, if (effectiveMissing) unavailable else efficiencyText)
         horizonRangeLabelView?.setText(
             if (showRange) R.string.ride_horizon_estimated_range else R.string.ride_display_range_fallback_temperature,
         )
-        setHorizonQuantity(horizonRangeValueView, finalMetricText)
+        setHorizonQuantity(horizonRangeValueView, if (effectiveMissing) unavailable else finalMetricText)
         horizonTempValueView?.visibility = if (horizonDriveMode) GONE else VISIBLE
 
         if (horizonDriveMode) {
@@ -2062,27 +2265,21 @@ class RideDashboardView(
                 snapshot?.speedObservedAtMs?.milliseconds?.let { observed -> telemetrySampleIsFresh(observed, updateNowMs) } ?: true
             } ?: true
             val flow = mobileProjectHorizonPowerFlow(
-            snapshot?.power?.value?.value,
+                snapshot?.power?.value?.value,
                 snapshot?.speed?.value?.value?.toLong()?.let { kotlin.math.abs(it).toUInt() },
                 snapshot?.operatingState == RideOperatingState.CHARGING,
-                !telemetryFresh || !powerFresh || !speedFresh,
+                effectiveMissing || !powerFresh || !speedFresh,
             )
             horizonPowerFlowView?.update(flow, formatPowerFlow(flow))
         }
 
-        val identity = latestPresentation?.session?.identity
-        val footpadVehicleKind = when {
-            identity?.vehicleKind != null && identity.vehicleKind != MobileVehicleKindDto.UNKNOWN -> identity.vehicleKind
-            identity?.protocol == MobileProtocolFamilyDto.VESC &&
-                identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT && snapshot?.footpad != null -> MobileVehicleKindDto.ONEWHEEL
-            else -> MobileVehicleKindDto.UNKNOWN
-        }
+        val footpadVehicleKind = resolvedVehicleKind
         val ridgeProjection = mobileProjectHorizonFootpadRidge(
             footpadVehicleKind,
             snapshot?.footpad,
-            !telemetryFresh,
+            effectiveMissing,
         )
-        horizonBackdropDrawable?.setFootpadRidge(ridgeProjection)
+        horizonBackdropDrawable?.setFootpadRidge(ridgeProjection, opProjection.padGlowEngaged)
 
         footpadCockpitView?.update(palette, snapshot?.footpad, footpad)
         footpadCockpitView?.visibility = GONE

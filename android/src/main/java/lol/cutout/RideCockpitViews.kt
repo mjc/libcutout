@@ -1,5 +1,6 @@
 package lol.cutout
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
@@ -27,6 +28,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Space
@@ -392,7 +394,7 @@ internal class HorizonBackdropDrawable(
         maskFilter = BlurMaskFilter(5f, BlurMaskFilter.Blur.NORMAL)
     }
     private val staleFilter: ColorMatrixColorFilter by lazy {
-        val matrix = ColorMatrix().apply { setSaturation(0.18f) }
+        val matrix = ColorMatrix().apply { setSaturation(0.16f) }
         ColorMatrixColorFilter(matrix)
     }
     private val washDrawable: HorizonWarningWashDrawable? =
@@ -401,6 +403,22 @@ internal class HorizonBackdropDrawable(
     private var alertLevel: HorizonAlertLevel = HorizonAlertLevel.NONE
     private var drawableAlpha: Int = 255
     private var externalColorFilter: ColorFilter? = null
+    private var operatingMoving: Boolean = true
+    private var operatingCharging: Boolean = false
+    private var chargePercent: Int? = null
+    private var chargeSparkActive: Boolean = false
+    private var isOfflineDesaturated: Boolean = false
+    private var colorSaturation: Float = 1f
+    private var saturationAnimator: ValueAnimator? = null
+    private var animatedChargeFrac: Float = 0f
+    private var chargeAnimator: ValueAnimator? = null
+    private var padGlowEngaged: Boolean = false
+    private var padGlowReveal: Float = 1f
+    private var padGlowAnimator: ValueAnimator? = null
+    private var saturationFilter: ColorMatrixColorFilter? = null
+    private var lastFilterSaturation: Float = 1f
+    private val chargeTrailSegmentPath = Path()
+    private val chargeSparkSegmentPath = Path()
 
     private var cachedScene: SceneGeometry? = null
     private var cachedBitmap: Bitmap? = null
@@ -435,10 +453,109 @@ internal class HorizonBackdropDrawable(
         invalidateSelf()
     }
 
-    fun setFootpadRidge(projection: MobileHorizonFootpadRidgeDto?) {
-        if (footpadRidge == projection) return
+    fun setFootpadRidge(projection: MobileHorizonFootpadRidgeDto?, engaged: Boolean = padGlowEngaged) {
+        val engagedChanged = engaged != padGlowEngaged
+        val ridgeChanged = footpadRidge != projection
+        if (!engagedChanged && !ridgeChanged) return
+        val wasEngaged = padGlowEngaged
+        padGlowEngaged = engaged
         footpadRidge = projection
+        if (engagedChanged) {
+            padGlowAnimator?.cancel()
+            padGlowAnimator = null
+            if (!engaged) {
+                padGlowReveal = 1f
+            } else if (!wasEngaged) {
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    padGlowReveal = 0f
+                    padGlowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 800L
+                        interpolator = DecelerateInterpolator()
+                        addUpdateListener { anim ->
+                            padGlowReveal = anim.animatedValue as Float
+                            invalidateSelf()
+                        }
+                        start()
+                    }
+                } else {
+                    padGlowReveal = 1f
+                }
+            }
+        }
         invalidateSelf()
+    }
+
+    fun setOperatingVisuals(
+        moving: Boolean,
+        charging: Boolean,
+        percent: Int?,
+        sparkActive: Boolean,
+        offline: Boolean,
+        restoredTrigger: Boolean,
+    ) {
+        val clampedPercent = percent?.coerceIn(0, 100)
+        val targetChargeFrac = (clampedPercent ?: 0) / 100f
+        if (clampedPercent != chargePercent) {
+            chargePercent = clampedPercent
+            chargeAnimator?.cancel()
+            chargeAnimator = null
+            if (charging && !offline && ValueAnimator.areAnimatorsEnabled()) {
+                val startFrac = animatedChargeFrac
+                chargeAnimator = ValueAnimator.ofFloat(startFrac, targetChargeFrac).apply {
+                    duration = 450L
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { anim ->
+                        animatedChargeFrac = anim.animatedValue as Float
+                        invalidateSelf()
+                    }
+                    start()
+                }
+            } else {
+                animatedChargeFrac = targetChargeFrac
+            }
+        } else if (!charging) {
+            animatedChargeFrac = targetChargeFrac
+        }
+        val wasOffline = isOfflineDesaturated
+        isOfflineDesaturated = offline
+        if (offline) {
+            saturationAnimator?.cancel()
+            saturationAnimator = null
+            colorSaturation = 0.16f
+            syncColorFilters()
+        } else if (wasOffline || restoredTrigger) {
+            saturationAnimator?.cancel()
+            saturationAnimator = null
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                colorSaturation = 0.16f
+                syncColorFilters()
+                saturationAnimator = ValueAnimator.ofFloat(0.16f, 1f).apply {
+                    duration = 450L
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { anim ->
+                        colorSaturation = anim.animatedValue as Float
+                        syncColorFilters()
+                        invalidateSelf()
+                    }
+                    start()
+                }
+            } else {
+                colorSaturation = 1f
+                syncColorFilters()
+            }
+        } else {
+            colorSaturation = 1f
+            syncColorFilters()
+        }
+        val changed = operatingMoving != moving ||
+            operatingCharging != charging ||
+            chargeSparkActive != sparkActive ||
+            wasOffline != offline ||
+            restoredTrigger
+        operatingMoving = moving
+        operatingCharging = charging
+        chargeSparkActive = sparkActive
+        if (changed) invalidateSelf()
     }
 
     fun setAlertLevel(level: HorizonAlertLevel) {
@@ -580,9 +697,13 @@ internal class HorizonBackdropDrawable(
         // 6. Cached static landscape foreground (5 ridges, snowy peaks, canopy/evergreens, valley dots, trail).
         canvas.drawBitmap(landscapeBitmap, 0f, 0f, bitmapPaint)
 
-        // 7. Animated seasonal particles (.particle / .firefly) and .traveler pulse.
+        // 7. Animated seasonal particles (.particle / .firefly) and road trail (.traveler or charging).
         drawSeasonalParticles(canvas, scene, sx, sy, offsetY, circleScale)
-        drawTraveler(canvas, circleScale)
+        if (operatingCharging && !isOfflineDesaturated) {
+            drawChargeTrail(canvas, sx, sy, offsetY, circleScale)
+        } else if (operatingMoving && !isOfflineDesaturated) {
+            drawTraveler(canvas, circleScale)
+        }
 
         // 8. Soft bottom fade into #121019 canvas floor (matching rect(0, 469, 390, 32, "#121019")).
         val fadeTop = offsetY + 456f * sy
@@ -605,6 +726,12 @@ internal class HorizonBackdropDrawable(
     }
 
     fun release() {
+        saturationAnimator?.cancel()
+        saturationAnimator = null
+        chargeAnimator?.cancel()
+        chargeAnimator = null
+        padGlowAnimator?.cancel()
+        padGlowAnimator = null
         cachedBitmap?.let { if (!it.isRecycled) it.recycle() }
         cachedBitmap = null
         cachedWidth = 0
@@ -630,7 +757,18 @@ internal class HorizonBackdropDrawable(
     override fun getOpacity(): Int = PixelFormat.OPAQUE
 
     private fun syncColorFilters() {
-        val filter = if (alertLevel == HorizonAlertLevel.STALE) staleFilter else externalColorFilter
+        val sat = if (isOfflineDesaturated || alertLevel == HorizonAlertLevel.STALE) 0.16f else colorSaturation.coerceIn(0f, 1f)
+        val filter = when {
+            sat <= 0.165f -> staleFilter
+            sat < 0.995f -> {
+                if (saturationFilter == null || kotlin.math.abs(sat - lastFilterSaturation) > 0.005f) {
+                    lastFilterSaturation = sat
+                    saturationFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(sat) })
+                }
+                saturationFilter
+            }
+            else -> externalColorFilter
+        }
         bitmapPaint.colorFilter = filter
         fillPaint.colorFilter = filter
         strokePaint.colorFilter = filter
@@ -850,6 +988,60 @@ internal class HorizonBackdropDrawable(
         }
     }
 
+    private fun drawChargeTrail(
+        canvas: Canvas,
+        sx: Float,
+        sy: Float,
+        offsetY: Float,
+        circleScale: Float,
+    ) {
+        if (trailLength <= 0f) return
+        strokePaint.shader = null
+        strokePaint.maskFilter = null
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        strokePaint.strokeJoin = Paint.Join.ROUND
+        strokePaint.color = cockpitColorWithAlpha(0xFF181527.toInt(), 0.65f)
+        strokePaint.strokeWidth = (6f * circleScale).coerceAtLeast(1f)
+        canvas.drawPath(scaledTrailPath, strokePaint)
+
+        val frac = (if (ValueAnimator.areAnimatorsEnabled()) animatedChargeFrac else ((chargePercent ?: 0) / 100f)).coerceIn(0f, 1f)
+        if (frac > 0.001f) {
+            chargeTrailSegmentPath.reset()
+            trailMeasure.getSegment(0f, frac * trailLength, chargeTrailSegmentPath, true)
+            val aqua = 0xFF86FFE1.toInt()
+            strokePaint.color = aqua
+            strokePaint.strokeWidth = (11f * circleScale).coerceAtLeast(2f)
+            strokePaint.maskFilter = BlurMaskFilter((6f * circleScale).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+            canvas.drawPath(chargeTrailSegmentPath, strokePaint)
+            strokePaint.maskFilter = null
+            strokePaint.strokeWidth = (4f * circleScale).coerceAtLeast(1f)
+            canvas.drawPath(chargeTrailSegmentPath, strokePaint)
+
+            if (chargeSparkActive && phaseSeconds > 0f && ValueAnimator.areAnimatorsEnabled()) {
+                val p = (phaseSeconds % 3.6f) / 3.6f
+                val span = 0.04f
+                val pos = frac * p
+                val startFrac = (pos - span).coerceAtLeast(0f)
+                val endFrac = pos.coerceAtMost(frac)
+                val opacity = when {
+                    p < 0.12f -> p / 0.12f
+                    p <= 0.82f -> 1f
+                    else -> ((1f - p) / 0.18f).coerceAtLeast(0f)
+                }
+                if (endFrac > startFrac && opacity > 0.004f) {
+                    chargeSparkSegmentPath.reset()
+                    trailMeasure.getSegment(startFrac * trailLength, endFrac * trailLength, chargeSparkSegmentPath, true)
+                    strokePaint.color = cockpitColorWithAlpha(HorizonTokens.INK, opacity)
+                    strokePaint.strokeWidth = (2.4f * circleScale).coerceAtLeast(1f)
+                    canvas.drawPath(chargeSparkSegmentPath, strokePaint)
+                }
+            }
+        }
+        fillPaint.shader = null
+        fillPaint.color = HorizonTokens.INK
+        canvas.drawCircle(81f * sx, offsetY + 446f * sy, (5f * circleScale).coerceAtLeast(1f), fillPaint)
+    }
+
     private fun drawTraveler(canvas: Canvas, circleScale: Float) {
         if (phaseSeconds <= 0f || trailLength <= 0f) return
         val u = (phaseSeconds % 7f) / 7f
@@ -894,7 +1086,7 @@ internal class HorizonBackdropDrawable(
             paint.pathEffect = if (unavailable) DashPathEffect(floatArrayOf(4f * sx, 6f * sx), 0f) else null
             canvas.drawPath(leftPath, paint); paint.pathEffect = null
             if (projection.mode == MobileHorizonFootpadRidgeModeDto.ANALOG) {
-                val amount = (amountPermille.toFloat() / 3300f).coerceIn(0f, 1f)
+                val amount = ((amountPermille.toFloat() / 3300f) * padGlowReveal).coerceIn(0f, 1f)
                 if (amount > 0f) {
                     val segment = Path(); ridgeMeasure.getSegment(0f, length * amount, segment, true)
                     val colors = intArrayOf(0xFFEF603E.toInt(), LANDSCAPES.getValue(season).accent, 0xFFFFF5CC.toInt())
@@ -2808,6 +3000,166 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
                     if (rowIndex > 0) topMargin = gap
                 },
             )
+        }
+    }
+}
+
+/** Semicircular charging arc + hero readout (`M50 188 A150 150 0 0 1 340 188`). */
+internal class HorizonChargingArcView(context: Context) : View(context) {
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
+    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private val arcPath = Path()
+    private val arcMeasure = PathMeasure()
+    private val progressPath = Path()
+    private var lastWidth = 0
+    private var lastHeight = 0
+    private var percent: Int? = null
+    private var titleText = "Charging"
+    private var arcProgressFraction = 0f
+    private var progressAnimator: ValueAnimator? = null
+    private var inkColor = HorizonTokens.INK
+    private var isDay = false
+
+    fun setSceneInk(ink: Int, day: Boolean) {
+        if (inkColor != ink || isDay != day) {
+            inkColor = ink
+            isDay = day
+            invalidate()
+        }
+    }
+
+    fun setProgress(value: Int?, title: String) {
+        val clamped = value?.coerceIn(0, 100)
+        val changed = clamped != percent || titleText != title
+        if (!changed) return
+        titleText = title
+        percent = clamped
+        val target = (clamped ?: 0) / 100f
+        progressAnimator?.cancel()
+        progressAnimator = null
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            val start = arcProgressFraction
+            progressAnimator = ValueAnimator.ofFloat(start, target).apply {
+                duration = 450L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    arcProgressFraction = anim.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        } else {
+            arcProgressFraction = target
+            invalidate()
+        }
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        progressAnimator?.cancel()
+        progressAnimator = null
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val scale = minOf(w / 390f, h / 210f)
+        if (lastWidth != width || lastHeight != height) {
+            lastWidth = width
+            lastHeight = height
+            arcPath.reset()
+            val radius = 150f * scale
+            val cx = w * 0.5f
+            val cy = h * 0.88f + 38.4057f * scale
+            val startDeg = 194.8395
+            val endDeg = 345.1605
+            val steps = 48
+            for (step in 0..steps) {
+                val t = step.toDouble() / steps
+                val rad = Math.toRadians(startDeg + (endDeg - startDeg) * t)
+                val x = cx + (radius * kotlin.math.cos(rad)).toFloat()
+                val y = cy + (radius * kotlin.math.sin(rad)).toFloat()
+                if (step == 0) arcPath.moveTo(x, y) else arcPath.lineTo(x, y)
+            }
+            arcMeasure.setPath(arcPath, false)
+        }
+        val length = arcMeasure.length
+        if (length <= 0f) return
+        trackPaint.color = cockpitColorWithAlpha(inkColor, 0.19f)
+        trackPaint.strokeWidth = maxOf(2.5f, 4f * scale)
+        canvas.drawPath(arcPath, trackPaint)
+
+        val frac = (if (ValueAnimator.areAnimatorsEnabled()) arcProgressFraction else (percent ?: 0) / 100f).coerceIn(0f, 1f)
+        if (frac > 0.001f) {
+            progressPath.reset()
+            arcMeasure.getSegment(0f, frac * length, progressPath, true)
+            fillPaint.color = if (isDay) 0xFF075958.toInt() else 0xFF86FFE1.toInt()
+            fillPaint.strokeWidth = maxOf(3f, 5f * scale)
+            canvas.drawPath(progressPath, fillPaint)
+        }
+
+        val cx = w * 0.5f
+        val pText = percent?.let { "$it%" } ?: "—"
+        textPaint.color = inkColor
+        textPaint.textSize = (if (percent == 100) 86f else 98f) * scale
+        textPaint.fontFeatureSettings = "tnum"
+        canvas.drawText(pText, cx, h * 0.72f, textPaint)
+
+        titlePaint.color = inkColor
+        titlePaint.textSize = 21f * scale
+        titlePaint.setShadowLayer(4f, 0f, 1.5f, 0x99161023.toInt())
+        canvas.drawText(titleText, cx, h * 0.89f, titlePaint)
+    }
+}
+
+/** Ivory pill progress bar shared by ChargingStopped battery panel. */
+internal class HorizonBatteryBarView(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private var percent: Int? = null
+
+    fun update(value: Int?) {
+        val normalized = value?.coerceIn(0, 100)
+        if (percent != normalized) {
+            percent = normalized
+            invalidate()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val density = resources.displayMetrics.density
+        val barH = minOf(h, 8f * density)
+        val center = h / 2f
+        val radius = barH / 2f
+        rect.set(0f, center - radius, w, center + radius)
+        paint.color = HorizonTokens.TRACK
+        canvas.drawRoundRect(rect, radius, radius, paint)
+        val frac = (percent ?: 0) / 100f
+        if (frac > 0f && percent != null) {
+            rect.set(0f, center - radius, (w * frac).coerceAtLeast(barH), center + radius)
+            paint.color = HorizonTokens.INK
+            canvas.drawRoundRect(rect, radius, radius, paint)
         }
     }
 }
