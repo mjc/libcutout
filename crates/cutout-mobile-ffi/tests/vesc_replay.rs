@@ -1,10 +1,34 @@
 #![cfg_attr(test, allow(clippy::disallowed_macros))]
 
 use cutout_mobile_ffi::{
-    MobileMonotonicMillisDto, MobileSessionInputDto, MobileSessionInputKindDto,
-    MobileTransportWriteLimitDto, VescReadOnlySession,
+    MobileMonotonicMillisDto, MobileNotificationEvidenceDto, MobileNotificationIngestOutcomeDto,
+    MobileSessionInputDto, MobileSessionInputKindDto, MobileTransportWriteLimitDto,
+    VescReadOnlySession,
 };
 use serde_json::Value;
+
+fn classify_ingest(
+    ingest: &MobileNotificationIngestOutcomeDto,
+) -> (&'static str, Option<&MobileNotificationEvidenceDto>) {
+    match ingest {
+        MobileNotificationIngestOutcomeDto::SemanticEvents { notification, .. } => {
+            ("SemanticEvents", Some(notification))
+        }
+        MobileNotificationIngestOutcomeDto::BufferedFragment { notification } => {
+            ("BufferedFragment", Some(notification))
+        }
+        MobileNotificationIngestOutcomeDto::ParserDiagnostic { notification, .. } => {
+            ("ParserDiagnostic", Some(notification))
+        }
+        MobileNotificationIngestOutcomeDto::KnownReserved { notification, .. } => {
+            ("KnownReserved", Some(notification))
+        }
+        MobileNotificationIngestOutcomeDto::ParserGap { notification, .. } => {
+            ("ParserGap", Some(notification))
+        }
+        MobileNotificationIngestOutcomeDto::Ignored { .. } => ("Ignored", None),
+    }
+}
 
 #[test]
 fn shared_vesc_fixture_replays_through_mobile_ffi() {
@@ -59,8 +83,9 @@ fn shared_vesc_fixture_replays_through_mobile_ffi() {
                     notification["name"], step.outputs
                 )
             });
+        let (ingest_kind, notification_evidence) = classify_ingest(ingest);
         assert_eq!(
-            format!("{:?}", ingest.kind),
+            ingest_kind,
             notification["ingest"].as_str().expect("ingest kind"),
             "{}",
             notification["name"]
@@ -82,7 +107,7 @@ fn shared_vesc_fixture_replays_through_mobile_ffi() {
                 "a fresh Refloat realtime event must satisfy the startup retry"
             );
         }
-        if let Some(evidence) = &ingest.notification {
+        if let Some(evidence) = notification_evidence {
             assert_eq!(evidence.channel, channel);
             assert!(
                 evidence.len.bytes <= bytes.len() as u64,

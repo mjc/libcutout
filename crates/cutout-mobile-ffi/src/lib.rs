@@ -5,6 +5,8 @@
 mod android_tls;
 mod battery_setup;
 pub use battery_setup::*;
+mod charge_estimate;
+pub use charge_estimate::*;
 mod charging;
 pub use charging::*;
 #[cfg(unix)]
@@ -100,8 +102,8 @@ use cutout_core::RideOperatingStateDto;
 use cutout_core::{
     ActivityProjectionState as CoreActivityProjectionState, AngleReadingDto,
     BatteryCurrent as CoreBatteryCurrent, BatteryCurrentDto, BatteryCurrentReadingDto,
-    BatteryInfoDto, BatteryLevel as CoreBatteryLevel, BatteryLevelBasis, BatteryLevelReadingDto,
-    BatteryPageKindDto, BatteryReadbackAvailabilityDto, BatteryReadbackDto,
+    BatteryInfoDto, BatteryLevel as CoreBatteryLevel, BatteryLevelReadingDto, BatteryPageKindDto,
+    BatteryReadbackAvailabilityDto, BatteryReadbackDto,
     BluetoothServiceUuid as CoreBluetoothServiceUuid,
     CameraClockUncertainty as CoreCameraClockUncertainty,
     CameraDiscoveryToken as CoreCameraDiscoveryToken,
@@ -111,16 +113,14 @@ use cutout_core::{
     CameraOnboardRecordingState as CoreCameraOnboardRecordingState,
     CameraPreviewState as CoreCameraPreviewState, CameraPreviewToken as CoreCameraPreviewToken,
     CameraSessionToken as CoreCameraSessionToken, CameraSourceKind as CoreCameraSourceKind,
-    Capacity, ChargeEstimateError, ChargeEstimateResetReason, ChargeEstimateState,
-    ChargeEstimateUnavailableReason, ChargeMode, ChargeModeDto, ChargeModeReadingDto,
-    ChargeProfileIdentity, ChargeTimeEstimate, ControlRefusalReasonDto,
-    DeviceConnectionIntent as CoreDeviceConnectionIntent, DiscoveryCandidateSnapshot,
-    DiscoveryCandidateSupport as CoreDiscoveryCandidateSupport,
+    Capacity, ChargeMode, ChargeModeDto, ChargeModeReadingDto, ChargeProfileIdentity,
+    ControlRefusalReasonDto, DeviceConnectionIntent as CoreDeviceConnectionIntent,
+    DiscoveryCandidateSnapshot, DiscoveryCandidateSupport as CoreDiscoveryCandidateSupport,
     DiscoveryConnectionRoute as CoreDiscoveryConnectionRoute,
     DiscoveryElectricUnicycleModel as CoreDiscoveryElectricUnicycleModel,
     DiscoveryManufacturerDataSummary as CoreDiscoveryManufacturerDataSummary,
-    DiscoveryObservation as CoreDiscoveryObservation, DistanceReadingDto, Duration as CoreDuration,
-    DutyCycle as CoreDutyCycle, DutyCycleReadingDto, EffectiveResistance, FaultCode, FaultCodeDto,
+    DiscoveryObservation as CoreDiscoveryObservation, DistanceReadingDto,
+    DutyCycle as CoreDutyCycle, DutyCycleReadingDto, FaultCode, FaultCodeDto,
     FaultHistoryAvailability, FaultHistoryAvailabilityDto, FaultHistoryEntry, FaultHistoryEntryDto,
     FaultHistoryReadback, FaultHistoryReadbackDto, FootpadContactStateDto, FootpadTelemetryDto,
     GattChannel, GattFingerprint, GattRoles, IgnoredNotificationEvidenceDto,
@@ -148,8 +148,8 @@ use cutout_core::{
     TransportWriteLimit, TransportWriteLimitDto, UsablePackCapacity, ValueQuality,
     ValueQuality as CoreValueQuality, ValueQualityDto, ValueSource, ValueSource as CoreValueSource,
     ValueSourceDto, VerificationStatus, VerificationStatusDto, VerifiedValue,
-    Voltage as CoreVoltage, VoltageReadingDto, VoltageSagEstimate, VoltageSagModel,
-    WallClockUnixTimestamp, WriteMode, calibrate_location_source_offset_ms,
+    Voltage as CoreVoltage, VoltageReadingDto, WallClockUnixTimestamp, WriteMode,
+    calibrate_location_source_offset_ms,
 };
 use cutout_music::{
     MusicCapabilities as CoreMusicCapabilities, MusicCommand as CoreMusicCommand,
@@ -158,6 +158,7 @@ use cutout_music::{
     MusicPlaybackState as CoreMusicPlaybackState, MusicProvider as CoreMusicProvider,
     MusicRideEvent as CoreMusicRideEvent, MusicRideEventKind as CoreMusicRideEventKind,
     MusicSnapshot as CoreMusicSnapshot, MusicTimelineOutcome as CoreMusicTimelineOutcome,
+    MusicValidationError as CoreMusicValidationError,
 };
 #[cfg(test)]
 use cutout_protocols::NovatekCommandOutcome;
@@ -5273,28 +5274,6 @@ pub struct MobileSessionOutputDto {
     pub veteran_protocol_model_id: Option<u16>,
 }
 
-/// Mobile notification ingest outcome kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum MobileNotificationIngestOutcomeKindDto {
-    /// Notification produced semantic protocol events.
-    SemanticEvents,
-
-    /// Notification bytes are a valid partial frame.
-    BufferedFragment,
-
-    /// Notification was recognized but failed parser validation.
-    ParserDiagnostic,
-
-    /// Notification carried a known reserved/opaque payload.
-    KnownReserved,
-
-    /// Notification reached a known parser gap.
-    ParserGap,
-
-    /// Notification was intentionally ignored.
-    Ignored,
-}
-
 /// Mobile ignored notification reason.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileIgnoredNotificationReasonDto {
@@ -5426,31 +5405,53 @@ pub struct MobileIgnoredNotificationEvidenceDto {
 }
 
 /// Mobile parser-first notification ingest outcome DTO.
-#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileNotificationIngestOutcomeDto {
-    /// Outcome kind.
-    pub kind: MobileNotificationIngestOutcomeKindDto,
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileNotificationIngestOutcomeDto {
+    /// Notification produced semantic protocol events.
+    SemanticEvents {
+        /// Accepted notification evidence without raw payload bytes.
+        notification: MobileNotificationEvidenceDto,
+        /// Number of semantic events emitted from this notification.
+        event_count: MobileSemanticEventCountDto,
+    },
 
-    /// Accepted notification evidence without raw payload bytes.
-    pub notification: Option<MobileNotificationEvidenceDto>,
+    /// Notification bytes are a valid partial frame.
+    BufferedFragment {
+        /// Accepted notification evidence without raw payload bytes.
+        notification: MobileNotificationEvidenceDto,
+    },
 
-    /// Number of semantic events emitted from this notification.
-    pub event_count: Option<MobileSemanticEventCountDto>,
+    /// Notification was recognized but failed parser validation.
+    ParserDiagnostic {
+        /// Accepted notification evidence without raw payload bytes.
+        notification: MobileNotificationEvidenceDto,
+        /// Parser error for diagnostic outcomes.
+        parser_error: MobileParserErrorDto,
+    },
 
-    /// Parser error for diagnostic outcomes.
-    pub parser_error: Option<MobileParserErrorDto>,
+    /// Notification carried a known reserved/opaque payload.
+    KnownReserved {
+        /// Accepted notification evidence without raw payload bytes.
+        notification: MobileNotificationEvidenceDto,
+        /// Reserved payload evidence for known-reserved outcomes.
+        reserved: MobileReservedPayloadEvidenceDto,
+    },
 
-    /// Reserved payload evidence for known-reserved outcomes.
-    pub reserved: Option<MobileReservedPayloadEvidenceDto>,
+    /// Notification reached a known parser gap.
+    ParserGap {
+        /// Accepted notification evidence without raw payload bytes.
+        notification: MobileNotificationEvidenceDto,
+        /// Parser gap evidence for parser-gap outcomes.
+        gap: MobileParserGapEvidenceDto,
+    },
 
-    /// Parser gap evidence for parser-gap outcomes.
-    pub gap: Option<MobileParserGapEvidenceDto>,
-
-    /// Ignored notification evidence.
-    pub ignored: Option<MobileIgnoredNotificationEvidenceDto>,
-
-    /// Reason an ignored notification did not enter a decoder path.
-    pub ignored_reason: Option<MobileIgnoredNotificationReasonDto>,
+    /// Notification was intentionally ignored.
+    Ignored {
+        /// Ignored notification evidence.
+        ignored: MobileIgnoredNotificationEvidenceDto,
+        /// Reason an ignored notification did not enter a decoder path.
+        ignored_reason: MobileIgnoredNotificationReasonDto,
+    },
 }
 
 /// Mobile step-error kind.
@@ -5517,356 +5518,6 @@ impl From<CoreSettingValueSource> for MobileSettingValueSourceDto {
             CoreSettingValueSource::Unknown => Self::Unknown,
         }
     }
-}
-
-/// Fixed-unit duration used by the charging estimator boundary.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileDurationDto {
-    /// Duration in milliseconds.
-    pub milliseconds: u64,
-}
-
-/// Source of usable pack capacity for charging estimates.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum MobileChargeCapacitySourceDto {
-    /// Capacity selected from a verified protocol profile.
-    ProtocolProfile,
-
-    /// Capacity measured from the physical pack.
-    HardwareMeasured,
-
-    /// Capacity inferred from incomplete evidence.
-    Estimated,
-}
-
-/// Estimate confidence exposed to mobile presentation.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, uniffi::Enum)]
-pub enum MobileEstimateConfidenceDto {
-    /// Weak or substantially inferred evidence.
-    Low,
-
-    /// Useful evidence with material uncertainty.
-    Medium,
-
-    /// Verified and stable evidence.
-    High,
-}
-
-/// Kind of charge-time estimate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum MobileEstimateKindDto {
-    /// Time at the currently observed charging rate.
-    AtPresentCurrent,
-
-    /// Time integrated from a verified charge profile.
-    ProfileBackedTimeToFull,
-
-    /// Time adjusted from observed live taper behavior.
-    ObservedTaperTimeToFull,
-    /// Time extrapolated from observed SOC progress without measured charge current.
-    ObservedProgressTimeToFull,
-}
-
-/// Reason a charge estimate is unavailable.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum MobileChargeEstimateUnavailableReasonDto {
-    /// The device is not explicitly charging.
-    NotCharging,
-
-    /// No battery current was supplied.
-    CurrentMissing,
-
-    /// Current direction or charge semantics are unverified.
-    CurrentDirectionUnverified,
-
-    /// Current is too small to produce a useful estimate.
-    CurrentTooSmall,
-
-    /// No usable SOC evidence was supplied.
-    BatteryLevelMissing,
-
-    /// No verified usable capacity was supplied.
-    CapacityMissing,
-
-    /// The supplied profile is missing or unverified.
-    UnsupportedProfile,
-
-    /// Current samples are too variable.
-    UnstableCurrent,
-
-    /// A sample is older than the freshness policy.
-    StaleInput,
-
-    /// Temperature is outside the conservative model.
-    TemperatureOutOfModel,
-
-    /// The pack is full or near full.
-
-    /// Independent charging inputs disagree.
-    ContradictoryInputs,
-}
-
-/// Reason the bounded estimator accumulator was reset.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum MobileChargeEstimateResetReasonDto {
-    /// The active session changed.
-    SessionChanged,
-
-    /// Charging stopped.
-    ChargingStopped,
-
-    /// A stale sample gap interrupted the window.
-    StaleGap,
-
-    /// A timestamp moved backwards.
-    TimestampOrder,
-
-    /// Current provenance changed.
-    CurrentEvidenceChanged,
-
-    /// Usable capacity changed.
-    CapacityChanged,
-
-    /// The selected charge profile changed.
-    ProfileChanged,
-
-    /// The caller explicitly reset the estimator.
-    Manual,
-}
-
-/// Why the estimator has not produced a valid result.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum MobileChargeEstimateErrorDto {
-    /// Input timestamps were invalid.
-    TimestampOrder,
-
-    /// Checked arithmetic could not represent the result.
-    ArithmeticOverflow,
-}
-
-/// Explicit usable capacity/profile configuration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileChargeProfileDto {
-    /// Stable active session identity.
-    pub session_id: u64,
-
-    /// Verified battery/charger profile identity.
-    pub profile_id: u32,
-
-    /// Usable capacity in milliamp-hours.
-    pub capacity_milliamp_hours: u32,
-
-    /// Capacity provenance.
-    pub capacity_source: MobileChargeCapacitySourceDto,
-
-    /// Capacity verification state.
-    pub verification: MobileVerificationStatusDto,
-
-    /// Independent charge-flow/polarity verification from LIBCU-521.
-    pub charge_flow_verification: MobileVerificationStatusDto,
-}
-
-/// Current-rate summary used by an available estimate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileCurrentRateSummaryDto {
-    /// Smoothed charging current magnitude in milliamps.
-    pub mean_milliamps: u32,
-
-    /// Minimum admitted charging current magnitude.
-    pub minimum_milliamps: u32,
-
-    /// Maximum admitted charging current magnitude.
-    pub maximum_milliamps: u32,
-
-    /// Current range divided by mean, in permille.
-    pub variability_permille: u16,
-}
-
-/// Recent voltage-sag evidence emitted by the Rust estimator.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileVoltageSagEstimateDto {
-    /// Estimated loaded-minus-no-load pack voltage in millivolts.
-    pub delta_millivolts: i32,
-
-    /// Latest observed current used to project sag.
-    pub load_current: BatteryCurrentReading,
-
-    /// Effective pack resistance learned from observed load steps, in milliohms.
-    pub effective_resistance_milliohms: u32,
-
-    /// Number of admitted load-step observations.
-    pub observations: u16,
-
-    /// Confidence in this sag evidence.
-    pub confidence: MobileEstimateConfidenceDto,
-
-    /// Timestamp at which the evidence was calculated.
-    pub calculated_at: MobileMonotonicMillisDto,
-
-    /// Timestamp after which the evidence is stale.
-    pub valid_until: MobileMonotonicMillisDto,
-}
-
-/// Persistable learned voltage-sag model for one stable EUC identity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileVoltageSagModelDto {
-    /// Persisted schema version.
-    pub schema_version: u16,
-
-    /// Learned effective pack resistance in milliohms.
-    pub effective_resistance_milliohms: u32,
-
-    /// Number of admitted load-step observations.
-    pub observations: u16,
-
-    /// Whether every admitted step came from hardware-verified telemetry.
-    pub hardware_verified: bool,
-}
-
-/// Charge estimate result with conservative bounds and provenance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileChargeTimeEstimateDto {
-    /// Conservative lower duration.
-    pub lower: MobileDurationDto,
-
-    /// Expected duration at the admitted current rate.
-    pub expected: MobileDurationDto,
-
-    /// Conservative upper duration.
-    pub upper: MobileDurationDto,
-
-    /// Estimate semantics.
-    pub kind: MobileEstimateKindDto,
-
-    /// Combined evidence confidence.
-    pub confidence: MobileEstimateConfidenceDto,
-
-    /// Current-rate evidence.
-    pub current_rate: MobileCurrentRateSummaryDto,
-
-    /// SOC value used by the calculation.
-    pub battery_level: BatteryLevelReading,
-
-    /// Whether SOC was reported or profile-estimated.
-    pub battery_level_basis: MobileBatteryLevelBasisDto,
-
-    /// Profile identity when SOC was profile-estimated.
-    pub battery_profile_id: Option<u32>,
-
-    /// Capacity provenance.
-    pub capacity_source: MobileChargeCapacitySourceDto,
-
-    /// Sag evidence incorporated into the bounds.
-    pub voltage_sag: Option<MobileVoltageSagEstimateDto>,
-
-    /// Host calculation timestamp.
-    pub calculated_at: MobileMonotonicMillisDto,
-
-    /// Timestamp after which this result is stale.
-    pub valid_until: MobileMonotonicMillisDto,
-}
-
-/// SOC basis used by a charge estimate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum MobileBatteryLevelBasisDto {
-    /// SOC was reported by the device.
-    Reported,
-
-    /// SOC was derived from a verified voltage/profile basis.
-    ProfileEstimated,
-}
-
-/// Mobile charging-state value.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MobileChargeModeDto {
-    /// Charging state is unknown, collecting evidence, or stale.
-    Unknown,
-    /// The device reports that charging is active.
-    Charging,
-
-    /// The device reports that charging is not active.
-    NotCharging,
-}
-
-/// Mobile charging-state reading with provenance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record, serde::Serialize)]
-pub struct MobileChargeModeReadingDto {
-    /// Charging-state value.
-    pub value: MobileChargeModeDto,
-
-    /// Value source.
-    pub source: MobileValueSourceDto,
-
-    /// Value quality.
-    pub quality: MobileValueQualityDto,
-
-    /// Value verification status.
-    pub verification: MobileVerificationStatusDto,
-}
-
-/// Typed state for Swift/dashboard presentation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileChargeEstimateStateDto {
-    /// Current state kind.
-    pub kind: MobileChargeEstimateStateKindDto,
-
-    /// Current estimate when available.
-    pub estimate: Option<MobileChargeTimeEstimateDto>,
-
-    /// Latest observed load-step sag, independent of charge-estimate availability.
-    pub voltage_sag: Option<MobileVoltageSagEstimateDto>,
-
-    /// Unavailable reason, when applicable.
-    pub unavailable_reason: Option<MobileChargeEstimateUnavailableReasonDto>,
-
-    /// Invariant/arithmetic error, when applicable.
-    pub error: Option<MobileChargeEstimateErrorDto>,
-
-    /// Most recent reset reason.
-    pub reset_reason: Option<MobileChargeEstimateResetReasonDto>,
-
-    /// Number of admitted samples.
-    pub samples: u16,
-
-    /// Observation duration covered by the bounded window.
-    pub observed_for: MobileDurationDto,
-}
-
-/// Presentation state kind for a charge estimate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum MobileChargeEstimateStateKindDto {
-    /// Charging has completed at full battery level.
-    Full,
-    /// Charging is in its final taper/balancing phase.
-    Balancing,
-    /// Samples are still being collected.
-    CollectingSamples,
-
-    /// A valid estimate is available.
-    Available,
-
-    /// The current input cannot produce an estimate.
-    Unavailable,
-
-    /// The input stream has gone stale.
-    Stale,
-
-    /// An invariant or arithmetic error occurred.
-    Failed,
-}
-
-/// Input for one Rust-owned charge estimate update.
-#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileChargeEstimateInputDto {
-    /// Host evaluation timestamp.
-    pub at: MobileMonotonicMillisDto,
-
-    /// Latest typed telemetry snapshot.
-    pub snapshot: MobileTelemetrySnapshotDto,
-
-    /// Maximum age and allowed gap for telemetry samples.
-    pub freshness: MobileDurationDto,
 }
 
 /// Mobile telemetry snapshot DTO.
@@ -6639,20 +6290,40 @@ impl From<CoreMusicTimelineOutcome> for MobileMusicTimelineOutcomeDto {
     }
 }
 
+/// Validation failure when converting a mobile music snapshot DTO into core music types.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum MobileMusicInputError {
+    /// The music item identifier or metadata failed validation.
+    #[error("{0}")]
+    InvalidItem(#[source] CoreMusicValidationError),
+    /// The playback position and duration failed validation.
+    #[error("{0}")]
+    InvalidPosition(#[source] CoreMusicValidationError),
+    /// The snapshot failed core music contract validation.
+    #[error("{0}")]
+    InvalidSnapshot(#[source] CoreMusicValidationError),
+}
+
+impl From<MobileMusicInputError> for MobileRideMapCoreErrorDto {
+    fn from(error: MobileMusicInputError) -> Self {
+        Self::InvalidMusicInput(error.to_string())
+    }
+}
+
 impl TryFrom<MobileMusicSnapshotDto> for CoreMusicSnapshot {
-    type Error = String;
+    type Error = MobileMusicInputError;
 
     fn try_from(snapshot: MobileMusicSnapshotDto) -> Result<Self, Self::Error> {
         let item = snapshot
             .item
             .map(|item| CoreMusicItem::new(item.identifier, item.title, item.artist))
             .transpose()
-            .map_err(|error| error.to_string())?;
+            .map_err(MobileMusicInputError::InvalidItem)?;
         let position = CoreMusicPlaybackPosition::new(
             snapshot.position_milliseconds,
             snapshot.duration_milliseconds,
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(MobileMusicInputError::InvalidPosition)?;
         Self::new(
             snapshot.provider.into(),
             snapshot.session_id,
@@ -6662,7 +6333,7 @@ impl TryFrom<MobileMusicSnapshotDto> for CoreMusicSnapshot {
             MonotonicTimestamp::new(snapshot.observed_at_ms),
             snapshot.capabilities.into(),
         )
-        .map_err(|error| error.to_string())
+        .map_err(MobileMusicInputError::InvalidSnapshot)
     }
 }
 
@@ -16429,71 +16100,36 @@ impl From<NotificationIngestOutcomeDto> for MobileNotificationIngestOutcomeDto {
             NotificationIngestOutcomeDto::SemanticEvents {
                 notification,
                 event_count,
-            } => Self {
-                kind: MobileNotificationIngestOutcomeKindDto::SemanticEvents,
-                notification: Some(notification.into()),
-                event_count: Some(event_count.into()),
-                parser_error: None,
-                reserved: None,
-                gap: None,
-                ignored: None,
-                ignored_reason: None,
+            } => Self::SemanticEvents {
+                notification: notification.into(),
+                event_count: event_count.into(),
             },
-            NotificationIngestOutcomeDto::BufferedFragment(notification) => Self {
-                kind: MobileNotificationIngestOutcomeKindDto::BufferedFragment,
-                notification: Some(notification.into()),
-                event_count: None,
-                parser_error: None,
-                reserved: None,
-                gap: None,
-                ignored: None,
-                ignored_reason: None,
-            },
+            NotificationIngestOutcomeDto::BufferedFragment(notification) => {
+                Self::BufferedFragment {
+                    notification: notification.into(),
+                }
+            }
             NotificationIngestOutcomeDto::ParserDiagnostic {
                 notification,
                 error,
-            } => Self {
-                kind: MobileNotificationIngestOutcomeKindDto::ParserDiagnostic,
-                notification: Some(notification.into()),
-                event_count: None,
-                parser_error: Some(error.into()),
-                reserved: None,
-                gap: None,
-                ignored: None,
-                ignored_reason: None,
+            } => Self::ParserDiagnostic {
+                notification: notification.into(),
+                parser_error: error.into(),
             },
             NotificationIngestOutcomeDto::KnownReserved {
                 notification,
                 payload,
-            } => Self {
-                kind: MobileNotificationIngestOutcomeKindDto::KnownReserved,
-                notification: Some(notification.into()),
-                event_count: None,
-                parser_error: None,
-                reserved: Some(payload.into()),
-                gap: None,
-                ignored: None,
-                ignored_reason: None,
+            } => Self::KnownReserved {
+                notification: notification.into(),
+                reserved: payload.into(),
             },
-            NotificationIngestOutcomeDto::ParserGap { notification, gap } => Self {
-                kind: MobileNotificationIngestOutcomeKindDto::ParserGap,
-                notification: Some(notification.into()),
-                event_count: None,
-                parser_error: None,
-                reserved: None,
-                gap: Some(gap.into()),
-                ignored: None,
-                ignored_reason: None,
+            NotificationIngestOutcomeDto::ParserGap { notification, gap } => Self::ParserGap {
+                notification: notification.into(),
+                gap: gap.into(),
             },
-            NotificationIngestOutcomeDto::Ignored { evidence, reason } => Self {
-                kind: MobileNotificationIngestOutcomeKindDto::Ignored,
-                notification: None,
-                event_count: None,
-                parser_error: None,
-                reserved: None,
-                gap: None,
-                ignored: Some(evidence.into()),
-                ignored_reason: Some(reason.into()),
+            NotificationIngestOutcomeDto::Ignored { evidence, reason } => Self::Ignored {
+                ignored: evidence.into(),
+                ignored_reason: reason.into(),
             },
         }
     }
@@ -17130,144 +16766,7 @@ impl From<ParserDiagnosticsDto> for MobileParserDiagnosticsDto {
     }
 }
 
-/// Rust-owned charging estimate engine for mobile sessions.
-#[derive(Debug, Default, uniffi::Object)]
-pub struct MobileChargeEstimator {
-    application: cutout_application::charging::estimate::ChargeEstimatorApplication,
-}
-
-impl From<MobileChargeProfileDto> for cutout_application::charging::estimate::ChargeProfile {
-    fn from(profile: MobileChargeProfileDto) -> Self {
-        Self {
-            session_id: profile.session_id,
-            profile_id: profile.profile_id,
-            capacity_milliamp_hours: profile.capacity_milliamp_hours,
-            capacity_source: profile.capacity_source.into(),
-            verification: profile.verification.into(),
-            charge_flow_verification: profile.charge_flow_verification.into(),
-        }
-    }
-}
-
-#[uniffi::export]
-impl MobileChargeEstimator {
-    /// Creates an empty estimator. Configure a verified profile before use.
-    #[uniffi::constructor]
-    #[must_use]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
-    }
-
-    /// Selects the shared battery profile for a supported EUC model.
-    pub fn configure_electric_unicycle_profile(&self, model: DiscoveryElectricUnicycleModel) {
-        match model {
-            DiscoveryElectricUnicycleModel::Aero => {
-                self.configure_nosfet_aero_30s2p_samsung_50s_profile();
-            }
-            DiscoveryElectricUnicycleModel::Falcon => {
-                self.configure_begode_falcon_24s2p_samsung_50s_profile();
-            }
-        }
-    }
-    /// Selects the Aero pack profile with independently unverified flow polarity.
-    pub fn configure_nosfet_aero_30s2p_samsung_50s_profile(&self) {
-        self.application
-            .configure_nosfet_aero_30s2p_samsung_50s_profile();
-    }
-    /// Selects the Falcon pack profile with independently unverified flow polarity.
-    pub fn configure_begode_falcon_24s2p_samsung_50s_profile(&self) {
-        self.application
-            .configure_begode_falcon_24s2p_samsung_50s_profile();
-    }
-    /// Replaces the usable pack profile and resets bounded history.
-    pub fn configure_profile(&self, profile: MobileChargeProfileDto) {
-        self.application.configure_profile(profile.into());
-    }
-    /// Applies the optional estimate basis carried by a board profile.
-    pub fn configure_vesc_board_profile(&self, board_profile: VescBoardProfile) {
-        if let Some(profile) = board_profile.charge_profile {
-            self.configure_profile(profile);
-        } else {
-            self.clear_profile();
-        }
-    }
-    /// Removes the profile and resets observation windows.
-    pub fn clear_profile(&self) {
-        self.application.clear_profile();
-    }
-    /// Resets the current and sag observation windows.
-    pub fn reset(&self) {
-        self.application.reset();
-    }
-    /// Returns the durable resistance model in the native persistence record.
-    pub fn voltage_sag_model(&self) -> Option<MobileVoltageSagModelDto> {
-        self.application
-            .voltage_sag_model()
-            .map(|model| MobileVoltageSagModelDto {
-                schema_version: 1,
-                effective_resistance_milliohms: model.effective_resistance.as_milliohms(),
-                observations: model.observations,
-                hardware_verified: model.hardware_verified,
-            })
-    }
-    /// Decodes and restores the resistance model scoped to the active vehicle.
-    #[must_use]
-    pub fn restore_voltage_sag_model(&self, model: MobileVoltageSagModelDto) -> bool {
-        model.schema_version == 1
-            && self
-                .application
-                .restore_voltage_sag_model(VoltageSagModel::new(
-                    EffectiveResistance::from_milliohms(model.effective_resistance_milliohms),
-                    model.observations,
-                    model.hardware_verified,
-                ))
-    }
-    /// Clears the durable learned resistance for the active vehicle.
-    pub fn clear_voltage_sag_model(&self) {
-        self.application.clear_voltage_sag_model();
-    }
-    /// Adapts observed telemetry to the shared estimate operation.
-    pub fn update(&self, input: MobileChargeEstimateInputDto) -> MobileChargeEstimateStateDto {
-        use cutout_application::charging::estimate::{EstimateInput, EstimateTelemetry};
-        let snapshot = input.snapshot;
-        let result = self.application.update(EstimateInput {
-            at: input.at.into_core(),
-            freshness: CoreDuration::from_milliseconds(input.freshness.milliseconds),
-            snapshot: EstimateTelemetry {
-                at_ms: snapshot.at_ms.map(MobileMonotonicMillisDto::into_core),
-                battery_current_observed_at_ms: snapshot
-                    .battery_current_observed_at_ms
-                    .map(MobileMonotonicMillisDto::into_core),
-                voltage_observed_at_ms: snapshot
-                    .voltage_observed_at_ms
-                    .map(MobileMonotonicMillisDto::into_core),
-                speed_observed_at_ms: snapshot
-                    .speed_observed_at_ms
-                    .map(MobileMonotonicMillisDto::into_core),
-                battery_current: snapshot.battery_current.map(core_measured_battery_current),
-                voltage: snapshot.voltage.map(core_measured_voltage),
-                speed: snapshot.speed.map(|value| {
-                    cutout_core::Speed::from_millimetres_per_second(value.value.value)
-                }),
-                charge_mode: snapshot.charge_mode.map(core_charge_mode),
-                operating_state: core_ride_operating_state(snapshot.operating_state),
-                power_flow: snapshot.power_flow.map(|flow| match flow {
-                    PowerFlowDirection::Discharge => CorePowerFlowDirection::Discharge,
-                    PowerFlowDirection::Zero => CorePowerFlowDirection::Zero,
-                    PowerFlowDirection::Charging => CorePowerFlowDirection::Charging,
-                    PowerFlowDirection::Regeneration => CorePowerFlowDirection::Regeneration,
-                    PowerFlowDirection::Unknown => CorePowerFlowDirection::Unknown,
-                }),
-                battery_level_reported: snapshot.battery_level_reported.map(core_battery_level),
-                battery_level_estimated: snapshot.battery_level_estimated.map(core_battery_level),
-                battery_temperature: snapshot.battery_temperature.map(core_temperature),
-            },
-        });
-        mobile_charge_estimate_state(result.state, result.reset_reason, result.voltage_sag)
-    }
-}
-
-fn core_measured<T>(
+pub(crate) fn core_measured<T>(
     value: T,
     source: MobileValueSourceDto,
     quality: MobileValueQualityDto,
@@ -17288,7 +16787,9 @@ fn core_measured<T>(
     }
 }
 
-fn core_measured_battery_current(reading: BatteryCurrentReading) -> Measured<CoreBatteryCurrent> {
+pub(crate) fn core_measured_battery_current(
+    reading: BatteryCurrentReading,
+) -> Measured<CoreBatteryCurrent> {
     core_measured(
         reading.value.into(),
         reading.source,
@@ -17297,7 +16798,7 @@ fn core_measured_battery_current(reading: BatteryCurrentReading) -> Measured<Cor
     )
 }
 
-fn core_measured_voltage(reading: VoltageReading) -> Measured<CoreVoltage> {
+pub(crate) fn core_measured_voltage(reading: VoltageReading) -> Measured<CoreVoltage> {
     core_measured(
         CoreVoltage::from_millivolts(reading.value.value),
         reading.source,
@@ -17306,7 +16807,7 @@ fn core_measured_voltage(reading: VoltageReading) -> Measured<CoreVoltage> {
     )
 }
 
-fn core_battery_level(reading: BatteryLevelReading) -> Measured<CoreBatteryLevel> {
+pub(crate) fn core_battery_level(reading: BatteryLevelReading) -> Measured<CoreBatteryLevel> {
     core_measured(
         CoreBatteryLevel::from_percent(reading.value.value),
         reading.source,
@@ -17315,314 +16816,13 @@ fn core_battery_level(reading: BatteryLevelReading) -> Measured<CoreBatteryLevel
     )
 }
 
-fn core_temperature(reading: TemperatureReading) -> Measured<cutout_core::Temperature> {
+pub(crate) fn core_temperature(reading: TemperatureReading) -> Measured<cutout_core::Temperature> {
     core_measured(
         cutout_core::Temperature::from_millicelsius(reading.value.value),
         reading.source,
         reading.quality,
         reading.verification,
     )
-}
-
-fn core_charge_mode(reading: MobileChargeModeReadingDto) -> Measured<ChargeMode> {
-    core_measured(
-        match reading.value {
-            MobileChargeModeDto::Unknown => ChargeMode::Unknown,
-            MobileChargeModeDto::Charging => ChargeMode::Charging,
-            MobileChargeModeDto::NotCharging => ChargeMode::NotCharging,
-        },
-        reading.source,
-        reading.quality,
-        reading.verification,
-    )
-}
-
-fn mobile_charge_estimate_state(
-    state: ChargeEstimateState,
-    reset_reason: Option<ChargeEstimateResetReason>,
-    voltage_sag: Option<VoltageSagEstimate>,
-) -> MobileChargeEstimateStateDto {
-    let reset_reason = reset_reason.map(Into::into);
-    let voltage_sag = voltage_sag.map(Into::into);
-    match state {
-        ChargeEstimateState::Full | ChargeEstimateState::Balancing => {
-            MobileChargeEstimateStateDto {
-                kind: match state {
-                    ChargeEstimateState::Full => MobileChargeEstimateStateKindDto::Full,
-                    _ => MobileChargeEstimateStateKindDto::Balancing,
-                },
-                estimate: None,
-                voltage_sag,
-                unavailable_reason: None,
-                error: None,
-                reset_reason,
-                samples: 0,
-                observed_for: MobileDurationDto { milliseconds: 0 },
-            }
-        }
-        ChargeEstimateState::CollectingSamples {
-            samples,
-            observed_for,
-        } => MobileChargeEstimateStateDto {
-            kind: MobileChargeEstimateStateKindDto::CollectingSamples,
-            estimate: None,
-            voltage_sag,
-            unavailable_reason: None,
-            error: None,
-            reset_reason,
-            samples,
-            observed_for: mobile_duration(observed_for),
-        },
-        ChargeEstimateState::Available(estimate) => {
-            let estimate = estimate.into();
-            MobileChargeEstimateStateDto {
-                kind: MobileChargeEstimateStateKindDto::Available,
-                estimate: Some(estimate),
-                voltage_sag,
-                unavailable_reason: None,
-                error: None,
-                reset_reason,
-                samples: 0,
-                observed_for: MobileDurationDto { milliseconds: 0 },
-            }
-        }
-        ChargeEstimateState::Unavailable { reason } => MobileChargeEstimateStateDto {
-            kind: MobileChargeEstimateStateKindDto::Unavailable,
-            estimate: None,
-            voltage_sag,
-            unavailable_reason: Some(reason.into()),
-            error: None,
-            reset_reason,
-            samples: 0,
-            observed_for: MobileDurationDto { milliseconds: 0 },
-        },
-        ChargeEstimateState::Stale => MobileChargeEstimateStateDto {
-            kind: MobileChargeEstimateStateKindDto::Stale,
-            estimate: None,
-            voltage_sag,
-            unavailable_reason: Some(MobileChargeEstimateUnavailableReasonDto::StaleInput),
-            error: None,
-            reset_reason,
-            samples: 0,
-            observed_for: MobileDurationDto { milliseconds: 0 },
-        },
-        ChargeEstimateState::Failed(error) => MobileChargeEstimateStateDto {
-            kind: MobileChargeEstimateStateKindDto::Failed,
-            estimate: None,
-            voltage_sag,
-            unavailable_reason: None,
-            error: Some(error.into()),
-            reset_reason,
-            samples: 0,
-            observed_for: MobileDurationDto { milliseconds: 0 },
-        },
-        _ => MobileChargeEstimateStateDto {
-            kind: MobileChargeEstimateStateKindDto::Failed,
-            estimate: None,
-            voltage_sag,
-            unavailable_reason: None,
-            error: Some(MobileChargeEstimateErrorDto::ArithmeticOverflow),
-            reset_reason,
-            samples: 0,
-            observed_for: MobileDurationDto { milliseconds: 0 },
-        },
-    }
-}
-
-fn mobile_duration(duration: CoreDuration) -> MobileDurationDto {
-    MobileDurationDto {
-        milliseconds: duration.as_milliseconds(),
-    }
-}
-
-impl From<ChargeTimeEstimate> for MobileChargeTimeEstimateDto {
-    fn from(estimate: ChargeTimeEstimate) -> Self {
-        let (battery_level, battery_level_basis, battery_profile_id) =
-            match estimate.battery_level_basis {
-                BatteryLevelBasis::Reported(level) => (
-                    mobile_battery_level(level),
-                    MobileBatteryLevelBasisDto::Reported,
-                    None,
-                ),
-                BatteryLevelBasis::ProfileEstimated { level, profile, .. } => (
-                    mobile_battery_level(level),
-                    MobileBatteryLevelBasisDto::ProfileEstimated,
-                    Some(profile.get()),
-                ),
-                _ => (
-                    mobile_battery_level(Measured::estimated(CoreBatteryLevel::from_percent(0))),
-                    MobileBatteryLevelBasisDto::ProfileEstimated,
-                    None,
-                ),
-            };
-        Self {
-            lower: mobile_duration(estimate.lower),
-            expected: mobile_duration(estimate.expected),
-            upper: mobile_duration(estimate.upper),
-            kind: estimate.kind.into(),
-            confidence: estimate.confidence.into(),
-            current_rate: MobileCurrentRateSummaryDto {
-                mean_milliamps: estimate.current_rate.mean.as_milliamps(),
-                minimum_milliamps: estimate.current_rate.minimum.as_milliamps(),
-                maximum_milliamps: estimate.current_rate.maximum.as_milliamps(),
-                variability_permille: estimate.current_rate.variability_permille,
-            },
-            battery_level,
-            battery_level_basis,
-            battery_profile_id,
-            capacity_source: estimate.capacity_source.into(),
-            voltage_sag: estimate.voltage_sag.map(Into::into),
-            calculated_at: MobileMonotonicMillisDto {
-                milliseconds: estimate.calculated_at.get(),
-            },
-            valid_until: MobileMonotonicMillisDto {
-                milliseconds: estimate.valid_until.get(),
-            },
-        }
-    }
-}
-
-fn mobile_battery_level(level: Measured<CoreBatteryLevel>) -> BatteryLevelReading {
-    BatteryLevelReading {
-        value: BatteryLevel {
-            value: level.value.as_percent(),
-        },
-        source: level.source.into(),
-        quality: level.quality.into(),
-        verification: level.verification.into(),
-    }
-}
-
-impl From<VoltageSagEstimate> for MobileVoltageSagEstimateDto {
-    fn from(estimate: VoltageSagEstimate) -> Self {
-        Self {
-            delta_millivolts: estimate.delta.as_millivolts(),
-            load_current: BatteryCurrentReading {
-                value: estimate.load_current.value.into(),
-                source: estimate.load_current.source.into(),
-                quality: estimate.load_current.quality.into(),
-                verification: estimate.load_current.verification.into(),
-            },
-            effective_resistance_milliohms: estimate.effective_resistance.as_milliohms(),
-            observations: estimate.observations,
-            confidence: estimate.confidence.into(),
-            calculated_at: MobileMonotonicMillisDto {
-                milliseconds: estimate.calculated_at.get(),
-            },
-            valid_until: MobileMonotonicMillisDto {
-                milliseconds: estimate.valid_until.get(),
-            },
-        }
-    }
-}
-
-impl From<MobileChargeCapacitySourceDto> for cutout_core::CapacitySource {
-    fn from(source: MobileChargeCapacitySourceDto) -> Self {
-        match source {
-            MobileChargeCapacitySourceDto::ProtocolProfile => Self::ProtocolProfile,
-            MobileChargeCapacitySourceDto::HardwareMeasured => Self::HardwareMeasured,
-            MobileChargeCapacitySourceDto::Estimated => Self::Estimated,
-        }
-    }
-}
-
-impl From<MobileEstimateConfidenceDto> for cutout_core::EstimateConfidence {
-    fn from(confidence: MobileEstimateConfidenceDto) -> Self {
-        match confidence {
-            MobileEstimateConfidenceDto::Low => Self::Low,
-            MobileEstimateConfidenceDto::Medium => Self::Medium,
-            MobileEstimateConfidenceDto::High => Self::High,
-        }
-    }
-}
-
-impl From<MobileEstimateKindDto> for cutout_core::EstimateKind {
-    fn from(kind: MobileEstimateKindDto) -> Self {
-        match kind {
-            MobileEstimateKindDto::AtPresentCurrent => Self::AtPresentCurrent,
-            MobileEstimateKindDto::ProfileBackedTimeToFull => Self::ProfileBackedTimeToFull,
-            MobileEstimateKindDto::ObservedTaperTimeToFull => Self::ObservedTaperTimeToFull,
-            MobileEstimateKindDto::ObservedProgressTimeToFull => Self::ObservedProgressTimeToFull,
-        }
-    }
-}
-
-impl From<cutout_core::CapacitySource> for MobileChargeCapacitySourceDto {
-    fn from(source: cutout_core::CapacitySource) -> Self {
-        match source {
-            cutout_core::CapacitySource::ProtocolProfile => Self::ProtocolProfile,
-            cutout_core::CapacitySource::HardwareMeasured => Self::HardwareMeasured,
-            _ => Self::Estimated,
-        }
-    }
-}
-
-impl From<cutout_core::EstimateConfidence> for MobileEstimateConfidenceDto {
-    fn from(confidence: cutout_core::EstimateConfidence) -> Self {
-        match confidence {
-            cutout_core::EstimateConfidence::Medium => Self::Medium,
-            cutout_core::EstimateConfidence::High => Self::High,
-            _ => Self::Low,
-        }
-    }
-}
-
-impl From<cutout_core::EstimateKind> for MobileEstimateKindDto {
-    fn from(kind: cutout_core::EstimateKind) -> Self {
-        match kind {
-            cutout_core::EstimateKind::ProfileBackedTimeToFull => Self::ProfileBackedTimeToFull,
-            cutout_core::EstimateKind::ObservedTaperTimeToFull => Self::ObservedTaperTimeToFull,
-            cutout_core::EstimateKind::ObservedProgressTimeToFull => {
-                Self::ObservedProgressTimeToFull
-            }
-            _ => Self::AtPresentCurrent,
-        }
-    }
-}
-
-impl From<ChargeEstimateUnavailableReason> for MobileChargeEstimateUnavailableReasonDto {
-    fn from(reason: ChargeEstimateUnavailableReason) -> Self {
-        match reason {
-            ChargeEstimateUnavailableReason::NotCharging => Self::NotCharging,
-            ChargeEstimateUnavailableReason::CurrentMissing => Self::CurrentMissing,
-            ChargeEstimateUnavailableReason::CurrentDirectionUnverified => {
-                Self::CurrentDirectionUnverified
-            }
-            ChargeEstimateUnavailableReason::CurrentTooSmall => Self::CurrentTooSmall,
-            ChargeEstimateUnavailableReason::BatteryLevelMissing => Self::BatteryLevelMissing,
-            ChargeEstimateUnavailableReason::CapacityMissing => Self::CapacityMissing,
-            ChargeEstimateUnavailableReason::UnsupportedProfile => Self::UnsupportedProfile,
-            ChargeEstimateUnavailableReason::UnstableCurrent => Self::UnstableCurrent,
-            ChargeEstimateUnavailableReason::StaleInput => Self::StaleInput,
-            ChargeEstimateUnavailableReason::TemperatureOutOfModel => Self::TemperatureOutOfModel,
-            ChargeEstimateUnavailableReason::ContradictoryInputs => Self::ContradictoryInputs,
-            _ => Self::CurrentDirectionUnverified,
-        }
-    }
-}
-
-impl From<ChargeEstimateResetReason> for MobileChargeEstimateResetReasonDto {
-    fn from(reason: ChargeEstimateResetReason) -> Self {
-        match reason {
-            ChargeEstimateResetReason::SessionChanged => Self::SessionChanged,
-            ChargeEstimateResetReason::ChargingStopped => Self::ChargingStopped,
-            ChargeEstimateResetReason::StaleGap => Self::StaleGap,
-            ChargeEstimateResetReason::TimestampOrder => Self::TimestampOrder,
-            ChargeEstimateResetReason::CurrentEvidenceChanged => Self::CurrentEvidenceChanged,
-            ChargeEstimateResetReason::CapacityChanged => Self::CapacityChanged,
-            ChargeEstimateResetReason::ProfileChanged => Self::ProfileChanged,
-            _ => Self::Manual,
-        }
-    }
-}
-
-impl From<ChargeEstimateError> for MobileChargeEstimateErrorDto {
-    fn from(error: ChargeEstimateError) -> Self {
-        match error {
-            ChargeEstimateError::TimestampOrder => Self::TimestampOrder,
-            _ => Self::ArithmeticOverflow,
-        }
-    }
 }
 
 /// Mobile-facing VESC board profile used to preserve geometry and pack facts.
@@ -17841,6 +17041,7 @@ mod stationary_route_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::charge_estimate::tests::charge_estimator_snapshot;
     use super::*;
     use cutout_core::CommandKindDto;
     use cutout_core::PevcapHeader;
@@ -22592,55 +21793,56 @@ mod tests {
     }
 
     fn assert_ignored_notification_outcome(ignored: &MobileNotificationIngestOutcomeDto) {
+        let MobileNotificationIngestOutcomeDto::Ignored {
+            ignored: evidence,
+            ignored_reason,
+        } = ignored
+        else {
+            panic!("expected ignored notification outcome, got {ignored:?}");
+        };
         assert_eq!(
-            ignored.kind,
-            MobileNotificationIngestOutcomeKindDto::Ignored
+            *ignored_reason,
+            MobileIgnoredNotificationReasonDto::WrongChannel
         );
-        assert_eq!(ignored.notification, None);
-        assert_eq!(
-            ignored.ignored_reason,
-            Some(MobileIgnoredNotificationReasonDto::WrongChannel)
-        );
-        let evidence = ignored
-            .ignored
-            .as_ref()
-            .expect("ignored outcome carries ignored evidence");
         assert_eq!(evidence.family, None);
         assert_eq!(evidence.retained_payload, vec![0xde, 0xad, 0xbe, 0xef]);
-        assert_eq!(ignored.event_count, None);
     }
 
     #[test]
-    fn mobile_notification_ingest_dto_preserves_each_typed_outcome_class() {
+    fn mobile_notification_ingest_dto_preserves_semantic_buffered_and_diagnostic_outcomes() {
         let semantic = mobile_ingest(NotificationIngestOutcomeDto::SemanticEvents {
             notification: notification_fixture(),
             event_count: event_count(3),
         });
-        assert_eq!(
-            semantic.kind,
-            MobileNotificationIngestOutcomeKindDto::SemanticEvents
-        );
-        let semantic_notification = semantic
-            .notification
-            .as_ref()
-            .expect("semantic outcome carries accepted notification evidence");
+        let MobileNotificationIngestOutcomeDto::SemanticEvents {
+            notification: semantic_notification,
+            event_count: semantic_event_count,
+        } = semantic
+        else {
+            panic!("expected semantic outcome, got {semantic:?}");
+        };
         assert_eq!(
             semantic_notification.family,
             MobileProtocolFamilyDto::VeteranLeaperkimNosfet
         );
         assert_eq!(semantic_notification.channel, vec![0x7a; 16]);
         assert_eq!(semantic_notification.len, mobile_notification_len(17));
-        assert_eq!(semantic.event_count, Some(mobile_event_count(3)));
-        assert_eq!(semantic.parser_error, None);
+        assert_eq!(semantic_event_count, mobile_event_count(3));
 
         let buffered = mobile_ingest(NotificationIngestOutcomeDto::BufferedFragment(
             notification_fixture(),
         ));
         assert_eq!(
-            buffered.kind,
-            MobileNotificationIngestOutcomeKindDto::BufferedFragment
+            buffered,
+            MobileNotificationIngestOutcomeDto::BufferedFragment {
+                notification: MobileNotificationEvidenceDto {
+                    family: MobileProtocolFamilyDto::VeteranLeaperkimNosfet,
+                    channel: vec![0x7a; 16],
+                    len: mobile_notification_len(17),
+                    monotonic_ms: ms(42),
+                },
+            }
         );
-        assert_eq!(buffered.event_count, None);
 
         let diagnostic = mobile_ingest(NotificationIngestOutcomeDto::ParserDiagnostic {
             notification: notification_fixture(),
@@ -22649,17 +21851,24 @@ mod tests {
                 max: frame_len(256),
             },
         });
+        let MobileNotificationIngestOutcomeDto::ParserDiagnostic { parser_error, .. } = diagnostic
+        else {
+            panic!("expected parser diagnostic outcome, got {diagnostic:?}");
+        };
         assert_eq!(
-            diagnostic.parser_error,
-            Some(MobileParserErrorDto {
+            parser_error,
+            MobileParserErrorDto {
                 kind: MobileParserErrorKindDto::OversizedFrame,
                 claimed: Some(mobile_frame_len(257)),
                 max: Some(mobile_frame_len(256)),
                 elapsed_ms: None,
                 timeout_ms: None,
-            })
+            }
         );
+    }
 
+    #[test]
+    fn mobile_notification_ingest_dto_preserves_reserved_gap_and_ignored_outcomes() {
         let reserved = mobile_ingest(NotificationIngestOutcomeDto::KnownReserved {
             notification: notification_fixture(),
             payload: ReservedPayloadEvidenceDto {
@@ -22670,15 +21879,22 @@ mod tests {
                 verification: VerificationStatusDto::SourceVerified,
             },
         });
+        let MobileNotificationIngestOutcomeDto::KnownReserved {
+            reserved: reserved_payload,
+            ..
+        } = reserved
+        else {
+            panic!("expected known reserved outcome, got {reserved:?}");
+        };
         assert_eq!(
-            reserved.reserved,
-            Some(MobileReservedPayloadEvidenceDto {
+            reserved_payload,
+            MobileReservedPayloadEvidenceDto {
                 selector: Some(8),
                 tag: Some(0x5a5c),
                 body_len: mobile_body_len(84),
                 retained_payload: vec![0x08, 0xaa],
                 verification: MobileVerificationStatusDto::SourceVerified,
-            })
+            }
         );
 
         let gap = mobile_ingest(NotificationIngestOutcomeDto::ParserGap {
@@ -22690,14 +21906,17 @@ mod tests {
                 retained_payload: vec![0x09, 0xbb],
             },
         });
+        let MobileNotificationIngestOutcomeDto::ParserGap { gap, .. } = gap else {
+            panic!("expected parser gap outcome, got {gap:?}");
+        };
         assert_eq!(
-            gap.gap,
-            Some(MobileParserGapEvidenceDto {
+            gap,
+            MobileParserGapEvidenceDto {
                 selector: Some(9),
                 tag: None,
                 body_len: mobile_body_len(11),
                 retained_payload: vec![0x09, 0xbb],
-            })
+            }
         );
 
         let ignored = mobile_ingest(NotificationIngestOutcomeDto::Ignored {
@@ -22999,8 +22218,11 @@ mod tests {
         });
 
         assert_eq!(
-            state.kind,
-            MobileChargeEstimateStateKindDto::CollectingSamples
+            state.phase,
+            MobileChargeEstimatePhaseDto::CollectingSamples {
+                samples: 1,
+                observed_for: MobileDurationDto { milliseconds: 0 },
+            }
         );
     }
 
@@ -24590,763 +23812,6 @@ mod tests {
         let sixty = run(60);
         assert!(sixty.0 >= thirty.0 * 19 / 10 && sixty.0 <= thirty.0 * 21 / 10);
         assert!(sixty.1 >= thirty.1 * 19 / 10 && sixty.1 <= thirty.1 * 21 / 10);
-    }
-
-    fn charge_profile(
-        charge_flow_verification: MobileVerificationStatusDto,
-    ) -> MobileChargeProfileDto {
-        MobileChargeProfileDto {
-            session_id: 1,
-            profile_id: 7,
-            capacity_milliamp_hours: 10_000,
-            capacity_source: MobileChargeCapacitySourceDto::HardwareMeasured,
-            verification: MobileVerificationStatusDto::HardwareVerified,
-            charge_flow_verification,
-        }
-    }
-
-    fn charge_estimator_snapshot(
-        at: u64,
-        power_flow: PowerFlowDirection,
-    ) -> MobileTelemetrySnapshotDto {
-        MobileTelemetrySnapshotDto {
-            pack_capacity_wh: None,
-            at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
-            vesc_drivetrain_context: None,
-            configured_vesc_drivetrains: Vec::new(),
-            speed_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
-            battery_current_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
-            voltage_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
-            pwm_observed_at_ms: None,
-            power_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
-            speed: Some(SpeedReading {
-                value: Speed { value: 0 },
-                source: MobileValueSourceDto::Reported,
-                quality: MobileValueQualityDto::Known,
-                verification: MobileVerificationStatusDto::SourceVerified,
-            }),
-            operating_state: RideOperatingState::Charging,
-            vesc_operating_mode: None,
-            vesc_warning: None,
-            vesc_stop_reason: None,
-            voltage: Some(VoltageReading {
-                value: Voltage { value: 95_000 },
-                source: MobileValueSourceDto::Reported,
-                quality: MobileValueQualityDto::Known,
-                verification: MobileVerificationStatusDto::SourceAndHardwareVerified,
-            }),
-            battery_current: Some(BatteryCurrentReading {
-                value: BatteryCurrent::CurrentIn { milliamps: 2_000 },
-                source: MobileValueSourceDto::Reported,
-                quality: MobileValueQualityDto::Known,
-                verification: MobileVerificationStatusDto::SourceAndHardwareVerified,
-            }),
-            charge_mode: Some(MobileChargeModeReadingDto {
-                value: MobileChargeModeDto::Charging,
-                source: MobileValueSourceDto::Reported,
-                quality: MobileValueQualityDto::Known,
-                verification: MobileVerificationStatusDto::SourceAndHardwareVerified,
-            }),
-            motor_current: None,
-            power: None,
-            power_flow: Some(power_flow),
-            voltage_sag: None,
-            controller_temperature: None,
-            controller_temperature_observed_at_ms: Some(MobileMonotonicMillisDto {
-                milliseconds: at,
-            }),
-            motor_temperature: None,
-            motor_temperature_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
-            battery_temperature: None,
-            battery_temperature_observed_at_ms: Some(MobileMonotonicMillisDto { milliseconds: at }),
-            pwm: None,
-            distance: None,
-            trip_distance: None,
-            limp_home_range: None,
-            pitch: None,
-            balance_angle: None,
-            roll: None,
-            footpad: None,
-            battery_level_reported: Some(BatteryLevelReading {
-                value: BatteryLevel { value: 50 },
-                source: MobileValueSourceDto::Reported,
-                quality: MobileValueQualityDto::Known,
-                verification: MobileVerificationStatusDto::SourceAndHardwareVerified,
-            }),
-            battery_level_reported_observed_at_ms: Some(MobileMonotonicMillisDto {
-                milliseconds: at,
-            }),
-            battery_level_estimated: None,
-            battery_level_estimated_observed_at_ms: Some(MobileMonotonicMillisDto {
-                milliseconds: at,
-            }),
-        }
-    }
-
-    fn sag_estimator_snapshot(
-        at: u64,
-        power_flow: PowerFlowDirection,
-    ) -> MobileTelemetrySnapshotDto {
-        let mut snapshot = charge_estimator_snapshot(at, power_flow);
-        snapshot.operating_state = RideOperatingState::Riding;
-        snapshot
-            .charge_mode
-            .as_mut()
-            .expect("fixture charge mode")
-            .value = MobileChargeModeDto::NotCharging;
-        snapshot
-    }
-
-    fn update_sag_snapshot(
-        estimator: &MobileChargeEstimator,
-        at: u64,
-        voltage_at: u64,
-        current_at: u64,
-        voltage: i32,
-        current: BatteryCurrent,
-    ) -> MobileChargeEstimateStateDto {
-        let mut snapshot = sag_estimator_snapshot(at, PowerFlowDirection::Discharge);
-        snapshot.voltage_observed_at_ms = Some(ms(voltage_at));
-        snapshot.battery_current_observed_at_ms = Some(ms(current_at));
-        snapshot
-            .voltage
-            .as_mut()
-            .expect("fixture voltage")
-            .value
-            .value = voltage;
-        snapshot
-            .battery_current
-            .as_mut()
-            .expect("fixture current")
-            .value = current;
-        estimator.update(MobileChargeEstimateInputDto {
-            at: ms(at),
-            snapshot,
-            freshness: MobileDurationDto {
-                milliseconds: 30_000,
-            },
-        })
-    }
-
-    fn assert_voltage_sag_async_pair_order(current_first: bool) {
-        let estimator = MobileChargeEstimator::new();
-        let _ = update_sag_snapshot(
-            &estimator,
-            1_000,
-            1_000,
-            1_000,
-            100_000,
-            BatteryCurrent::Zero,
-        );
-        let current_out = BatteryCurrent::CurrentOut { milliamps: 10_000 };
-        if current_first {
-            assert_eq!(
-                update_sag_snapshot(&estimator, 2_000, 1_000, 2_000, 100_000, current_out)
-                    .voltage_sag,
-                None
-            );
-            let _ = update_sag_snapshot(&estimator, 3_000, 3_000, 2_000, 99_000, current_out);
-        } else {
-            assert_eq!(
-                update_sag_snapshot(
-                    &estimator,
-                    2_000,
-                    2_000,
-                    1_000,
-                    99_000,
-                    BatteryCurrent::Zero,
-                )
-                .voltage_sag,
-                None
-            );
-            let _ = update_sag_snapshot(&estimator, 3_000, 2_000, 3_000, 99_000, current_out);
-        }
-
-        let model = estimator
-            .voltage_sag_model()
-            .expect("one newly paired load step should train the model");
-        assert_eq!(model.observations, 1);
-        assert_eq!(model.effective_resistance_milliohms, 100);
-        assert_cached_sag_pair(&estimator, current_first);
-        let regressed_voltage_at = if current_first { 2_000 } else { 1_000 };
-        assert_regressed_sag_pair(&estimator, model, regressed_voltage_at);
-        assert_sag_recovers_after_untrusted_input(&estimator, model, regressed_voltage_at);
-    }
-
-    fn assert_cached_sag_pair(estimator: &MobileChargeEstimator, current_first: bool) {
-        let voltage_at = if current_first { 3_000 } else { 2_000 };
-        let current_at = if current_first { 2_000 } else { 3_000 };
-        let repeated = update_sag_snapshot(
-            estimator,
-            4_000,
-            voltage_at,
-            current_at,
-            99_000,
-            BatteryCurrent::CurrentOut { milliamps: 10_000 },
-        );
-        assert_eq!(
-            repeated
-                .voltage_sag
-                .expect("a fresh cached pair remains visible")
-                .observations,
-            1
-        );
-    }
-
-    fn assert_regressed_sag_pair(
-        estimator: &MobileChargeEstimator,
-        model: MobileVoltageSagModelDto,
-        regressed_voltage_at: u64,
-    ) {
-        let regressed = update_sag_snapshot(
-            estimator,
-            5_000,
-            regressed_voltage_at,
-            5_000,
-            100_000,
-            BatteryCurrent::CurrentOut { milliamps: 10_000 },
-        );
-        assert_eq!(
-            regressed
-                .voltage_sag
-                .expect("fresh but regressed pair reseeds projection")
-                .observations,
-            1
-        );
-        assert_eq!(estimator.voltage_sag_model(), Some(model));
-    }
-
-    fn assert_sag_recovers_after_untrusted_input(
-        estimator: &MobileChargeEstimator,
-        model: MobileVoltageSagModelDto,
-        regressed_voltage_at: u64,
-    ) {
-        let mut downgraded = sag_estimator_snapshot(6_000, PowerFlowDirection::Discharge);
-        downgraded.voltage_observed_at_ms = Some(ms(regressed_voltage_at));
-        downgraded.battery_current_observed_at_ms = Some(ms(5_000));
-        downgraded
-            .voltage
-            .as_mut()
-            .expect("fixture voltage")
-            .quality = MobileValueQualityDto::Inferred;
-        let state = estimator.update(MobileChargeEstimateInputDto {
-            at: ms(6_000),
-            snapshot: downgraded,
-            freshness: MobileDurationDto {
-                milliseconds: 30_000,
-            },
-        });
-        assert_eq!(state.voltage_sag, None);
-        assert_eq!(estimator.voltage_sag_model(), Some(model));
-
-        let recovered = update_sag_snapshot(
-            estimator,
-            7_000,
-            7_000,
-            7_000,
-            98_000,
-            BatteryCurrent::CurrentOut { milliamps: 20_000 },
-        );
-        assert_eq!(
-            recovered
-                .voltage_sag
-                .expect("trusted recovery projects the retained model")
-                .observations,
-            1
-        );
-        assert_eq!(estimator.voltage_sag_model(), Some(model));
-    }
-
-    #[test]
-    fn voltage_sag_rejects_stale_voltage_and_resumes_from_a_fresh_pair() {
-        let estimator = MobileChargeEstimator::new();
-        let update = |at, voltage_at, current_at, voltage, current| {
-            let mut snapshot = sag_estimator_snapshot(at, PowerFlowDirection::Discharge);
-            snapshot.voltage_observed_at_ms = Some(ms(voltage_at));
-            snapshot.battery_current_observed_at_ms = Some(ms(current_at));
-            snapshot
-                .voltage
-                .as_mut()
-                .expect("fixture voltage")
-                .value
-                .value = voltage;
-            snapshot
-                .battery_current
-                .as_mut()
-                .expect("fixture current")
-                .value = current;
-            estimator.update(MobileChargeEstimateInputDto {
-                at: ms(at),
-                snapshot,
-                freshness: MobileDurationDto {
-                    milliseconds: 30_000,
-                },
-            })
-        };
-
-        assert_eq!(
-            update(1_000, 1_000, 1_000, 100_000, BatteryCurrent::Zero).voltage_sag,
-            None
-        );
-        assert_eq!(
-            update(
-                7_000,
-                1_000,
-                7_000,
-                99_000,
-                BatteryCurrent::CurrentOut { milliamps: 10_000 },
-            )
-            .voltage_sag,
-            None,
-            "stale retained voltage cannot pair with fresh current"
-        );
-        assert_eq!(estimator.voltage_sag_model(), None);
-
-        let _ = update(8_000, 8_000, 8_000, 100_000, BatteryCurrent::Zero);
-        let sag = update(
-            9_000,
-            9_000,
-            9_000,
-            99_000,
-            BatteryCurrent::CurrentOut { milliamps: 10_000 },
-        )
-        .voltage_sag
-        .expect("fresh paired samples should produce sag");
-        assert_eq!(sag.delta_millivolts, -1_000);
-        assert_eq!(sag.observations, 1);
-    }
-
-    #[test]
-    fn voltage_sag_admits_async_readbacks_once_in_either_order() {
-        assert_voltage_sag_async_pair_order(true);
-        assert_voltage_sag_async_pair_order(false);
-    }
-
-    #[test]
-    fn charge_estimator_rejects_charging_while_riding() {
-        for (operating_state, speed) in [
-            (RideOperatingState::Riding, 0),
-            (RideOperatingState::Charging, 500),
-            (RideOperatingState::Charging, -500),
-        ] {
-            let estimator = MobileChargeEstimator::new();
-            estimator.configure_profile(charge_profile(
-                MobileVerificationStatusDto::HardwareVerified,
-            ));
-            let mut snapshot = charge_estimator_snapshot(0, PowerFlowDirection::Charging);
-            snapshot.operating_state = operating_state;
-            snapshot.speed = Some(SpeedReading {
-                value: Speed { value: speed },
-                source: MobileValueSourceDto::Reported,
-                quality: MobileValueQualityDto::Known,
-                verification: MobileVerificationStatusDto::SourceVerified,
-            });
-            snapshot.speed_observed_at_ms = Some(ms(0));
-            let result = estimator.update(MobileChargeEstimateInputDto {
-                at: ms(0),
-                snapshot,
-                freshness: MobileDurationDto {
-                    milliseconds: 60_000,
-                },
-            });
-            assert_eq!(
-                result.unavailable_reason,
-                Some(MobileChargeEstimateUnavailableReasonDto::NotCharging)
-            );
-            assert_eq!(result.estimate, None);
-        }
-    }
-
-    #[test]
-    fn charge_estimator_rejects_stale_stationary_speed_with_fresh_charge_snapshot() {
-        let estimator = MobileChargeEstimator::new();
-        estimator.configure_profile(charge_profile(
-            MobileVerificationStatusDto::HardwareVerified,
-        ));
-        let mut snapshot = charge_estimator_snapshot(10_000, PowerFlowDirection::Charging);
-        snapshot.speed_observed_at_ms = Some(ms(0));
-        let result = estimator.update(MobileChargeEstimateInputDto {
-            at: ms(10_000),
-            snapshot,
-            freshness: MobileDurationDto {
-                milliseconds: 60_000,
-            },
-        });
-        assert_eq!(
-            result.unavailable_reason,
-            Some(MobileChargeEstimateUnavailableReasonDto::NotCharging),
-        );
-        assert_eq!(result.estimate, None);
-    }
-
-    #[test]
-    fn replayed_charge_ffi_uses_the_current_fields_observation_time() {
-        let estimator = MobileChargeEstimator::new();
-        estimator.configure_profile(charge_profile(
-            MobileVerificationStatusDto::HardwareVerified,
-        ));
-        for at in [0, 30_000] {
-            let _ = estimator.update(MobileChargeEstimateInputDto {
-                at: MobileMonotonicMillisDto { milliseconds: at },
-                snapshot: charge_estimator_snapshot(at, PowerFlowDirection::Charging),
-                freshness: MobileDurationDto {
-                    milliseconds: 60_000,
-                },
-            });
-        }
-
-        let mut snapshot = charge_estimator_snapshot(30_050, PowerFlowDirection::Charging);
-        snapshot.battery_current_observed_at_ms = Some(MobileMonotonicMillisDto {
-            milliseconds: 30_000,
-        });
-        let result = estimator.update(MobileChargeEstimateInputDto {
-            at: MobileMonotonicMillisDto {
-                milliseconds: 30_050,
-            },
-            snapshot,
-            freshness: MobileDurationDto {
-                milliseconds: 60_000,
-            },
-        });
-        assert_eq!(
-            result.kind,
-            MobileChargeEstimateStateKindDto::CollectingSamples
-        );
-        assert_eq!(result.samples, 2);
-        assert_eq!(result.observed_for.milliseconds, 30_000);
-    }
-
-    #[test]
-    fn replayed_charge_ffi_preserves_soc_time_for_zero_or_missing_current() {
-        for current in [
-            None,
-            Some(BatteryCurrent::Zero),
-            Some(BatteryCurrent::CurrentIn { milliamps: 0 }),
-        ] {
-            let estimator = MobileChargeEstimator::new();
-            estimator.configure_profile(charge_profile(
-                MobileVerificationStatusDto::HardwareVerified,
-            ));
-            let update = |at, current_at, level| {
-                let mut snapshot = charge_estimator_snapshot(at, PowerFlowDirection::Charging);
-                if let Some(value) = current {
-                    snapshot.battery_current.as_mut().unwrap().value = value;
-                } else {
-                    snapshot.battery_current = None;
-                }
-                snapshot.battery_current_observed_at_ms = Some(MobileMonotonicMillisDto {
-                    milliseconds: current_at,
-                });
-                snapshot.battery_level_reported.as_mut().unwrap().value =
-                    BatteryLevel { value: level };
-                estimator.update(MobileChargeEstimateInputDto {
-                    at: MobileMonotonicMillisDto { milliseconds: at },
-                    snapshot,
-                    freshness: MobileDurationDto {
-                        milliseconds: 60_000,
-                    },
-                })
-            };
-            assert_eq!(update(0, 0, 50).samples, 1);
-            let progress = update(50, 0, 51);
-            assert_eq!(progress.samples, 2, "{current:?}");
-            assert_eq!(progress.observed_for.milliseconds, 50, "{current:?}");
-            let available = update(30_000, 29_999, 52);
-            assert_eq!(available.kind, MobileChargeEstimateStateKindDto::Available);
-            assert_eq!(
-                available.estimate.unwrap().kind,
-                MobileEstimateKindDto::ObservedProgressTimeToFull
-            );
-        }
-    }
-
-    #[test]
-    fn charge_estimator_ffi_projects_estimates() {
-        let estimator = MobileChargeEstimator::new();
-        estimator.configure_profile(charge_profile(
-            MobileVerificationStatusDto::HardwareVerified,
-        ));
-        let update = |at, power_flow| {
-            estimator.update(MobileChargeEstimateInputDto {
-                at: MobileMonotonicMillisDto { milliseconds: at },
-                snapshot: charge_estimator_snapshot(at, power_flow),
-                freshness: MobileDurationDto {
-                    milliseconds: 60_000,
-                },
-            })
-        };
-
-        assert_eq!(
-            update(0, PowerFlowDirection::Charging).kind,
-            MobileChargeEstimateStateKindDto::CollectingSamples
-        );
-        assert_eq!(
-            update(15_000, PowerFlowDirection::Charging).kind,
-            MobileChargeEstimateStateKindDto::CollectingSamples
-        );
-        let result = update(30_000, PowerFlowDirection::Charging);
-        let estimate = result.estimate.expect("stable samples produce an estimate");
-        assert_eq!(result.kind, MobileChargeEstimateStateKindDto::Available);
-        assert_eq!(estimate.kind, MobileEstimateKindDto::AtPresentCurrent);
-        assert_eq!(estimate.voltage_sag, None);
-
-        let contradictory = update(45_000, PowerFlowDirection::Discharge);
-        assert_eq!(
-            contradictory.unavailable_reason,
-            Some(MobileChargeEstimateUnavailableReasonDto::ContradictoryInputs)
-        );
-
-        estimator.configure_profile(charge_profile(MobileVerificationStatusDto::Unverified));
-        let gated = update(0, PowerFlowDirection::Charging);
-        assert_eq!(
-            gated.kind,
-            MobileChargeEstimateStateKindDto::CollectingSamples
-        );
-
-        estimator.configure_nosfet_aero_30s2p_samsung_50s_profile();
-        let default_profile = update(0, PowerFlowDirection::Charging);
-        assert_eq!(
-            default_profile.kind,
-            MobileChargeEstimateStateKindDto::CollectingSamples
-        );
-    }
-
-    #[test]
-    fn aero_charge_profile_handles_zero_current_and_inferred_soc() {
-        let estimator = MobileChargeEstimator::new();
-        estimator.configure_nosfet_aero_30s2p_samsung_50s_profile();
-        let update = |at, level, current| {
-            let mut snapshot = charge_estimator_snapshot(at, PowerFlowDirection::Zero);
-            snapshot.battery_level_reported = None;
-            snapshot.battery_level_estimated = Some(BatteryLevelReading {
-                value: BatteryLevel { value: level },
-                source: MobileValueSourceDto::Estimated,
-                quality: MobileValueQualityDto::Inferred,
-                verification: MobileVerificationStatusDto::Inferred,
-            });
-            snapshot.battery_current.as_mut().unwrap().value = current;
-            estimator.update(MobileChargeEstimateInputDto {
-                at: MobileMonotonicMillisDto { milliseconds: at },
-                snapshot,
-                freshness: MobileDurationDto {
-                    milliseconds: 60_000,
-                },
-            })
-        };
-        assert_eq!(
-            update(0, 97, BatteryCurrent::Zero).kind,
-            MobileChargeEstimateStateKindDto::Balancing
-        );
-        assert_eq!(
-            update(1_000, 100, BatteryCurrent::Zero).kind,
-            MobileChargeEstimateStateKindDto::Full
-        );
-        estimator.reset();
-        for at in [0, 15_000, 30_000] {
-            let state = update(at, 50, BatteryCurrent::CurrentIn { milliamps: 2_000 });
-            if at == 30_000 {
-                assert_eq!(state.kind, MobileChargeEstimateStateKindDto::Available);
-                assert_eq!(state.estimate.unwrap().expected.milliseconds, 9_000_000);
-            }
-        }
-    }
-
-    #[test]
-    fn voltage_sag_ffi_learns_from_observed_load_steps() {
-        let estimator = MobileChargeEstimator::new();
-        let update = |at, voltage, current| {
-            let mut snapshot = sag_estimator_snapshot(at, PowerFlowDirection::Discharge);
-            snapshot
-                .voltage
-                .as_mut()
-                .expect("fixture voltage")
-                .value
-                .value = voltage;
-            snapshot
-                .battery_current
-                .as_mut()
-                .expect("fixture current")
-                .value = current;
-            estimator.update(MobileChargeEstimateInputDto {
-                at: MobileMonotonicMillisDto { milliseconds: at },
-                snapshot,
-                freshness: MobileDurationDto {
-                    milliseconds: 30_000,
-                },
-            })
-        };
-
-        assert_eq!(update(0, 100_000, BatteryCurrent::Zero).voltage_sag, None);
-        let sag = update(
-            1_000,
-            99_000,
-            BatteryCurrent::CurrentOut { milliamps: 10_000 },
-        )
-        .voltage_sag
-        .expect("the observed load step should produce sag");
-        assert_eq!(sag.delta_millivolts, -1_000);
-        assert_eq!(
-            sag.load_current.value,
-            BatteryCurrent::CurrentOut { milliamps: 10_000 }
-        );
-        assert_eq!(sag.effective_resistance_milliohms, 100);
-        assert_eq!(sag.observations, 1);
-        assert_eq!(sag.confidence, MobileEstimateConfidenceDto::Low);
-    }
-
-    #[test]
-    fn voltage_sag_ffi_exports_and_restores_a_per_device_model() {
-        let estimator = MobileChargeEstimator::new();
-        let update = |estimator: &MobileChargeEstimator, at, voltage, current| {
-            let mut snapshot = sag_estimator_snapshot(at, PowerFlowDirection::Discharge);
-            snapshot
-                .voltage
-                .as_mut()
-                .expect("fixture voltage")
-                .value
-                .value = voltage;
-            snapshot
-                .battery_current
-                .as_mut()
-                .expect("fixture current")
-                .value = current;
-            estimator.update(MobileChargeEstimateInputDto {
-                at: MobileMonotonicMillisDto { milliseconds: at },
-                snapshot,
-                freshness: MobileDurationDto {
-                    milliseconds: 30_000,
-                },
-            })
-        };
-        let _ = update(&estimator, 0, 100_000, BatteryCurrent::Zero);
-        let _ = update(
-            &estimator,
-            1_000,
-            99_000,
-            BatteryCurrent::CurrentOut { milliamps: 10_000 },
-        );
-        let model = estimator
-            .voltage_sag_model()
-            .expect("learned resistance should be exportable");
-        assert_eq!(model.schema_version, 1);
-        assert_eq!(model.effective_resistance_milliohms, 100);
-        assert_eq!(model.observations, 1);
-
-        let restored = MobileChargeEstimator::new();
-        assert!(restored.restore_voltage_sag_model(model));
-        assert_eq!(
-            update(
-                &restored,
-                60_000,
-                99_000,
-                BatteryCurrent::CurrentOut { milliamps: 10_000 },
-            )
-            .voltage_sag
-            .expect("restored model should project sag")
-            .delta_millivolts,
-            -1_000
-        );
-        restored.clear_voltage_sag_model();
-        assert_eq!(restored.voltage_sag_model(), None);
-    }
-
-    #[test]
-    fn voltage_sag_ffi_does_not_project_non_discharging_current() {
-        let model = MobileVoltageSagModelDto {
-            schema_version: 1,
-            effective_resistance_milliohms: 100,
-            observations: 8,
-            hardware_verified: true,
-        };
-        let charging = charge_estimator_snapshot(1_000, PowerFlowDirection::Charging);
-        let regeneration = sag_estimator_snapshot(1_000, PowerFlowDirection::Regeneration);
-
-        for (flow, mut snapshot) in [("charging", charging), ("regeneration", regeneration)] {
-            snapshot
-                .battery_current
-                .as_mut()
-                .expect("fixture current")
-                .value = BatteryCurrent::CurrentOut { milliamps: 10_000 };
-            let estimator = MobileChargeEstimator::new();
-            assert!(estimator.restore_voltage_sag_model(model));
-
-            let state = estimator.update(MobileChargeEstimateInputDto {
-                at: MobileMonotonicMillisDto {
-                    milliseconds: 1_000,
-                },
-                snapshot,
-                freshness: MobileDurationDto {
-                    milliseconds: 30_000,
-                },
-            });
-
-            assert_eq!(state.voltage_sag, None, "{flow} must not produce sag");
-            assert_eq!(estimator.voltage_sag_model(), Some(model));
-        }
-    }
-
-    #[test]
-    fn voltage_sag_model_is_cleared_for_an_incompatible_pack_replacement() {
-        let estimator = MobileChargeEstimator::new();
-        let mut profile = charge_profile(MobileVerificationStatusDto::HardwareVerified);
-        estimator.configure_profile(profile);
-        assert!(
-            estimator.restore_voltage_sag_model(MobileVoltageSagModelDto {
-                schema_version: 1,
-                effective_resistance_milliohms: 100,
-                observations: 8,
-                hardware_verified: true,
-            })
-        );
-
-        profile.capacity_milliamp_hours = 5_000;
-        estimator.configure_profile(profile);
-
-        assert_eq!(estimator.voltage_sag_model(), None);
-    }
-
-    #[test]
-    fn charge_estimator_ffi_does_not_infer_sag_from_curve_estimated_soc() {
-        let estimator = MobileChargeEstimator::new();
-        estimator.configure_profile(charge_profile(
-            MobileVerificationStatusDto::HardwareVerified,
-        ));
-        let mut snapshot = charge_estimator_snapshot(0, PowerFlowDirection::Charging);
-        snapshot.voltage = Some(VoltageReading {
-            value: Voltage { value: 108_000 },
-            source: MobileValueSourceDto::Reported,
-            quality: MobileValueQualityDto::Known,
-            verification: MobileVerificationStatusDto::SourceAndHardwareVerified,
-        });
-        snapshot.battery_level_reported = None;
-        snapshot.battery_level_estimated = Some(BatteryLevelReading {
-            value: BatteryLevel { value: 50 },
-            source: MobileValueSourceDto::Estimated,
-            quality: MobileValueQualityDto::Inferred,
-            verification: MobileVerificationStatusDto::SourceVerified,
-        });
-        snapshot.voltage_sag = None;
-
-        let update = |at| {
-            let mut snapshot = snapshot.clone();
-            snapshot.at_ms = Some(MobileMonotonicMillisDto { milliseconds: at });
-            snapshot.speed_observed_at_ms = Some(ms(at));
-            snapshot.battery_current_observed_at_ms = Some(ms(at));
-            snapshot.voltage_observed_at_ms = Some(ms(at));
-            estimator.update(MobileChargeEstimateInputDto {
-                at: MobileMonotonicMillisDto { milliseconds: at },
-                snapshot,
-                freshness: MobileDurationDto {
-                    milliseconds: 60_000,
-                },
-            })
-        };
-
-        let _ = update(0);
-        let _ = update(15_000);
-        let result = update(30_000);
-        let estimate = result.estimate.expect("stable samples produce an estimate");
-        assert_eq!(estimate.voltage_sag, None);
     }
 
     #[test]
@@ -32171,8 +30636,7 @@ fn ride_music_observation(
 > {
     Ok(
         cutout_application::ride_recording::music::RideMusicObservation {
-            snapshot: CoreMusicSnapshot::try_from(snapshot)
-                .map_err(MobileRideMapCoreErrorDto::InvalidMusicInput)?,
+            snapshot: CoreMusicSnapshot::try_from(snapshot)?,
             kind: kind.into(),
             monotonic_at_ms,
             wall_clock_at_ms,

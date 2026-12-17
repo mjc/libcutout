@@ -569,8 +569,7 @@ impl MobileMusicProviderLifecycle {
         wall_clock_at_ms: u64,
         clock_uncertainty_ms: u64,
     ) -> Result<Option<MobileMusicObservationDecision>, MobileRideMapCoreErrorDto> {
-        let snapshot = CoreMusicSnapshot::try_from(snapshot)
-            .map_err(MobileRideMapCoreErrorDto::InvalidMusicInput)?;
+        let snapshot = CoreMusicSnapshot::try_from(snapshot)?;
         self.inner
             .observe_for_ride(ride_id, snapshot, wall_clock_at_ms, clock_uncertainty_ms)
             .map(|decision| decision.as_ref().map(Self::project_observation))
@@ -602,7 +601,7 @@ impl MobileMusicProviderLifecycle {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 lease.classification_failed();
-                return Err(MobileRideMapCoreErrorDto::InvalidMusicInput(error));
+                return Err(error.into());
             }
         };
         self.observation_queue().with_ready(&lease, || {
@@ -631,8 +630,7 @@ impl MobileMusicProviderLifecycle {
         lease.validate_provider_owner(&self.observation_owner)?;
         let ride_id = recording.as_ref().map(|token| token.ride_id.clone());
         self.observation_queue().observe(&lease, recording, || {
-            let snapshot = CoreMusicSnapshot::try_from(snapshot)
-                .map_err(MobileRideMapCoreErrorDto::InvalidMusicInput)?;
+            let snapshot = CoreMusicSnapshot::try_from(snapshot)?;
             let decision = self
                 .inner
                 .observe_for_ride(ride_id, snapshot, wall_clock_at_ms, clock_uncertainty_ms)
@@ -800,8 +798,7 @@ impl MobileMusicProviderLifecycle {
         wall_clock_at_ms: u64,
         clock_uncertainty_ms: u64,
     ) -> Result<Option<MobileMusicObservationDecision>, MobileRideMapCoreErrorDto> {
-        let snapshot = CoreMusicSnapshot::try_from(snapshot)
-            .map_err(MobileRideMapCoreErrorDto::InvalidMusicInput)?;
+        let snapshot = CoreMusicSnapshot::try_from(snapshot)?;
         self.inner
             .observe(snapshot, wall_clock_at_ms, clock_uncertainty_ms)
             .map(|decision| decision.as_ref().map(Self::project_observation))
