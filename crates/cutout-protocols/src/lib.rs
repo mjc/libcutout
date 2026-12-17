@@ -152,6 +152,7 @@ pub use registry::{
     SESSION_REGISTRATIONS, SessionRegistration, VETERAN_PARSER_KEY,
     begode_falcon_session_with_voltage_profile, find_session_registration,
 };
+pub use wire_crc::{crc16_xmodem, crc32_ieee};
 mod control_wire;
 pub use control_wire::{BegodeProtocol, VescProtocol, VeteranProtocol};
 mod device_actions;

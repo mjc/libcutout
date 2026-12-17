@@ -842,20 +842,6 @@ mod tests {
         50, 0, 2, 161, 138, 0, 0, 0, 0, 0, 4, 0, 0, 3, 221, 1, 119, 255, 255, 170, 43, 0, 7,
     ];
 
-    fn crc16_xmodem(bytes: &[u8]) -> u16 {
-        bytes.iter().fold(0_u16, |crc, byte| {
-            let mut value = crc ^ (u16::from(*byte) << 8);
-            for _ in 0..8 {
-                value = if value & 0x8000 != 0 {
-                    (value << 1) ^ 0x1021
-                } else {
-                    value << 1
-                };
-            }
-            value
-        })
-    }
-
     fn vesc_frame(payload: &[u8]) -> Vec<u8> {
         let mut frame = Vec::with_capacity(payload.len() + 6);
         if let Ok(length) = u8::try_from(payload.len()) {
@@ -865,7 +851,7 @@ mod tests {
             frame.extend_from_slice(&u16::try_from(payload.len()).unwrap().to_be_bytes());
         }
         frame.extend_from_slice(payload);
-        frame.extend_from_slice(&crc16_xmodem(payload).to_be_bytes());
+        frame.extend_from_slice(&cutout_protocols::crc16_xmodem(payload).to_be_bytes());
         frame.push(3);
         frame
     }

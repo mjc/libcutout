@@ -27,7 +27,7 @@ const FARDRIVER: Crc<u16> = Crc::<u16>::new(&FARDRIVER_ALGORITHM);
 ///
 /// Used by VESC UART frames and CRC-bearing `KingSong` frames.
 #[must_use]
-pub(crate) fn crc16_xmodem(bytes: &[u8]) -> u16 {
+pub fn crc16_xmodem(bytes: &[u8]) -> u16 {
     XMODEM.checksum(bytes)
 }
 
@@ -79,7 +79,7 @@ pub(crate) fn crc16_fardriver(bytes: &[u8]) -> u16 {
 ///
 /// Used by Veteran/LeaperKim/NOSFET long frames and Zero Motorcycles Gen3 frames.
 #[must_use]
-pub(crate) fn crc32_ieee(bytes: &[u8]) -> u32 {
+pub fn crc32_ieee(bytes: &[u8]) -> u32 {
     crc32fast::hash(bytes)
 }
 

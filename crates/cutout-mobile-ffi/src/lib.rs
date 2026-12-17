@@ -5148,7 +5148,7 @@ macro_rules! mobile_scalar_record {
 }
 
 fn usize_to_u64(value: usize) -> u64 {
-    u64::try_from(value).expect("mobile DTO values must fit in u64")
+    u64::try_from(value).unwrap_or(u64::MAX)
 }
 
 mobile_scalar_record!(
@@ -8382,10 +8382,10 @@ fn mobile_ride_id_from_uuid(id: Uuid) -> MobileRideIdDto {
 }
 
 fn mobile_ride_id_string(id: &MobileRideIdDto) -> String {
-    Uuid::from_slice(&id.bytes)
-        .expect("Rust-created ride identifiers always contain 16 UUID bytes")
-        .hyphenated()
-        .to_string()
+    match <[u8; 16]>::try_from(id.bytes.as_slice()) {
+        Ok(bytes) => Uuid::from_bytes(bytes).hyphenated().to_string(),
+        Err(_) => hex::encode(&id.bytes),
+    }
 }
 
 fn parse_mobile_trail_id(
@@ -22523,7 +22523,7 @@ mod tests {
         let mut payload = Vec::with_capacity(app_data.len() + 1);
         payload.push(VESC_COMM_CUSTOM_APP_DATA);
         payload.extend_from_slice(app_data);
-        let crc = crc16_xmodem(&payload);
+        let crc = cutout_protocols::crc16_xmodem(&payload);
 
         let mut frame = Vec::with_capacity(payload.len() + 5);
         frame.push(2);
@@ -22532,21 +22532,6 @@ mod tests {
         frame.extend_from_slice(&crc.to_be_bytes());
         frame.push(3);
         frame
-    }
-
-    fn crc16_xmodem(bytes: &[u8]) -> u16 {
-        let mut crc = 0_u16;
-        for byte in bytes {
-            crc ^= u16::from(*byte) << 8;
-            for _ in 0..8 {
-                if crc & 0x8000 != 0 {
-                    crc = (crc << 1) ^ 0x1021;
-                } else {
-                    crc <<= 1;
-                }
-            }
-        }
-        crc
     }
 
     fn refloat_realtime_ids_frame() -> Vec<u8> {
@@ -22903,7 +22888,7 @@ mod tests {
         payload.extend_from_slice(&erpm.to_be_bytes());
         let mut frame = vec![2, u8::try_from(payload.len()).expect("short fixture")];
         frame.extend_from_slice(&payload);
-        frame.extend_from_slice(&crc16_xmodem(&payload).to_be_bytes());
+        frame.extend_from_slice(&cutout_protocols::crc16_xmodem(&payload).to_be_bytes());
         frame.push(3);
         frame
     }

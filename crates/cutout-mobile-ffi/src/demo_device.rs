@@ -1223,7 +1223,7 @@ fn encode_veteran_frame(
         _ => {}
     }
 
-    let crc = crc32_ieee(&bytes[..84]);
+    let crc = cutout_protocols::crc32_ieee(&bytes[..84]);
     bytes[84..88].copy_from_slice(&crc.to_be_bytes());
     bytes
 }
@@ -1462,21 +1462,6 @@ fn vesc_frame_payload(frame: &[u8]) -> Option<&[u8]> {
         _ => return None,
     };
     frame.get(start..start.checked_add(len)?)
-}
-
-fn crc32_ieee(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffff_u32;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
 }
 
 #[cfg(test)]

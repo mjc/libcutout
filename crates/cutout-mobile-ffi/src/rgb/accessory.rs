@@ -30,11 +30,27 @@ pub struct MobileBluetoothUuid {
 
 impl From<Uuid> for MobileBluetoothUuid {
     fn from(uuid: Uuid) -> Self {
-        let value = uuid.as_u128();
+        let [
+            b0,
+            b1,
+            b2,
+            b3,
+            b4,
+            b5,
+            b6,
+            b7,
+            b8,
+            b9,
+            b10,
+            b11,
+            b12,
+            b13,
+            b14,
+            b15,
+        ] = *uuid.as_bytes();
         Self {
-            most_significant_bits: (value >> 64) as u64,
-            least_significant_bits: u64::try_from(value & u128::from(u64::MAX))
-                .expect("UUID low word is masked to u64"),
+            most_significant_bits: u64::from_be_bytes([b0, b1, b2, b3, b4, b5, b6, b7]),
+            least_significant_bits: u64::from_be_bytes([b8, b9, b10, b11, b12, b13, b14, b15]),
         }
     }
 }
