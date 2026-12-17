@@ -1065,6 +1065,32 @@ impl CutoutSessionStateHandle {
             projected
         })
     }
+
+    /// Projects the active device session's rolling headroom trace.
+    pub fn device_cockpit_headroom_trace(
+        &self,
+        now_ms: u64,
+        stale_after_ms: u64,
+        alarm_threshold_permille: u16,
+    ) -> crate::MobileHeadroomTraceProjectionDto {
+        self.lock_inner()
+            .cockpit_headroom_trace(
+                cutout_core::MonotonicTimestamp::new(now_ms),
+                stale_after_ms,
+                alarm_threshold_permille,
+            )
+            .into()
+    }
+
+    /// Returns peaks accumulated during the active device connection attempt.
+    pub fn device_cockpit_session_peaks(&self) -> crate::MobileRideSessionPeaksDto {
+        self.lock_inner().cockpit_session_peaks().into()
+    }
+
+    /// Clears the active device session's cockpit history.
+    pub fn reset_device_cockpit(&self) {
+        self.lock_inner().reset_cockpit();
+    }
 }
 
 /// Startup reads for a VESC that has not yet produced a notification.
@@ -1264,6 +1290,93 @@ mod tests {
         2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,
         38, 208, 3,
     ];
+
+    #[test]
+    fn device_cockpit_projection_is_session_owned_and_cleared_on_replacement() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = std::env::temp_dir().join(format!(
+            "cutout-device-cockpit-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let database = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let handle = CutoutSessionStateHandle::with_database(database.clone());
+        let token = absent_vesc_application(&handle, "cockpit-a");
+        handle
+            .save_connection_vesc_drivetrain(token.clone(), drivetrain_draft(), 1)
+            .unwrap();
+        let _telemetry = drivetrain_erpm(&handle, token.clone(), false, 3_001);
+        assert!(
+            handle
+                .device_cockpit_session_peaks()
+                .max_speed_mm_per_s
+                .is_some()
+        );
+
+        let core_token: cutout_core::ConnectionAttemptToken = token.clone().into();
+        handle.lock_inner().observe_cockpit_snapshot(
+            &core_token,
+            &cutout_core::TelemetrySnapshot {
+                at_ms: Some(cutout_core::MonotonicTimestamp::new(3_002)),
+                pwm_observed_at_ms: Some(cutout_core::MonotonicTimestamp::new(3_002)),
+                pwm: Some(cutout_core::Measured::reported(
+                    cutout_core::DutyCycle::from_permille(700),
+                )),
+                ..cutout_core::TelemetrySnapshot::default()
+            },
+            cutout_core::MonotonicTimestamp::new(3_002),
+        );
+        assert_eq!(
+            handle
+                .device_cockpit_headroom_trace(3_002, 1_000, 250)
+                .latest_headroom_permille,
+            Some(300)
+        );
+        handle.reset_device_cockpit();
+        assert_eq!(
+            handle.device_cockpit_session_peaks(),
+            crate::MobileRideSessionPeaksDto::default()
+        );
+
+        handle.begin_connection_attempt("cockpit-b".to_owned(), 4_000);
+        assert_eq!(
+            handle.device_cockpit_session_peaks(),
+            crate::MobileRideSessionPeaksDto::default()
+        );
+        assert_eq!(
+            handle
+                .device_cockpit_headroom_trace(4_000, 1_000, 250)
+                .points,
+            Vec::new()
+        );
+
+        let replacement = absent_vesc_application(&handle, "cockpit-c");
+        let replacement_core: cutout_core::ConnectionAttemptToken = replacement.into();
+        handle.lock_inner().observe_cockpit_snapshot(
+            &replacement_core,
+            &cutout_core::TelemetrySnapshot {
+                at_ms: Some(cutout_core::MonotonicTimestamp::new(4_001)),
+                pwm_observed_at_ms: Some(cutout_core::MonotonicTimestamp::new(4_001)),
+                pwm: Some(cutout_core::Measured::reported(
+                    cutout_core::DutyCycle::from_permille(600),
+                )),
+                ..cutout_core::TelemetrySnapshot::default()
+            },
+            cutout_core::MonotonicTimestamp::new(4_001),
+        );
+        handle.disconnect_connection_attempt();
+        assert_eq!(
+            handle.device_cockpit_session_peaks(),
+            crate::MobileRideSessionPeaksDto::default()
+        );
+        assert_eq!(
+            handle
+                .device_cockpit_headroom_trace(4_001, 1_000, 250)
+                .points,
+            Vec::new()
+        );
+    }
 
     fn absent_vesc_application(
         handle: &CutoutSessionStateHandle,

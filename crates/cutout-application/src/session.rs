@@ -9,8 +9,9 @@ use cutout_core::{
     CameraMediaProvenance, CameraOnboardRecordingState, CameraPreviewState, CaptureAttemptSnapshot,
     CaptureCompletionDisposition, CaptureFinishToken, CaptureGeneration, CaptureOrigin,
     CaptureStage, CaptureTransportOwnership, CaptureTransportRelease, ConnectionAttemptToken,
-    CutoutSessionState, RideSessionDecision, RideSessionEffect, RideSessionInput,
-    RideSessionLifecycle, RideSessionMarker,
+    CutoutSessionState, HeadroomTraceBuffer, RideSessionDecision, RideSessionEffect,
+    RideSessionInput, RideSessionLifecycle, RideSessionMarker, RideSessionPeaks,
+    RideSessionPeaksTracker, TelemetrySnapshot,
 };
 use cutout_core::{
     ConnectionRetryDecision, DeviceActionId, DeviceSettingValue, MonotonicTimestamp, SettingId,
@@ -65,6 +66,9 @@ pub struct RideSessionRecovery {
 pub struct ApplicationDeviceSession {
     protocol: DeviceConnectionSession,
     battery: InstalledBattery,
+    cockpit_attempt: Option<ConnectionAttemptToken>,
+    cockpit_headroom_trace: HeadroomTraceBuffer,
+    cockpit_session_peaks: RideSessionPeaksTracker,
 }
 
 impl ApplicationDeviceSession {
@@ -206,6 +210,14 @@ impl ApplicationDeviceSession {
     pub fn begin_attempt(&mut self, platform_identifier: String, at: MonotonicTimestamp) {
         self.battery = InstalledBattery::default();
         self.protocol.begin_attempt(platform_identifier, at);
+        self.reset_cockpit();
+        self.cockpit_attempt = self
+            .protocol
+            .session_state()
+            .connection
+            .snapshot()
+            .token
+            .clone();
     }
     /// Admits a Rust-approved retry and returns its new attempt identity.
     pub fn admit_retry(
@@ -215,20 +227,29 @@ impl ApplicationDeviceSession {
     ) -> Option<ConnectionAttemptToken> {
         let token = self.protocol.admit_retry(retry, at)?;
         self.battery = InstalledBattery::default();
+        self.reset_cockpit();
+        self.cockpit_attempt = Some(token.clone());
         Some(token)
     }
     /// Invalidates the current connection and decoder.
     pub fn disconnect(&mut self) {
         self.battery = InstalledBattery::default();
         self.protocol.disconnect();
+        self.retire_cockpit();
     }
     /// Records loss of the matching physical link.
     pub fn link_down(&mut self, token: &ConnectionAttemptToken) {
         self.protocol.link_down(token);
+        if self.cockpit_attempt.as_ref() == Some(token) {
+            self.retire_cockpit();
+        }
     }
     /// Records failure for the matching connection attempt.
     pub fn transport_failed(&mut self, token: &ConnectionAttemptToken) {
         self.protocol.transport_failed(token);
+        if self.cockpit_attempt.as_ref() == Some(token) {
+            self.retire_cockpit();
+        }
     }
     /// Resolves identification for the current attempt.
     pub fn resolve(
@@ -246,12 +267,68 @@ impl ApplicationDeviceSession {
         input: &cutout_core::SessionInputDto,
     ) -> Option<DeviceConnectionStep> {
         let mut step = self.protocol.ingest(token, input)?;
+        let telemetry = TelemetrySnapshot::from(step.telemetry);
+        if self.protocol.session_state().connection.is_verified(token)
+            && telemetry != TelemetrySnapshot::default()
+        {
+            let observed_at = input_monotonic_timestamp(input);
+            self.observe_cockpit_snapshot(token, &telemetry, observed_at);
+        }
+        if let cutout_core::SessionInputDto::LinkDown = input
+            && self.cockpit_attempt.as_ref() == Some(token)
+        {
+            self.retire_cockpit();
+        }
         self.battery.observe_motion(input, &step);
         if self.battery.has_selection() {
             self.evaluate_installed_battery(token);
             step.pack_energy = self.ride_pack_energy();
         }
         Some(step)
+    }
+
+    /// Projects the session-owned rolling headroom trace.
+    #[must_use]
+    pub fn cockpit_headroom_trace(
+        &self,
+        now: MonotonicTimestamp,
+        stale_after_ms: u64,
+        alarm_threshold_permille: u16,
+    ) -> cutout_core::HeadroomTraceProjection {
+        self.cockpit_headroom_trace
+            .project(now, stale_after_ms, alarm_threshold_permille)
+    }
+
+    /// Returns peaks accumulated during the active connection attempt.
+    #[must_use]
+    pub fn cockpit_session_peaks(&self) -> RideSessionPeaks {
+        self.cockpit_session_peaks.snapshot()
+    }
+
+    /// Records one live telemetry observation for the active connection attempt.
+    pub fn observe_cockpit_snapshot(
+        &mut self,
+        token: &ConnectionAttemptToken,
+        snapshot: &TelemetrySnapshot,
+        observed_at: MonotonicTimestamp,
+    ) {
+        if self.cockpit_attempt.as_ref() != Some(token) {
+            return;
+        }
+        self.cockpit_headroom_trace
+            .observe_snapshot(snapshot, observed_at);
+        self.cockpit_session_peaks
+            .observe_with_fallback(snapshot, observed_at);
+    }
+
+    /// Clears all session-owned cockpit history.
+    pub fn reset_cockpit(&mut self) {
+        self.cockpit_headroom_trace.clear();
+        self.cockpit_session_peaks.reset();
+    }
+    fn retire_cockpit(&mut self) {
+        self.reset_cockpit();
+        self.cockpit_attempt = None;
     }
     /// Configures a VESC board profile for the matching pending attempt.
     pub fn configure_vesc_board_profile(
@@ -449,6 +526,11 @@ impl ApplicationDeviceSession {
             .session_state_mut()
             .connection
             .expire(token, at);
+        if self.cockpit_attempt.as_ref() == Some(token)
+            && !self.protocol.session_state().connection.is_verified(token)
+        {
+            self.retire_cockpit();
+        }
     }
     /// Marks protocol detection complete or record-only for an attempt.
     #[cfg(feature = "test-support")]
@@ -1074,9 +1156,95 @@ impl ApplicationDeviceSession {
     }
 }
 
+fn input_monotonic_timestamp(input: &cutout_core::SessionInputDto) -> MonotonicTimestamp {
+    use cutout_core::SessionInputDto;
+    let milliseconds = match input {
+        SessionInputDto::LinkUp { monotonic_ms, .. }
+        | SessionInputDto::Tick { monotonic_ms }
+        | SessionInputDto::Notification { monotonic_ms, .. }
+        | SessionInputDto::CommandAt { monotonic_ms, .. } => Some(monotonic_ms.milliseconds),
+        SessionInputDto::Command(_) | SessionInputDto::LinkDown => None,
+    };
+    milliseconds.map_or_else(MonotonicTimestamp::default, MonotonicTimestamp::new)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn attempt_token(session: &ApplicationDeviceSession) -> ConnectionAttemptToken {
+        match session.session_state().connection.snapshot().token.clone() {
+            Some(token) => token,
+            None => panic!("attempt token should be selected"),
+        }
+    }
+
+    fn cockpit_snapshot(at_ms: u64, pwm_permille: i16, battery_percent: u8) -> TelemetrySnapshot {
+        TelemetrySnapshot {
+            at_ms: Some(MonotonicTimestamp::new(at_ms)),
+            pwm_observed_at_ms: Some(MonotonicTimestamp::new(at_ms)),
+            pwm: Some(cutout_core::Measured::reported(
+                cutout_core::DutyCycle::from_permille(pwm_permille),
+            )),
+            battery_level_reported: Some(cutout_core::Measured::reported(
+                cutout_core::BatteryLevel::from_percent(battery_percent),
+            )),
+            ..TelemetrySnapshot::default()
+        }
+    }
+
+    #[test]
+    fn cockpit_observations_are_scoped_and_reset_with_attempt_lifecycle() {
+        let mut session = ApplicationDeviceSession::default();
+        session.begin_attempt("board-a".to_owned(), MonotonicTimestamp::new(1));
+        let first_token = attempt_token(&session);
+        session.observe_cockpit_snapshot(
+            &first_token,
+            &cockpit_snapshot(10, 700, 95),
+            MonotonicTimestamp::new(10),
+        );
+        assert_eq!(
+            session.cockpit_session_peaks().min_headroom_permille,
+            Some(300)
+        );
+        assert_eq!(
+            session
+                .cockpit_headroom_trace(MonotonicTimestamp::new(10), 1_000, 250)
+                .points
+                .len(),
+            1
+        );
+
+        session.begin_attempt("board-b".to_owned(), MonotonicTimestamp::new(20));
+        assert_eq!(session.cockpit_session_peaks(), RideSessionPeaks::default());
+        assert_eq!(
+            session
+                .cockpit_headroom_trace(MonotonicTimestamp::new(20), 1_000, 250)
+                .points,
+            Vec::new()
+        );
+        let second_token = attempt_token(&session);
+        session.observe_cockpit_snapshot(
+            &first_token,
+            &cockpit_snapshot(30, 800, 80),
+            MonotonicTimestamp::new(30),
+        );
+        assert_eq!(session.cockpit_session_peaks(), RideSessionPeaks::default());
+
+        session.observe_cockpit_snapshot(
+            &second_token,
+            &cockpit_snapshot(40, 600, 90),
+            MonotonicTimestamp::new(40),
+        );
+        session.disconnect();
+        assert_eq!(session.cockpit_session_peaks(), RideSessionPeaks::default());
+        assert_eq!(
+            session
+                .cockpit_headroom_trace(MonotonicTimestamp::new(40), 1_000, 250)
+                .points,
+            Vec::new()
+        );
+    }
 
     #[test]
     fn capture_health_does_not_bypass_an_admitted_saving_operation() {
