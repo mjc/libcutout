@@ -54,6 +54,7 @@ struct CaptureDeviceSelectionView: View {
                 )
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
             Section {
                 ForEach(rows) { row in
@@ -79,16 +80,23 @@ struct CaptureDeviceSelectionView: View {
                 }
             } header: {
                 Text(localizedAppText("captures.choose_device.subtitle"))
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             } footer: {
                 Text(localizedAppText("captures.choose_device.footer"))
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
         .navigationTitle(localizedAppText("captures.choose_device"))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(embedsInNavigationStack ? .visible : .hidden, for: .navigationBar)
         #endif
     }
 }
@@ -135,6 +143,7 @@ private struct CaptureStartView: View {
                 )
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
             Section {
                 CaptureDeviceSummary(row: row)
@@ -160,6 +169,8 @@ private struct CaptureStartView: View {
                 }
                 .padding(.vertical, 4)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
 
             if let researchDraft {
                 Section {
@@ -176,7 +187,7 @@ private struct CaptureStartView: View {
                                     .font(.headline)
                                 Text(draftSummary)
                                     .font(.subheadline)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
                             }
                         } icon: {
                             Image(systemName: "pencil")
@@ -185,6 +196,8 @@ private struct CaptureStartView: View {
                     }
                     .accessibilityIdentifier("captures.new.record-settings")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
             }
 
             Section {
@@ -194,7 +207,10 @@ private struct CaptureStartView: View {
                     .accessibilityIdentifier("captures.description")
             } footer: {
                 Text(localizedAppText("captures.description_hint"))
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             Section {
                 HorizonInfoBox(privacyText)
@@ -208,13 +224,18 @@ private struct CaptureStartView: View {
                         .accessibilityIdentifier("captures.start-error")
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
         .navigationTitle(localizedAppText("captures.new"))
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(embedsInNavigationStack ? .visible : .hidden, for: .navigationBar)
         #endif
         .accessibilityIdentifier("captures.setup")
         .toolbar {

@@ -94,57 +94,51 @@ public struct DevicePickerDemoSection: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("demo.picker.section")
         .sheet(isPresented: $showsProfiles) {
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(pevLocalizedText("demo.section.subtitle"))
-                            .font(.subheadline)
-                            .foregroundStyle(RideHorizonTheme.mutedInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HorizonScreenHeader(
+                        style: .detail(onBack: { showsProfiles = false }),
+                        title: pevLocalizedText("demo.section.title"),
+                        subtitle: pevLocalizedText("demo.section.subtitle")
+                    )
+                    .padding(.horizontal, -20)
 
-                        ForEach(DemoVehicleProfileCatalog.allProfiles, id: \.self) { profile in
-                            let kind = DemoVehicleProfileCatalog.vehicleKind(for: profile)
-                            let title = DemoVehicleProfileCatalog.displayName(for: profile)
-                            let subtitle = DemoVehicleProfileCatalog.subtitle(for: profile)
-                            let key = DemoVehicleProfileCatalog.accessibilityKey(for: profile)
+                    ForEach(DemoVehicleProfileCatalog.allProfiles, id: \.self) { profile in
+                        let kind = DemoVehicleProfileCatalog.vehicleKind(for: profile)
+                        let title = DemoVehicleProfileCatalog.displayName(for: profile)
+                        let subtitle = DemoVehicleProfileCatalog.subtitle(for: profile)
+                        let key = DemoVehicleProfileCatalog.accessibilityKey(for: profile)
 
-                            Button {
-                                showsProfiles = false
-                                onSelectProfile(profile)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    profileSummary(kind: kind, title: title, subtitle: subtitle)
-                                    startBadge
-                                }
-                                .padding(.horizontal, 4)
-                                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                                .contentShape(Rectangle())
+                        Button {
+                            showsProfiles = false
+                            onSelectProfile(profile)
+                        } label: {
+                            HStack(spacing: 12) {
+                                profileSummary(kind: kind, title: title, subtitle: subtitle)
+                                startBadge
                             }
-                            .buttonStyle(.plain)
-                            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(title)
-                            .accessibilityValue(subtitle)
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityIdentifier("demo.picker.profile.\(key)")
+                            .padding(.horizontal, 4)
+                            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                    }
-                    .padding(.horizontal, 20)
-                }
-                .background(RideHorizonTheme.canvas.ignoresSafeArea())
-                .foregroundStyle(RideHorizonTheme.ink)
-                .navigationTitle(pevLocalizedText("demo.section.title"))
-                #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(pevLocalizedText("picker.capture_kind.done")) { showsProfiles = false }
+                        .buttonStyle(.plain)
+                        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(title)
+                        .accessibilityValue(subtitle)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("demo.picker.profile.\(key)")
                     }
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
             }
+            .horizonScreenCanvas()
+            .foregroundStyle(RideHorizonTheme.ink)
             .tint(RideHorizonTheme.peach)
+            #if os(iOS)
+                .toolbar(.hidden, for: .navigationBar)
+            #endif
             .accessibilityIdentifier("demo.picker.profiles")
         }
     }

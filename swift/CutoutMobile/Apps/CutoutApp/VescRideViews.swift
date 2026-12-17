@@ -101,50 +101,57 @@ struct PevRideReadingsDetail: View {
     var controllerRows: [RideKeyValueRow] = []
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(tiles) { tile in
-                        RideHorizonReadingTile(tile: tile)
-                    }
-                    ForEach(controllerRows) { row in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(row.label).foregroundStyle(RideHorizonTheme.mutedInk)
-                            Spacer(minLength: 8)
-                            Text(row.value).foregroundStyle(RideHorizonTheme.peach).monospacedDigit()
-                        }
-                        .font(.subheadline)
-                        .padding(.vertical, 13)
-                        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(row.label)
-                        .accessibilityValue(row.accessibilityValueText)
-                        .accessibilityIdentifier("ride.readings.controller.\(row.id)")
-                    }
-                    if let footpadText {
-                        Text(footpadText)
-                            .font(.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(16)
-            }
-            .background(RideHorizonTheme.canvas)
-            .navigationTitle(localizedAppText("ride.readings.title"))
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: { dismiss() }),
+                    title: localizedAppText("ride.readings.title")
+                ) {
                     Button {
                         dismiss()
                     } label: {
                         Text(localizedAppText("ride.readings.done"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(RideHorizonTheme.peach)
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("ride.readings.done")
                 }
+                .padding(.horizontal, -20)
+                ForEach(tiles) { tile in
+                    RideHorizonReadingTile(tile: tile)
+                }
+                ForEach(controllerRows) { row in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(row.label).foregroundStyle(RideHorizonTheme.mutedInk)
+                        Spacer(minLength: 8)
+                        Text(row.value).foregroundStyle(RideHorizonTheme.peach).monospacedDigit()
+                    }
+                    .font(.subheadline)
+                    .padding(.vertical, 13)
+                    .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.label)
+                    .accessibilityValue(row.accessibilityValueText)
+                    .accessibilityIdentifier("ride.readings.controller.\(row.id)")
+                }
+                if let footpadText {
+                    Text(footpadText)
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
         }
+        .horizonScreenCanvas()
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride.readings.detail")
     }
