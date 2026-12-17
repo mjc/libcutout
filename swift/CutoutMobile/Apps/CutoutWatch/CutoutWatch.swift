@@ -1,20 +1,5 @@
 import SwiftUI
 
-private enum WatchAppPalette {
-    static let canvas = Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255)
-    static let ink = Color(red: 0xFF / 255, green: 0xF6 / 255, blue: 0xEC / 255)
-    static let mutedInk = Color(red: 0xC4 / 255, green: 0xBC / 255, blue: 0xCF / 255)
-    static let peach = Color(red: 0xFF / 255, green: 0xAC / 255, blue: 0x76 / 255)
-    static let blue = Color(red: 0x91 / 255, green: 0xD9 / 255, blue: 0xFF / 255)
-    static let mint = Color(red: 0x69 / 255, green: 0xE7 / 255, blue: 0xD0 / 255)
-    static let amber = Color(red: 0xF5 / 255, green: 0xB7 / 255, blue: 0x31 / 255)
-    static let coral = Color(red: 0xFF / 255, green: 0x77 / 255, blue: 0x6D / 255)
-    static let barTrack = Color(red: 0x24 / 255, green: 0x1D / 255, blue: 0x2D / 255)
-    static let divider = Color(red: 0x33 / 255, green: 0x33 / 255, blue: 0x38 / 255)
-    static let amberHeadroom = Color(red: 0xFF / 255, green: 0xC0 / 255, blue: 0x63 / 255)
-    static let coralHeadroom = Color(red: 0xFF / 255, green: 0x77 / 255, blue: 0x6D / 255)
-}
-
 @main
 struct CutoutWatch: App {
     @State private var link = WatchLink()
@@ -33,6 +18,7 @@ struct CutoutWatch: App {
 private struct WristDashboard: View {
     @Bindable var link: WatchLink
     @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settings = false
     @State private var opened = false
     @State private var page = 0
@@ -41,38 +27,28 @@ private struct WristDashboard: View {
         TimelineView(.periodic(from: .now, by: 0.5)) { clock in
             Group {
                 if let notice = link.notice, let frame = link.frame, notice.visible(on: frame, at: clock.date) {
-                    message(
-                        notice.saved ? "checkmark.circle" : "exclamationmark.triangle.fill",
-                        notice.title, notice.body,
-                        notice.saved
-                            ? WatchAppPalette.mint : notice.critical ? WatchAppPalette.coral : WatchAppPalette.peach,
-                        "Dismiss"
-                    ) { link.notice = nil }
+                    noticeView(notice, frame: frame)
                 } else if let frame = link.frame, frame.fresh(at: clock.date) {
-                    content(frame)
-                        .overlay(alignment: .top) {
-                            if clock.date < link.reconnectedUntil {
-                                Text("Back online").font(.caption2).foregroundStyle(WatchAppPalette.mint).background(
-                                    .black)
-                            }
-                        }
-                } else if link.frame == nil {
-                    message(
-                        "iphone", "Set up CutOut", "Open CutOut on your iPhone.", WatchAppPalette.amber, "Check again",
-                        link.start)
+                    content(frame, at: clock.date)
+                } else if let frame = link.frame {
+                    offlineContent(frame)
                 } else {
-                    message(
-                        link.reachable ? "clock" : "iphone.slash",
-                        link.reachable ? "Data delayed" : "iPhone offline",
-                        link.errorText ?? (link.reachable ? "Waiting for fresh data." : "Bring your iPhone closer."),
-                        WatchAppPalette.peach, "Retry", link.start)
+                    HorizonStatusScreen(
+                        icon: "iphone",
+                        title: "Set up CutOut",
+                        detail: "Open CutOut on\nyour iPhone.",
+                        accent: WatchHorizonPalette.gold,
+                        actionTitle: "Check again",
+                        action: link.start,
+                        onAlerts: { settings = true }
+                    )
                 }
             }
             .monospacedDigit()
-            .background(WatchAppPalette.canvas.ignoresSafeArea())
+            .background(WatchHorizonPalette.canvas.ignoresSafeArea())
         }
         .onChange(of: link.frame?.state) { _, state in
-            if state != .live {
+            if state != .live && state != .charging {
                 opened = false
                 page = 0
             }
@@ -81,271 +57,907 @@ private struct WristDashboard: View {
     }
 
     @ViewBuilder
-    private func content(_ frame: WatchSnapshot) -> some View {
-        switch frame.state {
-        case .idle:
-            message(
-                "link", "No vehicle", "Connect a vehicle on your iPhone.", WatchAppPalette.peach, "Check again",
-                link.start)
-        case .connecting:
-            message(
-                "antenna.radiowaves.left.and.right", "Connecting", "Waiting for telemetry.", WatchAppPalette.peach,
-                "Retry", link.start)
-        case .disconnected:
-            message(
-                "link.badge.plus", "Vehicle offline", "Reconnect on your iPhone.", WatchAppPalette.peach, "Retry",
-                link.start)
-        case .delayed:
-            message("clock", "Data delayed", "Waiting for fresh data.", WatchAppPalette.peach, "Retry", link.start)
-        case .charging:
+    private func noticeView(_ notice: WatchSnapshot.Notice, frame: WatchSnapshot) -> some View {
+        if notice.saved {
             ScrollView {
-                Label("Charging", systemImage: "bolt.fill").foregroundStyle(WatchAppPalette.mint)
-                BatteryPanel(frame: frame)
-                settingsButton
-            }
-        case .live:
-            if dimmed {
-                VStack {
-                    Text(frame.duration ?? "—").font(.title)
-                    Text("Raise your wrist for live gauges").foregroundStyle(WatchAppPalette.mutedInk)
+                VStack(spacing: 6) {
+                    HStack {
+                        Text("Ride saved")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.green)
+                        Spacer()
+                    }
+                    Text(frame.distance ?? notice.body)
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.ink)
+                        .minimumScaleFactor(0.55)
+                        .lineLimit(1)
+                    if let duration = frame.duration {
+                        HorizonMetricRow("Duration", duration)
+                    }
+                    if let average = frame.average {
+                        HorizonMetricRow("Average", average)
+                    }
+                    if let peak = frame.peak {
+                        HorizonMetricRow("Top speed", peak)
+                    }
+                    Button("Dismiss") { link.notice = nil }
+                        .buttonStyle(.borderedProminent)
+                        .tint(WatchHorizonPalette.green)
+                        .foregroundStyle(WatchHorizonPalette.alertInk)
                 }
-            } else if !opened && frame.duration == nil && frame.speed == 0 {
-                message(
-                    "checkmark.circle", "Connected", frame.battery.map { "Battery \($0)%" } ?? "No active recording",
-                    WatchAppPalette.mint, "View gauges"
-                ) { opened = true }
-            } else {
-                TabView(selection: $page) {
-                    WatchRidePanel(frame: frame).tag(0)
-                    ScrollView {
-                        Text(frame.marginName + " headroom")
-                        PercentGauge(value: frame.margin, color: WatchAppPalette.peach)
-                        Metric("Duty", frame.duty)
-                        Metric("Lowest", frame.minimum)
-                    }.tag(1)
-                    ScrollView { BatteryPanel(frame: frame) }.tag(2)
-                    ScrollView {
-                        Text(frame.recording ? "Recording" : frame.duration == nil ? "No recording" : "Paused")
-                            .foregroundStyle(WatchAppPalette.amber)
-                        Text(frame.duration ?? "—").font(.title)
-                        Sparkline(values: link.samples.compactMap(\.speed), color: WatchAppPalette.amber)
-                        Metric("Distance", frame.distance)
-                        Metric("Average", frame.average)
-                        Metric("Peak", frame.peak)
-                    }.tag(3)
-                    ScrollView {
-                        Text("Power").foregroundStyle(WatchAppPalette.peach)
-                        Text(frame.power ?? "—").font(.title2)
-                        Sparkline(values: link.samples.compactMap(\.watts), color: WatchAppPalette.peach)
-                        Metric("Motor", frame.motor)
-                        Metric("Controller", frame.controller)
-                        settingsButton
-                    }.tag(4)
-                    AlertSettings(link: link).tag(5)
-                }.tabViewStyle(.page)
+                .padding(.horizontal, 8)
+            }
+        } else {
+            let accent = notice.critical ? WatchHorizonPalette.red : WatchHorizonPalette.amber
+            ScrollView {
+                VStack(spacing: 8) {
+                    HStack {
+                        Text("Ride alert")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(accent)
+                        Spacer()
+                    }
+                    Text(notice.title)
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(accent)
+                        .multilineTextAlignment(.center)
+                    Text(notice.body)
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.ink)
+                        .multilineTextAlignment(.center)
+                    Button("Dismiss") { link.notice = nil }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        .foregroundStyle(WatchHorizonPalette.alertInk)
+                }
+                .padding(.horizontal, 8)
             }
         }
     }
 
-    private var settingsButton: some View {
-        Button("Wrist alerts") { settings = true }
+    @ViewBuilder
+    private func offlineContent(_ frame: WatchSnapshot) -> some View {
+        if dimmed {
+            WatchHorizonQuietView(frame: frame)
+        } else {
+            TabView(selection: $page) {
+                WatchHorizonOfflineView(
+                    subtitle: link.reachable ? "Data delayed" : "iPhone offline",
+                    reduceMotion: reduceMotion,
+                    onRetry: link.start
+                )
+                .tag(0)
+                AlertSettings(link: link).tag(1)
+            }
+            .tabViewStyle(.page)
+        }
     }
 
-    private func message(
-        _ icon: String, _ title: String, _ detail: String, _ color: Color,
-        _ action: String, _ perform: @escaping () -> Void
-    ) -> some View {
-        ScrollView {
-            VStack(spacing: 6) {
-                Image(systemName: icon).font(.title2).foregroundStyle(color)
-                Text(title).font(.headline).foregroundStyle(color)
-                Text(detail).font(.footnote)
-                Button(action, action: perform).tint(color)
-                settingsButton
-            }.multilineTextAlignment(.center)
+    @ViewBuilder
+    private func content(_ frame: WatchSnapshot, at date: Date) -> some View {
+        switch frame.state {
+        case .idle:
+            HorizonStatusScreen(
+                icon: "link",
+                title: "No vehicle",
+                detail: "Connect a vehicle\non your iPhone.",
+                accent: WatchHorizonPalette.blue,
+                actionTitle: "Check again",
+                action: link.start,
+                onAlerts: { settings = true }
+            )
+        case .connecting:
+            HorizonStatusScreen(
+                icon: "antenna.radiowaves.left.and.right",
+                title: "Connecting",
+                detail: "Waiting for data\nfrom your vehicle.",
+                accent: WatchHorizonPalette.blue,
+                actionTitle: "Retry",
+                action: link.start,
+                onAlerts: { settings = true }
+            )
+        case .disconnected:
+            HorizonStatusScreen(
+                icon: "antenna.radiowaves.left.and.right",
+                title: "Vehicle offline",
+                detail: "Reconnect your vehicle\non your iPhone.",
+                accent: WatchHorizonPalette.amber,
+                actionTitle: "Retry",
+                action: link.start,
+                onAlerts: { settings = true }
+            )
+        case .delayed:
+            offlineContent(frame)
+        case .charging:
+            if dimmed {
+                WatchHorizonQuietView(frame: frame)
+            } else {
+                TabView(selection: $page) {
+                    WatchHorizonChargeView(frame: frame, reduceMotion: reduceMotion).tag(0)
+                    ScrollView {
+                        WatchHorizonBatteryDetailView(frame: frame)
+                    }.tag(1)
+                    AlertSettings(link: link).tag(2)
+                }
+                .tabViewStyle(.page)
+            }
+        case .live:
+            if dimmed {
+                WatchHorizonQuietView(frame: frame)
+            } else if !opened && frame.duration == nil && frame.speed == 0 && !frame.isParked && !frame.isBalancing {
+                HorizonStatusScreen(
+                    icon: "checkmark",
+                    title: "Connected",
+                    detail: frame.battery.map { "Battery \($0)%\nNo active recording" } ?? "No active recording",
+                    accent: WatchHorizonPalette.green,
+                    actionTitle: "View gauges",
+                    action: { opened = true },
+                    onAlerts: { settings = true }
+                )
+            } else {
+                TabView(selection: $page) {
+                    WatchHorizonRideView(
+                        frame: frame,
+                        reconnected: date < link.reconnectedUntil,
+                        reduceMotion: reduceMotion
+                    )
+                    .tag(0)
+                    ScrollView { WatchHorizonHeadroomDetailView(frame: frame) }.tag(1)
+                    ScrollView { WatchHorizonBatteryDetailView(frame: frame) }.tag(2)
+                    ScrollView {
+                        WatchHorizonRecordingDetailView(
+                            frame: frame,
+                            samples: link.samples.compactMap(\.speed)
+                        )
+                    }.tag(3)
+                    ScrollView {
+                        WatchHorizonPowerDetailView(
+                            frame: frame,
+                            samples: link.samples.compactMap(\.watts),
+                            onAlerts: { settings = true }
+                        )
+                    }.tag(4)
+                    AlertSettings(link: link).tag(5)
+                }
+                .tabViewStyle(.page)
+            }
         }
     }
 }
 
-private struct WatchRidePanel: View {
+struct WatchHorizonRideView: View {
     let frame: WatchSnapshot
+    var reconnected = false
+    var reduceMotion = false
 
-    private var headroomColor: Color {
-        guard let margin = frame.margin else { return WatchAppPalette.mutedInk }
-        if margin < 10 { return WatchAppPalette.coralHeadroom }
-        if margin < 25 { return WatchAppPalette.amberHeadroom }
-        return WatchAppPalette.blue
+    private var activeAlert: (title: String, critical: Bool)? {
+        frame.activeWarning
+    }
+
+    private var preset: WatchHorizonSkyPreset {
+        WatchHorizonSkyPreset.resolve(for: frame, dimmed: false)
+    }
+
+    private var marginColor: Color {
+        let criticalThreshold = frame.alarmLimit.map { Double(max(0, 100 - $0)) } ?? 10
+        return WatchHorizonPalette.headroomColor(
+            frame.margin,
+            criticalThreshold: max(10, criticalThreshold),
+            warningThreshold: max(15, criticalThreshold + 5)
+        )
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let speedSize = min(geometry.size.width * 0.44, geometry.size.height * 0.36)
-            VStack(spacing: 4) {
-                HStack(spacing: 5) {
-                    Circle().fill(frame.recording ? WatchAppPalette.coral : WatchAppPalette.mutedInk)
-                        .frame(width: 6, height: 6)
-                    Text(frame.duration ?? "—")
-                        .foregroundStyle(WatchAppPalette.ink)
-                    Spacer()
-                }
-                .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+            let w = max(1, geometry.size.width)
+            let h = max(1, geometry.size.height)
+            let u = min(w / 210.0, h / 248.0)
 
-                ZStack {
-                    Circle().trim(from: 0, to: 0.69)
-                        .stroke(WatchAppPalette.peach.opacity(0.22), style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                        .rotationEffect(.degrees(146))
-                    if let speed = frame.speed {
-                        Circle().trim(from: 0, to: 0.69 * min(abs(speed) / (frame.unit == "mph" ? 40 : 65), 1))
-                            .stroke(WatchAppPalette.peach, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                            .rotationEffect(.degrees(146))
-                    }
-                    VStack(spacing: -2) {
-                        Text(frame.speed?.formatted(.number.precision(.fractionLength(0))) ?? "—")
-                            .font(.system(size: speedSize, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .minimumScaleFactor(0.55)
-                        Text(frame.unit.isEmpty ? "mph" : frame.unit)
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(WatchAppPalette.peach)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Speed")
-                    .accessibilityValue(
-                        "\(frame.speed?.formatted(.number.precision(.fractionLength(0))) ?? "Unavailable") \(frame.unit.isEmpty ? "miles per hour" : frame.unit)"
-                    )
-                }
-                .frame(maxHeight: geometry.size.height * 0.57)
+            ZStack {
+                WatchHorizonMountainView(
+                    preset: preset,
+                    sunRadius: frame.isParked ? 26 : 17,
+                    litAmount: 1.0,
+                    trailColorOverride: nil,
+                    isFlowing: frame.isTrailFlowing,
+                    isNightMode: false,
+                    isOffline: false,
+                    footpad: frame.footpad,
+                    reduceMotion: reduceMotion
+                )
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: reconnected)
 
-                HStack(spacing: 0) {
-                    VStack(spacing: 1) {
-                        Text(frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0))))%" } ?? "—")
-                            .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(headroomColor)
-                        Text(frame.marginName + " margin")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(WatchAppPalette.mutedInk)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
+                VStack(spacing: 0) {
+                    headerRow(u: u)
+                        .padding(.top, 8 * u)
+                        .padding(.horizontal, 14 * u)
 
-                    Rectangle()
-                        .fill(WatchAppPalette.divider)
-                        .frame(width: 1, height: 32)
-                        .accessibilityHidden(true)
+                    heroBlock(u: u)
+                        .padding(.top, 10 * u)
 
-                    VStack(spacing: 1) {
-                        Text(frame.battery.map { "\($0)%" } ?? "—")
-                            .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(frame.battery == nil ? WatchAppPalette.mutedInk : WatchAppPalette.mint)
-                        Text("Battery")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(WatchAppPalette.mutedInk)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Battery")
-                    .accessibilityValue(frame.battery.map { "\($0) percent" } ?? "Unavailable")
-                }
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .foregroundStyle(WatchAppPalette.ink)
-            .background(WatchAppPalette.canvas)
-            .overlay {
-                if let margin = frame.margin, margin < 15 {
-                    RoundedRectangle(cornerRadius: 18)
-                        .stroke(
-                            margin < 10 ? WatchAppPalette.coralHeadroom : WatchAppPalette.amberHeadroom,
-                            lineWidth: 2
+                    if let alert = activeAlert {
+                        badgePill(
+                            alert.title, fill: alert.critical ? WatchHorizonPalette.red : WatchHorizonPalette.amber,
+                            textColor: WatchHorizonPalette.alertInk, u: u
                         )
-                        .padding(1)
+                        .padding(.top, 8 * u)
+                    } else if reconnected {
+                        badgePill(
+                            "Back online", fill: WatchHorizonPalette.recoveredPill, textColor: WatchHorizonPalette.ink,
+                            u: u
+                        )
+                        .padding(.top, 8 * u)
+                    }
+
+                    Spacer(minLength: 4 * u)
+
+                    bottomPair(u: u)
+                        .padding(.bottom, 12 * u)
+                }
+            }
+            .foregroundStyle(WatchHorizonPalette.ink)
+            .overlay {
+                if let alert = activeAlert {
+                    let tone = alert.critical ? WatchHorizonPalette.red : WatchHorizonPalette.amber
+                    ContainerRelativeShape()
+                        .fill(tone.opacity(0.11))
+                        .overlay {
+                            ContainerRelativeShape()
+                                .strokeBorder(tone, lineWidth: 3.5)
+                        }
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
+            .ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private func headerRow(u: CGFloat) -> some View {
+        HStack(spacing: 5 * u) {
+            if frame.isParked {
+                Text("Board")
+                    .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                    .foregroundStyle(WatchHorizonPalette.gold)
+            } else {
+                Circle()
+                    .fill(frame.recording ? WatchHorizonPalette.red : WatchHorizonPalette.mutedInk)
+                    .frame(width: 7.2 * u, height: 7.2 * u)
+                Text(frame.duration ?? "—")
+                    .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                    .foregroundStyle(WatchHorizonPalette.ink)
+            }
+            Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private func heroBlock(u: CGFloat) -> some View {
+        if frame.isParked {
+            VStack(spacing: 2 * u) {
+                Text("Parked")
+                    .font(.system(size: 40 * u, weight: .semibold, design: .rounded))
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                Text(parkedSubtitle)
+                    .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                    .foregroundStyle(WatchHorizonPalette.ink)
+            }
+            .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
+            .accessibilityElement(children: .combine)
+        } else {
+            let speedText = frame.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—"
+            let unitBase = frame.unit.isEmpty ? "mph" : frame.unit
+            let subtitle = frame.isBalancing ? "\(unitBase) · Balancing" : unitBase
+            VStack(spacing: -4 * u) {
+                Text(speedText)
+                    .font(.system(size: 74 * u, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.55)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 16 * u, weight: .semibold, design: .rounded))
+                    .minimumScaleFactor(0.75)
+                    .lineLimit(1)
+            }
+            .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Speed")
+            .accessibilityValue(
+                frame.speed.map { "\($0.formatted(.number.precision(.fractionLength(0)))) \(subtitle)" }
+                    ?? "Unavailable"
+            )
+        }
+    }
+
+    private var parkedSubtitle: String {
+        guard let footpad = frame.footpad, footpad.mode != .hidden else { return "Ready" }
+        switch (footpad.leftContact, footpad.rightContact) {
+        case (true, true): return "Both active"
+        case (true, false): return "Left only"
+        case (false, true): return "Right only"
+        case (false, false): return "No contact"
+        default: return "Pad unavailable"
+        }
+    }
+
+    private func badgePill(_ title: String, fill: Color, textColor: Color, u: CGFloat) -> some View {
+        Text(title)
+            .font(.system(size: 14 * u, weight: .semibold, design: .rounded))
+            .foregroundStyle(textColor)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 14 * u)
+            .frame(minWidth: 110 * u, minHeight: 26 * u)
+            .background(fill, in: Capsule())
+    }
+
+    @ViewBuilder
+    private func bottomPair(u: CGFloat) -> some View {
+        let batteryValue = frame.battery.map { "\($0)%" } ?? "—"
+        let batteryColor = frame.battery == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green
+
+        HStack(spacing: 0) {
+            if frame.isParked || frame.rideMode == .drive {
+                let powerValue = frame.wristPowerText ?? "—"
+                let powerColor =
+                    frame.isParked
+                    ? (frame.wristPowerText == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.ink)
+                    : (frame.wristPowerText == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                pairColumn(value: powerValue, label: "Power", color: powerColor, u: u)
+            } else {
+                let marginValue = frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0))))%" } ?? "—"
+                pairColumn(
+                    value: marginValue,
+                    label: "\(frame.marginName) margin",
+                    color: frame.margin == nil ? WatchHorizonPalette.mutedInk : marginColor,
+                    u: u
+                )
+            }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.22))
+                .frame(width: 1, height: 34 * u)
+                .accessibilityHidden(true)
+
+            pairColumn(value: batteryValue, label: "Battery", color: batteryColor, u: u)
+        }
+        .padding(.horizontal, 6 * u)
+    }
+
+    private func pairColumn(value: String, label: String, color: Color, u: CGFloat) -> some View {
+        VStack(spacing: 1 * u) {
+            Text(value)
+                .font(.system(size: 22 * u, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+            Text(label)
+                .font(.system(size: 12 * u, weight: .medium, design: .rounded))
+                .foregroundStyle(WatchHorizonPalette.mutedInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct WatchHorizonChargeView: View {
+    let frame: WatchSnapshot
+    var reduceMotion = false
+
+    private var chargeFraction: Double {
+        guard let battery = frame.battery else { return 0 }
+        return min(1, max(0, Double(battery) / 100.0))
+    }
+
+    private var isFull: Bool {
+        frame.battery == 100
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let w = max(1, geometry.size.width)
+            let h = max(1, geometry.size.height)
+            let u = min(w / 210.0, h / 248.0)
+
+            ZStack {
+                WatchHorizonMountainView(
+                    preset: .dusk,
+                    sunRadius: 17,
+                    litAmount: chargeFraction,
+                    trailColorOverride: WatchHorizonPalette.green,
+                    isFlowing: frame.isTrailFlowing,
+                    isNightMode: false,
+                    isOffline: false,
+                    footpad: nil,
+                    reduceMotion: reduceMotion
+                )
+
+                Canvas { context, size in
+                    let sx = size.width / 210.0
+                    let sy = size.height / 248.0
+                    let cu = min(sx, sy)
+                    let arc = WatchHorizonGeometry.chargeArcPath.applying(CGAffineTransform(scaleX: sx, y: sy))
+                    context.stroke(
+                        arc,
+                        with: .color(Color.white.opacity(0.19)),
+                        style: StrokeStyle(lineWidth: 3.5 * cu, lineCap: .round)
+                    )
+                    if chargeFraction > 0 {
+                        let litArc = WatchHorizonGeometry.chargeArcPath
+                            .trimmedPath(from: 0, to: chargeFraction)
+                            .applying(CGAffineTransform(scaleX: sx, y: sy))
+                        context.stroke(
+                            litArc,
+                            with: .color(WatchHorizonPalette.green),
+                            style: StrokeStyle(lineWidth: 3.5 * cu, lineCap: .round)
+                        )
+                    }
+                }
+                .allowsHitTesting(false)
+
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Charge")
+                            .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.green)
+                        Spacer()
+                    }
+                    .padding(.top, 8 * u)
+                    .padding(.horizontal, 14 * u)
+
+                    VStack(spacing: 2 * u) {
+                        Text(frame.battery.map { "\($0)%" } ?? "—")
+                            .font(.system(size: (isFull ? 42 : 50) * u, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                frame.battery == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.ink
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Text(isFull ? "Battery full" : "Charging")
+                            .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                    }
+                    .padding(.top, 26 * u)
+                    .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
+
+                    Spacer(minLength: 8 * u)
+
+                    VStack(spacing: 2 * u) {
+                        Text("Pack voltage")
+                            .font(.system(size: 13 * u, weight: .medium, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.mutedInk)
+                        Text(frame.voltage ?? "—")
+                            .font(.system(size: 19 * u, weight: .semibold, design: .rounded))
+                            .foregroundStyle(
+                                frame.voltage == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green)
+                    }
+                    .padding(.bottom, 14 * u)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .ignoresSafeArea()
         }
     }
 }
 
-private struct BatteryPanel: View {
+struct WatchHorizonQuietView: View {
     let frame: WatchSnapshot
+
+    private var isCharging: Bool { frame.state == .charging }
+    private var isParked: Bool { frame.isParked }
+    private var hasRecording: Bool { !isCharging && !isParked && frame.duration != nil }
+
     var body: some View {
-        Text("Battery").foregroundStyle(WatchAppPalette.mint)
-        PercentGauge(value: frame.battery.map(Double.init), color: WatchAppPalette.mint)
-        if frame.battery == nil { Text("Charge unavailable").font(.footnote) }
-        Metric("Voltage", frame.voltage)
-        Metric("Current", frame.current)
+        GeometryReader { geometry in
+            let w = max(1, geometry.size.width)
+            let h = max(1, geometry.size.height)
+            let u = min(w / 210.0, h / 248.0)
+
+            ZStack {
+                WatchHorizonMountainView(
+                    preset: .night,
+                    sunRadius: 17,
+                    litAmount: isCharging ? Double(frame.battery ?? 0) / 100.0 : 1.0,
+                    trailColorOverride: isCharging ? WatchHorizonPalette.green : nil,
+                    isFlowing: false,
+                    isNightMode: true,
+                    isOffline: false,
+                    footpad: nil,
+                    reduceMotion: true
+                )
+
+                VStack(spacing: 0) {
+                    HStack(spacing: 5 * u) {
+                        if isCharging {
+                            Text("Charge")
+                                .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                                .foregroundStyle(WatchHorizonPalette.green)
+                        } else if isParked {
+                            Text("Board")
+                                .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                                .foregroundStyle(WatchHorizonPalette.gold)
+                        } else {
+                            Circle()
+                                .fill(WatchHorizonPalette.mutedInk)
+                                .frame(width: 7.2 * u, height: 7.2 * u)
+                            Text("Ride")
+                                .font(.system(size: 15 * u, weight: .semibold, design: .rounded))
+                                .foregroundStyle(WatchHorizonPalette.mutedInk)
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, 8 * u)
+                    .padding(.horizontal, 14 * u)
+
+                    VStack(spacing: 2 * u) {
+                        Text(hasRecording ? (frame.duration ?? "—") : "CutOut")
+                            .font(.system(size: (hasRecording ? 48 : 38) * u, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(WatchHorizonPalette.quietHero)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Text(hasRecording ? "Ride time" : "CutOut")
+                            .font(.system(size: 15 * u, weight: .medium, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.quietSub)
+                            .opacity(hasRecording ? 1 : 0)
+                    }
+                    .padding(.top, 20 * u)
+
+                    Spacer(minLength: 8 * u)
+
+                    Text("Raise your wrist")
+                        .font(.system(size: 14 * u, weight: .medium, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.quietSub)
+                        .padding(.bottom, 20 * u)
+                }
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 
-private struct PercentGauge: View {
-    let value: Double?
+struct WatchHorizonOfflineView: View {
+    let subtitle: String
+    var reduceMotion = false
+    let onRetry: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let w = max(1, geometry.size.width)
+            let h = max(1, geometry.size.height)
+            let u = min(w / 210.0, h / 248.0)
+
+            ZStack {
+                WatchHorizonMountainView(
+                    preset: .sunset,
+                    sunRadius: 17,
+                    litAmount: 0,
+                    trailColorOverride: nil,
+                    isFlowing: false,
+                    isNightMode: false,
+                    isOffline: true,
+                    footpad: nil,
+                    reduceMotion: reduceMotion
+                )
+
+                VStack(spacing: 0) {
+                    VStack(spacing: 2 * u) {
+                        Text("—")
+                            .font(.system(size: 56 * u, weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.mutedInk)
+                        Text(subtitle)
+                            .font(.system(size: 17 * u, weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.ink)
+                    }
+                    .padding(.top, 44 * u)
+
+                    Spacer()
+
+                    Button(action: onRetry) {
+                        Text("Waiting for data")
+                            .font(.system(size: 15 * u, weight: .medium, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.mutedInk)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 20 * u)
+                }
+            }
+            .ignoresSafeArea()
+        }
+    }
+}
+
+private struct HorizonStatusScreen: View {
+    let icon: String
+    let title: String
+    let detail: String
+    let accent: Color
+    let actionTitle: String
+    let action: () -> Void
+    let onAlerts: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                HStack {
+                    Text("CutOut")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.gold)
+                    Spacer()
+                }
+                ZStack {
+                    Circle()
+                        .fill(accent.opacity(0.14))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: icon)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(accent)
+                }
+                Text(title)
+                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .foregroundStyle(accent)
+                Text(detail)
+                    .font(.system(size: 14, weight: .regular, design: .rounded))
+                    .foregroundStyle(WatchHorizonPalette.ink)
+                    .multilineTextAlignment(.center)
+                Button(actionTitle, action: action)
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .foregroundStyle(WatchHorizonPalette.alertInk)
+                Button("Wrist alerts", action: onAlerts)
+                    .font(.footnote)
+                    .foregroundStyle(WatchHorizonPalette.mutedInk)
+            }
+            .padding(.horizontal, 8)
+        }
+    }
+}
+
+private struct WatchHorizonHeadroomDetailView: View {
+    let frame: WatchSnapshot
+
+    private var color: Color {
+        WatchHorizonPalette.headroomColor(frame.margin)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            detailHeader(frame.marginName, color: color)
+            Text(frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0...1))))%" } ?? "—")
+                .font(.system(size: 44, weight: .semibold, design: .rounded))
+                .foregroundStyle(color)
+            SegmentedBarGauge(percent: frame.margin, color: color)
+            Text("\(frame.marginName) headroom")
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .foregroundStyle(WatchHorizonPalette.mutedInk)
+            HorizonMetricRow("Duty", frame.duty)
+            HorizonMetricRow("Lowest", frame.minimum, valueColor: color)
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+private struct WatchHorizonBatteryDetailView: View {
+    let frame: WatchSnapshot
+
+    var body: some View {
+        VStack(spacing: 8) {
+            detailHeader("Battery", color: frame.battery == nil ? WatchHorizonPalette.gold : WatchHorizonPalette.green)
+            Text(frame.battery.map { "\($0)%" } ?? "—")
+                .font(.system(size: 44, weight: .semibold, design: .rounded))
+                .foregroundStyle(frame.battery == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green)
+            if frame.battery == nil {
+                Text("Charge unavailable")
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(WatchHorizonPalette.mutedInk)
+            } else {
+                SegmentedBarGauge(percent: frame.battery.map(Double.init), color: WatchHorizonPalette.green)
+                Text("Remaining")
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(WatchHorizonPalette.mutedInk)
+            }
+            HorizonMetricRow("Voltage", frame.voltage)
+            HorizonMetricRow("Current", frame.current)
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+private struct WatchHorizonRecordingDetailView: View {
+    let frame: WatchSnapshot
+    let samples: [Double]
+
+    private var title: String {
+        frame.recording ? "Recording" : frame.duration == nil ? "No recording" : "Paused"
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            detailHeader(title, color: WatchHorizonPalette.gold)
+            Text(frame.duration ?? "—")
+                .font(.system(size: 42, weight: .semibold, design: .rounded))
+                .foregroundStyle(WatchHorizonPalette.gold)
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+            Sparkline(values: samples, color: WatchHorizonPalette.gold)
+            HorizonMetricRow("Distance", frame.distance)
+            HorizonMetricRow("Avg speed", frame.average)
+            HorizonMetricRow("Peak", frame.peak)
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+private struct WatchHorizonPowerDetailView: View {
+    let frame: WatchSnapshot
+    let samples: [Double]
+    let onAlerts: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            detailHeader("Power", color: WatchHorizonPalette.blue)
+            Text(frame.wristPowerText ?? "—")
+                .font(.system(size: 38, weight: .semibold, design: .rounded))
+                .foregroundStyle(WatchHorizonPalette.blue)
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+            Sparkline(values: samples, color: WatchHorizonPalette.blue)
+            HorizonMetricRow("Motor", frame.motor)
+            HorizonMetricRow("Controller", frame.controller)
+            Button("Wrist alerts", action: onAlerts)
+                .font(.footnote)
+                .foregroundStyle(WatchHorizonPalette.mutedInk)
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+private func detailHeader(_ title: String, color: Color) -> some View {
+    HStack {
+        Text(title)
+            .font(.system(size: 15, weight: .bold, design: .rounded))
+            .foregroundStyle(color)
+        Spacer()
+    }
+}
+
+private struct SegmentedBarGauge: View {
+    let percent: Double?
     let color: Color
+    private let count = 20
+
     var body: some View {
-        Text(value.map { $0.formatted(.number.precision(.fractionLength(0...1))) + "%" } ?? "—")
-            .font(.largeTitle.bold()).foregroundStyle(color)
-        if let value { ProgressView(value: value, total: 100).tint(color) }
+        let filled = Int((min(100, max(0, percent ?? 0)) / 100.0 * Double(count)).rounded(.up))
+        HStack(spacing: 2) {
+            ForEach(0..<count, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(percent != nil && index < filled ? color : WatchHorizonPalette.barTrack)
+                    .frame(height: 9)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
-private struct Metric: View {
+private struct HorizonMetricRow: View {
     let name: String
     let value: String?
-    init(_ name: String, _ value: String?) {
+    var valueColor: Color = WatchHorizonPalette.ink
+
+    init(_ name: String, _ value: String?, valueColor: Color = WatchHorizonPalette.ink) {
         self.name = name
         self.value = value
+        self.valueColor = valueColor
     }
+
     var body: some View {
-        LabeledContent(name) { Text(value ?? "—").foregroundStyle(.white) }
-            .font(.footnote).minimumScaleFactor(0.7)
+        HStack {
+            Text(name)
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .foregroundStyle(WatchHorizonPalette.mutedInk)
+            Spacer()
+            Text(value ?? "—")
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundStyle(value == nil ? WatchHorizonPalette.mutedInk : valueColor)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
     }
 }
 
 private struct Sparkline: View {
     let values: [Double]
     let color: Color
+
     var body: some View {
         Canvas { context, size in
+            var baseline = Path()
+            baseline.move(to: CGPoint(x: 0, y: size.height - 1))
+            baseline.addLine(to: CGPoint(x: size.width, y: size.height - 1))
+            context.stroke(baseline, with: .color(WatchHorizonPalette.chartBaseline), lineWidth: 1)
+
             guard values.count > 1, let low = values.min(), let high = values.max() else { return }
-            var path = Path()
+            let span = max(high - low, 1)
+            var stroke = Path()
+            var fill = Path()
             for (i, value) in values.enumerated() {
-                let point = CGPoint(
+                let pt = CGPoint(
                     x: size.width * Double(i) / Double(values.count - 1),
-                    y: size.height * (1 - (value - low) / max(high - low, 1)))
-                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                    y: (size.height - 3) * (1 - (value - low) / span) + 1
+                )
+                if i == 0 {
+                    stroke.move(to: pt)
+                    fill.move(to: CGPoint(x: pt.x, y: size.height - 1))
+                    fill.addLine(to: pt)
+                } else {
+                    stroke.addLine(to: pt)
+                    fill.addLine(to: pt)
+                }
             }
-            context.stroke(path, with: .color(color), lineWidth: 2)
-        }.frame(height: 32).accessibilityHidden(true)
+            fill.addLine(to: CGPoint(x: size.width, y: size.height - 1))
+            fill.closeSubpath()
+            context.fill(fill, with: .color(color.opacity(0.11)))
+            context.stroke(
+                stroke, with: .color(color), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+        }
+        .frame(height: 36)
+        .accessibilityHidden(true)
     }
 }
 
 private struct AlertSettings: View {
     @Bindable var link: WatchLink
     @State private var tested = false
+
     var body: some View {
         ScrollView {
-            Toggle("Haptics", isOn: $link.haptics)
-            Toggle("Sound", isOn: $link.sound)
-            Button("Test alert") {
-                link.play(critical: false)
-                tested = true
-            }
-            .disabled(!link.sound && !link.haptics)
-            .alert("Test alert", isPresented: $tested) {
-                Button("Done") {}
-            } message: {
-                Text(link.errorText ?? "This is a test.")
-            }
-            if let frame = link.frame {
-                if !frame.authorized {
-                    Text("Allow CutOut notifications on iPhone.").foregroundStyle(WatchAppPalette.peach)
-                } else if !frame.alarmsEnabled {
-                    Text("Enable ride alarms on iPhone.")
+            VStack(alignment: .leading, spacing: 8) {
+                detailHeader("Alerts", color: WatchHorizonPalette.gold)
+                Toggle("Haptics", isOn: $link.haptics)
+                    .tint(WatchHorizonPalette.toggleOn)
+                Toggle("Sound", isOn: $link.sound)
+                    .tint(WatchHorizonPalette.toggleOn)
+                Button(link.sound ? "Test both" : "Test haptic") {
+                    link.play(critical: false)
+                    tested = true
                 }
-                Metric("PWM duty", frame.alarmLimit.map { "\($0)%" })
+                .buttonStyle(.borderedProminent)
+                .tint(WatchHorizonPalette.blue)
+                .foregroundStyle(WatchHorizonPalette.alertInk)
+                .disabled(!link.sound && !link.haptics)
+                .alert("Test alert", isPresented: $tested) {
+                    Button("Done") {}
+                } message: {
+                    Text(link.errorText ?? "This is a test.")
+                }
+                if let frame = link.frame {
+                    if !frame.authorized {
+                        Text("Allow CutOut notifications on iPhone.")
+                            .font(.footnote)
+                            .foregroundStyle(WatchHorizonPalette.amber)
+                    } else if !frame.alarmsEnabled {
+                        Text("Enable ride alarms on iPhone.")
+                            .font(.footnote)
+                            .foregroundStyle(WatchHorizonPalette.mutedInk)
+                    }
+                    HorizonMetricRow(
+                        frame.marginName == "Duty" ? "Duty limit" : "PWM limit",
+                        frame.alarmLimit.map { "\($0)%" }
+                    )
+                }
+                Text("Change limits on iPhone.")
+                    .font(.footnote)
+                    .foregroundStyle(WatchHorizonPalette.mutedInk)
             }
-            Text("Change limits on iPhone.").font(.footnote).foregroundStyle(WatchAppPalette.mutedInk)
+            .padding(.horizontal, 8)
         }
     }
 }
