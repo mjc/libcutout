@@ -115,7 +115,7 @@ final class CaptureFeatureModel {
     var activeGeneration: CaptureGeneration? {
         switch lifecycle.attempt?.stage {
         case .recording, .saving, .saveFailed, .finalizing: latestGeneration
-        default: nil
+        case .starting, .saved, .failed, nil: nil
         }
     }
     var isFinishing: Bool {
@@ -132,7 +132,7 @@ final class CaptureFeatureModel {
         switch lifecycle.attempt?.stage {
         case .failed, .saveFailed: return .failed
         case .saved: return fileName.map { .saved(fileName: $0) } ?? .stored
-        default: return recordingStatus
+        case .starting, .recording, .saving, .finalizing, nil: return recordingStatus
         }
     }
 

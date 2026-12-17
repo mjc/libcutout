@@ -1,5 +1,6 @@
 import CutoutMobileFFI
 import Foundation
+import OSLog
 
 /// Failure to attach a durable physical-type choice to the intended device.
 public enum DeviceVehicleSelectionError: Error, Equatable {
@@ -23,6 +24,7 @@ public struct DevicePickerSelectionSnapshot: Equatable, Sendable {
 
 /// Immutable handles; UserDefaults supports concurrent access and Rust owns database serialization.
 public struct DevicePickerSelectionStore: @unchecked Sendable {
+    private static let logger = Logger(subsystem: "io.cutout.mobile", category: "device-selection")
     private static let key = "io.cutout.devicePicker.selectedPlatformIdentifier"
     private static let deviceNameKeyPrefix = "io.cutout.devicePicker.deviceName."
     private let defaults: UserDefaults
@@ -94,17 +96,28 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
     public func saveDisplayName(_ name: String, for identifier: String) {
         let key = Self.deviceNameKeyPrefix + identifier
         if let database {
-            if (try? database.saveDeviceName(
-                platformIdentifier: identifier, displayName: name,
-                updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000))) != nil
-            {
+            do {
+                try database.saveDeviceName(
+                    platformIdentifier: identifier, displayName: name,
+                    updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000))
                 defaults.removeObject(forKey: key)
-                return
+            } catch {
+                Self.logger.error(
+                    "Failed to save device display name for \(identifier, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
             }
+            return
         }
-        if let normalized = try? normalizeDeviceDisplayName(platformIdentifier: identifier, displayName: name) {
-            defaults.set(normalized, forKey: key)
-        } else {
+        do {
+            if let normalized = try normalizeDeviceDisplayName(platformIdentifier: identifier, displayName: name) {
+                defaults.set(normalized, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        } catch {
+            Self.logger.error(
+                "Failed to normalize device display name for \(identifier, privacy: .private): \(String(describing: error), privacy: .public)"
+            )
             defaults.removeObject(forKey: key)
         }
     }
@@ -123,8 +136,13 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
         if let database {
             if let legacy = defaults.string(forKey: Self.key) {
                 if legacy.isEmpty {
-                    if (try? database.clearSelectedDevice()) != nil {
+                    do {
+                        try database.clearSelectedDevice()
                         defaults.removeObject(forKey: Self.key)
+                    } catch {
+                        Self.logger.error(
+                            "Failed to clear legacy selected device: \(String(describing: error), privacy: .public)"
+                        )
                     }
                     return nil
                 }
@@ -136,19 +154,32 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
                 let legacyName = defaults.string(
                     forKey: Self.deviceNameKeyPrefix + normalizedIdentifier
                 )
-                if (try? database.rememberSelectedDevice(
-                    platformIdentifier: legacy,
-                    displayName: legacyName,
-                    updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000)
-                )) != nil {
+                do {
+                    try database.rememberSelectedDevice(
+                        platformIdentifier: legacy,
+                        displayName: legacyName,
+                        updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000)
+                    )
                     defaults.removeObject(forKey: Self.key)
                     defaults.removeObject(
                         forKey: Self.deviceNameKeyPrefix + normalizedIdentifier
                     )
+                    return normalizedIdentifier
+                } catch {
+                    Self.logger.error(
+                        "Failed to migrate selected device \(normalizedIdentifier, privacy: .private): \(String(describing: error), privacy: .public)"
+                    )
+                    return nil
                 }
-                return normalizedIdentifier
             }
-            return try? database.selectedDevice()
+            do {
+                return try database.selectedDevice()
+            } catch {
+                Self.logger.error(
+                    "Failed to load selected device from database: \(String(describing: error), privacy: .public)"
+                )
+                return nil
+            }
         }
         return defaults.string(forKey: Self.key)
     }
@@ -158,23 +189,34 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
         guard !trimmed.isEmpty else { return nil }
         let legacyKey = Self.deviceNameKeyPrefix + trimmed
         if let database {
-            if let persisted = try? database.deviceName(platformIdentifier: trimmed) {
-                defaults.removeObject(forKey: legacyKey)
-                return persisted
-            }
-        }
-        if let database, let legacy = defaults.string(forKey: legacyKey) {
             do {
-                let migrated = try database.migrateDeviceName(
-                    platformIdentifier: trimmed,
-                    displayName: legacy,
-                    updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000)
-                )
-                defaults.removeObject(forKey: legacyKey)
-                return migrated
+                if let persisted = try database.deviceName(platformIdentifier: trimmed) {
+                    defaults.removeObject(forKey: legacyKey)
+                    return persisted
+                }
             } catch {
+                Self.logger.error(
+                    "Failed to load device display name for \(trimmed, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
                 return nil
             }
+            if let legacy = defaults.string(forKey: legacyKey) {
+                do {
+                    let migrated = try database.migrateDeviceName(
+                        platformIdentifier: trimmed,
+                        displayName: legacy,
+                        updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000)
+                    )
+                    defaults.removeObject(forKey: legacyKey)
+                    return migrated
+                } catch {
+                    Self.logger.error(
+                        "Failed to migrate device display name for \(trimmed, privacy: .private): \(String(describing: error), privacy: .public)"
+                    )
+                    return nil
+                }
+            }
+            return nil
         }
         if let legacy = defaults.string(forKey: legacyKey) {
             do {
@@ -187,6 +229,9 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
                 }
                 defaults.removeObject(forKey: legacyKey)
             } catch {
+                Self.logger.error(
+                    "Failed to normalize legacy display name for \(trimmed, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
                 return nil
             }
         }
@@ -199,18 +244,18 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
 
         let updatedAtMilliseconds = UInt64(Date().timeIntervalSince1970 * 1_000)
         if let database {
-            if (try? database.rememberSelectedDevice(
-                platformIdentifier: trimmed,
-                displayName: displayName,
-                updatedAtMilliseconds: updatedAtMilliseconds
-            )) != nil {
+            do {
+                try database.rememberSelectedDevice(
+                    platformIdentifier: trimmed,
+                    displayName: displayName,
+                    updatedAtMilliseconds: updatedAtMilliseconds
+                )
                 defaults.removeObject(forKey: Self.key)
                 defaults.removeObject(forKey: Self.deviceNameKeyPrefix + trimmed)
-            } else {
-                defaults.set(trimmed, forKey: Self.key)
-                if let displayName {
-                    defaults.set(displayName, forKey: Self.deviceNameKeyPrefix + trimmed)
-                }
+            } catch {
+                Self.logger.error(
+                    "Failed to remember selected device \(trimmed, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
             }
             return
         }
@@ -227,6 +272,9 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
                     defaults.removeObject(forKey: Self.deviceNameKeyPrefix + trimmed)
                 }
             } catch {
+                Self.logger.error(
+                    "Failed to normalize display name when saving \(trimmed, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
                 defaults.removeObject(forKey: Self.deviceNameKeyPrefix + trimmed)
             }
         }
@@ -238,7 +286,9 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
                 try database.clearSelectedDevice()
                 defaults.removeObject(forKey: Self.key)
             } catch {
-                defaults.set("", forKey: Self.key)
+                Self.logger.error(
+                    "Failed to clear selected device from database: \(String(describing: error), privacy: .public)"
+                )
                 throw error
             }
             return

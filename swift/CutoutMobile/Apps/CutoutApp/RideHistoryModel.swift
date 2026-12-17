@@ -60,6 +60,12 @@ protocol RideHistoryQuerying: Sendable {
         rideIDs: [String],
         maxPointsPerRide: UInt32
     ) throws -> [String: [MobileRouteThumbnailPointDto]]
+    func loadSelectedDetailBundle(
+        rideID: String,
+        routeBudget: UInt32,
+        timelineMaxPoints: UInt32,
+        cancellation: MobileRideMapProjectionCancellation?
+    ) async throws -> MobileRideMapSelectedDetailBundle
 }
 
 extension RideHistoryQuerying {
@@ -151,6 +157,64 @@ extension RideHistoryQuerying {
         _ = rideID
         return nil
     }
+
+    func loadSelectedDetailBundle(
+        rideID: String,
+        routeBudget: UInt32,
+        timelineMaxPoints: UInt32,
+        cancellation: MobileRideMapProjectionCancellation?
+    ) async throws -> MobileRideMapSelectedDetailBundle {
+        if Task.isCancelled || cancellation?.isCancelled == true {
+            throw MobileRideMapError.cancelled
+        }
+        let projection = try projectStoredPoints(
+            rideID: rideID,
+            budget: routeBudget,
+            viewport: nil,
+            privacy: .precise,
+            cancellation: cancellation
+        )
+        let musicEvents: [MobileMusicRideEventDto]
+        let musicState: MobileMusicHistoryStateDto?
+        let musicError: MobileRideMapError?
+        do {
+            let storedHistory = try await storedMusicHistoryAsync(rideID: rideID)
+            musicEvents = storedHistory.events
+            musicState = storedHistory.historyState
+            musicError = nil
+        } catch {
+            if Task.isCancelled
+                || cancellation?.isCancelled == true
+                || error is CancellationError
+                || (error as? MobileRideMapError) == .cancelled
+            {
+                throw MobileRideMapError.cancelled
+            }
+            musicEvents = []
+            musicState = nil
+            musicError = (error as? MobileRideMapError) ?? .storageError(String(describing: error))
+        }
+        if Task.isCancelled || cancellation?.isCancelled == true {
+            throw MobileRideMapError.cancelled
+        }
+        let projectedTimeline = try projectRideDetailTimeline(
+            rideID: rideID,
+            maxPoints: timelineMaxPoints
+        )
+        if Task.isCancelled || cancellation?.isCancelled == true {
+            throw MobileRideMapError.cancelled
+        }
+        let projectedMeasurements = try projectRideDetailMeasurements(rideID: rideID)
+        return MobileRideMapSelectedDetailBundle(
+            ride: nil,
+            route: projection,
+            projectedTimeline: projectedTimeline,
+            measurements: projectedMeasurements,
+            musicEvents: musicEvents,
+            musicState: musicState,
+            musicError: musicError
+        )
+    }
 }
 
 extension MobileRideMapState: RideHistoryQuerying {
@@ -158,6 +222,20 @@ extension MobileRideMapState: RideHistoryQuerying {
         rideID: String
     ) throws -> MobileRideMeasurementsDto? {
         try projectRideMeasurements(rideID: rideID)
+    }
+
+    func loadSelectedDetailBundle(
+        rideID: String,
+        routeBudget: UInt32,
+        timelineMaxPoints: UInt32,
+        cancellation: MobileRideMapProjectionCancellation?
+    ) async throws -> MobileRideMapSelectedDetailBundle {
+        try loadSelectedRideDetailBundle(
+            rideID: rideID,
+            routeBudget: routeBudget,
+            timelineMaxPoints: timelineMaxPoints,
+            cancellation: cancellation
+        )
     }
 }
 
@@ -518,43 +596,15 @@ final class RideHistoryModel {
         )
         selectionTask = Task { [weak self] in
             do {
-                let result = try await withTaskCancellationHandler(
+                let bundle = try await withTaskCancellationHandler(
                     operation: {
                         try await Self.runCancellableDetached(priority: .userInitiated) {
-                            let projection = try state.projectStoredPoints(
+                            try await state.loadSelectedDetailBundle(
                                 rideID: request.rideID,
-                                budget: budget,
-                                viewport: nil,
-                                privacy: .precise,
+                                routeBudget: budget,
+                                timelineMaxPoints: 600,
                                 cancellation: cancellation
                             )
-                            let musicHistory: MusicHistoryQueryResult
-                            do {
-                                let storedHistory = try await state.storedMusicHistoryAsync(
-                                    rideID: request.rideID
-                                )
-                                musicHistory = MusicHistoryQueryResult(
-                                    events: storedHistory.events,
-                                    state: storedHistory.historyState,
-                                    error: nil
-                                )
-                            } catch {
-                                musicHistory = MusicHistoryQueryResult(
-                                    events: [],
-                                    state: nil,
-                                    error: Self.mapError(error)
-                                )
-                            }
-                            let projectedTimeline: MobileProjectedRideDetailTimelineDto? =
-                                try? state.projectRideDetailTimeline(
-                                    rideID: request.rideID,
-                                    maxPoints: 600
-                                )
-                            let projectedMeasurements: MobileRideMeasurementsDto? =
-                                try? state.projectRideDetailMeasurements(
-                                    rideID: request.rideID
-                                )
-                            return (projection, musicHistory, projectedTimeline, projectedMeasurements)
                         }
                     },
                     onCancel: {
@@ -563,8 +613,8 @@ final class RideHistoryModel {
                 guard let self,
                     self.admits(request, isCancelled: Task.isCancelled)
                 else { return }
-                let (projection, musicHistory, projectedTimeline, projectedMeasurements) = result
-                self.detailMeasurements = projectedMeasurements
+                let projection = bundle.route
+                self.detailMeasurements = bundle.measurements
                 self.cameraFitVersion &+= 1
                 self.detailCameraFitVersion &+= 1
                 self.routeError = nil
@@ -580,15 +630,20 @@ final class RideHistoryModel {
                 )
                 self.detailSourcePointsOmittedByBudget = projection.pointsOmittedByBudget
                 self.detailSourceSegmentsOmittedByBudget = projection.segmentsOmittedByBudget
-                self.detailMusicTimeline = musicHistory.events
-                self.detailMusicTimelineUnavailable = musicHistory.error != nil
-                self.detailMusicState = musicHistory.state
-                self.detailMusicError = musicHistory.error
+                self.detailMusicTimeline = bundle.musicEvents
+                self.detailMusicTimelineUnavailable = bundle.musicError != nil
+                self.detailMusicState = bundle.musicState
+                self.detailMusicError = bundle.musicError
                 let selectedPointCount =
-                    self.rides.first(where: { $0.rideID == request.rideID })?.summary.pointCount ?? 0
-                if let projectedTimeline, !projectedTimeline.timeline.points.isEmpty {
+                    bundle.ride?.summary.pointCount
+                    ?? self.rides.first(where: { $0.rideID == request.rideID })?.summary.pointCount
+                    ?? 0
+                let projectedTimeline = bundle.projectedTimeline
+                if !projectedTimeline.timeline.points.isEmpty {
                     let rideCreatedAt =
-                        self.knownRides.first(where: { $0.rideID == request.rideID })?.createdAtMilliseconds ?? 0
+                        bundle.ride?.createdAtMilliseconds
+                        ?? self.knownRides.first(where: { $0.rideID == request.rideID })?.createdAtMilliseconds
+                        ?? 0
                     self.detailTimeline = projectedTimeline.timeline
                     self.detailTimelineOriginWallClockMs =
                         projectedTimeline.originWallClockMs > 0
@@ -649,6 +704,7 @@ final class RideHistoryModel {
                     self.admits(request, isCancelled: Task.isCancelled)
                 else { return }
                 let mappedError = Self.mapError(error)
+                if mappedError == .cancelled { return }
                 self.routeError = mappedError
                 self.routeLoading = false
                 self.detailRouteError = mappedError

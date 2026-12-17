@@ -1,5 +1,6 @@
 import CutoutMobileFFI
 import Foundation
+import OSLog
 
 public enum MobileRideMapAvailability: Equatable, Hashable, Sendable {
     case checking
@@ -88,13 +89,49 @@ public struct MobileRideMapErrorEvent: Equatable, Hashable, Sendable {
 /// Swift-owned handle for cancelling one Rust durable route projection.
 public final class MobileRideMapProjectionCancellation: @unchecked Sendable {
     fileprivate let ffi: MobileRouteProjectionCancellation
+    private let lock = NSLock()
+    private var cancelled = false
+    private var historySelection: MobileRideHistorySelection?
 
     public init() {
         ffi = MobileRouteProjectionCancellation()
     }
 
+    public var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
     public func cancel() {
         ffi.cancel()
+        let selection: MobileRideHistorySelection?
+        lock.lock()
+        cancelled = true
+        selection = historySelection
+        lock.unlock()
+        if let selection {
+            _ = selection.clearSelection()
+        }
+    }
+
+    fileprivate func attach(_ selection: MobileRideHistorySelection) -> Bool {
+        lock.lock()
+        if cancelled {
+            lock.unlock()
+            return false
+        }
+        historySelection = selection
+        lock.unlock()
+        return true
+    }
+
+    fileprivate func detach(_ selection: MobileRideHistorySelection) {
+        lock.lock()
+        if historySelection === selection {
+            historySelection = nil
+        }
+        lock.unlock()
     }
 }
 
@@ -686,6 +723,35 @@ public struct MobileRideMapHistoryPageDto: Equatable, Hashable, Sendable {
     }
 }
 
+/// Complete Rust-assembled ride detail bundle mapped for presentation.
+public struct MobileRideMapSelectedDetailBundle: Equatable, Sendable {
+    public let ride: MobileRideMapHistorySummaryDto?
+    public let route: MobileRideMapRouteProjection
+    public let projectedTimeline: MobileProjectedRideDetailTimelineDto
+    public let measurements: MobileRideMeasurementsDto?
+    public let musicEvents: [MobileMusicRideEventDto]
+    public let musicState: MobileMusicHistoryStateDto?
+    public let musicError: MobileRideMapError?
+
+    public init(
+        ride: MobileRideMapHistorySummaryDto? = nil,
+        route: MobileRideMapRouteProjection,
+        projectedTimeline: MobileProjectedRideDetailTimelineDto,
+        measurements: MobileRideMeasurementsDto?,
+        musicEvents: [MobileMusicRideEventDto],
+        musicState: MobileMusicHistoryStateDto?,
+        musicError: MobileRideMapError?
+    ) {
+        self.ride = ride
+        self.route = route
+        self.projectedTimeline = projectedTimeline
+        self.measurements = measurements
+        self.musicEvents = musicEvents
+        self.musicState = musicState
+        self.musicError = musicError
+    }
+}
+
 /// Rust-enforced bounds for the history overview's contextual route projection.
 ///
 /// The application passes this value across the FFI boundary; it never pages raw route points
@@ -839,8 +905,12 @@ public struct MobileRideMapOutcomeDto: Equatable, Hashable, Sendable {
 /// lifecycle, association, admission, locking, and live-route projection state. The FFI core
 /// serializes every mutation, so this adapter is safe to call from the BLE and location queues.
 public final class MobileRideMapState: @unchecked Sendable {
+    private static let logger = Logger(subsystem: "io.cutout.mobile", category: "ride-map")
+
     private let core: MobileRideMapCore?
     private let database: RideDatabaseHandle?
+    private let activeCommandTaskLock = NSLock()
+    private var activeCommandTaskCancellations = [UUID: @Sendable () -> Void]()
 
     /// Evaluates charging-stop suggestions against this canonical recording and device owner.
     public func chargingStopPrompt(
@@ -906,6 +976,17 @@ public final class MobileRideMapState: @unchecked Sendable {
         database = nil
         let error = MobileRideMapError.storageError(message)
         storageUnavailableError = error
+    }
+
+    deinit {
+        let cancellations = activeCommandTaskLock.withLock {
+            let values = Array(activeCommandTaskCancellations.values)
+            activeCommandTaskCancellations.removeAll()
+            return values
+        }
+        for cancel in cancellations {
+            cancel()
+        }
     }
 
     private func requireCore() throws -> MobileRideMapCore {
@@ -1064,7 +1145,14 @@ public final class MobileRideMapState: @unchecked Sendable {
         _ environment: MobileRideMapLocationEnvironmentDto
     ) async -> MobileRideMapLocationAcquisitionDto? {
         await Task.detached(priority: .utility) { [self] in
-            try? observeLocationEnvironment(environment)
+            do {
+                return try observeLocationEnvironment(environment)
+            } catch {
+                Self.logger.error(
+                    "Failed to observe location environment: \(String(describing: error), privacy: .public)"
+                )
+                return nil
+            }
         }.value
     }
 
@@ -1100,38 +1188,58 @@ public final class MobileRideMapState: @unchecked Sendable {
         try await completeLifecycleCommand(beginLifecycleCommand(event: event, expected: expected, atMs: atMs))
     }
 
+    private func runTrackedCommandTask<Success: Sendable>(
+        _ operation: @escaping @Sendable () async throws -> Success
+    ) async throws -> Success {
+        let id = UUID()
+        let completion = Task {
+            try await operation()
+        }
+        activeCommandTaskLock.withLock {
+            activeCommandTaskCancellations[id] = { completion.cancel() }
+        }
+        defer {
+            activeCommandTaskLock.withLock {
+                activeCommandTaskCancellations.removeValue(forKey: id)
+            }
+        }
+        return try await completion.value
+    }
+
     private func completeLifecycleCommand(
         _ command: MobileRideMapLifecycleCommand
     ) async throws -> MobileRideMapSnapshotDto {
         // Rust settles the accepted command independently and caches its terminal receipt.
         // Keep receipt delivery independent of caller cancellation.
-        let completion = Task {
-            while true {
-                switch try pollLifecycleCommand(command) {
+        try await runTrackedCommandTask { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { throw MobileRideMapError.cancelled }
+                switch try self.pollLifecycleCommand(command) {
                 case .pending:
                     try await Task.sleep(nanoseconds: 10_000_000)
                 case .completed(let snapshot):
                     return snapshot
                 }
             }
+            throw MobileRideMapError.cancelled
         }
-        return try await completion.value
     }
 
     private func completeRestoreCommand(
         _ command: MobileRideMapRestoreCommand
     ) async throws -> MobileRideMapSnapshotDto? {
-        let completion = Task {
-            while true {
+        try await runTrackedCommandTask { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { throw MobileRideMapError.cancelled }
                 switch try command.poll() {
                 case .pending:
                     try await Task.sleep(nanoseconds: 10_000_000)
                 case .completed(let snapshot):
-                    return snapshot.map(mapSnapshot)
+                    return snapshot.map(self.mapSnapshot)
                 }
             }
+            throw MobileRideMapError.cancelled
         }
-        return try await completion.value
     }
 
     public func pause(atMs: UInt64) throws -> MobileRideMapSnapshotDto {
@@ -1320,18 +1428,20 @@ public final class MobileRideMapState: @unchecked Sendable {
 
     private func completeMusicHistoryWrite(_ command: MobileRideMapMusicWriteCommand) async throws {
         // Once accepted, let the durable write settle independently of caller cancellation.
-        let completion = Task {
-            while true {
-                switch try command.poll() {
-                case .pending:
-                    try await Task.sleep(nanoseconds: 10_000_000)
-                case .completed:
-                    return
-                }
-            }
-        }
         do {
-            try await completion.value
+            try await runTrackedCommandTask {
+                while !Task.isCancelled {
+                    switch try command.poll() {
+                    case .pending:
+                        try await Task.sleep(nanoseconds: 10_000_000)
+                    case .completed:
+                        return
+                    }
+                }
+                throw MobileRideMapError.cancelled
+            }
+        } catch is CancellationError {
+            throw MobileRideMapError.cancelled
         } catch {
             throw map(error)
         }
@@ -1883,6 +1993,61 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
+    /// Atomically loads the ride record, full-resolution speed-colored route, detail timeline,
+    /// measurements, and music history through Rust's selection coordinator.
+    public func loadSelectedRideDetailBundle(
+        rideID: String,
+        routeBudget: UInt32,
+        timelineMaxPoints: UInt32 = 600,
+        cancellation: MobileRideMapProjectionCancellation? = nil
+    ) throws -> MobileRideMapSelectedDetailBundle {
+        try withDatabase { database in
+            if Task.isCancelled || cancellation?.isCancelled == true {
+                throw MobileRideMapError.cancelled
+            }
+            let selection = database.createHistorySelection()
+            if let cancellation, !cancellation.attach(selection) {
+                throw MobileRideMapError.cancelled
+            }
+            defer {
+                _ = selection.clearSelection()
+                cancellation?.detach(selection)
+            }
+            let token = try selection.beginSelectionByIdString(rideId: rideID)
+            if Task.isCancelled || cancellation?.isCancelled == true {
+                throw MobileRideMapError.cancelled
+            }
+            guard
+                let bundle = try selection.loadSelectedDetail(
+                    token: token,
+                    routeBudget: routeBudget,
+                    timelineMaxPoints: timelineMaxPoints
+                )
+            else {
+                if Task.isCancelled || cancellation?.isCancelled == true {
+                    throw MobileRideMapError.cancelled
+                }
+                throw MobileRideMapError.rideNotFound
+            }
+            if Task.isCancelled || cancellation?.isCancelled == true {
+                throw MobileRideMapError.cancelled
+            }
+            return map(bundle)
+        }
+    }
+
+    private func map(_ bundle: MobileRideDetailBundleDto) -> MobileRideMapSelectedDetailBundle {
+        MobileRideMapSelectedDetailBundle(
+            ride: mapHistorySummary(bundle.ride),
+            route: map(bundle.route),
+            projectedTimeline: bundle.projectedTimeline,
+            measurements: bundle.measurements,
+            musicEvents: bundle.musicHistory?.events ?? [],
+            musicState: bundle.musicHistoryState ?? bundle.musicHistory?.historyState,
+            musicError: bundle.musicError.map { .storageError($0) }
+        )
+    }
+
     public func rideHistoryRollup(
         period: MobileRideHistoryPeriodDto,
         nowWallClockMs: UInt64,
@@ -2220,11 +2385,47 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
         if let error = error as? MobileRideDatabaseError {
             switch error {
-            case .NotFound: return .rideNotFound
-            case .InvalidTransition, .InvalidRideState: return .invalidTransition
-            case .Cancelled: return .cancelled
-            case .InvalidMusicInput(let message): return .invalidMusicInput(message)
-            default: return .storageError(String(describing: error))
+            case .NotFound:
+                return .rideNotFound
+            case .InvalidTransition, .InvalidRideState:
+                return .invalidTransition
+            case .InvalidRouteProjection:
+                return .invalidRouteProjection
+            case .Cancelled:
+                return .cancelled
+            case .InvalidMusicInput(let message):
+                return .invalidMusicInput(message)
+            case .CaptureNotFinished,
+                .CaptureIdentityConflict,
+                .InvalidPath,
+                .AlreadyOpenForDifferentPath,
+                .InvalidIdentifier,
+                .UnsupportedSchemaVersion,
+                .InvalidDatabaseIdentity,
+                .IntegrityCheckFailed,
+                .InvalidQueryLimit,
+                .InvalidPevcapCaptureCursor,
+                .PevcapCaptureNotFound,
+                .CapturePayloadUnavailable,
+                .PevcapCaptureIntegrity,
+                .InvalidPevcapCaptureDigest,
+                .InvalidGeographicBounds,
+                .InvalidHistoryContextBudget,
+                .PevcapLimitExceeded,
+                .PevcapPreviewChanged,
+                .PevcapImportInProgress,
+                .InvalidCoordinate,
+                .QueueFull,
+                .InvalidConnectionAdmissionPlan,
+                .BmsBatchTooLarge,
+                .WorkerStopped,
+                .MusicTimelineFull,
+                .MusicSequenceConflict,
+                .MusicEventOutOfOrder,
+                .MusicSequenceGap,
+                .MusicPolicyConflict,
+                .StorageFailure:
+                return .storageError(String(describing: error))
             }
         }
         return .storageError(String(describing: error))

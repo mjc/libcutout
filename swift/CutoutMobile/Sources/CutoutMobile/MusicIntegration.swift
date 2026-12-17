@@ -940,7 +940,7 @@ public struct MusicNowPlaying: Equatable, Sendable {
             true
         case .unavailable:
             !(provider == .spotify && capabilities.play)
-        default:
+        case .playing, .paused, .stopped, .buffering, .interrupted, .disconnected, .stale:
             false
         }
     }
@@ -999,7 +999,9 @@ public struct MusicNowPlaying: Equatable, Sendable {
         case .disconnected where capabilities.play: .play
         case .stale where capabilities.play: .play
         case .unavailable where capabilities.play: .play
-        default: nil
+        case .playing, .buffering, .paused, .stopped, .disconnected, .stale, .unavailable, .interrupted,
+            .unauthorized:
+            nil
         }
     }
 

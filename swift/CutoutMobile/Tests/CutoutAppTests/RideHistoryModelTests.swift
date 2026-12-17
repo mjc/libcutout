@@ -1812,6 +1812,235 @@ final class RideHistoryModelTests: XCTestCase {
         XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
     }
 
+    private final class DetailBundleTestQuery: RideHistoryQuerying, @unchecked Sendable {
+        let summary: MobileRideMapHistorySummaryDto
+        var timelineError: MobileRideMapError?
+        var measurementsError: MobileRideMapError?
+        var musicError: MobileRideMapError?
+        var projectionGate: InMemoryHistoryQuery.PageGate?
+
+        init(rideID: String) {
+            summary = RideHistoryModelTests.historySummary(rideID, pointCount: 0)
+        }
+
+        func storedHistoryPage(
+            cursor: MobileRideCursorDto?,
+            limit: UInt32,
+            filter: MobileRideHistoryFilterDto?
+        ) throws -> MobileRideMapHistoryPageDto {
+            _ = (cursor, limit, filter)
+            return MobileRideMapHistoryPageDto(summaries: [summary], nextCursor: nil)
+        }
+
+        func storedHistoryRide(rideID: String) throws -> MobileRideMapHistorySummaryDto? {
+            summary.rideID == rideID ? summary : nil
+        }
+
+        func storedHistoryRide(
+            rideID: String,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> MobileRideMapHistorySummaryDto? {
+            _ = filter
+            return summary.rideID == rideID ? summary : nil
+        }
+
+        func storedHistoryVehicleOptions() throws -> [MobileRideMapHistoryVehicleOptionDto] { [] }
+
+        func projectStoredPoints(
+            rideID: String,
+            budget: UInt32,
+            viewport: MobileGeoBoundsDto?,
+            privacy: MobileRideMapRoutePrivacyPolicy,
+            cancellation: MobileRideMapProjectionCancellation?
+        ) throws -> MobileRideMapRouteProjection {
+            _ = (budget, viewport, privacy)
+            projectionGate?.waitForRelease()
+            if Task.isCancelled || cancellation?.isCancelled == true {
+                throw MobileRideMapError.cancelled
+            }
+            guard summary.rideID == rideID else {
+                throw MobileRideMapError.rideNotFound
+            }
+            return MobileRideMapRouteProjection(
+                points: [],
+                segments: [],
+                sourcePointCount: 0,
+                sourceSegmentCount: 0,
+                candidatePointCount: 0,
+                candidateSegmentCount: 0,
+                displayedSegmentCount: 0,
+                backgroundGapCount: 0,
+                presence: .emptyRide
+            )
+        }
+
+        func storedMusicHistoryAsync(rideID: String) async throws -> MobileMusicHistoryDto {
+            _ = rideID
+            if let musicError {
+                throw musicError
+            }
+            return MobileMusicHistoryDto(status: .missing, events: [])
+        }
+
+        func projectRideDetailTimeline(
+            rideID: String,
+            maxPoints: UInt32
+        ) throws -> MobileProjectedRideDetailTimelineDto {
+            _ = (rideID, maxPoints)
+            if let timelineError {
+                throw timelineError
+            }
+            return MobileProjectedRideDetailTimelineDto(
+                timeline: MobileRideDetailTimelineDto(
+                    points: [],
+                    totalDurationMs: 0,
+                    gapCount: 0,
+                    gapThresholdMs: 5_000
+                ),
+                originWallClockMs: 0,
+                aggregates: MobileRideDetailTelemetryAggregatesDto(
+                    maxSpeedMmPerS: nil,
+                    averageSpeedMmPerS: nil,
+                    maxPwmPermille: nil,
+                    peakPwmHeldMs: nil,
+                    elevationGainMm: nil,
+                    elevationLossMm: nil,
+                    maxTemperatureMc: nil,
+                    batteryStartPercent: nil,
+                    batteryEndPercent: nil,
+                    batteryUsedPercent: nil,
+                    maxPitchMillidegrees: nil,
+                    maxAccelMilliG: nil,
+                    cruiseSharePermille: 0,
+                    fastSharePermille: 0,
+                    sendSharePermille: 0,
+                    unknownSharePermille: 0
+                )
+            )
+        }
+
+        func projectRideDetailMeasurements(
+            rideID: String
+        ) throws -> MobileRideMeasurementsDto? {
+            _ = rideID
+            if let measurementsError {
+                throw measurementsError
+            }
+            return mobileAnalyzeRideMeasurements(samples: [])
+        }
+    }
+
+    @MainActor
+    func testAtomicDetailBundleLoadingPropagatesErrorsAndHonorsCancellation() async throws {
+        let state = MobileRideMapState()
+        _ = try state.startGpsOnly(atMs: 1_000)
+        _ = try state.stop(atMs: 2_000)
+        let emptyRideID = try state.save().rideID
+        defer { Self.deleteDebugDatabaseRides([emptyRideID]) }
+
+        let bundle = try state.loadSelectedRideDetailBundle(
+            rideID: emptyRideID,
+            routeBudget: 64,
+            timelineMaxPoints: 100
+        )
+        XCTAssertEqual(bundle.ride?.rideID, emptyRideID)
+        XCTAssertEqual(bundle.route.presence, .emptyRide)
+        XCTAssertTrue(bundle.route.points.isEmpty)
+        XCTAssertNotNil(bundle.measurements)
+        XCTAssertNil(bundle.musicError)
+
+        let cancellation = MobileRideMapProjectionCancellation()
+        cancellation.cancel()
+        XCTAssertThrowsError(
+            try state.loadSelectedRideDetailBundle(
+                rideID: emptyRideID,
+                routeBudget: 64,
+                timelineMaxPoints: 100,
+                cancellation: cancellation
+            )
+        ) { error in
+            XCTAssertEqual(error as? MobileRideMapError, .cancelled)
+        }
+
+        let stateModel = RideHistoryModel(stateProvider: { state })
+        stateModel.setIncludeShortRides(true)
+        stateModel.setDateFilter(.allTime)
+        stateModel.reload(selecting: emptyRideID)
+        await Self.waitUntil("GPS-empty ride detail bundle loads through Rust selection") {
+            !stateModel.isLoading
+                && !stateModel.routeLoading
+                && !stateModel.detailRouteLoading
+                && stateModel.detailProjectionRideID == emptyRideID
+        }
+        XCTAssertEqual(stateModel.detailRoutePresence, .emptyRide)
+        XCTAssertNotNil(stateModel.detailMeasurements)
+        XCTAssertNil(stateModel.detailTimeline)
+        XCTAssertNil(stateModel.routeError)
+        XCTAssertNil(stateModel.detailRouteError)
+        XCTAssertNil(stateModel.detailMusicError)
+
+        let mockQuery = DetailBundleTestQuery(rideID: "mock-empty-ride")
+        let mockModel = RideHistoryModel(stateProvider: { mockQuery })
+        mockModel.setDateFilter(.allTime)
+        await Self.waitUntil("mock GPS-empty ride loads measurements and music state") {
+            !mockModel.isLoading && !mockModel.routeLoading && !mockModel.detailRouteLoading
+        }
+        XCTAssertNotNil(mockModel.detailMeasurements)
+        XCTAssertNil(mockModel.detailMusicError)
+        XCTAssertFalse(mockModel.detailMusicTimelineUnavailable)
+
+        mockQuery.musicError = .storageError("music query failed")
+        mockModel.selectFromHistoryList("mock-empty-ride")
+        await Self.waitUntil("music failure surfaces honestly without failing route") {
+            !mockModel.routeLoading
+                && !mockModel.detailRouteLoading
+                && mockModel.detailMusicError == .storageError("music query failed")
+        }
+        XCTAssertTrue(mockModel.detailMusicTimelineUnavailable)
+        XCTAssertNil(mockModel.routeError)
+        XCTAssertNil(mockModel.detailRouteError)
+        XCTAssertNotNil(mockModel.detailMeasurements)
+
+        mockQuery.musicError = nil
+        mockQuery.timelineError = .storageError("timeline query failed")
+        mockModel.selectFromHistoryList("mock-empty-ride")
+        await Self.waitUntil("timeline error propagates instead of being swallowed") {
+            !mockModel.routeLoading
+                && !mockModel.detailRouteLoading
+                && mockModel.routeError == .storageError("timeline query failed")
+        }
+        XCTAssertEqual(mockModel.detailRouteError, .storageError("timeline query failed"))
+        XCTAssertEqual(mockModel.detailMusicError, .storageError("timeline query failed"))
+        XCTAssertNil(mockModel.detailMeasurements)
+
+        mockQuery.timelineError = nil
+        mockQuery.measurementsError = .storageError("measurements query failed")
+        mockModel.selectFromHistoryList("mock-empty-ride")
+        await Self.waitUntil("measurements error propagates instead of being swallowed") {
+            !mockModel.routeLoading
+                && !mockModel.detailRouteLoading
+                && mockModel.routeError == .storageError("measurements query failed")
+        }
+        XCTAssertEqual(mockModel.detailRouteError, .storageError("measurements query failed"))
+        XCTAssertEqual(mockModel.detailMusicError, .storageError("measurements query failed"))
+        XCTAssertNil(mockModel.detailMeasurements)
+
+        mockQuery.measurementsError = nil
+        let gate = InMemoryHistoryQuery.PageGate()
+        mockQuery.projectionGate = gate
+        mockModel.selectFromHistoryList("mock-empty-ride")
+        await fulfillment(of: [gate.started], timeout: 5)
+        mockModel.invalidateForMusicDeletion()
+        gate.release()
+        await fulfillment(of: [gate.finished], timeout: 5)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(mockModel.routeLoading)
+        XCTAssertFalse(mockModel.detailRouteLoading)
+        XCTAssertNil(mockModel.routeError)
+        XCTAssertNil(mockModel.detailRouteError)
+        XCTAssertNil(mockModel.detailProjectionRideID)
+    }
+
     private static func deleteDebugDatabaseRides(_ rideIDs: [String]) {
         guard !rideIDs.isEmpty else { return }
         var connection: OpaquePointer?

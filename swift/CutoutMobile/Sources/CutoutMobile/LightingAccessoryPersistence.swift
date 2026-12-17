@@ -1,5 +1,6 @@
 import CutoutMobileFFI
 import Foundation
+import OSLog
 
 public typealias LightingAccessoryRestoreCandidate = MobileRgbLightingRestoreCandidate
 
@@ -16,7 +17,7 @@ public final class LightingAccessoryPersistence {
     private enum LoadResult {
         case missing
         case valid(MobileRgbLightingAccessoryRecord, fingerprint: String?)
-        case invalid
+        case invalid(String)
     }
 
     private enum Key {
@@ -42,6 +43,8 @@ public final class LightingAccessoryPersistence {
         ]
     }
 
+    private static let logger = Logger(subsystem: "io.cutout.mobile", category: "lighting-persistence")
+
     private let defaults: UserDefaults
     private let store: MobileRgbLightingAccessoryStore
     private var currentVehicleIdentifier: String?
@@ -53,10 +56,29 @@ public final class LightingAccessoryPersistence {
         self.defaults = defaults
         lastPersistenceError = nil
         if let bytes = defaults.data(forKey: Key.store) {
-            let loaded =
-                (try? MobileRgbLightingAccessoryStore.decode(bytes: bytes)) ?? MobileRgbLightingAccessoryStore()
+            let loaded: MobileRgbLightingAccessoryStore
+            do {
+                loaded = try MobileRgbLightingAccessoryStore.decode(bytes: bytes)
+            } catch {
+                Self.logger.error(
+                    "Failed to decode lighting accessory store: \(String(describing: error), privacy: .public)"
+                )
+                lastPersistenceError = String(describing: error)
+                store = MobileRgbLightingAccessoryStore()
+                record = nil
+                recordCapabilitiesFingerprint = nil
+                return
+            }
             store = loaded
-            record = try? loaded.selectVehicle(vehicleIdentifier: nil)
+            do {
+                record = try loaded.selectVehicle(vehicleIdentifier: nil)
+            } catch {
+                Self.logger.error(
+                    "Failed to select initial lighting accessory: \(String(describing: error), privacy: .public)"
+                )
+                lastPersistenceError = String(describing: error)
+                record = nil
+            }
             recordCapabilitiesFingerprint = record.flatMap {
                 loaded.fingerprint(platformIdentifier: $0.platformIdentifier())
             }
@@ -71,7 +93,8 @@ public final class LightingAccessoryPersistence {
         case .valid(let record, let fingerprint):
             self.record = record
             recordCapabilitiesFingerprint = fingerprint
-        case .invalid:
+        case .invalid(let errorMessage):
+            lastPersistenceError = errorMessage
             record = nil
             recordCapabilitiesFingerprint = nil
         }
@@ -84,7 +107,15 @@ public final class LightingAccessoryPersistence {
     /// The Rust collection chooses the accessory installed on the selected vehicle.
     public func selectVehicle(_ identifier: String?) {
         currentVehicleIdentifier = identifier
-        record = try? store.selectVehicle(vehicleIdentifier: identifier)
+        do {
+            record = try store.selectVehicle(vehicleIdentifier: identifier)
+        } catch {
+            Self.logger.error(
+                "Failed to select lighting accessory for vehicle \(identifier ?? "default", privacy: .private): \(String(describing: error), privacy: .public)"
+            )
+            lastPersistenceError = String(describing: error)
+            record = nil
+        }
         recordCapabilitiesFingerprint = record.flatMap {
             store.fingerprint(platformIdentifier: $0.platformIdentifier())
         }
@@ -162,13 +193,18 @@ public final class LightingAccessoryPersistence {
             backfillMissingCapabilitiesFingerprint()
             return false
         }
-        guard
-            let newRecord = try? store.pair(
+        let newRecord: MobileRgbLightingAccessoryRecord
+        do {
+            newRecord = try store.pair(
                 platformIdentifier: platformIdentifier,
                 vehicleIdentifier: currentVehicleIdentifier,
                 fingerprint: Self.currentCapabilitiesFingerprint
             )
-        else {
+        } catch {
+            Self.logger.error(
+                "Failed to pair lighting accessory \(platformIdentifier, privacy: .private): \(String(describing: error), privacy: .public)"
+            )
+            lastPersistenceError = String(describing: error)
             return false
         }
         record = newRecord
@@ -306,22 +342,34 @@ public final class LightingAccessoryPersistence {
     private static func loadRecord(from defaults: UserDefaults) -> LoadResult {
         guard let data = defaults.data(forKey: Key.record) else { return .missing }
         if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
-            guard let record = try? MobileRgbLightingAccessoryRecord.decode(bytes: envelope.record) else {
-                return .invalid
+            do {
+                let record = try MobileRgbLightingAccessoryRecord.decode(bytes: envelope.record)
+                guard canonicalIdentifier(record.platformIdentifier()) != nil else {
+                    logger.error("Loaded lighting accessory envelope has invalid platform identifier")
+                    return .invalid("Invalid lighting accessory identifier")
+                }
+                return .valid(record, fingerprint: envelope.capabilitiesFingerprint)
+            } catch {
+                logger.error(
+                    "Failed to decode lighting accessory envelope record: \(String(describing: error), privacy: .public)"
+                )
+                return .invalid(String(describing: error))
             }
+        }
+        do {
+            let record = try MobileRgbLightingAccessoryRecord.decode(bytes: data)
             guard canonicalIdentifier(record.platformIdentifier()) != nil else {
-                return .invalid
+                logger.error("Loaded lighting accessory record has invalid platform identifier")
+                return .invalid("Invalid lighting accessory identifier")
             }
-            return .valid(record, fingerprint: envelope.capabilitiesFingerprint)
+            // Raw records predate the atomic envelope. Never trust their separate fingerprint key.
+            return .valid(record, fingerprint: nil)
+        } catch {
+            logger.error(
+                "Failed to decode lighting accessory record: \(String(describing: error), privacy: .public)"
+            )
+            return .invalid(String(describing: error))
         }
-        guard let record = try? MobileRgbLightingAccessoryRecord.decode(bytes: data) else {
-            return .invalid
-        }
-        guard canonicalIdentifier(record.platformIdentifier()) != nil else {
-            return .invalid
-        }
-        // Raw records predate the atomic envelope. Never trust their separate fingerprint key.
-        return .valid(record, fingerprint: nil)
     }
 
     private static func legacyByte(_ defaults: UserDefaults, key: String) -> UInt8? {
@@ -333,13 +381,22 @@ public final class LightingAccessoryPersistence {
 
     private func migrateLegacyRecord() {
         guard let rawIdentifier = defaults.string(forKey: Key.legacyPlatformIdentifier),
-            let identifier = canonicalIdentifier(rawIdentifier),
-            let migrated = try? MobileRgbLightingAccessoryRecord(
+            let identifier = canonicalIdentifier(rawIdentifier)
+        else {
+            return
+        }
+        let migrated: MobileRgbLightingAccessoryRecord
+        do {
+            migrated = try MobileRgbLightingAccessoryRecord(
                 platformIdentifier: identifier,
                 profile: .melkOc21,
                 profileVersion: Self.currentProfileVersion
             )
-        else {
+        } catch {
+            Self.logger.error(
+                "Failed to create migrated lighting accessory record: \(String(describing: error), privacy: .public)"
+            )
+            lastPersistenceError = String(describing: error)
             return
         }
 
@@ -364,6 +421,10 @@ public final class LightingAccessoryPersistence {
         do {
             try migrated.setRequestedState(state: state)
         } catch {
+            Self.logger.error(
+                "Failed to migrate legacy lighting requested state: \(String(describing: error), privacy: .public)"
+            )
+            lastPersistenceError = String(describing: error)
             return
         }
         // Legacy values are requests, not controller acknowledgement evidence.
@@ -386,6 +447,9 @@ public final class LightingAccessoryPersistence {
             lastPersistenceError = nil
             return true
         } catch {
+            Self.logger.error(
+                "Failed to persist lighting accessory store: \(String(describing: error), privacy: .public)"
+            )
             lastPersistenceError = String(describing: error)
             return false
         }
