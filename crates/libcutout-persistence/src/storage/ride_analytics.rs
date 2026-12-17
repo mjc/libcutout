@@ -8,7 +8,8 @@ use cutout_core::{
     RIDE_DETAIL_GAP_THRESHOLD_MS, RideDetailAggregateSample, RideDetailSampleInput,
     RideDetailTelemetryAggregates, RideDetailTimelineTrack, RideHistoryPeriod,
     RideHistoryPeriodRollup, RideHistoryPersonalRecords, RideHistoryRecordCandidate,
-    RideHistoryRollupItem, RideHistoryWeeklyBucket, RouteThumbnailInputPoint, RouteThumbnailPoint,
+    RideHistoryRollupItem, RideHistoryWeeklyBucket, RideMeasurementsReport,
+    RouteThumbnailInputPoint, RouteThumbnailPoint, analyze_ride_measurements,
     build_bounded_ride_detail_timeline, build_route_thumbnail_polyline,
     compute_ride_detail_aggregates, compute_ride_history_rollup, compute_ride_personal_records,
     compute_weekly_ride_series,
@@ -29,8 +30,8 @@ const FIFTY_SIX_DAYS_MS: u64 = 56 * 24 * 60 * 60 * 1_000;
 /// ride creation and the first recorded fix.
 const MAX_CLOCK_ORIGIN_DRIFT_MS: u64 = 60_000;
 
-/// Bounded ride detail timeline paired with its canonical Unix epoch wall-clock origin
-/// and pre-thinning telemetry aggregates computed across every stored point.
+/// Bounded ride detail timeline paired with its canonical Unix epoch wall-clock origin,
+/// pre-thinning telemetry aggregates, and full-stream energy/peak measurement analytics.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectedRideDetailTimeline {
     /// Ordered, gap-preserving ride detail timeline track.
@@ -39,6 +40,8 @@ pub struct ProjectedRideDetailTimeline {
     pub origin_wall_clock_ms: u64,
     /// Exact telemetry aggregates computed on all stored points before timeline thinning.
     pub aggregates: RideDetailTelemetryAggregates,
+    /// Full-stream energy accounting and timestamped peaks reconstructed before thinning.
+    pub measurements: RideMeasurementsReport,
 }
 
 /// Exact `SQLite`-computed 8-week series and full-scope personal records for a history query.
@@ -75,6 +78,10 @@ pub(super) enum Command {
         ride_id: RideId,
         max_points: u32,
         reply: Reply<ProjectedRideDetailTimeline>,
+    },
+    ProjectRideMeasurements {
+        ride_id: RideId,
+        reply: Reply<RideMeasurementsReport>,
     },
     ProjectRouteThumbnails {
         ride_ids: Vec<RideId>,
@@ -150,6 +157,22 @@ impl RideDatabase {
         })
     }
 
+    /// Reconstructs measured energy and timestamped peaks across all stored vehicle/battery
+    /// observations for `ride_id` inside one atomic `SQLite` read transaction.
+    ///
+    /// Returns default empty measurements for older GPS-only rides or discarded rides.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the `SQLite` read transaction or row decoding fails.
+    pub fn project_ride_measurements(
+        &self,
+        ride_id: RideId,
+    ) -> Result<RideMeasurementsReport, StorageError> {
+        self.request(|reply| {
+            super::Command::RideAnalytics(Command::ProjectRideMeasurements { ride_id, reply })
+        })
+    }
+
     /// Projects speed-colored, bounded route thumbnails for up to 64 stored rides in one atomic
     /// `SQLite` read transaction.
     ///
@@ -204,6 +227,9 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
             let _ = reply.send(project_ride_detail_timeline(
                 connection, ride_id, max_points,
             ));
+        }
+        Command::ProjectRideMeasurements { ride_id, reply } => {
+            let _ = reply.send(project_ride_measurements(connection, ride_id));
         }
         Command::ProjectRouteThumbnails {
             ride_ids,
@@ -417,12 +443,58 @@ impl TimelineClockOrigin {
         }
     }
 
-    const fn raw_elapsed_ms(self, point: RawTimelinePoint) -> u64 {
+    const fn raw_elapsed_ms_pair(self, monotonic_ms: u64, wall_clock_ms: u64) -> u64 {
         match self {
-            Self::Monotonic { mono_origin, .. } => point.monotonic_ms.saturating_sub(mono_origin),
-            Self::WallClock { wall_origin } => point.wall_clock_ms.saturating_sub(wall_origin),
+            Self::Monotonic { mono_origin, .. } => monotonic_ms.saturating_sub(mono_origin),
+            Self::WallClock { wall_origin } => wall_clock_ms.saturating_sub(wall_origin),
         }
     }
+
+    const fn raw_elapsed_ms(self, point: RawTimelinePoint) -> u64 {
+        self.raw_elapsed_ms_pair(point.monotonic_ms, point.wall_clock_ms)
+    }
+}
+
+fn project_ride_measurements(
+    connection: &mut Connection,
+    ride_id: RideId,
+) -> Result<RideMeasurementsReport, StorageError> {
+    let tx = connection.transaction()?;
+    let ride_key = ride_id.uuid().to_string();
+    let header = tx
+        .query_row(
+            "SELECT created_at_ms, monotonic_created_at_ms
+               FROM rides
+              WHERE id = ?1
+                AND state NOT IN ('draft', 'discarded')",
+            [&ride_key],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+        )
+        .optional()?;
+    let Some((created_at_raw, monotonic_created_raw)) = header else {
+        tx.commit()?;
+        return Ok(RideMeasurementsReport::default());
+    };
+    let ride = RideClockHeader {
+        created_at_ms: non_negative_u64(created_at_raw, "ride created_at_ms")?,
+        monotonic_created_at_ms: optional_non_negative_u64(
+            monotonic_created_raw,
+            "ride monotonic_created_at_ms",
+        )?,
+    };
+    let mut statement = tx.prepare(
+        "SELECT segment_id, monotonic_ms, wall_clock_ms, latitude_e7, longitude_e7
+           FROM ride_points
+          WHERE ride_id = ?1
+       ORDER BY sequence ASC",
+    )?;
+    let raw_points = load_raw_timeline_points(&mut statement, &ride_key)?;
+    drop(statement);
+    let raw_measurements = super::ride_measurements::load_samples(&tx, &ride_key)?;
+    tx.commit()?;
+
+    let clock = select_combined_clock(ride, &raw_points, &raw_measurements);
+    Ok(reconstruct_measurements_report(clock, &raw_measurements))
 }
 
 fn project_ride_detail_timeline(
@@ -449,6 +521,7 @@ fn project_ride_detail_timeline(
             timeline: build_bounded_ride_detail_timeline(&[], max_points),
             origin_wall_clock_ms: 0,
             aggregates: RideDetailTelemetryAggregates::default(),
+            measurements: RideMeasurementsReport::default(),
         });
     };
 
@@ -468,17 +541,19 @@ fn project_ride_detail_timeline(
     )?;
     let raw_points = load_raw_timeline_points(&mut statement, &ride_key)?;
     drop(statement);
+    let raw_measurements = super::ride_measurements::load_samples(&tx, &ride_key)?;
     tx.commit()?;
 
-    let Some((&first, rest)) = raw_points.split_first() else {
+    let Some(clock) = select_combined_clock(ride, &raw_points, &raw_measurements) else {
         return Ok(ProjectedRideDetailTimeline {
             timeline: build_bounded_ride_detail_timeline(&[], max_points),
             origin_wall_clock_ms: ride.created_at_ms,
             aggregates: RideDetailTelemetryAggregates::default(),
+            measurements: RideMeasurementsReport::default(),
         });
     };
 
-    let clock = select_timeline_clock(ride, first, rest);
+    let measurements = reconstruct_measurements_report(Some(clock), &raw_measurements);
     let samples: Vec<_> = timeline_samples(clock, &raw_points).collect();
     let aggregate_samples: Vec<RideDetailAggregateSample> = samples
         .iter()
@@ -496,7 +571,8 @@ fn project_ride_detail_timeline(
             segment_id: sample.segment_id,
         })
         .collect();
-    let aggregates = compute_ride_detail_aggregates(&aggregate_samples);
+    let mut aggregates = compute_ride_detail_aggregates(&aggregate_samples);
+    enrich_aggregates_from_measurements(&mut aggregates, &raw_measurements, &measurements);
     let budget = if max_points == 0 {
         DEFAULT_TIMELINE_MAX_POINTS
     } else {
@@ -507,7 +583,90 @@ fn project_ride_detail_timeline(
         timeline: build_bounded_ride_detail_timeline(&samples, budget),
         origin_wall_clock_ms: clock.wall_origin(),
         aggregates,
+        measurements,
     })
+}
+
+fn select_combined_clock(
+    ride: RideClockHeader,
+    raw_points: &[RawTimelinePoint],
+    raw_measurements: &[super::ride_measurements::StoredRideTelemetrySample],
+) -> Option<TimelineClockOrigin> {
+    if let Some((&first, rest)) = raw_points.split_first() {
+        return Some(select_timeline_clock(ride, first, rest));
+    }
+    let fallback: Vec<RawTimelinePoint> = raw_measurements
+        .iter()
+        .map(|sample| RawTimelinePoint {
+            segment_id: sample.segment_id,
+            monotonic_ms: sample.monotonic_ms,
+            wall_clock_ms: sample.wall_clock_ms,
+            latitude_e7: 0,
+            longitude_e7: 0,
+        })
+        .collect();
+    fallback
+        .split_first()
+        .map(|(&first, rest)| select_timeline_clock(ride, first, rest))
+}
+
+fn reconstruct_measurements_report(
+    clock: Option<TimelineClockOrigin>,
+    raw_measurements: &[super::ride_measurements::StoredRideTelemetrySample],
+) -> RideMeasurementsReport {
+    let Some(clock) = clock else {
+        return RideMeasurementsReport::default();
+    };
+    if raw_measurements.is_empty() {
+        return RideMeasurementsReport::default();
+    }
+    let mut core_samples = Vec::with_capacity(raw_measurements.len());
+    let mut last_elapsed_ms: Option<u64> = None;
+    for sample in raw_measurements {
+        let raw_elapsed_ms = clock.raw_elapsed_ms_pair(sample.monotonic_ms, sample.wall_clock_ms);
+        let elapsed_ms = last_elapsed_ms.map_or(raw_elapsed_ms, |prev| raw_elapsed_ms.max(prev));
+        last_elapsed_ms = Some(elapsed_ms);
+        core_samples.push(sample.to_core_sample(elapsed_ms));
+    }
+    analyze_ride_measurements(&core_samples)
+}
+
+fn enrich_aggregates_from_measurements(
+    aggregates: &mut RideDetailTelemetryAggregates,
+    raw_measurements: &[super::ride_measurements::StoredRideTelemetrySample],
+    measurements: &RideMeasurementsReport,
+) {
+    if raw_measurements.is_empty() {
+        return;
+    }
+    if aggregates.max_pwm_permille.is_none()
+        && let Some(peak) = measurements.peaks.instantaneous_pwm_peak
+    {
+        aggregates.max_pwm_permille = Some(peak.value);
+    }
+    if aggregates.max_speed_mm_per_s.is_none()
+        && let Some(peak) = measurements
+            .peaks
+            .corroborated_speed_peak
+            .or(measurements.peaks.raw_speed_peak)
+        && let Ok(speed) = i32::try_from(peak.value)
+    {
+        aggregates.max_speed_mm_per_s = Some(speed);
+    }
+    if aggregates.battery_start_percent.is_none() {
+        let first_battery = raw_measurements
+            .iter()
+            .find_map(|sample| sample.battery_percent);
+        let last_battery = raw_measurements
+            .iter()
+            .rev()
+            .find_map(|sample| sample.battery_percent);
+        aggregates.battery_start_percent = first_battery;
+        aggregates.battery_end_percent = last_battery;
+        if let (Some(start), Some(end)) = (first_battery, last_battery) {
+            aggregates.battery_used_percent = Some(start.saturating_sub(end));
+        }
+    }
 }
 
 fn project_route_thumbnails(

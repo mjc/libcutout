@@ -1,4 +1,4 @@
-use crate::{RideDatabase, RideHistoryQuery, RideId, RideSource};
+use crate::{RideDatabase, RideHistoryQuery, RideId, RideSource, RideTelemetrySampleWrite};
 use cutout_core::RideHistoryPeriod;
 use cutout_ride_maps::{Coordinate, LocationSample, LocationSource};
 use rusqlite::Connection;
@@ -625,4 +625,374 @@ fn project_route_thumbnails_preserves_temporal_dropout_breaks_within_one_segment
     assert!(!pts[2].connected_to_previous);
     assert!(pts[3].connected_to_previous);
     reopened.shutdown().unwrap();
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises multi-phase ride measurement reconstruction, multi-budget invariance, and discard cleanup."
+)]
+#[test]
+fn persisted_measurements_reconstruct_before_thinning_across_charge_stops_gaps_and_reopen() {
+    use cutout_core::ride_energy::UnknownIntervalReason;
+    use cutout_core::ride_peaks::SpeedPeakEvidence;
+    use cutout_core::{BatteryCurrent, Measured, RideOperatingState, Voltage};
+    use cutout_ride_maps::{LocationAdmission, RideEvent};
+
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("ride-measurements.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let base_wall = 1_800_000_000_000_u64;
+    let ride_id = db.create_started_live_ride(base_wall, 1_000, None).unwrap();
+
+    // Only 2 GPS route points over a 25s span so route GPS points stay sparse/gapped
+    // while electrical measurements run at 250ms cadence without inventing route points.
+    assert_eq!(
+        db.append_location(
+            ride_id,
+            sample_at(400_000_000, -105_000_000, 1_001, base_wall + 1_001),
+        )
+        .unwrap(),
+        LocationAdmission::Accepted
+    );
+
+    let record = |mono_ms: u64,
+                  segment_id: Option<u32>,
+                  pack_id: Option<u32>,
+                  voltage_mv: Option<i32>,
+                  current: Option<BatteryCurrent>,
+                  operating_state: RideOperatingState,
+                  charger_connected: Option<bool>,
+                  phase_current_ma: Option<i32>,
+                  pwm_permille: Option<u16>,
+                  wheel_speed_mm_per_s: Option<i32>,
+                  gps_speed_mm_per_s: Option<i32>,
+                  battery_percent: Option<u8>| RideTelemetrySampleWrite {
+        ride_id,
+        segment_id,
+        pack_id,
+        monotonic_ms: mono_ms,
+        wall_clock_ms: base_wall + mono_ms,
+        voltage: voltage_mv.map(|mv| Measured::reported(Voltage::from_millivolts(mv))),
+        battery_current: current.map(Measured::reported),
+        operating_state,
+        charger_connected,
+        phase_current_ma,
+        pwm_permille,
+        wheel_speed_mm_per_s,
+        gps_speed_mm_per_s,
+        battery_percent,
+    };
+
+    // Segment 0: 1.0s propulsion at 100W (50V * 2A = 27,777 uWh) + sustained 550 permille PWM
+    for step in 0..=4_u64 {
+        let mono_ms = 1_000 + step * 250;
+        db.record_ride_measurement(record(
+            mono_ms,
+            Some(0),
+            Some(1),
+            Some(50_000),
+            Some(BatteryCurrent::current_out(2_000)),
+            RideOperatingState::Riding,
+            Some(false),
+            Some(-3_000),
+            Some(550),
+            Some(4_000),
+            Some(4_100),
+            Some(85),
+        ))
+        .unwrap();
+    }
+    // Measured zero current (distinct from missing) & downlink regen (50V * 2A in * 0.5s = 13,888 uWh)
+    db.record_ride_measurement(record(
+        2_250,
+        Some(0),
+        Some(1),
+        Some(50_000),
+        Some(BatteryCurrent::Zero),
+        RideOperatingState::Standing,
+        Some(false),
+        Some(0),
+        Some(100),
+        Some(0),
+        Some(0),
+        Some(84),
+    ))
+    .unwrap();
+    for mono_ms in [2_500_u64, 3_000] {
+        db.record_ride_measurement(record(
+            mono_ms,
+            Some(0),
+            Some(1),
+            Some(50_000),
+            Some(BatteryCurrent::current_in(2_000)),
+            RideOperatingState::Riding,
+            Some(false),
+            Some(-4_500),
+            Some(610),
+            Some(5_000),
+            Some(5_000),
+            Some(84),
+        ))
+        .unwrap();
+    }
+    // Missing current with wheel spin peak (does not invent zero current or corroborated GPS speed)
+    db.record_ride_measurement(record(
+        3_250,
+        Some(0),
+        Some(1),
+        Some(50_000),
+        None,
+        RideOperatingState::Riding,
+        Some(false),
+        Some(-9_000),
+        Some(780),
+        Some(18_000),
+        Some(0),
+        Some(84),
+    ))
+    .unwrap();
+
+    // Pause for Charge stop 1 (qualified charging allowed during paused ride; non-charging rejected!)
+    db.transition_at(ride_id, RideEvent::Pause, 4_000).unwrap();
+    assert!(
+        db.record_ride_measurement(record(
+            4_100,
+            Some(0),
+            Some(1),
+            Some(50_000),
+            Some(BatteryCurrent::current_out(1_000)),
+            RideOperatingState::Parked,
+            Some(false),
+            Some(0),
+            Some(0),
+            Some(0),
+            None,
+            Some(84),
+        ))
+        .is_err(),
+        "non-charging paused observation must not be recorded"
+    );
+    for mono_ms in [10_000_u64, 11_000] {
+        db.record_ride_measurement(record(
+            mono_ms,
+            Some(0),
+            Some(1),
+            Some(50_000),
+            Some(BatteryCurrent::current_in(4_000)),
+            RideOperatingState::Charging,
+            Some(true),
+            Some(0),
+            Some(0),
+            Some(0),
+            None,
+            Some(86),
+        ))
+        .unwrap();
+    }
+
+    // Resume into pack 2 + Charge stop 2
+    db.transition_at(ride_id, RideEvent::Resume, 12_000)
+        .unwrap();
+    for mono_ms in [12_250_u64, 13_250] {
+        db.record_ride_measurement(record(
+            mono_ms,
+            Some(1),
+            Some(2),
+            Some(50_000),
+            Some(BatteryCurrent::current_out(2_000)),
+            RideOperatingState::Riding,
+            Some(false),
+            Some(-2_000),
+            Some(420),
+            Some(6_000),
+            Some(6_000),
+            Some(90),
+        ))
+        .unwrap();
+    }
+    db.transition_at(ride_id, RideEvent::Pause, 14_000).unwrap();
+    for mono_ms in [20_000_u64, 21_000] {
+        db.record_ride_measurement(record(
+            mono_ms,
+            Some(1),
+            Some(2),
+            Some(50_000),
+            Some(BatteryCurrent::current_in(2_000)),
+            RideOperatingState::Charging,
+            Some(true),
+            None,
+            None,
+            Some(0),
+            None,
+            Some(92),
+        ))
+        .unwrap();
+    }
+
+    db.transition_at(ride_id, RideEvent::Stop, 22_000).unwrap();
+    db.transition_at(ride_id, RideEvent::Save, 22_100).unwrap();
+
+    // Electrical samples must NOT create route points.
+    assert_eq!(
+        db.route_points(ride_id, None, crate::QueryLimit::new(100).unwrap())
+            .unwrap()
+            .points()
+            .len(),
+        1
+    );
+
+    let before_reopen = db.project_ride_measurements(ride_id).unwrap();
+    db.shutdown().unwrap();
+
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    let after_reopen = reopened.project_ride_measurements(ride_id).unwrap();
+    assert_eq!(before_reopen, after_reopen);
+    assert_eq!(after_reopen.energy.charge_sessions.len(), 2);
+    assert_eq!(after_reopen.energy.zero_sample_count, 1);
+    assert_eq!(after_reopen.energy.used_uwh, 55_555);
+    assert_eq!(after_reopen.energy.regenerated_uwh, 13_888);
+    assert_eq!(after_reopen.energy.recharged_uwh, 83_332);
+    assert!(
+        after_reopen
+            .energy
+            .unknown_interval_counts
+            .iter()
+            .any(|(reason, _)| *reason == UnknownIntervalReason::PackChangedOrUnknown)
+    );
+    assert_eq!(after_reopen.peaks.phase_current_peak.unwrap().value, 9_000);
+    assert_eq!(
+        after_reopen.peaks.instantaneous_pwm_peak.unwrap().value,
+        780
+    );
+    assert_eq!(
+        after_reopen.peaks.raw_speed_peak_evidence,
+        SpeedPeakEvidence::WheelSpin
+    );
+    assert_eq!(
+        after_reopen.peaks.corroborated_speed_peak.unwrap().value,
+        6_000
+    );
+
+    // Report matches identically across small & large timeline display budgets before thinning.
+    let small_budget = reopened.project_ride_detail_timeline(ride_id, 2).unwrap();
+    let large_budget = reopened.project_ride_detail_timeline(ride_id, 600).unwrap();
+    assert_eq!(small_budget.measurements, after_reopen);
+    assert_eq!(large_budget.measurements, after_reopen);
+    assert_eq!(small_budget.aggregates.max_pwm_permille, Some(780));
+    assert_eq!(small_budget.aggregates.battery_start_percent, Some(85));
+    assert_eq!(small_budget.aggregates.battery_end_percent, Some(92));
+
+    // Discarding a ride deletes its stored telemetry measurements cleanly.
+    let discard_id = reopened
+        .create_started_live_ride(base_wall + 30_000, 30_000, None)
+        .unwrap();
+    reopened
+        .record_ride_measurement(RideTelemetrySampleWrite {
+            ride_id: discard_id,
+            segment_id: Some(0),
+            pack_id: Some(1),
+            monotonic_ms: 30_500,
+            wall_clock_ms: base_wall + 30_500,
+            voltage: Some(Measured::reported(Voltage::from_millivolts(50_000))),
+            battery_current: Some(Measured::reported(BatteryCurrent::Zero)),
+            operating_state: RideOperatingState::Standing,
+            charger_connected: Some(false),
+            phase_current_ma: None,
+            pwm_permille: None,
+            wheel_speed_mm_per_s: Some(0),
+            gps_speed_mm_per_s: None,
+            battery_percent: Some(50),
+        })
+        .unwrap();
+    reopened
+        .transition_at(discard_id, RideEvent::Discard, 31_000)
+        .unwrap();
+    reopened.shutdown().unwrap();
+
+    let conn = Connection::open(&db_path).unwrap();
+    let remaining: u64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM ride_telemetry_samples WHERE ride_id = ?1",
+            [discard_id.uuid().to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[test]
+fn migrates_v68_gps_only_rides_to_v69_with_unavailable_measurements_default() {
+    use cutout_core::{Measured, RideMeasurementsReport, RideOperatingState, Voltage};
+    use cutout_ride_maps::RideEvent;
+
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("migrate-v68-to-v69.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+    let gps_ride = db
+        .create_started_live_ride(1_800_000_000_000, 1_000, Some("legacy-gps-wheel"))
+        .unwrap();
+    db.append_location(
+        gps_ride,
+        sample_at(400_000_000, -105_000_000, 1_000, 1_800_000_000_000),
+    )
+    .unwrap();
+    db.append_location(
+        gps_ride,
+        sample_at(400_001_000, -105_000_000, 2_000, 1_800_000_001_000),
+    )
+    .unwrap();
+    db.transition_at(gps_ride, RideEvent::Stop, 3_000).unwrap();
+    db.transition_at(gps_ride, RideEvent::Save, 4_000).unwrap();
+    db.shutdown().unwrap();
+
+    // Simulate a schema v68 database created before ride_telemetry_samples existed.
+    Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE ride_telemetry_samples; PRAGMA user_version = 68;")
+        .unwrap();
+
+    let migrated = RideDatabase::open(&db_path).unwrap();
+    assert_eq!(
+        migrated.project_ride_measurements(gps_ride).unwrap(),
+        RideMeasurementsReport::default(),
+    );
+    assert_eq!(
+        migrated
+            .project_ride_detail_timeline(gps_ride, 64)
+            .unwrap()
+            .measurements,
+        RideMeasurementsReport::default(),
+    );
+
+    // Newly recorded v69 ride accepts telemetry measurements cleanly after migration.
+    let measured_ride = migrated
+        .create_started_live_ride(1_800_000_010_000, 10_000, Some("v69-wheel"))
+        .unwrap();
+    migrated
+        .record_ride_measurement(RideTelemetrySampleWrite {
+            ride_id: measured_ride,
+            segment_id: Some(0),
+            pack_id: Some(1),
+            monotonic_ms: 10_500,
+            wall_clock_ms: 1_800_000_010_500,
+            voltage: Some(Measured::reported(Voltage::from_millivolts(50_400))),
+            battery_current: None,
+            operating_state: RideOperatingState::Standing,
+            charger_connected: Some(false),
+            phase_current_ma: None,
+            pwm_permille: Some(210),
+            wheel_speed_mm_per_s: Some(0),
+            gps_speed_mm_per_s: None,
+            battery_percent: Some(90),
+        })
+        .unwrap();
+    migrated.shutdown().unwrap();
+
+    let conn = Connection::open(&db_path).unwrap();
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, crate::storage::CURRENT_SCHEMA_VERSION);
 }

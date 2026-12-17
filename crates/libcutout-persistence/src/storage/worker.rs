@@ -171,37 +171,68 @@ fn dispatch_command(
     receiver: &Receiver<Command>,
     deferred: &mut Option<Command>,
 ) -> ControlFlow<()> {
-    let Command::AppendLocationAsync { .. } = &command else {
-        return worker.dispatch(command);
-    };
-    let mut batch = vec![command];
-    // A callback queues a group without waiting on each write. Keep taking location
-    // writes until the group stops, the batch is full, or another command arrives.
-    // The wait ends as soon as the next command is sent; a lone write commits after it.
-    loop {
-        take_queued_location_writes(receiver, &mut batch, deferred);
-        if batch.len() >= 32 || deferred.is_some() {
-            break;
-        }
-        match receiver.recv_timeout(Duration::from_millis(15)) {
-            Ok(command @ Command::AppendLocationAsync { .. }) => batch.push(command),
-            Ok(command) => {
-                *deferred = Some(command);
-                break;
+    match command {
+        Command::AppendLocationAsync { .. } => {
+            let mut batch = vec![command];
+            // A callback queues a group without waiting on each write. Keep taking location
+            // writes until the group stops, the batch is full, or another command arrives.
+            // The wait ends as soon as the next command is sent; a lone write commits after it.
+            loop {
+                take_queued_location_writes(receiver, &mut batch, deferred);
+                if batch.len() >= 32 || deferred.is_some() {
+                    break;
+                }
+                match receiver.recv_timeout(Duration::from_millis(15)) {
+                    Ok(command @ Command::AppendLocationAsync { .. }) => batch.push(command),
+                    Ok(command) => {
+                        *deferred = Some(command);
+                        break;
+                    }
+                    Err(
+                        std::sync::mpsc::RecvTimeoutError::Timeout
+                        | std::sync::mpsc::RecvTimeoutError::Disconnected,
+                    ) => break,
+                }
             }
-            Err(
-                std::sync::mpsc::RecvTimeoutError::Timeout
-                | std::sync::mpsc::RecvTimeoutError::Disconnected,
-            ) => break,
+            if batch.len() == 1
+                && let Some(command) = batch.pop()
+            {
+                return worker.dispatch(command);
+            }
+            append_queued_location_batch(&mut worker.connection, batch);
+            ControlFlow::Continue(())
         }
+        Command::RecordRideMeasurementAsync { sample } => {
+            let mut samples = vec![sample];
+            while samples.len() < 64 {
+                match receiver.try_recv() {
+                    Ok(Command::RecordRideMeasurementAsync { sample }) => samples.push(sample),
+                    Ok(other) => {
+                        *deferred = Some(other);
+                        break;
+                    }
+                    Err(
+                        std::sync::mpsc::TryRecvError::Empty
+                        | std::sync::mpsc::TryRecvError::Disconnected,
+                    ) => break,
+                }
+            }
+            if let Ok(transaction) = worker
+                .connection
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            {
+                for sample in &samples {
+                    let _ = super::ride_measurements::record_sample_in_transaction(
+                        &transaction,
+                        sample,
+                    );
+                }
+                let _ = transaction.commit();
+            }
+            ControlFlow::Continue(())
+        }
+        other => worker.dispatch(other),
     }
-    if batch.len() == 1
-        && let Some(command) = batch.pop()
-    {
-        return worker.dispatch(command);
-    }
-    append_queued_location_batch(&mut worker.connection, batch);
-    ControlFlow::Continue(())
 }
 
 fn take_queued_location_writes(
@@ -1123,6 +1154,12 @@ impl DatabaseWorker<'_> {
                 let _ = entered.send(());
                 drop(reply);
                 return ControlFlow::Break(());
+            }
+            Command::RecordRideMeasurement { sample, reply } => {
+                let _ = reply.send(super::ride_measurements::record_sample(connection, &sample));
+            }
+            Command::RecordRideMeasurementAsync { sample } => {
+                let _ = super::ride_measurements::record_sample(connection, &sample);
             }
             Command::Summary { ride_id, reply } => {
                 let _ = reply.send(load_summary(connection, ride_id));

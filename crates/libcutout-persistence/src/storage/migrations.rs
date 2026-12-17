@@ -1,7 +1,7 @@
 use super::{MapPointId, SpatialRowId, StorageError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 68;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 69;
 const ARCHIVE_REPAIR_SCHEMA_VERSION: i64 = 61;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
@@ -91,6 +91,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         65 => migrate_v65_to_current(connection)?,
         66 => migrate_v66_to_current(connection)?,
         67 => migrate_v67_to_current(connection)?,
+        68 => migrate_v68_to_current(connection)?,
         CURRENT_SCHEMA_VERSION => {}
         _ => return Err(StorageError::InvalidDatabaseIdentity),
     }
@@ -103,6 +104,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     super::ride_display::ensure_schema(connection)?;
     super::garage::ensure_schema(connection)?;
     super::ride_photos::ensure_schema(connection)?;
+    super::ride_measurements::ensure_schema(connection)?;
     Ok(())
 }
 
@@ -226,6 +228,7 @@ fn initialize_current_schema(connection: &Connection) -> Result<(), StorageError
         })
         .and_then(|()| ensure_capture_payload_encoding(connection))
         .and_then(|()| super::ride_inactivity::verify_schema(connection))
+        .and_then(|()| super::ride_measurements::ensure_schema(connection))
         .and_then(|()| create_compact_bms_schema(connection))
     {
         let _ = connection.execute_batch("ROLLBACK;");
@@ -291,6 +294,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
     super::phone_control::create_schema(connection)?;
     super::ride_display::upgrade_schema_in_transaction(connection)?;
     super::garage::ensure_schema(connection)?;
+    super::ride_measurements::ensure_schema(connection)?;
     connection.execute_batch(super::device_vehicle::SCHEMA)?;
     connection.execute_batch(super::device_drivetrain::SCHEMA)?;
     connection.execute_batch(RIDE_RECORDING_PREFERENCES_SCHEMA)?;
@@ -523,6 +527,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
     ensure_community_account_columns(connection)?;
     connection.execute_batch(super::ride_inactivity::SCHEMA)?;
     super::ride_photos::ensure_schema(connection)?;
+    super::ride_measurements::ensure_schema(connection)?;
     Ok(())
 }
 
@@ -2533,6 +2538,15 @@ fn migrate_v66_to_current(connection: &mut Connection) -> Result<(), StorageErro
 fn migrate_v67_to_current(connection: &mut Connection) -> Result<(), StorageError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     super::ride_photos::ensure_schema(&transaction)?;
+    super::ride_measurements::ensure_schema(&transaction)?;
+    transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_v68_to_current(connection: &mut Connection) -> Result<(), StorageError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::ride_measurements::ensure_schema(&transaction)?;
     transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
     transaction.commit()?;
     Ok(())

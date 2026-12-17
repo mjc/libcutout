@@ -84,6 +84,7 @@ pub use ride_analytics::{
 };
 mod ride_display;
 mod ride_inactivity;
+mod ride_measurements;
 mod ride_photos;
 mod ride_write;
 mod service;
@@ -91,6 +92,7 @@ mod worker;
 #[cfg(test)]
 pub(crate) use migrations::{CURRENT_SCHEMA_VERSION, create_current_schema};
 use migrations::{migrate, table_exists, verify_current_schema};
+pub use ride_measurements::{MAX_RIDE_TELEMETRY_SAMPLES_PER_RIDE, RideTelemetrySampleWrite};
 pub use ride_photos::{MAX_RIDE_PHOTO_BYTES, MAX_RIDE_PHOTOS, RidePhoto};
 use ride_write::{
     LocationWriteDecision, LocationWriteMode, RideWriteState, RideWriteStateParts,
@@ -5411,6 +5413,30 @@ impl RideDatabase {
         })
     }
 
+    /// Appends one synchronized vehicle/battery observation synchronously through the database worker.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the ride is missing, inactive without qualified charging
+    /// evidence, saturated, or SQLite cannot commit the write.
+    pub fn record_ride_measurement(
+        &self,
+        sample: RideTelemetrySampleWrite,
+    ) -> Result<(), StorageError> {
+        self.request(|reply| Command::RecordRideMeasurement { sample, reply })
+    }
+
+    /// Enqueues one synchronized vehicle/battery observation without waiting for SQLite commit.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::QueueFull`] or [`StorageError::WorkerStopped`] when the bounded worker
+    /// channel cannot admit the write.
+    pub fn queue_ride_measurement(
+        &self,
+        sample: RideTelemetrySampleWrite,
+    ) -> Result<(), StorageError> {
+        self.enqueue(Command::RecordRideMeasurementAsync { sample })
+    }
+
     /// Enqueues a location behind a deterministic worker gate for persistence tests.
     #[cfg(test)]
     pub(crate) fn enqueue_location_with_worker_gate_for_test(
@@ -6447,6 +6473,13 @@ enum Command {
         latest_vehicle_moving_time_observation: Option<MovingTimeObservation>,
         inactivity_evidence: Option<RideInactivityEvidence>,
         reply: Reply<LocationWriteResult>,
+    },
+    RecordRideMeasurement {
+        sample: RideTelemetrySampleWrite,
+        reply: Reply<()>,
+    },
+    RecordRideMeasurementAsync {
+        sample: RideTelemetrySampleWrite,
     },
     #[cfg(test)]
     AppendLocationWithWorkerGate {
@@ -10235,6 +10268,26 @@ fn transition_ride_in_transaction(
             last_telemetry_at_ms,
         ],
     )?;
+    if update.lifecycle() == RideLifecycleState::Discarded {
+        ride_measurements::delete_for_ride(connection, ride_id)?;
+    }
+    advance_transition_moving_time_checkpoint(
+        connection,
+        ride_id,
+        event,
+        monotonic_at_ms,
+        update.monotonic_last_event_milliseconds(),
+    )?;
+    Ok(update.lifecycle())
+}
+
+fn advance_transition_moving_time_checkpoint(
+    connection: &Connection,
+    ride_id: RideId,
+    event: RideEvent,
+    monotonic_at_ms: Option<u64>,
+    update_last_event_ms: Option<u64>,
+) -> Result<(), StorageError> {
     let checkpoint = load_moving_time_checkpoint(connection, ride_id)?;
     let mut continuation = checkpoint.continuation;
     let mut elapsed_time = checkpoint.elapsed_time;
@@ -10253,9 +10306,7 @@ fn transition_ride_in_transaction(
                     monotonic_at_ms.unwrap_or_default(),
                 ));
                 elapsed_time = ElapsedTimeContinuation::started(MonotonicMilliseconds::new(
-                    update
-                        .monotonic_last_event_milliseconds()
-                        .unwrap_or_default(),
+                    update_last_event_ms.unwrap_or_default(),
                 ));
             }
         }
@@ -10311,8 +10362,7 @@ fn transition_ride_in_transaction(
         elapsed_time,
         None,
         None,
-    )?;
-    Ok(update.lifecycle())
+    )
 }
 
 fn moving_time_storage_error(error: cutout_ride_maps::MovingTimeError) -> StorageError {
@@ -12822,7 +12872,7 @@ fn state_to_db(state: RideLifecycleState) -> &'static str {
     }
 }
 
-fn state_from_db(value: &str) -> Result<RideLifecycleState, StorageError> {
+pub(super) fn state_from_db(value: &str) -> Result<RideLifecycleState, StorageError> {
     match value {
         "draft" => Ok(RideLifecycleState::Draft),
         "active" => Ok(RideLifecycleState::Active),

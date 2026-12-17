@@ -71,6 +71,10 @@ pub use rider_dashboard::*;
 mod ride_analytics;
 pub use ride_analytics::*;
 pub mod ride_energy;
+pub mod ride_measurements;
+pub use ride_measurements::{
+    RideMeasurementSample, RideMeasurementsReport, analyze_ride_measurements,
+};
 pub mod ride_peaks;
 mod ride_video;
 pub use ride_video::*;
