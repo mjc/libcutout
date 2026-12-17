@@ -1,26 +1,37 @@
 package lol.cutout.wear
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.Typeface
 import android.graphics.LinearGradient
+import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.view.View
+import android.view.animation.LinearInterpolator
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.DataClient
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sin
 
 class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     private lateinit var content: RideDial
@@ -69,6 +80,7 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     override fun onPause() {
         unregisterReceiver(wakeReceiver)
         content.clearLivePresentation()
+        content.stopMotion()
         Wearable.getDataClient(this).removeListener(this)
         resumed = false
         handler.removeCallbacks(expire)
@@ -96,13 +108,27 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     }
 }
 
-/** A single accessible instrument, sized to the inscribed circle on round and square watches. */
+/** Horizon watch instrument matching the 210x248 watch mockup scenery and split footer. */
 private class RideDial(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
         strokeCap = Paint.Cap.ROUND
     }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val ridgePath = Path()
+    private val roadPath = Path()
+    private val roadMeasure = PathMeasure()
+    private val riderSegment = Path()
+    private var roadLength = 0f
+    private var animator: ValueAnimator? = null
+    private var phaseSeconds = 0f
+
     private val canvasColor = Color.rgb(18, 16, 25)
     private val ink = Color.rgb(255, 246, 236)
     private val muted = Color.rgb(196, 188, 207)
@@ -111,12 +137,13 @@ private class RideDial(context: Context) : View(context) {
     private val amber = Color.rgb(255, 192, 99)
     private val coral = Color.rgb(255, 119, 109)
     private val mint = Color.rgb(105, 231, 208)
-    private val track = Color.rgb(36, 29, 45)
+    private val offlineFilter by lazy {
+        ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.1f) })
+    }
     private var status = ""
     private var speed = ""
     private var margin = ""
     private var battery = ""
-    private var fraction = 0f
     private var liveRide: WearRideState? = null
 
     init {
@@ -126,7 +153,13 @@ private class RideDial(context: Context) : View(context) {
 
     fun show(ride: WearRideState, fresh: Boolean) {
         bind(ride, fresh)
+        syncMotion(fresh && (ride.speedMmPerSecond ?: 0) > 0)
         invalidate()
+    }
+
+    fun stopMotion() {
+        animator?.cancel()
+        animator = null
     }
 
     fun clearLivePresentation() {
@@ -134,10 +167,29 @@ private class RideDial(context: Context) : View(context) {
         speed = "—"
         margin = "—"
         battery = "—"
-        fraction = 0f
         status = context.getString(R.string.delayed)
         contentDescription = status + ". " + context.getString(R.string.open_phone)
+        stopMotion()
         invalidate()
+    }
+
+    private fun syncMotion(active: Boolean) {
+        if (active && ValueAnimator.areAnimatorsEnabled()) {
+            if (animator == null) {
+                animator = ValueAnimator.ofFloat(0f, 40f).apply {
+                    duration = 40_000L
+                    repeatCount = ValueAnimator.INFINITE
+                    interpolator = LinearInterpolator()
+                    addUpdateListener { anim ->
+                        phaseSeconds = anim.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+            }
+        } else {
+            stopMotion()
+        }
     }
 
     private fun bind(ride: WearRideState, fresh: Boolean) {
@@ -148,8 +200,9 @@ private class RideDial(context: Context) : View(context) {
             else -> R.string.live
         })
         val absent = "—"
-        speed = if (fresh && ride.speedMmPerSecond != null) ride.speedText() else absent
-        fraction = if (fresh) kotlin.math.abs((ride.speedMph ?: 0.0).toFloat() / 40f).coerceAtMost(1f) else 0f
+        speed = if (fresh && ride.speedMmPerSecond != null) {
+            String.format("%.0f", kotlin.math.abs(ride.speedMph ?: 0.0))
+        } else absent
         margin = if (fresh && ride.headroomPermille != null) "${ride.headroomPermille / 10}%" else absent
         battery = if (fresh && ride.batteryPercent != null) "${ride.batteryPercent}%" else absent
         contentDescription = if (fresh) context.getString(R.string.readings, status, "$speed mph", margin, battery)
@@ -158,13 +211,115 @@ private class RideDial(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        // The first frame after wake can precede the screen-on broadcast.
         liveRide?.let { if (it.remainingLifetimeMs() == 0L) bind(it, false) }
         val live = liveRide != null
-        val side = minOf(width, height).toFloat()
-        if (side <= 0f) return
-        canvas.translate(width / 2f, height / 2f)
-        canvas.scale(side / 200f, side / 200f)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val sx = w / 210f
+        val sy = h / 248f
+        val u = minOf(sx, sy)
+
+        fillPaint.color = canvasColor
+        fillPaint.shader = null
+        fillPaint.colorFilter = if (live) null else offlineFilter
+        strokePaint.colorFilter = if (live) null else offlineFilter
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+
+        // Sunset mountain backdrop (210x248 ref coords).
+        fillPaint.shader = LinearGradient(
+            0f, 0f, 0f, 177f * sy,
+            intArrayOf(0xFF110F27.toInt(), 0xFF49305A.toInt(), 0xFFFD885B.toInt(), 0xFFFFE2A4.toInt()),
+            floatArrayOf(0f, 0.33f, 0.67f, 1f), Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, w, 177f * sy, fillPaint)
+        fillPaint.shader = RadialGradient(
+            147f * sx, 144f * sy, 67f * u,
+            intArrayOf(0xD9FFE2A4.toInt(), 0x00FFE2A4), null, Shader.TileMode.CLAMP,
+        )
+        canvas.drawCircle(147f * sx, 144f * sy, 67f * u, fillPaint)
+        fillPaint.shader = null
+        fillPaint.color = 0xFFFFF3BF.toInt()
+        canvas.drawCircle(147f * sx, 144f * sy, 17f * u, fillPaint)
+
+        fun drawRidge(color: Int, shader: Shader?, vararg pts: Pair<Float, Float>) {
+            ridgePath.reset()
+            ridgePath.moveTo(-2f * sx, pts[0].second * sy)
+            for ((px, py) in pts) ridgePath.lineTo(px * sx, py * sy)
+            ridgePath.lineTo(212f * sx, 249f * sy)
+            ridgePath.lineTo(-2f * sx, 249f * sy)
+            ridgePath.close()
+            fillPaint.shader = shader
+            fillPaint.color = color
+            canvas.drawPath(ridgePath, fillPaint)
+            fillPaint.shader = null
+        }
+
+        drawRidge(
+            0xFFBA5369.toInt(), null,
+            13f to 134f, 18f to 135f, 37f to 124f, 53f to 136f, 59f to 135f, 81f to 147f,
+            105f to 139f, 133f to 131f, 157f to 144f, 176f to 128f, 206f to 120f, 212f to 125f,
+        )
+        drawRidge(
+            0xFF743B58.toInt(), null,
+            18f to 141f, 26f to 138f, 57f to 148f, 71f to 145f, 97f to 154f,
+            125f to 148f, 161f to 147f, 194f to 137f, 212f to 143f,
+        )
+        drawRidge(
+            0xFF402442.toInt(), null,
+            25f to 151f, 51f to 150f, 73f to 157f, 98f to 160f, 139f to 155f,
+            157f to 155f, 193f to 145f, 213f to 138f,
+        )
+        drawRidge(
+            canvasColor,
+            LinearGradient(0f, 146f * sy, 0f, 248f * sy,
+                intArrayOf(0xFF402442.toInt(), canvasColor, 0xFF100E18.toInt()),
+                floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP),
+            42f to 153f, 65f to 160f, 138f to 161f, 174f to 161f, 212f to 146f,
+        )
+
+        roadPath.reset()
+        roadPath.moveTo(58f * sx, 196f * sy)
+        roadPath.cubicTo(191f * sx, 176f * sy, 141f * sx, 178f * sy, 98f * sx, 174f * sy)
+        roadPath.cubicTo(82f * sx, 168f * sy, 98f * sx, 167f * sy, 115f * sx, 166f * sy)
+        roadPath.cubicTo(113f * sx, 162f * sy, 120f * sx, 160f * sy, 126f * sx, 158f * sy)
+        roadMeasure.setPath(roadPath, false)
+        roadLength = roadMeasure.length
+        strokePaint.color = 0xFF433955.toInt()
+        strokePaint.strokeWidth = 2.9f * u
+        canvas.drawPath(roadPath, strokePaint)
+        if (live && roadLength > 0f) {
+            strokePaint.color = 0xC2FF9D66.toInt()
+            strokePaint.strokeWidth = 7f * u
+            strokePaint.maskFilter = BlurMaskFilter(2.6f * u, BlurMaskFilter.Blur.NORMAL)
+            canvas.drawPath(roadPath, strokePaint)
+            strokePaint.maskFilter = null
+            strokePaint.color = 0xFFFF9D66.toInt()
+            strokePaint.strokeWidth = 2.4f * u
+            canvas.drawPath(roadPath, strokePaint)
+            if ((liveRide?.speedMmPerSecond ?: 0) > 0 && phaseSeconds > 0f && ValueAnimator.areAnimatorsEnabled()) {
+                val p = (phaseSeconds % 4f) / 4f
+                val start = ((p - 0.06f) * roadLength).coerceIn(0f, roadLength)
+                val end = (p * roadLength).coerceIn(0f, roadLength)
+                if (end > start) {
+                    riderSegment.reset()
+                    roadMeasure.getSegment(start, end, riderSegment, true)
+                    strokePaint.color = 0xFFFFFDF7.toInt()
+                    strokePaint.strokeWidth = 2.7f * u
+                    canvas.drawPath(riderSegment, strokePaint)
+                }
+            }
+        }
+
+        fillPaint.colorFilter = null
+        strokePaint.colorFilter = null
+        fillPaint.shader = LinearGradient(
+            0f, 182f * sy, 0f, 248f * sy,
+            intArrayOf(0x00100E18, 0xFF100E18.toInt()), null, Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 182f * sy, w, h, fillPaint)
+        fillPaint.shader = null
+
         val headroomPercent = liveRide?.headroomPermille?.div(10f)?.coerceIn(0f, 100f)
         val warningColor = when {
             headroomPercent == null -> muted
@@ -174,56 +329,34 @@ private class RideDial(context: Context) : View(context) {
         }
         if (headroomPercent != null && headroomPercent < 15f) {
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2f
+            paint.strokeWidth = 3f * u
             paint.color = warningColor
-            canvas.drawCircle(0f, 0f, 96f, paint)
+            canvas.drawRoundRect(2f * sx, 2f * sy, w - 2f * sx, h - 2f * sy, 46f * u, 46f * u, paint)
         }
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 7f
-        paint.color = if (live) Color.rgb(70, 48, 41) else track
-        canvas.drawArc(-89f, -89f, 89f, 89f, 146f, 248f, false, paint)
-        if (fraction > 0f) {
-            paint.color = peach
-            canvas.drawArc(-89f, -89f, 89f, 89f, 146f, 248f * fraction, false, paint)
-        }
+
         paint.style = Paint.Style.FILL
-        label(canvas, status, 0f, -74f, 11f, 130f, if (live) mint else amber)
+        paint.setShadowLayer(2f * u, 0f, 1f * u, 0x73160D2C)
+        label(canvas, status, 105f * sx, 26f * sy, 13f * u, 130f * sx, if (live) mint else amber)
         if (!live) {
-            label(canvas, speed, 0f, -4f, 46f, 130f, muted)
-            label(canvas, context.getString(R.string.open_phone), 0f, 24f, 12f, 139f, ink)
+            label(canvas, "—", 105f * sx, 94f * sy, 52f * u, 130f * sx, muted)
+            label(canvas, context.getString(R.string.open_phone), 105f * sx, 122f * sy, 13f * u, 150f * sx, ink)
+            paint.setShadowLayer(0f, 0f, 0f, 0)
             return
         }
-        label(canvas, speed, 0f, -3f, 55f, 142f, ink)
-        label(canvas, "mph", 0f, 13f, 12f, 60f, peach)
-        label(canvas, margin, 0f, 37f, 15f, 60f, warningColor)
-        label(canvas, context.getString(R.string.margin), 0f, 48f, 9f, 100f, muted)
-        val barLeft = -72f
-        val barRight = 72f
-        val barTop = 55f
-        val barBottom = 62f
-        paint.style = Paint.Style.FILL
-        paint.color = track
-        canvas.drawRoundRect(barLeft, barTop, barRight, barBottom, 4f, 4f, paint)
-        if (headroomPercent != null) {
-            paint.shader = LinearGradient(barLeft, 0f, barRight, 0f,
-                intArrayOf(coral, amber, peach), floatArrayOf(0f, 0.25f, 1f), Shader.TileMode.CLAMP)
-            canvas.drawRoundRect(barLeft, barTop, barLeft + (barRight - barLeft) * headroomPercent / 100f,
-                barBottom, 4f, 4f, paint)
-            paint.shader = null
-            paint.color = ink
-            canvas.drawRect(barLeft + (barRight - barLeft) * 0.1f - 0.75f, barTop - 2f,
-                barLeft + (barRight - barLeft) * 0.1f + 0.75f, barBottom + 2f, paint)
-        }
-        label(canvas, context.getString(R.string.battery).uppercase(), -72f, 82f, 9f, 65f, muted, Paint.Align.LEFT)
-        label(canvas, battery, 72f, 82f, 15f, 60f, mint, Paint.Align.RIGHT)
-        val batteryPercent = liveRide?.batteryPercent
-        paint.color = track
-        canvas.drawRoundRect(-72f, 89f, 72f, 96f, 4f, 4f, paint)
-        if (batteryPercent != null) {
-            paint.color = mint
-            canvas.drawRoundRect(-72f, 89f, -72f + 144f * batteryPercent.coerceIn(0, 100) / 100f,
-                96f, 4f, 4f, paint)
-        }
+
+        label(canvas, speed, 105f * sx, 96f * sy, 68f * u, 145f * sx, ink)
+        label(canvas, "mph", 105f * sx, 117f * sy, 15f * u, 70f * sx, ink)
+        paint.setShadowLayer(0f, 0f, 0f, 0)
+
+        paint.color = 0x38FFFFFF
+        paint.strokeWidth = 1f * u
+        canvas.drawLine(105f * sx, 196f * sy, 105f * sx, 230f * sy, paint)
+
+        label(canvas, margin, 58f * sx, 213f * sy, 21f * u, 76f * sx, warningColor)
+        label(canvas, context.getString(R.string.margin), 58f * sx, 230f * sy, 11f * u, 80f * sx, muted)
+
+        label(canvas, battery, 152f * sx, 213f * sy, 21f * u, 76f * sx, mint)
+        label(canvas, context.getString(R.string.battery), 152f * sx, 230f * sy, 11f * u, 80f * sx, muted)
     }
 
     private fun label(canvas: Canvas, text: String, x: Float, baseline: Float, size: Float, maxWidth: Float,
