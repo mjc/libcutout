@@ -27,8 +27,6 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
-import org.json.JSONArray
-import org.json.JSONObject
 import kotlin.math.roundToInt
 import uniffi.cutout_mobile_ffi.MobileChargingLocationFixDto
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
@@ -49,11 +47,19 @@ import uniffi.cutout_mobile_ffi.MobileRideMapRouteDisplayPointDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRoutePrivacyPolicyDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionOptionsDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoordinateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapSpeedSourceDto
 import uniffi.cutout_mobile_ffi.MobileRideMovingTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileRideSegmentStartReasonDto
 import uniffi.cutout_mobile_ffi.MobileRideSpeedIntensityTierDto
+import uniffi.cutout_mobile_ffi.MobileSpeedColoredRouteSegmentDto
+import uniffi.cutout_mobile_ffi.mobileMapChargingSpotsGeojson
+import uniffi.cutout_mobile_ffi.mobileMapPointGeojson
+import uniffi.cutout_mobile_ffi.mobileMapRouteEndpointsGeojson
+import uniffi.cutout_mobile_ffi.mobileMapRouteProjectionGeojson
+import uniffi.cutout_mobile_ffi.mobileMapRouteSingletonsGeojson
+import uniffi.cutout_mobile_ffi.mobileMapSpeedSegmentsGeojson
 import uniffi.cutout_mobile_ffi.mobileClassifyRouteIntensityTiers
 import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 import uniffi.cutout_mobile_ffi.mobileSharedRideRoute
@@ -349,16 +355,16 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         pendingFit = pendingFit || fitCamera
         val activeMap = map ?: return
         if (!styleLoaded) return
-        val normalJson = routeFeatureCollection(projection, backgroundGap = false)
-        val gapJson = routeFeatureCollection(projection, backgroundGap = true)
+        val normalJson = mobileMapRouteProjectionGeojson(projection, backgroundGap = false)
+        val gapJson = mobileMapRouteProjectionGeojson(projection, backgroundGap = true)
         val style = activeMap.style ?: return
         installRouteLayer()
         style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(normalJson)
         clearSpeedTierSources(style)
         style.getSourceAs<GeoJsonSource>(GAP_ROUTE_SOURCE)?.setGeoJson(gapJson)
-        style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(endpointFeatureCollection(projection.points))
-        style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = false))
-        style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = true))
+        style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(mobileMapRouteEndpointsGeojson(projection.points))
+        style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(mobileMapRouteSingletonsGeojson(projection, backgroundGap = false))
+        style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(mobileMapRouteSingletonsGeojson(projection, backgroundGap = true))
         updateRouteAccessibilityDescription(projection)
         if (fitCamera) {
             pendingFit = false
@@ -382,7 +388,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         if (!styleLoaded) return
         val style = activeMap.style ?: return
         installRouteLayer()
-        style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
         style.getSourceAs<GeoJsonSource>(ROUTE_CRUISE_SOURCE)?.setGeoJson(
             speedSegmentFeatureCollection(segments.filter { !it.isBackgroundGap && it.intensity == MobileRideSpeedIntensityTierDto.CRUISE }),
         )
@@ -397,11 +403,11 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         )
         val gapSegments = segments.filter { it.isBackgroundGap }
         val gapJson = if (gapSegments.isNotEmpty()) speedSegmentFeatureCollection(gapSegments)
-        else routeFeatureCollection(projection, backgroundGap = true)
+        else mobileMapRouteProjectionGeojson(projection, backgroundGap = true)
         style.getSourceAs<GeoJsonSource>(GAP_ROUTE_SOURCE)?.setGeoJson(gapJson)
-        style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(endpointFeatureCollection(projection.points))
-        style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = false))
-        style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(singletonFeatureCollection(projection, gap = true))
+        style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(mobileMapRouteEndpointsGeojson(projection.points))
+        style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(mobileMapRouteSingletonsGeojson(projection, backgroundGap = false))
+        style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(mobileMapRouteSingletonsGeojson(projection, backgroundGap = true))
         updateRouteAccessibilityDescription(projection)
         if (fitCamera) {
             pendingFit = false
@@ -474,10 +480,10 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     }
 
     private fun clearSpeedTierSources(style: Style) {
-        style.getSourceAs<GeoJsonSource>(ROUTE_CRUISE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
-        style.getSourceAs<GeoJsonSource>(ROUTE_FAST_SOURCE)?.setGeoJson(EMPTY_ROUTES)
-        style.getSourceAs<GeoJsonSource>(ROUTE_SEND_SOURCE)?.setGeoJson(EMPTY_ROUTES)
-        style.getSourceAs<GeoJsonSource>(ROUTE_UNKNOWN_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        style.getSourceAs<GeoJsonSource>(ROUTE_CRUISE_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
+        style.getSourceAs<GeoJsonSource>(ROUTE_FAST_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
+        style.getSourceAs<GeoJsonSource>(ROUTE_SEND_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
+        style.getSourceAs<GeoJsonSource>(ROUTE_UNKNOWN_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
     }
 
     override fun showCurrentLocation(latitude: Double, longitude: Double) {
@@ -515,7 +521,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
 
     override fun clearDetailCursorMarker() {
         detailCursorPoint = null
-        map?.style?.getSourceAs<GeoJsonSource>(DETAIL_CURSOR_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        map?.style?.getSourceAs<GeoJsonSource>(DETAIL_CURSOR_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
     }
 
     override fun clearRoute() {
@@ -525,12 +531,12 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         pendingFollow = false
         clearDetailCursorMarker()
         val style = map?.style ?: return
-        style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        style.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
         clearSpeedTierSources(style)
-        style.getSourceAs<GeoJsonSource>(GAP_ROUTE_SOURCE)?.setGeoJson(EMPTY_ROUTES)
-        style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(EMPTY_ROUTES)
-        style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(EMPTY_ROUTES)
-        style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(EMPTY_ROUTES)
+        style.getSourceAs<GeoJsonSource>(GAP_ROUTE_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
+        style.getSourceAs<GeoJsonSource>(ENDPOINT_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
+        style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
+        style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(emptyMapFeatureCollection())
         mapView.contentDescription = context.getString(R.string.ride_map_title)
         focusActualLocationIfAvailable()
     }
@@ -551,7 +557,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         selectedChargingSpotId = selectedId
         val style = map?.style ?: return
         val source = style.getSourceAs<GeoJsonSource>(CHARGING_SOURCE) ?: return
-        source.setGeoJson(chargingFeatureCollection(spots, selectedId))
+        source.setGeoJson(mobileMapChargingSpotsGeojson(spots, selectedId))
     }
 
     override fun showChargingPopup(view: View?) {
@@ -630,13 +636,13 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     private fun installRouteLayer() {
         val style = map?.style ?: return
         val palette = analyticsPalette(ui)
-        if (style.getSource(ROUTE_SOURCE) == null) style.addSource(GeoJsonSource(ROUTE_SOURCE, EMPTY_ROUTES))
+        if (style.getSource(ROUTE_SOURCE) == null) style.addSource(GeoJsonSource(ROUTE_SOURCE, emptyMapFeatureCollection()))
         if (style.getLayer(ROUTE_LAYER) == null) style.addLayer(LineLayer(ROUTE_LAYER, ROUTE_SOURCE).withProperties(
             PropertyFactory.lineColor(HorizonChromeColors.PEACH), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.92f),
             PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round"),
         ))
         fun ensureTierLayer(sourceId: String, layerId: String, color: Int) {
-            if (style.getSource(sourceId) == null) style.addSource(GeoJsonSource(sourceId, EMPTY_ROUTES))
+            if (style.getSource(sourceId) == null) style.addSource(GeoJsonSource(sourceId, emptyMapFeatureCollection()))
             if (style.getLayer(layerId) == null) style.addLayer(LineLayer(layerId, sourceId).withProperties(
                 PropertyFactory.lineColor(color), PropertyFactory.lineWidth(4.5f), PropertyFactory.lineOpacity(0.95f),
                 PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round"),
@@ -646,28 +652,28 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         ensureTierLayer(ROUTE_CRUISE_SOURCE, ROUTE_CRUISE_LAYER, palette.safe)
         ensureTierLayer(ROUTE_FAST_SOURCE, ROUTE_FAST_LAYER, palette.caution)
         ensureTierLayer(ROUTE_SEND_SOURCE, ROUTE_SEND_LAYER, palette.alert)
-        if (style.getSource(GAP_ROUTE_SOURCE) == null) style.addSource(GeoJsonSource(GAP_ROUTE_SOURCE, EMPTY_ROUTES))
+        if (style.getSource(GAP_ROUTE_SOURCE) == null) style.addSource(GeoJsonSource(GAP_ROUTE_SOURCE, emptyMapFeatureCollection()))
         if (style.getLayer(GAP_ROUTE_LAYER) == null) style.addLayer(LineLayer(GAP_ROUTE_LAYER, GAP_ROUTE_SOURCE).withProperties(
             PropertyFactory.lineColor(HorizonChromeColors.PEACH), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.92f),
             PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round"),
             PropertyFactory.lineDasharray(arrayOf(2f, 1.5f)),
         ))
-        if (style.getSource(ENDPOINT_SOURCE) == null) style.addSource(GeoJsonSource(ENDPOINT_SOURCE, EMPTY_ROUTES))
+        if (style.getSource(ENDPOINT_SOURCE) == null) style.addSource(GeoJsonSource(ENDPOINT_SOURCE, emptyMapFeatureCollection()))
         if (style.getLayer(ENDPOINT_LAYER) == null) style.addLayer(CircleLayer(ENDPOINT_LAYER, ENDPOINT_SOURCE).withProperties(
             PropertyFactory.circleRadius(5f), PropertyFactory.circleColor(HorizonChromeColors.PEACH),
             PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
         ))
-        if (style.getSource(SINGLETON_SOURCE) == null) style.addSource(GeoJsonSource(SINGLETON_SOURCE, EMPTY_ROUTES))
+        if (style.getSource(SINGLETON_SOURCE) == null) style.addSource(GeoJsonSource(SINGLETON_SOURCE, emptyMapFeatureCollection()))
         if (style.getLayer(SINGLETON_LAYER) == null) style.addLayer(CircleLayer(SINGLETON_LAYER, SINGLETON_SOURCE).withProperties(
             PropertyFactory.circleRadius(7f), PropertyFactory.circleColor(ui.cyan),
             PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
         ))
-        if (style.getSource(GAP_SINGLETON_SOURCE) == null) style.addSource(GeoJsonSource(GAP_SINGLETON_SOURCE, EMPTY_ROUTES))
+        if (style.getSource(GAP_SINGLETON_SOURCE) == null) style.addSource(GeoJsonSource(GAP_SINGLETON_SOURCE, emptyMapFeatureCollection()))
         if (style.getLayer(GAP_SINGLETON_LAYER) == null) style.addLayer(CircleLayer(GAP_SINGLETON_LAYER, GAP_SINGLETON_SOURCE).withProperties(
             PropertyFactory.circleRadius(7f), PropertyFactory.circleColor(ui.orange),
             PropertyFactory.circleStrokeColor(HorizonChromeColors.CANVAS), PropertyFactory.circleStrokeWidth(2f),
         ))
-        if (style.getSource(CHARGING_SOURCE) == null) style.addSource(GeoJsonSource(CHARGING_SOURCE, EMPTY_ROUTES))
+        if (style.getSource(CHARGING_SOURCE) == null) style.addSource(GeoJsonSource(CHARGING_SOURCE, emptyMapFeatureCollection()))
         if (style.getLayer(CHARGING_LAYER) == null) style.addLayer(CircleLayer(CHARGING_LAYER, CHARGING_SOURCE).withProperties(
             PropertyFactory.circleRadius(11f), PropertyFactory.circleColor(HorizonChromeColors.PEACH),
             PropertyFactory.circleStrokeColor(HorizonChromeColors.PEACH), PropertyFactory.circleStrokeWidth(1f),
@@ -677,7 +683,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
             PropertyFactory.textColor(HorizonChromeColors.CANVAS), PropertyFactory.textIgnorePlacement(true),
             PropertyFactory.textAllowOverlap(true),
         ))
-        style.getSourceAs<GeoJsonSource>(CHARGING_SOURCE)?.setGeoJson(chargingFeatureCollection(chargingSpots, selectedChargingSpotId))
+        style.getSourceAs<GeoJsonSource>(CHARGING_SOURCE)?.setGeoJson(mobileMapChargingSpotsGeojson(chargingSpots, selectedChargingSpotId))
         if (style.getSource(USER_LOCATION_SOURCE) == null) {
             style.addSource(GeoJsonSource(USER_LOCATION_SOURCE, locationFeatureCollection(actualLocation)))
         }
@@ -741,82 +747,27 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         RideMapLayerMode.HYBRID -> Style.Builder().fromJson(HYBRID_STYLE_JSON)
     }
 
-    private fun speedSegmentFeatureCollection(segments: List<SpeedColoredRouteSegment>): String {
-        val features = JSONArray()
-        segments.forEach { segment ->
-            if (segment.points.size < 2) return@forEach
-            val coordinates = JSONArray()
-            segment.points.forEach { coordinates.put(JSONArray().put(it.longitude).put(it.latitude)) }
-            val geometry = JSONObject().put("type", "LineString").put("coordinates", coordinates)
-            features.put(JSONObject().put("type", "Feature").put("properties", JSONObject()).put("geometry", geometry))
-        }
-        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
-    }
+    private fun speedSegmentFeatureCollection(segments: List<SpeedColoredRouteSegment>): String =
+        mobileMapSpeedSegmentsGeojson(segments.map { segment ->
+            MobileSpeedColoredRouteSegmentDto(
+                tier = segment.intensity,
+                isBackgroundGap = segment.isBackgroundGap,
+                points = segment.points.map { point ->
+                    MobileRideMapCoordinateDto(
+                        latitudeDegrees = point.latitude,
+                        longitudeDegrees = point.longitude,
+                    )
+                },
+            )
+        })
 
-    private fun routeFeatureCollection(projection: MobileRideMapRouteProjectionDto, backgroundGap: Boolean): String {
-        val reasons = projection.segments.associate { it.segmentId to it.startReason }
-        val features = JSONArray()
-        routeSegmentsForStyle(projection.points, { it.segmentId }, reasons, backgroundGap) { it.connectedToPrevious }.forEach { segment ->
-            if (segment.size < 2) return@forEach
-            val coordinates = JSONArray()
-            segment.forEach { coordinates.put(JSONArray().put(it.longitudeDegrees).put(it.latitudeDegrees)) }
-            val geometry = JSONObject().put("type", "LineString").put("coordinates", coordinates)
-            features.put(JSONObject().put("type", "Feature").put("properties", JSONObject())
-                .put("geometry", geometry))
-        }
-        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
-    }
+    private fun locationFeatureCollection(point: LatLng?): String =
+        mobileMapPointGeojson(
+            latitudeDegrees = point?.latitude ?: Double.NaN,
+            longitudeDegrees = point?.longitude ?: Double.NaN,
+        )
 
-    private fun singletonFeatureCollection(projection: MobileRideMapRouteProjectionDto, gap: Boolean): String {
-        val reasons = projection.segments.associate { it.segmentId to it.startReason }
-        val features = JSONArray()
-        val groups = routeSegmentsForStyle(projection.points, { it.segmentId }, reasons, gap) { it.connectedToPrevious }
-        groups.forEach { segment ->
-            if (segment.size != 1) return@forEach
-            val point = segment.single()
-            val geometry = JSONObject().put("type", "Point")
-                .put("coordinates", JSONArray().put(point.longitudeDegrees).put(point.latitudeDegrees))
-            val properties = JSONObject().put("segmentId", point.segmentId.toString())
-                .put("startReason", reasons[point.segmentId]?.name ?: "UNKNOWN")
-            features.put(JSONObject().put("type", "Feature").put("properties", properties).put("geometry", geometry))
-        }
-        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
-    }
-
-    private fun endpointFeatureCollection(points: List<MobileRideMapRouteDisplayPointDto>): String {
-        val features = JSONArray()
-        points.groupBy { it.segmentId }.values.forEach { segment ->
-            if (segment.size < 2) return@forEach
-            listOf(segment.first(), segment.last()).distinctBy { it.latitudeDegrees to it.longitudeDegrees }
-                .forEach { point ->
-                    val geometry = JSONObject().put("type", "Point")
-                        .put("coordinates", JSONArray().put(point.longitudeDegrees).put(point.latitudeDegrees))
-                    features.put(JSONObject().put("type", "Feature").put("properties", JSONObject())
-                        .put("geometry", geometry))
-                }
-        }
-        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
-    }
-
-    private fun chargingFeatureCollection(spots: List<MobileChargingSpotDto>, selectedId: String?): String {
-        val features = JSONArray()
-        spots.forEach { spot ->
-            val coordinate = spot.input?.coordinate ?: return@forEach
-            val geometry = JSONObject().put("type", "Point")
-                .put("coordinates", JSONArray().put(coordinate.longitudeDegrees).put(coordinate.latitudeDegrees))
-            val properties = JSONObject().put("spotId", spot.id).put("selected", spot.id == selectedId)
-            features.put(JSONObject().put("type", "Feature").put("properties", properties).put("geometry", geometry))
-        }
-        return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
-    }
-
-    private fun locationFeatureCollection(point: LatLng?): String {
-        if (point == null) return EMPTY_ROUTES
-        val feature = JSONObject().put("type", "Feature").put("properties", JSONObject())
-            .put("geometry", JSONObject().put("type", "Point")
-                .put("coordinates", JSONArray().put(point.longitude).put(point.latitude)))
-        return JSONObject().put("type", "FeatureCollection").put("features", JSONArray().put(feature)).toString()
-    }
+    private fun emptyMapFeatureCollection(): String = mobileMapPointGeojson(Double.NaN, Double.NaN)
 
     companion object {
         private const val ROUTE_SOURCE = "cutout-ride-route"
@@ -844,7 +795,6 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         private const val USER_LOCATION_LAYER = "cutout-user-location-dot"
         private const val DETAIL_CURSOR_SOURCE = "cutout-ride-detail-cursor"
         private const val DETAIL_CURSOR_LAYER = "cutout-ride-detail-cursor-marker"
-        private const val EMPTY_ROUTES = "{\"type\":\"FeatureCollection\",\"features\":[]}"
         private const val LIGHT_STYLE = "https://tiles.openfreemap.org/styles/positron"
         private const val DARK_STYLE = "https://tiles.openfreemap.org/styles/dark"
         private const val SATELLITE_STYLE_JSON =
