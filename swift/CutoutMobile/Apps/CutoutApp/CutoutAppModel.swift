@@ -64,7 +64,7 @@ final class CutoutAppModel {
     private(set) var cameraMediaReferences: [CameraMediaReference] = []
     @ObservationIgnored private var retainedCameraRouteSession: CameraRouteSessionModel?
 
-    let rideCockpitTracker = MobileRideCockpitTracker()
+    private var fallbackCockpitTracker: MobileRideCockpitTracker?
     private(set) var demoDriver: DemoFakeSessionDriver?
     var isDemoActive: Bool { demoDriver != nil }
     var isDemoTelemetryLost: Bool { demoDriver?.isTelemetryLost ?? false }
@@ -604,7 +604,10 @@ final class CutoutAppModel {
         if let demoDriver {
             return demoDriver.sessionPeaks
         }
-        return rideCockpitTracker.sessionPeaks()
+        if activeCore.usesRustSessionCockpitTracking {
+            return activeCore.rideSessionStateHandle.deviceCockpitSessionPeaks()
+        }
+        return cockpitFallbackTracker().sessionPeaks()
     }
 
     var cockpitRideDistanceMillimetres: UInt64? {
@@ -768,11 +771,17 @@ final class CutoutAppModel {
         if let demoDriver {
             return demoDriver.headroomProjection
         }
-        return rideCockpitTracker.projectHeadroomTrace(
+        if activeCore.usesRustSessionCockpitTracking {
+            return activeCore.rideSessionStateHandle.deviceCockpitHeadroomTrace(
+                nowMs: now.rawValue,
+                staleAfterMs: staleAfter.rawValue,
+                alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille
+            )
+        }
+        return cockpitFallbackTracker().projectHeadroomTrace(
             nowMs: now.rawValue,
             staleAfterMs: staleAfter.rawValue,
-            alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille
-        )
+            alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille)
     }
 
     func saveRideDisplayPreferences(_ preferences: MobileRideDisplayPreferencesDto) {
@@ -1121,10 +1130,12 @@ final class CutoutAppModel {
         let now = core.now()
         let snapshotAt = telemetry.at ?? displayState.lastUpdate ?? now
         let observedAt = snapshotAt.rawValue
-        rideCockpitTracker.observeValues(
-            values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry),
-            observedAtMs: observedAt
-        )
+        if !activeCore.usesRustSessionCockpitTracking, demoDriver == nil {
+            cockpitFallbackTracker().observeValues(
+                values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry),
+                observedAtMs: observedAt
+            )
+        }
 
         let power = telemetry.powerPresentation.power ?? telemetry.power
         let powerObservedAt: MonotonicMilliseconds?
@@ -1179,6 +1190,21 @@ final class CutoutAppModel {
                 : telemetry.batteryLevelReportedObservedAt)?.rawValue
         )
         if !isDemoActive { maybePersistGarageSnapshot(from: displayState) }
+    }
+
+    private func cockpitFallbackTracker() -> MobileRideCockpitTracker {
+        if let fallbackCockpitTracker { return fallbackCockpitTracker }
+        let tracker = MobileRideCockpitTracker()
+        fallbackCockpitTracker = tracker
+        return tracker
+    }
+
+    private func resetCockpitTracking() {
+        if activeCore.usesRustSessionCockpitTracking {
+            activeCore.rideSessionStateHandle.resetDeviceCockpit()
+        } else if demoDriver == nil {
+            fallbackCockpitTracker?.reset()
+        }
     }
 
     @discardableResult
@@ -2223,7 +2249,7 @@ final class CutoutAppModel {
             return false
         case .accepted(let selectedRow):
             exitDemoSession(restorePickerState: false)
-            rideCockpitTracker.reset()
+            resetCockpitTracking()
             refreshRideDisplayPreferencesForActiveDevice()
             retireStartupRestoration()
             syncPhoneAlarmPreferences()
@@ -2277,7 +2303,7 @@ final class CutoutAppModel {
             return false
         }
         exitDemoSession(restorePickerState: false)
-        rideCockpitTracker.reset()
+        resetCockpitTracking()
         refreshRideDisplayPreferencesForActiveDevice()
         retireStartupRestoration()
         syncPhoneAlarmPreferences()
@@ -2458,7 +2484,7 @@ final class CutoutAppModel {
         latestPlatformDisplayState = nil
         exitDemoSession()
         resetHorizonOperatingState()
-        rideCockpitTracker.reset()
+        resetCockpitTracking()
         applyPhoneAlarmActions(core.rideSessionStateHandle.deactivatePhoneAlarmDevice())
         phoneAlarmSettings = nil
         endLiveActivity(reason: .disconnected)

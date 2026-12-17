@@ -1063,6 +1063,209 @@ final class DeviceSessionTransportTests: XCTestCase {
             ]
         )
     }
+
+    private func veteranAeroFrame(
+        centivolts: UInt16,
+        speedDeciKmh: Int16,
+        temperatureCentiC: Int16,
+        pwmDecipermille: Int16
+    ) -> Data {
+        var frame = Data(repeating: 0, count: 42)
+        frame.replaceSubrange(0..<4, with: [0xdc, 0x5a, 0x5c, 38])
+        frame.replaceSubrange(4..<6, with: [UInt8(centivolts >> 8), UInt8(truncatingIfNeeded: centivolts)])
+        let speedBits = UInt16(bitPattern: speedDeciKmh)
+        frame.replaceSubrange(6..<8, with: [UInt8(speedBits >> 8), UInt8(truncatingIfNeeded: speedBits)])
+        let tempBits = UInt16(bitPattern: temperatureCentiC)
+        frame.replaceSubrange(18..<20, with: [UInt8(tempBits >> 8), UInt8(truncatingIfNeeded: tempBits)])
+        frame.replaceSubrange(28..<30, with: [0xa7, 0xf8])
+        let pwmBits = UInt16(bitPattern: pwmDecipermille)
+        frame.replaceSubrange(34..<36, with: [UInt8(pwmBits >> 8), UInt8(truncatingIfNeeded: pwmBits)])
+        return frame
+    }
+
+    private func makeReadyVeteranAeroTransport(
+        state: CutoutSessionStateHandle,
+        platformIdentifier: String,
+        initialFrame: Data,
+        nowMs: UInt64,
+        clock: MonotonicClock
+    ) throws -> (ConnectionAttemptToken, DeviceSessionTransport, TransportSink) {
+        let token = try XCTUnwrap(
+            state.beginConnectionAttempt(platformIdentifier: platformIdentifier, nowMs: nowMs).token)
+        _ = state.connectionLinkEstablished(token: token)
+        _ = state.observeConnectionNotification(token: token, bytes: initialFrame)
+        _ = state.resolveDeviceSession(token: token, identificationComplete: false, nowMs: nowMs + 1)
+        let sink = TransportSink()
+        let transport = makeTransport(state, token: token, sink: sink, writeLimit: 20, clock: clock)
+        _ = try transport.handleLinkUp(at: MonotonicMilliseconds(nowMs + 1))
+        transport.handleNotificationStateUpdate(channel: .bluetooth16(0xffe1), isNotifying: true, error: nil)
+        sink.receipts.removeAll()
+        sink.writes.removeAll()
+        sink.submittedWrites.removeAll()
+        return (token, transport, sink)
+    }
+
+    func testDeviceCockpitTrackingAndResetsThroughVerifiedTelemetryIngestion() throws {
+        try queue.sync {
+            let state = CutoutSessionStateHandle()
+            let emptyPeaks = MobileRideSessionPeaksDto(
+                maxSpeedMmPerS: nil,
+                minHeadroomPermille: nil,
+                peakPwmPermille: nil,
+                startBatteryPercent: nil,
+                latestBatteryPercent: nil,
+                batteryUsedPercent: nil,
+                maxPowerMilliwatts: nil,
+                maxTemperatureMillicelsius: nil
+            )
+            XCTAssertEqual(state.deviceCockpitSessionPeaks(), emptyPeaks)
+            XCTAssertTrue(
+                state.deviceCockpitHeadroomTrace(
+                    nowMs: 1_000, staleAfterMs: 3_000, alarmThresholdPermille: 200
+                ).points.isEmpty)
+
+            let frame1 = veteranAeroFrame(
+                centivolts: 10_876, speedDeciKmh: 360, temperatureCentiC: 4_200, pwmDecipermille: 3_000)
+            let (token1, transport1, sink1) = try makeReadyVeteranAeroTransport(
+                state: state,
+                platformIdentifier: "NF2557-A",
+                initialFrame: frame1,
+                nowMs: 0,
+                clock: MonotonicClock(now: { MonotonicMilliseconds(1_000) })
+            )
+            defer {
+                transport1.invalidate()
+                _ = sink1
+            }
+
+            // Detection and link-up do not record cockpit samples before verified telemetry ingestion.
+            XCTAssertEqual(state.deviceCockpitSessionPeaks(), emptyPeaks)
+
+            _ = try transport1.handleNotification(
+                bytes: frame1, channel: .bluetooth16(0xffe1), at: MonotonicMilliseconds(1_000))
+            let firstTrace = state.deviceCockpitHeadroomTrace(
+                nowMs: 1_100, staleAfterMs: 3_000, alarmThresholdPermille: 200)
+            XCTAssertFalse(firstTrace.isStale)
+            XCTAssertEqual(firstTrace.latestHeadroomPermille, 700)
+            XCTAssertEqual(firstTrace.trend, .steady)
+            XCTAssertEqual(firstTrace.points.count, 1)
+            XCTAssertEqual(firstTrace.points[0].headroomPermille, 700)
+            XCTAssertFalse(firstTrace.points[0].connectedToPrevious)
+
+            let firstPeaks = state.deviceCockpitSessionPeaks()
+            XCTAssertEqual(firstPeaks.maxSpeedMmPerS, 10_000)
+            XCTAssertEqual(firstPeaks.minHeadroomPermille, 700)
+            XCTAssertEqual(firstPeaks.peakPwmPermille, 300)
+            XCTAssertEqual(firstPeaks.startBatteryPercent, 47)
+            XCTAssertEqual(firstPeaks.latestBatteryPercent, 47)
+            XCTAssertEqual(firstPeaks.batteryUsedPercent, 0)
+            XCTAssertEqual(firstPeaks.maxTemperatureMillicelsius, 42_000)
+
+            // 2.0s dropout gap breaks line continuity and updates peaks and alarm trend.
+            let frame2 = veteranAeroFrame(
+                centivolts: 10_795, speedDeciKmh: 540, temperatureCentiC: 4_750, pwmDecipermille: 8_200)
+            _ = try transport1.handleNotification(
+                bytes: frame2, channel: .bluetooth16(0xffe1), at: MonotonicMilliseconds(3_000))
+
+            let gapTrace = state.deviceCockpitHeadroomTrace(
+                nowMs: 3_100, staleAfterMs: 3_000, alarmThresholdPermille: 200)
+            XCTAssertFalse(gapTrace.isStale)
+            XCTAssertEqual(gapTrace.latestHeadroomPermille, 180)
+            XCTAssertEqual(gapTrace.trend, .nearLimit)
+            XCTAssertEqual(gapTrace.points.count, 2)
+            XCTAssertEqual(gapTrace.points[1].headroomPermille, 180)
+            XCTAssertFalse(gapTrace.points[1].connectedToPrevious)
+
+            let staleTrace = state.deviceCockpitHeadroomTrace(
+                nowMs: 7_000, staleAfterMs: 3_000, alarmThresholdPermille: 200)
+            XCTAssertTrue(staleTrace.isStale)
+            XCTAssertNil(staleTrace.latestHeadroomPermille)
+            XCTAssertEqual(staleTrace.trend, .unavailable)
+            XCTAssertEqual(staleTrace.trailingGapMs, 4_000)
+
+            let secondPeaks = state.deviceCockpitSessionPeaks()
+            XCTAssertEqual(secondPeaks.maxSpeedMmPerS, 15_000)
+            XCTAssertEqual(secondPeaks.minHeadroomPermille, 180)
+            XCTAssertEqual(secondPeaks.peakPwmPermille, 820)
+            XCTAssertEqual(secondPeaks.startBatteryPercent, 47)
+            XCTAssertEqual(secondPeaks.latestBatteryPercent, 44)
+            XCTAssertEqual(secondPeaks.batteryUsedPercent, 3)
+            XCTAssertEqual(secondPeaks.maxTemperatureMillicelsius, 47_500)
+
+            // Explicit reset clears trace and peaks while keeping the current attempt active.
+            state.resetDeviceCockpit()
+            XCTAssertEqual(state.deviceCockpitSessionPeaks(), emptyPeaks)
+            let resetTrace = state.deviceCockpitHeadroomTrace(
+                nowMs: 3_100, staleAfterMs: 3_000, alarmThresholdPermille: 200)
+            XCTAssertTrue(resetTrace.points.isEmpty)
+            XCTAssertNil(resetTrace.latestHeadroomPermille)
+            XCTAssertEqual(resetTrace.trend, .unavailable)
+
+            _ = try transport1.handleNotification(
+                bytes: frame1, channel: .bluetooth16(0xffe1), at: MonotonicMilliseconds(4_000))
+            XCTAssertEqual(state.deviceCockpitSessionPeaks().maxSpeedMmPerS, 10_000)
+            XCTAssertEqual(
+                state.deviceCockpitHeadroomTrace(
+                    nowMs: 4_050, staleAfterMs: 3_000, alarmThresholdPermille: 200
+                ).latestHeadroomPermille,
+                700)
+
+            // Attempt replacement resets cockpit state and fences the retired transport.
+            let frame3 = veteranAeroFrame(
+                centivolts: 10_876, speedDeciKmh: 360, temperatureCentiC: 4_000, pwmDecipermille: 4_000)
+            let (token2, transport2, sink2) = try makeReadyVeteranAeroTransport(
+                state: state,
+                platformIdentifier: "NF2557-B",
+                initialFrame: frame3,
+                nowMs: 4_100,
+                clock: MonotonicClock(now: { MonotonicMilliseconds(4_200) })
+            )
+            defer {
+                transport2.invalidate()
+                _ = sink2
+            }
+            XCTAssertNotEqual(token1, token2)
+            XCTAssertEqual(state.deviceCockpitSessionPeaks(), emptyPeaks)
+            XCTAssertTrue(
+                state.deviceCockpitHeadroomTrace(
+                    nowMs: 4_100, staleAfterMs: 3_000, alarmThresholdPermille: 200
+                ).points.isEmpty)
+
+            XCTAssertThrowsError(
+                try transport1.handleNotification(
+                    bytes: frame2, channel: .bluetooth16(0xffe1), at: MonotonicMilliseconds(4_150))
+            ) { error in
+                XCTAssertEqual(error as? DeviceSettingSubmissionError, .ConnectionUnavailable)
+            }
+            XCTAssertEqual(state.deviceCockpitSessionPeaks(), emptyPeaks)
+
+            _ = try transport2.handleNotification(
+                bytes: frame3, channel: .bluetooth16(0xffe1), at: MonotonicMilliseconds(4_200))
+            XCTAssertEqual(
+                state.deviceCockpitHeadroomTrace(
+                    nowMs: 4_250, staleAfterMs: 3_000, alarmThresholdPermille: 200
+                ).latestHeadroomPermille,
+                600)
+            XCTAssertEqual(state.deviceCockpitSessionPeaks().peakPwmPermille, 400)
+
+            // Disconnect resets cockpit history and rejects subsequent notifications.
+            _ = state.disconnectConnectionAttempt()
+            XCTAssertEqual(state.deviceCockpitSessionPeaks(), emptyPeaks)
+            let disconnectedTrace = state.deviceCockpitHeadroomTrace(
+                nowMs: 4_250, staleAfterMs: 3_000, alarmThresholdPermille: 200)
+            XCTAssertTrue(disconnectedTrace.points.isEmpty)
+            XCTAssertNil(disconnectedTrace.latestHeadroomPermille)
+            XCTAssertEqual(disconnectedTrace.trend, .unavailable)
+
+            XCTAssertThrowsError(
+                try transport2.handleNotification(
+                    bytes: frame3, channel: .bluetooth16(0xffe1), at: MonotonicMilliseconds(4_300))
+            ) { error in
+                XCTAssertEqual(error as? DeviceSettingSubmissionError, .ConnectionUnavailable)
+            }
+            XCTAssertEqual(state.deviceCockpitSessionPeaks(), emptyPeaks)
+        }
+    }
 }
 
 private final class TransportSink: CoreBluetoothOperationSink {

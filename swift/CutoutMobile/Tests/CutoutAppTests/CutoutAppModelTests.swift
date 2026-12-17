@@ -4419,6 +4419,7 @@ private actor FailingLiveActivityManager: LiveActivityRideLifecycleManaging {
 @MainActor
 private final class SessionDriverSpy: CutoutSessionDriving {
     let rideSessionStateHandle: CutoutSessionStateHandle
+    let usesRustSessionCockpitTracking: Bool
     let rideMapState: MobileRideMapState
     private var rideMapUnavailable: Bool
     var rideMapStateHandle: MobileRideMapState? { rideMapUnavailable ? nil : rideMapState }
@@ -4508,6 +4509,7 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     init(
         rows: [DevicePickerRow],
         rideSessionStateHandle: CutoutSessionStateHandle = CutoutSessionStateHandle(),
+        usesRustSessionCockpitTracking: Bool = false,
         rideMapState: MobileRideMapState? = nil,
         pairingSucceeds: Bool = true,
         connectSavedVehicleSucceeds: Bool? = nil,
@@ -4517,6 +4519,7 @@ private final class SessionDriverSpy: CutoutSessionDriving {
         rideMapUnavailable: Bool = false
     ) {
         self.rideSessionStateHandle = rideSessionStateHandle
+        self.usesRustSessionCockpitTracking = usesRustSessionCockpitTracking
         scanState = DevicePickerScanState(status: .scanning, rows: rows)
         self.pairingSucceeds = pairingSucceeds
         self.connectSavedVehicleSucceeds = connectSavedVehicleSucceeds ?? pairingSucceeds
@@ -5281,6 +5284,49 @@ extension CutoutAppModelTests {
         // Strict isolation: zero writes to garage_vehicles or ride history
         XCTAssertEqual(try database.listGarageVehicles().count, garageCountBefore)
         XCTAssertEqual(try mapState.storedSummaries(limit: 50).count, historyCountBefore)
+    }
+
+    @MainActor
+    func testRustSessionCockpitTrackingReadsPeaksAndHeadroomFromDriverState() throws {
+        let fakeDevice = MobileFakeDemoDevice.withBaseMs(profile: .electricUnicycle, baseMonotonicMs: 50_000)
+        _ = fakeDevice.step(elapsedMs: 24_000, alarmHeadroomPermille: 200)
+        let state = fakeDevice.sessionState()
+        let driver = SessionDriverSpy(
+            rows: [], rideSessionStateHandle: state, usesRustSessionCockpitTracking: true)
+        let model = CutoutAppModel(core: driver)
+        let traceNowMs: UInt64 = 74_000
+        let expectedPeaks = state.deviceCockpitSessionPeaks()
+        let expectedHeadroom = state.deviceCockpitHeadroomTrace(
+            nowMs: traceNowMs,
+            staleAfterMs: RideTelemetryFreshnessPolicy.staleAfter.rawValue,
+            alarmThresholdPermille: model.rideDisplayPreferences.alarmHeadroomPermille
+        )
+
+        XCTAssertEqual(model.cockpitSessionPeaks.maxSpeedMmPerS, expectedPeaks.maxSpeedMmPerS)
+        XCTAssertNotNil(model.cockpitSessionPeaks.maxSpeedMmPerS)
+        XCTAssertEqual(
+            model.cockpitHeadroomProjection(at: MonotonicMilliseconds(traceNowMs)).latestHeadroomPermille,
+            expectedHeadroom.latestHeadroomPermille
+        )
+        XCTAssertNotNil(model.cockpitHeadroomProjection(at: MonotonicMilliseconds(traceNowMs)).latestHeadroomPermille)
+    }
+
+    @MainActor
+    func testRustSessionCockpitTrackingResetsDriverStateOnDisconnect() async {
+        let fakeDevice = MobileFakeDemoDevice.withBaseMs(profile: .electricUnicycle, baseMonotonicMs: 50_000)
+        _ = fakeDevice.step(elapsedMs: 24_000, alarmHeadroomPermille: 200)
+        let state = fakeDevice.sessionState()
+        let driver = SessionDriverSpy(
+            rows: [], rideSessionStateHandle: state, usesRustSessionCockpitTracking: true)
+        let model = CutoutAppModel(core: driver)
+        XCTAssertNotNil(model.cockpitSessionPeaks.maxSpeedMmPerS)
+        XCTAssertNotNil(model.cockpitHeadroomProjection(at: MonotonicMilliseconds(74_000)).latestHeadroomPermille)
+
+        let disconnected = await model.disconnectTransport()
+        XCTAssertTrue(disconnected)
+
+        XCTAssertNil(model.cockpitSessionPeaks.maxSpeedMmPerS)
+        XCTAssertNil(model.cockpitHeadroomProjection(at: MonotonicMilliseconds(74_000)).latestHeadroomPermille)
     }
 
     @MainActor

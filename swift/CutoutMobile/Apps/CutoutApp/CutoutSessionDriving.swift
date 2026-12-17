@@ -7,6 +7,7 @@ import Observation
 protocol CutoutSessionDriving: AnyObject {
     var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)? { get set }
     var rideSessionStateHandle: CutoutSessionStateHandle { get }
+    var usesRustSessionCockpitTracking: Bool { get }
     /// The Rust-backed map adapter is optional while persistence is unavailable.
     var rideMapStateHandle: MobileRideMapState? { get }
     var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)? { get set }
@@ -86,9 +87,13 @@ protocol CutoutSessionDriving: AnyObject {
     func checkpointRideMap() async throws
 }
 
-extension CutoutSessionCore: CutoutSessionDriving {}
+extension CutoutSessionCore: CutoutSessionDriving {
+    var usesRustSessionCockpitTracking: Bool { true }
+}
 
 extension CutoutSessionDriving {
+    var usesRustSessionCockpitTracking: Bool { false }
+
     var onPhoneDriveSnapshotChange: ((MobilePhoneDriveSnapshotDto) -> Void)? {
         get { nil }
         set {}
@@ -234,6 +239,7 @@ final class SessionDriverProxy: CutoutSessionDriving {
         set { current.onPhoneAlarmActionsAvailable = newValue }
     }
     var rideSessionStateHandle: CutoutSessionStateHandle { current.rideSessionStateHandle }
+    var usesRustSessionCockpitTracking: Bool { current.usesRustSessionCockpitTracking }
     var rideMapStateHandle: MobileRideMapState? { current.rideMapStateHandle }
     var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)? {
         get { current.onDeviceSessionSnapshotChange }
@@ -505,6 +511,7 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
     }
 
     var rideSessionStateHandle: CutoutSessionStateHandle { fakeDevice.sessionState() }
+    var usesRustSessionCockpitTracking: Bool { false }
     var rideMapStateHandle: MobileRideMapState? { nil }
     var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? { nil }
     var electricUnicycleModel: ElectricUnicycleModel? {

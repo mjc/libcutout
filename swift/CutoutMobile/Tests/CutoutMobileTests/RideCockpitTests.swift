@@ -1,6 +1,7 @@
 import CutoutMobileFFI
 import Foundation
 import ImageIO
+import SQLite3
 import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
@@ -720,6 +721,170 @@ final class RideCockpitTests: XCTestCase {
         let resetPeaks = tracker.sessionPeaks()
         XCTAssertNil(resetPeaks.maxSpeedMmPerS)
         XCTAssertNil(resetPeaks.peakPwmPermille)
+    }
+
+    func testRideDatabaseDisplayTargetScopingAndAlarmHeadroomBounds() throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        func clearDefaultRow() {
+            var connection: OpaquePointer?
+            guard sqlite3_open(MobileRideMapState.debugDatabasePath, &connection) == SQLITE_OK else {
+                if let connection { sqlite3_close(connection) }
+                return
+            }
+            defer { sqlite3_close(connection) }
+            sqlite3_busy_timeout(connection, 5_000)
+            sqlite3_exec(
+                connection,
+                "DELETE FROM ride_display_preferences WHERE device_identity = 'default'",
+                nil,
+                nil,
+                nil
+            )
+        }
+        clearDefaultRow()
+        defer { clearDefaultRow() }
+
+        let baseDefaults = mobileDefaultRideDisplayPreferences(vehicleKind: .electricUnicycle)
+        for invalidIdentity in ["", "   \n\t ", String(repeating: "a", count: 513)] {
+            XCTAssertThrowsError(
+                try database.rideDisplayPreferences(
+                    deviceIdentity: invalidIdentity,
+                    vehicleKind: .electricUnicycle
+                )
+            ) { error in
+                XCTAssertEqual(error as? MobileRideDatabaseError, .StorageFailure)
+            }
+            XCTAssertThrowsError(
+                try database.saveRideDisplayPreferences(
+                    deviceIdentity: invalidIdentity,
+                    preferences: baseDefaults
+                )
+            ) { error in
+                XCTAssertEqual(error as? MobileRideDatabaseError, .StorageFailure)
+            }
+        }
+
+        // Clamping bounds: HeadroomPermille::MIN_ALARM (50)..=MAX_ALARM (500).
+        let clampCases: [(input: UInt16, expected: UInt16)] = [
+            (0, 50),
+            (49, 50),
+            (50, 50),
+            (275, 275),
+            (500, 500),
+            (501, 500),
+            (1_000, 500),
+            (UInt16.max, 500),
+        ]
+        for (inputAlarm, expectedAlarm) in clampCases {
+            let deviceID = "clamp-\(inputAlarm)-\(UUID().uuidString)"
+            let candidate = MobileRideDisplayPreferencesDto(
+                faceStyle: baseDefaults.faceStyle,
+                palette: baseDefaults.palette,
+                tiles: baseDefaults.tiles,
+                showSessionStrip: baseDefaults.showSessionStrip,
+                showEstimatedRange: baseDefaults.showEstimatedRange,
+                useMetricUnits: baseDefaults.useMetricUnits,
+                alarmHeadroomPermille: inputAlarm
+            )
+            let saved = try database.saveRideDisplayPreferences(
+                deviceIdentity: deviceID,
+                preferences: candidate
+            )
+            XCTAssertEqual(saved.alarmHeadroomPermille, expectedAlarm, "input=\(inputAlarm)")
+            let reloaded = try database.rideDisplayPreferences(
+                deviceIdentity: deviceID,
+                vehicleKind: .electricUnicycle
+            )
+            XCTAssertEqual(reloaded.alarmHeadroomPermille, expectedAlarm, "input=\(inputAlarm)")
+        }
+
+        // 512-character trimmed device identity is accepted.
+        let maxLengthIdentity = String(repeating: "b", count: 512)
+        let savedMaxLength = try database.saveRideDisplayPreferences(
+            deviceIdentity: "  \(maxLengthIdentity)  ",
+            preferences: baseDefaults
+        )
+        XCTAssertEqual(
+            try database.rideDisplayPreferences(
+                deviceIdentity: maxLengthIdentity,
+                vehicleKind: .electricUnicycle
+            ),
+            savedMaxLength
+        )
+
+        // "default" target scoping and whitespace trimming.
+        let defaultPreferences = MobileRideDisplayPreferencesDto(
+            faceStyle: .horizon,
+            palette: .graphiteSignal,
+            tiles: [.packVoltage, .power],
+            showSessionStrip: false,
+            showEstimatedRange: false,
+            useMetricUnits: true,
+            alarmHeadroomPermille: 12
+        )
+        let savedDefault = try database.saveRideDisplayPreferences(
+            deviceIdentity: "  default  ",
+            preferences: defaultPreferences
+        )
+        XCTAssertEqual(savedDefault.alarmHeadroomPermille, 50)
+        XCTAssertEqual(savedDefault.palette, .graphiteSignal)
+        XCTAssertTrue(savedDefault.useMetricUnits)
+        XCTAssertEqual(
+            try database.rideDisplayPreferences(
+                deviceIdentity: "default",
+                vehicleKind: .electricUnicycle
+            ),
+            savedDefault
+        )
+
+        // Unconfigured devices inherit the saved "default" profile regardless of vehicle kind.
+        let unseenWheel = "unseen-wheel-\(UUID().uuidString)"
+        XCTAssertEqual(
+            try database.rideDisplayPreferences(
+                deviceIdentity: "  \(unseenWheel)  ",
+                vehicleKind: .onewheel
+            ),
+            savedDefault
+        )
+
+        // Per-device override trims whitespace and stays isolated from "default" and other devices.
+        let scopedWheel = "wheel-scoped-\(UUID().uuidString)"
+        let scopedPreferences = MobileRideDisplayPreferencesDto(
+            faceStyle: .horizon,
+            palette: .systemAdaptive,
+            tiles: [.controllerTemperature],
+            showSessionStrip: true,
+            showEstimatedRange: true,
+            useMetricUnits: false,
+            alarmHeadroomPermille: 850
+        )
+        let savedScoped = try database.saveRideDisplayPreferences(
+            deviceIdentity: "  \(scopedWheel)\t",
+            preferences: scopedPreferences
+        )
+        XCTAssertEqual(savedScoped.alarmHeadroomPermille, 500)
+        XCTAssertEqual(savedScoped.palette, .systemAdaptive)
+        XCTAssertEqual(
+            try database.rideDisplayPreferences(
+                deviceIdentity: scopedWheel,
+                vehicleKind: .electricUnicycle
+            ),
+            savedScoped
+        )
+        XCTAssertEqual(
+            try database.rideDisplayPreferences(
+                deviceIdentity: "  default  ",
+                vehicleKind: .electricUnicycle
+            ),
+            savedDefault
+        )
+        XCTAssertEqual(
+            try database.rideDisplayPreferences(
+                deviceIdentity: "other-wheel-\(UUID().uuidString)",
+                vehicleKind: .electricUnicycle
+            ),
+            savedDefault
+        )
     }
 
     func testCockpitLocalizationKeysResolveFromPackageCatalog() {
