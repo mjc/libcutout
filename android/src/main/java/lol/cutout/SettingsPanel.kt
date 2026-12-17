@@ -1522,12 +1522,13 @@ class SettingsPanel(
                 }
             }
             if (descriptor.role == MobileDeviceActionRoleDto.DESTRUCTIVE) {
-                android.app.AlertDialog.Builder(context)
+                val dialog = android.app.AlertDialog.Builder(context)
                     .setTitle(ui.label(descriptor.labelKey))
                     .setMessage(ui.label(descriptor.helpKey))
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(ui.label(descriptor.labelKey)) { _, _ -> send() }
                     .show()
+                HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
             } else send()
         }
     }

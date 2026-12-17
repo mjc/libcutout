@@ -1084,39 +1084,13 @@ class DevicePickerPanel(
         dialog: AlertDialog,
         positiveColor: Int = HorizonChromeColors.PEACH,
         negativeColor: Int = HorizonChromeColors.MUTED_INK,
-    ) {
-        dialog.window?.setBackgroundDrawable(
-            HorizonScreenChrome.roundedDrawable(
-                appContext,
-                HorizonChromeColors.CANVAS,
-                HorizonChromeColors.DIVIDER,
-                radiusDp = 18f,
-                strokeDp = 1f,
-            ),
-        )
-        val topPanelId = appContext.resources.getIdentifier("topPanel", "id", "android")
-        if (topPanelId != 0) {
-            dialog.findViewById<View>(topPanelId)?.visibility = View.GONE
-        }
-        val buttonPanelId = appContext.resources.getIdentifier("buttonPanel", "id", "android")
-        if (buttonPanelId != 0) {
-            dialog.findViewById<View>(buttonPanelId)?.apply {
-                setBackgroundColor(HorizonChromeColors.CANVAS)
-            }
-        }
-        dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.apply {
-            isAllCaps = false
-            setTextColor(positiveColor)
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            textSize = 15f
-        }
-        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.apply {
-            isAllCaps = false
-            setTextColor(negativeColor)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            textSize = 15f
-        }
-    }
+    ) = HorizonScreenChrome.styleDialog(
+        appContext,
+        dialog,
+        positiveColor = positiveColor,
+        negativeColor = negativeColor,
+        hideTitlePanel = true,
+    )
 
     private inner class DeviceRow(private val platformId: String) : LinearLayout(appContext) {
         private val name = ui.text("", 18f, true, HorizonChromeColors.INK).apply {

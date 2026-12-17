@@ -2464,6 +2464,7 @@ class RideDashboardView(
         }
         detailsDialog = dialog
         dialog.show()
+        HorizonScreenChrome.styleDialog(context, dialog)
     }
 
     private fun chargeEstimateDisplayValue(state: MobileChargeEstimateStateDto): String = when (state.kind) {

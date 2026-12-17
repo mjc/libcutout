@@ -1,7 +1,9 @@
 package lol.cutout
 
+import android.app.AlertDialog
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.DialogInterface
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -243,6 +246,66 @@ internal object HorizonScreenChrome {
     }
 
     fun buildVehicleIllustration(context: Context, kind: HorizonVehicleKind, color: Int = HorizonChromeColors.PEACH): HorizonVehicleIllustrationDrawable = HorizonVehicleIllustrationDrawable(kind, color)
+
+    /** Applies the `#121019` Horizon canvas, typography, and button styling to a shown AlertDialog. */
+    fun styleDialog(
+        context: Context,
+        dialog: AlertDialog,
+        positiveColor: Int = HorizonChromeColors.PEACH,
+        negativeColor: Int = HorizonChromeColors.MUTED_INK,
+        hideTitlePanel: Boolean = false,
+    ) {
+        dialog.window?.setBackgroundDrawable(
+            roundedDrawable(
+                context,
+                HorizonChromeColors.CANVAS,
+                HorizonChromeColors.DIVIDER,
+                radiusDp = 18f,
+                strokeDp = 1f,
+            ),
+        )
+        val topPanelId = context.resources.getIdentifier("topPanel", "id", "android")
+        if (topPanelId != 0) {
+            dialog.findViewById<View>(topPanelId)?.apply {
+                if (hideTitlePanel) visibility = View.GONE else setBackgroundColor(HorizonChromeColors.CANVAS)
+            }
+        }
+        val titleDividerId = context.resources.getIdentifier("titleDividerNoCustom", "id", "android")
+        if (titleDividerId != 0) {
+            dialog.findViewById<View>(titleDividerId)?.setBackgroundColor(HorizonChromeColors.DIVIDER)
+        }
+        val alertTitleId = context.resources.getIdentifier("alertTitle", "id", "android")
+        if (alertTitleId != 0) {
+            dialog.findViewById<TextView>(alertTitleId)?.setTextColor(HorizonChromeColors.INK)
+        }
+        val contentPanelId = context.resources.getIdentifier("contentPanel", "id", "android")
+        if (contentPanelId != 0) {
+            dialog.findViewById<View>(contentPanelId)?.setBackgroundColor(HorizonChromeColors.CANVAS)
+        }
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(HorizonChromeColors.MUTED_INK)
+        val buttonPanelId = context.resources.getIdentifier("buttonPanel", "id", "android")
+        if (buttonPanelId != 0) {
+            dialog.findViewById<View>(buttonPanelId)?.setBackgroundColor(HorizonChromeColors.CANVAS)
+        }
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.apply {
+            isAllCaps = false
+            setTextColor(positiveColor)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            textSize = 15f
+        }
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE)?.apply {
+            isAllCaps = false
+            setTextColor(negativeColor)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = 15f
+        }
+        dialog.getButton(DialogInterface.BUTTON_NEUTRAL)?.apply {
+            isAllCaps = false
+            setTextColor(HorizonChromeColors.PEACH)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = 15f
+        }
+    }
 
     private fun button(context: Context, label: String, tag: String?, minHeight: Int, fill: Int, ink: Int, onClick: () -> Unit) = TextView(context).apply {
         text = label; this.tag = tag; gravity = Gravity.CENTER; textSize = 16f

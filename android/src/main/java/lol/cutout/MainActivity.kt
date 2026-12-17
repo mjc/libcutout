@@ -837,6 +837,7 @@ class MainActivity : Activity() {
                 override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
                     super.getView(position, convertView, parent).apply {
                         tag = "device.type.choice.${kinds[position].name.lowercase(java.util.Locale.ROOT)}"
+                        (this as? TextView)?.setTextColor(HorizonChromeColors.INK)
                     }
             }) { _, index ->
                 val onResult: (Result<MobileDeviceSessionSnapshotDto>) -> Unit = { result ->
@@ -852,8 +853,10 @@ class MainActivity : Activity() {
             }.setNegativeButton(R.string.cancel, null).create()
         dialog.setOnShowListener {
             dialog.listView.tag = "device.type.selection"
+            dialog.listView.setBackgroundColor(HorizonChromeColors.CANVAS)
         }
         dialog.show()
+        HorizonScreenChrome.styleDialog(this, dialog)
     }
 
     private fun addPanel(id: Int, panel: View) {

@@ -29,12 +29,13 @@ private class CommunityAccountController(
     init {
         reloadButton.setOnClickListener { refreshAccount() }
         deleteButton.setOnClickListener {
-            AlertDialog.Builder(context)
+            val dialog = AlertDialog.Builder(context)
                 .setTitle(R.string.setup_account_confirm_title)
                 .setMessage(R.string.setup_account_confirm_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.setup_account_confirm_delete) { _, _ -> deleteAccount() }
                 .show()
+            HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
         }
     }
 
