@@ -2,7 +2,8 @@
 //! A private ride export (including listening history) is never a share payload.
 
 use cutout_ride_maps::{
-    SHARE_ROUTE_RADII_M, ShareRoutePoint, ShareRouteZone, trimmed_shared_route,
+    GeoJsonPoint, GeoJsonPointProperties, SHARE_ROUTE_RADII_M, ShareRoutePoint, ShareRouteZone,
+    line_string_feature_collection, point_feature_collection, trimmed_shared_route,
 };
 
 /// A WGS84 position. A false continuity flag always starts a new line.
@@ -79,6 +80,202 @@ pub fn mobile_shared_ride_route(
     }
 }
 
+/// Build one route line layer from a Rust-owned route projection.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes records by value"
+)]
+pub fn mobile_map_route_projection_geojson(
+    projection: super::MobileRideMapRouteProjectionDto,
+    background_gap: bool,
+) -> String {
+    let groups = route_style_groups(&projection.points, &projection.segments, background_gap);
+    line_string_feature_collection(groups.into_iter().map(|group| {
+        group
+            .into_iter()
+            .map(|point| (point.longitude_degrees, point.latitude_degrees))
+            .collect()
+    }))
+}
+
+/// Build singleton route markers for one route layer's gap classification.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes records by value"
+)]
+pub fn mobile_map_route_singletons_geojson(
+    projection: super::MobileRideMapRouteProjectionDto,
+    background_gap: bool,
+) -> String {
+    let reason_by_segment: Vec<_> = projection
+        .segments
+        .iter()
+        .map(|segment| (segment.segment_id, segment.start_reason))
+        .collect();
+    let points = route_style_groups(&projection.points, &projection.segments, background_gap)
+        .into_iter()
+        .filter_map(|group| {
+            if group.len() != 1 {
+                return None;
+            }
+            let point = group[0];
+            let reason = reason_by_segment
+                .iter()
+                .find(|(segment_id, _)| *segment_id == point.segment_id)
+                .map_or("UNKNOWN", |(_, reason)| start_reason_name(*reason));
+            Some(GeoJsonPoint {
+                latitude_degrees: point.latitude_degrees,
+                longitude_degrees: point.longitude_degrees,
+                properties: GeoJsonPointProperties::Segment {
+                    segment_id: point.segment_id.to_string(),
+                    start_reason: reason.to_owned(),
+                },
+            })
+        });
+    point_feature_collection(points)
+}
+
+/// Build endpoint markers for the projected route's visible segments.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes vectors by value"
+)]
+pub fn mobile_map_route_endpoints_geojson(
+    points: Vec<super::MobileRideMapRouteDisplayPointDto>,
+) -> String {
+    let mut segments: Vec<Vec<super::MobileRideMapRouteDisplayPointDto>> = Vec::new();
+    for point in points {
+        if let Some(segment) = segments.iter_mut().find(|segment| {
+            segment
+                .first()
+                .is_some_and(|first| first.segment_id == point.segment_id)
+        }) {
+            segment.push(point);
+        } else {
+            segments.push(vec![point]);
+        }
+    }
+    let endpoints = segments.into_iter().flat_map(|segment| {
+        if segment.len() < 2 {
+            return Vec::new();
+        }
+        let first = segment[0];
+        let last = segment[segment.len() - 1];
+        let distinct = first.latitude_degrees.to_bits() != last.latitude_degrees.to_bits()
+            || first.longitude_degrees.to_bits() != last.longitude_degrees.to_bits();
+        let mut endpoints = vec![first];
+        if distinct {
+            endpoints.push(last);
+        }
+        endpoints
+    });
+    point_feature_collection(endpoints.map(|point| GeoJsonPoint {
+        latitude_degrees: point.latitude_degrees,
+        longitude_degrees: point.longitude_degrees,
+        properties: GeoJsonPointProperties::Empty,
+    }))
+}
+
+/// Build speed-colored line features from Rust-grouped, privacy-projected slices.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes vectors by value"
+)]
+pub fn mobile_map_speed_segments_geojson(
+    segments: Vec<super::MobileSpeedColoredRouteSegmentDto>,
+) -> String {
+    line_string_feature_collection(segments.into_iter().map(|segment| {
+        segment
+            .points
+            .into_iter()
+            .map(|point| (point.longitude_degrees, point.latitude_degrees))
+            .collect()
+    }))
+}
+
+/// Build charging spot point features and mark the selected spot.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes records by value"
+)]
+pub fn mobile_map_charging_spots_geojson(
+    spots: Vec<super::MobileChargingSpotDto>,
+    selected_id: Option<String>,
+) -> String {
+    let points = spots.into_iter().filter_map(|spot| {
+        let coordinate = spot.input?.coordinate;
+        Some(GeoJsonPoint {
+            latitude_degrees: coordinate.latitude_degrees,
+            longitude_degrees: coordinate.longitude_degrees,
+            properties: GeoJsonPointProperties::ChargingSpot {
+                selected: selected_id.as_deref() == Some(spot.id.as_str()),
+                spot_id: spot.id,
+            },
+        })
+    });
+    point_feature_collection(points)
+}
+
+/// Build a user-location or detail-cursor point, returning an empty collection if invalid.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_map_point_geojson(latitude_degrees: f64, longitude_degrees: f64) -> String {
+    point_feature_collection([GeoJsonPoint {
+        latitude_degrees,
+        longitude_degrees,
+        properties: GeoJsonPointProperties::Empty,
+    }])
+}
+
+fn route_style_groups<'a>(
+    points: &'a [super::MobileRideMapRouteDisplayPointDto],
+    segments: &[super::MobileRideMapSegmentDisplayMetadataDto],
+    background_gap: bool,
+) -> Vec<Vec<&'a super::MobileRideMapRouteDisplayPointDto>> {
+    let mut groups: Vec<Vec<&super::MobileRideMapRouteDisplayPointDto>> = Vec::new();
+    let mut previous_segment_id = None;
+    for point in points {
+        let is_gap = segments
+            .iter()
+            .find(|segment| segment.segment_id == point.segment_id)
+            .is_some_and(|segment| {
+                segment.start_reason == super::MobileRideSegmentStartReasonDto::BackgroundGap
+            });
+        if is_gap == background_gap {
+            let starts_group =
+                previous_segment_id != Some(point.segment_id) || !point.connected_to_previous;
+            if starts_group {
+                groups.push(Vec::new());
+            }
+            if let Some(group) = groups.last_mut() {
+                group.push(point);
+            }
+        }
+        previous_segment_id = Some(point.segment_id);
+    }
+    groups
+}
+
+fn start_reason_name(reason: super::MobileRideSegmentStartReasonDto) -> &'static str {
+    match reason {
+        super::MobileRideSegmentStartReasonDto::Initial => "INITIAL",
+        super::MobileRideSegmentStartReasonDto::Resume => "RESUME",
+        super::MobileRideSegmentStartReasonDto::BackgroundGap => "BACKGROUND_GAP",
+        super::MobileRideSegmentStartReasonDto::ImportBoundary => "IMPORT_BOUNDARY",
+        super::MobileRideSegmentStartReasonDto::Stationary => "STATIONARY",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +329,147 @@ mod tests {
             assert_eq!(result.points, []);
             assert!(result.geo_json.is_none());
         }
+    }
+
+    fn projected_point(
+        segment_id: u64,
+        longitude_degrees: f64,
+        latitude_degrees: f64,
+        connected_to_previous: bool,
+    ) -> super::super::MobileRideMapRouteDisplayPointDto {
+        super::super::MobileRideMapRouteDisplayPointDto {
+            sequence: 0,
+            segment_id,
+            latitude_degrees,
+            longitude_degrees,
+            privacy_class: super::super::MobileRideMapRoutePrivacyClassDto::Precise,
+            speed_intensity: super::super::MobileRideSpeedIntensityTierDto::Unknown,
+            connected_to_previous,
+        }
+    }
+
+    fn projection(
+        points: Vec<super::super::MobileRideMapRouteDisplayPointDto>,
+        reason: super::super::MobileRideSegmentStartReasonDto,
+    ) -> super::super::MobileRideMapRouteProjectionDto {
+        let count = points.len() as u64;
+        super::super::MobileRideMapRouteProjectionDto {
+            points,
+            segments: vec![super::super::MobileRideMapSegmentDisplayMetadataDto {
+                segment_id: 7,
+                start_reason: reason,
+                visible_point_count: count,
+                canonical_point_count: Some(count),
+                first_visible_sequence: Some(0),
+                last_visible_sequence: count.checked_sub(1),
+            }],
+            source_revision: 1,
+            source_point_count: count,
+            source_segment_count: 1,
+            candidate_point_count: count,
+            candidate_segment_count: u64::from(count > 0),
+            displayed_segment_count: u64::from(count > 0),
+            background_gap_count: u64::from(
+                reason == super::super::MobileRideSegmentStartReasonDto::BackgroundGap,
+            ),
+            canonical_start_sequence: Some(0),
+            canonical_end_sequence: count.checked_sub(1),
+            canonical_start_visible: count > 0,
+            canonical_end_visible: count > 0,
+            camera_region: None,
+            canonical_camera_region: None,
+            route_presence: if count > 0 {
+                super::super::MobileRideMapRoutePresenceDto::Visible
+            } else {
+                super::super::MobileRideMapRoutePresenceDto::EmptyRide
+            },
+            speed_colored_segments: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn map_route_lines_match_maplibre_schema_and_respect_continuity() {
+        let route = projection(
+            vec![
+                projected_point(7, -105.0, 40.0, false),
+                projected_point(7, -104.0, 41.0, true),
+                projected_point(7, -103.0, 42.0, false),
+            ],
+            super::super::MobileRideSegmentStartReasonDto::Resume,
+        );
+        assert_eq!(
+            mobile_map_route_projection_geojson(route, false),
+            "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[-105,40],[-104,41]]}}]}"
+        );
+    }
+
+    #[test]
+    fn singleton_markers_escape_free_metadata_and_use_empty_output_for_no_matches() {
+        let route = projection(
+            vec![projected_point(7, -105.0, 40.0, false)],
+            super::super::MobileRideSegmentStartReasonDto::BackgroundGap,
+        );
+        assert_eq!(
+            mobile_map_route_singletons_geojson(route.clone(), true),
+            "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"segmentId\":\"7\",\"startReason\":\"BACKGROUND_GAP\"},\"geometry\":{\"type\":\"Point\",\"coordinates\":[-105,40]}}]}"
+        );
+        assert_eq!(
+            mobile_map_route_projection_geojson(route, false),
+            cutout_ride_maps::EMPTY_FEATURE_COLLECTION
+        );
+    }
+
+    #[test]
+    fn point_and_charging_helpers_filter_invalid_coordinates_and_escape_ids() {
+        assert_eq!(
+            mobile_map_point_geojson(91.0, 0.0),
+            cutout_ride_maps::EMPTY_FEATURE_COLLECTION
+        );
+        assert_eq!(
+            mobile_map_point_geojson(40.0, -105.0),
+            "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Point\",\"coordinates\":[-105,40]}}]}"
+        );
+
+        let make_spot = |id: &str, latitude_degrees: f64| super::super::MobileChargingSpotDto {
+            id: id.to_owned(),
+            input: Some(super::super::MobileChargingInputDto {
+                coordinate: super::super::MobileMapCoordinateDto {
+                    latitude_degrees,
+                    longitude_degrees: -105.0,
+                },
+                access_note: String::new(),
+                cost: super::super::MobileChargingCostDto::Free,
+                name: None,
+                venue: None,
+                hours: None,
+                terms: None,
+                price: None,
+                supplies: Vec::new(),
+            }),
+            owned: false,
+            status: super::super::MobileChargingStatusDto::Published,
+            local_revision: 0,
+            remote_id: None,
+            remote_revision: 0,
+            change_sequence: 0,
+            verified_at_ms: None,
+            vote: None,
+            vote_revision: 0,
+            votes_up: 0,
+            votes_down: 0,
+            pending_operations: 0,
+            pending_vote: false,
+        };
+        assert_eq!(
+            mobile_map_charging_spots_geojson(
+                vec![make_spot("spot\"\\\n", 40.0), make_spot("invalid", 91.0)],
+                Some("spot\"\\\n".to_owned()),
+            ),
+            "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"spotId\":\"spot\\\"\\\\\\n\",\"selected\":true},\"geometry\":{\"type\":\"Point\",\"coordinates\":[-105,40]}}]}"
+        );
+        assert_eq!(
+            mobile_map_charging_spots_geojson(vec![make_spot("invalid", 91.0)], None),
+            cutout_ride_maps::EMPTY_FEATURE_COLLECTION
+        );
     }
 }

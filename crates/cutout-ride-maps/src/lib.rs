@@ -48,6 +48,11 @@ pub use elapsed_time::{
 };
 mod lifecycle;
 pub use lifecycle::{RideEvent, RideLifecycleState, TransitionError, ValidatedRideTransition};
+mod map_geojson;
+pub use map_geojson::{
+    EMPTY_FEATURE_COLLECTION, GeoJsonPoint, GeoJsonPointProperties, line_string_feature_collection,
+    point_feature_collection,
+};
 mod location;
 pub use location::{
     AdmittedLocationSample, LocationAdmission, LocationSample, LocationSource,
