@@ -78,18 +78,18 @@ private struct WristDashboard: View {
                             .foregroundStyle(WatchHorizonPalette.green)
                         Spacer()
                     }
-                    Text(notice.distance ?? (hasLegacyNoticeFields(notice) ? frame.distance : nil) ?? notice.body)
+                    Text(notice.distance ?? notice.body)
                         .font(.system(size: 32, weight: .bold, design: .rounded))
                         .foregroundStyle(WatchHorizonPalette.ink)
                         .minimumScaleFactor(0.55)
                         .lineLimit(1)
-                    if let duration = notice.duration ?? (hasLegacyNoticeFields(notice) ? frame.duration : nil) {
+                    if let duration = notice.duration {
                         HorizonMetricRow("Duration", duration)
                     }
-                    if let average = notice.average ?? (hasLegacyNoticeFields(notice) ? frame.average : nil) {
+                    if let average = notice.average {
                         HorizonMetricRow("Average", average)
                     }
-                    if let peak = notice.peak ?? (hasLegacyNoticeFields(notice) ? frame.peak : nil) {
+                    if let peak = notice.peak {
                         HorizonMetricRow("Top speed", peak)
                     }
                     Button("Dismiss") { link.notice = nil }
@@ -125,10 +125,6 @@ private struct WristDashboard: View {
                 .padding(.horizontal, 8)
             }
         }
-    }
-
-    private func hasLegacyNoticeFields(_ notice: WatchSnapshot.Notice) -> Bool {
-        notice.distance == nil && notice.duration == nil && notice.average == nil && notice.peak == nil
     }
 
     @ViewBuilder
@@ -410,10 +406,7 @@ struct WatchHorizonRideView: View {
             .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
             .accessibilityElement(children: .combine)
         } else {
-            let speedText =
-                frame.speedText
-                ?? frame.speed.map { $0.formatted(.number.precision(.fractionLength(0))) }
-                ?? "—"
+            let speedText = frame.speedText ?? "—"
             let unitBase = frame.unit
             let subtitle = frame.isBalancing ? "\(unitBase) · Balancing" : unitBase
             VStack(spacing: -4 * v) {
@@ -472,10 +465,7 @@ struct WatchHorizonRideView: View {
                     : (frame.wristPowerText == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
                 pairColumn(value: powerValue, label: "Power", color: powerColor, u: u)
             } else {
-                let marginValue =
-                    frame.marginText
-                    ?? frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0))))%" }
-                    ?? "—"
+                let marginValue = frame.marginText ?? "—"
                 pairColumn(
                     value: marginValue,
                     label: "\(frame.marginName) margin",
@@ -814,13 +804,9 @@ private struct WatchHorizonHeadroomDetailView: View {
     var body: some View {
         VStack(spacing: 8) {
             detailHeader(frame.marginName, color: color)
-            Text(
-                frame.marginText
-                    ?? frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0...1))))%" }
-                    ?? "—"
-            )
-            .font(.system(size: 44, weight: .semibold, design: .rounded))
-            .foregroundStyle(color)
+            Text(frame.marginText ?? "—")
+                .font(.system(size: 44, weight: .semibold, design: .rounded))
+                .foregroundStyle(color)
             SegmentedBarGauge(percent: frame.margin, color: color)
             Text("\(frame.marginName) headroom")
                 .font(.system(size: 14, weight: .medium, design: .rounded))
@@ -1041,7 +1027,7 @@ private struct AlertSettings: View {
                     }
                     HorizonMetricRow(
                         frame.marginName == "Duty" ? "Duty limit" : "PWM limit",
-                        frame.alarmLimitText ?? frame.alarmLimit.map { "\($0)%" }
+                        frame.alarmLimitText
                     )
                 }
                 Text("Change limits on iPhone.")

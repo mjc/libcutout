@@ -183,8 +183,6 @@ extension WatchSnapshot {
             case .stale, .unavailable: nil
             }
         showsWarningRing = wristProjection.showsWarningRing
-        criticalHeadroomPercent = nil
-        warningEvaluated = true
         if state == .live {
             footpad = Self.projectFootpad(t.footpad, vehicleKind: resolvedKind)
             isBalancing = projection.label == .balancing

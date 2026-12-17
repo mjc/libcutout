@@ -1005,7 +1005,7 @@ final class CutoutAppModel {
                         vehicleKind: kind
                     )
                 }.value
-                let loadedScene = try? await Task.detached(priority: .userInitiated) {
+                let loadedScene = try await Task.detached(priority: .userInitiated) {
                     try database.horizonScenePreferences(deviceIdentity: identity)
                 }.value
                 guard !Task.isCancelled,
@@ -1015,7 +1015,7 @@ final class CutoutAppModel {
                 else { return }
                 self.committedRideDisplayPreferencesByIdentity[identity] = loaded
                 self.rideDisplayPreferences = loaded
-                self.horizonScenePreferences = loadedScene ?? .init(season: .summer, skyTime: .sunset)
+                self.horizonScenePreferences = loadedScene
                 self.rideDisplayPreferencesError = nil
                 self.rideDisplayPreferencesLoadError = nil
                 self.isRideDisplayPreferencesLoading = false
@@ -1044,21 +1044,24 @@ final class CutoutAppModel {
         isDemoActive: Bool = false,
         freshReadingsAt: MonotonicMilliseconds? = nil
     ) -> MobileHorizonOperatingProjectionDto {
-        let isConnecting: Bool =
-            switch connectionPhase {
-            case .starting, .scanning, .connecting, .discoveringServices, .subscribing:
-                true
-            case .bluetoothPermissionDenied, .bluetoothUnavailable, .failed, .live:
-                false
+        let connectionState: MobileHorizonConnectionStateDto =
+            if isDemoTelemetryLost || isDemoActive {
+                .demo(isLost: isDemoTelemetryLost)
+            } else {
+                switch connectionPhase {
+                case .starting, .scanning, .connecting, .discoveringServices, .subscribing:
+                    .connecting
+                case .bluetoothPermissionDenied, .bluetoothUnavailable, .failed:
+                    .disconnected
+                case .live:
+                    if telemetry?.hasVisibleRideValues == true {
+                        .verifiedTelemetry(isStale: isStale)
+                    } else {
+                        .waitingForData
+                    }
+                }
             }
-        let condition = mobileDeriveHorizonConnectionCondition(
-            isDemoLost: isDemoTelemetryLost,
-            isDemoActive: isDemoActive,
-            isVerified: connectionPhase == .live,
-            isConnecting: isConnecting,
-            hasTelemetry: telemetry?.hasVisibleRideValues == true,
-            isStale: isStale
-        )
+        let condition = mobileResolveHorizonConnectionCondition(state: connectionState)
         let resolvedKind = mobileResolveHorizonVehicleKind(
             vehicleKind: vehicleKind,
             isRefloatPackage: isRefloatPackage,
@@ -1552,10 +1555,17 @@ final class CutoutAppModel {
         }
         let selectedDeviceStore = DevicePickerSelectionStore()
         let restoredDeviceSelection = await selectedDeviceStore.load()
-        let initialGarageVehicles =
-            (try? await Task.detached(priority: .userInitiated) {
+        let initialGarageVehicles: [MobileGarageVehicleDto]
+        let initialGarageError: String?
+        do {
+            initialGarageVehicles = try await Task.detached(priority: .userInitiated) {
                 try database.listGarageVehicles()
-            }.value) ?? []
+            }.value
+            initialGarageError = nil
+        } catch {
+            initialGarageVehicles = []
+            initialGarageError = "Garage snapshot failed: \(error.localizedDescription)"
+        }
         try Task.checkCancellation()
         #if DEBUG && os(iOS) && targetEnvironment(simulator)
             let websiteScreenshotRideFeed = try await CutoutWebsiteScreenshotFixture.prepareRideTrackingIfRequested(
@@ -1592,7 +1602,8 @@ final class CutoutAppModel {
             websiteScreenshotRideFeed: websiteScreenshotRideFeed,
             garageDatabase: database,
             usesDefaultPersistenceStore: true,
-            initialGarageVehicles: initialGarageVehicles
+            initialGarageVehicles: initialGarageVehicles,
+            initialGarageError: initialGarageError
         )
     }
 
@@ -1666,7 +1677,8 @@ final class CutoutAppModel {
         websiteScreenshotRideFeed: Task<Void, Never>? = nil,
         garageDatabase: RideDatabaseHandle? = nil,
         usesDefaultPersistenceStore: Bool = false,
-        initialGarageVehicles: [MobileGarageVehicleDto] = []
+        initialGarageVehicles: [MobileGarageVehicleDto] = [],
+        initialGarageError: String? = nil
     ) {
         let rideHistory = RideHistoryModel(
             stateProvider: rideHistoryQueryProvider ?? { core.rideMapStateHandle },
@@ -1698,6 +1710,7 @@ final class CutoutAppModel {
         self.garageDatabaseOverride = garageDatabase
         self.usesDefaultPersistenceStore = usesDefaultPersistenceStore
         self.garageVehicles = initialGarageVehicles
+        self.garageError = initialGarageError
         chargingStops = ChargingStopPromptModel(
             state: core.rideMapStateHandle, session: core.rideSessionStateHandle,
             now: { core.now().rawValue }
@@ -2704,12 +2717,17 @@ final class CutoutAppModel {
             return
         }
         if let platformIdentifier, let marker {
-            let markerMatches =
-                (try? core.rideSessionStateHandle
+            let markerMatches: Bool
+            do {
+                markerMatches = try core.rideSessionStateHandle
                     .rideSessionMarkerMatchesPlatformIdentifier(
                         marker: marker,
                         platformIdentifier: platformIdentifier
-                    )) == true
+                    )
+            } catch {
+                liveActivityError = .requestFailed
+                markerMatches = false
+            }
             permitsStoredDeviceAutoPairing = false
             if !markerMatches {
                 beginRideSessionRecovery(
@@ -2981,7 +2999,6 @@ final class CutoutAppModel {
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
         frame.authorized = phoneAlarmAuthorization.capability.canSchedule
         frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
-        frame.alarmLimit = phoneAlarmSettings.map { Int($0.pwmDutyPercent) }
         frame.alarmLimitText = phoneAlarmSettings.map {
             RideUnits.permillePercentText(Int64($0.pwmDutyPercent) * 10) + "%"
         }

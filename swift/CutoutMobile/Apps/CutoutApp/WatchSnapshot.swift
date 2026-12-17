@@ -77,12 +77,9 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var distance: String?
     var average: String?
     var peak: String?
-    var alarmLimit: Int?
     var alarmLimitText: String?
     var alarmsEnabled = false
     var authorized = false
-    var criticalHeadroomPercent: Double?
-    var warningEvaluated: Bool?
     var warningTitle: String?
     var warningCritical = false
     var resolvedHeadroomSeverity: HeadroomSeverity?
@@ -130,12 +127,9 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         distance: String? = nil,
         average: String? = nil,
         peak: String? = nil,
-        alarmLimit: Int? = nil,
         alarmLimitText: String? = nil,
         alarmsEnabled: Bool = false,
         authorized: Bool = false,
-        criticalHeadroomPercent: Double? = nil,
-        warningEvaluated: Bool? = nil,
         warningTitle: String? = nil,
         warningCritical: Bool = false,
         resolvedHeadroomSeverity: HeadroomSeverity? = nil,
@@ -171,12 +165,9 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.distance = distance
         self.average = average
         self.peak = peak
-        self.alarmLimit = alarmLimit
         self.alarmLimitText = alarmLimitText
         self.alarmsEnabled = alarmsEnabled
         self.authorized = authorized
-        self.criticalHeadroomPercent = criticalHeadroomPercent
-        self.warningEvaluated = warningEvaluated
         self.warningTitle = warningTitle
         self.warningCritical = warningCritical
         self.resolvedHeadroomSeverity = resolvedHeadroomSeverity
@@ -213,14 +204,11 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         distance = try c.decodeIfPresent(String.self, forKey: .distance)
         average = try c.decodeIfPresent(String.self, forKey: .average)
         peak = try c.decodeIfPresent(String.self, forKey: .peak)
-        alarmLimit = try c.decodeIfPresent(Int.self, forKey: .alarmLimit)
         alarmLimitText = try c.decodeIfPresent(String.self, forKey: .alarmLimitText)
         alarmsEnabled = try c.decodeIfPresent(Bool.self, forKey: .alarmsEnabled) ?? false
         authorized = try c.decodeIfPresent(Bool.self, forKey: .authorized) ?? false
         isParkedState = try c.decodeIfPresent(Bool.self, forKey: .isParkedState)
         isMovingState = try c.decodeIfPresent(Bool.self, forKey: .isMovingState)
-        criticalHeadroomPercent = try c.decodeIfPresent(Double.self, forKey: .criticalHeadroomPercent)
-        warningEvaluated = try c.decodeIfPresent(Bool.self, forKey: .warningEvaluated)
         warningTitle = try c.decodeIfPresent(String.self, forKey: .warningTitle)
         warningCritical = try c.decodeIfPresent(Bool.self, forKey: .warningCritical) ?? false
         resolvedHeadroomSeverity = try c.decodeIfPresent(HeadroomSeverity.self, forKey: .resolvedHeadroomSeverity)
@@ -249,20 +237,13 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    func headroomSeverity(for value: Double? = nil) -> HeadroomSeverity {
-        _ = value
-        return resolvedHeadroomSeverity ?? .healthy
+    func headroomSeverity() -> HeadroomSeverity {
+        resolvedHeadroomSeverity ?? .healthy
     }
 
     var activeWarning: (title: String, critical: Bool)? {
-        guard state == .live else { return nil }
-        if let warningTitle, !warningTitle.isEmpty {
-            return (warningTitle, warningCritical)
-        }
-        if warningEvaluated == true {
-            return nil
-        }
-        return nil
+        guard state == .live, let warningTitle, !warningTitle.isEmpty else { return nil }
+        return (warningTitle, warningCritical)
     }
 
     var wristPowerText: String? {

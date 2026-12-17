@@ -331,14 +331,17 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(warningFrame.activeWarning?.title, "Controller hot")
         XCTAssertEqual(warningFrame.activeWarning?.critical, true)
 
-        // Legacy payload missing newly added Horizon properties still decodes cleanly.
+        // Legacy payload missing newly added Horizon properties or carrying removed compatibility keys still decodes cleanly.
         let legacyJson =
-            #"{"sent":100,"expires":102,"state":"live","speed":24,"unit":"mph","battery":76,"margin":38,"marginName":"PWM","recording":true,"alarmsEnabled":false,"authorized":false}"#
+            #"{"sent":100,"expires":102,"state":"live","speed":24,"unit":"mph","battery":76,"margin":38,"marginName":"PWM","recording":true,"alarmLimit":70,"alarmsEnabled":false,"authorized":false,"criticalHeadroomPercent":10,"warningEvaluated":true}"#
         let decoded = try JSONDecoder().decode(WatchSnapshot.self, from: Data(legacyJson.utf8))
         XCTAssertEqual(decoded.rideMode, .balance)
         XCTAssertNil(decoded.footpad)
         XCTAssertFalse(decoded.isBalancing)
         XCTAssertFalse(decoded.warningCritical)
+        XCTAssertNil(decoded.resolvedHeadroomSeverity)
+        XCTAssertEqual(decoded.headroomSeverity(), .healthy)
+        XCTAssertNil(decoded.activeWarning)
     }
 
     @MainActor
@@ -596,22 +599,30 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertTrue(chargeModeFrame.hasComplicationReading(for: .speed))
         XCTAssertFalse(chargeModeFrame.hasComplicationReading(for: .margin))
 
-        // Evaluated headroom thresholds prevent Watch alarmLimit from adding un-emitted warnings.
+        // Evaluated headroom thresholds and Rust display strings drive Watch severity, ring, and labels.
         var evaluatedHealthy = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
-        evaluatedHealthy.alarmLimit = 70  // 30% duty headroom limit
         evaluatedHealthy.setTelemetry(
             .init(
                 telemetry: TelemetrySnapshot(
                     at: .init(4900),
+                    speed: .init(value: 5_000),
+                    speedObservedAt: .init(4900),
                     pwmObservedAt: .init(4900), pwm: .init(permille: 750))  // 25% headroom
             ),
             now: .init(5000),
             board: true,
             vehicleKind: .onewheel,
-            alarmThresholdPermille: 100  // 10% critical visual preference
+            alarmThresholdPermille: 100,  // 10% critical visual preference
+            legacyAlarmLimitPercent: 70
         )
         XCTAssertNil(evaluatedHealthy.activeWarning)
+        XCTAssertEqual(evaluatedHealthy.resolvedHeadroomSeverity, .healthy)
         XCTAssertEqual(evaluatedHealthy.headroomSeverity(), .healthy)
+        XCTAssertEqual(evaluatedHealthy.showsWarningRing, false)
+        XCTAssertEqual(
+            evaluatedHealthy.speedText,
+            rideSpeedDisplayForUnits(millimetresPerSecond: 5_000, useMetricUnits: false).text)
+        XCTAssertEqual(evaluatedHealthy.marginText, ridePermillePercentLabel(permille: 250).text + "%")
 
         var evaluatedCaution = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
         evaluatedCaution.setTelemetry(
@@ -627,21 +638,51 @@ final class WatchSnapshotTests: XCTestCase {
         )
         XCTAssertEqual(evaluatedCaution.activeWarning?.title, "Duty caution")
         XCTAssertEqual(evaluatedCaution.activeWarning?.critical, false)
+        XCTAssertEqual(evaluatedCaution.resolvedHeadroomSeverity, .caution)
         XCTAssertEqual(evaluatedCaution.headroomSeverity(), .caution)
+        XCTAssertEqual(evaluatedCaution.showsWarningRing, false)
 
-        // Memberwise init preserves criticalHeadroomPercent and warningEvaluated.
-        let directEvaluated = WatchSnapshot(
+        var legacyLimitCaution = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        legacyLimitCaution.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900),
+                    pwmObservedAt: .init(4900), pwm: .init(permille: 750))  // 25% headroom
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel,
+            legacyAlarmLimitPercent: 70  // 30% duty headroom limit -> 25% is alarm in legacy policy
+        )
+        XCTAssertEqual(legacyLimitCaution.activeWarning?.title, "Duty low")
+        XCTAssertEqual(legacyLimitCaution.activeWarning?.critical, true)
+        XCTAssertEqual(legacyLimitCaution.resolvedHeadroomSeverity, .critical)
+        XCTAssertEqual(legacyLimitCaution.headroomSeverity(), .critical)
+        XCTAssertEqual(legacyLimitCaution.showsWarningRing, true)
+
+        // Canonical snapshot preserves explicit typed severity, display strings, and ring state across Codable.
+        let canonical = WatchSnapshot(
             sent: now,
             expires: now.addingTimeInterval(30),
             state: .live,
-            margin: 35,
-            alarmLimit: 50,
-            criticalHeadroomPercent: 10,
-            warningEvaluated: true
+            speed: 18.0,
+            speedText: "18.0",
+            margin: 22.0,
+            marginText: "22%",
+            alarmLimitText: "80%",
+            warningTitle: "Duty caution",
+            warningCritical: false,
+            resolvedHeadroomSeverity: .caution,
+            showsWarningRing: true
         )
-        XCTAssertEqual(directEvaluated.criticalHeadroomPercent, 10)
-        XCTAssertEqual(directEvaluated.warningEvaluated, true)
-        XCTAssertNil(directEvaluated.activeWarning)
-        XCTAssertEqual(directEvaluated.headroomSeverity(), .healthy)
+        let roundTripped = try JSONDecoder().decode(WatchSnapshot.self, from: JSONEncoder().encode(canonical))
+        XCTAssertEqual(roundTripped, canonical)
+        XCTAssertEqual(roundTripped.activeWarning?.title, "Duty caution")
+        XCTAssertEqual(roundTripped.activeWarning?.critical, false)
+        XCTAssertEqual(roundTripped.headroomSeverity(), .caution)
+        XCTAssertEqual(roundTripped.showsWarningRing, true)
+        XCTAssertEqual(roundTripped.speedText, "18.0")
+        XCTAssertEqual(roundTripped.marginText, "22%")
+        XCTAssertEqual(roundTripped.alarmLimitText, "80%")
     }
 }

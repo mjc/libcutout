@@ -3551,20 +3551,19 @@ final class CutoutAppModelTests: XCTestCase {
         )
         driver.emitPhase(.subscribing)
         driver.emitPhase(.live)
-        for _ in 0..<200 {
-            if driver.rideSessionStateHandle.rideSessionSnapshot().phase == .active { break }
-            await Task.yield()
+        await Self.waitUntil("live activity reaches active before bluetooth unavailability") {
+            driver.rideSessionStateHandle.rideSessionSnapshot().phase == .active
         }
         XCTAssertEqual(driver.rideSessionStateHandle.rideSessionSnapshot().phase, .active)
         driver.emitPhase(.bluetoothUnavailable(rawState: 4))
 
-        for _ in 0..<200 {
+        await Self.waitUntil("live activity ends after bluetooth unavailability") {
             if case .ended(reason: .unrecoverableSessionFailure) = driver.rideSessionStateHandle.rideSessionSnapshot()
                 .phase
             {
-                break
+                return true
             }
-            await Task.yield()
+            return false
         }
 
         let endReason = await manager.lastEndReason
@@ -3594,15 +3593,14 @@ final class CutoutAppModelTests: XCTestCase {
         )
         driver.emitPhase(.subscribing)
         driver.emitPhase(.live)
-        for _ in 0..<200 {
-            if driver.rideSessionStateHandle.rideSessionSnapshot().phase == .active { break }
-            await Task.yield()
+        await Self.waitUntil("live activity reaches active before connect failure") {
+            driver.rideSessionStateHandle.rideSessionSnapshot().phase == .active
         }
 
         driver.emitPhase(.failed(.connectFailed("retries exhausted")))
-        for _ in 0..<200 {
-            if case .ended = driver.rideSessionStateHandle.rideSessionSnapshot().phase { break }
-            await Task.yield()
+        await Self.waitUntil("live activity ends after reconnect exhausted") {
+            if case .ended = driver.rideSessionStateHandle.rideSessionSnapshot().phase { return true }
+            return false
         }
 
         let endReason = await manager.lastEndReason
