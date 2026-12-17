@@ -66,6 +66,41 @@ bounded_setting!(
     MusicEffect,
     "Controller microphone effect index (0..=7), independent of phone audio."
 );
+
+impl MelkMusicEffect {
+    /// All supported controller microphone effect indices in wire order (`0..=7`).
+    pub const ALL: [Self; 8] = [
+        Self(0),
+        Self(1),
+        Self(2),
+        Self(3),
+        Self(4),
+        Self(5),
+        Self(6),
+        Self(7),
+    ];
+
+    /// Returns the controller microphone effect wire offset (`0..=7`).
+    #[must_use]
+    pub const fn id(self) -> u8 {
+        self.0
+    }
+
+    /// Returns the shared localization catalog key for this microphone effect.
+    #[must_use]
+    pub const fn localization_key(self) -> &'static str {
+        match self.0 {
+            0 => "lighting.music.effect.flow_flash",
+            1 => "lighting.music.effect.flash",
+            2 => "lighting.music.effect.rainbow",
+            3 => "lighting.music.effect.snake",
+            4 => "lighting.music.effect.rainbow_2",
+            5 => "lighting.music.effect.pulse",
+            6 => "lighting.music.effect.flow",
+            _ => "lighting.music.effect.pulse_2",
+        }
+    }
+}
 bounded_setting!(
     MelkSensitivity,
     100,
@@ -196,4 +231,34 @@ pub enum MelkControl {
     Schedule(MelkSchedule),
     /// Synchronize the controller's local clock.
     Clock(MelkClock),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MelkMusicEffect;
+
+    #[test]
+    fn music_effects_expose_wire_ids_and_localization_keys_in_order() {
+        let entries: Vec<(u8, &str)> = MelkMusicEffect::ALL
+            .into_iter()
+            .map(|effect| (effect.id(), effect.localization_key()))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![
+                (0, "lighting.music.effect.flow_flash"),
+                (1, "lighting.music.effect.flash"),
+                (2, "lighting.music.effect.rainbow"),
+                (3, "lighting.music.effect.snake"),
+                (4, "lighting.music.effect.rainbow_2"),
+                (5, "lighting.music.effect.pulse"),
+                (6, "lighting.music.effect.flow"),
+                (7, "lighting.music.effect.pulse_2"),
+            ]
+        );
+        for effect in MelkMusicEffect::ALL {
+            assert_eq!(effect.id(), effect.value());
+            assert_eq!(MelkMusicEffect::try_from(effect.id()), Ok(effect));
+        }
+    }
 }

@@ -44,6 +44,22 @@ enum RestoredConnection {
     Disconnected,
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum MelkCommandStatus {
+    #[default]
+    Idle = 0,
+    Requested = 1,
+    Confirmed = 2,
+    Unconfirmed = 3,
+}
+
+impl MelkCommandStatus {
+    const fn as_u8(self) -> u8 {
+        self as u8
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionReducer {
     state: LightingSessionState,
@@ -64,7 +80,7 @@ pub struct SessionReducer {
     initialization: VecDeque<LightingWrite>,
     writes: VecDeque<LightingWrite>,
     timer: Option<LightingTimer>,
-    command_status: u8,
+    command_status: MelkCommandStatus,
     actions: VecDeque<LightingSessionAction>,
     records: VecDeque<String>,
     notifications: VecDeque<Vec<u8>>,
@@ -93,7 +109,7 @@ impl Default for SessionReducer {
             initialization: VecDeque::new(),
             writes: VecDeque::new(),
             timer: None,
-            command_status: 0,
+            command_status: MelkCommandStatus::Idle,
             actions: VecDeque::new(),
             records: VecDeque::new(),
             notifications: VecDeque::new(),
@@ -125,7 +141,7 @@ impl SessionReducer {
         self.selected_identifier = None;
         self.selected_name = None;
         self.timer = None;
-        self.command_status = 0;
+        self.command_status = MelkCommandStatus::Idle;
         self.transition(LightingSessionState::Idle);
     }
 
@@ -147,7 +163,7 @@ impl SessionReducer {
             },
             platform_identifier: self.selected_identifier.clone(),
             name: self.selected_name.clone(),
-            command_status: self.command_status,
+            command_status: self.command_status.as_u8(),
             notification_ready: self.gatt == GattState::Subscribed,
         }
     }
@@ -168,8 +184,8 @@ impl SessionReducer {
             }
         } else {
             self.timer = None;
-            if self.command_status == 1 {
-                self.command_status = 3;
+            if self.command_status == MelkCommandStatus::Requested {
+                self.command_status = MelkCommandStatus::Unconfirmed;
             }
             self.writes.clear();
             self.reset_initialization();
@@ -465,7 +481,7 @@ impl SessionReducer {
             self.writes.retain(|item| !is_coalescible_color_write(item));
         }
         self.writes.extend(writes);
-        self.command_status = 1;
+        self.command_status = MelkCommandStatus::Requested;
         true
     }
 
@@ -873,16 +889,16 @@ impl SessionReducer {
     }
 
     pub fn mark_last_command_confirmed(&mut self) -> bool {
-        if self.command_status != 1 || !self.writes.is_empty() {
+        if self.command_status != MelkCommandStatus::Requested || !self.writes.is_empty() {
             return false;
         }
-        self.command_status = 2;
+        self.command_status = MelkCommandStatus::Confirmed;
         true
     }
 
     pub fn mark_last_command_unconfirmed(&mut self) {
-        if self.command_status == 1 {
-            self.command_status = 3;
+        if self.command_status == MelkCommandStatus::Requested {
+            self.command_status = MelkCommandStatus::Unconfirmed;
         }
     }
 
@@ -927,4 +943,43 @@ fn is_coalescible_color_write(write: &LightingWrite) -> bool {
         && write.payload[2] == 5
         && write.payload[3] == 3
         && write.payload[8] == 0xef
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_status_enum_preserves_wire_discriminants_and_transitions() {
+        assert_eq!(MelkCommandStatus::Idle.as_u8(), 0);
+        assert_eq!(MelkCommandStatus::Requested.as_u8(), 1);
+        assert_eq!(MelkCommandStatus::Confirmed.as_u8(), 2);
+        assert_eq!(MelkCommandStatus::Unconfirmed.as_u8(), 3);
+
+        let mut reducer = SessionReducer::default();
+        assert_eq!(reducer.snapshot().command_status, 0);
+        reducer.state = LightingSessionState::Ready;
+        let write = LightingWrite {
+            characteristic: cutout_protocols::MELK_WRITE_CHANNEL.as_uuid(),
+            payload: vec![0x7e, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0xef],
+            mode: LightingWriteMode::WithoutResponse,
+            confirmation_characteristic: cutout_protocols::MELK_NOTIFY_CHANNEL.as_uuid(),
+            minimum_interval_ms: Some(50),
+        };
+        assert!(reducer.queue_write(write.clone()));
+        assert_eq!(reducer.snapshot().command_status, 1);
+        reducer.drain_writes(true);
+        assert!(reducer.mark_last_command_confirmed());
+        assert_eq!(reducer.snapshot().command_status, 2);
+
+        assert!(reducer.queue_write(write.clone()));
+        assert_eq!(reducer.snapshot().command_status, 1);
+        reducer.mark_last_command_unconfirmed();
+        assert_eq!(reducer.snapshot().command_status, 3);
+
+        assert!(reducer.queue_write(write));
+        assert_eq!(reducer.snapshot().command_status, 1);
+        reducer.stop();
+        assert_eq!(reducer.snapshot().command_status, 3);
+    }
 }

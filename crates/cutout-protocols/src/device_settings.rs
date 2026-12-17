@@ -1127,6 +1127,239 @@ fn control_value(control: SettingControl, raw: i64) -> Option<DeviceSettingValue
     }
 }
 
+/// Formats a fixed-point setting value as a canonical plain decimal string.
+///
+/// Matches `BigDecimal.valueOf(value, precision).toPlainString()` with no
+/// floating-point rounding or scientific notation.
+#[must_use]
+pub fn setting_number_format_fixed(value: i32, precision: u8) -> String {
+    if precision == 0 {
+        return value.to_string();
+    }
+    let digits = value.unsigned_abs().to_string();
+    let precision = usize::from(precision);
+    let sign_len = usize::from(value < 0);
+    let mut formatted = String::with_capacity(sign_len + digits.len().max(precision + 1) + 1);
+    if value < 0 {
+        formatted.push('-');
+    }
+    if digits.len() <= precision {
+        formatted.push_str("0.");
+        for _ in 0..(precision - digits.len()) {
+            formatted.push('0');
+        }
+        formatted.push_str(&digits);
+    } else {
+        let split = digits.len() - precision;
+        for (index, ch) in digits.chars().enumerate() {
+            if index == split {
+                formatted.push('.');
+            }
+            formatted.push(ch);
+        }
+    }
+    formatted
+}
+
+/// Parses a trimmed fixed-point decimal string into raw `i32` units without floating-point loss.
+///
+/// Accepts optional leading/trailing whitespace, an optional `+` or `-` sign, and an optional
+/// decimal point. Rejects non-ASCII-digit characters, empty inputs, lone signs/dots, extra
+/// non-zero digits past `precision`, and values outside `i32`.
+#[must_use]
+pub fn setting_number_parse_fixed(text: &str, precision: u8) -> Option<i32> {
+    let trimmed = text.trim();
+    let (negative, unsigned) = if let Some(rest) = trimmed.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = trimmed.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, trimmed)
+    };
+    let (whole, frac) = match unsigned.split_once('.') {
+        Some((whole, frac)) => (whole, Some(frac)),
+        None => (unsigned, None),
+    };
+    if !whole.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if let Some(frac) = frac
+        && !frac.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    if whole.is_empty() && frac.is_none_or(str::is_empty) {
+        return None;
+    }
+
+    let precision = usize::from(precision);
+    let mut magnitude: i64 = 0;
+    for byte in whole.bytes() {
+        magnitude = magnitude
+            .checked_mul(10)?
+            .checked_add(i64::from(byte - b'0'))?;
+    }
+    if let Some(frac) = frac {
+        for (index, byte) in frac.bytes().enumerate() {
+            if index < precision {
+                magnitude = magnitude
+                    .checked_mul(10)?
+                    .checked_add(i64::from(byte - b'0'))?;
+            } else if byte != b'0' {
+                return None;
+            }
+        }
+        for _ in frac.len()..precision {
+            magnitude = magnitude.checked_mul(10)?;
+        }
+    } else {
+        for _ in 0..precision {
+            magnitude = magnitude.checked_mul(10)?;
+        }
+    }
+
+    let signed = if negative {
+        magnitude.checked_neg()?
+    } else {
+        magnitude
+    };
+    i32::try_from(signed).ok()
+}
+
+/// Returns the bounded `1..=10_000` slider tick count for a numeric setting range.
+#[must_use]
+pub fn setting_number_slider_maximum(minimum: i32, maximum: i32, editor_step: u32) -> u16 {
+    let range = i128::from(maximum) - i128::from(minimum);
+    if range <= 0 {
+        return 1;
+    }
+    let editor_step = i128::from(editor_step.max(1));
+    let ticks = ((range + editor_step - 1) / editor_step).clamp(1, 10_000);
+    u16::try_from(ticks).unwrap_or(10_000)
+}
+
+/// Maps a raw numeric setting value onto the bounded `0..=slider_maximum` slider tick position.
+#[must_use]
+pub fn setting_number_slider_progress(
+    minimum: i32,
+    maximum: i32,
+    editor_step: u32,
+    value: i32,
+) -> u16 {
+    let min = i128::from(minimum);
+    let range = i128::from(maximum) - min;
+    if range <= 0 {
+        return 0;
+    }
+    let step = i128::from(editor_step.max(1));
+    let ticks_u16 = setting_number_slider_maximum(minimum, maximum, editor_step);
+    let ticks = i128::from(ticks_u16);
+    let max_index = (range + step - 1) / step;
+    let offset = (i128::from(value) - min).max(0);
+    let index = (offset + step / 2) / step;
+    let progress = ((index * ticks + max_index / 2) / max_index).clamp(0, ticks);
+    u16::try_from(progress).unwrap_or(ticks_u16)
+}
+
+/// Maps a slider tick position in `0..=slider_maximum` back to a bounded numeric setting value.
+#[must_use]
+pub fn setting_number_slider_value(
+    minimum: i32,
+    maximum: i32,
+    editor_step: u32,
+    progress: u16,
+) -> i32 {
+    let min = i128::from(minimum);
+    let max = i128::from(maximum);
+    let range = max - min;
+    if range <= 0 {
+        return maximum;
+    }
+    let step = i128::from(editor_step.max(1));
+    let ticks = i128::from(setting_number_slider_maximum(minimum, maximum, editor_step));
+    let max_index = (range + step - 1) / step;
+    let clamped_progress = i128::from(progress).clamp(0, ticks);
+    let index = (clamped_progress * max_index + ticks / 2) / ticks;
+    let value = (min + index * step).clamp(min, max);
+    i32::try_from(value).unwrap_or(maximum)
+}
+
+/// Steps a numeric setting along its wire-representable lattice (`minimum + k * step`).
+///
+/// When `current` is `None` (representing an explicitly disabled numeric setting), stepping
+/// falls back to `minimum`. Off-lattice values snap to the next or prior wire step in the
+/// requested direction without leaving `minimum..=maximum`.
+#[must_use]
+pub fn setting_number_step(
+    minimum: i32,
+    maximum: i32,
+    step: u32,
+    editor_step: u32,
+    current: Option<i32>,
+    increasing: bool,
+) -> i32 {
+    let Some(current_value) = current else {
+        return minimum;
+    };
+    if step == 0 || editor_step == 0 || minimum > maximum {
+        return current_value;
+    }
+    let lower = i128::from(minimum);
+    let wire_step = i128::from(step);
+    let editor_increment = i128::from(editor_step);
+    let last_index = (i128::from(maximum) - lower) / wire_step;
+    let offset = i128::from(current_value) - lower;
+    let representable = offset >= 0 && offset % wire_step == 0;
+    let index = if representable {
+        if increasing {
+            let target = offset + editor_increment;
+            if target <= 0 {
+                0
+            } else {
+                (target + wire_step - 1) / wire_step
+            }
+        } else {
+            let target = offset - editor_increment;
+            if target < 0 { 0 } else { target / wire_step }
+        }
+    } else if increasing {
+        if offset < 0 {
+            0
+        } else {
+            (offset + wire_step - 1) / wire_step
+        }
+    } else if offset <= 0 {
+        0
+    } else {
+        (offset - 1) / wire_step
+    };
+    let next = lower + index.clamp(0, last_index) * wire_step;
+    i32::try_from(next).unwrap_or(minimum)
+}
+
+/// Converts a fixed-point speed (`value * 10^-precision` km/h) to `mm/s` using exact integer
+/// half-away-from-zero rounding.
+///
+/// Computes `(value * 2500) / (9 * 10^precision)` without floating-point arithmetic, returning
+/// `None` when the converted speed does not fit in `i32`.
+#[must_use]
+pub fn setting_number_kph_to_mm_per_s(value: i32, precision: u8) -> Option<i32> {
+    let Some(scale) = 10_u128.checked_pow(u32::from(precision)) else {
+        return Some(0);
+    };
+    let Some(denom) = 9_u128.checked_mul(scale) else {
+        return Some(0);
+    };
+    let abs_val = u128::from(value.unsigned_abs());
+    let magnitude = (abs_val * 2_500 + denom / 2) / denom;
+    let signed = if value < 0 {
+        i128::try_from(magnitude).ok()?.checked_neg()?
+    } else {
+        i128::try_from(magnitude).ok()?
+    };
+    i32::try_from(signed).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1844,5 +2077,97 @@ mod tests {
         assert!(control.accepts(DeviceSettingValue::Number(20)));
         assert!(!control.accepts(DeviceSettingValue::Number(9)));
         assert!(!control.accepts(DeviceSettingValue::Number(1_001)));
+    }
+
+    #[test]
+    fn setting_number_format_and_parse_fixed_preserve_exact_decimals() {
+        assert_eq!(setting_number_format_fixed(0, 0), "0");
+        assert_eq!(setting_number_format_fixed(0, 2), "0.00");
+        assert_eq!(setting_number_format_fixed(5, 2), "0.05");
+        assert_eq!(setting_number_format_fixed(-5, 2), "-0.05");
+        assert_eq!(setting_number_format_fixed(-120, 1), "-12.0");
+        assert_eq!(setting_number_format_fixed(1234, 2), "12.34");
+        assert_eq!(setting_number_format_fixed(i32::MIN, 0), "-2147483648");
+        assert_eq!(setting_number_format_fixed(i32::MIN, 2), "-21474836.48");
+        assert_eq!(setting_number_format_fixed(i32::MAX, 10), "0.2147483647");
+
+        assert_eq!(setting_number_parse_fixed("0", 0), Some(0));
+        assert_eq!(setting_number_parse_fixed("  +0.05  ", 2), Some(5));
+        assert_eq!(setting_number_parse_fixed("-0.05", 2), Some(-5));
+        assert_eq!(setting_number_parse_fixed("-12.0", 1), Some(-120));
+        assert_eq!(setting_number_parse_fixed("-12", 1), Some(-120));
+        assert_eq!(setting_number_parse_fixed("1.20", 1), Some(12));
+        assert_eq!(setting_number_parse_fixed("1.25", 1), None);
+        assert_eq!(setting_number_parse_fixed(".5", 2), Some(50));
+        assert_eq!(setting_number_parse_fixed("-.5", 2), Some(-50));
+        assert_eq!(setting_number_parse_fixed("5.", 1), Some(50));
+        assert_eq!(
+            setting_number_parse_fixed("-21474836.48", 2),
+            Some(i32::MIN)
+        );
+        assert_eq!(setting_number_parse_fixed("21474836.48", 2), None);
+        assert_eq!(
+            setting_number_parse_fixed("000000000000000000000005.00", 2),
+            Some(500)
+        );
+        assert_eq!(setting_number_parse_fixed("", 0), None);
+        assert_eq!(setting_number_parse_fixed("   ", 2), None);
+        assert_eq!(setting_number_parse_fixed(".", 2), None);
+        assert_eq!(setting_number_parse_fixed("+", 2), None);
+        assert_eq!(setting_number_parse_fixed("-", 2), None);
+        assert_eq!(setting_number_parse_fixed("1.2.3", 2), None);
+        assert_eq!(setting_number_parse_fixed("1e2", 0), None);
+    }
+
+    #[test]
+    fn setting_number_slider_math_matches_bounded_ticks() {
+        assert_eq!(setting_number_slider_maximum(10, 10, 1), 1);
+        assert_eq!(setting_number_slider_maximum(20, 10, 1), 1);
+        assert_eq!(setting_number_slider_maximum(0, 100, 0), 100);
+        assert_eq!(setting_number_slider_maximum(0, 100, 3), 34);
+        assert_eq!(setting_number_slider_maximum(0, 50_000, 1), 10_000);
+
+        assert_eq!(setting_number_slider_progress(10, 10, 1, 10), 0);
+        assert_eq!(setting_number_slider_progress(0, 100, 10, -5), 0);
+        assert_eq!(setting_number_slider_progress(0, 100, 10, 50), 5);
+        assert_eq!(setting_number_slider_progress(0, 100, 10, 150), 10);
+        assert_eq!(setting_number_slider_progress(0, 100, 3, 100), 33);
+
+        assert_eq!(setting_number_slider_value(0, 100, 10, 0), 0);
+        assert_eq!(setting_number_slider_value(0, 100, 10, 5), 50);
+        assert_eq!(setting_number_slider_value(0, 100, 10, 10), 100);
+        assert_eq!(setting_number_slider_value(0, 100, 10, 99), 100);
+        assert_eq!(setting_number_slider_value(0, 100, 3, 34), 100);
+        assert_eq!(setting_number_slider_value(10, 10, 1, 0), 10);
+    }
+
+    #[test]
+    fn setting_number_step_handles_disabled_lattice_and_off_lattice_snapping() {
+        assert_eq!(setting_number_step(50, 1000, 10, 50, None, true), 50);
+        assert_eq!(setting_number_step(50, 1000, 10, 50, None, false), 50);
+
+        assert_eq!(setting_number_step(0, 100, 10, 3, Some(11), false), 10);
+        assert_eq!(setting_number_step(0, 100, 10, 3, Some(18), true), 20);
+        assert_eq!(setting_number_step(0, 100, 10, 3, Some(10), true), 20);
+        assert_eq!(setting_number_step(0, 100, 10, 3, Some(20), false), 10);
+        assert_eq!(setting_number_step(10, 100, 10, 15, Some(10), true), 30);
+        assert_eq!(setting_number_step(10, 100, 10, 10, Some(10), false), 10);
+        assert_eq!(setting_number_step(10, 100, 10, 10, Some(100), true), 100);
+        assert_eq!(setting_number_step(-15, 15, 1, 1, Some(-20), true), -15);
+        assert_eq!(setting_number_step(-15, 15, 1, 1, Some(20), false), 15);
+        assert_eq!(setting_number_step(0, 100, 0, 10, Some(42), true), 42);
+    }
+
+    #[test]
+    fn setting_number_kph_to_mm_per_s_rounds_half_away_from_zero() {
+        assert_eq!(setting_number_kph_to_mm_per_s(0, 0), Some(0));
+        assert_eq!(setting_number_kph_to_mm_per_s(18, 1), Some(500));
+        assert_eq!(setting_number_kph_to_mm_per_s(-18, 1), Some(-500));
+        assert_eq!(setting_number_kph_to_mm_per_s(250, 1), Some(6_944));
+        assert_eq!(setting_number_kph_to_mm_per_s(9, 3), Some(3));
+        assert_eq!(setting_number_kph_to_mm_per_s(-9, 3), Some(-3));
+        assert_eq!(setting_number_kph_to_mm_per_s(i32::MAX, 0), None);
+        assert_eq!(setting_number_kph_to_mm_per_s(i32::MIN, 0), None);
+        assert_eq!(setting_number_kph_to_mm_per_s(100, 50), Some(0));
     }
 }

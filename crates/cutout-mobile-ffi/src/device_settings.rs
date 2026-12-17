@@ -7,7 +7,9 @@ use cutout_core::{
 use cutout_protocols::{
     DeviceSettingRequestError, DeviceSettingsSnapshot, SettingAccess, SettingApplyEffect,
     SettingCompletionStrategy, SettingControl, SettingDescriptor, SettingGroup, SettingUnit,
-    SettingsRequestError,
+    SettingsRequestError, setting_number_format_fixed, setting_number_kph_to_mm_per_s,
+    setting_number_parse_fixed, setting_number_slider_maximum, setting_number_slider_progress,
+    setting_number_slider_value, setting_number_step,
 };
 
 use crate::{
@@ -819,6 +821,76 @@ impl CutoutSessionStateHandle {
             cutout_core::MonotonicTimestamp::new(monotonic_ms),
         )
     }
+}
+
+/// Formats a fixed-point setting integer as a plain decimal string.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_setting_format_fixed(value: i32, precision: u8) -> String {
+    setting_number_format_fixed(value, precision)
+}
+
+/// Parses a trimmed fixed-point decimal string into raw `i32` units without floating-point loss.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI string inputs are owned"
+)]
+pub fn mobile_setting_parse_fixed(text: String, precision: u8) -> Option<i32> {
+    setting_number_parse_fixed(&text, precision)
+}
+
+/// Returns the bounded `1..=10_000` slider tick maximum for a numeric setting range.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_setting_slider_maximum(minimum: i32, maximum: i32, editor_step: u32) -> u16 {
+    setting_number_slider_maximum(minimum, maximum, editor_step)
+}
+
+/// Maps a numeric setting value onto the bounded `0..=slider_maximum` slider tick position.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_setting_slider_progress(
+    minimum: i32,
+    maximum: i32,
+    editor_step: u32,
+    value: i32,
+) -> u16 {
+    setting_number_slider_progress(minimum, maximum, editor_step, value)
+}
+
+/// Maps a slider tick position back to a bounded numeric setting value.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_setting_slider_value(
+    minimum: i32,
+    maximum: i32,
+    editor_step: u32,
+    progress: u16,
+) -> i32 {
+    setting_number_slider_value(minimum, maximum, editor_step, progress)
+}
+
+/// Steps a numeric setting along its wire lattice (`None` current represents Disabled -> minimum).
+#[uniffi::export]
+#[must_use]
+pub fn mobile_setting_step_number(
+    minimum: i32,
+    maximum: i32,
+    step: u32,
+    editor_step: u32,
+    current: Option<i32>,
+    increasing: bool,
+) -> i32 {
+    setting_number_step(minimum, maximum, step, editor_step, current, increasing)
+}
+
+/// Converts a fixed-point `km/h` value (`value * 10^-precision`) to `mm/s` with half-away-from-zero rounding.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_setting_kph_to_mm_per_s(value: i32, precision: u8) -> Option<i32> {
+    setting_number_kph_to_mm_per_s(value, precision)
 }
 
 #[cfg(test)]
@@ -1995,5 +2067,34 @@ mod tests {
             MobileSettingApplyEffectDto::RestartRequired,
             SettingApplyEffect::RestartRequired.into()
         );
+    }
+
+    #[test]
+    fn numeric_setting_math_wrappers_forward_exact_rust_semantics() {
+        assert_eq!(mobile_setting_format_fixed(5, 2), "0.05");
+        assert_eq!(mobile_setting_format_fixed(-5, 2), "-0.05");
+        assert_eq!(mobile_setting_format_fixed(-120, 1), "-12.0");
+
+        assert_eq!(mobile_setting_parse_fixed(" -12.0 ".into(), 1), Some(-120));
+        assert_eq!(mobile_setting_parse_fixed("1.25".into(), 1), None);
+        assert_eq!(mobile_setting_parse_fixed("bad".into(), 0), None);
+
+        assert_eq!(mobile_setting_slider_maximum(0, 100, 3), 34);
+        assert_eq!(mobile_setting_slider_progress(0, 100, 10, 50), 5);
+        assert_eq!(mobile_setting_slider_value(0, 100, 10, 5), 50);
+
+        assert_eq!(mobile_setting_step_number(50, 1000, 10, 50, None, true), 50);
+        assert_eq!(
+            mobile_setting_step_number(0, 100, 10, 3, Some(11), false),
+            10
+        );
+        assert_eq!(
+            mobile_setting_step_number(0, 100, 10, 3, Some(18), true),
+            20
+        );
+
+        assert_eq!(mobile_setting_kph_to_mm_per_s(18, 1), Some(500));
+        assert_eq!(mobile_setting_kph_to_mm_per_s(-9, 3), Some(-3));
+        assert_eq!(mobile_setting_kph_to_mm_per_s(i32::MAX, 0), None);
     }
 }
