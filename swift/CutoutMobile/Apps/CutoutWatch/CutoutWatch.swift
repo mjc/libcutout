@@ -257,31 +257,29 @@ struct WatchHorizonRideView: View {
 
             VStack(spacing: 0) {
                 headerRow(u: max(0.76, u))
-                    .padding(.top, 2 * v)
+                    .padding(.top, 0)
                     .padding(.horizontal, 10 * u)
 
-                Spacer(minLength: 2)
-
                 heroBlock(u: u, v: v)
+                    .padding(.top, 2 * v)
 
                 if let alert = activeAlert {
                     badgePill(
                         alert.title, fill: alert.critical ? WatchHorizonPalette.red : WatchHorizonPalette.amber,
                         textColor: WatchHorizonPalette.alertInk, u: max(0.76, v)
                     )
-                    .padding(.top, 4 * v)
+                    .padding(.top, 3 * v)
                 } else if reconnected {
                     badgePill(
                         "Back online", fill: WatchHorizonPalette.recoveredPill, textColor: WatchHorizonPalette.ink,
                         u: max(0.76, v)
                     )
-                    .padding(.top, 4 * v)
+                    .padding(.top, 3 * v)
                 }
 
-                Spacer(minLength: 4 * v)
+                Spacer(minLength: 2 * v)
 
-                bottomPair(u: max(0.76, v))
-                    .padding(.bottom, 4 * v)
+                bottomPair(u: max(0.74, v))
             }
             .foregroundStyle(WatchHorizonPalette.ink)
             .background {
@@ -421,24 +419,25 @@ struct WatchHorizonRideView: View {
 
             Rectangle()
                 .fill(Color.white.opacity(0.22))
-                .frame(width: 1, height: 34 * u)
+                .frame(width: 1, height: 28 * u)
                 .accessibilityHidden(true)
 
             pairColumn(value: batteryValue, label: "Battery", color: batteryColor, u: u)
         }
-        .padding(.horizontal, 6 * u)
+        .padding(.horizontal, 14 * u)
     }
 
     private func pairColumn(value: String, label: String, color: Color, u: CGFloat) -> some View {
-        VStack(spacing: 1 * u) {
+        VStack(spacing: 0) {
             Text(value)
-                .font(.system(size: 22 * u, weight: .semibold, design: .rounded))
+                .font(.system(size: min(22 * u, 20), weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(color)
+                .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
             Text(label)
-                .font(.system(size: 12 * u, weight: .medium, design: .rounded))
+                .font(.system(size: min(12 * u, 11.5), weight: .medium, design: .rounded))
                 .foregroundStyle(WatchHorizonPalette.mutedInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -698,26 +697,28 @@ private struct HorizonStatusScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 8) {
+            VStack(spacing: 5) {
                 HStack {
                     Text("CutOut")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
                         .foregroundStyle(WatchHorizonPalette.gold)
                     Spacer()
                 }
                 ZStack {
                     Circle()
                         .fill(accent.opacity(0.14))
-                        .frame(width: 52, height: 52)
+                        .frame(width: 40, height: 40)
                     Image(systemName: icon)
-                        .font(.title3.weight(.semibold))
+                        .font(.callout.weight(.semibold))
                         .foregroundStyle(accent)
                 }
                 Text(title)
-                    .font(.system(size: 19, weight: .semibold, design: .rounded))
+                    .font(.system(size: 17, weight: .semibold, design: .rounded))
                     .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Text(detail)
-                    .font(.system(size: 14, weight: .regular, design: .rounded))
+                    .font(.system(size: 13, weight: .regular, design: .rounded))
                     .foregroundStyle(WatchHorizonPalette.ink)
                     .multilineTextAlignment(.center)
                 Button(actionTitle, action: action)

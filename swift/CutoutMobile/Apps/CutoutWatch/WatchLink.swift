@@ -19,6 +19,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
         didSet { UserDefaults.standard.set(sound, forKey: "sound") }
     }
     private var lastWrite = Date.distantPast
+    private var lastReceive = Date.distantPast
+    private var lastRequest = Date.distantPast
     private(set) var reconnectedUntil = Date.distantPast
     private var lastReload = UserDefaults.standard.object(forKey: "complicationLastReloadAt") as? Date ?? .distantPast
     @ObservationIgnored private var lastReloadedObservation = UserDefaults.standard.data(
@@ -30,6 +32,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
     @ObservationIgnored private var observationReloadPending = UserDefaults.standard.bool(
         forKey: "complicationObservationReloadPending")
     @ObservationIgnored private var pendingReloadTask: Task<Void, Never>?
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
     private let complicationReloadInterval: TimeInterval = 15 * 60
     private var player: AVAudioPlayer?
     private var active = false
@@ -47,10 +50,13 @@ final class WatchLink: NSObject, WCSessionDelegate {
         } else {
             session.activate()
         }
+        startPollIfNeeded()
     }
 
     func suspend() {
         active = false
+        pollTask?.cancel()
+        pollTask = nil
         notice = nil
         if let frame {
             let now = Date()
@@ -69,15 +75,50 @@ final class WatchLink: NSObject, WCSessionDelegate {
         // A newer application context takes priority over the deferred observation.
         servicePendingReload(at: Date())
         guard reachable, active else { return }
-        session.sendMessageData(Data(WatchSnapshot.key.utf8), replyHandler: nil) { [weak self] error in
-            let message = error.localizedDescription
-            Task { @MainActor in self?.errorText = message }
+        lastRequest = Date()
+        sendSnapshotRequest(session)
+    }
+
+    private func startPollIfNeeded() {
+        guard pollTask == nil else { return }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled, let self else { break }
+                guard self.active else { continue }
+                let session = WCSession.default
+                self.reachable = session.isReachable
+                let now = Date()
+                if session.activationState == .activated,
+                    session.isReachable,
+                    now.timeIntervalSince(self.lastReceive) >= 0.6,
+                    now.timeIntervalSince(self.lastRequest) >= 0.6
+                {
+                    self.lastRequest = now
+                    self.sendSnapshotRequest(session)
+                }
+            }
         }
+    }
+
+    private nonisolated func sendSnapshotRequest(_ session: WCSession) {
+        session.sendMessageData(
+            Data(WatchSnapshot.key.utf8),
+            replyHandler: { [weak self] data in
+                guard !data.isEmpty else { return }
+                Task { @MainActor in self?.receive(data) }
+            },
+            errorHandler: { [weak self] error in
+                let message = error.localizedDescription
+                Task { @MainActor in self?.errorText = message }
+            }
+        )
     }
 
     private func receive(_ data: Data) {
         let now = Date()
         guard let next = WatchSnapshot.receive(data, after: frame, at: now) else { return }
+        lastReceive = now
         let previous = frame
         let wasOfflineOrStale = previous != nil && (previous?.fresh(at: now) != true || previous?.state != .live)
         frame = next

@@ -302,13 +302,18 @@ extension RideOperatingState {
                 }
                 if session.isReachable {
                     frame.notice = notice
-                    session.sendMessageData(try JSONEncoder().encode(frame), replyHandler: nil) { [log] error in
-                        log.debug("Watch message failed: \(error.localizedDescription)")
-                    }
+                    let encoded = try JSONEncoder().encode(frame)
+                    Self.sendFrameData(encoded, session: session, log: log)
                 }
                 lastSent = now
             } catch {
                 log.error("Watch update failed: \(error.localizedDescription)")
+            }
+        }
+
+        private nonisolated static func sendFrameData(_ data: Data, session: WCSession, log: Logger) {
+            session.sendMessageData(data, replyHandler: nil) { error in
+                log.debug("Watch message failed: \(error.localizedDescription)")
             }
         }
 
@@ -328,6 +333,26 @@ extension RideOperatingState {
         nonisolated func session(_ session: WCSession, didReceiveMessageData data: Data) {
             guard data == Data(WatchSnapshot.key.utf8) else { return }
             Task { @MainActor in self.publish(force: true) }
+        }
+        nonisolated func session(
+            _ session: WCSession, didReceiveMessageData data: Data, replyHandler: @escaping (Data) -> Void
+        ) {
+            guard data == Data(WatchSnapshot.key.utf8) else {
+                replyHandler(Data())
+                return
+            }
+            struct UncheckedReply: @unchecked Sendable {
+                let handler: (Data) -> Void
+            }
+            let reply = UncheckedReply(handler: replyHandler)
+            Task { @MainActor in
+                if let frame = self.snapshot(), let encoded = try? JSONEncoder().encode(frame) {
+                    reply.handler(encoded)
+                } else {
+                    reply.handler(Data())
+                }
+                self.publish(force: true)
+            }
         }
     }
 #endif
