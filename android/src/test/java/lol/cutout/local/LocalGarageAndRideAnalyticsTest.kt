@@ -159,10 +159,17 @@ class LocalGarageAndRideAnalyticsTest {
             layoutAtPhoneSize(activity, panel)
 
             val ui = CutoutUi(activity)
+            val garageNav = tagged<View>(panel, "picker_garage_nav")
+            val scanNav = tagged<View>(panel, "picker_scan_nav")
             val garageSection = tagged<View>(panel, "picker_garage_section")
-            val nearbyHeader = tagged<View>(panel, "picker_nearby_header")
+            assertEquals(View.VISIBLE, garageNav.visibility)
+            assertEquals(View.VISIBLE, scanNav.visibility)
+            assertEquals(View.GONE, garageSection.visibility)
+            assertTrue("Garage nav must appear above Find another vehicle", garageNav.top < scanNav.top)
+
+            assertTrue(garageNav.performClick())
+            layoutAtPhoneSize(activity, panel)
             assertEquals(View.VISIBLE, garageSection.visibility)
-            assertTrue("Garage section must appear above Nearby devices", garageSection.top < nearbyHeader.top)
 
             assertEquals("Trail Rig", tagged<TextView>(panel, "picker_garage_name:$vehicleId").text.toString())
             val batteryText = tagged<TextView>(panel, "picker_garage_battery:$vehicleId").text.toString()
@@ -1242,7 +1249,13 @@ class LocalGarageAndRideAnalyticsTest {
         panel.setGarageVehicles(listOf(garageVehicle))
         layoutAtPhoneSize(activity, panel)
 
+        assertTrue(tagged<View>(panel, "picker_garage_nav").performClick())
+        layoutAtPhoneSize(activity, panel)
         assertTrue(children(panel).any { it.tag == "picker_garage_row:$savedId" })
+
+        assertTrue(tagged<View>(panel, "nested.back").performClick())
+        assertTrue(tagged<View>(panel, "picker_scan_nav").performClick())
+        layoutAtPhoneSize(activity, panel)
         assertFalse(children(panel).any { it.tag == "picker_row:$savedId" })
         assertTrue(children(panel).any { it.tag == "picker_row:$otherId" })
         assertEquals(View.GONE, tagged<View>(panel, "picker_recovery").visibility)

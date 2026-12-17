@@ -500,15 +500,13 @@ object RideDisplaySettingsDialog {
             val dialog = AlertDialog.Builder(context)
                 .setView(scroll)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.ride_display_save, null)
+                .setPositiveButton(R.string.ride_display_preview_ride, null)
                 .create()
             activeDialog = dialog
 
             dialog.setOnDismissListener { dismissed = true }
             dialog.setOnShowListener {
-                dialog.window?.setBackgroundDrawable(
-                    HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 20f),
-                )
+                HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
                 val negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
                 val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 (positive?.parent as? View)?.setBackgroundColor(HorizonChromeColors.CANVAS)

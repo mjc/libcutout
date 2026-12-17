@@ -74,6 +74,10 @@ class DevicePickerPanel(
 ) : ScrollView(context) {
     private val appContext = context
     private val ui = CutoutUi(appContext)
+    private enum class PageMode { DEVICES, GARAGE, SCAN }
+
+    private var pageMode = PageMode.DEVICES
+    private var lastSubtitleText = "Bluetooth on"
     private val content = ui.column()
     private val horizonHeader = HorizonScreenChrome.buildHeader(
         appContext,
@@ -81,6 +85,13 @@ class DevicePickerPanel(
         "Bluetooth on",
         HorizonHeaderStyle.ROOT,
     )
+    private val detailHeader = HorizonScreenChrome.buildHeader(
+        appContext,
+        "",
+        "",
+        HorizonHeaderStyle.DETAIL,
+        onBack = { navigateTo(PageMode.DEVICES) },
+    ).apply { visibility = View.GONE }
 
     private val lastVehicleCard = ui.column().apply {
         tag = "picker_last_vehicle_card"
@@ -196,6 +207,83 @@ class DevicePickerPanel(
         contentDescription = appContext.getString(R.string.picker_last_saved_ride)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+
+    private val nearbyHeader = buildSectionHeading(appContext.getString(R.string.picker_find_another_vehicle)).apply {
+        tag = "picker_nearby_header"
+    }
+    private val garageNavRow = HorizonScreenChrome.buildFlatRow(
+        appContext,
+        appContext.getString(R.string.garage_section_title),
+        appContext.getString(R.string.picker_manage_saved_vehicles),
+        leadingIcon = CutoutIcon(CutoutSymbol.DEVICES, HorizonChromeColors.PEACH),
+        tag = "picker_garage_nav",
+        showChevron = true,
+        showBottomDivider = true,
+    ) { navigateTo(PageMode.GARAGE) }.apply { visibility = View.GONE }
+    private val scanNavRow = HorizonScreenChrome.buildFlatRow(
+        appContext,
+        appContext.getString(R.string.picker_find_another_vehicle),
+        leadingIcon = CutoutIcon(CutoutSymbol.BLUETOOTH, HorizonChromeColors.PEACH),
+        tag = "picker_scan_nav",
+        showChevron = true,
+        showBottomDivider = true,
+    ) { navigateTo(PageMode.SCAN) }.apply { visibility = View.GONE }
+    private val emptyGarageNote = buildHorizonNote("Find your first vehicle or try the demo.").apply {
+        tag = "picker_garage_empty_note"
+        visibility = View.GONE
+    }
+    private val garageFindAnotherButton = HorizonScreenChrome.buildPrimaryButton(
+        appContext,
+        appContext.getString(R.string.picker_find_another_vehicle),
+        tag = "picker_garage_find_another",
+    ) { navigateTo(PageMode.SCAN) }.apply { visibility = View.GONE }
+    private val scanFooter = ui.column().apply {
+        tag = "picker_scan_footer"
+        visibility = View.GONE
+        addView(
+            HorizonScreenChrome.buildSecondaryButton(
+                appContext,
+                "Stop scan",
+                tag = "picker_scan_stop",
+            ) { navigateTo(PageMode.DEVICES) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(14)
+            },
+        )
+        addView(
+            HorizonScreenChrome.buildFlatRow(
+                appContext,
+                "Can’t find a vehicle?",
+                leadingIcon = CutoutIcon(CutoutSymbol.BLUETOOTH, HorizonChromeColors.PEACH),
+                tag = "picker_scan_cant_find",
+                showChevron = true,
+                showBottomDivider = true,
+            ) { onOpenSettings() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(8)
+            },
+        )
+    }
+    private val recordCard = ui.row().apply {
+        tag = "picker_record_on_connect_card"
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = ui.dp(54)
+        setPadding(0, ui.dp(10), 0, ui.dp(10))
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        addView(
+            ui.text(appContext.getString(R.string.picker_record_on_connect), 16f, false, HorizonChromeColors.INK).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(12) },
+        )
+        addView(recordOnConnectSwitch)
+    }
+    private val demoSection = ui.column().apply {
+        tag = "picker_demo_section"
+        setPadding(0, 0, 0, 0)
+    }
+    private var lastRecoveryVisible = false
 
     private val garageSection = ui.column().apply {
         tag = "picker_garage_section"
@@ -327,6 +415,13 @@ class DevicePickerPanel(
                 rightMargin = -ui.dp(20)
             },
         )
+        content.addView(
+            detailHeader,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = -ui.dp(20)
+                rightMargin = -ui.dp(20)
+            },
+        )
 
         buildLastConnectedCard()
         content.addView(
@@ -336,26 +431,22 @@ class DevicePickerPanel(
             },
         )
 
-        val recordCard = ui.row().apply {
-            tag = "picker_record_on_connect_card"
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = ui.dp(54)
-            setPadding(0, ui.dp(10), 0, ui.dp(10))
-            setBackgroundColor(HorizonChromeColors.CANVAS)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-            addView(
-                ui.text(appContext.getString(R.string.picker_record_on_connect), 16f, false, HorizonChromeColors.INK).apply {
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(12) },
-            )
-            addView(recordOnConnectSwitch)
-        }
         content.addView(
             recordCard,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = ui.dp(6)
             },
+        )
+
+        content.addView(
+            garageNavRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(4)
+            },
+        )
+        content.addView(
+            scanNavRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
         buildLastRideCard()
@@ -416,14 +507,24 @@ class DevicePickerPanel(
         content.addView(
             garageSection,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(20)
+                topMargin = ui.dp(12)
+            },
+        )
+        content.addView(
+            emptyGarageNote,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(12)
+            },
+        )
+        content.addView(
+            garageFindAnotherButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(16)
             },
         )
 
         content.addView(
-            buildSectionHeading(appContext.getString(R.string.picker_find_another_vehicle)).apply {
-                tag = "picker_nearby_header"
-            },
+            nearbyHeader,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = ui.dp(20)
             },
@@ -504,11 +605,11 @@ class DevicePickerPanel(
                 topMargin = ui.dp(4)
             },
         )
+        content.addView(
+            scanFooter,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
 
-        val demoSection = ui.column().apply {
-            tag = "picker_demo_section"
-            setPadding(0, 0, 0, 0)
-        }
         demoSection.addView(
             buildSectionHeading(appContext.getString(R.string.demo_section_title)).apply {
                 tag = "picker_demo_header"
@@ -583,8 +684,7 @@ class DevicePickerPanel(
         }
         lastRideMetrics.text = "$distanceText · $durationText"
         lastRideCard.contentDescription = "${appContext.getString(R.string.picker_last_saved_ride)}: ${lastRideTitle.text}, $distanceText, $durationText"
-        lastRideCard.visibility = View.VISIBLE
-        lastRideSectionLabel.visibility = View.VISIBLE
+        applyPageVisibility()
     }
 
     /** Refreshes visible presentation while retaining row views for stable device identities. */
@@ -615,15 +715,14 @@ class DevicePickerPanel(
             readiness == null && value.phase != NativePhase.IDLE
         val connected = readiness == MobileConnectionReadinessDto.VERIFIED
 
-        horizonHeader.updateSubtitle(
-            when {
-                permissionNeeded -> "Access needed"
-                bluetoothOff -> "Bluetooth off"
-                connected -> appContext.getString(R.string.picker_status_live)
-                connecting -> appContext.getString(R.string.picker_status_connecting)
-                else -> "Bluetooth on"
-            },
-        )
+        lastSubtitleText = when {
+            permissionNeeded -> "Access needed"
+            bluetoothOff -> "Bluetooth off"
+            connected -> appContext.getString(R.string.picker_status_live)
+            connecting -> appContext.getString(R.string.picker_status_connecting)
+            else -> "Bluetooth on"
+        }
+        horizonHeader.updateSubtitle(lastSubtitleText)
 
         val relevantDevices = value.devices.filter { device ->
             val candidate = device.candidate ?: return@filter false
@@ -679,6 +778,56 @@ class DevicePickerPanel(
         }
         reorderRowsIfNeeded(discovered.map { it.id })
         updateRecovery(permissionNeeded, bluetoothOff, value.problem, hasScanned && relevantDevices.isEmpty())
+        applyPageVisibility()
+    }
+
+    private fun navigateTo(next: PageMode) {
+        if (pageMode == next) return
+        pageMode = next
+        scrollTo(0, 0)
+        applyPageVisibility()
+    }
+
+    private fun applyPageVisibility() {
+        val hasGarage = garageVehicles.isNotEmpty()
+        val hasLastRide = lastSavedRide != null
+        val isDevices = pageMode == PageMode.DEVICES
+        val isGarage = pageMode == PageMode.GARAGE
+        val isScan = pageMode == PageMode.SCAN
+        val showInlineScanOnDevices = isDevices && !hasGarage
+
+        horizonHeader.visibility = if (isDevices) View.VISIBLE else View.GONE
+        detailHeader.visibility = if (isDevices) View.GONE else View.VISIBLE
+        if (isGarage) {
+            val count = garageVehicles.size
+            detailHeader.updateTitle(appContext.getString(R.string.garage_section_title))
+            detailHeader.updateSubtitle("$count saved ${if (count == 1) "vehicle" else "vehicles"}")
+        } else if (isScan) {
+            detailHeader.updateTitle("Nearby")
+            detailHeader.updateSubtitle(
+                if (lastPresentation.scanning) "Scanning for vehicles…" else lastSubtitleText,
+            )
+        }
+
+        lastVehicleCard.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
+        recordCard.visibility = if (isDevices) View.VISIBLE else View.GONE
+        garageNavRow.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
+        scanNavRow.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
+        lastRideSectionLabel.visibility = if (isDevices && hasLastRide) View.VISIBLE else View.GONE
+        lastRideCard.visibility = if (isDevices && hasLastRide) View.VISIBLE else View.GONE
+
+        garageSection.visibility = if (isGarage && hasGarage) View.VISIBLE else View.GONE
+        emptyGarageNote.visibility = if (isGarage && !hasGarage) View.VISIBLE else View.GONE
+        garageFindAnotherButton.visibility = if (isGarage) View.VISIBLE else View.GONE
+
+        nearbyHeader.visibility = if (showInlineScanOnDevices) View.VISIBLE else View.GONE
+        val showScanStream = isScan || showInlineScanOnDevices
+        status.visibility = if (showScanStream) View.VISIBLE else View.GONE
+        rows.visibility = if (showScanStream) View.VISIBLE else View.GONE
+        recoveryPanel.visibility = if (showScanStream && lastRecoveryVisible) View.VISIBLE else View.GONE
+        scanFooter.visibility = if (isScan) View.VISIBLE else View.GONE
+
+        demoSection.visibility = if (isDevices || isGarage) View.VISIBLE else View.GONE
     }
 
     private fun buildSectionHeading(title: String): TextView =
@@ -945,13 +1094,12 @@ class DevicePickerPanel(
     private fun renderGarage() {
         renderLastConnected()
         if (garageVehicles.isEmpty()) {
-            garageSection.visibility = View.GONE
             garageRows.removeAllViews()
             garageRowViews.clear()
             renderedGarageOrder = emptyList()
+            applyPageVisibility()
             return
         }
-        garageSection.visibility = View.VISIBLE
         val count = garageVehicles.size
         garageCount.text = "$count saved ${if (count == 1) "vehicle" else "vehicles"}"
         val activeIds = garageVehicles.mapTo(hashSetOf()) { it.platformIdentifier }
@@ -973,6 +1121,7 @@ class DevicePickerPanel(
             row.update(vehicle, index, garageActionState(vehicle.platformIdentifier), nowMs)
         }
         reorderGarageRowsIfNeeded(garageVehicles.map { it.platformIdentifier })
+        applyPageVisibility()
     }
 
     private fun reorderGarageRowsIfNeeded(order: List<String>) {
@@ -1042,7 +1191,7 @@ class DevicePickerPanel(
         if (key == renderedRecovery) return
         renderedRecovery = key
         val visible = permissionNeeded || bluetoothOff || failed || empty
-        recoveryPanel.visibility = if (visible) View.VISIBLE else View.GONE
+        lastRecoveryVisible = visible
         if (!visible) return
         when {
             permissionNeeded -> {

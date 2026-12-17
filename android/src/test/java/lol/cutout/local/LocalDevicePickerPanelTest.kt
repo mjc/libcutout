@@ -298,11 +298,17 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             )
             layoutAtPhoneSize(activity, panel)
 
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_scan_nav")).performClick())
+            layoutAtPhoneSize(activity, panel)
             val nearbyRow = checkNotNull(panel.findViewWithTag<View>("picker_row:$nearbyId"))
             val nearbyConnect = (nearbyRow as android.view.ViewGroup).let { rowGroup ->
                 (0 until rowGroup.childCount).map { rowGroup.getChildAt(it) }.filterIsInstance<Button>().single()
             }
             assertTrue(nearbyConnect.minimumHeight >= ui.dp(56))
+
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("nested.back")).performClick())
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_garage_nav")).performClick())
+            layoutAtPhoneSize(activity, panel)
 
             val garageRow = checkNotNull(panel.findViewWithTag<View>("picker_garage_row:$savedId"))
             assertTrue(garageRow.performClick())
