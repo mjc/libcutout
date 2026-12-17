@@ -58,6 +58,114 @@ class NativeProductionSurfaceScreenshotTest {
             }
             check(navigation.performClick())
             NativeSurfaceCapture.save(activity.window.decorView, "app-ride-dark")
+            val baseReplay = productionReplayPresentation()
+            val baseSession = checkNotNull(baseReplay.session)
+            val baseTelemetry = checkNotNull(baseReplay.telemetry)
+            val freshNowMs = android.os.SystemClock.elapsedRealtime().toULong()
+            val freshTs = uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto(freshNowMs)
+            val onewheelSpeed = uniffi.cutout_mobile_ffi.SpeedReading(
+                Speed(7_510),
+                MobileValueSourceDto.REPORTED,
+                uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            )
+            activity.render(
+                baseReplay.copy(
+                    session = baseSession.copy(
+                        connection = baseSession.connection.copy(
+                            readiness = uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto.VERIFIED,
+                        ),
+                        identity = checkNotNull(baseSession.identity).copy(
+                            protocol = MobileProtocolFamilyDto.VESC,
+                            vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                        ),
+                    ),
+                    telemetry = baseTelemetry.copy(
+                        atMs = freshTs,
+                        speedObservedAtMs = freshTs,
+                        speed = onewheelSpeed,
+                        pwm = uniffi.cutout_mobile_ffi.DutyCycle(570),
+                        operatingState = RideOperatingState.RIDING,
+                        footpad = uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto(
+                            state = 0x03u,
+                            contactState = uniffi.cutout_mobile_ffi.MobileFootpadContactState.BOTH,
+                            adc1Milliunits = 2_880,
+                            adc2Milliunits = 1_680,
+                        ),
+                    ),
+                ),
+            )
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(900L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            activity.render(
+                baseReplay.copy(
+                    session = baseSession.copy(
+                        connection = baseSession.connection.copy(
+                            readiness = uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto.VERIFIED,
+                        ),
+                        identity = checkNotNull(baseSession.identity).copy(
+                            protocol = MobileProtocolFamilyDto.VESC,
+                            vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                        ),
+                    ),
+                    telemetry = baseTelemetry.copy(
+                        atMs = freshTs,
+                        speedObservedAtMs = freshTs,
+                        voltageObservedAtMs = freshTs,
+                        powerObservedAtMs = freshTs,
+                        speed = onewheelSpeed,
+                        pwm = uniffi.cutout_mobile_ffi.DutyCycle(570),
+                        operatingState = RideOperatingState.RIDING,
+                        footpad = uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto(
+                            state = 0x03u,
+                            contactState = uniffi.cutout_mobile_ffi.MobileFootpadContactState.BOTH,
+                            adc1Milliunits = 2_880,
+                            adc2Milliunits = 1_680,
+                        ),
+                    ),
+                ),
+            )
+            NativeSurfaceCapture.save(activity.window.decorView, "app-ride-onewheel")
+            activity.render(
+                baseReplay.copy(
+                    session = baseSession.copy(
+                        connection = baseSession.connection.copy(
+                            readiness = uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto.VERIFIED,
+                        ),
+                    ),
+                    telemetry = baseTelemetry.copy(
+                        atMs = freshTs,
+                        speedObservedAtMs = freshTs,
+                        speed = uniffi.cutout_mobile_ffi.SpeedReading(
+                            Speed(0),
+                            MobileValueSourceDto.REPORTED,
+                            uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                            uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                        chargeMode = uniffi.cutout_mobile_ffi.MobileChargeModeReadingDto(
+                            uniffi.cutout_mobile_ffi.MobileChargeModeDto.CHARGING,
+                            MobileValueSourceDto.REPORTED,
+                            uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                            uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                        operatingState = RideOperatingState.CHARGING,
+                        batteryLevelReported = uniffi.cutout_mobile_ffi.BatteryLevelReading(
+                            uniffi.cutout_mobile_ffi.BatteryLevel(100u),
+                            MobileValueSourceDto.REPORTED,
+                            uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                            uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                        voltage = uniffi.cutout_mobile_ffi.VoltageReading(
+                            Voltage(83_900),
+                            MobileValueSourceDto.REPORTED,
+                            uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                            uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                    ),
+                ),
+            )
+            NativeSurfaceCapture.save(activity.window.decorView, "app-ride-charge")
             val tune = descendants(activity.window.decorView).single {
                 it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.configuration)
             }

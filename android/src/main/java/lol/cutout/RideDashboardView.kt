@@ -1412,54 +1412,98 @@ class RideDashboardView(
             setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4))
             accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }.also { demoBannerView = it }
-        val badge = ui.text(context.getString(R.string.demo_banner_badge), 11.5f, true).apply {
-            setPadding(ui.dp(8), ui.dp(3), ui.dp(8), ui.dp(3))
+        val badge = ui.text(context.getString(R.string.demo_banner_badge), 11f, true).apply {
+            setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5))
+            setSingleLine(true)
+            maxLines = 1
         }.also { demoBannerBadgeView = it }
         val parked = ui.action("", primary = false) {
             demoState?.onSetParked?.invoke(demoState?.parked != true)
-        }.apply { tag = "demo_mode_parked_toggle"; minimumHeight = ui.dp(36); minHeight = ui.dp(36); setPadding(ui.dp(8), 0, ui.dp(8), 0) }
-            .also { demoParkedButton = it }
+        }.apply {
+            tag = "demo_mode_parked_toggle"
+            textSize = 11.5f
+            setSingleLine(true)
+            maxLines = 1
+            includeFontPadding = false
+            minimumHeight = ui.dp(34)
+            minHeight = ui.dp(34)
+            setPadding(ui.dp(9), 0, ui.dp(9), 0)
+        }.also { demoParkedButton = it }
         val dropout = ui.action(context.getString(R.string.demo_signal_dropout), primary = false) {
             demoState?.onTriggerDropout?.invoke()
-        }.apply { tag = "demo_trigger_dropout"; minimumHeight = ui.dp(36); minHeight = ui.dp(36); setPadding(ui.dp(8), 0, ui.dp(8), 0) }
-            .also { demoDropoutButton = it }
+        }.apply {
+            tag = "demo_trigger_dropout"
+            textSize = 11.5f
+            setSingleLine(true)
+            maxLines = 1
+            includeFontPadding = false
+            minimumHeight = ui.dp(34)
+            minHeight = ui.dp(34)
+            setPadding(ui.dp(9), 0, ui.dp(9), 0)
+        }.also { demoDropoutButton = it }
         val exit = ui.action(context.getString(R.string.demo_exit_button), primary = false) {
             demoState?.onExitDemo?.invoke()
-        }.apply { tag = "demo_exit_button"; minimumHeight = ui.dp(36); minHeight = ui.dp(36); setPadding(ui.dp(8), 0, ui.dp(8), 0) }
-            .also { demoExitButton = it }
+        }.apply {
+            tag = "demo_exit_button"
+            textSize = 11.5f
+            setSingleLine(true)
+            maxLines = 1
+            includeFontPadding = false
+            minimumHeight = ui.dp(34)
+            minHeight = ui.dp(34)
+            setPadding(ui.dp(9), 0, ui.dp(9), 0)
+        }.also { demoExitButton = it }
         banner.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
-        banner.addView(parked, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(4) })
-        banner.addView(dropout, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(4) })
-        banner.addView(exit, LinearLayout.LayoutParams(0, -2, 1f))
+        banner.addView(parked, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
+        banner.addView(dropout, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(5) })
+        banner.addView(exit, LinearLayout.LayoutParams(-2, -2))
         styleDemoBanner(palette)
         return banner
     }
 
     private fun styleDemoBanner(palette: RideCockpitPalette) {
-        demoBannerView?.background = cockpitCardDrawable(context, palette.card, palette.caution, radiusDp = 12f, strokeDp = 1.5f)
+        demoBannerView?.background = null
         demoBannerBadgeView?.apply {
-            background = cockpitCardDrawable(context, palette.caution, palette.caution, radiusDp = 6f, strokeDp = 0f)
-            setTextColor(cockpitContrastInk(palette.caution))
+            background = cockpitCardDrawable(context, HorizonChromeColors.PEACH, HorizonChromeColors.PEACH, radiusDp = 14f, strokeDp = 0f)
+            setTextColor(HorizonChromeColors.BANNER_INK)
         }
         demoParkedButton?.apply {
             text = context.getString(if (demoState?.parked == true) R.string.demo_parked else R.string.demo_riding)
-            setTextColor(palette.ink)
-            background = cockpitCardDrawable(context, palette.card, palette.caution, radiusDp = 14f, strokeDp = 1f)
+            setTextColor(HorizonChromeColors.INK)
+            background = cockpitCardDrawable(
+                context,
+                HorizonChromeColors.ELEVATED_SURFACE,
+                HorizonChromeColors.DIVIDER,
+                radiusDp = 17f,
+                strokeDp = 1f,
+            )
             contentDescription = "Vehicle state: $text. Tap to change."
         }
         demoDropoutButton?.apply {
-            setTextColor(palette.ink)
+            setTextColor(HorizonChromeColors.INK)
             background = RippleDrawable(
-                ColorStateList.valueOf(if (palette.dark) 0x33FFFFFF else 0x22000000),
-                cockpitCardDrawable(context, palette.card, palette.caution, radiusDp = 14f, strokeDp = 1.5f),
+                ColorStateList.valueOf(0x22FFF5E8),
+                cockpitCardDrawable(
+                    context,
+                    HorizonChromeColors.ELEVATED_SURFACE,
+                    HorizonChromeColors.DIVIDER,
+                    radiusDp = 17f,
+                    strokeDp = 1f,
+                ),
                 null,
             )
         }
         demoExitButton?.apply {
-            setTextColor(palette.ink)
+            setTextColor(HorizonChromeColors.BANNER_INK)
             background = RippleDrawable(
-                ColorStateList.valueOf(if (palette.dark) 0x33FFFFFF else 0x22000000),
-                cockpitCardDrawable(context, palette.card, palette.alert, radiusDp = 14f, strokeDp = 1.5f),
+                ColorStateList.valueOf(0x2217121E),
+                cockpitCardDrawable(
+                    context,
+                    HorizonChromeColors.PEACH,
+                    HorizonChromeColors.PEACH,
+                    radiusDp = 17f,
+                    strokeDp = 0f,
+                ),
                 null,
             )
         }
@@ -2321,6 +2365,32 @@ class RideDashboardView(
         target.setTextColor(HorizonTokens.INK)
         val boundary = value.lastIndexOf(' ')
         val key = target.tag as? String
+        if (horizonDriveMode) {
+            horizonMetricUnitViews[key]?.apply {
+                text = ""
+                visibility = GONE
+            }
+            if (boundary < 0) {
+                target.text = value
+            } else {
+                val span = android.text.SpannableStringBuilder(value)
+                span.setSpan(
+                    android.text.style.ForegroundColorSpan(HorizonTokens.MUTED),
+                    boundary,
+                    value.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+                span.setSpan(
+                    android.text.style.RelativeSizeSpan(0.58f),
+                    boundary,
+                    value.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+                target.text = span
+            }
+            return
+        }
+        horizonMetricUnitViews[key]?.visibility = VISIBLE
         target.text = if (boundary < 0) value else value.substring(0, boundary)
         horizonMetricUnitViews[key]?.text = if (boundary < 0) "" else value.substring(boundary + 1)
     }

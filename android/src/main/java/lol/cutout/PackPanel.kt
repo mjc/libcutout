@@ -798,7 +798,11 @@ class PackPanel(
             text = styled.text
             tag = tagValue
             gravity = styled.gravity
-            textSize = styled.textSize
+            isAllCaps = false
+            includeFontPadding = false
+            elevation = 0f
+            stateListAnimator = null
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, styled.textSize)
             typeface = styled.typeface
             setTextColor(styled.currentTextColor)
             minimumHeight = styled.minimumHeight

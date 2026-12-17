@@ -493,13 +493,15 @@ internal class HorizonBackdropDrawable(
         offline: Boolean,
         restoredTrigger: Boolean,
     ) {
+        val wasCharging = operatingCharging
+        val hadPercent = chargePercent != null
         val clampedPercent = percent?.coerceIn(0, 100)
         val targetChargeFrac = (clampedPercent ?: 0) / 100f
-        if (clampedPercent != chargePercent) {
+        if (clampedPercent != chargePercent || charging != wasCharging) {
             chargePercent = clampedPercent
             chargeAnimator?.cancel()
             chargeAnimator = null
-            if (charging && !offline && ValueAnimator.areAnimatorsEnabled()) {
+            if (charging && wasCharging && hadPercent && !offline && ValueAnimator.areAnimatorsEnabled()) {
                 val startFrac = animatedChargeFrac
                 chargeAnimator = ValueAnimator.ofFloat(startFrac, targetChargeFrac).apply {
                     duration = 450L
@@ -1082,15 +1084,16 @@ internal class HorizonBackdropDrawable(
             if (index == 1) canvas.scale(-1f, 1f, width / 2f, 0f)
             val bank = Path(leftPath).apply { lineTo(px(184f), py(471f)); lineTo(px(-4f), py(471f)); close() }
             canvas.drawPath(bank, fill)
+            paint.style = Paint.Style.STROKE
             paint.color = 0xFF71667A.toInt(); paint.strokeWidth = 1.5f * minOf(sx, sy)
             paint.pathEffect = if (unavailable) DashPathEffect(floatArrayOf(4f * sx, 6f * sx), 0f) else null
             canvas.drawPath(leftPath, paint); paint.pathEffect = null
             if (projection.mode == MobileHorizonFootpadRidgeModeDto.ANALOG) {
-                val amount = ((amountPermille.toFloat() / 3300f) * padGlowReveal).coerceIn(0f, 1f)
+                val amount = ((amountPermille.toFloat() / 1000f) * padGlowReveal).coerceIn(0f, 1f)
                 if (amount > 0f) {
                     val segment = Path(); ridgeMeasure.getSegment(0f, length * amount, segment, true)
                     val colors = intArrayOf(0xFFEF603E.toInt(), LANDSCAPES.getValue(season).accent, 0xFFFFF5CC.toInt())
-                    paint.shader = LinearGradient(0f, 0f, px(183f), 0f, colors, floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP)
+                    paint.shader = LinearGradient(0f, 0f, px(183f * amount).coerceAtLeast(1f), 0f, colors, floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP)
                     paint.strokeWidth = (12f + 18f * amount) * minOf(sx, sy); paint.alpha = (255 * (.2f + .55f * amount)).roundToInt(); paint.maskFilter = BlurMaskFilter(5f * minOf(sx, sy), BlurMaskFilter.Blur.NORMAL)
                     canvas.drawPath(segment, paint); paint.maskFilter = null; paint.alpha = 255
                     paint.strokeWidth = (3f + 8f * amount) * minOf(sx, sy); canvas.drawPath(segment, paint)
@@ -1099,11 +1102,11 @@ internal class HorizonBackdropDrawable(
                     paint.alpha = 255
                 }
             }
+            canvas.restore()
             val x = if (index == 0) px(35f) else px(355f); val y = py(436f); val radius = 16f * minOf(sx, sy)
             paint.style = Paint.Style.FILL; paint.color = if (active) 0xFFFFF6EC.toInt() else 0xFF181622.toInt(); canvas.drawCircle(x, y, radius, paint)
             if (!active || unavailable) { paint.style = Paint.Style.STROKE; paint.color = 0xFFC4BCCF.toInt(); paint.strokeWidth = 2f * minOf(sx, sy); if (unavailable) paint.pathEffect = DashPathEffect(floatArrayOf(3f * sx, 4f * sx), 0f); canvas.drawCircle(x, y, radius, paint); paint.pathEffect = null }
             paint.style = Paint.Style.FILL; paint.shader = null; paint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); paint.textAlign = Paint.Align.CENTER; paint.textSize = 17f * minOf(sx, sy); paint.typeface = Typeface.create("sans-serif-black", Typeface.NORMAL); canvas.drawText(if (unavailable) "?" else if (index == 0) "L" else "R", x, y + 6f * sy, paint)
-            canvas.restore()
         }
         side(0, projection.leftGlowPermille, projection.leftContact)
         side(1, projection.rightGlowPermille, projection.rightContact)
@@ -3044,6 +3047,7 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
 
     fun setProgress(value: Int?, title: String) {
         val clamped = value?.coerceIn(0, 100)
+        val hadPercent = percent != null
         val changed = clamped != percent || titleText != title
         if (!changed) return
         titleText = title
@@ -3051,7 +3055,7 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
         val target = (clamped ?: 0) / 100f
         progressAnimator?.cancel()
         progressAnimator = null
-        if (ValueAnimator.areAnimatorsEnabled()) {
+        if (hadPercent && ValueAnimator.areAnimatorsEnabled()) {
             val start = arcProgressFraction
             progressAnimator = ValueAnimator.ofFloat(start, target).apply {
                 duration = 450L
@@ -3080,14 +3084,14 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val scale = minOf(w / 390f, h / 210f)
+        val scale = minOf(w / 390f, h / 190f)
         if (lastWidth != width || lastHeight != height) {
             lastWidth = width
             lastHeight = height
             arcPath.reset()
             val radius = 150f * scale
             val cx = w * 0.5f
-            val cy = h * 0.88f + 38.4057f * scale
+            val cy = 123f * scale + 38.4057f * scale
             val startDeg = 194.8395
             val endDeg = 345.1605
             val steps = 48
@@ -3120,12 +3124,12 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
         textPaint.color = inkColor
         textPaint.textSize = (if (percent == 100) 86f else 98f) * scale
         textPaint.fontFeatureSettings = "tnum"
-        canvas.drawText(pText, cx, h * 0.72f, textPaint)
+        canvas.drawText(pText, cx, 118f * scale, textPaint)
 
         titlePaint.color = inkColor
         titlePaint.textSize = 21f * scale
         titlePaint.setShadowLayer(4f, 0f, 1.5f, 0x99161023.toInt())
-        canvas.drawText(titleText, cx, h * 0.89f, titlePaint)
+        canvas.drawText(titleText, cx, 154f * scale, titlePaint)
     }
 }
 

@@ -59,9 +59,12 @@ internal class HorizonScreenHeaderView(
     val subtitleView = TextView(context)
 
     init {
-        val height = dp(if (style == HorizonHeaderStyle.ROOT) 168 else 124)
-        minimumHeight = height
-        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
+        val minH = dp(if (style == HorizonHeaderStyle.ROOT) 168 else 124)
+        minimumHeight = minH
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (style == HorizonHeaderStyle.ROOT) minH else ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
         val backdrop = HorizonHeaderBannerDrawable(context, style)
         background = backdrop
 
