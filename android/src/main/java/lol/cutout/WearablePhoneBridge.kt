@@ -1,20 +1,24 @@
 package lol.cutout
 
 import android.content.Context
+import android.os.Looper
 import android.os.SystemClock
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import java.util.UUID
-import uniffi.cutout_mobile_ffi.MobilePhoneAlarmEventDto
+import java.util.concurrent.atomic.AtomicBoolean
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileHorizonMarginSeverityDto
 import uniffi.cutout_mobile_ffi.MobileHorizonWristMarginPolicyDto
-import uniffi.cutout_mobile_ffi.MobileRideCockpitTracker
+import uniffi.cutout_mobile_ffi.MobilePhoneAlarmEventDto
+import uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto
+import uniffi.cutout_mobile_ffi.mobileResolveHorizonWristMargin
 import uniffi.cutout_mobile_ffi.rideDistanceDisplayForUnits
 import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
-import uniffi.cutout_mobile_ffi.mobileResolveHorizonWristMargin
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
 /** Publishes only Rust-owned presentation values and Rust-approved alarm events to paired watches. */
@@ -26,9 +30,9 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     private val messageClient = Wearable.getMessageClient(context)
     private val garmin = GarminConnectIqBridge(context)
     internal val garminConnected: Boolean get() = garmin.hasConnectedApp
-    private val cockpitTracker = MobileRideCockpitTracker()
-    private var observedToken: String? = null
-    private var observedSnapshot: uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto? = null
+    @Volatile private var sessionState: CutoutSessionStateHandle? = null
+    @Volatile private var closed = false
+    private val sessionStateRequested = AtomicBoolean(false)
     private val observers = listOf(
         app.bluetooth.addObserver(::publish),
         app.phoneAlarms.addAlarmObserver { requestId, event ->
@@ -41,31 +45,49 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     fun start() {
         garmin.start()
         dataClient.addListener(this)
+        ensureSessionState()
         publish(app.bluetooth.latestPresentation)
     }
 
     fun close() {
+        closed = true
         dataClient.removeListener(this)
         observers.forEach(AutoCloseable::close)
         garmin.close()
-        cockpitTracker.close()
     }
 
     override fun onDataChanged(events: com.google.android.gms.wearable.DataEventBuffer) = Unit
+
+    private fun resolveSessionState(): CutoutSessionStateHandle? {
+        sessionState?.let { return it }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            return app.sessionStateForNativeOwner().also { sessionState = it }
+        }
+        ensureSessionState()
+        return null
+    }
+
+    private fun ensureSessionState() {
+        if (closed || sessionState != null || !sessionStateRequested.compareAndSet(false, true)) return
+        app.rides.withDatabase({ app.sessionStateForNativeOwner() }) { result ->
+            result.onSuccess { handle ->
+                sessionState = handle
+                if (!closed) {
+                    publish(app.bluetooth.latestPresentation)
+                }
+            }.onFailure {
+                sessionStateRequested.set(false)
+            }
+        }
+    }
 
     private fun publish(presentation: BlePresentation) {
         val snapshot = presentation.telemetry
         val now = SystemClock.elapsedRealtime().toULong()
         val connected = presentation.session?.connection?.let {
             it.readiness == MobileConnectionReadinessDto.VERIFIED &&
-                it.transport == uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto.CONNECTED
+                it.transport == MobileConnectionTransportStateDto.CONNECTED
         } == true
-        val platformIdentifier = presentation.session?.connection?.token?.platformIdentifier
-        if (!connected || observedToken != platformIdentifier) {
-            cockpitTracker.reset()
-            observedSnapshot = null
-            observedToken = platformIdentifier.takeIf { connected }
-        }
         val speed = snapshot?.speed
         val speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds
         val pwm = snapshot?.pwm
@@ -91,15 +113,11 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val validUntilEpochMs = oldestIncludedSampleAtMs?.let { observedAtMs ->
             nowEpochMs + (MAX_TELEMETRY_AGE_MS - (now - observedAtMs).toLong()).coerceAtLeast(0L)
         } ?: nowEpochMs
-        if (connected && snapshot != null && snapshot != observedSnapshot) {
-            cockpitTracker.observeSnapshot(snapshot, snapshot.atMs?.milliseconds ?: now)
-            observedSnapshot = snapshot
-        }
         val headroom = if (connected && pwmFresh) {
-            cockpitTracker.projectHeadroomTrace(now, 2_000UL, 0.toUShort()).latestHeadroomPermille
+            resolveSessionState()?.deviceCockpitHeadroomTrace(now, 2_000UL, 0.toUShort())?.latestHeadroomPermille
         } else null
         val margin = mobileResolveHorizonWristMargin(
-            headroom?.toUShort(),
+            headroom,
             !connected || snapshot == null || !(hasSpeed || hasBattery || hasPwm),
             MobileHorizonWristMarginPolicyDto.WearBands,
         )
@@ -186,12 +204,12 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         MobileHorizonMarginSeverityDto.UNAVAILABLE -> "UNAVAILABLE"
     }
 
-    private fun rideDisplayUnit(unit: uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto): String = when (unit) {
-        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
-        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
-        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.MILES -> "mi"
-        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.KILOMETRES -> "km"
-        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.KILOWATTS -> "kW"
-        uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto.PERCENT -> "%"
+    private fun rideDisplayUnit(unit: MobileRideDisplayUnitDto): String = when (unit) {
+        MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
+        MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
+        MobileRideDisplayUnitDto.MILES -> "mi"
+        MobileRideDisplayUnitDto.KILOMETRES -> "km"
+        MobileRideDisplayUnitDto.KILOWATTS -> "kW"
+        MobileRideDisplayUnitDto.PERCENT -> "%"
     }
 }

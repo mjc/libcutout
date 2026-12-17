@@ -28,6 +28,7 @@ import android.widget.ScrollView
 import android.widget.Space
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.BatteryLevelReading
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.DistanceReading
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileChargeEstimateStateDto
@@ -145,6 +146,8 @@ class RideDashboardView(
 
     private val ui = CutoutUi(context)
     private var cockpitTracker: MobileRideCockpitTracker? = null
+    private var sessionState: CutoutSessionStateHandle? = null
+    private var sessionStateRequested = false
     private var efficiencyTracker: MobileRideEfficiencyTrackerHandle? = null
     private var trackedAttemptToken: MobileConnectionAttemptTokenDto? = null
     private var lastObservedSnapshot: MobileTelemetrySnapshotDto? = null
@@ -261,6 +264,28 @@ class RideDashboardView(
 
     private fun requireTracker(): MobileRideCockpitTracker =
         cockpitTracker ?: MobileRideCockpitTracker().also { cockpitTracker = it }
+
+    private fun resolveSessionState(): CutoutSessionStateHandle? {
+        sessionState?.let { return it }
+        val app = context.applicationContext as? CutoutApplication ?: return null
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            return app.sessionStateForNativeOwner().also { sessionState = it }
+        }
+        if (!sessionStateRequested && !detachedAfterAttach) {
+            sessionStateRequested = true
+            app.rides.withDatabase({ app.sessionStateForNativeOwner() }) { result ->
+                result.onSuccess { handle ->
+                    sessionState = handle
+                    if (!detachedAfterAttach && demoState == null && latestPresentation?.sessionBacked == true) {
+                        latestPresentation?.let { render(it, latestChargeEstimate) }
+                    }
+                }.onFailure {
+                    sessionStateRequested = false
+                }
+            }
+        }
+        return null
+    }
 
     private fun closeTracker() {
         cockpitTracker?.close()
@@ -449,6 +474,12 @@ class RideDashboardView(
         val token = connection?.token
         active = connection?.transport?.let { it != MobileConnectionTransportStateDto.DISCONNECTED } == true
 
+        if (activeDemo == null && value.sessionBacked) {
+            cockpitTracker?.reset()
+            cockpitTracker?.close()
+            cockpitTracker = null
+        }
+
         val tracker: MobileRideCockpitTracker? = if (activeDemo != null || !active || token == null) {
             cancelStalenessRefresh()
             if (activeDemo == null) {
@@ -467,7 +498,13 @@ class RideDashboardView(
             }
             null
         } else {
-            val activeTracker = if (detachedAfterAttach) cockpitTracker else requireTracker()
+            val activeTracker = if (value.sessionBacked) {
+                null
+            } else if (detachedAfterAttach) {
+                cockpitTracker
+            } else {
+                requireTracker()
+            }
             if (!detachedAfterAttach && efficiencyTracker == null) {
                 efficiencyTracker = MobileRideEfficiencyTrackerHandle()
             }
@@ -571,10 +608,16 @@ class RideDashboardView(
                 snapshot?.atMs?.milliseconds,
                 nowMs,
             )
-            if (readiness == MobileConnectionReadinessDto.VERIFIED && snapshot != null && telemetryFresh && tracker != null) {
+            if (readiness == MobileConnectionReadinessDto.VERIFIED &&
+                snapshot != null &&
+                telemetryFresh &&
+                !detachedAfterAttach &&
+                active &&
+                token != null
+            ) {
                 val observedAt = snapshot.atMs?.milliseconds ?: nowMs
                 if (snapshot != lastObservedSnapshot || observedAt != lastObservedAtMs) {
-                    tracker.observeSnapshot(snapshot, observedAt)
+                    tracker?.observeSnapshot(snapshot, observedAt)
                     val efficiency = efficiencyTracker ?: MobileRideEfficiencyTrackerHandle().also { efficiencyTracker = it }
                     val powerMw = powerMetric?.power?.value
                     val speedMmPerS = snapshot.speed?.value?.value?.toLong()?.let {
@@ -597,12 +640,22 @@ class RideDashboardView(
             } else {
                 efficiencyTracker?.pause()
             }
-            traceProjection = tracker?.projectHeadroomTrace(
-                nowMs,
-                TELEMETRY_STALE_AFTER_MS,
-                displayPreferences.alarmHeadroomPermille,
-            ) ?: emptyTraceProjection(displayPreferences.alarmHeadroomPermille)
-            sessionPeaks = tracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
+            if (value.sessionBacked) {
+                val sessionHandle = resolveSessionState()
+                traceProjection = sessionHandle?.deviceCockpitHeadroomTrace(
+                    nowMs,
+                    TELEMETRY_STALE_AFTER_MS,
+                    displayPreferences.alarmHeadroomPermille,
+                ) ?: emptyTraceProjection(displayPreferences.alarmHeadroomPermille)
+                sessionPeaks = sessionHandle?.deviceCockpitSessionPeaks() ?: EMPTY_SESSION_PEAKS
+            } else {
+                traceProjection = tracker?.projectHeadroomTrace(
+                    nowMs,
+                    TELEMETRY_STALE_AFTER_MS,
+                    displayPreferences.alarmHeadroomPermille,
+                ) ?: emptyTraceProjection(displayPreferences.alarmHeadroomPermille)
+                sessionPeaks = tracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
+            }
             isStaleTelemetry = snapshot != null && !telemetryFresh
             headroomStale = snapshot != null && (!telemetryFresh || traceProjection.isStale)
         }
@@ -993,7 +1046,11 @@ class RideDashboardView(
         }
         sessionStripView?.let { strip ->
             if (displayPreferences.showSessionStrip) {
-                val peaks = cockpitTracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
+                val peaks = if (latestPresentation?.sessionBacked == true) {
+                    resolveSessionState()?.deviceCockpitSessionPeaks() ?: EMPTY_SESSION_PEAKS
+                } else {
+                    cockpitTracker?.sessionPeaks() ?: EMPTY_SESSION_PEAKS
+                }
                 strip.update(effectivePalette(), recordingTripText(), peaks, displayPreferences.useMetricUnits)
             }
         }

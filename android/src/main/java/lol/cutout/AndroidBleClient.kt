@@ -92,6 +92,7 @@ data class BlePresentation(
     val notificationCount: ULong = 0UL,
     val chargeEstimate: MobileChargeEstimateStateDto? = null,
     val phoneDrive: MobilePhoneDriveSnapshotDto? = null,
+    val sessionBacked: Boolean = false,
 )
 
 /** Application-owned Android effects. Every Rust call and GATT operation uses one owner. */
@@ -723,6 +724,7 @@ class AndroidBleClient(
                 selectedVehicleIdentifier = if (stateOwner.isInitialized())
                     state.discoverySnapshot().selectedPlatformIdentifier else null,
                 chargeEstimate = chargeEstimates.observe(view.session, view.settings, view.telemetry),
+                sessionBacked = stateOwner.isInitialized(),
             )
             latestPresentation = owned
             if (stateOwner.isInitialized()) onSessionObservation(owned, state)

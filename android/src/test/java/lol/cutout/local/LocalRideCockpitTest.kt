@@ -13,17 +13,21 @@ import android.widget.CheckBox
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import lol.cutout.BlePresentation
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutUi
 import lol.cutout.HorizonTokens
 import lol.cutout.HorizonAlertLevel
 import lol.cutout.MainActivity
 import lol.cutout.NativePhase
+import lol.cutout.PevSession
 import lol.cutout.R
 import lol.cutout.RideCockpitPalette
 import lol.cutout.RideDashboardView
 import lol.cutout.RideDisplaySettingsDialog
 import lol.cutout.ffitest.productionReplayPresentation
+import lol.cutout.smoke.eucReplayGatt
+import lol.cutout.smoke.eucReplayInputs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -44,6 +48,7 @@ import uniffi.cutout_mobile_ffi.BatteryCurrent
 import uniffi.cutout_mobile_ffi.BatteryCurrentReading
 import uniffi.cutout_mobile_ffi.BatteryLevel
 import uniffi.cutout_mobile_ffi.BatteryLevelReading
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.Distance
 import uniffi.cutout_mobile_ffi.DistanceReading
 import uniffi.cutout_mobile_ffi.DutyCycle
@@ -56,6 +61,7 @@ import uniffi.cutout_mobile_ffi.MobileChargeModeReadingDto
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileFootpadContactState
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
@@ -67,6 +73,9 @@ import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
 import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
+import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
+import uniffi.cutout_mobile_ffi.MobileSettingsDto
+import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
 import uniffi.cutout_mobile_ffi.MobileValueQualityDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationProvenanceDto
@@ -95,6 +104,7 @@ import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.zip.CRC32
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -1451,6 +1461,160 @@ class LocalRideCockpitTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun sessionBackedPresentationRendersLiveHeadroomAndSessionPeaksFromSessionOwner() {
+        val app = RuntimeEnvironment.getApplication() as CutoutApplication
+        val stateLatch = CountDownLatch(1)
+        var resolvedState: CutoutSessionStateHandle? = null
+        app.rides.withDatabase({ app.sessionStateForNativeOwner() }) { result ->
+            resolvedState = result.getOrThrow()
+            stateLatch.countDown()
+        }
+        assertTrue(awaitWithMainLooper(stateLatch, 10, TimeUnit.SECONDS))
+        val state = checkNotNull(resolvedState)
+
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val context = configuredContext(app, dark = true)
+        val ride = RideDashboardView(context, {}, {})
+        try {
+            activity.setContentView(ride)
+            controller.visible()
+            ride.applyDisplayPreferences(
+                mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE).copy(
+                    showSessionStrip = true,
+                    alarmHeadroomPermille = 200u,
+                ),
+            )
+
+            // Transitioning from synthetic fallback to sessionBacked = true must close any duplicate tracker.
+            val synthetic = freshReplay().let { base ->
+                base.copy(
+                    telemetry = checkNotNull(base.telemetry).copy(pwm = DutyCycle(100)),
+                )
+            }
+            ride.render(synthetic)
+            layoutView(ride, 1080, 2200)
+
+            // Trigger and finish sessionState resolution before timed live frames so no async looper wait elapses after telemetry arrives.
+            val gatt = eucReplayGatt()
+            val fingerprint = gatt.single()
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(1_000))
+            var clock = SystemClock.elapsedRealtime().toULong()
+            val token = checkNotNull(state.beginConnectionAttempt("session-backed-aero", clock).token)
+            state.connectionLinkEstablished(token)
+            state.observeConnectionGatt(token, gatt)
+            var latestSession: MobileDeviceSessionSnapshotDto? = null
+            var latestTelemetry: MobileTelemetrySnapshotDto? = null
+            var latestSettings: MobileSettingsDto? = null
+            val session = PevSession(state, token, { clock }, {}) { snapshot, telemetry, settings ->
+                latestSession = snapshot
+                latestTelemetry = telemetry
+                latestSettings = settings
+            }
+            // Drop the trailing incomplete 80/87-byte fixture frame so subsequent whole-frame pushes stay aligned.
+            eucReplayInputs()
+                .filter { it.kind == MobileSessionInputKindDto.NOTIFICATION }
+                .dropLast(4)
+                .forEach { input ->
+                    session.notification(input.channel, input.bytes)
+                }
+            assertEquals(MobileConnectionReadinessDto.VERIFIED, latestSession?.connection?.readiness)
+
+            ride.render(
+                BlePresentation(
+                    session = latestSession,
+                    telemetry = latestTelemetry,
+                    settings = latestSettings,
+                    sessionBacked = true,
+                ),
+            )
+            assertTrue(
+                "Session-backed RideDashboardView did not resolve session state",
+                awaitCondition {
+                    org.robolectric.util.ReflectionHelpers.getField<Any?>(ride, "sessionState") != null
+                },
+            )
+            assertNull(org.robolectric.util.ReflectionHelpers.getField<Any?>(ride, "cockpitTracker"))
+
+            // Feed a high-PWM peak frame (82% PWM -> 18% headroom) followed by a lower-PWM frame (20% PWM -> 80% headroom).
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(20))
+            clock = SystemClock.elapsedRealtime().toULong()
+            session.notification(fingerprint.characteristic, fingerprint.service, aeroTelemetryFrame(pwmDeciPermille = 8_200))
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(20))
+            clock = SystemClock.elapsedRealtime().toULong()
+            session.notification(fingerprint.characteristic, fingerprint.service, aeroTelemetryFrame(pwmDeciPermille = 2_000))
+
+            assertEquals(800.toUShort(), state.deviceCockpitHeadroomTrace(clock, 2_000UL, 200u).latestHeadroomPermille)
+            assertEquals(820.toUShort(), state.deviceCockpitSessionPeaks().peakPwmPermille)
+
+            // Emit only the second frame in BlePresentation(sessionBacked = true); the 82% peak exists only in Rust's session owner.
+            val sessionPresentation = BlePresentation(
+                session = latestSession,
+                telemetry = latestTelemetry,
+                settings = latestSettings,
+                sessionBacked = true,
+            )
+            ride.render(sessionPresentation)
+            val tAfterRender = SystemClock.elapsedRealtime()
+
+            val moreToggle = tagged<View>(ride, "ride.horizon.more_readings")
+            if (tagged<View>(ride, "ride.cockpit.session_strip").visibility != View.VISIBLE) {
+                moreToggle.performClick()
+            }
+            val tAfterToggle = SystemClock.elapsedRealtime()
+            layoutView(ride, 1080, 2200)
+
+            val headroomCard = tagged<View>(ride, "euc.ride.headroom")
+            val headroomTexts = children(headroomCard).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            val resolvedHandle = org.robolectric.util.ReflectionHelpers.getField<CutoutSessionStateHandle?>(ride, "sessionState")
+            assertTrue(
+                "Expected live 80% headroom from session-backed trace, got=$headroomTexts " +
+                    "opProj=${org.robolectric.util.ReflectionHelpers.getField<Any?>(ride, "lastOperatingProjection")} " +
+                    "handleTrace=${resolvedHandle?.deviceCockpitHeadroomTrace(SystemClock.elapsedRealtime().toULong(), 2_000UL, 200u)} " +
+                    "atMs=${latestTelemetry?.atMs?.milliseconds} tRender=$tAfterRender tToggle=$tAfterToggle now=${SystemClock.elapsedRealtime()}",
+                hasText(headroomCard, "80%"),
+            )
+            val strip = tagged<View>(ride, "ride.cockpit.session_strip")
+            assertEquals(View.VISIBLE, strip.visibility)
+            assertTrue("Expected session peak PWM 82% from CutoutSessionStateHandle", hasText(strip, "82%"))
+
+            ride.renderRecording(null)
+            layoutView(ride, 1080, 2200)
+            assertTrue("Expected renderRecording to preserve 82% session peak from Rust", hasText(strip, "82%"))
+
+            // Clearing Rust's session cockpit state clears the session strip and trace-backed headroom immediately.
+            state.resetDeviceCockpit()
+            ride.render(sessionPresentation.copy(telemetry = latestTelemetry?.copy(pwm = null)))
+            layoutView(ride, 1080, 2200)
+            assertFalse("Resetting device cockpit must clear session peak PWM", hasText(strip, "82%"))
+            assertTrue("Resetting device cockpit must clear trace headroom when PWM is absent", hasText(headroomCard, "--"))
+        } finally {
+            state.disconnectConnectionAttempt()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private fun aeroTelemetryFrame(pwmDeciPermille: Int): ByteArray {
+        val hex = (
+            "dc5a5c492a6a000000000000ab41001700000d1b" +
+                "007d00000226021ca8f607801b0a000080c80000" +
+                "808080808080000003f8ffffffffff3211ffae09" +
+                "760dfe0195000000000002000242d923fb"
+            )
+        val bytes = ByteArray(hex.length / 2) { index ->
+            hex.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+        }
+        bytes[34] = ((pwmDeciPermille shr 8) and 0xff).toByte()
+        bytes[35] = (pwmDeciPermille and 0xff).toByte()
+        val crc = CRC32().apply { update(bytes, 0, 73) }.value
+        bytes[73] = ((crc shr 24) and 0xff).toByte()
+        bytes[74] = ((crc shr 16) and 0xff).toByte()
+        bytes[75] = ((crc shr 8) and 0xff).toByte()
+        bytes[76] = (crc and 0xff).toByte()
+        return bytes
     }
 
     private fun awaitCondition(predicate: () -> Boolean): Boolean {
