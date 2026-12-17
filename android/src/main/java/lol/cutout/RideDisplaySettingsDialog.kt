@@ -158,7 +158,7 @@ object RideDisplaySettingsDialog {
         private var saveButton: Button? = null
 
         init {
-            val vehicleSubtitle = "${vehicleKind.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }} · Horizon"
+            val vehicleSubtitle = "${vehicleLabel(vehicleKind)} · Horizon"
             root.addView(
                 HorizonScreenChrome.buildHeader(
                     context,
@@ -178,22 +178,27 @@ object RideDisplaySettingsDialog {
                         outline.setRoundRect(0, 0, view.width, view.height, ui.dp(16).toFloat())
                     }
                 }
-                previewSwatch = HorizonPreviewSwatch(context).also { addView(it, FrameLayout.LayoutParams(-1, -1)) }
-                previewSpeed = ui.text("28.4 mph", 34f, true, HorizonChromeColors.INK).apply {
+                previewSwatch = HorizonPreviewSwatch(context).also { addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
+                previewSpeed = ui.text(
+                    "${RideMetricFormatting.rideSpeed(12_700L, draft.useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, draft.useMetricUnits)}",
+                    34f,
+                    true,
+                    HorizonChromeColors.INK,
+                ).apply {
                     setShadowLayer(ui.dp(4).toFloat(), 0f, ui.dp(1).toFloat(), 0x990A0710.toInt())
                 }.also {
-                    addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                    addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
                         leftMargin = ui.dp(14)
                         topMargin = ui.dp(12)
                     })
                 }
             }
-            body.addView(horizonPreview, LinearLayout.LayoutParams(-1, ui.dp(152)).apply { bottomMargin = ui.dp(8) })
+            body.addView(horizonPreview, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(152)).apply { bottomMargin = ui.dp(8) })
 
-            body.addView(statusMessage, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
+            body.addView(statusMessage, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(8) })
 
-            body.addView(buildSeasonRow(), LinearLayout.LayoutParams(-1, -2))
-            body.addView(buildSkyRow(), LinearLayout.LayoutParams(-1, -2))
+            body.addView(buildSeasonRow(), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+            body.addView(buildSkyRow(), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
 
             body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_face_style)))
             MobileRideFaceStyleDto.entries.forEach { face ->
@@ -386,7 +391,7 @@ object RideDisplaySettingsDialog {
                 isHorizontalScrollBarEnabled = false
                 addView(strip)
             }
-            section.addView(scroller, LinearLayout.LayoutParams(-1, -2))
+            section.addView(scroller, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
             return section
         }
 
@@ -422,7 +427,7 @@ object RideDisplaySettingsDialog {
                 isHorizontalScrollBarEnabled = false
                 addView(strip)
             }
-            section.addView(scroller, LinearLayout.LayoutParams(-1, -2))
+            section.addView(scroller, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
             return section
         }
 
@@ -701,6 +706,16 @@ object RideDisplaySettingsDialog {
         private fun refreshPreviewSpeed() {
             val unit = RideMetricFormatting.rideSpeedUnit(context, draft.useMetricUnits)
             previewSpeed?.text = "${RideMetricFormatting.rideSpeed(12_700L, draft.useMetricUnits)} $unit"
+        }
+
+        private fun vehicleLabel(kind: MobileVehicleKindDto): String = when (kind) {
+            MobileVehicleKindDto.ELECTRIC_UNICYCLE -> ui.label("vesc.vehicle.electric_unicycle")
+            MobileVehicleKindDto.ONEWHEEL -> ui.label("vesc.vehicle.float")
+            MobileVehicleKindDto.EBIKE -> ui.label("vesc.vehicle.bike")
+            MobileVehicleKindDto.ESKATE -> ui.label("vesc.vehicle.skateboard")
+            MobileVehicleKindDto.SCOOTER -> ui.label("device.type.scooter")
+            MobileVehicleKindDto.EMOTO -> ui.label("device.type.emoto")
+            MobileVehicleKindDto.UNKNOWN -> ui.label("vesc.vehicle.unknown")
         }
 
         private fun rebuildTileRows() {

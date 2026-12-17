@@ -438,6 +438,27 @@ internal class HorizonBackdropDrawable(
     private var trailLength: Float = 0f
     private val scratchRect = RectF()
     private val scratchMatrix = Matrix()
+    private val footpadPath = Path()
+    private val footpadBankPath = Path()
+    private val footpadSegmentPath = Path()
+    private val footpadMeasure = PathMeasure()
+    private val footpadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val footpadFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF151220.toInt() }
+    private val footpadBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; textAlign = Paint.Align.CENTER }
+    private var footpadWidth = 0
+    private var footpadHeight = 0
+    private var footpadSeason: MobileHorizonSeasonDto? = null
+    private var footpadGlowShader: LinearGradient? = null
+    private var footpadUnavailableEffect: DashPathEffect? = null
+    private var footpadContactEffect: DashPathEffect? = null
+    private var footpadGlowBlur: BlurMaskFilter? = null
+    private val footpadGlowMatrix = Matrix()
+    private var chargeTrailBlurScale = Float.NaN
+    private var chargeTrailBlur: BlurMaskFilter? = null
 
     private var footpadRidge: MobileHorizonFootpadRidgeDto? = null
 
@@ -1013,7 +1034,11 @@ internal class HorizonBackdropDrawable(
             val aqua = 0xFF86FFE1.toInt()
             strokePaint.color = aqua
             strokePaint.strokeWidth = (11f * circleScale).coerceAtLeast(2f)
-            strokePaint.maskFilter = BlurMaskFilter((6f * circleScale).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+            if (chargeTrailBlurScale != circleScale) {
+                chargeTrailBlurScale = circleScale
+                chargeTrailBlur = BlurMaskFilter((6f * circleScale).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+            }
+            strokePaint.maskFilter = chargeTrailBlur
             canvas.drawPath(chargeTrailSegmentPath, strokePaint)
             strokePaint.maskFilter = null
             strokePaint.strokeWidth = (4f * circleScale).coerceAtLeast(1f)
@@ -1071,46 +1096,65 @@ internal class HorizonBackdropDrawable(
         if (projection.mode == MobileHorizonFootpadRidgeModeDto.HIDDEN) return
         val sx = width / REF_W
         val sy = height / REF_H
-        val px: (Float) -> Float = { it * sx }
-        val py: (Float) -> Float = { it * sy }
-        val leftPath = Path().apply { moveTo(px(0f), py(382f)); quadTo(px(32f), py(390f), px(65f), py(414f)); cubicTo(px(98f), py(438f), px(134f), py(441f), px(183f), py(464f)) }
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF151220.toInt() }
-        val ridgeMeasure = PathMeasure(leftPath, false)
-        val length = ridgeMeasure.length
+        if (footpadWidth != width || footpadHeight != height) {
+            footpadWidth = width
+            footpadHeight = height
+            footpadPath.reset()
+            footpadPath.moveTo(0f, 382f * sy)
+            footpadPath.quadTo(32f * sx, 390f * sy, 65f * sx, 414f * sy)
+            footpadPath.cubicTo(98f * sx, 438f * sy, 134f * sx, 441f * sy, 183f * sx, 464f * sy)
+            footpadBankPath.set(footpadPath)
+            footpadBankPath.lineTo(184f * sx, 471f * sy)
+            footpadBankPath.lineTo(-4f * sx, 471f * sy)
+            footpadBankPath.close()
+            footpadMeasure.setPath(footpadPath, false)
+            footpadUnavailableEffect = DashPathEffect(floatArrayOf(4f * sx, 6f * sx), 0f)
+            footpadContactEffect = DashPathEffect(floatArrayOf(3f * sx, 4f * sx), 0f)
+            footpadGlowBlur = BlurMaskFilter(5f * minOf(sx, sy), BlurMaskFilter.Blur.NORMAL)
+            footpadGlowShader = null
+        }
+        if (footpadSeason != season || footpadGlowShader == null) {
+            footpadSeason = season
+            footpadGlowShader = LinearGradient(
+                0f, 0f, 183f * sx, 0f,
+                intArrayOf(0xFFEF603E.toInt(), LANDSCAPES.getValue(season).accent, 0xFFFFF5CC.toInt()),
+                floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP,
+            )
+        }
+        val length = footpadMeasure.length
         val unavailable = projection.mode == MobileHorizonFootpadRidgeModeDto.UNAVAILABLE
         fun side(index: Int, amountPermille: UShort, active: Boolean) {
             canvas.save()
             if (index == 1) canvas.scale(-1f, 1f, width / 2f, 0f)
-            val bank = Path(leftPath).apply { lineTo(px(184f), py(471f)); lineTo(px(-4f), py(471f)); close() }
-            canvas.drawPath(bank, fill)
-            paint.style = Paint.Style.STROKE
-            paint.color = 0xFF71667A.toInt(); paint.strokeWidth = 1.5f * minOf(sx, sy)
-            paint.pathEffect = if (unavailable) DashPathEffect(floatArrayOf(4f * sx, 6f * sx), 0f) else null
-            canvas.drawPath(leftPath, paint); paint.pathEffect = null
+            canvas.drawPath(footpadBankPath, footpadFillPaint)
+            footpadPaint.style = Paint.Style.STROKE
+            footpadPaint.color = 0xFF71667A.toInt(); footpadPaint.strokeWidth = 1.5f * minOf(sx, sy)
+            footpadPaint.pathEffect = if (unavailable) footpadUnavailableEffect else null
+            canvas.drawPath(footpadPath, footpadPaint); footpadPaint.pathEffect = null
             if (projection.mode == MobileHorizonFootpadRidgeModeDto.ANALOG) {
                 val amount = ((amountPermille.toFloat() / 1000f) * padGlowReveal).coerceIn(0f, 1f)
                 if (amount > 0f) {
-                    val segment = Path(); ridgeMeasure.getSegment(0f, length * amount, segment, true)
-                    val colors = intArrayOf(0xFFEF603E.toInt(), LANDSCAPES.getValue(season).accent, 0xFFFFF5CC.toInt())
-                    paint.shader = LinearGradient(0f, 0f, px(183f * amount).coerceAtLeast(1f), 0f, colors, floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP)
-                    paint.strokeWidth = (12f + 18f * amount) * minOf(sx, sy); paint.alpha = (255 * (.2f + .55f * amount)).roundToInt(); paint.maskFilter = BlurMaskFilter(5f * minOf(sx, sy), BlurMaskFilter.Blur.NORMAL)
-                    canvas.drawPath(segment, paint); paint.maskFilter = null; paint.alpha = 255
-                    paint.strokeWidth = (3f + 8f * amount) * minOf(sx, sy); canvas.drawPath(segment, paint)
-                    paint.shader = null
-                    for (ripple in 0..2) { canvas.save(); canvas.translate(0f, (10f + ripple * 7f) * sy); paint.strokeWidth = 2f * minOf(sx, sy); paint.alpha = (200f * amount / (ripple + 1)).roundToInt(); canvas.drawPath(segment, paint); canvas.restore() }
-                    paint.alpha = 255
+                    footpadSegmentPath.reset(); footpadMeasure.getSegment(0f, length * amount, footpadSegmentPath, true)
+                    footpadGlowMatrix.setScale(amount.coerceAtLeast(0.01f), 1f)
+                    footpadGlowShader?.setLocalMatrix(footpadGlowMatrix)
+                    footpadPaint.shader = footpadGlowShader
+                    footpadPaint.strokeWidth = (12f + 18f * amount) * minOf(sx, sy); footpadPaint.alpha = (255 * (.2f + .55f * amount)).roundToInt(); footpadPaint.maskFilter = footpadGlowBlur
+                    canvas.drawPath(footpadSegmentPath, footpadPaint); footpadPaint.maskFilter = null; footpadPaint.alpha = 255
+                    footpadPaint.strokeWidth = (3f + 8f * amount) * minOf(sx, sy); canvas.drawPath(footpadSegmentPath, footpadPaint)
+                    footpadPaint.shader = null
+                    for (ripple in 0..2) { canvas.save(); canvas.translate(0f, (10f + ripple * 7f) * sy); footpadPaint.strokeWidth = 2f * minOf(sx, sy); footpadPaint.alpha = (200f * amount / (ripple + 1)).roundToInt(); canvas.drawPath(footpadSegmentPath, footpadPaint); canvas.restore() }
+                    footpadPaint.alpha = 255
                 }
             }
             canvas.restore()
-            val x = if (index == 0) px(35f) else px(355f); val y = py(436f); val radius = 16f * minOf(sx, sy)
-            paint.style = Paint.Style.FILL; paint.color = if (active) 0xFFFFF6EC.toInt() else 0xFF181622.toInt(); canvas.drawCircle(x, y, radius, paint)
-            if (!active || unavailable) { paint.style = Paint.Style.STROKE; paint.color = 0xFFC4BCCF.toInt(); paint.strokeWidth = 2f * minOf(sx, sy); if (unavailable) paint.pathEffect = DashPathEffect(floatArrayOf(3f * sx, 4f * sx), 0f); canvas.drawCircle(x, y, radius, paint); paint.pathEffect = null }
-            paint.style = Paint.Style.FILL; paint.shader = null; paint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); paint.textAlign = Paint.Align.CENTER; paint.textSize = 17f * minOf(sx, sy); paint.typeface = Typeface.create("sans-serif-black", Typeface.NORMAL); canvas.drawText(if (unavailable) "?" else if (index == 0) "L" else "R", x, y + 6f * sy, paint)
+            val x = if (index == 0) 35f * sx else 355f * sx; val y = 436f * sy; val radius = 16f * minOf(sx, sy)
+            footpadPaint.style = Paint.Style.FILL; footpadPaint.color = if (active) 0xFFFFF6EC.toInt() else 0xFF181622.toInt(); canvas.drawCircle(x, y, radius, footpadPaint)
+            if (!active || unavailable) { footpadPaint.style = Paint.Style.STROKE; footpadPaint.color = 0xFFC4BCCF.toInt(); footpadPaint.strokeWidth = 2f * minOf(sx, sy); if (unavailable) footpadPaint.pathEffect = footpadContactEffect; canvas.drawCircle(x, y, radius, footpadPaint); footpadPaint.pathEffect = null }
+            footpadPaint.style = Paint.Style.FILL; footpadPaint.shader = null; footpadPaint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); footpadPaint.textAlign = Paint.Align.CENTER; footpadPaint.textSize = 17f * minOf(sx, sy); footpadPaint.typeface = FOOTPAD_TYPEFACE; canvas.drawText(if (unavailable) "?" else if (index == 0) "L" else "R", x, y + 6f * sy, footpadPaint)
         }
         side(0, projection.leftGlowPermille, projection.leftContact)
         side(1, projection.rightGlowPermille, projection.rightContact)
-        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; textAlign = Paint.Align.CENTER; textSize = 12f * minOf(sx, sy) }
+        val badgePaint = footpadBadgePaint
         val labels = when (projection.contactSummary) {
             MobileHorizonFootpadContactSummaryDto.BOTH_ACTIVE -> "Both active"
             MobileHorizonFootpadContactSummaryDto.LEFT_ONLY -> "Left only"
@@ -1119,7 +1163,7 @@ internal class HorizonBackdropDrawable(
             MobileHorizonFootpadContactSummaryDto.UNAVAILABLE -> "Pads unavailable"
         }
         val cx = width * 0.5f
-        val baseline = py(432f)
+        val baseline = 432f * sy
         badgePaint.textSize = 16f * minOf(sx, sy)
         badgePaint.style = Paint.Style.STROKE
         badgePaint.strokeWidth = 5f * minOf(sx, sy)
@@ -1361,6 +1405,7 @@ internal class HorizonBackdropDrawable(
     private data class CanopyClusterSpec(val x: Float, val y: Float, val size: Float)
 
     private companion object {
+        val FOOTPAD_TYPEFACE: Typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
         const val REF_W = 390f
         const val REF_H = 470f
         const val INITIAL_SEED = 177L
@@ -2101,7 +2146,7 @@ internal class HorizonBackdropDrawable(
                 } else if (season == MobileHorizonSeasonDto.SPRING) {
                     particleColor[i] = SPRING_PETAL_COLOR
                 } else {
-                    particleColor[i] = autumnLeaves!![i % 3]
+                    particleColor[i] = autumnLeaves?.get(i % 3) ?: land.accent
                 }
             }
 
@@ -2155,6 +2200,7 @@ internal class HorizonBackdropDrawable(
 
 /** Canvas power instrument with a stable zero point and Rust-projected signed magnitude. */
 internal class HorizonPowerFlowView(context: Context) : View(context) {
+    private val spScale = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 1f, resources.displayMetrics)
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textAlign = Paint.Align.LEFT
@@ -2181,6 +2227,8 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
     private var projection: MobileHorizonPowerFlowDto? = null
     private var summary = "Power"
     private var reading = "—"
+    private var numberText = reading
+    private var unitText = ""
 
     fun update(value: MobileHorizonPowerFlowDto?, text: String) {
         projection = value
@@ -2193,6 +2241,9 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
             MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Power"
         }
         reading = text
+        val splitAt = text.lastIndexOf(' ')
+        numberText = if (splitAt > 0) text.substring(0, splitAt) else text
+        unitText = if (splitAt > 0) text.substring(splitAt + 1) else ""
         contentDescription = "$summary, $reading"
         invalidate()
     }
@@ -2204,7 +2255,6 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
 
         val density = resources.displayMetrics.density
-        val scaledDensity = resources.displayMetrics.scaledDensity
         val paddingTop = 2f * density
         val paddingBottom = 4f * density
         val trackAreaHeight = 18f * density
@@ -2226,7 +2276,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         }
 
         // Top label aligned to the same 2dp top inset and 15.5sp muted/active scale as HorizonBatteryView.
-        labelPaint.textSize = 15.5f * scaledDensity
+        labelPaint.textSize = 15.5f * spScale
         labelPaint.color = labelColor
         val labelMetrics = labelPaint.fontMetrics
         val labelBaseline = paddingTop - labelMetrics.ascent
@@ -2234,12 +2284,8 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         canvas.drawText(summary, 0f, labelBaseline, labelPaint)
 
         // Split display value into bold display numeral (46sp) and smaller inline unit (21sp).
-        val splitAt = reading.lastIndexOf(' ')
-        val numText = if (splitAt > 0) reading.substring(0, splitAt) else reading
-        val unitText = if (splitAt > 0) reading.substring(splitAt + 1) else ""
-
-        val baseNumSize = 46f * scaledDensity
-        val baseUnitSize = 21f * scaledDensity
+        val baseNumSize = 46f * spScale
+        val baseUnitSize = 21f * spScale
         val unitGap = 4f * density
         numPaint.textSize = baseNumSize
         unitPaint.textSize = baseUnitSize
@@ -2248,7 +2294,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         val rawNumMetrics = numPaint.fontMetrics
         val rawHeight = (rawNumMetrics.descent - rawNumMetrics.ascent).coerceAtLeast(1f)
         val hScale = if (rawHeight > availHeight) availHeight / rawHeight else 1f
-        val rawWidth = numPaint.measureText(numText) +
+        val rawWidth = numPaint.measureText(numberText) +
             if (unitText.isNotEmpty()) unitGap + unitPaint.measureText(unitText) else 0f
         val wScale = if (rawWidth > w) w / rawWidth else 1f
         val fitScale = minOf(hScale, wScale).coerceIn(0.35f, 1f)
@@ -2260,9 +2306,9 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
 
         val fittedMetrics = numPaint.fontMetrics
         val valueBaseline = valueBottom - fittedMetrics.descent
-        canvas.drawText(numText, 0f, valueBaseline, numPaint)
+        canvas.drawText(numberText, 0f, valueBaseline, numPaint)
         if (unitText.isNotEmpty()) {
-            val unitX = numPaint.measureText(numText) + unitGap * fitScale
+            val unitX = numPaint.measureText(numberText) + unitGap * fitScale
             canvas.drawText(unitText, unitX, valueBaseline, unitPaint)
         }
 
@@ -2535,9 +2581,9 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
         orientation = VERTICAL
         setPadding(0, dp(context, 2), 0, dp(context, 4))
         tag = "euc.ride.headroom"
-        addView(label, LayoutParams(-1, -2))
-        addView(value, LayoutParams(-1, 0, 1f))
-        addView(track, LayoutParams(-1, dp(context, 18)).apply { topMargin = dp(context, 2) })
+        addView(label, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(value, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(track, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 18)).apply { topMargin = dp(context, 2) })
     }
 
     fun update(permille: Int?, thresholdPermille: Int, alert: HorizonAlertLevel, stale: Boolean, supported: Boolean = true) {

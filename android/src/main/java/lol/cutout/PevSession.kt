@@ -1,6 +1,29 @@
 package lol.cutout
 
-import uniffi.cutout_mobile_ffi.*
+import java.util.logging.Logger
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileApplicationQueryTransportStatusDto
+import uniffi.cutout_mobile_ffi.MobileApplicationQueryWriteDto
+import uniffi.cutout_mobile_ffi.MobileCaptureNotificationEvidenceDto
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileDeviceActionIdDto
+import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileDeviceSessionStepDto
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveTransportStatusDto
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveWriteDto
+import uniffi.cutout_mobile_ffi.MobileRideMapSpeedObservationDto
+import uniffi.cutout_mobile_ffi.MobileSessionInputDto
+import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
+import uniffi.cutout_mobile_ffi.MobileSessionOutputDto
+import uniffi.cutout_mobile_ffi.MobileSessionStepErrorDto
+import uniffi.cutout_mobile_ffi.MobileSettingIdDto
+import uniffi.cutout_mobile_ffi.MobileSettingTransportStatusDto
+import uniffi.cutout_mobile_ffi.MobileSettingValueDto
+import uniffi.cutout_mobile_ffi.MobileSettingsDto
+import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
+import uniffi.cutout_mobile_ffi.MobileTransportWriteLimitDto
 
 /** Native event/effect adapter. Detection, admission, settings and wakeups stay in Rust. */
 class PevSession(
@@ -18,6 +41,7 @@ class PevSession(
         ByteArray, ByteArray, ByteArray, MobileTelemetrySnapshotDto?,
         MobileCaptureNotificationEvidenceDto, ULong,
     ) -> Unit = { _, _, _, _, _, _ -> },
+    private val onProtocolFailure: (MobileSessionStepErrorDto) -> Unit = {},
     private val updated: (MobileDeviceSessionSnapshotDto, MobileTelemetrySnapshotDto?, MobileSettingsDto) -> Unit,
 ) {
     internal val phoneDrive = PhoneDriveSession(state, token, now, send)
@@ -183,7 +207,10 @@ class PevSession(
 
     private fun process(step: MobileDeviceSessionStepDto, receivedAtMs: ULong) {
         if (!isCurrent || step.session.connection.token != token) return
-        check(step.result.error == null) { "Device session refused input: ${step.result.error?.kind}" }
+        step.result.error?.let { protocolFailure ->
+            LOGGER.warning("Rust rejected a device session input: ${protocolFailure.kind}")
+            onProtocolFailure(protocolFailure)
+        }
         telemetry = step.telemetry
         step.result.outputs.forEach(send)
         val speedObservation = step.telemetry.speed?.let { speed ->
@@ -193,5 +220,9 @@ class PevSession(
         }
         onRideTelemetry(token, receivedAtMs, speedObservation)
         publish()
+    }
+
+    companion object {
+        private val LOGGER = Logger.getLogger("CutoutPevSession")
     }
 }

@@ -2,7 +2,8 @@ package lol.cutout
 
 import android.app.Application
 import android.os.Looper
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileMusicProviderLifecycle
 
 /** Process-owned native adapters; every screen uses the same Rust recording and storage owners. */
 open class CutoutApplication : Application() {
@@ -69,6 +70,7 @@ open class CutoutApplication : Application() {
         private set
     @Volatile var latestRide = RideMapPresentation()
     @Volatile var foregroundServiceError: String? = null
+    @Volatile private var nativeOwnersClosed = false
 
     fun foregroundServiceChanged(active: Boolean) {
         rideServiceActive = active
@@ -91,9 +93,21 @@ open class CutoutApplication : Application() {
         if (wearableBridgeOwner.isInitialized()) wearableBridgeOwner.value.close()
         if (chargingOwner.isInitialized()) charging.close()
         if (bluetoothOwner.isInitialized()) bluetooth.close {
-            if (rideOwner.isInitialized()) rides.close()
-        } else if (rideOwner.isInitialized()) rides.close()
-        if (lightingOwner.isInitialized()) lighting.stop()
+            closeNativeOwners()
+        } else {
+            closeNativeOwners()
+        }
         super.onTerminate()
+    }
+
+    private fun closeNativeOwners() {
+        synchronized(this) {
+            if (nativeOwnersClosed) return
+            nativeOwnersClosed = true
+        }
+        if (sessionStateOwner.isInitialized()) sessionStateOwner.value.close()
+        if (musicLifecycleOwner.isInitialized()) musicLifecycleOwner.value.close()
+        if (lightingOwner.isInitialized()) lighting.close()
+        if (rideOwner.isInitialized()) rides.close()
     }
 }

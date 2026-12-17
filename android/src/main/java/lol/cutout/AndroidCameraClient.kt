@@ -12,7 +12,29 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.media.MediaCodec
 import android.media.MediaFormat
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileCameraClockUncertaintyDto
+import uniffi.cutout_mobile_ffi.MobileCameraMediaProvenanceDto
+import uniffi.cutout_mobile_ffi.MobileCameraPreviewEventDto
+import uniffi.cutout_mobile_ffi.MobileCameraPreviewFileSink
+import uniffi.cutout_mobile_ffi.MobileCameraPreviewSession
+import uniffi.cutout_mobile_ffi.MobileCameraSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileCameraVideoConfigurationDto
+import uniffi.cutout_mobile_ffi.MobileCameraVideoFrameDto
+import uniffi.cutout_mobile_ffi.MobileCaptureGenerationDto
+import uniffi.cutout_mobile_ffi.MobileNovatekCommandDto
+import uniffi.cutout_mobile_ffi.MobileNovatekCommandOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileNovatekHttpOriginDto
+import uniffi.cutout_mobile_ffi.MobileNovatekMediaDownloadAssociationInput
+import uniffi.cutout_mobile_ffi.MobileNovatekMediaDownloadCompletionInput
+import uniffi.cutout_mobile_ffi.MobileNovatekMediaEntryDto
+import uniffi.cutout_mobile_ffi.MobileNovatekReadCommandDto
+import uniffi.cutout_mobile_ffi.MobileNovatekReadOnlySnapshotDto
+import uniffi.cutout_mobile_ffi.cameraCommandBodyLimitBytes
+import uniffi.cutout_mobile_ffi.mobileCameraPreviewConnectForOrigin
+import uniffi.cutout_mobile_ffi.mobileNovatekR3ProOrigin
+import uniffi.cutout_mobile_ffi.mobileNovatekFirmwareIsR3Pro
+import uniffi.cutout_mobile_ffi.mobileNovatekReadCommandTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +91,7 @@ class AndroidCameraClient(
 ) {
     private val worker = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(32),
-        { Thread(it, "CutoutCameraIO") }, ThreadPoolExecutor.AbortPolicy(),
+        { Thread(it, "CutoutCameraIO").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy(),
     )
     private val main = Handler(Looper.getMainLooper())
     private val callbacks = CopyOnWriteArrayList<(CameraPanelState) -> Unit>()
@@ -254,7 +276,7 @@ class AndroidCameraClient(
                 }
                 if (generation == previewGeneration.get()) state.reduceCameraPreview(MobileCameraPreviewEventDto.INTERRUPTED)
             } catch (error: CancellationException) {
-                session?.stop()
+                throw error
             } catch (error: Exception) {
                 Log.w(TAG, "Camera preview failed", error)
                 if (generation == previewGeneration.get()) {
@@ -319,7 +341,9 @@ class AndroidCameraClient(
             }
             update(view.copy(downloadingPath = null, downloaded = downloaded,
                 downloadProvenance = provenance, operationError = null))
-            if (capture != null && result.provenance != null) onMediaReference?.invoke(capture, result.provenance!!, destination)
+            result.provenance?.let { provenance ->
+                if (capture != null) onMediaReference?.invoke(capture, provenance, destination)
+            }
         } catch (error: Exception) {
             temporary.delete(); destination.delete()
             runCatching { state.cancelNovatekMediaDownload(request.operationId) }
@@ -526,10 +550,26 @@ class AndroidCameraClient(
     }
 
     fun close() {
-        activeHttp.getAndSet(null)?.disconnect()
-        setActive(false)
+        if (closed) return
         closed = true
+        activeHttp.getAndSet(null)?.disconnect()
+        previewJob?.cancel()
         scope.cancel()
+        try {
+            worker.execute {
+                stopOnWorker()
+                previewSession?.let { session -> runCatching { session.stop() } }
+                previewSession = null
+                previewSink?.let { sink -> runCatching { sink.finish() } }
+                previewSink = null
+                stopCodec()
+                callbacks.clear()
+            }
+        } catch (_: RejectedExecutionException) {
+            previewSession?.let { runCatching { it.stop() } }
+            previewSink?.let { runCatching { it.finish() } }
+            stopCodec()
+        }
         worker.shutdown()
     }
 

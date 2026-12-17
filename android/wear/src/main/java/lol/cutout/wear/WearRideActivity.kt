@@ -34,7 +34,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
-    private lateinit var content: RideDial
+    private val content: RideDial by lazy(LazyThreadSafetyMode.NONE) { RideDial(this) }
     private val handler = Handler(Looper.getMainLooper())
     private val expire = Runnable { render() }
     // Clear before the display can retain the previous live frame during sleep.
@@ -53,7 +53,6 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        content = RideDial(this)
         setContentView(content)
         if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -126,6 +125,13 @@ private class RideDial(context: Context) : View(context) {
     private val roadMeasure = PathMeasure()
     private val riderSegment = Path()
     private var roadLength = 0f
+    private var cachedWidth = 0
+    private var cachedHeight = 0
+    private var skyGradient: LinearGradient? = null
+    private var haloGradient: RadialGradient? = null
+    private var ridgeGradient: LinearGradient? = null
+    private var footerGradient: LinearGradient? = null
+    private var roadGlow: BlurMaskFilter? = null
     private var animator: ValueAnimator? = null
     private var phaseSeconds = 0f
 
@@ -145,6 +151,32 @@ private class RideDial(context: Context) : View(context) {
     private var margin = ""
     private var battery = ""
     private var liveRide: WearRideState? = null
+
+    private fun ensureShaders(width: Int, height: Int) {
+        if (cachedWidth == width && cachedHeight == height) return
+        cachedWidth = width
+        cachedHeight = height
+        val sx = width / 210f
+        val sy = height / 248f
+        val u = minOf(sx, sy)
+        skyGradient = LinearGradient(
+            0f, 0f, 0f, 177f * sy,
+            SKY_COLORS, SKY_STOPS, Shader.TileMode.CLAMP,
+        )
+        haloGradient = RadialGradient(
+            147f * sx, 144f * sy, 67f * u,
+            HALO_COLORS, null, Shader.TileMode.CLAMP,
+        )
+        ridgeGradient = LinearGradient(
+            0f, 146f * sy, 0f, 248f * sy,
+            RIDGE_COLORS, RIDGE_STOPS, Shader.TileMode.CLAMP,
+        )
+        footerGradient = LinearGradient(
+            0f, 182f * sy, 0f, 248f * sy,
+            FOOTER_COLORS, null, Shader.TileMode.CLAMP,
+        )
+        roadGlow = BlurMaskFilter(2.6f * u, BlurMaskFilter.Blur.NORMAL)
+    }
 
     init {
         setBackgroundColor(canvasColor)
@@ -219,6 +251,7 @@ private class RideDial(context: Context) : View(context) {
         val sx = w / 210f
         val sy = h / 248f
         val u = minOf(sx, sy)
+        ensureShaders(width, height)
 
         fillPaint.color = canvasColor
         fillPaint.shader = null
@@ -227,25 +260,22 @@ private class RideDial(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, w, h, fillPaint)
 
         // Sunset mountain backdrop (210x248 ref coords).
-        fillPaint.shader = LinearGradient(
-            0f, 0f, 0f, 177f * sy,
-            intArrayOf(0xFF110F27.toInt(), 0xFF49305A.toInt(), 0xFFFD885B.toInt(), 0xFFFFE2A4.toInt()),
-            floatArrayOf(0f, 0.33f, 0.67f, 1f), Shader.TileMode.CLAMP,
-        )
+        fillPaint.shader = skyGradient
         canvas.drawRect(0f, 0f, w, 177f * sy, fillPaint)
-        fillPaint.shader = RadialGradient(
-            147f * sx, 144f * sy, 67f * u,
-            intArrayOf(0xD9FFE2A4.toInt(), 0x00FFE2A4), null, Shader.TileMode.CLAMP,
-        )
+        fillPaint.shader = haloGradient
         canvas.drawCircle(147f * sx, 144f * sy, 67f * u, fillPaint)
         fillPaint.shader = null
         fillPaint.color = 0xFFFFF3BF.toInt()
         canvas.drawCircle(147f * sx, 144f * sy, 17f * u, fillPaint)
 
-        fun drawRidge(color: Int, shader: Shader?, vararg pts: Pair<Float, Float>) {
+        fun drawRidge(color: Int, shader: Shader?, pts: FloatArray) {
             ridgePath.reset()
-            ridgePath.moveTo(-2f * sx, pts[0].second * sy)
-            for ((px, py) in pts) ridgePath.lineTo(px * sx, py * sy)
+            ridgePath.moveTo(-2f * sx, pts[1] * sy)
+            var index = 0
+            while (index < pts.size) {
+                ridgePath.lineTo(pts[index] * sx, pts[index + 1] * sy)
+                index += 2
+            }
             ridgePath.lineTo(212f * sx, 249f * sy)
             ridgePath.lineTo(-2f * sx, 249f * sy)
             ridgePath.close()
@@ -257,25 +287,20 @@ private class RideDial(context: Context) : View(context) {
 
         drawRidge(
             0xFFBA5369.toInt(), null,
-            13f to 134f, 18f to 135f, 37f to 124f, 53f to 136f, 59f to 135f, 81f to 147f,
-            105f to 139f, 133f to 131f, 157f to 144f, 176f to 128f, 206f to 120f, 212f to 125f,
+            RIDGE_ONE,
         )
         drawRidge(
             0xFF743B58.toInt(), null,
-            18f to 141f, 26f to 138f, 57f to 148f, 71f to 145f, 97f to 154f,
-            125f to 148f, 161f to 147f, 194f to 137f, 212f to 143f,
+            RIDGE_TWO,
         )
         drawRidge(
             0xFF402442.toInt(), null,
-            25f to 151f, 51f to 150f, 73f to 157f, 98f to 160f, 139f to 155f,
-            157f to 155f, 193f to 145f, 213f to 138f,
+            RIDGE_THREE,
         )
         drawRidge(
             canvasColor,
-            LinearGradient(0f, 146f * sy, 0f, 248f * sy,
-                intArrayOf(0xFF402442.toInt(), canvasColor, 0xFF100E18.toInt()),
-                floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP),
-            42f to 153f, 65f to 160f, 138f to 161f, 174f to 161f, 212f to 146f,
+            ridgeGradient,
+            RIDGE_FOUR,
         )
 
         roadPath.reset()
@@ -291,7 +316,7 @@ private class RideDial(context: Context) : View(context) {
         if (live && roadLength > 0f) {
             strokePaint.color = 0xC2FF9D66.toInt()
             strokePaint.strokeWidth = 7f * u
-            strokePaint.maskFilter = BlurMaskFilter(2.6f * u, BlurMaskFilter.Blur.NORMAL)
+            strokePaint.maskFilter = roadGlow
             canvas.drawPath(roadPath, strokePaint)
             strokePaint.maskFilter = null
             strokePaint.color = 0xFFFF9D66.toInt()
@@ -313,10 +338,7 @@ private class RideDial(context: Context) : View(context) {
 
         fillPaint.colorFilter = null
         strokePaint.colorFilter = null
-        fillPaint.shader = LinearGradient(
-            0f, 182f * sy, 0f, 248f * sy,
-            intArrayOf(0x00100E18, 0xFF100E18.toInt()), null, Shader.TileMode.CLAMP,
-        )
+        fillPaint.shader = footerGradient
         canvas.drawRect(0f, 182f * sy, w, h, fillPaint)
         fillPaint.shader = null
 
@@ -367,5 +389,18 @@ private class RideDial(context: Context) : View(context) {
         val measured = paint.measureText(text)
         if (measured > maxWidth) paint.textSize *= maxWidth / measured
         canvas.drawText(text, x, baseline, paint)
+    }
+
+    private companion object {
+        val SKY_COLORS = intArrayOf(0xFF110F27.toInt(), 0xFF49305A.toInt(), 0xFFFD885B.toInt(), 0xFFFFE2A4.toInt())
+        val SKY_STOPS = floatArrayOf(0f, 0.33f, 0.67f, 1f)
+        val HALO_COLORS = intArrayOf(0xD9FFE2A4.toInt(), 0x00FFE2A4)
+        val RIDGE_COLORS = intArrayOf(0xFF402442.toInt(), Color.rgb(18, 16, 25), 0xFF100E18.toInt())
+        val RIDGE_STOPS = floatArrayOf(0f, 0.35f, 1f)
+        val FOOTER_COLORS = intArrayOf(0x00100E18, 0xFF100E18.toInt())
+        val RIDGE_ONE = floatArrayOf(13f, 134f, 18f, 135f, 37f, 124f, 53f, 136f, 59f, 135f, 81f, 147f, 105f, 139f, 133f, 131f, 157f, 144f, 176f, 128f, 206f, 120f, 212f, 125f)
+        val RIDGE_TWO = floatArrayOf(18f, 141f, 26f, 138f, 57f, 148f, 71f, 145f, 97f, 154f, 125f, 148f, 161f, 147f, 194f, 137f, 212f, 143f)
+        val RIDGE_THREE = floatArrayOf(25f, 151f, 51f, 150f, 73f, 157f, 98f, 160f, 139f, 155f, 157f, 155f, 193f, 145f, 213f, 138f)
+        val RIDGE_FOUR = floatArrayOf(42f, 153f, 65f, 160f, 138f, 161f, 174f, 161f, 212f, 146f)
     }
 }

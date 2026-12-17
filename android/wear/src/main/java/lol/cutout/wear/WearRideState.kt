@@ -14,19 +14,26 @@ data class WearRideState(
     val publishedAtEpochMs: Long,
     val validUntilEpochMs: Long,
     val receivedAtElapsedMs: Long,
+    val validUntilElapsedMs: Long = 0L,
 ) {
     val speedMph: Double? get() = speedMmPerSecond?.let { it / 1000.0 * 2.236936 }
 
     fun speedText() = speedMph?.let { "%.1f".format(it) } ?: "--"
     fun remainingLifetimeMs(
-        nowEpochMs: Long = System.currentTimeMillis(),
+        nowEpochMs: Long = 0L,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
     ): Long {
         if (!connected || stale || receivedAtElapsedMs <= 0L) return 0L
-        val wallAge = nowEpochMs - publishedAtEpochMs
+        if (validUntilElapsedMs > 0L) {
+            val elapsed = nowElapsedMs - receivedAtElapsedMs
+            if (elapsed !in 0L until MAX_AGE_MS) return 0L
+            return minOf(validUntilElapsedMs - nowElapsedMs, MAX_AGE_MS - elapsed).coerceAtLeast(0L)
+        }
+        val nowWallMs = nowEpochMs.takeIf { it != 0L } ?: System.currentTimeMillis()
+        val wallAge = nowWallMs - publishedAtEpochMs
         val elapsed = nowElapsedMs - receivedAtElapsedMs
         if (wallAge !in 0L until MAX_AGE_MS || elapsed !in 0L until MAX_AGE_MS) return 0L
-        return minOf(validUntilEpochMs - nowEpochMs, MAX_AGE_MS - wallAge, MAX_AGE_MS - elapsed)
+        return minOf(validUntilEpochMs - nowWallMs, MAX_AGE_MS - wallAge, MAX_AGE_MS - elapsed)
             .coerceAtLeast(0L)
     }
 
@@ -37,6 +44,12 @@ data class WearRideState(
             val updated = p.getLong("receivedAtElapsedMs", 0)
             val publishedAt = p.getLong("publishedAtEpochMs", 0L)
             val validUntil = p.getLong("validUntilEpochMs", publishedAt + MAX_AGE_MS)
+            val receivedAt = p.getLong("receivedAtElapsedMs", 0L)
+            val storedDeadline = p.getLong("validUntilElapsedMs", 0L)
+            val wallNow = System.currentTimeMillis()
+            val wallAge = wallNow - publishedAt
+            val remainingFromWall = minOf(validUntil - wallNow, MAX_AGE_MS - wallAge)
+                .takeIf { wallAge in 0L until MAX_AGE_MS && it > 0L } ?: 0L
             return WearRideState(
                 connected = p.getBoolean("connected", false),
                 stale = p.getBoolean("stale", true),
@@ -54,7 +67,10 @@ data class WearRideState(
                 },
                 publishedAtEpochMs = publishedAt,
                 validUntilEpochMs = validUntil,
-                receivedAtElapsedMs = updated,
+                receivedAtElapsedMs = receivedAt.takeIf { it > 0L } ?: updated,
+                validUntilElapsedMs = storedDeadline.takeIf { it > 0L }
+                    ?: (SystemClock.elapsedRealtime() + remainingFromWall).takeIf { remainingFromWall > 0L }
+                    ?: 0L,
             )
         }
 
@@ -63,11 +79,19 @@ data class WearRideState(
             val hasObservation = data.getBoolean("connected", false) && !data.getBoolean("stale", true) &&
                 (data.getBoolean("hasSpeed", false) || data.getBoolean("hasBattery", false) ||
                     data.getBoolean("hasPwm", false) || data.getBoolean("hasHeadroom", false))
+            val wallNow = System.currentTimeMillis()
+            val publishedAt = data.getLong("publishedAtEpochMs", 0L)
+            val validUntil = data.getLong("validUntilEpochMs", 0L)
+            val wallAge = wallNow - publishedAt
+            val remainingFromWall = minOf(validUntil - wallNow, MAX_AGE_MS - wallAge)
+                .takeIf { hasObservation && wallAge in 0L until MAX_AGE_MS && it > 0L } ?: 0L
+            val receivedAtElapsed = SystemClock.elapsedRealtime()
             preferences.edit().apply {
                 putBoolean("connected", data.getBoolean("connected", false))
                 putBoolean("stale", data.getBoolean("stale", true))
                 putLong("updatedAtElapsedMs", data.getLong("updatedAtElapsedMs", 0L))
-                putLong("receivedAtElapsedMs", SystemClock.elapsedRealtime())
+                putLong("receivedAtElapsedMs", receivedAtElapsed)
+                putLong("validUntilElapsedMs", receivedAtElapsed + remainingFromWall)
                 if (hasObservation) {
                     putLong("publishedAtEpochMs", data.getLong("publishedAtEpochMs", 0L))
                     putLong("validUntilEpochMs", data.getLong("validUntilEpochMs", 0L))

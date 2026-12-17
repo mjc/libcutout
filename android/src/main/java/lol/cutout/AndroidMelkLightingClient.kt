@@ -1,8 +1,19 @@
 package lol.cutout
 
 import android.Manifest
-import android.bluetooth.*
-import android.bluetooth.le.*
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.Intent
@@ -12,7 +23,28 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileBluetoothUuid
+import uniffi.cutout_mobile_ffi.MobileLightingPlaybackDto
+import uniffi.cutout_mobile_ffi.MobileMelkClockDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingCharacteristicEvidenceDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingRestoreStateDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionActionDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionCandidateDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionCore
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionEventDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionStateDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingTimerDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingWriteDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingWriteModeDto
+import uniffi.cutout_mobile_ffi.MobileMelkScheduleDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingAccessoryRecord
+import uniffi.cutout_mobile_ffi.MobileRgbLightingAccessoryStore
+import uniffi.cutout_mobile_ffi.MobileRgbLightingConfirmationStateDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingConnectionStateDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingPartialStateDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
+import uniffi.cutout_mobile_ffi.mobileMelkLightingCapabilitiesFingerprint
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -33,7 +65,7 @@ data class LightingPresentation(
 )
 
 /** Native BLE effects for the Rust-owned MELK session reducer. No MELK frames or retry policy live here. */
-class AndroidMelkLightingClient(private val context: Context) {
+class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     private val thread = HandlerThread("CutoutMelkLighting").apply { start() }
     private val owner = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -41,7 +73,12 @@ class AndroidMelkLightingClient(private val context: Context) {
     private val core = MobileMelkLightingSessionCore()
     private val preferences = context.getSharedPreferences("lighting.accessories", Context.MODE_PRIVATE)
     private var store = loadStore()
-    private var record: MobileRgbLightingAccessoryRecord? = runCatching { store.selectVehicle(null) }.getOrNull()
+    private var record: MobileRgbLightingAccessoryRecord? = try {
+        store.selectVehicle(null)
+    } catch (error: Exception) {
+        Log.w(TAG, "Unable to load selected lighting accessory", error)
+        null
+    }
     private var selectedVehicle: String? = null
     private val candidates = linkedMapOf<String, Pair<BluetoothDevice, MobileMelkLightingSessionCandidateDto>>()
     private var activeGatt: BluetoothGatt? = null
@@ -55,6 +92,7 @@ class AndroidMelkLightingClient(private val context: Context) {
     private var restoreAttempted = false
     private var pendingScope: String? = null
     private var pendingState: MobileMelkLightingRestoreStateDto? = null
+    @Volatile private var closed = false
 
     private val adapterReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -73,9 +111,15 @@ class AndroidMelkLightingClient(private val context: Context) {
         context.applicationContext.registerReceiver(adapterReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), Context.RECEIVER_NOT_EXPORTED)
     }
 
-    private fun loadStore(): MobileRgbLightingAccessoryStore = preferences.getString("store", null)
-        ?.let { encoded -> runCatching { MobileRgbLightingAccessoryStore.decode(android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)) }.getOrNull() }
-        ?: MobileRgbLightingAccessoryStore()
+    private fun loadStore(): MobileRgbLightingAccessoryStore {
+        val encoded = preferences.getString("store", null) ?: return MobileRgbLightingAccessoryStore()
+        return try {
+            MobileRgbLightingAccessoryStore.decode(android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP))
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to load lighting accessory store", error)
+            MobileRgbLightingAccessoryStore()
+        }
+    }
 
     fun observe(callback: ((LightingPresentation) -> Unit)?) {
         listener = callback
@@ -148,7 +192,15 @@ class AndroidMelkLightingClient(private val context: Context) {
     fun selectCandidate(identifier: String) = owner.post { core.selectCandidate(identifier); execute(core.drainActions()); publish() }
 
     fun setPower(value: Boolean) = owner.post {
-        if (core.setPower(value)) { pendingScope = "power"; pendingState = currentRequested().copy(powerOn = value); saveRequested(pendingState!!); core.flushWrites(activeGatt != null); execute(core.drainActions()); publish() }
+        if (core.setPower(value)) {
+            val next = currentRequested().copy(powerOn = value)
+            pendingScope = "power"
+            pendingState = next
+            saveRequested(next)
+            core.flushWrites(activeGatt != null)
+            execute(core.drainActions())
+            publish()
+        }
         else publish(error = "Power command was not accepted")
     }
     fun setBrightness(value: Int) = owner.post {
@@ -171,7 +223,12 @@ class AndroidMelkLightingClient(private val context: Context) {
     fun setEffectSpeed(value: Int) = mutate("Effect speed command was not accepted") {
         val old = currentRequested(); val playback = old.playback as? MobileLightingPlaybackDto.Effect ?: return@mutate false
         val accepted = core.setEffectSpeed(value.coerceIn(0,255).toUByte())
-        if (accepted) { pendingScope = "speed"; pendingState = old.copy(playback = MobileLightingPlaybackDto.Effect(playback.pattern, value.coerceIn(0,255).toUByte())); saveRequested(pendingState!!) }
+        if (accepted) {
+            val next = old.copy(playback = MobileLightingPlaybackDto.Effect(playback.pattern, value.coerceIn(0, 255).toUByte()))
+            pendingScope = "speed"
+            pendingState = next
+            saveRequested(next)
+        }
         accepted
     }
 
@@ -274,8 +331,11 @@ class AndroidMelkLightingClient(private val context: Context) {
         catch (error: Exception) { Log.w(TAG, "Unable to persist requested light state", error) }
     }
     private fun persist() {
-        runCatching { preferences.edit().putString("store", android.util.Base64.encodeToString(store.encode(), android.util.Base64.NO_WRAP)).apply() }
-            .onFailure { Log.w(TAG, "Unable to persist lighting accessory store", it) }
+        try {
+            preferences.edit().putString("store", android.util.Base64.encodeToString(store.encode(), android.util.Base64.NO_WRAP)).apply()
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to persist lighting accessory store", error)
+        }
     }
 
     private fun makePresentation(error: String? = null, permissionMissing: Boolean = !hasPermissions()) = LightingPresentation(
@@ -457,6 +517,22 @@ class AndroidMelkLightingClient(private val context: Context) {
         owner.postDelayed(task, delay.coerceAtLeast(1))
     }
     private fun closeGatt() { val gatt = activeGatt; activeGatt = null; activeId = null; if (gatt != null) { runCatching { gatt.disconnect() }; runCatching { gatt.close() } } }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        owner.post {
+            stopOnOwner()
+            try {
+                context.applicationContext.unregisterReceiver(adapterReceiver)
+            } catch (error: IllegalArgumentException) {
+                Log.w(TAG, "Lighting adapter receiver was already unregistered", error)
+            } finally {
+                core.close()
+                thread.quitSafely()
+            }
+        }
+    }
     private fun resolveDevice(identifier: String): BluetoothDevice? {
         return runCatching { manager.adapter?.getRemoteDevice(identifier) }.getOrNull()
     }

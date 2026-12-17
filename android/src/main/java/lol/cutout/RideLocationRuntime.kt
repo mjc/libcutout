@@ -10,7 +10,17 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationState
+import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationAcquisitionDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationDemandDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationEnvironmentDto
+import uniffi.cutout_mobile_ffi.locationAcquisitionMinimumIntervalMs
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Applies Rust-selected location acquisition to Android's native provider. */
@@ -24,6 +34,7 @@ class RideLocationRuntime(
     private val thread = HandlerThread("CutoutRideLocation").apply { start() }
     private val main = Handler(Looper.getMainLooper())
     private val phoneLocationState = MobilePhoneLocationState()
+    private val stateLock = Any()
     private val phoneSpeedObservers = CopyOnWriteArrayList<(MobilePhoneLocationReadbackDto) -> Unit>()
     @Volatile private var phoneSpeedReadback = phoneLocationState.currentReadbackAt(elapsedRealtimeMillis())
     private var cancelPhoneSpeedStaleTimer: Runnable? = null
@@ -40,13 +51,22 @@ class RideLocationRuntime(
             MobileRideLifecycleStateDto.ACTIVE,
             MobileRideLifecycleStateDto.PAUSED,
             MobileRideLifecycleStateDto.INTERRUPTED -> true
-            else -> false
+            MobileRideLifecycleStateDto.DRAFT,
+            MobileRideLifecycleStateDto.STOPPED,
+            MobileRideLifecycleStateDto.DISCARDED,
+            MobileRideLifecycleStateDto.SAVED,
+            MobileRideLifecycleStateDto.IMPORTED,
+            null -> false
         }
-        if (openNow && !rideOpen) {
+        val opened = synchronized(stateLock) {
+            val wasOpen = rideOpen
+            rideOpen = openNow
+            openNow && !wasOpen
+        }
+        if (opened) {
             phoneLocationState.clear()
             publishPhoneSpeedReadback()
         }
-        rideOpen = openNow
     }
 
     private val listener = object : LocationListener {
@@ -82,8 +102,10 @@ class RideLocationRuntime(
     fun refreshEnvironment(completed: ((Result<MobileRideMapLocationAcquisitionDto>) -> Unit)? = null) {
         val fine = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
         val coarse = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
-        fineGranted = fine
-        coarseGranted = coarse
+        synchronized(stateLock) {
+            fineGranted = fine
+            coarseGranted = coarse
+        }
         val authorization = when {
             fine || coarse -> MobileRideMapLocationAuthorizationDto.WHEN_IN_USE
             else -> nativeAuthorizationEvidence ?: MobileRideMapLocationAuthorizationDto.NOT_DETERMINED
@@ -154,7 +176,7 @@ class RideLocationRuntime(
 
     private fun publishPhoneSpeedReadback() {
         main.post {
-            if (closed) return@post
+            if (synchronized(stateLock) { closed }) return@post
             cancelPhoneSpeedStaleTimer?.let(main::removeCallbacks)
             cancelPhoneSpeedStaleTimer = null
             val readback = phoneLocationState.currentReadbackAt(elapsedRealtimeMillis())
@@ -173,24 +195,25 @@ class RideLocationRuntime(
     }
 
     private fun applyAcquisition(acquisition: MobileRideMapLocationAcquisitionDto) {
+        val grants = synchronized(stateLock) { fineGranted to coarseGranted }
         val shouldRun = acquisition.demand == MobileRideMapLocationDemandDto.RECORD &&
-            isForegroundServiceActive() && (fineGranted || coarseGranted)
+            isForegroundServiceActive() && (grants.first || grants.second)
         if (!shouldRun) {
             stopProviders()
             return
         }
-        if (active) return
+        if (synchronized(stateLock) { active }) return
         try {
             val manager = locationManager ?: throw IllegalArgumentException("Android location service is unavailable")
-            var requested = fineGranted && locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
+            var requested = grants.first && locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
             if (requested) {
                 manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, locationIntervalMs(), 0f, listener, thread.looper)
-                active = true
+                synchronized(stateLock) { active = true }
             }
             if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, locationIntervalMs(), 0f, listener, thread.looper)
                 requested = true
-                active = true
+                synchronized(stateLock) { active = true }
             }
             if (!requested) throw IllegalArgumentException("No Android location provider is enabled")
             nativeProviderUnavailable = false
@@ -209,13 +232,13 @@ class RideLocationRuntime(
     }
 
     private fun stopProviders() {
-        if (!active) return
+        if (!synchronized(stateLock) { active }) return
         try {
             locationManager?.removeUpdates(listener)
         } catch (error: SecurityException) {
             rideMap.reportLocationFailure(error.message ?: "Location updates could not be stopped")
         }
-        active = false
+        synchronized(stateLock) { active = false }
     }
 
     private fun hasPermission(permission: String): Boolean =
@@ -242,8 +265,10 @@ class RideLocationRuntime(
         (SystemClock.elapsedRealtimeNanos() / 1_000_000L).toULong()
 
     override fun close() {
-        if (closed) return
-        closed = true
+        synchronized(stateLock) {
+            if (closed) return
+            closed = true
+        }
         cancelPhoneSpeedStaleTimer?.let(main::removeCallbacks)
         cancelPhoneSpeedStaleTimer = null
         stopProviders()

@@ -1257,6 +1257,10 @@ private class ColorStripSampleView(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val backgroundRect = RectF()
     private val barRect = RectF()
+    private val sampleColors = intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT)
+    private var radialGradient: android.graphics.RadialGradient? = null
+    private var gradientWidth = 0f
+    private var gradientHeight = 0f
     private var phase = 0f
     private var animator: ValueAnimator? = null
 
@@ -1327,8 +1331,16 @@ private class ColorStripSampleView(
         val usableW = w - padX * 2f
         val dotColor = Color.rgb(red.coerceIn(0, 255), green.coerceIn(0, 255), blue.coerceIn(0, 255))
         val radius = 3.0f * density
-        paint.shader = android.graphics.RadialGradient(w * .5f, h * .55f, w * .48f,
-            intArrayOf(Color.argb((outputFactor * 72f).toInt().coerceAtLeast(if (powerOn) 16 else 0), red, green, blue), Color.TRANSPARENT), null, android.graphics.Shader.TileMode.CLAMP)
+        if (radialGradient == null || gradientWidth != w || gradientHeight != h) {
+            sampleColors[0] = Color.argb((outputFactor * 72f).toInt().coerceAtLeast(if (powerOn) 16 else 0), red, green, blue)
+            sampleColors[1] = Color.TRANSPARENT
+            radialGradient = android.graphics.RadialGradient(
+                w * .5f, h * .55f, w * .48f, sampleColors, null, android.graphics.Shader.TileMode.CLAMP,
+            )
+            gradientWidth = w
+            gradientHeight = h
+        }
+        paint.shader = radialGradient
         canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
         paint.color = dotColor
@@ -1337,7 +1349,8 @@ private class ColorStripSampleView(
             val t = index.toFloat() / (count - 1)
             val x = padX + usableW * t
             val y = h * 0.38f + sin((index - 3) / 4.0).toFloat() * (h * 0.16f)
-            for (yPos in floatArrayOf(y, y + rowOffset)) {
+            for (row in 0..1) {
+                val yPos = y + row * rowOffset
                 if (powerOn && outputFactor > 0f) {
                     paint.alpha = (55 * outputFactor).toInt()
                     canvas.drawCircle(x, yPos, radius * 3.2f, paint)
@@ -1361,13 +1374,24 @@ private class LightingColorWheelView(
     initialSaturation: Float,
     private val onColor: (Int, Int, Int, Boolean) -> Unit,
 ) : View(context) {
-    private val bitmapSize = 240
-    private val bitmap: Bitmap = Bitmap.createBitmap(bitmapSize, bitmapSize, Bitmap.Config.ARGB_8888).also { image ->
-        val pixels = IntArray(bitmapSize * bitmapSize)
-        val center = (bitmapSize - 1) / 2f
+    private var bitmapSize = 240
+    private var bitmap: Bitmap = createWheelBitmap(bitmapSize)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * resources.displayMetrics.density
+    }
+    private val wheelRect = RectF()
+    private var hue = initialHue
+    private var saturation = initialSaturation
+
+    private fun createWheelBitmap(size: Int): Bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { image ->
+        val pixels = IntArray(size * size)
+        val center = (size - 1) / 2f
         val radius = center * 0.94f
-        for (y in 0 until bitmapSize) {
-            for (x in 0 until bitmapSize) {
+        for (y in 0 until size) {
+            for (x in 0 until size) {
                 val dx = (x - center) / radius
                 val dy = (y - center) / radius
                 val distance = sqrt(dx * dx + dy * dy)
@@ -1379,17 +1403,28 @@ private class LightingColorWheelView(
                 }
             }
         }
-        image.setPixels(pixels, 0, bitmapSize, 0, 0, bitmapSize, bitmapSize)
+        image.setPixels(pixels, 0, size, 0, 0, size, size)
     }
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = 3f * resources.displayMetrics.density
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        if (width <= 0 || height <= 0) return
+        val requestedSize = minOf(width, height).coerceAtMost(480).coerceAtLeast(1)
+        if (requestedSize == bitmapSize) return
+        bitmapSize = requestedSize
+        if (!bitmap.isRecycled) bitmap.recycle()
+        if (isAttachedToWindow) bitmap = createWheelBitmap(bitmapSize)
     }
-    private val wheelRect = RectF()
-    private var hue = initialHue
-    private var saturation = initialSaturation
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (bitmap.isRecycled) bitmap = createWheelBitmap(bitmapSize)
+    }
+
+    override fun onDetachedFromWindow() {
+        if (!bitmap.isRecycled) bitmap.recycle()
+        super.onDetachedFromWindow()
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)

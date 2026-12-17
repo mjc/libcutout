@@ -1,6 +1,7 @@
 package lol.cutout
 
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import java.util.logging.Logger
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionStepDto
 import uniffi.cutout_mobile_ffi.MobilePhoneControlException
@@ -26,11 +27,8 @@ internal class PhoneDriveSession(
     private val now: () -> ULong,
     private val send: (MobileSessionOutputDto) -> Unit,
 ) {
-    private var used = false
-
     fun handle(event: DriveEvent): MobilePhoneDriveSnapshotDto {
         if (!state.connectionAttemptIsCurrent(token)) throw MobilePhoneControlException.DeviceChanged()
-        used = true
         when (event) {
             DriveEvent.Open -> {
                 // Retire any held input and drain the release before loading preferences.
@@ -62,10 +60,20 @@ internal class PhoneDriveSession(
     }
 
     fun tick(canSubmit: Boolean) {
-        if (used) emit(state.tickPhoneDrive(token, now(), canSubmit))
+        if (state.connectionAttemptIsCurrent(token)) emit(state.tickPhoneDrive(token, now(), canSubmit))
     }
 
     private fun emit(step: MobileDeviceSessionStepDto?) {
-        if (step?.session?.connection?.token == token) step.result.outputs.forEach(send)
+        if (step == null) return
+        if (step.session.connection.token != token) {
+            LOGGER.warning("Rust returned a phone-drive step for a different connection attempt")
+            return
+        }
+        step.result.error?.let { error -> LOGGER.warning("Rust rejected phone-drive input: ${error.kind}") }
+        step.result.outputs.forEach(send)
+    }
+
+    companion object {
+        private val LOGGER = Logger.getLogger("CutoutPhoneDrive")
     }
 }

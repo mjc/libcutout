@@ -14,7 +14,42 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.net.Uri
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileMusicCapabilitiesDto
+import uniffi.cutout_mobile_ffi.MobileMusicCommandDto
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryDto
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
+import uniffi.cutout_mobile_ffi.MobileMusicItemDto
+import uniffi.cutout_mobile_ffi.MobileMusicMonitorId
+import uniffi.cutout_mobile_ffi.MobileMusicObservationAdmission
+import uniffi.cutout_mobile_ffi.MobileMusicObservationContext
+import uniffi.cutout_mobile_ffi.MobileMusicObservationLease
+import uniffi.cutout_mobile_ffi.MobileMusicObservationLeaseState
+import uniffi.cutout_mobile_ffi.MobileMusicObservationRequest
+import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
+import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
+import uniffi.cutout_mobile_ffi.MobileMusicProviderLifecycle
+import uniffi.cutout_mobile_ffi.MobileMusicProviderMonitorRequest
+import uniffi.cutout_mobile_ffi.MobileMusicProviderMonitorStart
+import uniffi.cutout_mobile_ffi.MobileMusicProviderSessionId
+import uniffi.cutout_mobile_ffi.MobileMusicSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileMusicTimelineOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileMusicTimelineRecordResultDto
+import uniffi.cutout_mobile_ffi.MobileMusicTransportOutcome
+import uniffi.cutout_mobile_ffi.MobileMusicTransportOwner
+import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCore
+import uniffi.cutout_mobile_ffi.MobileRideMapMusicCommand
+import uniffi.cutout_mobile_ffi.MobileRideMapMusicHistoryCommand
+import uniffi.cutout_mobile_ffi.MobileRideMapMusicHistoryPollDto
+import uniffi.cutout_mobile_ffi.MobileRideMapMusicPollDto
+import uniffi.cutout_mobile_ffi.MobileRideMapMusicWriteCommand
+import uniffi.cutout_mobile_ffi.MobileRideMapMusicWritePollDto
+import uniffi.cutout_mobile_ffi.MobileSoundCloudCommand
+import uniffi.cutout_mobile_ffi.MobileSoundCloudCommandAdmission
+import uniffi.cutout_mobile_ffi.androidMediaPlaybackState
+import uniffi.cutout_mobile_ffi.musicObservationGapSnapshot
+import uniffi.cutout_mobile_ffi.musicProviderFromStorage
+import uniffi.cutout_mobile_ffi.musicProviderProfile
 import java.io.Closeable
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -26,6 +61,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.ConcurrentHashMap
 
 data class AndroidMusicPresentation(
     val selectedProvider: MobileMusicProviderDto = MobileMusicProviderDto.APPLE_MUSIC,
@@ -82,6 +118,7 @@ class AndroidMusicClient(
         ThreadPoolExecutor.AbortPolicy(),
     )
     private val queuedObservations = AtomicLong(0)
+    private val observationLeases = ConcurrentHashMap<MobileMusicObservationRequest, MobileMusicObservationLease>()
     private val manager = appContext.getSystemService(MediaSessionManager::class.java)
     private val notificationListener = ComponentName(appContext, AndroidMusicNotificationListenerService::class.java)
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -540,6 +577,7 @@ class AndroidMusicClient(
         when (val admission = request.admission()) {
             is MobileMusicObservationAdmission.Admitted -> {
                 queuedObservations.incrementAndGet()
+                observationLeases[request] = admission.lease
                 try {
                     observationWorker.execute {
                         try {
@@ -552,12 +590,16 @@ class AndroidMusicClient(
                                 ))
                             }
                         } finally {
+                            observationLeases.remove(request)
+                            admission.lease.release()
                             request.release()
                             request.close()
                             queuedObservations.decrementAndGet()
                         }
                     }
                 } catch (error: RuntimeException) {
+                    observationLeases.remove(request)
+                    admission.lease.release()
                     request.failRequiredEffects()
                     request.release()
                     request.close()
@@ -678,7 +720,9 @@ class AndroidMusicClient(
             result.set(value)
             latch.countDown()
         }
-        latch.await()
+        check(latch.await(CORE_CALLBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            "Ride map callback did not complete before the music observation timeout"
+        }
         return checkNotNull(result.get()).getOrThrow()
     }
 
@@ -1008,7 +1052,17 @@ class AndroidMusicClient(
     }
 
     private fun retireProvider() {
+        releaseObservationLeases(closeRequests = false)
         detachSession()
+    }
+
+    private fun releaseObservationLeases(closeRequests: Boolean) {
+        observationLeases.forEach { (request, lease) ->
+            lease.release()
+            request.release()
+            if (closeRequests) request.close()
+        }
+        if (closeRequests) observationLeases.clear()
     }
 
     private fun publish(value: AndroidMusicPresentation) {
@@ -1049,6 +1103,13 @@ class AndroidMusicClient(
         artworkWorker.shutdownNow()
         observationWorker.shutdownNow()
         historyWorker.shutdownNow()
+        try {
+            observationWorker.awaitTermination(CLOSE_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            releaseObservationLeases(closeRequests = true)
+        }
     }
 
     private fun has(actions: Long, action: Long) = actions and action != 0L
@@ -1074,6 +1135,8 @@ class AndroidMusicClient(
         private const val ARTWORK_READ_TIMEOUT_MS = 3_000
         private const val MAX_FIELD_LENGTH = 256
         private const val OBSERVATION_POLL_INTERVAL_MS = 10L
+        private const val CORE_CALLBACK_TIMEOUT_SECONDS = 10L
+        private const val CLOSE_DRAIN_TIMEOUT_SECONDS = 5L
     }
 
     private fun stopMonitoring() {

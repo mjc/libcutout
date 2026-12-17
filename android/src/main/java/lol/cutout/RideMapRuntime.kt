@@ -4,7 +4,27 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
+import uniffi.cutout_mobile_ffi.MobileMusicProviderLifecycle
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
+import uniffi.cutout_mobile_ffi.MobileRideHistorySelection
+import uniffi.cutout_mobile_ffi.MobileRideIdDto
+import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCore
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLifecyclePollDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationAcquisitionDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationEnvironmentDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRecordingWorkPermit
+import uniffi.cutout_mobile_ffi.MobileRideMapSpeedObservationDto
+import uniffi.cutout_mobile_ffi.MobileRideMapTelemetryObservationDto
+import uniffi.cutout_mobile_ffi.RideDatabaseHandle
+import uniffi.cutout_mobile_ffi.openRideDatabase
+import uniffi.cutout_mobile_ffi.shouldPublishRideSnapshot
 import java.io.Closeable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ArrayBlockingQueue
@@ -116,7 +136,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
 
     fun observe(observer: (RideMapPresentation) -> Unit): AutoCloseable {
         synchronized(lock) { observers += observer }
-        main.post { observer(presentation) }
+        main.post { observer(synchronized(lock) { presentation }) }
         return Closeable { synchronized(lock) { observers -= observer } }
     }
 
@@ -202,7 +222,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
         enqueue({
             val acquisition = checkNotNull(core) { "Ride map is not ready" }
                 .observeLocationEnvironment(environment)
-            publishOnWorker(presentation.copy(locationAcquisition = acquisition))
+            publishUpdated { it.copy(locationAcquisition = acquisition) }
             acquisition
         }, completed)
     }
@@ -227,7 +247,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
                 receiptWallClockUnixMs,
                 samples,
             )
-            outcomes.lastOrNull()?.let { publishOnWorker(presentation.copy(snapshot = it.snapshot)) }
+            outcomes.lastOrNull()?.let { outcome -> publishUpdated { it.copy(snapshot = outcome.snapshot) } }
             outcomes
         }, completed)
     }
@@ -251,7 +271,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
             try {
                 val snapshot = admission.wait()
                 if (snapshot != null) {
-                    publishOnWorker(presentation.copy(snapshot = snapshot))
+                    publishUpdated { it.copy(snapshot = snapshot) }
                     if (snapshot.state == MobileRideLifecycleStateDto.ACTIVE) {
                         stopAdmissionFence?.onRideRecordingActive()
                     }
@@ -295,7 +315,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
             try {
                 val admitted = admission.wait()
                 if (admitted != null) {
-                    publishOnWorker(presentation.copy(snapshot = admitted))
+                    publishUpdated { it.copy(snapshot = admitted) }
                     if (admitted.state == MobileRideLifecycleStateDto.ACTIVE) {
                         stopAdmissionFence?.onRideRecordingActive()
                     }
@@ -311,7 +331,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
                 speedObservation,
             )
             rideCore.currentSnapshot(receivedAtMs)?.let { current ->
-                publishOnWorker(presentation.copy(snapshot = current, error = null))
+                publishUpdated { it.copy(snapshot = current, error = null) }
             }
             observed
         }, completed ?: {})
@@ -344,7 +364,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
             val current = rideCore.currentSnapshot(atMs)
             val prepared = rideCore.prepareDisconnect(current?.recordingToken, atMs)
             val latest = prepared ?: current
-            publishOnWorker(presentation.copy(snapshot = latest))
+            publishUpdated { it.copy(snapshot = latest) }
             latest
         }, completed)
     }
@@ -355,7 +375,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
     ) {
         enqueue({
             val updated = operation(checkNotNull(core) { "Ride map is not ready" })
-            publishOnWorker(presentation.copy(snapshot = updated, error = null))
+            publishUpdated { it.copy(snapshot = updated, error = null) }
             updated
         }, completed)
     }
@@ -369,7 +389,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
             worker.execute {
                 val result = runCatching(work)
                 if (publishErrors) result.exceptionOrNull()?.let { error ->
-                    publishOnWorker(presentation.copy(error = error.message ?: error.toString()))
+                    publishUpdated { it.copy(error = error.message ?: error.toString()) }
                 }
                 main.post { completed(result) }
             }
@@ -392,7 +412,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
             try {
                 val result = runCatching(work)
                 result.exceptionOrNull()?.let { error ->
-                    publishOnWorker(presentation.copy(error = error.message ?: error.toString()))
+                    publishUpdated { it.copy(error = error.message ?: error.toString()) }
                 }
                 main.post { completed(result) }
             } finally {
@@ -400,12 +420,9 @@ class RideMapRuntime internal constructor(context: Context, private val database
             }
         }
         try {
-            synchronized(requiredWorkLock) {
-                if (closed) throw IllegalStateException("Ride map runtime is closed")
-                worker.queue.put(task)
-            }
-        } catch (error: InterruptedException) {
-            Thread.currentThread().interrupt()
+            if (closed) throw IllegalStateException("Ride map runtime is closed")
+            worker.execute(task)
+        } catch (error: RejectedExecutionException) {
             permit.close()
             main.post { completed(Result.failure(error)) }
         } catch (error: Exception) {
@@ -414,10 +431,12 @@ class RideMapRuntime internal constructor(context: Context, private val database
         }
     }
 
-    private fun publishOnWorker(next: RideMapPresentation) = publish(next)
+    private fun publishUpdated(update: (RideMapPresentation) -> RideMapPresentation) {
+        synchronized(lock) { publish(update(presentation)) }
+    }
 
     internal fun reportLocationFailure(message: String?) {
-        publish(presentation.copy(error = message))
+        publishUpdated { it.copy(error = message) }
     }
 
     private fun publish(next: RideMapPresentation) {
@@ -445,6 +464,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
             if (closed) return
             closed = true
         }
+        var cleanupOnCaller = false
         try {
             worker.execute {
                 synchronized(selectionLock) {
@@ -458,8 +478,27 @@ class RideMapRuntime internal constructor(context: Context, private val database
                 database = null
                 databaseReady.cancel(false)
             }
-        } catch (_: RejectedExecutionException) { }
+        } catch (_: RejectedExecutionException) {
+            cleanupOnCaller = true
+        }
         worker.shutdown()
+        if (cleanupOnCaller) {
+            try {
+                worker.awaitTermination(5, TimeUnit.SECONDS)
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            synchronized(selectionLock) {
+                historySelection?.clearSelection()
+                historySelection?.close()
+                historySelection = null
+            }
+            core?.close()
+            database?.close()
+            core = null
+            database = null
+            databaseReady.cancel(false)
+        }
         synchronized(lock) { observers.clear() }
     }
 

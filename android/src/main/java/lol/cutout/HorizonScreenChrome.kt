@@ -116,7 +116,7 @@ internal class HorizonScreenHeaderView(
             typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
             includeFontPadding = false
         }
-        content.addView(titleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, -2).apply {
+        content.addView(titleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(if (style == HorizonHeaderStyle.ROOT) 18 else 13)
         })
         subtitleView.apply {
@@ -125,7 +125,7 @@ internal class HorizonScreenHeaderView(
             textSize = 14f
             includeFontPadding = false
         }
-        content.addView(subtitleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, -2).apply { topMargin = dp(5) })
+        content.addView(subtitleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
         addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
     }
 
@@ -152,6 +152,27 @@ internal class HorizonHeaderBannerDrawable(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bottomFade = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dimmer = if (style == HorizonHeaderStyle.DETAIL) 0x440A0710 else 0x1A0A0710
+    private var fadeShader: android.graphics.LinearGradient? = null
+    private var fadeLeft = 0
+    private var fadeTop = 0
+    private var fadeWidth = 0
+    private var fadeHeight = 0
+
+    override fun onBoundsChange(bounds: android.graphics.Rect) {
+        super.onBoundsChange(bounds)
+        if (fadeLeft == bounds.left && fadeTop == bounds.top &&
+            fadeWidth == bounds.width() && fadeHeight == bounds.height()
+        ) return
+        fadeLeft = bounds.left
+        fadeTop = bounds.top
+        fadeWidth = bounds.width()
+        fadeHeight = bounds.height()
+        val height = bounds.height().toFloat()
+        fadeShader = if (bounds.isEmpty) null else android.graphics.LinearGradient(
+            0f, bounds.top + height * .48f, 0f, bounds.bottom.toFloat(),
+            intArrayOf(0x00121019, HorizonChromeColors.CANVAS), null, android.graphics.Shader.TileMode.CLAMP,
+        )
+    }
 
     override fun draw(canvas: Canvas) {
         backdrop.bounds = bounds
@@ -159,10 +180,7 @@ internal class HorizonHeaderBannerDrawable(
         val h = bounds.height().toFloat()
         paint.color = dimmer
         canvas.drawRect(bounds, paint)
-        bottomFade.shader = android.graphics.LinearGradient(
-            0f, bounds.top + h * .48f, 0f, bounds.bottom.toFloat(),
-            intArrayOf(0x00121019, HorizonChromeColors.CANVAS), null, android.graphics.Shader.TileMode.CLAMP,
-        )
+        bottomFade.shader = fadeShader
         canvas.drawRect(bounds.left.toFloat(), bounds.top + h * .48f, bounds.right.toFloat(), bounds.bottom.toFloat(), bottomFade)
         bottomFade.shader = null
     }
@@ -213,7 +231,7 @@ internal object HorizonScreenChrome {
             if (onClick != null) { isClickable = true; isFocusable = true; setOnClickListener { onClick() }; background = ripple(context, roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)) }
         }
         if (leadingIcon != null) row.addView(ImageView(context).apply { setImageDrawable(leadingIcon); layoutParams = LinearLayout.LayoutParams(context.dp(24).toInt(), context.dp(24).toInt()).apply { rightMargin = context.dp(14).toInt() } })
-        val labels = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+        val labels = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         labels.addView(TextView(context).apply { text = title; textSize = 16f; setTextColor(HorizonChromeColors.INK) })
         if (!subtitle.isNullOrEmpty()) labels.addView(TextView(context).apply { text = subtitle; textSize = 13f; setTextColor(HorizonChromeColors.MUTED_INK); setPadding(0, context.dp(3).toInt(), 0, 0) })
         row.addView(labels)
@@ -244,7 +262,7 @@ internal object HorizonScreenChrome {
                 setPadding(context.dp(12).toInt(), context.dp(10).toInt(), context.dp(12).toInt(), context.dp(10).toInt())
                 if (index == selectedIndex) background = roundedDrawable(context, HorizonChromeColors.SEGMENTED_ACTIVE, radiusDp = 20f)
                 isClickable = true; isFocusable = true; setOnClickListener { onSelect(index) }
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             bar.addView(item)
         }
@@ -371,6 +389,8 @@ internal class HorizonVehicleIllustrationDrawable(
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = accent }
     private val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = HorizonChromeColors.ELEVATED_SURFACE }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f; strokeCap = Paint.Cap.ROUND; color = accent }
+    private val framePath = Path()
+    private val shapeRect = RectF()
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.isEmpty) return
@@ -378,15 +398,15 @@ internal class HorizonVehicleIllustrationDrawable(
         canvas.save(); canvas.translate(b.left.toFloat(), b.top.toFloat()); canvas.scale(sx, sy)
         fun wheel(x: Float, y: Float, r: Float) { canvas.drawCircle(x, y, r, dark); canvas.drawCircle(x, y, r - 3f, stroke) }
         when (kind) {
-            HorizonVehicleKind.EUC -> { wheel(50f, 51f, 15f); canvas.drawRoundRect(RectF(35f, 8f, 65f, 48f), 12f, 12f, fill); canvas.drawRoundRect(RectF(40f, 14f, 60f, 37f), 8f, 8f, dark) }
-            HorizonVehicleKind.ONEWHEEL -> { wheel(50f, 49f, 18f); canvas.drawRoundRect(RectF(13f, 34f, 87f, 43f), 5f, 5f, fill) }
-            HorizonVehicleKind.SKATEBOARD -> { wheel(26f, 47f, 7f); wheel(74f, 47f, 7f); canvas.drawRoundRect(RectF(12f, 30f, 88f, 38f), 5f, 5f, fill) }
-            HorizonVehicleKind.SCOOTER -> { wheel(28f, 54f, 9f); wheel(73f, 54f, 9f); canvas.drawRoundRect(RectF(23f, 43f, 77f, 48f), 2f, 2f, fill); canvas.drawLine(68f, 45f, 61f, 17f, stroke); canvas.drawLine(52f, 17f, 66f, 17f, stroke) }
+            HorizonVehicleKind.EUC -> { wheel(50f, 51f, 15f); shapeRect.set(35f, 8f, 65f, 48f); canvas.drawRoundRect(shapeRect, 12f, 12f, fill); shapeRect.set(40f, 14f, 60f, 37f); canvas.drawRoundRect(shapeRect, 8f, 8f, dark) }
+            HorizonVehicleKind.ONEWHEEL -> { wheel(50f, 49f, 18f); shapeRect.set(13f, 34f, 87f, 43f); canvas.drawRoundRect(shapeRect, 5f, 5f, fill) }
+            HorizonVehicleKind.SKATEBOARD -> { wheel(26f, 47f, 7f); wheel(74f, 47f, 7f); shapeRect.set(12f, 30f, 88f, 38f); canvas.drawRoundRect(shapeRect, 5f, 5f, fill) }
+            HorizonVehicleKind.SCOOTER -> { wheel(28f, 54f, 9f); wheel(73f, 54f, 9f); shapeRect.set(23f, 43f, 77f, 48f); canvas.drawRoundRect(shapeRect, 2f, 2f, fill); canvas.drawLine(68f, 45f, 61f, 17f, stroke); canvas.drawLine(52f, 17f, 66f, 17f, stroke) }
             HorizonVehicleKind.E_BIKE, HorizonVehicleKind.E_MOTO -> {
                 wheel(25f, 49f, 17f); wheel(76f, 49f, 17f)
-                val p = Path().apply { moveTo(25f,49f); lineTo(43f,27f); lineTo(57f,49f); lineTo(76f,49f); lineTo(57f,27f); lineTo(43f,27f) }
-                canvas.drawPath(p, stroke); canvas.drawLine(43f,27f,38f,19f,stroke); canvas.drawLine(33f,19f,43f,19f,stroke)
-                if (kind == HorizonVehicleKind.E_MOTO) canvas.drawRoundRect(RectF(47f, 24f, 63f, 38f), 5f, 5f, fill)
+                framePath.reset(); framePath.moveTo(25f,49f); framePath.lineTo(43f,27f); framePath.lineTo(57f,49f); framePath.lineTo(76f,49f); framePath.lineTo(57f,27f); framePath.lineTo(43f,27f)
+                canvas.drawPath(framePath, stroke); canvas.drawLine(43f,27f,38f,19f,stroke); canvas.drawLine(33f,19f,43f,19f,stroke)
+                if (kind == HorizonVehicleKind.E_MOTO) { shapeRect.set(47f, 24f, 63f, 38f); canvas.drawRoundRect(shapeRect, 5f, 5f, fill) }
             }
         }
         canvas.restore()

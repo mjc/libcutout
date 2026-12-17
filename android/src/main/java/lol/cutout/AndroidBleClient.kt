@@ -1,8 +1,19 @@
 package lol.cutout
 
 import android.Manifest
-import android.bluetooth.*
-import android.bluetooth.le.*
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
@@ -14,7 +25,53 @@ import java.util.UUID
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.DeviceConnectionIntentDto
+import uniffi.cutout_mobile_ffi.DiscoveryCandidate
+import uniffi.cutout_mobile_ffi.MobileApplicationQueryWriteDto
+import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
+import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
+import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileCaptureOriginDto
+import uniffi.cutout_mobile_ffi.MobileCaptureTransportOwnershipDto
+import uniffi.cutout_mobile_ffi.MobileCaptureTransportReleaseDto
+import uniffi.cutout_mobile_ffi.MobileChargeEstimateStateDto
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionRetryDecisionDto
+import uniffi.cutout_mobile_ffi.MobileConnectionRetryDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileDeviceActionIdDto
+import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
+import uniffi.cutout_mobile_ffi.MobileGattRoleDto
+import uniffi.cutout_mobile_ffi.MobileIdentificationProbeOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileIdentificationProbeWriteModeDto
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
+import uniffi.cutout_mobile_ffi.MobilePevcapWriteDispositionDto
+import uniffi.cutout_mobile_ffi.MobilePhoneControlException
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveSnapshotDto
+import uniffi.cutout_mobile_ffi.MobilePhoneDriveWriteDto
+import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileSessionOutputDto
+import uniffi.cutout_mobile_ffi.MobileSessionOutputKindDto
+import uniffi.cutout_mobile_ffi.MobileSettingIdDto
+import uniffi.cutout_mobile_ffi.MobileSettingValueDto
+import uniffi.cutout_mobile_ffi.MobileSettingsDto
+import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
+import uniffi.cutout_mobile_ffi.MobileTransportWriteLimitDto
+import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
+import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
+import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
+import uniffi.cutout_mobile_ffi.MobileVescMotorConfigurationDto
+import uniffi.cutout_mobile_ffi.MobileWriteModeDto
+import uniffi.cutout_mobile_ffi.vescIdentificationRequests
+import uniffi.cutout_mobile_ffi.mobileDiscoveryReadPermitted
+import uniffi.cutout_mobile_ffi.mobileDiscoverySubscriptionChannels
+import uniffi.cutout_mobile_ffi.mobilePreferredSubscriptionService
+import uniffi.cutout_mobile_ffi.mobileSubscriptionRequiresNotify
+import uniffi.cutout_mobile_ffi.protocolDetectionResponseTimeoutMs
 
 data class NearbyPev(val id: String, val name: String, val rssi: Int, val suggested: Boolean,
     val candidate: DiscoveryCandidate? = null, val advertisedName: String? = null,
@@ -42,7 +99,8 @@ class AndroidBleClient(
     private val context: Context,
     private val onSessionObservation: (BlePresentation, CutoutSessionStateHandle) -> Unit = { _, _ -> },
 ) {
-    private val owner = Handler(HandlerThread("CutoutBluetooth").apply { start() }.looper)
+    private val ownerThread = HandlerThread("CutoutBluetooth").apply { start() }
+    private val owner = Handler(ownerThread.looper)
     private val chargeEstimates by lazy(LazyThreadSafetyMode.NONE) { ChargeEstimateRuntime() }
     private val main = Handler(Looper.getMainLooper())
     private val manager = context.getSystemService(BluetoothManager::class.java)
@@ -250,7 +308,7 @@ class AndroidBleClient(
         selectionRevision += 1
         val revision = selectionRevision
         (context.applicationContext as CutoutApplication).rides.withDatabase({ database ->
-            database.saveSelectedDevice(id, now())
+            database.saveSelectedDevice(id, System.currentTimeMillis().coerceAtLeast(0L).toULong())
         }) { result ->
             owner.post {
                 if (revision == selectionRevision && result.isFailure) {
@@ -394,24 +452,24 @@ class AndroidBleClient(
 
     /** Drain the current transport and finalize any capture before closing the capture worker. */
     fun close(completed: () -> Unit = {}) {
-        postOnOwner {
+        val posted = postOnOwner {
             restoreSuppressed = true
             pendingConnectId = null
             cancelPendingRetryOnOwner()
             stopScanOnOwner()
-            val active = connection
-            if (active == null) {
+            val finishClose: () -> Unit = {
                 publishTimer?.invoke(); publishTimer = null
                 chargeEstimates.close()
-                diagnostics.close(completed)
-            } else {
-                active.finishTransport(failed = false) {
-                    publishTimer?.invoke(); publishTimer = null
-                    chargeEstimates.close()
-                    diagnostics.close(completed)
+                diagnostics.close {
+                    ownerThread.quitSafely()
+                    completed()
                 }
             }
+            val active = connection
+            if (active == null) finishClose()
+            else active.finishTransport(failed = false, afterDrain = finishClose)
         }
+        if (!posted) completed()
     }
 
     /** Restore only the exact platform identifier explicitly selected by the user. The new
@@ -703,6 +761,11 @@ class AndroidBleClient(
             },
             onCaptureNotification = { channel, service, bytes, semantic, evidence, atMs ->
                 diagnostics.notification(token, channel, service, bytes, semantic, evidence, atMs)
+            },
+            onProtocolFailure = { failure ->
+                Log.w("CutoutBle", "Rust rejected a device session input: ${failure.kind}")
+                view = view.copy(problem = true)
+                publish()
             }) { snapshot, telemetry, settings ->
             if (current()) {
                 diagnostics.updateIdentity(token)
@@ -916,7 +979,10 @@ class AndroidBleClient(
                     )
                 }
                 MobileSessionOutputKindDto.DISCONNECT -> fail("Device requested disconnect")
-                else -> Unit // Semantic outputs are already projected by Rust into the paired snapshot.
+                MobileSessionOutputKindDto.EVENT,
+                MobileSessionOutputKindDto.NOTIFICATION_INGEST,
+                MobileSessionOutputKindDto.FAULT_HISTORY_READBACK,
+                MobileSessionOutputKindDto.BMS_SNAPSHOT -> Unit // Projected in the paired Rust snapshot.
             }
         }
 
@@ -981,7 +1047,10 @@ class AndroidBleClient(
                         BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                     write(it.characteristic, it.payload, null, mode)
                 }
-                else -> Unit
+                MobileIdentificationProbeOutcomeDto.NoProbeNeeded,
+                MobileIdentificationProbeOutcomeDto.Unsupported,
+                MobileIdentificationProbeOutcomeDto.AlreadyPending,
+                null -> Unit
             }
             armBegodeProbeExpiry()
         }

@@ -12,10 +12,25 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileChargingContentReport
+import uniffi.cutout_mobile_ffi.MobileChargingException
+import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
+import uniffi.cutout_mobile_ffi.MobileChargingRegistrationAdmission
+import uniffi.cutout_mobile_ffi.MobileChargingReportReceiptDto
+import uniffi.cutout_mobile_ffi.MobileChargingSyncAction
+import uniffi.cutout_mobile_ffi.MobileChargingSyncCredentialState
+import uniffi.cutout_mobile_ffi.MobileChargingSyncResult
+import uniffi.cutout_mobile_ffi.MobileChargingSyncRunState
+import uniffi.cutout_mobile_ffi.MobileChargingSyncStep
+import uniffi.cutout_mobile_ffi.MobileChargingSyncSummaryDto
+import uniffi.cutout_mobile_ffi.MobileCommunityAccountDeletionReceiptDto
+import uniffi.cutout_mobile_ffi.RideDatabaseHandle
+import uniffi.cutout_mobile_ffi.mobileChargingRegistrationAdmission
+import uniffi.cutout_mobile_ffi.mobileChargingSyncObserveError
+import uniffi.cutout_mobile_ffi.mobileChargingSyncObserveSummary
+import uniffi.cutout_mobile_ffi.mobileRegisterChargingIdentity
 import java.io.Closeable
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
@@ -81,6 +96,8 @@ class AndroidChargingClient(
         { task -> Thread(task, "CutoutCaptureBatchIO").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy(),
     )
+    private val captureBatchDispatcher = captureBatchWorker.asCoroutineDispatcher()
+    private val captureBatchScope = CoroutineScope(SupervisorJob() + captureBatchDispatcher)
     @Volatile var status: ChargingClientStatus = ChargingClientStatus(MobileChargingSyncCredentialState.MISSING)
         private set
     @Volatile private var closed = false
@@ -111,7 +128,7 @@ class AndroidChargingClient(
                     }
                 } catch (error: CancellationException) {
                     throw error
-                } catch (error: Throwable) {
+                } catch (error: Exception) {
                     Result.failure(error)
                 }
                 deliver(result)
@@ -140,12 +157,19 @@ class AndroidChargingClient(
             return
         }
         try {
-            captureBatchWorker.execute {
-                val result = runCatching {
+            val job = captureBatchScope.launch {
+                val result = try {
                     check(!closed) { "Charging client is closed" }
-                    runBlocking { operation() }
+                    Result.success(operation())
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Result.failure(error)
                 }
                 main.post { completed(result) }
+            }
+            job.invokeOnCompletion { error ->
+                if (error != null) main.post { completed(Result.failure(error)) }
             }
         } catch (error: RejectedExecutionException) {
             main.post { completed(Result.failure(error)) }
@@ -166,7 +190,7 @@ class AndroidChargingClient(
             credentials.load()
         } catch (error: CancellationException) {
             throw error
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
             val step = refreshUnauthenticatedDirectory(database)
             return publishRefresh(
                 database, MobileChargingSyncCredentialState.UNREADABLE, step, error.message,
@@ -210,12 +234,12 @@ class AndroidChargingClient(
             }
         } } catch (error: CancellationException) {
             throw error
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
             val current = try {
                 credentials.load()
             } catch (loadError: CancellationException) {
                 throw loadError
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 null
             }
             if (current == ChargingCredentialRecord.RegistrationStarted) {
@@ -291,7 +315,7 @@ class AndroidChargingClient(
             throw error
         } catch (error: MobileChargingException) {
             mobileChargingSyncObserveError(runState, error)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             mobileChargingSyncObserveError(runState, MobileChargingException.StorageFailure())
         }
     }
@@ -318,7 +342,7 @@ class AndroidChargingClient(
         database.chargingDirectoryLastUpdatedMs()
     } catch (error: CancellationException) {
         throw error
-    } catch (_: Throwable) {
+    } catch (_: Exception) {
         null
     }
 
@@ -368,7 +392,7 @@ class AndroidChargingClient(
                     message = "Community account deleted.",
                 ))
                 receipt
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 // Keep both Rust's deletion fence and the encrypted token for safe retry.
                 throw error
             }
@@ -430,10 +454,33 @@ class AndroidChargingClient(
     }
 
     override fun close() {
+        if (closed) return
         closed = true
-        reportOperations.close()
-        scope.cancel()
-        chargingDispatcher.close()
+        worker.shutdown()
         captureBatchWorker.shutdown()
+        try {
+            val chargingDrained = worker.awaitTermination(CLOSE_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            val captureBatchesDrained = captureBatchWorker.awaitTermination(CLOSE_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            if (!chargingDrained || !captureBatchesDrained) {
+                scope.cancel()
+                captureBatchScope.cancel()
+                worker.shutdownNow()
+                captureBatchWorker.shutdownNow()
+            }
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            scope.cancel()
+            captureBatchScope.cancel()
+            worker.shutdownNow()
+            captureBatchWorker.shutdownNow()
+        } finally {
+            reportOperations.close()
+            chargingDispatcher.close()
+            captureBatchDispatcher.close()
+        }
+    }
+
+    companion object {
+        private const val CLOSE_DRAIN_TIMEOUT_SECONDS = 5L
     }
 }
