@@ -3,12 +3,12 @@ import CutoutMobileFFI
 import Foundation
 
 extension WatchSnapshot {
-    mutating func setRide(_ ride: MobileRideMapSnapshotDto) {
+    mutating func setRide(_ ride: MobileRideMapSnapshotDto, useMetricUnits: Bool = false) {
         let stats = ride.liveActivityStatistics
         let summary = ride.summary
         recording = ride.state == .active
         duration = RideUnits.durationText(milliseconds: stats?.durationMilliseconds ?? summary.durationMilliseconds)
-        let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit)
+        let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         let summaryDistanceMillimetres: Int64? =
             if summary.pointCount > 0, summary.distanceMeters.isFinite {
                 Int64(max(0, summary.distanceMeters * 1000).rounded())
@@ -17,14 +17,25 @@ extension WatchSnapshot {
             }
         let liveDistanceMillimetres = stats.map { Int64(clamping: $0.distanceMillimetres) }
         if let distanceMillimetres = liveDistanceMillimetres ?? summaryDistanceMillimetres {
-            distance = RideUnits.distanceText(millimeters: distanceMillimetres, unit: distanceUnit) + " " + distanceUnit
+            distance =
+                RideUnits.distanceText(millimeters: distanceMillimetres, useMetricUnits: useMetricUnits)
+                + " " + distanceUnit
         }
+        let speedUnit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
         average = summary.averageSpeedMillimetresPerSecond.map {
-            RideUnits.speedText(millimetresPerSecond: Int64(clamping: $0)) + " " + RideUnits.speedUnit
+            RideUnits.speedText(millimetersPerSecond: Int64(clamping: $0), useMetricUnits: useMetricUnits)
+                + " " + speedUnit
         }
     }
 
-    mutating func setTelemetry(_ display: RideDisplayState, now: MonotonicMilliseconds, board: Bool) {
+    mutating func setTelemetry(
+        _ display: RideDisplayState,
+        now: MonotonicMilliseconds,
+        board: Bool,
+        vehicleKind: MobileVehicleKindDto = .unknown,
+        useMetricUnits: Bool = false,
+        alarmThresholdPermille: UInt16 = 100
+    ) {
         guard let t = display.telemetry, let observed = t.at ?? display.lastUpdate else {
             state = .connecting
             return
@@ -45,9 +56,15 @@ extension WatchSnapshot {
         }
         let ride = EucRideScreenState(phase: .live, displayState: display)
         state = ride.operatingState == .charging ? .charging : .live
-        unit = RideUnits.speedUnit
+        rideMode = mobileHorizonRideMode(vehicleKind: vehicleKind) == .balance ? .balance : .drive
+        operatingState = Self.mapOperatingState(ride.operatingState)
+        unit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
         if let raw = t.speed, include(t.speedObservedAt) {
-            speed = RideUnits.speedValue(millimetersPerSecond: raw.value)
+            let displaySpeed = rideSpeedDisplayForUnits(
+                millimetresPerSecond: Int64(raw.value), useMetricUnits: useMetricUnits)
+            var scale = 1.0
+            for _ in 0..<displaySpeed.fractionDigits { scale *= 10 }
+            speed = scale > 0 ? Double(displaySpeed.scaled) / scale : 0
         }
         let batteryObservedAt =
             t.batteryLevelReported != nil
@@ -94,9 +111,147 @@ extension WatchSnapshot {
             margin = ride.pwmHeadroomPermille.map { Double($0) / 10 }
             duty = t.pwm.map { RideUnits.permillePercentText($0.permille) + "%" }
         }
+        if state == .live {
+            footpad = Self.projectFootpad(t.footpad, vehicleKind: vehicleKind)
+            // Engagement on a pad-capable board requires explicit Riding/Running evidence.
+            isBalancing = footpad != nil && operatingState == .riding
+            let warning = Self.resolveWarning(
+                telemetry: t,
+                operatingState: ride.operatingState,
+                margin: margin,
+                marginName: marginName,
+                alarmThresholdPermille: alarmThresholdPermille
+            )
+            warningTitle = warning?.title
+            warningCritical = warning?.critical ?? false
+        }
         let age = now.rawValue - min(now.rawValue, oldest)
         expires = sent.addingTimeInterval(
             (Double(RideTelemetryFreshnessPolicy.staleAfter.rawValue) - Double(age)) / 1000)
+    }
+
+    private static func mapOperatingState(_ state: RideOperatingState) -> OperatingState {
+        switch state {
+        case .unknown: .unknown
+        case .parked: .parked
+        case .standing: .standing
+        case .riding: .riding
+        case .charging: .charging
+        }
+    }
+
+    private static func projectFootpad(
+        _ footpad: FootpadTelemetry?,
+        vehicleKind: MobileVehicleKindDto
+    ) -> Footpad? {
+        let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
+            switch state {
+            case .none: .none
+            case .left: .left
+            case .right: .right
+            case .both: .both
+            }
+        }
+        let dto = footpad.map {
+            MobileFootpadTelemetryDto(
+                state: $0.state,
+                contactState: contact,
+                adc1Milliunits: $0.adc1Milliunits,
+                adc2Milliunits: $0.adc2Milliunits
+            )
+        }
+        let ridge = mobileProjectHorizonFootpadRidge(
+            vehicleKind: vehicleKind, footpad: dto, isStale: false)
+        switch ridge.mode {
+        case .hidden:
+            return nil
+        case .unavailable:
+            return Footpad(
+                mode: .unavailable,
+                leftContact: nil, rightContact: nil,
+                leftIntensity: nil, rightIntensity: nil)
+        case .contactOnly:
+            let contactAvailable = ridge.contactSummary != .unavailable
+            return Footpad(
+                mode: .contactOnly,
+                leftContact: contactAvailable ? ridge.leftContact : nil,
+                rightContact: contactAvailable ? ridge.rightContact : nil,
+                leftIntensity: nil, rightIntensity: nil)
+        case .analog:
+            let contactAvailable = ridge.contactSummary != .unavailable
+            return Footpad(
+                mode: .analog,
+                leftContact: contactAvailable ? ridge.leftContact : nil,
+                rightContact: contactAvailable ? ridge.rightContact : nil,
+                leftIntensity: footpad?.adc1Milliunits != nil
+                    ? Double(ridge.leftGlowPermille) / 1000 : nil,
+                rightIntensity: footpad?.adc2Milliunits != nil
+                    ? Double(ridge.rightGlowPermille) / 1000 : nil)
+        }
+    }
+
+    private static func resolveWarning(
+        telemetry t: TelemetrySnapshot,
+        operatingState: RideOperatingState,
+        margin: Double?,
+        marginName: String,
+        alarmThresholdPermille: UInt16
+    ) -> (title: String, critical: Bool)? {
+        if let warning = t.vescWarning {
+            switch warning {
+            case .mosfetTemperature: return ("Controller hot", true)
+            case .motorTemperature: return ("Motor hot", true)
+            case .temperaturePushback: return ("Controller warm", false)
+            case .dutyPushback: return ("Duty pushback", false)
+            case .speedPushback: return ("Speed pushback", false)
+            case .lowVoltage: return ("Low voltage", true)
+            case .highVoltage: return ("High voltage", true)
+            case .current: return ("High current", false)
+            case .wheelslip: return ("Wheelslip", true)
+            case .sensors: return ("Sensor fault", true)
+            case .lowBattery: return ("Low battery", false)
+            case .error: return ("Board error", true)
+            case .bmsConnection: return ("BMS offline", true)
+            case .none, .unknown: break
+            }
+        }
+        if operatingState != .parked, let stopReason = t.vescStopReason {
+            switch stopReason {
+            case .none: break
+            case .pitch: return ("Pitch stop", true)
+            case .roll: return ("Roll stop", true)
+            case .switchHalf, .switchFull:
+                if mobileRideShowsFootpadStop(
+                    operatingState: operatingState.coreDto,
+                    speedMmPerS: t.speed?.value
+                ) {
+                    return ("Footpad off", false)
+                }
+            case .reverse: return ("Reverse stop", false)
+            case .quickStop: return ("Quick stop", false)
+            }
+        }
+        guard let margin else { return nil }
+        let alarmPercent = Double(alarmThresholdPermille) / 10
+        if margin <= alarmPercent {
+            return ("\(marginName) low", true)
+        }
+        if margin <= alarmPercent + 12 {
+            return ("\(marginName) caution", false)
+        }
+        return nil
+    }
+}
+
+extension RideOperatingState {
+    fileprivate var coreDto: CutoutMobileFFI.RideOperatingState {
+        switch self {
+        case .unknown: .unknown
+        case .parked: .parked
+        case .standing: .standing
+        case .riding: .riding
+        case .charging: .charging
+        }
     }
 }
 
@@ -110,6 +265,8 @@ extension WatchSnapshot {
         private var lastSent = Date.distantPast
         private var lastContext = Date.distantPast
         private var lastState: WatchSnapshot.State?
+        private var lastOperatingState: WatchSnapshot.OperatingState?
+        private var lastWarningTitle: String?
         private let log = Logger(subsystem: "lol.cutout.app", category: "Watch")
 
         init(snapshot: @escaping () -> WatchSnapshot?) {
@@ -132,11 +289,16 @@ extension WatchSnapshot {
                 var frame = snapshot()
             else { return }
             do {
-                let changed = lastState != frame.state
+                let changed =
+                    lastState != frame.state
+                    || lastOperatingState != frame.operatingState
+                    || lastWarningTitle != frame.warningTitle
                 if notice == nil && (contextDue || changed || force) {
                     try session.updateApplicationContext([WatchSnapshot.key: try JSONEncoder().encode(frame)])
                     lastContext = now
                     lastState = frame.state
+                    lastOperatingState = frame.operatingState
+                    lastWarningTitle = frame.warningTitle
                 }
                 if session.isReachable {
                     frame.notice = notice

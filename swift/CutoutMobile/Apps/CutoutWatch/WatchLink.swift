@@ -52,7 +52,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
     func suspend() {
         active = false
         notice = nil
-        if let frame { writeSharedSnapshot(frame, at: Date()) }
+        if let frame {
+            let now = Date()
+            let target = sharedComplicationSnapshot(
+                for: frame, previous: pendingSnapshot ?? lastReloadedObservation, at: now)
+            writeSharedSnapshot(target, at: now)
+        }
         pendingReloadTask?.cancel()
         pendingReloadTask = nil
     }
@@ -74,11 +79,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
         let now = Date()
         guard let next = WatchSnapshot.receive(data, after: frame, at: now) else { return }
         let previous = frame
+        let wasOfflineOrStale = previous != nil && (previous?.fresh(at: now) != true || previous?.state != .live)
         frame = next
         errorText = nil
         if previous?.state != next.state || previous?.fresh(at: now) != true {
             samples.removeAll()
-            if previous != nil, next.state == .live, next.fresh(at: now) {
+            if wasOfflineOrStale, next.state == .live, next.fresh(at: now) {
                 reconnectedUntil = now.addingTimeInterval(2)
             }
             if notice?.saved != true { notice = nil }
@@ -87,19 +93,21 @@ final class WatchLink: NSObject, WCSessionDelegate {
             samples.append(next)
             if samples.count > 40 { samples.removeFirst() }
         }
+        let sharedTarget = sharedComplicationSnapshot(for: next, previous: previous, at: now)
         let lifecycleChanged =
             previous?.state != next.state
             || previous?.recording != next.recording
-        let observationChanged = next.complicationObservationChanged(comparedTo: lastReloadedObservation)
+            || previous?.operatingState != next.operatingState
+        let observationChanged = sharedTarget.complicationObservationChanged(comparedTo: lastReloadedObservation)
         if lifecycleChanged || observationChanged || observationReloadPending {
             observationReloadPending = true
-            pendingSnapshot = next
+            pendingSnapshot = sharedTarget
             persistPendingReload()
         }
         // WidgetKit can request a timeline independently while a reload is deferred.
         // Background delivery may be the last update before suspension.
         if !active || lifecycleChanged || now.timeIntervalSince(lastWrite) >= 1 {
-            writeSharedSnapshot(next, at: now)
+            writeSharedSnapshot(sharedTarget, at: now)
         }
         servicePendingReload(at: now)
         guard active, let event = next.notice, event.visible(on: next, at: now) else { return }
@@ -150,6 +158,17 @@ final class WatchLink: NSObject, WCSessionDelegate {
             self?.pendingReloadTask = nil
             self?.servicePendingReload(at: Date())
         }
+    }
+
+    private func sharedComplicationSnapshot(
+        for next: WatchSnapshot, previous: WatchSnapshot?, at now: Date
+    ) -> WatchSnapshot {
+        if next.state == .delayed, let previous, previous.hasObservedComplicationValue {
+            var expired = previous
+            expired.expires = min(previous.expires, now)
+            return expired
+        }
+        return next
     }
 
     @discardableResult

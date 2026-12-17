@@ -1,7 +1,13 @@
 import CutoutMobile
+import CutoutMobileFFI
+import SwiftUI
 import XCTest
 
 @testable import CutoutApp
+
+#if canImport(AppKit)
+    import AppKit
+#endif
 
 final class WatchSnapshotTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 100)
@@ -158,5 +164,277 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(frame.duration, RideUnits.durationText(milliseconds: 60000))
         XCTAssertNotNil(frame.distance)
         XCTAssertNil(frame.average)
+    }
+
+    func testHorizonRideModeSelectsBalanceForEucAndOnewheelAndDriveForBoards() {
+        let telemetry = TelemetrySnapshot(at: .init(4900), speed: .init(value: 8000), speedObservedAt: .init(4900))
+        for (kind, expected) in [
+            (MobileVehicleKindDto.electricUnicycle, WatchSnapshot.RideMode.balance),
+            (.onewheel, .balance),
+            (.eskate, .drive),
+            (.scooter, .drive),
+            (.ebike, .drive),
+            (.emoto, .drive),
+        ] {
+            var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+            frame.setTelemetry(
+                .init(telemetry: telemetry), now: .init(5000), board: kind != .electricUnicycle, vehicleKind: kind)
+            XCTAssertEqual(frame.rideMode, expected, "Unexpected ride mode for \(kind)")
+        }
+    }
+
+    func testMetricUnitsUpdateWatchSpeedDistanceAndAverage() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let telemetry = TelemetrySnapshot(at: .init(4900), speed: .init(value: 10_729), speedObservedAt: .init(4900))
+        frame.setTelemetry(
+            .init(telemetry: telemetry),
+            now: .init(5000),
+            board: false,
+            vehicleKind: .electricUnicycle,
+            useMetricUnits: true)
+        XCTAssertEqual(frame.unit, "km/h")
+        XCTAssertEqual(frame.speed ?? 0, 38.6, accuracy: 0.2)
+
+        let ride = MobileRideMapSnapshotDto(
+            rideID: "metric-ride",
+            state: .active,
+            summary: .init(
+                pointCount: 10,
+                distanceMeters: 5000,
+                durationMilliseconds: 600_000,
+                averageSpeedMillimetresPerSecond: 10_000),
+            liveActivityStatistics: .init(durationMilliseconds: 600_000, distanceMillimetres: 5_000_000),
+            segmentCount: 1,
+            associatedVehicle: "euc")
+        frame.setRide(ride, useMetricUnits: true)
+        XCTAssertTrue(frame.distance?.hasSuffix(" km") == true)
+        XCTAssertTrue(frame.average?.hasSuffix(" km/h") == true)
+    }
+
+    func testRefloatFootpadKeepsContactIndependentOfAnalogIntensityAndAvailabilityExplicit() {
+        // Analog voltages without contact state keep contacts nil.
+        var analogOnly = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let analogTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            operatingState: .riding,
+            footpad: FootpadTelemetry(state: 0, contactState: nil, adc1Milliunits: 2880, adc2Milliunits: nil))
+        analogOnly.setTelemetry(
+            .init(telemetry: analogTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(analogOnly.footpad?.mode, .analog)
+        XCTAssertNil(analogOnly.footpad?.leftContact)
+        XCTAssertNil(analogOnly.footpad?.rightContact)
+        XCTAssertNotNil(analogOnly.footpad?.leftIntensity)
+        XCTAssertNil(analogOnly.footpad?.rightIntensity)
+
+        // Contact-only without ADC voltages keeps intensities nil.
+        var contactOnly = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let contactTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            operatingState: .riding,
+            footpad: FootpadTelemetry(state: 1, contactState: .left, adc1Milliunits: nil, adc2Milliunits: nil))
+        contactOnly.setTelemetry(
+            .init(telemetry: contactTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(contactOnly.footpad?.mode, .contactOnly)
+        XCTAssertEqual(contactOnly.footpad?.leftContact, true)
+        XCTAssertEqual(contactOnly.footpad?.rightContact, false)
+        XCTAssertNil(contactOnly.footpad?.leftIntensity)
+        XCTAssertNil(contactOnly.footpad?.rightIntensity)
+
+        // Pad-capable board without footpad telemetry is explicitly unavailable.
+        var missingPad = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        missingPad.setTelemetry(
+            .init(telemetry: TelemetrySnapshot(at: .init(4900))),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel)
+        XCTAssertEqual(missingPad.footpad?.mode, .unavailable)
+        XCTAssertNil(missingPad.footpad?.leftContact)
+        XCTAssertNil(missingPad.footpad?.rightContact)
+
+        // Non-pad vehicles hide footpads.
+        var euc = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        euc.setTelemetry(
+            .init(telemetry: TelemetrySnapshot(at: .init(4900))),
+            now: .init(5000),
+            board: false,
+            vehicleKind: .electricUnicycle)
+        XCTAssertNil(euc.footpad)
+    }
+
+    func testEngagementAndParkedAreNeverSynthesizedFromZeroSpeedOrPressure() {
+        // Zero speed + active pads without explicit Running/Parked must NOT mark balancing or parked.
+        var standingWithPads = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let standingTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            speed: .init(value: 0),
+            speedObservedAt: .init(4900),
+            operatingState: .standing,
+            footpad: FootpadTelemetry(state: 3, contactState: .both, adc1Milliunits: 3000, adc2Milliunits: 3000))
+        standingWithPads.setTelemetry(
+            .init(telemetry: standingTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertFalse(standingWithPads.isBalancing)
+        XCTAssertFalse(standingWithPads.isParked)
+
+        // Explicit Refloat Running at 0 speed is balancing without flowing road spark.
+        var balancingZero = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let balancingTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            speed: .init(value: 0),
+            speedObservedAt: .init(4900),
+            operatingState: .riding,
+            footpad: FootpadTelemetry(state: 3, contactState: .both, adc1Milliunits: 2880, adc2Milliunits: 1670))
+        balancingZero.setTelemetry(
+            .init(telemetry: balancingTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertTrue(balancingZero.isBalancing)
+        XCTAssertFalse(balancingZero.isParked)
+        XCTAssertFalse(balancingZero.isTrailFlowing)
+
+        // Explicit Refloat Ready/Parked sets isParked without balancing.
+        var parked = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let parkedTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            speed: .init(value: 0),
+            speedObservedAt: .init(4900),
+            operatingState: .parked,
+            footpad: FootpadTelemetry(state: 0, contactState: .none, adc1Milliunits: 0, adc2Milliunits: 0))
+        parked.setTelemetry(.init(telemetry: parkedTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertTrue(parked.isParked)
+        XCTAssertFalse(parked.isBalancing)
+        XCTAssertFalse(parked.isTrailFlowing)
+    }
+
+    func testChargingAndWarningsAndLegacyDecodingDefaults() throws {
+        var charging = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let chargeTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            operatingState: .charging,
+            batteryLevelReported: .init(value: 68),
+            batteryLevelReportedObservedAt: .init(4900))
+        charging.setTelemetry(.init(telemetry: chargeTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(charging.state, .charging)
+        XCTAssertNil(charging.footpad)
+        XCTAssertTrue(charging.isTrailFlowing)
+
+        var fullCharge = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let fullTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            operatingState: .charging,
+            batteryLevelReported: .init(value: 100),
+            batteryLevelReportedObservedAt: .init(4900))
+        fullCharge.setTelemetry(
+            .init(telemetry: fullTelemetry), now: .init(5000), board: false, vehicleKind: .electricUnicycle)
+        XCTAssertFalse(fullCharge.isTrailFlowing)
+
+        var warningFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let hotTelemetry = TelemetrySnapshot(at: .init(4900), vescWarning: .mosfetTemperature)
+        warningFrame.setTelemetry(.init(telemetry: hotTelemetry), now: .init(5000), board: true, vehicleKind: .eskate)
+        XCTAssertEqual(warningFrame.activeWarning?.title, "Controller hot")
+        XCTAssertEqual(warningFrame.activeWarning?.critical, true)
+
+        // Legacy payload missing newly added Horizon properties still decodes cleanly.
+        let legacyJson =
+            #"{"sent":100,"expires":102,"state":"live","speed":24,"unit":"mph","battery":76,"margin":38,"marginName":"PWM","recording":true,"alarmsEnabled":false,"authorized":false}"#
+        let decoded = try JSONDecoder().decode(WatchSnapshot.self, from: Data(legacyJson.utf8))
+        XCTAssertEqual(decoded.rideMode, .balance)
+        XCTAssertNil(decoded.footpad)
+        XCTAssertFalse(decoded.isBalancing)
+        XCTAssertFalse(decoded.warningCritical)
+    }
+
+    @MainActor
+    func testHorizonArtworkResolvesAllPresetsAndRendersBackdrops() throws {
+        var rideFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .live)
+        rideFrame.rideMode = .balance
+        XCTAssertEqual(WatchHorizonSkyPreset.resolve(for: rideFrame, dimmed: false), .sunset)
+        XCTAssertEqual(WatchHorizonSkyPreset.resolve(for: rideFrame, dimmed: true), .night)
+
+        var balanceFrame = rideFrame
+        balanceFrame.footpad = .init(
+            mode: .analog, leftContact: true, rightContact: true, leftIntensity: 0.87, rightIntensity: 0.51)
+        balanceFrame.isBalancing = true
+        XCTAssertEqual(WatchHorizonSkyPreset.resolve(for: balanceFrame, dimmed: false), .dawn)
+
+        var parkedFrame = balanceFrame
+        parkedFrame.operatingState = .parked
+        parkedFrame.isBalancing = false
+        XCTAssertEqual(WatchHorizonSkyPreset.resolve(for: parkedFrame, dimmed: false), .amber)
+
+        var driveFrame = rideFrame
+        driveFrame.rideMode = .drive
+        XCTAssertEqual(WatchHorizonSkyPreset.resolve(for: driveFrame, dimmed: false), .alpine)
+
+        var chargeFrame = rideFrame
+        chargeFrame.state = .charging
+        chargeFrame.battery = 68
+        XCTAssertEqual(WatchHorizonSkyPreset.resolve(for: chargeFrame, dimmed: false), .dusk)
+
+        #if canImport(AppKit)
+            let renderDir = ProcessInfo.processInfo.environment["CUTOUT_WATCH_RENDER_DIR"]
+            func render<V: View>(_ view: V, size: CGSize, name: String) throws {
+                let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+                renderer.scale = 2
+                let cgImage = try XCTUnwrap(renderer.cgImage, "Failed to render \(name)")
+                XCTAssertEqual(cgImage.width, Int(size.width * 2))
+                XCTAssertEqual(cgImage.height, Int(size.height * 2))
+                if let renderDir, !renderDir.isEmpty {
+                    let url = URL(fileURLWithPath: renderDir).appendingPathComponent("\(name).png")
+                    try FileManager.default.createDirectory(
+                        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    let rep = NSBitmapImageRep(cgImage: cgImage)
+                    let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    try png.write(to: url)
+                }
+            }
+
+            let watchSize = WatchHorizonGeometry.referenceSize
+            try render(
+                WatchHorizonMountainView(
+                    preset: .sunset, sunRadius: 17, litAmount: 1, trailColorOverride: nil,
+                    isFlowing: false, isNightMode: false, isOffline: false, footpad: nil, reduceMotion: true),
+                size: watchSize, name: "native-ride-bg")
+            try render(
+                WatchHorizonMountainView(
+                    preset: .dawn, sunRadius: 17, litAmount: 1, trailColorOverride: nil,
+                    isFlowing: false, isNightMode: false, isOffline: false,
+                    footpad: balanceFrame.footpad, reduceMotion: true),
+                size: watchSize, name: "native-balance-bg")
+            try render(
+                WatchHorizonMountainView(
+                    preset: .dusk, sunRadius: 17, litAmount: 0.68, trailColorOverride: WatchHorizonPalette.green,
+                    isFlowing: false, isNightMode: false, isOffline: false, footpad: nil, reduceMotion: true),
+                size: watchSize, name: "native-charge-bg")
+            try render(
+                WatchHorizonMountainView(
+                    preset: .night, sunRadius: 17, litAmount: 1, trailColorOverride: nil,
+                    isFlowing: false, isNightMode: true, isOffline: false, footpad: nil, reduceMotion: true),
+                size: watchSize, name: "native-night-bg")
+            try render(
+                WatchHorizonMountainView(
+                    preset: .alpine, sunRadius: 17, litAmount: 1, trailColorOverride: nil,
+                    isFlowing: false, isNightMode: false, isOffline: false, footpad: nil, reduceMotion: true),
+                size: watchSize, name: "native-drive-bg")
+            try render(
+                WatchHorizonMountainView(
+                    preset: .amber, sunRadius: 26, litAmount: 1, trailColorOverride: nil,
+                    isFlowing: false, isNightMode: false, isOffline: false,
+                    footpad: .init(
+                        mode: .analog, leftContact: false, rightContact: false, leftIntensity: 0, rightIntensity: 0),
+                    reduceMotion: true),
+                size: watchSize, name: "native-parked-bg")
+            try render(
+                WatchHorizonMountainView(
+                    preset: .sunset, sunRadius: 17, litAmount: 0, trailColorOverride: nil,
+                    isFlowing: false, isNightMode: false, isOffline: true, footpad: nil, reduceMotion: true),
+                size: watchSize, name: "native-offline-bg")
+            try render(
+                WatchHorizonValleyCardBackdrop(quiet: false, night: false),
+                size: CGSize(width: 188, height: 98), name: "native-rect-bg")
+            try render(
+                WatchHorizonValleyCardBackdrop(quiet: false, night: true),
+                size: CGSize(width: 188, height: 98), name: "native-smartstack-bg")
+            try render(
+                WatchHorizonCircularBackdrop(showScenery: true, progress: 0.76, accent: WatchHorizonPalette.green),
+                size: CGSize(width: 58, height: 58), name: "native-circular-bg")
+        #endif
     }
 }

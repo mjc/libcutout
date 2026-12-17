@@ -2992,6 +2992,7 @@ final class CutoutAppModel {
 
         func watchFrame() -> WatchSnapshot {
             let now = Date()
+            let useMetric = rideDisplayPreferences.useMetricUnits
             var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
             frame.authorized = phoneAlarmAuthorization.capability.canSchedule
             frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
@@ -3000,17 +3001,30 @@ final class CutoutAppModel {
                 recordingMatchesConnectedVehicle(
                     associatedVehicle: ride.associatedVehicle, connectedPlatformId: selectedRideIdentifier)
             {
-                frame.setRide(ride)
+                frame.setRide(ride, useMetricUnits: useMetric)
             }
             switch phase {
             case .live where !isRecordOnlyCapture:
+                let displayed = latestPlatformDisplayState ?? displayState
+                var vehicleKind = currentCockpitVehicleKind
+                if vehicleKind == .unknown,
+                    device.deviceSessionSnapshot?.identity?.vescApplication == .refloat
+                        || displayed.telemetry?.footpad != nil
+                {
+                    vehicleKind = .onewheel
+                }
                 frame.setTelemetry(
-                    latestPlatformDisplayState ?? displayState, now: core.now(),
-                    board: device.deviceSessionSnapshot?.identity?.protocol == .vesc)
+                    displayed,
+                    now: core.now(),
+                    board: device.deviceSessionSnapshot?.identity?.protocol == .vesc,
+                    vehicleKind: vehicleKind,
+                    useMetricUnits: useMetric,
+                    alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille)
                 let peaks = cockpitSessionPeaks
                 frame.minimum = peaks.minHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }
                 frame.peak = peaks.maxSpeedMmPerS.map {
-                    RideUnits.speedText(millimetersPerSecond: $0) + " " + RideUnits.speedUnit
+                    RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetric)
+                        + " " + RideUnits.speedUnit(useMetricUnits: useMetric)
                 }
             case .failed, .bluetoothUnavailable, .bluetoothPermissionDenied: frame.state = .disconnected
             case .connecting, .discoveringServices, .subscribing: frame.state = .connecting
