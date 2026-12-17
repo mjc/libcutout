@@ -218,7 +218,7 @@ struct EucRideScreenView: View {
             $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
         }
         let resolvedRideDistanceMm: UInt64? =
-            isTelemetryStale ? nil : (rideDistanceMillimetres ?? telemetry?.tripDistance?.value)
+            rideDistanceMillimetres ?? (isTelemetryStale ? nil : telemetry?.tripDistance?.value)
 
         RideHorizonCockpitView(
             heroSpeed: heroSpeed,

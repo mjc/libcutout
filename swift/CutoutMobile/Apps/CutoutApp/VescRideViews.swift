@@ -378,7 +378,7 @@ struct VescRideScreenView: View {
             ? { if let makeDrivetrainEditor { drivetrainEditor = makeDrivetrainEditor() } }
             : nil
         let rideDistanceValue: UInt64? =
-            isTelemetryStale ? nil : (rideDistanceMillimetres ?? liveSnapshot?.tripDistance?.value)
+            rideDistanceMillimetres ?? (isTelemetryStale ? nil : liveSnapshot?.tripDistance?.value)
         let cockpitFootpad: FootpadTelemetry? = isTelemetryStale ? nil : liveSnapshot?.footpad
         let scenePalette = RideHorizonSceneColors.resolve(scenePreferences)
         let topBar = RideHorizonTopBar(

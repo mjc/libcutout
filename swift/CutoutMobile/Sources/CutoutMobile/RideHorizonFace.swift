@@ -3493,6 +3493,30 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         )
     }
 
+    static func resolveSecondaryMetrics(
+        balance: Bool,
+        isOperatingMissing: Bool,
+        tripMetric: RideHorizonSummaryMetric,
+        powerMetric: RideHorizonSummaryMetric,
+        efficiencyMetric: RideHorizonSummaryMetric,
+        lastMetric: RideHorizonSummaryMetric
+    ) -> [RideHorizonSummaryMetric] {
+        if isOperatingMissing {
+            let unavailablePower = RideHorizonSummaryMetric(
+                label: powerMetric.label, value: "—", unit: "", accessibilityValue: "—")
+            let unavailableEfficiency = RideHorizonSummaryMetric(
+                label: efficiencyMetric.label, value: "—", unit: "", accessibilityValue: "—")
+            let unavailableLast = RideHorizonSummaryMetric(
+                label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—")
+            return balance
+                ? [tripMetric, unavailablePower, unavailableEfficiency, unavailableLast]
+                : [tripMetric, unavailableEfficiency, unavailableLast]
+        }
+        return balance
+            ? [tripMetric, powerMetric, efficiencyMetric, lastMetric]
+            : [tripMetric, efficiencyMetric, lastMetric]
+    }
+
     private func secondaryMetricsRow(compact: Bool) -> some View {
         let balance = mobileHorizonRideMode(vehicleKind: vehicleKind) == .balance
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
@@ -3505,30 +3529,14 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             showEstimatedRange: showEstimatedRange,
             decision: decision
         )
-        let metrics: [RideHorizonSummaryMetric] =
-            if isOperatingMissing {
-                balance
-                    ? [
-                        RideHorizonSummaryMetric(
-                            label: tripMetric.label, value: "—", unit: "", accessibilityValue: "—"),
-                        RideHorizonSummaryMetric(
-                            label: powerMetric.label, value: "—", unit: "", accessibilityValue: "—"),
-                        RideHorizonSummaryMetric(
-                            label: efficiency.label, value: "—", unit: "", accessibilityValue: "—"),
-                        RideHorizonSummaryMetric(
-                            label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—"),
-                    ]
-                    : [
-                        RideHorizonSummaryMetric(
-                            label: tripMetric.label, value: "—", unit: "", accessibilityValue: "—"),
-                        RideHorizonSummaryMetric(
-                            label: efficiency.label, value: "—", unit: "", accessibilityValue: "—"),
-                        RideHorizonSummaryMetric(
-                            label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—"),
-                    ]
-            } else {
-                balance ? [tripMetric, powerMetric, efficiency, lastMetric] : [tripMetric, efficiency, lastMetric]
-            }
+        let metrics = Self.resolveSecondaryMetrics(
+            balance: balance,
+            isOperatingMissing: isOperatingMissing,
+            tripMetric: tripMetric,
+            powerMetric: powerMetric,
+            efficiencyMetric: efficiency,
+            lastMetric: lastMetric
+        )
         let alignments: [HorizontalAlignment] =
             balance
             ? Array(repeating: .center, count: metrics.count)

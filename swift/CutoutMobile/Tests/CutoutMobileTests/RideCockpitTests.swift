@@ -438,6 +438,41 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertGreaterThan(image.width, 0)
     }
 
+    func testSecondaryMetricsPreserveTripWhileWithholdingLiveMetricsWhenOperatingMissing() {
+        let trip = RideHorizonSummaryMetric(label: "Trip", value: "1.4", unit: "mi", accessibilityValue: "1.4 mi")
+        let power = RideHorizonSummaryMetric(label: "Power", value: "520", unit: "W", accessibilityValue: "520 W")
+        let efficiency = RideHorizonSummaryMetric(
+            label: "Efficiency", value: "28.4", unit: "Wh/mi", accessibilityValue: "28.4 Wh/mi"
+        )
+        let range = RideHorizonSummaryMetric(
+            label: "Est. range", value: "18", unit: "mi", accessibilityValue: "18 mi"
+        )
+
+        let balanceMissing = RideHorizonCockpitView<EmptyView, EmptyView>.resolveSecondaryMetrics(
+            balance: true,
+            isOperatingMissing: true,
+            tripMetric: trip,
+            powerMetric: power,
+            efficiencyMetric: efficiency,
+            lastMetric: range
+        )
+        XCTAssertEqual(balanceMissing.map(\.label), ["Trip", "Power", "Efficiency", "Est. range"])
+        XCTAssertEqual(balanceMissing.map(\.value), ["1.4", "—", "—", "—"])
+        XCTAssertEqual(balanceMissing.first?.unit, "mi")
+
+        let driveMissing = RideHorizonCockpitView<EmptyView, EmptyView>.resolveSecondaryMetrics(
+            balance: false,
+            isOperatingMissing: true,
+            tripMetric: trip,
+            powerMetric: power,
+            efficiencyMetric: efficiency,
+            lastMetric: range
+        )
+        XCTAssertEqual(driveMissing.map(\.label), ["Trip", "Efficiency", "Est. range"])
+        XCTAssertEqual(driveMissing.map(\.value), ["1.4", "—", "—"])
+        XCTAssertEqual(driveMissing.first?.unit, "mi")
+    }
+
     func testHorizonBackdropGeometryIsDeterministic() throws {
         let geometry = HorizonArtworkGeometry.shared
         XCTAssertEqual(geometry.stars.count, 61)
