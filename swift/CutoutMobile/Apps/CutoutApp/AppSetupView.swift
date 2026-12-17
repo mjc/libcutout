@@ -88,6 +88,8 @@ struct AppSetupView: View {
                         }
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
                 Section {
                     NavigationLink(value: Destination.rideDisplay) {
                         Label(pevLocalizedText("ride.display.title"), systemImage: "gauge.with.dots.needle.33percent")
@@ -108,6 +110,8 @@ struct AppSetupView: View {
                         .accessibilityIdentifier("setup.apple-watch")
                     #endif
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
                 if model.device.hasSavedDevice {
                     Section(localizedAppText("setup.device")) {
                         Button(localizedAppText("picker.saved_device.forget"), role: .destructive) {
@@ -115,6 +119,8 @@ struct AppSetupView: View {
                         }
                         .accessibilityIdentifier("setup.forget-saved-device")
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
                 }
                 Section(localizedAppText("captures.title")) {
                     NavigationLink(value: Destination.captures) {
@@ -122,6 +128,8 @@ struct AppSetupView: View {
                     }
                     .accessibilityIdentifier("setup.captures")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
                 Section {
                     Link(destination: URL(string: "https://cutout.lol/privacy-policy")!) {
                         Label(localizedAppText("setup.privacy_policy"), systemImage: "hand.raised")
@@ -132,6 +140,8 @@ struct AppSetupView: View {
                     }
                     .accessibilityIdentifier("setup.support")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
                 Section(localizedAppText("setup.account.section")) {
                     switch accountDeletion.state {
                     case .loading:
@@ -190,10 +200,14 @@ struct AppSetupView: View {
                         .accessibilityIdentifier("setup.account.delete")
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(RideHorizonTheme.canvas)
+            .foregroundStyle(RideHorizonTheme.ink)
+            .tint(RideHorizonTheme.peach)
             .task { await model.loadRideAutostartSetting() }
             .task { await model.loadDiagnosticRecordingSetting() }
             .task { model.loadRideDisplayPreferencesForSetup() }

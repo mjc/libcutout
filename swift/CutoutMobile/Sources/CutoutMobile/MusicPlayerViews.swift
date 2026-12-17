@@ -395,9 +395,11 @@ public struct MusicExpandedPlayer: View {
                         .accessibilityIdentifier("music.open-provider")
                     } else {
                         Text(nowPlaying.providerName)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
                 if settingsDestination != nil || onOpenSettings != nil || onDismissPlayer != nil {
                     Section {
                         if settingsDestination != nil {
@@ -420,16 +422,21 @@ public struct MusicExpandedPlayer: View {
                             .accessibilityIdentifier("music.hide")
                         }
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
                 }
                 if !timeline.isEmpty {
                     Section(pevLocalizedText("music.timeline.title")) {
                         MusicTimelineRows(events: timeline)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(RideHorizonTheme.canvas)
+            .foregroundStyle(RideHorizonTheme.ink)
             .navigationTitle(pevLocalizedText("music.expand"))
             .navigationDestination(isPresented: $showsSettings) {
                 if let settingsDestination {
@@ -502,16 +509,12 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                 if selectedProvider == .soundCloud {
                     soundCloudContent()
                         .safeAreaInset(edge: .bottom) {
-                            Button {
+                            HorizonSecondaryButton(pevLocalizedText("music.settings.open")) {
                                 showsSettings = true
-                            } label: {
-                                Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
-                                    .frame(maxWidth: .infinity, minHeight: 44)
                             }
-                            .buttonStyle(.bordered)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
-                            .background(.bar)
+                            .background(RideHorizonTheme.canvas)
                             .accessibilityIdentifier("music.open-settings")
                         }
                 } else if let nowPlaying {
@@ -540,9 +543,11 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                                 .accessibilityIdentifier("music.open-provider")
                             } else {
                                 Text(nowPlaying.providerName)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
                             }
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(RideHorizonTheme.divider)
                         Section {
                             Button {
                                 showsSettings = true
@@ -560,21 +565,26 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                                 .accessibilityIdentifier("music.hide")
                             }
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(RideHorizonTheme.divider)
                         if !timeline.isEmpty {
                             Section(pevLocalizedText("music.timeline.title")) {
                                 MusicTimelineRows(events: timeline)
                             }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparatorTint(RideHorizonTheme.divider)
                         }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .background(RideHorizonTheme.canvas)
+                    .foregroundStyle(RideHorizonTheme.ink)
                     .navigationTitle(pevLocalizedText("music.expand"))
                 } else {
                     List {
                         Section(selectedProvider.title) {
                             Text(pevLocalizedText("music.state.not_connected"))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
                                 .accessibilityIdentifier("music.player.not-connected")
                             if selectedProvider == .spotify {
                                 Button(pevLocalizedText("music.play")) { onCommand(.play) }
@@ -585,6 +595,8 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                             }
                             .accessibilityIdentifier("music.open-provider")
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(RideHorizonTheme.divider)
                         Section {
                             Button {
                                 showsSettings = true
@@ -593,10 +605,13 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
                             }
                             .accessibilityIdentifier("music.open-settings")
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(RideHorizonTheme.divider)
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
                     .background(RideHorizonTheme.canvas)
+                    .foregroundStyle(RideHorizonTheme.ink)
                     .navigationTitle(pevLocalizedText("music.settings.title"))
                 }
             }
@@ -735,6 +750,8 @@ public struct MusicSettingsView: View {
                 Button(pevLocalizedText("music.open_named_provider", selectedProvider.title), action: onOpenProvider)
                     .accessibilityIdentifier("music.open-provider")
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             Section {
                 Toggle(
                     pevLocalizedText("music.history.title"),
@@ -757,7 +774,7 @@ public struct MusicSettingsView: View {
                 .disabled(selectedProvider.profile.interface == .appHandoffOnly)
                 if let key = selectedProvider.profile.unavailableKey {
                     Text(pevLocalizedText(key))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
                         .accessibilityIdentifier("music.history-provider-unavailable")
                 }
                 if historyUnavailable {
@@ -772,7 +789,10 @@ public struct MusicSettingsView: View {
                 Text(pevLocalizedText("music.history.title"))
             } footer: {
                 Text(historyPolicy.explanation + " " + pevLocalizedText("music.history.privacy"))
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             if let onOpenPlayer {
                 Section {
                     Button(action: onOpenPlayer) {
@@ -784,6 +804,8 @@ public struct MusicSettingsView: View {
                     }
                     .accessibilityIdentifier("music.open-player")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         .disabled(isDisconnectingSpotify)
@@ -810,7 +832,7 @@ public struct MusicSettingsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
-        .listRowBackground(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
         .preferredColorScheme(.dark)
         .navigationTitle(pevLocalizedText("music.settings.title"))

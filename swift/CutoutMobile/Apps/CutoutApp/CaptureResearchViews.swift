@@ -273,6 +273,8 @@ struct CaptureSettingsWorksheet: View {
                     LabeledContent("Observed at", value: localizedAppText("capture.settings.now"))
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             if let catalog = draft.catalog {
                 ForEach(groups, id: \.self) { group in
                     let fields = catalog.fields.filter { $0.group == group && !$0.researchOnly && matches($0) }
@@ -280,6 +282,8 @@ struct CaptureSettingsWorksheet: View {
                         Section(CaptureResearchPresentation.group(group)) {
                             ForEach(fields, id: \.id) { field in fieldRow(field) }
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(RideHorizonTheme.divider)
                     }
                 }
                 let research = catalog.fields.filter { $0.researchOnly && matches($0) }
@@ -289,6 +293,8 @@ struct CaptureSettingsWorksheet: View {
                             ForEach(research, id: \.id) { field in fieldRow(field) }
                         }
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
                 }
                 Section("Note") {
                     TextField("Optional", text: $draft.note, axis: .vertical)
@@ -296,18 +302,24 @@ struct CaptureSettingsWorksheet: View {
                         .focused($focusedField, equals: "observation-note")
                         .lineLimit(2...5).accessibilityIdentifier("capture.settings.note")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
             if let error = draft.error {
                 Section {
                     Text(error).foregroundStyle(RideHorizonTheme.coral).accessibilityIdentifier(
                         "capture.settings.error")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         .accessibilityIdentifier("capture.settings.worksheet")
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
         .disabled(isSaving)
         .searchable(text: $search, prompt: "Find a setting")
         .scrollDismissesKeyboard(.interactively)
@@ -476,7 +488,12 @@ struct CaptureSettingsObservationReview: View {
     }
     var body: some View {
         List {
-            if observations.isEmpty { Text("No settings values recorded.").foregroundStyle(.secondary) }
+            if observations.isEmpty {
+                Text("No settings values recorded.")
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
             ForEach(Array(observations.enumerated()), id: \.offset) { index, observation in
                 let title =
                     index == 0
@@ -493,11 +510,15 @@ struct CaptureSettingsObservationReview: View {
                         isLoading: isLoading, error: error
                     )
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
         .navigationTitle("Settings observations")
         .accessibilityIdentifier("capture.settings.review")
         .task(id: observationKeys) { await loadReadback() }
