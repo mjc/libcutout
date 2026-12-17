@@ -175,10 +175,7 @@ public enum RideUnits {
         if separator == "." {
             return display.text
         }
-        var scale = 1.0
-        for _ in 0..<display.fractionDigits {
-            scale *= 10
-        }
+        let scale = pow(10.0, Double(display.fractionDigits))
         let formatted = decimalString(
             scale > 0 ? Double(display.scaled) / scale : Double(display.scaled),
             fractionDigits: Int(display.fractionDigits),
@@ -242,10 +239,7 @@ public enum RideUnits {
     }
 
     private static func scaledValue(_ display: MobileRideQuantityDisplayDto) -> Double {
-        var scale = 1.0
-        for _ in 0..<display.fractionDigits {
-            scale *= 10
-        }
+        let scale = pow(10.0, Double(display.fractionDigits))
         guard scale > 0 else { return 0 }
         return Double(display.scaled) / scale
     }

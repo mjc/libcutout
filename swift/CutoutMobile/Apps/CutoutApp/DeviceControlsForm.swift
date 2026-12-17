@@ -1175,20 +1175,26 @@ enum DeviceControlPresentation {
             case .wrongSafetyClass: refusal(.wrongSafetyClass)
             case nil: localizedAppText("settings.state.refused")
             }
-        case DeviceSettingSubmissionError.ConnectionUnavailable, DeviceActionSubmissionError.ConnectionUnavailable:
-            localizedAppText("controls.error.connection")
-        case DeviceSettingSubmissionError.Unverified, DeviceActionSubmissionError.Unverified:
-            localizedAppText("controls.error.unverified")
-        case DeviceSettingSubmissionError.ReadOnly: localizedAppText("controls.error.read_only")
-        case DeviceSettingSubmissionError.InvalidValue: localizedAppText("controls.error.value")
-        case DeviceSettingSubmissionError.Busy, DeviceActionSubmissionError.Busy:
-            localizedAppText("controls.refusal.busy")
-        case DeviceSettingSubmissionError.ConfigurationReadRequiresReconnect:
-            localizedAppText("settings.error.configuration_read_requires_reconnect")
-        case DeviceActionSubmissionError.RestartRequired: localizedAppText("controls.error.restart")
-        case DeviceSettingSubmissionError.Unavailable, DeviceActionSubmissionError.Unavailable:
-            localizedAppText("controls.error.unavailable")
-        case DeviceActionSubmissionError.InvalidStep: localizedAppText("controls.error.step")
+        case let settingError as DeviceSettingSubmissionError:
+            switch settingError {
+            case .ConnectionUnavailable: localizedAppText("controls.error.connection")
+            case .Unverified: localizedAppText("controls.error.unverified")
+            case .ReadOnly: localizedAppText("controls.error.read_only")
+            case .InvalidValue: localizedAppText("controls.error.value")
+            case .Busy: localizedAppText("controls.refusal.busy")
+            case .ConfigurationReadRequiresReconnect:
+                localizedAppText("settings.error.configuration_read_requires_reconnect")
+            case .Unavailable: localizedAppText("controls.error.unavailable")
+            }
+        case let actionError as DeviceActionSubmissionError:
+            switch actionError {
+            case .ConnectionUnavailable: localizedAppText("controls.error.connection")
+            case .Unverified: localizedAppText("controls.error.unverified")
+            case .Busy: localizedAppText("controls.refusal.busy")
+            case .RestartRequired: localizedAppText("controls.error.restart")
+            case .Unavailable: localizedAppText("controls.error.unavailable")
+            case .InvalidStep: localizedAppText("controls.error.step")
+            }
         default: localizedAppText("controls.error.send")
         }
     }

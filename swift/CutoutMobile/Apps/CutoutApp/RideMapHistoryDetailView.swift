@@ -257,9 +257,9 @@ struct RideMapHistoryDetailView: View {
 
     static func showsRecordedEnd(for state: MobileRideMapStateDto?) -> Bool {
         switch state {
-        case .stopped, .saved, .discarded, .imported:
+        case .some(.stopped), .some(.saved), .some(.discarded), .some(.imported):
             true
-        default:
+        case .none, .some(.draft), .some(.active), .some(.paused), .some(.interrupted):
             false
         }
     }

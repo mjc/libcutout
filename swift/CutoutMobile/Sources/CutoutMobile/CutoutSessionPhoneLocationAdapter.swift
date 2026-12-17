@@ -252,7 +252,10 @@ private final class PhoneLocationOwner: NSObject, CLLocationManagerDelegate, @un
                 servicesEnabled = nil
                 stopUpdates()
             }
-        default:
+        case .notDetermined, .restricted, .denied:
+            servicesEnabled = nil
+            stopUpdates()
+        @unknown default:
             servicesEnabled = nil
             stopUpdates()
         }
@@ -270,19 +273,30 @@ private final class PhoneLocationOwner: NSObject, CLLocationManagerDelegate, @un
             stopUpdates()
             return
         }
-        switch (demand, manager.authorizationStatus) {
-        case (.requestPermission, .notDetermined):
+        switch manager.authorizationStatus {
+        case .notDetermined:
+            guard demand == .requestPermission else {
+                stopUpdates()
+                return
+            }
             stopUpdates()
             if !permissionRequested {
                 permissionRequested = true
                 manager.requestWhenInUseAuthorization()
             }
-        case (.record, .authorizedAlways), (.record, .authorizedWhenInUse):
+        case .authorizedAlways, .authorizedWhenInUse:
+            guard demand == .record else {
+                stopUpdates()
+                return
+            }
             if !updatesStarted {
                 updatesStarted = true
                 manager.startUpdatingLocation()
             }
-        default: stopUpdates()
+        case .restricted, .denied:
+            stopUpdates()
+        @unknown default:
+            stopUpdates()
         }
     }
 

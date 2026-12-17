@@ -2876,6 +2876,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .preference(key: RideHorizonAlertPreferenceKey.self, value: statusState.visualAlert)
         .onChange(of: operatingProjection) { _, updated in
             restoredBannerTask?.cancel()
+            restoredBannerTask = nil
             if updated?.isRestoredTransition == true {
                 restoredBannerVisible = true
                 restoredBannerTask = Task {
@@ -2886,6 +2887,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             } else if updated?.isMissing == true {
                 restoredBannerVisible = false
             }
+        }
+        .onDisappear {
+            restoredBannerTask?.cancel()
+            restoredBannerTask = nil
         }
     }
 

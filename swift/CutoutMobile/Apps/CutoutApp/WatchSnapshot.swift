@@ -230,9 +230,11 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
             if let isMovingState { return isMovingState }
             guard let battery else { return false }
             return battery > 0 && battery < 100
-        case .live where !isParked:
+        case .live where isParked:
+            return false
+        case .live:
             return isMovingState ?? (abs(speed ?? 0) > 0)
-        default:
+        case .idle, .connecting, .disconnected, .delayed:
             return false
         }
     }

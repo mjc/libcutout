@@ -432,11 +432,11 @@ struct WatchHorizonRideView: View {
     private var parkedSubtitle: String {
         guard let footpad = frame.footpad, footpad.mode != .hidden else { return "Ready" }
         switch (footpad.leftContact, footpad.rightContact) {
-        case (true, true): return "Both active"
-        case (true, false): return "Left only"
-        case (false, true): return "Right only"
-        case (false, false): return "No contact"
-        default: return "Pad unavailable"
+        case (.some(true), .some(true)): return "Both active"
+        case (.some(true), .some(false)): return "Left only"
+        case (.some(false), .some(true)): return "Right only"
+        case (.some(false), .some(false)): return "No contact"
+        case (.none, _), (_, .none): return "Pad unavailable"
         }
     }
 
