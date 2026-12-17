@@ -17,6 +17,7 @@ struct EucRideScreenView: View {
     var displayPreferences: MobileRideDisplayPreferencesDto? = nil
     var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
     var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
+    var operatingProjection: MobileHorizonOperatingProjectionDto? = nil
     var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
     var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
         maxSpeedMmPerS: nil,
@@ -246,6 +247,7 @@ struct EucRideScreenView: View {
             rideDistanceMillimetres: resolvedRideDistanceMm,
             sessionPeaks: sessionPeaks,
             useMetricUnits: preferences.useMetricUnits,
+            operatingProjection: operatingProjection,
             onOpenReadings: { showsReadings = true }
         ) {
             RideHorizonTopBar(

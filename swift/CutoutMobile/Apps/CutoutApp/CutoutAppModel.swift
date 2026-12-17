@@ -73,6 +73,9 @@ final class CutoutAppModel {
     private(set) var rideDisplayPreferences: MobileRideDisplayPreferencesDto
     private(set) var horizonScenePreferences = MobileHorizonScenePreferencesDto(season: .summer, skyTime: .sunset)
     let rideEfficiencyTracker = MobileRideEfficiencyTrackerHandle()
+    let horizonOperatingTracker = MobileHorizonOperatingTrackerHandle()
+    @ObservationIgnored private var lastHorizonOperatingInput: MobileHorizonOperatingInputDto?
+    private(set) var horizonOperatingProjection: MobileHorizonOperatingProjectionDto?
     private(set) var isRideDisplayPreferencesLoading = false
     private(set) var rideDisplayPreferencesLoadError: String?
     private(set) var rideDisplayPreferencesError: String?
@@ -583,6 +586,7 @@ final class CutoutAppModel {
         }
         if let revision = value?.packRevision, batterySetupPackRevision != revision {
             rideEfficiencyTracker.reset()
+            resetHorizonOperatingState()
             batterySetupPackRevision = revision
         }
         batterySetup = value
@@ -685,6 +689,7 @@ final class CutoutAppModel {
         activeCockpitDeviceIdentity = driver.token.platformIdentifier
         activeCockpitVehicleKind = kind
         rideEfficiencyTracker.reset()
+        resetHorizonOperatingState()
         horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
         rideDisplayPreferences = defaultPreferences
 
@@ -703,6 +708,7 @@ final class CutoutAppModel {
     func exitDemoSession(restorePickerState: Bool = true) {
         guard let driver = demoDriver else { return }
         rideEfficiencyTracker.reset()
+        resetHorizonOperatingState()
         driver.stop()
         demoDriver = nil
         sessionProxy.current = core
@@ -926,7 +932,10 @@ final class CutoutAppModel {
         let vehicleChanged = previousKind != kind
         activeCockpitDeviceIdentity = identity
         activeCockpitVehicleKind = kind
-        if identityChanged || vehicleChanged { rideEfficiencyTracker.reset() }
+        if identityChanged || vehicleChanged {
+            rideEfficiencyTracker.reset()
+            resetHorizonOperatingState()
+        }
 
         if !identityChanged,
             rideDisplayPreferencesSaveTask != nil,
@@ -1002,6 +1011,61 @@ final class CutoutAppModel {
                 self.rideDisplayPreferencesLoadError = error.localizedDescription
             }
         }
+    }
+
+    func resetHorizonOperatingState() {
+        horizonOperatingTracker.reset()
+        lastHorizonOperatingInput = nil
+        horizonOperatingProjection = nil
+    }
+
+    func resolveHorizonOperatingProjection(
+        vehicleKind: MobileVehicleKindDto,
+        telemetry: TelemetrySnapshot?,
+        batteryPercent: Int?,
+        footpad: FootpadTelemetry?,
+        isRefloatPackage: Bool,
+        isStale: Bool,
+        connectionPhase: SessionConnectionPhase
+    ) -> MobileHorizonOperatingProjectionDto {
+        let condition: MobileHorizonConnectionConditionDto = {
+            if isDemoTelemetryLost { return .signalLost }
+            switch connectionPhase {
+            case .starting, .scanning, .connecting, .discoveringServices, .subscribing:
+                return .connecting
+            case .bluetoothPermissionDenied, .bluetoothUnavailable, .failed:
+                return .signalLost
+            case .live:
+                guard let telemetry, telemetry.hasVisibleRideValues else {
+                    return .waitingForData
+                }
+                return isStale ? .dataStale : .live
+            }
+        }()
+        let footpadActive =
+            footpad?.contactState == .left
+            || footpad?.contactState == .right
+            || footpad?.contactState == .both
+        let speedMmPerS = telemetry?.speed.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
+        let powerMw = (telemetry?.powerPresentation.power ?? telemetry?.power)?.value
+        let input = makeHorizonOperatingInput(
+            condition: condition,
+            vehicleKind: vehicleKind,
+            operatingState: telemetry?.operatingState,
+            chargeMode: telemetry?.chargeMode,
+            speedMmPerS: speedMmPerS,
+            powerMilliwatts: powerMw,
+            batteryPercent: batteryPercent.map { UInt8(clamping: max(0, min(100, $0))) },
+            isRefloatPackage: isRefloatPackage,
+            footpadActive: footpadActive
+        )
+        if lastHorizonOperatingInput == input, let cached = horizonOperatingProjection {
+            return cached
+        }
+        let next = horizonOperatingTracker.update(input: input)
+        lastHorizonOperatingInput = input
+        horizonOperatingProjection = next
+        return next
     }
 
     private func observeCockpitTelemetry(from displayState: RideDisplayState) {
@@ -2374,6 +2438,7 @@ final class CutoutAppModel {
             )
             rideMapCheckpointError = nil
             rideEfficiencyTracker.reset()
+            resetHorizonOperatingState()
         } catch let error as MobileRideMapError {
             rideMapCheckpointError = error
             return false

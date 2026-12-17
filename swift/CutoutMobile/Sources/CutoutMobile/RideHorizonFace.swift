@@ -1068,6 +1068,47 @@ struct HorizonPortraitLayout: Sendable {
     }
 }
 
+/// Builds a Rust operating-state input from Swift `CutoutMobile` telemetry models.
+public func makeHorizonOperatingInput(
+    condition: MobileHorizonConnectionConditionDto,
+    vehicleKind: MobileVehicleKindDto,
+    operatingState: RideOperatingState?,
+    chargeMode: ChargeMode?,
+    speedMmPerS: UInt32?,
+    powerMilliwatts: Int64?,
+    batteryPercent: UInt8?,
+    isRefloatPackage: Bool,
+    footpadActive: Bool
+) -> MobileHorizonOperatingInputDto {
+    let ffiOperating: CutoutMobileFFI.RideOperatingState? = operatingState.map {
+        switch $0 {
+        case .unknown: .unknown
+        case .parked: .parked
+        case .standing: .standing
+        case .riding: .riding
+        case .charging: .charging
+        }
+    }
+    let ffiCharge: MobileChargeModeDto? = chargeMode.map {
+        switch $0 {
+        case .unknown: .unknown
+        case .charging: .charging
+        case .notCharging: .notCharging
+        }
+    }
+    return MobileHorizonOperatingInputDto(
+        condition: condition,
+        vehicleKind: vehicleKind,
+        operatingState: ffiOperating,
+        chargeMode: ffiCharge,
+        speedMmPerS: speedMmPerS,
+        powerMilliwatts: powerMilliwatts,
+        batteryPercent: batteryPercent,
+        isRefloatPackage: isRefloatPackage,
+        footpadActive: footpadActive
+    )
+}
+
 /// Deterministic cached sunset backdrop for the Horizon cockpit face.
 public struct RideHorizonBackdrop: View, Equatable {
     /// Align full-screen input feedback with the bottom of the painted landscape.
@@ -1079,40 +1120,97 @@ public struct RideHorizonBackdrop: View, Equatable {
     public var isStale: Bool
     public var scene: MobileHorizonScenePreferencesDto
     public var animationPhase: Double?
+    public var isMoving: Bool
+    public var isCharging: Bool
+    public var chargeProgressPercent: Int?
+    public var chargeSparkActive: Bool
+    public var isRestoringColor: Bool
+    @State private var animatedChargeFraction: Double = 0
+    @State private var colorSaturation: Double = 1.0
 
     public init(
         isStale: Bool = false,
         scene: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
-        animationPhase: Double? = nil
+        animationPhase: Double? = nil,
+        isMoving: Bool = true,
+        isCharging: Bool = false,
+        chargeProgressPercent: Int? = nil,
+        chargeSparkActive: Bool = false,
+        isRestoringColor: Bool = false
     ) {
         self.isStale = isStale
         self.scene = scene
         self.animationPhase = animationPhase
+        self.isMoving = isMoving
+        self.isCharging = isCharging
+        self.chargeProgressPercent = chargeProgressPercent
+        self.chargeSparkActive = chargeSparkActive
+        self.isRestoringColor = isRestoringColor
     }
 
     public nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.isStale == rhs.isStale && lhs.scene == rhs.scene && lhs.animationPhase == rhs.animationPhase
+        lhs.isStale == rhs.isStale
+            && lhs.scene == rhs.scene
+            && lhs.animationPhase == rhs.animationPhase
+            && lhs.isMoving == rhs.isMoving
+            && lhs.isCharging == rhs.isCharging
+            && lhs.chargeProgressPercent == rhs.chargeProgressPercent
+            && lhs.chargeSparkActive == rhs.chargeSparkActive
+            && lhs.isRestoringColor == rhs.isRestoringColor
     }
 
     @ViewBuilder
     public var body: some View {
-        if reduceMotion {
-            backdropCanvas(phase: 0.0, isReducedMotion: true)
+        Group {
+            if reduceMotion {
+                backdropCanvas(phase: 0.0, isReducedMotion: true)
+                    .accessibilityHidden(true)
+            } else if isStale {
+                backdropCanvas(phase: 0.0, isReducedMotion: false)
+                    .accessibilityHidden(true)
+            } else if let animationPhase {
+                backdropCanvas(phase: animationPhase, isReducedMotion: false)
+                    .accessibilityHidden(true)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    backdropCanvas(
+                        phase: timeline.date.timeIntervalSinceReferenceDate,
+                        isReducedMotion: false
+                    )
+                }
                 .accessibilityHidden(true)
-        } else if isStale {
-            backdropCanvas(phase: 0.0, isReducedMotion: false)
-                .accessibilityHidden(true)
-        } else if let animationPhase {
-            backdropCanvas(phase: animationPhase, isReducedMotion: false)
-                .accessibilityHidden(true)
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                backdropCanvas(
-                    phase: timeline.date.timeIntervalSinceReferenceDate,
-                    isReducedMotion: false
-                )
             }
-            .accessibilityHidden(true)
+        }
+        .saturation(isStale ? 0.16 : colorSaturation)
+        .onAppear {
+            animatedChargeFraction = Double(max(0, min(100, chargeProgressPercent ?? 0))) / 100.0
+            colorSaturation = isStale ? 0.16 : 1.0
+        }
+        .onChange(of: chargeProgressPercent) { _, newValue in
+            let next = Double(max(0, min(100, newValue ?? 0))) / 100.0
+            if reduceMotion {
+                animatedChargeFraction = next
+            } else {
+                withAnimation(.easeOut(duration: 0.45)) {
+                    animatedChargeFraction = next
+                }
+            }
+        }
+        .onChange(of: isStale) { oldStale, newStale in
+            if newStale {
+                colorSaturation = 0.16
+            } else if oldStale || isRestoringColor {
+                colorSaturation = 0.16
+                if reduceMotion {
+                    colorSaturation = 1.0
+                } else {
+                    withAnimation(.easeOut(duration: 0.45)) {
+                        colorSaturation = 1.0
+                    }
+                }
+            } else {
+                colorSaturation = 1.0
+            }
         }
     }
 
@@ -1604,8 +1702,68 @@ public struct RideHorizonBackdrop: View, Equatable {
                 }
             }
 
-            // Road traveler pulse (.traveler: 7s linear, stroke-dasharray 5 95, dashoffset -95 -> 5).
-            if !isReducedMotion {
+            // Road traveler pulse (.traveler: 7s linear) when moving, or lit aqua trail during charging.
+            if isCharging && !isStale {
+                let road = geometry.trailGlowPath.applying(ridgeTransform)
+                context.stroke(
+                    road,
+                    with: .color(Color(red: 0x18 / 255.0, green: 0x15 / 255.0, blue: 0x27 / 255.0).opacity(0.65)),
+                    style: StrokeStyle(lineWidth: 6 * uniformScale, lineCap: .round, lineJoin: .round)
+                )
+                let fraction =
+                    reduceMotion
+                    ? Double(max(0, min(100, chargeProgressPercent ?? 0))) / 100.0
+                    : animatedChargeFraction
+                let aquaColor = Color(red: 0x86 / 255.0, green: 0xFF / 255.0, blue: 0xE1 / 255.0)
+                if fraction > 0.001 {
+                    let litRoad = geometry.trailGlowPath.trimmedPath(from: 0, to: fraction).applying(ridgeTransform)
+                    context.drawLayer { layer in
+                        layer.addFilter(.blur(radius: 6 * uniformScale))
+                        layer.stroke(
+                            litRoad,
+                            with: .color(aquaColor),
+                            style: StrokeStyle(lineWidth: 11 * uniformScale, lineCap: .round, lineJoin: .round)
+                        )
+                    }
+                    context.stroke(
+                        litRoad,
+                        with: .color(aquaColor),
+                        style: StrokeStyle(lineWidth: 4 * uniformScale, lineCap: .round, lineJoin: .round)
+                    )
+                    if chargeSparkActive && !isReducedMotion {
+                        let p = HorizonMotion.positiveMod(phase, 3.6) / 3.6
+                        let span = 0.04
+                        let pos = fraction * p
+                        let start = max(0.0, pos - span)
+                        let end = min(fraction, pos)
+                        let sparkOpacity: Double
+                        if p < 0.12 {
+                            sparkOpacity = p / 0.12
+                        } else if p <= 0.82 {
+                            sparkOpacity = 1.0
+                        } else {
+                            sparkOpacity = max(0, (1.0 - p) / 0.18)
+                        }
+                        if end > start && sparkOpacity > 0.004 {
+                            let sparkPath = geometry.trailGlowPath
+                                .trimmedPath(from: start, to: end)
+                                .applying(ridgeTransform)
+                            context.stroke(
+                                sparkPath,
+                                with: .color(
+                                    Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0).opacity(sparkOpacity)),
+                                style: StrokeStyle(lineWidth: 2.4 * uniformScale, lineCap: .round)
+                            )
+                        }
+                    }
+                }
+                let origin = mapPoint(CGPoint(x: 81, y: 446))
+                let dotR = 5 * uniformScale
+                context.fill(
+                    Path(ellipseIn: CGRect(x: origin.x - dotR, y: origin.y - dotR, width: dotR * 2, height: dotR * 2)),
+                    with: .color(Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0))
+                )
+            } else if !isReducedMotion && isMoving && !isStale {
                 let p = HorizonMotion.positiveMod(phase, 7.0) / 7.0
                 let dashOffset = -95.0 + 100.0 * p
                 let trimStart = max(0.0, -dashOffset / 100.0)
@@ -2141,10 +2299,13 @@ private struct HorizonPowerFlowInstrument: View {
 }
 
 private struct HorizonFootpadRidgeOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let vehicleKind: MobileVehicleKindDto
     let footpad: FootpadTelemetry?
     let isStale: Bool
     var scene: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
+    var padGlowEngaged: Bool = false
+    @State private var glowRevealFraction: Double = 1.0
 
     private var projection: MobileHorizonFootpadRidgeDto {
         let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
@@ -2205,8 +2366,10 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 style: StrokeStyle(
                                     lineWidth: 1.5 * scaleX, dash: unknown ? [4 * scaleX, 6 * scaleX] : []))
                             guard state.mode == .analog else { continue }
-                            let level = min(
-                                1, Double(index == 0 ? state.leftGlowPermille : state.rightGlowPermille) / 1000)
+                            let level =
+                                min(
+                                    1, Double(index == 0 ? state.leftGlowPermille : state.rightGlowPermille) / 1000)
+                                * glowRevealFraction
                             guard level > 0 else { continue }
                             let activePath = path.trimmedPath(from: 0, to: level).applying(transform)
                             let palette = RideHorizonSceneColors.resolve(scene)
@@ -2297,6 +2460,20 @@ private struct HorizonFootpadRidgeOverlay: View {
                 }
             }
             .accessibilityElement(children: .contain)
+            .onChange(of: padGlowEngaged) { oldEngaged, newEngaged in
+                if !newEngaged {
+                    glowRevealFraction = 1.0
+                } else if !oldEngaged {
+                    if reduceMotion {
+                        glowRevealFraction = 1.0
+                    } else {
+                        glowRevealFraction = 0.0
+                        withAnimation(.easeOut(duration: 0.80)) {
+                            glowRevealFraction = 1.0
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2307,6 +2484,61 @@ private struct HorizonFootpadRidgeOverlay: View {
         case .rightOnly: "Right only"
         case .noContact: "No contact"
         case .unavailable: "Footpad unavailable"
+        }
+    }
+}
+
+private struct HorizonChargingArcView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let percent: Int
+    let trackColor: Color
+    let progressColor: Color
+    @State private var animatedFraction: Double = 0
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = max(proxy.size.width, 1)
+            let h = max(proxy.size.height, 1)
+            let scale = min(w / 390.0, h / 210.0)
+            let radius = 150.0 * scale
+            let center = CGPoint(x: w * 0.5, y: h * 0.88 + 38.4057 * scale)
+            let startDeg = 194.8395
+            let endDeg = 345.1605
+            let arc = Path { path in
+                let steps = 48
+                for step in 0...steps {
+                    let t = Double(step) / Double(steps)
+                    let deg = startDeg + (endDeg - startDeg) * t
+                    let rad = deg * .pi / 180.0
+                    let pt = CGPoint(x: center.x + radius * cos(rad), y: center.y + radius * sin(rad))
+                    if step == 0 {
+                        path.move(to: pt)
+                    } else {
+                        path.addLine(to: pt)
+                    }
+                }
+            }
+            ZStack {
+                arc.stroke(trackColor, style: StrokeStyle(lineWidth: max(2.5, 4 * scale), lineCap: .round))
+                let activeFraction = reduceMotion ? Double(max(0, min(100, percent))) / 100.0 : animatedFraction
+                if activeFraction > 0.001 {
+                    arc.trimmedPath(from: 0, to: activeFraction)
+                        .stroke(progressColor, style: StrokeStyle(lineWidth: max(3, 5 * scale), lineCap: .round))
+                }
+            }
+        }
+        .onAppear {
+            animatedFraction = Double(max(0, min(100, percent))) / 100.0
+        }
+        .onChange(of: percent) { _, newValue in
+            let next = Double(max(0, min(100, newValue))) / 100.0
+            if reduceMotion {
+                animatedFraction = next
+            } else {
+                withAnimation(.easeOut(duration: 0.45)) {
+                    animatedFraction = next
+                }
+            }
         }
     }
 }
@@ -2351,12 +2583,16 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let efficiencyProjection: MobileRideEfficiencyProjectionDto?
     let rangeLearningEligible: Bool
     let showsFootpads: Bool
+    let operatingProjection: MobileHorizonOperatingProjectionDto?
+    let chargePowerWattsText: String?
     let tilesAccessibilityIdentifier: String?
     let sessionStripAccessibilityIdentifier: String?
     let onOpenReadings: (() -> Void)?
     let topBar: TopBar
     let footer: Footer
     let hasFooter: Bool
+    @State private var restoredBannerVisible = false
+    @State private var restoredBannerTask: Task<Void, Never>?
 
     private static var horizonIvory: Color { Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0) }
     private static var horizonMuted: Color { Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0) }
@@ -2400,6 +2636,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         useMetricUnits: Bool = false,
         footpad: FootpadTelemetry? = nil,
         showsFootpads: Bool = false,
+        operatingProjection: MobileHorizonOperatingProjectionDto? = nil,
+        chargePowerWattsText: String? = nil,
         tilesAccessibilityIdentifier: String? = nil,
         sessionStripAccessibilityIdentifier: String? = nil,
         onOpenReadings: (() -> Void)? = nil,
@@ -2440,6 +2678,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.useMetricUnits = useMetricUnits
         self.footpad = footpad
         self.showsFootpads = showsFootpads
+        self.operatingProjection = operatingProjection
+        self.chargePowerWattsText = chargePowerWattsText
         self.tilesAccessibilityIdentifier = tilesAccessibilityIdentifier
         self.sessionStripAccessibilityIdentifier = sessionStripAccessibilityIdentifier
         self.onOpenReadings = onOpenReadings
@@ -2448,8 +2688,12 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.hasFooter = Footer.self != EmptyView.self
     }
 
+    private var isOperatingMissing: Bool {
+        operatingProjection?.isMissing ?? false
+    }
+
     private var effectivelyStale: Bool {
-        isStale || projection.isStale
+        isStale || projection.isStale || isOperatingMissing
     }
 
     private var activeHeadroomPermille: Int? {
@@ -2510,6 +2754,19 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .foregroundStyle(RideHorizonTheme.ink)
         .preference(key: RideHorizonAlertPreferenceKey.self, value: statusState.visualAlert)
+        .onChange(of: operatingProjection) { _, updated in
+            restoredBannerTask?.cancel()
+            if updated?.isRestoredTransition == true {
+                restoredBannerVisible = true
+                restoredBannerTask = Task {
+                    try? await Task.sleep(for: .seconds(2.5))
+                    guard !Task.isCancelled else { return }
+                    restoredBannerVisible = false
+                }
+            } else if updated?.isMissing == true {
+                restoredBannerVisible = false
+            }
+        }
     }
 
     @ViewBuilder
@@ -2604,15 +2861,32 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         includesTopBar: Bool
     ) -> some View {
         let bannerTop = (scenicHeight * (244.0 / 470.0)).rounded()
+        let activeChargingHero = (operatingProjection?.usesChargeHero ?? isCharging) && !effectivelyStale
+        let isMoving = operatingProjection?.isMoving ?? (!isCharging && (speedMmPerS ?? 0) > 0)
         return ZStack(alignment: .top) {
             ZStack {
-                RideHorizonBackdrop(isStale: effectivelyStale, scene: scenePreferences)
-                RideHorizonWarningWashOverlay(alert: statusState.visualAlert, includeBottomFade: false)
+                RideHorizonBackdrop(
+                    isStale: effectivelyStale,
+                    scene: scenePreferences,
+                    isMoving: isMoving,
+                    isCharging: activeChargingHero,
+                    chargeProgressPercent: batteryPercent,
+                    chargeSparkActive: operatingProjection?.chargeSparkActive ?? activeChargingHero,
+                    isRestoringColor: operatingProjection?.isRestoredTransition ?? false
+                )
+                RideHorizonWarningWashOverlay(
+                    alert: isOperatingMissing ? .none : statusState.visualAlert,
+                    includeBottomFade: false
+                )
             }
             .frame(height: scenicHeight)
 
             HorizonFootpadRidgeOverlay(
-                vehicleKind: vehicleKind, footpad: footpad, isStale: effectivelyStale, scene: scenePreferences
+                vehicleKind: vehicleKind,
+                footpad: footpad,
+                isStale: effectivelyStale,
+                scene: scenePreferences,
+                padGlowEngaged: operatingProjection?.padGlowEngaged ?? false
             )
             .frame(height: scenicHeight)
 
@@ -2625,41 +2899,57 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
                 Spacer(minLength: 0)
 
-                speedHeroReadout(pointSize: speedPointSize, compact: compact)
+                if activeChargingHero {
+                    chargingHeroReadout(compact: compact)
+                } else {
+                    speedHeroReadout(pointSize: speedPointSize, compact: compact)
+                }
 
                 Spacer(minLength: 0)
             }
             .frame(height: max(120, bannerTop - (compact ? 4 : 6)), alignment: .top)
 
             VStack(spacing: 8) {
-                if let banner = statusState.bannerSpec {
-                    RideHorizonStatusBanner(
-                        text: banner.text,
-                        fill: banner.fill,
-                        compact: compact
-                    )
-                    .accessibilityIdentifier(banner.identifier)
-                } else if let vehicleContext, !vehicleContext.isEmpty, !effectivelyStale {
-                    Text(vehicleContext)
-                        .font(.system(size: compact ? 14 : 16, weight: .semibold))
-                        .tracking(-0.3)
-                        .foregroundStyle(Self.horizonIvory)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: compact ? 30 : 34)
-                        .background(Self.contextPillFill, in: Capsule())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
+                if !isOperatingMissing {
+                    if let banner = statusState.bannerSpec {
+                        RideHorizonStatusBanner(
+                            text: banner.text,
+                            fill: banner.fill,
+                            compact: compact
+                        )
+                        .accessibilityIdentifier(banner.identifier)
+                    } else if restoredBannerVisible {
+                        Text("Signal restored")
+                            .font(.system(size: compact ? 13 : 15, weight: .semibold))
+                            .tracking(-0.2)
+                            .foregroundStyle(Self.horizonIvory)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: compact ? 30 : 34)
+                            .background(Self.contextPillFill, in: Capsule())
+                            .lineLimit(1)
+                            .accessibilityIdentifier("ride.horizon.restored")
+                    } else if let vehicleContext, !vehicleContext.isEmpty, !effectivelyStale {
+                        Text(vehicleContext)
+                            .font(.system(size: compact ? 14 : 16, weight: .semibold))
+                            .tracking(-0.3)
+                            .foregroundStyle(Self.horizonIvory)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: compact ? 30 : 34)
+                            .background(Self.contextPillFill, in: Capsule())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
 
-                if let speedActionTitle, let onSpeedAction {
-                    Button(speedActionTitle, action: onSpeedAction)
-                        .font(.system(size: compact ? 12 : 13, weight: .semibold))
-                        .foregroundStyle(Self.horizonIvory)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(RideHorizonTheme.elevatedSurface.opacity(0.92), in: Capsule())
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("vesc.drivetrain.open")
+                    if let speedActionTitle, let onSpeedAction {
+                        Button(speedActionTitle, action: onSpeedAction)
+                            .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                            .foregroundStyle(Self.horizonIvory)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(RideHorizonTheme.elevatedSurface.opacity(0.92), in: Capsule())
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("vesc.drivetrain.open")
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -2669,23 +2959,87 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .clipped()
     }
 
+    private func chargingHeroReadout(compact: Bool) -> some View {
+        let palette = RideHorizonSceneColors.resolve(scenePreferences, isStale: effectivelyStale)
+        let heroInk = palette.ink
+        let arcColor =
+            palette.isDay
+            ? Color(red: 0x07 / 255.0, green: 0x59 / 255.0, blue: 0x58 / 255.0)
+            : Color(red: 0x86 / 255.0, green: 0xFF / 255.0, blue: 0xE1 / 255.0)
+        let percent = batteryPercent.map { max(0, min(100, $0)) }
+        let percentText = percent.map { "\($0)%" } ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let title = operatingProjection?.displayText ?? (percent == 100 ? "Battery full" : "Charging")
+        let pointSize: CGFloat = dynamicTypeSize.isAccessibilitySize ? 52 : (compact ? 82 : (percent == 100 ? 90 : 102))
+
+        return ZStack {
+            HorizonChargingArcView(
+                percent: percent ?? 0,
+                trackColor: heroInk.opacity(0.19),
+                progressColor: arcColor
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityHidden(true)
+
+            VStack(spacing: 0) {
+                Text(percentText)
+                    .font(.system(size: pointSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-pointSize * 0.05)
+                    .foregroundStyle(heroInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.identity)
+
+                Text(title)
+                    .font(.system(size: compact ? 18 : 23, weight: .semibold))
+                    .tracking(-0.3)
+                    .foregroundStyle(heroInk)
+                    .shadow(
+                        color: Color(red: 0x16 / 255.0, green: 0x10 / 255.0, blue: 0x23 / 255.0).opacity(0.6),
+                        radius: 3,
+                        y: 1
+                    )
+                    .lineLimit(1)
+            }
+            .padding(.top, compact ? 10 : 16)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityValue(percentText)
+        .accessibilityIdentifier("ride.hero.speed")
+    }
+
     private func speedHeroReadout(pointSize: CGFloat, compact: Bool) -> some View {
         let heroInk = RideHorizonSceneColors.resolve(scenePreferences).ink
+        let missingText = isOperatingMissing ? operatingProjection?.displayText : nil
+        let subtitleText: String =
+            if let missingText {
+                missingText
+            } else if let statusLabel = operatingProjection?.displayText {
+                "\(heroSpeed.unitText)  ·  \(statusLabel)"
+            } else {
+                heroSpeed.unitText
+            }
         return VStack(spacing: 0) {
-            Text(heroSpeed.isUnavailableOrStale || heroSpeed.valueText == "--" ? "—" : heroSpeed.valueText)
-                .font(.system(size: pointSize, weight: .semibold))
-                .monospacedDigit()
-                .tracking(-pointSize * 0.05)
-                .foregroundStyle(heroInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .allowsTightening(true)
-                .contentTransition(.identity)
-                .padding(.horizontal, 12)
-                .padding(.vertical, compact ? -10 : -16)
+            Text(
+                (isOperatingMissing || heroSpeed.isUnavailableOrStale || heroSpeed.valueText == "--")
+                    ? "—"
+                    : heroSpeed.valueText
+            )
+            .font(.system(size: pointSize, weight: .semibold))
+            .monospacedDigit()
+            .tracking(-pointSize * 0.05)
+            .foregroundStyle(heroInk)
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .allowsTightening(true)
+            .contentTransition(.identity)
+            .padding(.horizontal, 12)
+            .padding(.vertical, compact ? -10 : -16)
 
-            Text(heroSpeed.unitText)
-                .font(.system(size: compact ? 18 : 23, weight: .semibold))
+            Text(subtitleText)
+                .font(.system(size: compact ? 18 : 21, weight: .semibold))
                 .tracking(-0.3)
                 .foregroundStyle(heroInk)
                 .shadow(
@@ -2693,6 +3047,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     y: 1
                 )
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity)
         .transaction { $0.animation = nil }
@@ -2707,7 +3062,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         labelRowHeight: CGFloat,
         valueRowHeight: CGFloat
     ) -> some View {
-        let activeBattery = isStale ? nil : batteryPercent.map { max(0, min(100, $0)) }
+        let activeBattery = effectivelyStale ? nil : batteryPercent.map { max(0, min(100, $0)) }
         let batteryPercentText =
             activeBattery.map { "\(RideUnits.percentText($0))%" }
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
@@ -2832,7 +3187,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     @ViewBuilder
     private func primaryInstrumentPair(compact: Bool) -> some View {
-        if mobileHorizonRideMode(vehicleKind: vehicleKind) == .drive {
+        if operatingProjection?.usesChargePanel == true && !effectivelyStale {
+            chargingInstrumentPair(compact: compact)
+        } else if mobileHorizonRideMode(vehicleKind: vehicleKind) == .drive {
             let labelRowHeight: CGFloat = compact ? 18 : 22
             let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
             let powerColumn = HorizonPowerFlowInstrument(
@@ -2868,6 +3225,90 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
     }
 
+    private func chargingInstrumentPair(compact: Bool) -> some View {
+        let labelRowHeight: CGFloat = compact ? 18 : 22
+        let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
+        let valuePointSize: CGFloat = dynamicTypeSize.isAccessibilitySize ? 30 : (compact ? 38 : 47)
+        let voltageNumber = packVoltageText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let ended = operatingProjection?.label == .chargingStopped
+        let activeBattery = isStale ? nil : batteryPercent.map { max(0, min(100, $0)) }
+        let batteryPercentText = activeBattery.map { "\(RideUnits.percentText($0))%" } ?? "—"
+
+        return HStack(alignment: .top, spacing: compact ? 18 : 24) {
+            VStack(alignment: .leading, spacing: compact ? 3 : 4) {
+                Text("Pack voltage")
+                    .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                    .tracking(-0.3)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
+                    .frame(height: labelRowHeight, alignment: .leading)
+
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(voltageNumber)
+                        .font(.system(size: valuePointSize, weight: .semibold))
+                        .monospacedDigit()
+                        .tracking(-valuePointSize * 0.045)
+                        .foregroundStyle(Self.horizonIvory)
+                    if packVoltageText != nil {
+                        Text(RideUnits.voltageUnit)
+                            .font(.system(size: compact ? 15 : 18, weight: .medium))
+                            .foregroundStyle(Self.horizonMuted)
+                    }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .frame(height: valueRowHeight, alignment: .bottomLeading)
+
+                Spacer(minLength: 0).frame(height: 10)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
+                if ended {
+                    Text(pevLocalizedText("ride.cockpit.battery.label"))
+                        .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                        .tracking(-0.3)
+                        .foregroundStyle(Self.horizonMuted)
+                        .lineLimit(1)
+                        .frame(height: labelRowHeight, alignment: .trailing)
+
+                    Text(batteryPercentText)
+                        .font(.system(size: valuePointSize, weight: .semibold))
+                        .monospacedDigit()
+                        .tracking(-valuePointSize * 0.045)
+                        .foregroundStyle(Self.horizonIvory)
+                        .lineLimit(1)
+                        .frame(height: valueRowHeight, alignment: .bottomTrailing)
+
+                    RideHorizonBatteryTrack(batteryPercent: activeBattery)
+                        .padding(.top, 2)
+                } else {
+                    Text("Charge power")
+                        .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                        .tracking(-0.3)
+                        .foregroundStyle(Self.horizonMuted)
+                        .lineLimit(1)
+                        .frame(height: labelRowHeight, alignment: .trailing)
+
+                    Text(chargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder)
+                        .font(.system(size: valuePointSize, weight: .semibold))
+                        .monospacedDigit()
+                        .tracking(-valuePointSize * 0.045)
+                        .foregroundStyle(Self.horizonIvory)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .frame(height: valueRowHeight, alignment: .bottomTrailing)
+
+                    Text(chargePowerWattsText == nil ? "Unavailable" : "")
+                        .font(.system(size: compact ? 12 : 14, weight: .medium))
+                        .foregroundStyle(Self.horizonMuted)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
     private func buildBatteryAccessibilityValue(activeBattery: Int?) -> String {
         var parts: [String] = []
         if let activeBattery {
@@ -2876,10 +3317,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 parts.append(pevLocalizedText("ride.cockpit.estimated"))
             }
         }
-        if let packVoltageText, !isStale {
+        if let packVoltageText, !effectivelyStale {
             parts.append("\(packVoltageText) \(RideUnits.voltageUnit)")
         }
-        if let cellSpreadMillivolts, !isStale {
+        if let cellSpreadMillivolts, !effectivelyStale {
             parts.append("\(cellSpreadMillivolts) mV")
         }
         guard !parts.isEmpty else {
@@ -2899,8 +3340,30 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             showEstimatedRange: showEstimatedRange,
             hasThermalWarning: hasThermalWarning
         )
-        let metrics =
-            balance ? [tripMetric, powerMetric, efficiency, lastMetric] : [tripMetric, efficiency, lastMetric]
+        let metrics: [RideHorizonSummaryMetric] =
+            if isOperatingMissing {
+                balance
+                    ? [
+                        RideHorizonSummaryMetric(
+                            label: tripMetric.label, value: "—", unit: "", accessibilityValue: "—"),
+                        RideHorizonSummaryMetric(
+                            label: powerMetric.label, value: "—", unit: "", accessibilityValue: "—"),
+                        RideHorizonSummaryMetric(
+                            label: efficiency.label, value: "—", unit: "", accessibilityValue: "—"),
+                        RideHorizonSummaryMetric(
+                            label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—"),
+                    ]
+                    : [
+                        RideHorizonSummaryMetric(
+                            label: tripMetric.label, value: "—", unit: "", accessibilityValue: "—"),
+                        RideHorizonSummaryMetric(
+                            label: efficiency.label, value: "—", unit: "", accessibilityValue: "—"),
+                        RideHorizonSummaryMetric(
+                            label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—"),
+                    ]
+            } else {
+                balance ? [tripMetric, powerMetric, efficiency, lastMetric] : [tripMetric, efficiency, lastMetric]
+            }
         let alignments: [HorizontalAlignment] =
             balance
             ? Array(repeating: .center, count: metrics.count)
@@ -3310,6 +3773,8 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         useMetricUnits: Bool = false,
         footpad: FootpadTelemetry? = nil,
         showsFootpads: Bool = false,
+        operatingProjection: MobileHorizonOperatingProjectionDto? = nil,
+        chargePowerWattsText: String? = nil,
         tilesAccessibilityIdentifier: String? = nil,
         sessionStripAccessibilityIdentifier: String? = nil,
         onOpenReadings: (() -> Void)? = nil,
@@ -3350,6 +3815,8 @@ extension RideHorizonCockpitView where Footer == EmptyView {
             useMetricUnits: useMetricUnits,
             footpad: footpad,
             showsFootpads: showsFootpads,
+            operatingProjection: operatingProjection,
+            chargePowerWattsText: chargePowerWattsText,
             tilesAccessibilityIdentifier: tilesAccessibilityIdentifier,
             sessionStripAccessibilityIdentifier: sessionStripAccessibilityIdentifier,
             onOpenReadings: onOpenReadings,

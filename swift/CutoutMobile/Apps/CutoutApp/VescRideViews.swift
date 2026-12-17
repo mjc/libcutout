@@ -170,6 +170,7 @@ struct VescRideScreenView: View {
     var displayPreferences: MobileRideDisplayPreferencesDto? = nil
     var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
     var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
+    var operatingProjection: MobileHorizonOperatingProjectionDto? = nil
     var vescMotorConfiguration: MobileVescMotorConfigurationDto? = nil
     var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
     var sessionPeaks: MobileRideSessionPeaksDto = MobileRideSessionPeaksDto(
@@ -350,27 +351,47 @@ struct VescRideScreenView: View {
             return base
         }()
 
-        return RideHorizonCockpitView(
+        let cockpitPowerMilliwatts: Int64? = telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
+        let cockpitSpeedMmPerS: UInt32? = telemetry?.speed.map { $0.value.magnitude } ?? freshSnapshotSpeedMmPerS
+        let rangeEligible = RideCockpitTelemetryFormatter.rangeLearningEligible(
+            telemetry: telemetry,
+            isLive: phase == .live,
+            isStale: isTelemetryStale,
+            now: now
+        )
+        let speedActionTitleValue: String? = drivetrainRecoveryNeeded ? localizedAppText("vesc.drivetrain.set") : nil
+        let speedActionHandler: (() -> Void)? =
+            drivetrainRecoveryNeeded
+            ? { if let makeDrivetrainEditor { drivetrainEditor = makeDrivetrainEditor() } }
+            : nil
+        let rideDistanceValue: UInt64? =
+            isTelemetryStale ? nil : (rideDistanceMillimetres ?? liveSnapshot?.tripDistance?.value)
+        let cockpitFootpad: FootpadTelemetry? = isTelemetryStale ? nil : liveSnapshot?.footpad
+        let scenePalette = RideHorizonSceneColors.resolve(scenePreferences)
+        let topBar = RideHorizonTopBar(
+            title: presentation.title,
+            statusText: captureStatusText ?? presentation.subtitle,
+            isWarning: presentation.statusTone == .warning,
+            isRecordingOrLive: presentation.statusTone != .warning,
+            inkColor: scenePalette.ink,
+            logoColor: scenePalette.isDay ? scenePalette.ink : scenePalette.accent,
+            onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
+            onOpenPhoneSettings: headerPhoneSettings,
+            onDisconnect: disconnect
+        )
+
+        let cockpit = RideHorizonCockpitView(
             heroSpeed: heroSpeed,
             vehicleKind: effectiveVehicleKind,
             vehicleContext: controllerContext,
-            speedActionTitle: drivetrainRecoveryNeeded ? localizedAppText("vesc.drivetrain.set") : nil,
-            onSpeedAction: drivetrainRecoveryNeeded
-                ? {
-                    if let makeDrivetrainEditor { drivetrainEditor = makeDrivetrainEditor() }
-                } : nil,
-            powerMilliwatts: telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value,
-            speedMmPerS: telemetry?.speed.map { $0.value.magnitude }
-                ?? freshSnapshotSpeedMmPerS,
+            speedActionTitle: speedActionTitleValue,
+            onSpeedAction: speedActionHandler,
+            powerMilliwatts: cockpitPowerMilliwatts,
+            speedMmPerS: cockpitSpeedMmPerS,
             isCharging: liveSnapshot?.operatingState == .charging,
             scenePreferences: scenePreferences,
             efficiencyProjection: efficiencyProjection,
-            rangeLearningEligible: RideCockpitTelemetryFormatter.rangeLearningEligible(
-                telemetry: telemetry,
-                isLive: phase == .live,
-                isStale: isTelemetryStale,
-                now: now
-            ),
+            rangeLearningEligible: rangeEligible,
             projection: projection,
             isStale: isTelemetryStale,
             warningTitle: presentation.warningCard?.title,
@@ -387,29 +408,17 @@ struct VescRideScreenView: View {
             additionalTiles: additionalTiles,
             showSessionStrip: preferences.showSessionStrip,
             showEstimatedRange: preferences.showEstimatedRange,
-            rideDistanceMillimetres: isTelemetryStale
-                ? nil : (rideDistanceMillimetres ?? liveSnapshot?.tripDistance?.value),
+            rideDistanceMillimetres: rideDistanceValue,
             sessionPeaks: sessionPeaks,
             useMetricUnits: preferences.useMetricUnits,
-            footpad: isTelemetryStale ? nil : liveSnapshot?.footpad,
+            footpad: cockpitFootpad,
             showsFootpads: showsFootpads,
+            operatingProjection: operatingProjection,
             onOpenReadings: { showsRefloatReadings = true }
         ) {
-            RideHorizonTopBar(
-                title: presentation.title,
-                statusText: captureStatusText ?? presentation.subtitle,
-                isWarning: presentation.statusTone == .warning,
-                isRecordingOrLive: presentation.statusTone != .warning,
-                inkColor: RideHorizonSceneColors.resolve(scenePreferences).ink,
-                logoColor: RideHorizonSceneColors.resolve(scenePreferences).isDay
-                    ? RideHorizonSceneColors.resolve(scenePreferences).ink
-                    : RideHorizonSceneColors.resolve(scenePreferences).accent,
-                onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
-                onOpenPhoneSettings: headerPhoneSettings,
-                onDisconnect: disconnect
-            )
+            topBar
         }
-        .sheet(isPresented: $showsRefloatReadings) {
+        return cockpit.sheet(isPresented: $showsRefloatReadings) {
             PevRideReadingsDetail(
                 tiles: dashboardTiles,
                 footpadText: resolvedRefloatReadingsFootpadText,

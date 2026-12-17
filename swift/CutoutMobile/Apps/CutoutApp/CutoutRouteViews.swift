@@ -303,6 +303,24 @@ struct EucRideRouteView: View {
                                     ).freshness == .stale
                             } ?? true
                     ),
+                    operatingProjection: model.resolveHorizonOperatingProjection(
+                        vehicleKind: .electricUnicycle,
+                        telemetry: currentState?.telemetry,
+                        batteryPercent: (currentState?.telemetry?.batteryLevelReported
+                            ?? currentState?.telemetry?.batteryLevelEstimated
+                            ?? currentState?.controllerOnlyEstimatePercent).map { Int($0.value) },
+                        footpad: nil,
+                        isRefloatPackage: false,
+                        isStale: model.isDemoTelemetryLost
+                            || currentState.map {
+                                $0.phase != .live
+                                    || $0.updateAge(
+                                        at: now,
+                                        staleAfter: RideTelemetryFreshnessPolicy.staleAfter
+                                    ).freshness == .stale
+                            } ?? true,
+                        connectionPhase: currentState?.phase ?? model.device.phase
+                    ),
                     headroomProjection: projection,
                     sessionPeaks: model.cockpitSessionPeaks,
                     rideDistanceMillimetres: model.cockpitRideDistanceMillimetres,
@@ -907,6 +925,37 @@ struct VescRideRouteView: View {
                                         now: now
                                     )
                             ),
+                            operatingProjection: {
+                                let telemetry = model.displayState.telemetry
+                                let stale =
+                                    model.isDemoTelemetryLost || model.device.phase != .live
+                                    || !RideDisplayPolicy.telemetryIsFresh(
+                                        observedAt: telemetry?.at ?? model.displayState.lastUpdate,
+                                        now: now
+                                    )
+                                let vehicleKind: MobileVehicleKindDto =
+                                    if let snapshot {
+                                        snapshot.vehicleKind == .unknown
+                                            && (snapshot.application == .refloat || snapshot.footpad != nil)
+                                            ? .onewheel : snapshot.vehicleKind
+                                    } else {
+                                        .unknown
+                                    }
+                                let battery =
+                                    (snapshot?.batteryLevelReported ?? snapshot?.batteryLevelEstimated
+                                    ?? telemetry?.batteryLevelReported ?? telemetry?.batteryLevelEstimated).map {
+                                        Int($0.value)
+                                    }
+                                return model.resolveHorizonOperatingProjection(
+                                    vehicleKind: vehicleKind,
+                                    telemetry: telemetry,
+                                    batteryPercent: battery,
+                                    footpad: snapshot?.footpad,
+                                    isRefloatPackage: snapshot?.application == .refloat,
+                                    isStale: stale,
+                                    connectionPhase: model.device.phase
+                                )
+                            }(),
                             vescMotorConfiguration: model.device.vescMotorConfiguration,
                             headroomProjection: resolvedVescProjection(for: snapshot, at: now),
                             sessionPeaks: model.cockpitSessionPeaks,
