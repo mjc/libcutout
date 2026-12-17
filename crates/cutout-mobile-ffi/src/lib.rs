@@ -11914,6 +11914,20 @@ fn empty_map_point_batch() -> MobileRideMapCorePointBatchDto {
 }
 
 impl MobileRideMapCore {
+    pub(crate) fn record_verified_telemetry_measurement(
+        &self,
+        mut measurement: cutout_application::ride_recording::RideVerifiedMeasurementInput,
+    ) -> Result<bool, MobileRideMapCoreErrorDto> {
+        let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        state.require_verified_connection_ready()?;
+        let offset_ms = state.recording.snapshot().monotonic_epoch_offset_ms;
+        measurement.monotonic_ms = measurement.monotonic_ms.saturating_add(offset_ms);
+        state
+            .recording
+            .record_verified_measurement(measurement)
+            .map_err(map_ride_recording_error)
+    }
+
     fn checkpoint_for_location_callback(
         &self,
     ) -> Result<Vec<MobileRideMapCoreOutcomeDto>, MobileRideMapCoreErrorDto> {

@@ -5,13 +5,9 @@ use crate::{
     BatteryCurrentReading, RideOperatingState, VoltageReading, core_measured_battery_current,
     core_measured_voltage, core_ride_operating_state,
 };
-use cutout_core::ride_energy::{
-    PluggedState, RideEnergySample, RideEnergyTracker, UnknownIntervalReason,
-};
-use cutout_core::ride_peaks::{
-    RidePeakConfig, RidePeakObservation, RidePeakSample, SpeedPeakEvidence, compute_ride_peaks,
-};
-use cutout_core::{PhaseCurrent, RIDE_DETAIL_GAP_THRESHOLD_MS};
+use cutout_core::ride_energy::UnknownIntervalReason;
+use cutout_core::ride_peaks::{RidePeakObservation, SpeedPeakEvidence};
+use cutout_core::{RideMeasurementSample, RideMeasurementsReport, analyze_ride_measurements};
 
 /// Synchronized readings. Pack ID is a ride-local key, never a BLE address.
 #[derive(Clone, Copy, Debug, uniffi::Record)]
@@ -31,7 +27,7 @@ pub struct MobileRideMeasurementDto {
 }
 
 /// A nonnegative magnitude in the field's named unit and its time in the ride.
-#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct MobileRidePeakDto {
     pub at_ms: u64,
     pub value: u32,
@@ -47,7 +43,7 @@ impl<T: Into<u32>> From<RidePeakObservation<T>> for MobileRidePeakDto {
 }
 
 /// A one-second average backed by uninterrupted duty observations.
-#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct MobileRideDutyWindowDto {
     pub start_ms: u64,
     pub end_ms: u64,
@@ -55,8 +51,9 @@ pub struct MobileRideDutyWindowDto {
 }
 
 /// GPS evidence for the peak wheel speed. This grants no leaderboard eligibility.
-#[derive(Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Enum)]
 pub enum MobileRideSpeedEvidenceDto {
+    #[default]
     NoSpeed,
     GpsMissing,
     WheelSpin,
@@ -77,7 +74,7 @@ impl From<SpeedPeakEvidence> for MobileRideSpeedEvidenceDto {
 }
 
 /// A plugged-in interval. One observation may establish a stop without establishing energy.
-#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct MobileRideRechargeDto {
     pub start_ms: u64,
     pub end_ms: u64,
@@ -85,7 +82,7 @@ pub struct MobileRideRechargeDto {
 }
 
 /// Partial energy totals only cover the qualified intervals. Positive net means energy gained.
-#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct MobileRideEnergyTotalsDto {
     pub used_uwh: u64,
     pub regenerated_uwh: u64,
@@ -94,7 +91,7 @@ pub struct MobileRideEnergyTotalsDto {
 }
 
 /// Interval exclusions retained independently of the observed energy.
-#[derive(Default, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct MobileRideEnergyGapsDto {
     pub invalid_time: u64,
     pub gap_too_large: u64,
@@ -105,7 +102,7 @@ pub struct MobileRideEnergyGapsDto {
 }
 
 /// Independent peaks and energy totals for the same input.
-#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct MobileRideMeasurementsDto {
     pub phase_current_peak_ma: Option<MobileRidePeakDto>,
     pub instantaneous_pwm_permille: Option<MobileRidePeakDto>,
@@ -120,81 +117,85 @@ pub struct MobileRideMeasurementsDto {
     pub recharge_stops: Vec<MobileRideRechargeDto>,
 }
 
+impl From<RideMeasurementsReport> for MobileRideMeasurementsDto {
+    fn from(report: RideMeasurementsReport) -> Self {
+        let mut gaps = MobileRideEnergyGapsDto::default();
+        for (reason, count) in report.energy.unknown_interval_counts {
+            match reason {
+                UnknownIntervalReason::InvalidTime => gaps.invalid_time = count,
+                UnknownIntervalReason::GapTooLarge => gaps.gap_too_large = count,
+                UnknownIntervalReason::MissingOrUntrustedSample => {
+                    gaps.missing_or_untrusted = count;
+                }
+                UnknownIntervalReason::AmbiguousFlow => gaps.ambiguous_flow = count,
+                UnknownIntervalReason::PackChangedOrUnknown => {
+                    gaps.pack_changed_or_unknown = count;
+                }
+                UnknownIntervalReason::AnomalousValue => gaps.anomalous_value = count,
+            }
+        }
+        Self {
+            phase_current_peak_ma: report.peaks.phase_current_peak.map(Into::into),
+            instantaneous_pwm_permille: report.peaks.instantaneous_pwm_peak.map(Into::into),
+            sustained_duty: report
+                .peaks
+                .sustained_duty_peak
+                .map(|peak| MobileRideDutyWindowDto {
+                    start_ms: peak.start_ms,
+                    end_ms: peak.end_ms,
+                    average_pwm_permille: peak.average_pwm_permille,
+                }),
+            raw_speed_mm_per_s: report.peaks.raw_speed_peak.map(Into::into),
+            raw_speed_evidence: report.peaks.raw_speed_peak_evidence.into(),
+            corroborated_speed_mm_per_s: report.peaks.corroborated_speed_peak.map(Into::into),
+            energy: (report.energy.qualified_interval_count > 0).then_some(
+                MobileRideEnergyTotalsDto {
+                    used_uwh: report.energy.used_uwh,
+                    regenerated_uwh: report.energy.regenerated_uwh,
+                    recharged_uwh: report.energy.recharged_uwh,
+                    net_change_uwh: report.energy.net_change_uwh,
+                },
+            ),
+            qualified_intervals: report.energy.qualified_interval_count,
+            unknown_samples: report.energy.unknown_sample_count,
+            excluded_intervals: gaps,
+            recharge_stops: report
+                .energy
+                .charge_sessions
+                .into_iter()
+                .map(|stop| MobileRideRechargeDto {
+                    start_ms: stop.start_elapsed_ms,
+                    end_ms: stop.end_elapsed_ms,
+                    recharged_uwh: stop.recharged_uwh,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// Analyze the original ordered observations, before route or display downsampling.
 #[must_use]
 #[uniffi::export]
 pub fn mobile_analyze_ride_measurements(
     samples: Vec<MobileRideMeasurementDto>,
 ) -> MobileRideMeasurementsDto {
-    let mut tracker = RideEnergyTracker::new(RIDE_DETAIL_GAP_THRESHOLD_MS);
-    let mut observations = Vec::with_capacity(samples.len());
-    for sample in samples {
-        tracker.observe(RideEnergySample {
-            elapsed_ms: sample.elapsed_ms,
-            pack_id: sample.pack_id,
-            voltage: sample.voltage.map(core_measured_voltage),
-            current: sample.battery_current.map(core_measured_battery_current),
-            operating_state: core_ride_operating_state(sample.operating_state),
-            plugged: match sample.charger_connected {
-                Some(true) => PluggedState::Connected,
-                Some(false) => PluggedState::Disconnected,
-                None => PluggedState::Unknown,
-            },
-        });
-        observations.push(RidePeakSample {
+    let observations: Vec<RideMeasurementSample> = samples
+        .into_iter()
+        .map(|sample| RideMeasurementSample {
             elapsed_ms: sample.elapsed_ms,
             segment_id: sample.segment_id,
-            phase_current: sample.phase_current_ma.map(PhaseCurrent::from_milliamps),
+            pack_id: sample.pack_id,
+            voltage: sample.voltage.map(core_measured_voltage),
+            battery_current: sample.battery_current.map(core_measured_battery_current),
+            operating_state: core_ride_operating_state(sample.operating_state),
+            charger_connected: sample.charger_connected,
+            phase_current_ma: sample.phase_current_ma,
             pwm_permille: sample.pwm_permille,
             wheel_speed_mm_per_s: sample.wheel_speed_mm_per_s,
             gps_speed_mm_per_s: sample.gps_speed_mm_per_s,
-        });
-    }
-    let peaks = compute_ride_peaks(&observations, RidePeakConfig::default());
-    let summary = tracker.summary();
-    let mut gaps = MobileRideEnergyGapsDto::default();
-    for (reason, count) in summary.unknown_interval_counts {
-        match reason {
-            UnknownIntervalReason::InvalidTime => gaps.invalid_time = count,
-            UnknownIntervalReason::GapTooLarge => gaps.gap_too_large = count,
-            UnknownIntervalReason::MissingOrUntrustedSample => gaps.missing_or_untrusted = count,
-            UnknownIntervalReason::AmbiguousFlow => gaps.ambiguous_flow = count,
-            UnknownIntervalReason::PackChangedOrUnknown => gaps.pack_changed_or_unknown = count,
-            UnknownIntervalReason::AnomalousValue => gaps.anomalous_value = count,
-        }
-    }
-    MobileRideMeasurementsDto {
-        phase_current_peak_ma: peaks.phase_current_peak.map(Into::into),
-        instantaneous_pwm_permille: peaks.instantaneous_pwm_peak.map(Into::into),
-        sustained_duty: peaks
-            .sustained_duty_peak
-            .map(|peak| MobileRideDutyWindowDto {
-                start_ms: peak.start_ms,
-                end_ms: peak.end_ms,
-                average_pwm_permille: peak.average_pwm_permille,
-            }),
-        raw_speed_mm_per_s: peaks.raw_speed_peak.map(Into::into),
-        raw_speed_evidence: peaks.raw_speed_peak_evidence.into(),
-        corroborated_speed_mm_per_s: peaks.corroborated_speed_peak.map(Into::into),
-        energy: (summary.qualified_interval_count > 0).then_some(MobileRideEnergyTotalsDto {
-            used_uwh: summary.used_uwh,
-            regenerated_uwh: summary.regenerated_uwh,
-            recharged_uwh: summary.recharged_uwh,
-            net_change_uwh: summary.net_change_uwh,
-        }),
-        qualified_intervals: summary.qualified_interval_count,
-        unknown_samples: summary.unknown_sample_count,
-        excluded_intervals: gaps,
-        recharge_stops: summary
-            .charge_sessions
-            .into_iter()
-            .map(|stop| MobileRideRechargeDto {
-                start_ms: stop.start_elapsed_ms,
-                end_ms: stop.end_elapsed_ms,
-                recharged_uwh: stop.recharged_uwh,
-            })
-            .collect(),
-    }
+        })
+        .collect();
+    analyze_ride_measurements(&observations).into()
 }
 
 #[cfg(test)]

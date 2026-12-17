@@ -1,10 +1,12 @@
 //! Immutable connection admission through the existing session-state mutex.
 
+use cutout_application::ride_recording::{RideVerifiedMeasurementInput, VerifiedRideVehicle};
 use cutout_core::{
-    ConnectionAttemptSnapshot, ConnectionAttemptToken, ConnectionReadiness,
-    ConnectionRetryDecision, ConnectionTransportState,
+    ChargeMode, ConnectionAttemptSnapshot, ConnectionAttemptToken, ConnectionReadiness,
+    ConnectionRetryDecision, ConnectionTransportState, RideOperatingState,
 };
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     CutoutSessionStateHandle, MobileMusicHistoryPolicyDto, MobilePevcapWriteDispositionDto,
@@ -325,19 +327,69 @@ impl CutoutSessionStateHandle {
         at_ms: u64,
         speed_observation: Option<MobileRideMapSpeedObservationDto>,
     ) -> Result<MobileRideMapTelemetryObservationDto, MobileRideMapCoreErrorDto> {
-        let token = token.into();
-        let state = self.lock_inner();
-        let verified = state
-            .session_state()
-            .connection
-            .verified_attempt(&token)
-            .ok_or(MobileRideMapCoreErrorDto::StaleConnection)?;
-        ride_map.observe_telemetry_for_vehicle_on_connection(
-            verified.platform_identifier(),
-            verified.generation(),
+        let token_core = token.clone().into();
+        let (platform_identifier, generation, measurement) = {
+            let state = self.lock_inner();
+            let verified = state
+                .session_state()
+                .connection
+                .verified_attempt(&token_core)
+                .ok_or(MobileRideMapCoreErrorDto::StaleConnection)?;
+            let telemetry = state
+                .telemetry_snapshot()
+                .map(cutout_core::TelemetrySnapshot::from);
+            let model = state
+                .session_state()
+                .identity
+                .model
+                .as_deref()
+                .unwrap_or("");
+            let battery_setup = state.battery_setup(&token_core);
+            let series = battery_setup
+                .as_ref()
+                .and_then(|setup| setup.reported_series)
+                .map_or(0, cutout_core::Quantity::get);
+            let rated_wh = battery_setup
+                .as_ref()
+                .and_then(|setup| setup.effective)
+                .map(cutout_core::Quantity::as_watt_hours)
+                .or_else(|| {
+                    state
+                        .vesc_motor_configuration(&token_core)
+                        .and_then(|config| config.rated_pack_energy)
+                        .map(cutout_core::Quantity::as_watt_hours)
+                })
+                .unwrap_or(0);
+            let revision = battery_setup.as_ref().map_or(0, |setup| setup.revision);
+            let pack_identity = (!model.is_empty() || series > 0 || rated_wh > 0 || revision > 0)
+                .then(|| format!("{model}:{series}s:{rated_wh}wh:r{revision}"));
+            let measurement = telemetry.as_ref().and_then(|telemetry| {
+                build_verified_measurement_input(
+                    verified.platform_identifier().to_owned(),
+                    verified.generation(),
+                    pack_identity,
+                    at_ms,
+                    telemetry,
+                )
+            });
+            (
+                verified.platform_identifier().to_owned(),
+                verified.generation(),
+                measurement,
+            )
+        };
+        let observation = ride_map.observe_telemetry_for_vehicle_on_connection(
+            &platform_identifier,
+            generation,
             at_ms,
             speed_observation,
-        )
+        )?;
+        if observation != MobileRideMapTelemetryObservationDto::NotAssociated
+            && let Some(measurement) = measurement
+        {
+            let _ = ride_map.record_verified_telemetry_measurement(measurement);
+        }
+        Ok(observation)
     }
 
     /// Expires pending detection without allowing a late response to promote it.
@@ -399,6 +451,102 @@ pub fn aggregate_write_dispositions(
 #[must_use]
 pub fn protocol_detection_response_timeout_ms() -> u64 {
     cutout_core::DeviceIdentityState::PROBE_RESPONSE_TIMEOUT.as_milliseconds()
+}
+
+fn build_verified_measurement_input(
+    platform_identifier: String,
+    connection_generation: u64,
+    pack_identity: Option<String>,
+    at_ms: u64,
+    telemetry: &cutout_core::TelemetrySnapshot,
+) -> Option<RideVerifiedMeasurementInput> {
+    let freshness_window_ms = cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS;
+    let is_fresh = |observed: Option<MonotonicTimestamp>| {
+        observed.is_some_and(|ts| {
+            ts.get() <= at_ms && at_ms.saturating_sub(ts.get()) <= freshness_window_ms
+        })
+    };
+    let fresh_delta = is_fresh(telemetry.at_ms);
+
+    let voltage = telemetry
+        .voltage
+        .filter(|_| is_fresh(telemetry.voltage_observed_at_ms));
+    let battery_current = telemetry
+        .battery_current
+        .filter(|_| is_fresh(telemetry.battery_current_observed_at_ms));
+    let pwm_permille = telemetry
+        .pwm
+        .filter(|_| is_fresh(telemetry.pwm_observed_at_ms))
+        .map(|pwm| pwm.value.as_permille().unsigned_abs())
+        .filter(|pwm| *pwm <= 1_000);
+    let wheel_speed_mm_per_s = telemetry
+        .speed
+        .filter(|_| is_fresh(telemetry.speed_observed_at_ms))
+        .map(|speed| speed.value.as_millimetres_per_second());
+    let phase_current_ma = telemetry
+        .motor_current
+        .filter(|_| fresh_delta)
+        .map(|current| current.value.as_milliamps());
+    let battery_percent = telemetry
+        .battery_level_reported
+        .filter(|_| is_fresh(telemetry.battery_level_reported_observed_at_ms()))
+        .or_else(|| {
+            telemetry
+                .battery_level_estimated
+                .filter(|_| is_fresh(telemetry.battery_level_estimated_observed_at_ms()))
+        })
+        .map(|level| level.value.as_percent())
+        .filter(|percent| *percent <= 100);
+
+    let (operating_state, resolved_charge) = RideOperatingState::resolve_fresh(
+        fresh_delta.then_some(telemetry.operating_state).flatten(),
+        fresh_delta
+            .then_some(telemetry.charge_mode.map(|measured| measured.value))
+            .flatten(),
+        telemetry.speed.map(|speed| speed.value),
+        telemetry.speed_observed_at_ms,
+        Some(MonotonicTimestamp::new(at_ms)),
+    );
+    let charger_connected = match resolved_charge {
+        Some(ChargeMode::Charging) => Some(true),
+        Some(ChargeMode::NotCharging) => Some(false),
+        Some(ChargeMode::Unknown) | None => None,
+    };
+
+    if voltage.is_none()
+        && battery_current.is_none()
+        && pwm_permille.is_none()
+        && wheel_speed_mm_per_s.is_none()
+        && phase_current_ma.is_none()
+        && battery_percent.is_none()
+        && charger_connected.is_none()
+    {
+        return None;
+    }
+
+    let wall_clock_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0);
+
+    Some(RideVerifiedMeasurementInput {
+        verified_vehicle: VerifiedRideVehicle {
+            platform_identifier,
+            connection_generation,
+        },
+        pack_identity,
+        monotonic_ms: at_ms,
+        wall_clock_ms,
+        voltage,
+        battery_current,
+        operating_state,
+        charger_connected,
+        phase_current_ma,
+        pwm_permille,
+        wheel_speed_mm_per_s,
+        battery_percent,
+    })
 }
 
 #[cfg(test)]
@@ -883,5 +1031,104 @@ mod tests {
             protocol_detection_response_timeout_ms(),
             cutout_core::DeviceIdentityState::PROBE_RESPONSE_TIMEOUT.as_milliseconds()
         );
+    }
+
+    #[test]
+    fn verified_telemetry_observation_persists_measurements_and_rejects_disconnect() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let db_path = std::env::temp_dir().join(format!(
+            "cutout-ffi-verified-telemetry-{}-{}.sqlite3",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let db = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
+        let ride_map = MobileRideMapCore::with_database(Arc::clone(&db));
+        let _ = ride_map.restore(0).unwrap();
+
+        let device = crate::demo_device::MobileFakeDemoDevice::new(
+            crate::MobileDemoVehicleProfileDto::ElectricScooter,
+        );
+        let session = device.session_state();
+        let token = device.token();
+        let recorded_snapshot = ride_map
+            .ensure_recording_for_vehicle_with_connection_generation(
+                &token.platform_identifier,
+                device.monotonic_ms(),
+                Some(token.generation),
+                Some(crate::MobileRideMapAutomaticRecordingPolicyDto::StartAndResume),
+            )
+            .unwrap();
+        assert!(recorded_snapshot.is_some());
+
+        for step_idx in 1..=5_u64 {
+            let step = device.step(step_idx * 250, 250);
+            assert_eq!(step.result.error, None, "demo step should decode cleanly");
+            assert!(step.telemetry.voltage.is_some());
+            let now_ms = device.monotonic_ms();
+            let outcome = session
+                .observe_ride_telemetry_for_verified_connection(
+                    Arc::clone(&ride_map),
+                    token.clone(),
+                    now_ms,
+                    None,
+                )
+                .unwrap();
+            assert_ne!(outcome, MobileRideMapTelemetryObservationDto::NotAssociated);
+        }
+
+        // Duplicate-timestamp observation on an active verified ride must still record cleanly.
+        let dup_now = device.monotonic_ms();
+        let dup_outcome = session
+            .observe_ride_telemetry_for_verified_connection(
+                Arc::clone(&ride_map),
+                token.clone(),
+                dup_now,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            dup_outcome,
+            MobileRideMapTelemetryObservationDto::AlreadyObserved
+        );
+
+        // Disconnecting must reject subsequent measurement observations as stale.
+        session.disconnect_connection_attempt();
+        assert_eq!(
+            session
+                .observe_ride_telemetry_for_verified_connection(
+                    Arc::clone(&ride_map),
+                    token,
+                    dup_now.saturating_add(250),
+                    None,
+                )
+                .unwrap_err(),
+            MobileRideMapCoreErrorDto::StaleConnection
+        );
+
+        let stopped = ride_map.stop(dup_now.saturating_add(500)).unwrap();
+        let ride_uuid = uuid::Uuid::parse_str(&stopped.ride_id).unwrap();
+        let ride_dto = crate::MobileRideIdDto {
+            bytes: ride_uuid.as_bytes().to_vec(),
+        };
+        ride_map.save().unwrap();
+        drop(ride_map);
+        db.shutdown().unwrap();
+
+        let reopened = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
+        let report = reopened.project_ride_measurements(ride_dto).unwrap();
+        assert!(
+            report.qualified_intervals >= 4
+                && report.energy.is_some()
+                && report.phase_current_peak_ma.is_some()
+                && report.instantaneous_pwm_permille.is_some()
+                && report.sustained_duty.is_some()
+                && report.raw_speed_mm_per_s.is_some(),
+            "expected decoded BLE telemetry samples to persist, got {report:?}"
+        );
+        reopened.shutdown().unwrap();
+        let _ = std::fs::remove_file(db_path);
     }
 }

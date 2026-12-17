@@ -5,6 +5,8 @@ import lol.cutout.smoke.checkSessionAndCameraBoundary
 import lol.cutout.smoke.checkEucCaptureReplay
 import lol.cutout.smoke.checkNativeGattQueue
 import lol.cutout.smoke.checkProductionSessionReplay
+import uniffi.cutout_mobile_ffi.BatteryCurrent
+import uniffi.cutout_mobile_ffi.BatteryCurrentReading
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailSampleInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
@@ -14,13 +16,19 @@ import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileRideReplayClockHandle
 import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
 import uniffi.cutout_mobile_ffi.MobileRideSourceDto
+import uniffi.cutout_mobile_ffi.MobileValueQualityDto
+import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
+import uniffi.cutout_mobile_ffi.Voltage
+import uniffi.cutout_mobile_ffi.VoltageReading
 import uniffi.cutout_mobile_ffi.mobileBuildRideDetailTimeline
 import uniffi.cutout_mobile_ffi.mobileProjectRideDetailCursor
 import uniffi.cutout_mobile_ffi.mobileRidePhotoLimits
 import uniffi.cutout_mobile_ffi.MobileShareRoutePointDto
 import uniffi.cutout_mobile_ffi.mobileShareRouteRadiiM
 import uniffi.cutout_mobile_ffi.mobileSharedRideRoute
+import uniffi.cutout_mobile_ffi.MobileRideMapCore
 import uniffi.cutout_mobile_ffi.MobileRideMeasurementDto
 import uniffi.cutout_mobile_ffi.RideOperatingState
 import uniffi.cutout_mobile_ffi.MobileRideSpeedEvidenceDto
@@ -161,7 +169,7 @@ private fun checkRoutePrivacy() {
     check(mobileSharedRideRoute(route.take(2), 200u, emptyList()).geoJson == null)
 }
 
-private fun checkRideMeasurements() {
+private fun checkRideMeasurements(path: String) {
     val samples = (0..4).map { index ->
         MobileRideMeasurementDto(
             elapsedMs = index.toULong() * 250uL, segmentId = 1u, packId = null,
@@ -176,13 +184,74 @@ private fun checkRideMeasurements() {
     check(report.rawSpeedEvidence == MobileRideSpeedEvidenceDto.WHEEL_SPIN)
     check(report.rawSpeedMmPerS?.atMs == 500uL && report.corroboratedSpeedMmPerS?.value == 4000u)
     check(report.sustainedDuty?.averagePwmPermille == 550.toUShort())
+
+    val measuredZero = mobileAnalyzeRideMeasurements(
+        listOf(0uL, 1_000uL).map { elapsed ->
+            MobileRideMeasurementDto(
+                elapsedMs = elapsed,
+                segmentId = 0u,
+                packId = 1u,
+                voltage = VoltageReading(
+                    Voltage(50_000),
+                    MobileValueSourceDto.REPORTED,
+                    MobileValueQualityDto.KNOWN,
+                    MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                batteryCurrent = BatteryCurrentReading(
+                    BatteryCurrent.Zero,
+                    MobileValueSourceDto.REPORTED,
+                    MobileValueQualityDto.KNOWN,
+                    MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                operatingState = RideOperatingState.STANDING,
+                chargerConnected = false,
+                phaseCurrentMa = 0,
+                pwmPermille = 0u,
+                wheelSpeedMmPerS = 0,
+                gpsSpeedMmPerS = 0,
+            )
+        },
+    )
+    check(
+        measuredZero.qualifiedIntervals == 1uL &&
+            measuredZero.energy?.usedUwh == 0uL &&
+            measuredZero.energy?.regeneratedUwh == 0uL &&
+            measuredZero.energy?.rechargedUwh == 0uL &&
+            measuredZero.energy?.netChangeUwh == 0L &&
+            measuredZero.instantaneousPwmPermille?.value == 0u &&
+            measuredZero.rawSpeedMmPerS?.value == 0u
+    )
+
+    openRideDatabase(path).use { database ->
+        try {
+            MobileRideMapCore.withDatabase(database).use { core ->
+                core.restore(0uL)
+                core.startGpsOnly(1_000uL)
+                core.stop(2_000uL)
+                val saved = core.save()
+                val selection = database.createHistorySelection()
+                val token = selection.beginSelectionByIdString(saved.rideId)
+                val bundle = checkNotNull(selection.loadSelectedDetail(token, 64u, 8u))
+                val emptyReport = database.projectRideMeasurements(bundle.ride.id)
+                check(
+                    emptyReport.qualifiedIntervals == 0uL &&
+                        emptyReport.energy == null &&
+                        emptyReport.rawSpeedMmPerS == null
+                )
+                check(bundle.measurements == emptyReport)
+            }
+        } finally {
+            database.shutdown()
+        }
+    }
 }
 
 fun main() {
-    checkRideMeasurements()
     checkRoutePrivacy()
     val storage = Files.createTempDirectory("cutout-kotlin-smoke-").toFile()
     try {
+        checkRideMeasurements(storage.resolve("measurements.sqlite").path)
+        println("PASS ride measurements analysis and database fallback")
         checkRidePhotos(storage.resolve("photos.sqlite").path)
         println("PASS local ride photo attachment, reopen and removal")
         checkRangePreference(storage.resolve("range.sqlite").path)

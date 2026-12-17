@@ -21,6 +21,7 @@ use cutout_ride_maps::{RouteDisplayBudget, RoutePrivacyPolicy};
 use libcutout_persistence::{RideId, RouteProjectionCancellation, StorageError};
 use uuid::Uuid;
 
+use crate::ride_measurements::MobileRideMeasurementsDto;
 use crate::{
     MobileMusicHistoryDto, MobileMusicHistoryStateDto, MobileRideDatabaseError,
     MobileRideHistoryFilterDto, MobileRideIdDto, MobileRideMapRouteProjectionDto,
@@ -460,6 +461,8 @@ pub struct MobileRideDetailBundleDto {
     pub route: MobileRideMapRouteProjectionDto,
     /// Bounded timeline, canonical wall-clock origin, and pre-thinning telemetry aggregates.
     pub projected_timeline: MobileProjectedRideDetailTimelineDto,
+    /// Pre-thinning energy accounting and timestamped peak report across stored measurements.
+    pub measurements: MobileRideMeasurementsDto,
     /// Ride music listening history when available.
     pub music_history: Option<MobileMusicHistoryDto>,
     /// Retained music history policy/redaction state when available.
@@ -661,6 +664,7 @@ impl MobileRideHistorySelection {
                 origin_wall_clock_ms: projected.origin_wall_clock_ms,
                 aggregates: projected.aggregates.into(),
             },
+            measurements: projected.measurements.into(),
             music_history,
             music_history_state,
             music_error: music_err.or(state_err),
@@ -763,6 +767,27 @@ impl RideDatabaseHandle {
             origin_wall_clock_ms: projected.origin_wall_clock_ms,
             aggregates: projected.aggregates.into(),
         })
+    }
+
+    /// Reconstructs energy totals, charge stops, and timestamped peaks for `ride_id` across all
+    /// persisted synchronized electrical/speed observations before timeline thinning.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the ride identifier or `SQLite` read fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary identifiers"
+    )]
+    pub fn project_ride_measurements(
+        &self,
+        ride_id: MobileRideIdDto,
+    ) -> Result<MobileRideMeasurementsDto, MobileRideDatabaseError> {
+        let parsed_id = parse_mobile_ride_id(&ride_id)?;
+        self.inner
+            .project_ride_measurements(parsed_id)
+            .map(Into::into)
+            .map_err(map_ride_database_error)
     }
 
     /// Projects speed-colored, bounded route thumbnails for up to 64 stored rides in one atomic
@@ -1745,5 +1770,122 @@ mod tests {
 
         db.shutdown().unwrap();
         let _ = std::fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn detail_bundle_and_project_ride_measurements_reopen_safely_with_gps_only_fallback() {
+        use cutout_application::ride_recording::{
+            RideVerifiedMeasurementInput, VerifiedRideVehicle,
+        };
+        use cutout_core::{BatteryCurrent, Measured, RideOperatingState, Voltage};
+
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let db_path = std::env::temp_dir().join(format!(
+            "cutout-ffi-measurements-{}-{}.sqlite3",
+            std::process::id(),
+            Uuid::new_v4()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let db = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
+        let core = crate::MobileRideMapCore::with_database(Arc::clone(&db));
+        let _ = core.restore(0).unwrap();
+        let base_wall = 1_800_000_000_000_u64;
+
+        // 1. Old/GPS-only ride has zero electrical measurements.
+        let gps_only_ride = core.start_gps_only(1_000).unwrap().ride_id;
+        core.stop(2_000).unwrap();
+        core.save().unwrap();
+
+        // 2. Verified connected ride records electrical + speed measurements alongside GPS gaps.
+        let session = crate::CutoutSessionStateHandle::new();
+        let initial = session.begin_connection_attempt("wheel-measured".into(), 10_000);
+        let token = initial.token.unwrap();
+        session.connection_link_established(token.clone());
+        {
+            let mut inner = session.lock_inner();
+            assert!(inner.finish_detection(&token.clone().into(), true));
+        }
+        core.ensure_recording_for_vehicle_with_connection_generation(
+            "wheel-measured",
+            10_000,
+            Some(token.generation),
+            Some(crate::MobileRideMapAutomaticRecordingPolicyDto::StartAndResume),
+        )
+        .unwrap();
+
+        // 50V * 2A = 100W over 1s (5 steps @ 250ms) => 27,777 uWh used, 550 permille duty, wheel-spin outlier.
+        let state = core.inner.lock().unwrap();
+        for step in 0..=4_u64 {
+            let at_ms = 10_000 + step * 250;
+            let recorded = state
+                .recording
+                .record_verified_measurement(RideVerifiedMeasurementInput {
+                    verified_vehicle: VerifiedRideVehicle {
+                        platform_identifier: "wheel-measured".into(),
+                        connection_generation: token.generation,
+                    },
+                    pack_identity: Some("pack-a".into()),
+                    monotonic_ms: at_ms,
+                    wall_clock_ms: base_wall + at_ms,
+                    voltage: Some(Measured::reported(Voltage::from_millivolts(50_000))),
+                    battery_current: Some(Measured::reported(BatteryCurrent::current_out(2_000))),
+                    operating_state: RideOperatingState::Riding,
+                    charger_connected: Some(false),
+                    phase_current_ma: Some(-3_000),
+                    pwm_permille: Some(550),
+                    wheel_speed_mm_per_s: Some(if step == 3 { 18_000 } else { 4_000 }),
+                    battery_percent: Some(82),
+                })
+                .unwrap();
+            assert!(recorded);
+        }
+        drop(state);
+
+        // Stopping goes through the same persistence FIFO after the queued measurements.
+        let stopped = core.stop(12_000).unwrap();
+        let ride_uuid = stopped.ride_id;
+        core.save().unwrap();
+        drop(core);
+        db.shutdown().unwrap();
+
+        let reopened = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
+        let gps_only_dto = parse_mobile_ride_id_to_dto(&gps_only_ride);
+        let gps_only_measurements = reopened
+            .project_ride_measurements(gps_only_dto.clone())
+            .unwrap();
+        assert_eq!(gps_only_measurements, MobileRideMeasurementsDto::default());
+
+        let measured_dto = parse_mobile_ride_id_to_dto(&ride_uuid);
+        let direct = reopened.project_ride_measurements(measured_dto).unwrap();
+        assert_eq!(direct.energy.as_ref().unwrap().used_uwh, 27_777);
+        assert_eq!(
+            direct.instantaneous_pwm_permille.as_ref().unwrap().value,
+            550
+        );
+        assert_eq!(
+            direct.sustained_duty.as_ref().unwrap().average_pwm_permille,
+            550
+        );
+        assert_eq!(direct.raw_speed_mm_per_s.as_ref().unwrap().value, 18_000);
+
+        let selection = Arc::clone(&reopened).create_history_selection();
+        let token = selection.begin_selection_by_id_string(ride_uuid).unwrap();
+        let bundle = selection
+            .load_selected_detail(token, 512, 2)
+            .unwrap()
+            .expect("detail bundle loads");
+        assert_eq!(bundle.measurements, direct);
+
+        reopened.shutdown().unwrap();
+        let _ = std::fs::remove_file(db_path);
+    }
+
+    fn parse_mobile_ride_id_to_dto(value: &str) -> MobileRideIdDto {
+        let parsed = Uuid::parse_str(value).unwrap();
+        MobileRideIdDto {
+            bytes: parsed.as_bytes().to_vec(),
+        }
     }
 }

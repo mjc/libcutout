@@ -12,6 +12,7 @@ pub use verified_connection::{
 };
 
 use crate::music::observation_admission::StopFence;
+use cutout_core::{BatteryCurrent, Measured, RideOperatingState, Voltage};
 use cutout_music::MusicHistoryPolicy;
 use cutout_ride_maps::{
     AdmittedLocationSample, LocationAdmission, LocationRecordingDecision, MonotonicMilliseconds,
@@ -23,7 +24,7 @@ use libcutout_persistence::{
     PendingRideLifecycleTransition, PendingRideRestoreSnapshot, RecordingSpeed,
     RecordingSpeedState, RideDatabase, RideId, RideLocationObservationCheckpoint,
     RideLocationObservationCheckpointOutcome, RideMotionObservation, RideRestoreSnapshot,
-    RideStationaryLocationCheckpoint, StorageError,
+    RideStationaryLocationCheckpoint, RideTelemetrySampleWrite, StorageError,
 };
 use std::{
     collections::VecDeque,
@@ -32,6 +33,35 @@ use std::{
 use thiserror::Error;
 
 const MAX_PENDING_LOCATION_WRITES: usize = 64;
+
+/// Verified vehicle-and-battery observation forwarded for durable ride history analytics.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RideVerifiedMeasurementInput {
+    /// Verified connection currently producing telemetry.
+    pub verified_vehicle: VerifiedRideVehicle,
+    /// Optional battery pack fingerprint; changes bump the ride-local `pack_id`.
+    pub pack_identity: Option<String>,
+    /// Logical monotonic timestamp in milliseconds (with application restore offset applied).
+    pub monotonic_ms: u64,
+    /// Wall-clock Unix timestamp in milliseconds.
+    pub wall_clock_ms: u64,
+    /// Fresh pack voltage when available.
+    pub voltage: Option<Measured<Voltage>>,
+    /// Fresh directed battery current when available.
+    pub battery_current: Option<Measured<BatteryCurrent>>,
+    /// Fresh or resolved operating context.
+    pub operating_state: RideOperatingState,
+    /// Explicit charger connection evidence when known.
+    pub charger_connected: Option<bool>,
+    /// Fresh signed motor phase current in milliamps.
+    pub phase_current_ma: Option<i32>,
+    /// Fresh PWM duty in permille (`0..=1_000`).
+    pub pwm_permille: Option<u16>,
+    /// Fresh signed wheel speed in millimetres per second.
+    pub wheel_speed_mm_per_s: Option<i32>,
+    /// Fresh battery state-of-charge percentage (`0..=100`).
+    pub battery_percent: Option<u8>,
+}
 
 /// Verified vehicle identity attached to one received telemetry frame.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -95,6 +125,10 @@ struct RecordingState {
     last_connection_transition_generation: Option<u64>,
     last_connection_transition_ride_id: Option<RideId>,
     last_connection_admission_generation: Option<u64>,
+    measurement_ride_id: Option<RideId>,
+    last_pack_key: Option<(String, Option<String>)>,
+    current_pack_id: u32,
+    latest_phone_gps_speed: Option<(RideId, u64, i32)>,
     music_history_policy: Option<MusicHistoryPolicy>,
     music_history_available: bool,
     /// Next ticket for a music-history cache receipt.
@@ -134,6 +168,10 @@ impl Default for RecordingState {
             last_connection_transition_generation: None,
             last_connection_transition_ride_id: None,
             last_connection_admission_generation: None,
+            measurement_ride_id: None,
+            last_pack_key: None,
+            current_pack_id: 0,
+            latest_phone_gps_speed: None,
             music_history_policy: None,
             music_history_available: true,
             music_cache_epoch: 0,
@@ -1265,6 +1303,92 @@ impl RideRecordingApplication {
         })
     }
 
+    /// Persists one verified synchronized vehicle/battery observation independently of GPS fixes.
+    ///
+    /// Returns `Ok(true)` when queued for the active ride or a qualified charging pause, or
+    /// `Ok(false)` when no matching verified active/plugged-pause ride owns the sample or when the
+    /// optional high-rate queue is saturated. Never creates route points from electrical samples.
+    ///
+    /// # Errors
+    /// Returns [`RideRecordingError::RestorationNotReady`] when restoration is not yet ready.
+    pub fn record_verified_measurement(
+        &self,
+        input: RideVerifiedMeasurementInput,
+    ) -> Result<bool, RideRecordingError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        require_ready(&state)?;
+        let Some(ride_id) = state.ride_id else {
+            return Ok(false);
+        };
+        let Some(database) = self.database.as_ref() else {
+            return Ok(false);
+        };
+        let ownership_matches = state.recorder.associated_vehicle()
+            == Some(input.verified_vehicle.platform_identifier.as_str())
+            && state.last_connection_transition_generation
+                == Some(input.verified_vehicle.connection_generation)
+            && state.last_connection_transition_ride_id == Some(ride_id);
+        if !ownership_matches {
+            return Ok(false);
+        }
+        let lifecycle = state.recorder.state();
+        let qualified_charging_pause = lifecycle == Some(RideLifecycleState::Paused)
+            && input.operating_state != RideOperatingState::Riding
+            && input.charger_connected != Some(false)
+            && (input.charger_connected == Some(true)
+                || input.operating_state == RideOperatingState::Charging);
+        if lifecycle != Some(RideLifecycleState::Active) && !qualified_charging_pause {
+            return Ok(false);
+        }
+
+        if state.measurement_ride_id != Some(ride_id) {
+            state.measurement_ride_id = Some(ride_id);
+            state.last_pack_key = None;
+            state.current_pack_id = 0;
+        }
+        let pack_key = (
+            input.verified_vehicle.platform_identifier,
+            input.pack_identity,
+        );
+        if state.last_pack_key.as_ref() != Some(&pack_key) {
+            state.current_pack_id = state.current_pack_id.saturating_add(1);
+            state.last_pack_key = Some(pack_key);
+        }
+        let pack_id = Some(state.current_pack_id);
+        let segment_id =
+            u32::try_from(state.recorder.segment_count().as_u64().saturating_sub(1)).ok();
+        let gps_speed_mm_per_s =
+            state
+                .latest_phone_gps_speed
+                .and_then(|(gps_ride, gps_ms, speed)| {
+                    (gps_ride == ride_id
+                        && input.monotonic_ms.saturating_sub(gps_ms)
+                            <= cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS)
+                        .then_some(speed)
+                });
+        let write = RideTelemetrySampleWrite {
+            ride_id,
+            segment_id,
+            pack_id,
+            monotonic_ms: input.monotonic_ms,
+            wall_clock_ms: input.wall_clock_ms,
+            voltage: input.voltage,
+            battery_current: input.battery_current,
+            operating_state: input.operating_state,
+            charger_connected: input.charger_connected,
+            phase_current_ma: input.phase_current_ma,
+            pwm_permille: input.pwm_permille,
+            wheel_speed_mm_per_s: input.wheel_speed_mm_per_s,
+            gps_speed_mm_per_s,
+            battery_percent: input.battery_percent,
+        };
+        match database.queue_ride_measurement(write) {
+            Ok(()) => Ok(true),
+            Err(StorageError::QueueFull | StorageError::InvalidRideState(_)) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Returns a fresh verified wheel observation that may share a location transaction.
     #[must_use]
     pub fn verified_vehicle_observation_for_receipt(
@@ -1554,6 +1678,14 @@ impl RideRecordingApplication {
         };
         if !state.admission_recorder.record_admitted_sample(admitted) {
             return Err(RideRecordingError::InvalidTransition.into());
+        }
+        let gps_speed_candidate = moving_time_observation
+            .as_ref()
+            .filter(|obs| obs.source == MovingTimeSource::PhoneGps)
+            .and_then(|obs| obs.speed_millimetres_per_second);
+        if let Some(gps_speed) = gps_speed_candidate {
+            state.latest_phone_gps_speed =
+                Some((ride_id, sample.monotonic_milliseconds().as_u64(), gps_speed));
         }
         state.next_location_request_id = next_location_request_id;
         state.pending_locations.push_back(PendingLocation {
