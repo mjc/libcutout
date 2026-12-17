@@ -14,7 +14,6 @@ import android.widget.RelativeLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.ImageButton
-import uniffi.cutout_mobile_ffi.*
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
@@ -30,13 +29,36 @@ import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.json.JSONArray
 import org.json.JSONObject
-import uniffi.cutout_mobile_ffi.MobileRideMapCameraRegionDto
-import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
-import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
-import uniffi.cutout_mobile_ffi.MobileRideMapRouteDisplayPointDto
-import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
-import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 import kotlin.math.roundToInt
+import uniffi.cutout_mobile_ffi.MobileChargingLocationFixDto
+import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
+import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
+import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
+import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
+import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
+import uniffi.cutout_mobile_ffi.MobileRideEventDto
+import uniffi.cutout_mobile_ffi.MobileRideIdDto
+import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
+import uniffi.cutout_mobile_ffi.MobileRideMapAvailabilityDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCameraRegionDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreTelemetryStateDto
+import uniffi.cutout_mobile_ffi.MobileRideMapLocationRecoveryActionDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRouteDisplayPointDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRoutePrivacyPolicyDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
+import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionOptionsDto
+import uniffi.cutout_mobile_ffi.MobileRideMapSpeedSourceDto
+import uniffi.cutout_mobile_ffi.MobileRideMovingTimeDto
+import uniffi.cutout_mobile_ffi.MobileRideRecordDto
+import uniffi.cutout_mobile_ffi.MobileRideSegmentStartReasonDto
+import uniffi.cutout_mobile_ffi.MobileRideSpeedIntensityTierDto
+import uniffi.cutout_mobile_ffi.mobileClassifyRouteIntensityTiers
+import uniffi.cutout_mobile_ffi.mobileRideMapLimits
+import uniffi.cutout_mobile_ffi.mobileSharedRideRoute
+import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
+import uniffi.cutout_mobile_ffi.shouldPublishRideSnapshot
 
 internal fun isBackgroundGap(reason: MobileRideSegmentStartReasonDto?): Boolean =
     reason == MobileRideSegmentStartReasonDto.BACKGROUND_GAP

@@ -13,12 +13,22 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import uniffi.cutout_mobile_ffi.*
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.UUID
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.DeviceConnectionIntentDto
+import uniffi.cutout_mobile_ffi.MobileCaptureNotificationEvidenceDto
+import uniffi.cutout_mobile_ffi.MobileCaptureOriginDto
+import uniffi.cutout_mobile_ffi.MobileCaptureStageDto
+import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionLocalPayloadStateDto
+import uniffi.cutout_mobile_ffi.MobileCaptureTransportOwnershipDto
+import uniffi.cutout_mobile_ffi.MobileCaptureTransportReleaseDto
+import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 
 /** Local-only capture lifecycle coverage; device runs must use an isolated target database. */
 @RunWith(RobolectricTestRunner::class)

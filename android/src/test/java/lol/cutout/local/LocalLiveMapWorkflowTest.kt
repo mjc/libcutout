@@ -26,17 +26,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
-import uniffi.cutout_mobile_ffi.*
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto
+import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAcquisitionDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationEnvironmentDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 /** Exercises production controls against Rust; only the map's GPU renderer is injected. */
 @RunWith(RobolectricTestRunner::class)

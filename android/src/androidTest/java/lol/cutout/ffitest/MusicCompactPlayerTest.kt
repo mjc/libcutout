@@ -14,7 +14,13 @@ import lol.cutout.availableCommands
 import lol.cutout.showsCompactPlayer
 import lol.cutout.MusicPanel
 import lol.cutout.MusicCompactPlayer
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileMusicCapabilitiesDto
+import uniffi.cutout_mobile_ffi.MobileMusicCommandDto
+import uniffi.cutout_mobile_ffi.MobileMusicItemDto
+import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
+import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
+import uniffi.cutout_mobile_ffi.MobileMusicProviderLifecycle
+import uniffi.cutout_mobile_ffi.MobileMusicSnapshotDto
 
 /** Exercises the production compact player against Rust-shaped music presentation DTOs. */
 open class MusicCompactPlayerTest {

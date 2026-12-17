@@ -28,10 +28,17 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
-import uniffi.cutout_mobile_ffi.*
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+import uniffi.cutout_mobile_ffi.CaptureSubmissionBatchPlanHandle
+import uniffi.cutout_mobile_ffi.CaptureSubmissionClientHandle
+import uniffi.cutout_mobile_ffi.MobileCaptureBatchEffect
 import uniffi.cutout_mobile_ffi.MobileCaptureBatchRowDto
 import uniffi.cutout_mobile_ffi.MobileCaptureBatchSession
 import uniffi.cutout_mobile_ffi.MobileCaptureDisclosureCategory
+import uniffi.cutout_mobile_ffi.MobileCaptureHistoryBadge
 import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
 import uniffi.cutout_mobile_ffi.MobileCaptureLifecycleSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileCaptureObservationSourceDto
@@ -53,17 +60,16 @@ import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchReviewListener
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchSourceKindDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionOriginDto
+import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
+import uniffi.cutout_mobile_ffi.captureBatchAdmission
+import uniffi.cutout_mobile_ffi.captureHistorySendBadge
 import uniffi.cutout_mobile_ffi.captureResearchCatalogs
 import uniffi.cutout_mobile_ffi.captureSubmissionErrorMessage
 import uniffi.cutout_mobile_ffi.captureSubmissionFailureMessage
 import uniffi.cutout_mobile_ffi.includedCaptureCategories
-import java.io.File
-import java.text.DateFormat
-import java.util.Date
-import java.util.Locale
 
 internal fun projectReviewedCaptureCandidate(
     context: Context,

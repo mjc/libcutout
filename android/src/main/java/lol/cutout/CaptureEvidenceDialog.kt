@@ -19,7 +19,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import uniffi.cutout_mobile_ffi.*
+import java.io.ByteArrayOutputStream
+import uniffi.cutout_mobile_ffi.CaptureSubmissionClientHandle
 import uniffi.cutout_mobile_ffi.MobileCaptureEvidenceDto
 import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
@@ -32,15 +33,18 @@ import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionStatusDto
 import uniffi.cutout_mobile_ffi.MobileChargingException
 import uniffi.cutout_mobile_ffi.RideDatabaseHandle
 import uniffi.cutout_mobile_ffi.captureDisclosurePhrases
+import uniffi.cutout_mobile_ffi.captureEvidenceIsEditable
 import uniffi.cutout_mobile_ffi.captureNoteLimitBytes
 import uniffi.cutout_mobile_ffi.captureRemovalResultMessage
 import uniffi.cutout_mobile_ffi.captureScreenshotLimit
 import uniffi.cutout_mobile_ffi.captureScreenshotLimitMessage
+import uniffi.cutout_mobile_ffi.captureSubmissionCancelOffered
 import uniffi.cutout_mobile_ffi.captureSubmissionErrorMessage
+import uniffi.cutout_mobile_ffi.captureSubmissionEvidenceIsReviewable
+import uniffi.cutout_mobile_ffi.captureSubmissionSendOffered
 import uniffi.cutout_mobile_ffi.captureSubmissionUnexpectedErrorMessage
 import uniffi.cutout_mobile_ffi.screenshotEvidenceJpegQuality
 import uniffi.cutout_mobile_ffi.screenshotEvidenceMaxEdgePixels
-import java.io.ByteArrayOutputStream
 
 internal fun captureSubmissionOriginLabel(context: Context, origin: MobileCaptureSubmissionOriginDto): String = when (origin) {
     MobileCaptureSubmissionOriginDto.AUTOMATIC -> context.getString(R.string.capture_send_origin_automatic)

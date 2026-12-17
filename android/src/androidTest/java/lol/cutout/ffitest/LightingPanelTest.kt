@@ -15,7 +15,12 @@ import lol.cutout.CutoutUi
 import lol.cutout.LightingPanel
 import lol.cutout.LightingPresentation
 import org.junit.Test
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileLightingPlaybackDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingRestoreStateDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionStateDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
+import uniffi.cutout_mobile_ffi.mobileMelkLightingPatternCatalog
 
 /** Native presentation checks for the separate MELK controller route. No device writes are made. */
 open class LightingPanelTest {

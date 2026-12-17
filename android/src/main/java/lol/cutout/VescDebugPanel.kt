@@ -7,8 +7,16 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import uniffi.cutout_mobile_ffi.*
 import java.util.Locale
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
+import uniffi.cutout_mobile_ffi.MobileRiderSafetyMetricDescriptorDto
+import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
+import uniffi.cutout_mobile_ffi.rideAngleDisplay
+import uniffi.cutout_mobile_ffi.rideCurrentDisplay
+import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
+import uniffi.cutout_mobile_ffi.rideVoltageDisplay
 
 /** Read-only VESC diagnostics rendered from the same admitted Rust snapshot as Ride. */
 class VescDebugPanel(context: Context) : ScrollView(context) {
@@ -147,14 +155,14 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
         metric("duty", snapshot.pwm?.permille?.let { number(it.toDouble() / 10, 1) + " %" }, ui.label("vesc.debug.detail.motor_duty"))
         val headroom = mobileRiderDashboardProjection(snapshot).safetyMetrics.filterIsInstance<MobileRiderSafetyMetricDescriptorDto.PwmHeadroom>().firstOrNull()?.value as? MobileRiderHeadroomValueDto.Available
         metric("headroom", headroom?.let { number(it.permille.toDouble() / 10, 1) + " %" }, ui.label("vesc.debug.detail.remaining_duty"))
-        metric("board", snapshot.pitch?.value?.value?.let { number(it.toDouble() / 1000, 1) + "°" }, detail("vesc.debug.detail.balance", snapshot.balanceAngle?.value?.value?.let { number(it.toDouble() / 1000, 1) + "°" } ?: "—"))
-        metric("controller", snapshot.controllerTemperature?.value?.value?.let { number(it.toDouble() / 1000, 0) + " °C" }, detail("vesc.debug.detail.motor_temperature", snapshot.motorTemperature?.value?.value?.let { number(it.toDouble() / 1000, 0) + " °C" } ?: "—"))
+        metric("board", snapshot.pitch?.value?.value?.let { rideAngleDisplay(it).let { d -> "${d.text}${d.unitSymbol}" } }, detail("vesc.debug.detail.balance", snapshot.balanceAngle?.value?.value?.let { rideAngleDisplay(it).let { d -> "${d.text}${d.unitSymbol}" } } ?: "—"))
+        metric("controller", snapshot.controllerTemperature?.value?.value?.let { rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } }, detail("vesc.debug.detail.motor_temperature", snapshot.motorTemperature?.value?.value?.let { rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } } ?: "—"))
         row("protocol", "VESC")
         row("state", ui.label("vesc.debug.state." + snapshot.operatingState.name.lowercase(Locale.ROOT)))
         row("notifications", presentation.notificationCount.toString())
-        row("pack_voltage", snapshot.voltage?.value?.value?.let { number(it.toDouble() / 1000, 1) + " V" })
+        row("pack_voltage", snapshot.voltage?.value?.value?.let { rideVoltageDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } })
         row("battery_current", snapshot.batteryCurrent?.value?.let { TelemetryValueFormatting.current(context, it) })
-        row("motor_current", snapshot.motorCurrent?.value?.value?.let { number(it.toDouble() / 1000, 1) + " A" })
+        row("motor_current", snapshot.motorCurrent?.value?.value?.let { rideCurrentDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } })
         row("footpad", snapshot.footpad?.let { TelemetryValueFormatting.footpad(ui, it) })
     }
 

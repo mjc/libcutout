@@ -14,7 +14,9 @@ import lol.cutout.CameraConnectionState
 import lol.cutout.CameraRequestState
 import lol.cutout.MainActivity
 import org.junit.Test
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileNovatekCommandStatusDto
+import uniffi.cutout_mobile_ffi.MobileNovatekReadOnlySnapshotDto
 
 /** Camera UI and codec-boundary checks without a network, camera, or device action. */
 open class CameraPanelTest {

@@ -10,7 +10,21 @@ import lol.cutout.MainActivity
 import lol.cutout.PackPanel
 import lol.cutout.R
 import org.junit.Test
-import uniffi.cutout_mobile_ffi.*
+import uniffi.cutout_mobile_ffi.MobileBmsAlertLevelDto
+import uniffi.cutout_mobile_ffi.MobileBmsGroupSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileBmsTopologyConfidenceDto
+import uniffi.cutout_mobile_ffi.MobileBmsTopologyDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileReadbackAvailabilityDto
+import uniffi.cutout_mobile_ffi.MobileValueQualityDto
+import uniffi.cutout_mobile_ffi.MobileValueSourceDto
+import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
+import uniffi.cutout_mobile_ffi.Resistance
+import uniffi.cutout_mobile_ffi.Voltage
+import uniffi.cutout_mobile_ffi.VoltageDelta
+import uniffi.cutout_mobile_ffi.VoltageDeltaReading
+import uniffi.cutout_mobile_ffi.VoltageReading
 
 /** Pack screens consume Rust DTOs; synthetic snapshots exercise layout only and never perform device IO. */
 open class PackPanelTest {
