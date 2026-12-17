@@ -61,9 +61,13 @@ import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
 import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
+import uniffi.cutout_mobile_ffi.mobileSettingFormatFixed
+import uniffi.cutout_mobile_ffi.mobileSettingParseFixed
+import uniffi.cutout_mobile_ffi.mobileSettingSliderMaximum
+import uniffi.cutout_mobile_ffi.mobileSettingSliderProgress
+import uniffi.cutout_mobile_ffi.mobileSettingSliderValue
+import uniffi.cutout_mobile_ffi.mobileSettingStepNumber
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
-import java.math.BigDecimal
-import java.math.RoundingMode
 import java.util.Locale
 
 /** Android presentation of the Rust-owned Tune & settings catalog with Horizon search and review flow. */
@@ -1953,38 +1957,34 @@ class SettingsPanel(
         }
 
         private fun sliderMaximum(shape: MobileSettingControlDto.Number): Int {
-            val editorStep = shape.editorStep.toLong().coerceAtLeast(1L)
-            val range = shape.maximum.toLong() - shape.minimum.toLong()
-            if (range <= 0) return 1
-            return ((range + editorStep - 1) / editorStep).coerceIn(1L, 10_000L).toInt()
+            return mobileSettingSliderMaximum(
+                shape.minimum,
+                shape.maximum,
+                shape.editorStep.coerceAtLeast(1).toUInt(),
+            ).toInt()
         }
 
         private fun sliderProgress(shape: MobileSettingControlDto.Number, value: Int): Int {
-            val minimum = shape.minimum.toLong()
-            val range = shape.maximum.toLong() - minimum
-            val editorStep = shape.editorStep.toLong().coerceAtLeast(1L)
-            val ticks = sliderMaximum(shape).toLong()
-            if (range <= 0) return 0
-            val maxIndex = (range + editorStep - 1) / editorStep
-            val index = ((value.toLong() - minimum).coerceAtLeast(0) + editorStep / 2) / editorStep
-            return ((index * ticks + maxIndex / 2) / maxIndex).toInt().coerceIn(0, ticks.toInt())
+            return mobileSettingSliderProgress(
+                shape.minimum,
+                shape.maximum,
+                shape.editorStep.coerceAtLeast(1).toUInt(),
+                value,
+            ).toInt()
         }
 
         private fun sliderValue(shape: MobileSettingControlDto.Number, progress: Int): Int {
-            val minimum = shape.minimum.toLong()
-            val range = shape.maximum.toLong() - minimum
-            val editorStep = shape.editorStep.toLong().coerceAtLeast(1L)
-            val ticks = sliderMaximum(shape).toLong()
-            val index = ((progress.toLong().coerceIn(0L, ticks) * ((range + editorStep - 1) / editorStep) + ticks / 2) / ticks)
-            return (minimum + index * editorStep).coerceAtMost(shape.maximum.toLong()).toInt()
+            val sliderMaximum = sliderMaximum(shape)
+            return mobileSettingSliderValue(
+                shape.minimum,
+                shape.maximum,
+                shape.editorStep.coerceAtLeast(1).toUInt(),
+                progress.coerceIn(0, sliderMaximum).toUShort(),
+            )
         }
 
         private fun step(shape: MobileSettingControlDto.Number, increasing: Boolean) {
             val precision = shape.precision.toInt()
-            val lower = shape.minimum.toLong()
-            val step = shape.step.toLong()
-            val editor = shape.editorStep.toLong()
-            if (step <= 0 || editor <= 0 || lower > shape.maximum) return
             val source = draft ?: state?.current
             if (source is MobileSettingValueDto.Disabled) {
                 edit(MobileSettingValueDto.Number(shape.minimum))
@@ -1999,22 +1999,14 @@ class SettingsPanel(
                 null,
                 -> return
             }
-            val offset = current.value.toLong() - lower
-            val last = (shape.maximum.toLong() - lower) / step
-            val representable = offset >= 0 && offset % step == 0L
-            val index = when {
-                !representable && increasing -> if (offset < 0) 0 else Math.floorDiv(offset + step - 1, step)
-                !representable -> if (offset <= 0) 0 else Math.floorDiv(offset - 1, step)
-                increasing -> {
-                    val target = offset + editor
-                    if (target <= 0) 0 else Math.floorDiv(target + step - 1, step)
-                }
-                else -> {
-                    val target = offset - editor
-                    if (target < 0) 0 else Math.floorDiv(target, step)
-                }
-            }
-            val next = (lower + index.coerceIn(0, last) * step).toInt()
+            val next = mobileSettingStepNumber(
+                shape.minimum,
+                shape.maximum,
+                shape.step.coerceAtLeast(1).toUInt(),
+                shape.editorStep.coerceAtLeast(1).toUInt(),
+                current.value,
+                increasing,
+            )
             edit(MobileSettingValueDto.Number(next))
             setNumericText(formatFixed(next, precision), force = true)
         }
@@ -2320,8 +2312,7 @@ class SettingsPanel(
     }
 
     private fun formatQuantity(raw: Int, descriptor: MobileSettingControlDto.Number): String {
-        val amount = BigDecimal.valueOf(raw.toLong(), descriptor.precision.toInt())
-        val number = amount.setScale(descriptor.precision.toInt(), RoundingMode.UNNECESSARY).toPlainString()
+        val number = formatFixed(raw, descriptor.precision.toInt())
         return number + unitSuffix(descriptor.unit)
     }
 
@@ -2353,10 +2344,11 @@ class SettingsPanel(
         return text
     }
 
-    private fun formatFixed(raw: Int, precision: Int) = BigDecimal.valueOf(raw.toLong(), precision).toPlainString()
-    private fun parseFixed(text: String, precision: Int): Int? = try {
-        BigDecimal(text).movePointRight(precision).setScale(0, RoundingMode.UNNECESSARY).intValueExact()
-    } catch (_: Exception) { null }
+    private fun formatFixed(raw: Int, precision: Int): String =
+        mobileSettingFormatFixed(raw, precision.coerceIn(0, 255).toUByte())
+
+    private fun parseFixed(text: String, precision: Int): Int? =
+        mobileSettingParseFixed(text, precision.coerceIn(0, 255).toUByte())
 
     private fun setChildrenEnabled(view: View, enabled: Boolean) {
         view.isEnabled = enabled

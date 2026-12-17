@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -113,7 +114,7 @@ class PermissionsPanel(
             setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28))
         }
         addView(page)
-        page.addView(HorizonScreenChrome.buildHeader(context, "Permissions", "On this phone", HorizonHeaderStyle.DETAIL), LinearLayout.LayoutParams(-1, -2).apply {
+        page.addView(HorizonScreenChrome.buildHeader(context, "Permissions", "On this phone", HorizonHeaderStyle.DETAIL), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             leftMargin = -ui.dp(20)
             rightMargin = -ui.dp(20)
         })
@@ -127,8 +128,8 @@ class PermissionsPanel(
         page.addView(permissionRow("permissions.notifications", R.string.more_permission_notifications, notificationsStatus) {
             if (hasNotificationPermission()) onOpenAppSettings() else onNotifications()
         })
-        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_permissions_summary)), LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
-        page.addView(HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.more_permission_open_settings), "permissions.open_settings") { onOpenAppSettings() }, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
+        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_permissions_summary)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(20) })
+        page.addView(HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.more_permission_open_settings), "permissions.open_settings") { onOpenAppSettings() }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
         refresh()
     }
 
@@ -154,8 +155,8 @@ class PermissionsPanel(
         val title = context.getString(titleRes)
         contentDescription = title
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        addView(ui.text(title, 16f, false), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(12) })
-        addView(statusView, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
+        addView(ui.text(title, 16f, false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(12) })
+        addView(statusView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
         addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
         foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
     }
@@ -227,12 +228,12 @@ class CommunityAccountPanel(
         }
         addView(page)
         page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.setup_account_section), "", HorizonHeaderStyle.DETAIL, onBack).apply {
-            layoutParams = LayoutParams(-1, -2).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
+            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
         })
-        page.addView(statusView, LayoutParams(-1, -2).apply { topMargin = ui.dp(12) })
-        page.addView(errorView, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
-        page.addView(reloadButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(14) })
-        page.addView(deleteButton, LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+        page.addView(statusView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
+        page.addView(errorView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
+        page.addView(reloadButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(14) })
+        page.addView(deleteButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         refresh()
     }
 
@@ -256,10 +257,10 @@ class PrivacySupportPanel(
         }
         addView(page)
         page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.more_privacy_support), "", HorizonHeaderStyle.DETAIL, onBack).apply {
-            layoutParams = LayoutParams(-1, -2).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
+            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
         })
         page.addView(ui.space(12))
-        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_privacy_support_summary)), LayoutParams(-1, -2))
+        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_privacy_support_summary)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         page.addView(ui.space(20))
 
         val privacy = ui.navigationRow(context.getString(R.string.setup_privacy), CutoutSymbol.INFO) {
@@ -268,9 +269,9 @@ class PrivacySupportPanel(
         val support = ui.navigationRow(context.getString(R.string.setup_support), CutoutSymbol.SIGNAL) {
             onOpenUrl("https://cutout.lol/support")
         }.apply { tag = "privacy_support.support" }
-        page.addView(privacy, LayoutParams(-1, -2))
-        page.addView(ui.divider(), LayoutParams(-1, ui.dp(1)))
-        page.addView(support, LayoutParams(-1, -2))
+        page.addView(privacy, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        page.addView(ui.divider(), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1)))
+        page.addView(support, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 }
 

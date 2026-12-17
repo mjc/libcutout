@@ -46,13 +46,23 @@ import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
 import uniffi.cutout_mobile_ffi.MobileSpeedColoredRouteSegmentDto
 import uniffi.cutout_mobile_ffi.MobileTransportWriteLimitDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingCommandStatusDto
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
+import uniffi.cutout_mobile_ffi.mobileMelkCommandStatus
+import uniffi.cutout_mobile_ffi.mobileMelkMusicEffects
 import uniffi.cutout_mobile_ffi.mobileMapChargingSpotsGeojson
 import uniffi.cutout_mobile_ffi.mobileMapPointGeojson
 import uniffi.cutout_mobile_ffi.mobileMapRouteEndpointsGeojson
 import uniffi.cutout_mobile_ffi.mobileMapRouteProjectionGeojson
 import uniffi.cutout_mobile_ffi.mobileMapRouteSingletonsGeojson
 import uniffi.cutout_mobile_ffi.mobileMapSpeedSegmentsGeojson
+import uniffi.cutout_mobile_ffi.mobileSettingFormatFixed
+import uniffi.cutout_mobile_ffi.mobileSettingKphToMmPerS
+import uniffi.cutout_mobile_ffi.mobileSettingParseFixed
+import uniffi.cutout_mobile_ffi.mobileSettingSliderMaximum
+import uniffi.cutout_mobile_ffi.mobileSettingSliderProgress
+import uniffi.cutout_mobile_ffi.mobileSettingSliderValue
+import uniffi.cutout_mobile_ffi.mobileSettingStepNumber
 import uniffi.cutout_mobile_ffi.openRideDatabase
 
 class MobileFfiTest {
@@ -80,6 +90,33 @@ class MobileFfiTest {
 
     @Test
     fun productionSessionReplayAndStaleCallbacks() = checkProductionSessionReplay()
+
+    @Test
+    fun numericSettingHelpersRoundTripThroughFfi() {
+        assertEquals("0.05", mobileSettingFormatFixed(5, 2U))
+        assertEquals("-12.0", mobileSettingFormatFixed(-120, 1U))
+        assertEquals(-120, mobileSettingParseFixed(" -12.0 ", 1U))
+        assertNull(mobileSettingParseFixed("1.25", 1U))
+
+        assertEquals(34.toUShort(), mobileSettingSliderMaximum(0, 100, 3U))
+        assertEquals(5.toUShort(), mobileSettingSliderProgress(0, 100, 10U, 50))
+        assertEquals(50, mobileSettingSliderValue(0, 100, 10U, 5.toUShort()))
+        assertEquals(50, mobileSettingStepNumber(50, 1_000, 10U, 50U, null, true))
+        assertEquals(20, mobileSettingStepNumber(0, 100, 10U, 3U, 18, true))
+        assertEquals(500, mobileSettingKphToMmPerS(18, 1U))
+    }
+
+    @Test
+    fun melkStatusAndMusicEffectsRoundTripThroughFfi() {
+        assertEquals(MobileMelkLightingCommandStatusDto.IDLE, mobileMelkCommandStatus(0.toUByte()))
+        assertEquals(MobileMelkLightingCommandStatusDto.REQUESTED, mobileMelkCommandStatus(1.toUByte()))
+        assertEquals(MobileMelkLightingCommandStatusDto.CONFIRMED, mobileMelkCommandStatus(2.toUByte()))
+        assertEquals(MobileMelkLightingCommandStatusDto.UNCONFIRMED, mobileMelkCommandStatus(99.toUByte()))
+
+        val effects = mobileMelkMusicEffects()
+        assertEquals(8, effects.size)
+        assertTrue(effects.all { it.key.startsWith("lighting.music.effect.") })
+    }
 
     @Test
     fun deviceSessionCockpitTrackingAndResets() {

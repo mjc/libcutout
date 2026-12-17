@@ -34,9 +34,12 @@ import uniffi.cutout_mobile_ffi.MobileMelkLightingPatternDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingRestoreStateDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionCore
 import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionStateDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingCommandStatusDto
 import uniffi.cutout_mobile_ffi.MobileMelkScheduleDto
 import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
 import uniffi.cutout_mobile_ffi.mobileMelkLightingPatternCatalog
+import uniffi.cutout_mobile_ffi.mobileMelkCommandStatus
+import uniffi.cutout_mobile_ffi.mobileMelkMusicEffects
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.PI
@@ -89,7 +92,7 @@ class LightingPanel(
     private var pendingSchedule: MobileMelkScheduleDto? = null
     private var confirmedSchedule: MobileMelkScheduleDto? = null
     private var scheduleError: String? = null
-    private var lastObservedCommandStatus: Int = 0
+    private var lastObservedCommandStatus = MobileMelkLightingCommandStatusDto.IDLE
 
     private data class ColorSwatch(
         val key: String,
@@ -157,14 +160,20 @@ class LightingPanel(
             return
         }
         val snapshot = value.snapshot
-        val commandStatus = snapshot.commandStatus.toInt()
+        val commandStatus = mobileMelkCommandStatus(snapshot.commandStatus)
         if (commandStatus != lastObservedCommandStatus) {
-            if (commandStatus == COMMAND_CONFIRMED && pendingSchedule != null) {
-                confirmedSchedule = pendingSchedule
-                pendingSchedule = null
-                scheduleError = null
-            } else if (commandStatus == COMMAND_UNCONFIRMED && pendingSchedule != null) {
-                scheduleError = ui.label("lighting.error.schedule_failed")
+            when (commandStatus) {
+                MobileMelkLightingCommandStatusDto.CONFIRMED -> if (pendingSchedule != null) {
+                    confirmedSchedule = pendingSchedule
+                    pendingSchedule = null
+                    scheduleError = null
+                }
+                MobileMelkLightingCommandStatusDto.UNCONFIRMED -> if (pendingSchedule != null) {
+                    scheduleError = ui.label("lighting.error.schedule_failed")
+                }
+                MobileMelkLightingCommandStatusDto.IDLE,
+                MobileMelkLightingCommandStatusDto.REQUESTED,
+                -> Unit
             }
             lastObservedCommandStatus = commandStatus
         }
@@ -304,9 +313,9 @@ class LightingPanel(
     private fun renderReadyControls(value: LightingPresentation) {
         val state = value.requested ?: value.confirmed ?: defaultReadyState()
         val confirmed = value.confirmed
-        val commandStatus = value.snapshot.commandStatus.toInt()
-        val anyPending = commandStatus == COMMAND_REQUESTED ||
-            commandStatus == COMMAND_UNCONFIRMED ||
+        val commandStatus = mobileMelkCommandStatus(value.snapshot.commandStatus)
+        val anyPending = commandStatus == MobileMelkLightingCommandStatusDto.REQUESTED ||
+            commandStatus == MobileMelkLightingCommandStatusDto.UNCONFIRMED ||
             confirmed == null ||
             confirmed != state
 
@@ -415,7 +424,7 @@ class LightingPanel(
                     tag = "lighting.preview_notice"
                     background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
                     setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-                    val notice = if (commandStatus == COMMAND_UNCONFIRMED) {
+                    val notice = if (commandStatus == MobileMelkLightingCommandStatusDto.UNCONFIRMED) {
                         context.getString(R.string.lighting_unconfirmed_note)
                     } else {
                         context.getString(R.string.lighting_preview_only_note)
@@ -609,10 +618,10 @@ class LightingPanel(
 
     private fun renderMusic(parent: LinearLayout, state: MobileMelkLightingRestoreStateDto, pending: Boolean) {
         val playback = state.playback as? MobileLightingPlaybackDto.Music
-        val effects = MUSIC_EFFECT_KEYS.mapIndexed { index, key -> index to ui.label("lighting.music.effect.$key") }
+        val effects = mobileMelkMusicEffects().map { effect -> effect.id.toInt() to ui.label(effect.key) }
         parent.addView(ui.row().apply {
             tag = "lighting.music.selector"
-            val activeName = playback?.let { effect -> effects.getOrNull(effect.effect.toInt())?.second }
+            val activeName = playback?.let { effect -> effects.firstOrNull { it.first == effect.effect.toInt() }?.second }
                 ?: ui.label("lighting.music.effect")
             addView(ui.text(activeName, 15f, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(statusBadge(pending, "lighting.music.status"))
@@ -627,7 +636,7 @@ class LightingPanel(
                         .setItems(effects.map { it.second }.toTypedArray()) { _, which ->
                             val sensitivity = playback?.sensitivity ?: 50u
                             selectedMode = LightingMode.MUSIC
-                            client.applyPlayback(MobileLightingPlaybackDto.Music(effects[which].first.toUByte(), sensitivity))
+                            client.applyPlayback(MobileLightingPlaybackDto.Music(effects[which].first.coerceIn(0, 255).toUByte(), sensitivity))
                         }
                         .setNegativeButton(android.R.string.cancel, null),
                 )
@@ -656,12 +665,12 @@ class LightingPanel(
     }
 
     private fun isFieldPending(
-        commandStatus: Int,
+        commandStatus: MobileMelkLightingCommandStatusDto,
         confirmed: MobileMelkLightingRestoreStateDto?,
         matchesConfirmed: (MobileMelkLightingRestoreStateDto) -> Boolean,
     ): Boolean {
-        if (commandStatus == COMMAND_REQUESTED) return true
-        if (confirmed == null) return commandStatus == COMMAND_UNCONFIRMED
+        if (commandStatus == MobileMelkLightingCommandStatusDto.REQUESTED) return true
+        if (confirmed == null) return commandStatus == MobileMelkLightingCommandStatusDto.UNCONFIRMED
         return !matchesConfirmed(confirmed)
     }
 
@@ -782,7 +791,7 @@ class LightingPanel(
         parent.addView(slider)
     }
 
-    private fun renderScheduleRow(parent: LinearLayout, commandStatus: Int) {
+    private fun renderScheduleRow(parent: LinearLayout, commandStatus: MobileMelkLightingCommandStatusDto) {
         val scheduleSummary = when {
             pendingSchedule != null -> formatScheduleSummary(pendingSchedule, R.string.lighting_status_pending)
             confirmedSchedule != null -> formatScheduleSummary(confirmedSchedule, R.string.lighting_schedule_confirmed_session)
@@ -907,7 +916,7 @@ class LightingPanel(
             }.apply { tag = "lighting.schedule.apply" },
         )
         parent.addView(editor)
-        if (commandStatus == COMMAND_REQUESTED && pendingSchedule != null) {
+        if (commandStatus == MobileMelkLightingCommandStatusDto.REQUESTED && pendingSchedule != null) {
             parent.addView(ui.space(4))
             parent.addView(statusBadge(true, "lighting.schedule.status"))
         }
@@ -1211,14 +1220,6 @@ class LightingPanel(
     }
 
     private companion object {
-        const val COMMAND_REQUESTED = 1
-        const val COMMAND_CONFIRMED = 2
-        const val COMMAND_UNCONFIRMED = 3
-
-        val MUSIC_EFFECT_KEYS = listOf(
-            "flow_flash", "flash", "rainbow", "snake", "rainbow_2", "pulse", "flow", "pulse_2",
-        )
-
         val SWATCHES = listOf(
             ColorSwatch("peach", R.string.lighting_swatch_peach, 255, 142, 83),
             ColorSwatch("pink", R.string.lighting_swatch_pink, 255, 158, 187),

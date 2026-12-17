@@ -131,9 +131,14 @@ class RideForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val snapshot = app.latestRide.snapshot
         val stateText = snapshot?.takeIf { it.liveActivityStatistics != null }?.let { getString(when (it.state) {
+            uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.DRAFT -> R.string.ride_recording_active
+            uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.ACTIVE -> R.string.ride_recording_active
             uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.PAUSED -> R.string.ride_notification_paused
+            uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.STOPPED -> R.string.ride_recording_active
             uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.INTERRUPTED -> R.string.ride_notification_interrupted
-            else -> R.string.ride_recording_active
+            uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.DISCARDED -> R.string.ride_recording_active
+            uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.SAVED -> R.string.ride_recording_active
+            uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.IMPORTED -> R.string.ride_recording_active
         }) }
             ?: app.bluetooth.latestPresentation.session?.identity?.model
             ?: getString(R.string.app_name)

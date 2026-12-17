@@ -28,6 +28,7 @@ import uniffi.cutout_mobile_ffi.MobileBluetoothUuid
 import uniffi.cutout_mobile_ffi.MobileLightingPlaybackDto
 import uniffi.cutout_mobile_ffi.MobileMelkClockDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingCharacteristicEvidenceDto
+import uniffi.cutout_mobile_ffi.MobileMelkLightingCommandStatusDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingRestoreStateDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionActionDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionCandidateDto
@@ -46,6 +47,7 @@ import uniffi.cutout_mobile_ffi.MobileRgbLightingConnectionStateDto
 import uniffi.cutout_mobile_ffi.MobileRgbLightingPartialStateDto
 import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
 import uniffi.cutout_mobile_ffi.mobileMelkLightingCapabilitiesFingerprint
+import uniffi.cutout_mobile_ffi.mobileMelkCommandStatus
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -414,12 +416,24 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
             if (snapshot.state == MobileMelkLightingSessionStateDto.Ready) snapshot.platformIdentifier?.let(::ensureRecord)
             if (snapshot.state == MobileMelkLightingSessionStateDto.Disconnected || snapshot.state is MobileMelkLightingSessionStateDto.Failed || snapshot.state is MobileMelkLightingSessionStateDto.Retrying) {
                 restoreAttempted = false
-                if (snapshot.commandStatus.toInt() == 3) markUnconfirmed()
+                when (mobileMelkCommandStatus(snapshot.commandStatus)) {
+                    MobileMelkLightingCommandStatusDto.UNCONFIRMED -> markUnconfirmed()
+                    MobileMelkLightingCommandStatusDto.IDLE,
+                    MobileMelkLightingCommandStatusDto.REQUESTED,
+                    MobileMelkLightingCommandStatusDto.CONFIRMED,
+                    -> Unit
+                }
                 record?.setConnection(MobileRgbLightingConnectionStateDto.DISCONNECTED)
             }
             if (event is MobileMelkLightingSessionEventDto.Notification) {
                 core.drainNotifications().forEach { bytes -> Log.d(TAG, "FFF4 notification received (${bytes.size} bytes)") }
-                when (core.snapshot().commandStatus.toInt()) { 2 -> confirmPending(); 3 -> markUnconfirmed() }
+                when (mobileMelkCommandStatus(core.snapshot().commandStatus)) {
+                    MobileMelkLightingCommandStatusDto.CONFIRMED -> confirmPending()
+                    MobileMelkLightingCommandStatusDto.UNCONFIRMED -> markUnconfirmed()
+                    MobileMelkLightingCommandStatusDto.IDLE,
+                    MobileMelkLightingCommandStatusDto.REQUESTED,
+                    -> Unit
+                }
             }
             execute(core.drainActions()); publish()
         } catch (error: Exception) { fail("Rust lighting session rejected an event", error) }
