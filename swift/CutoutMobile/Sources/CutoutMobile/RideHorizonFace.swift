@@ -1125,7 +1125,7 @@ public struct RideHorizonBackdrop: View, Equatable {
     public var chargeProgressPercent: Int?
     public var chargeSparkActive: Bool
     public var isRestoringColor: Bool
-    @State private var animatedChargeFraction: Double = 0
+    @State private var animatedChargeFraction: Double? = nil
     @State private var colorSaturation: Double = 1.0
 
     public init(
@@ -1710,10 +1710,8 @@ public struct RideHorizonBackdrop: View, Equatable {
                     with: .color(Color(red: 0x18 / 255.0, green: 0x15 / 255.0, blue: 0x27 / 255.0).opacity(0.65)),
                     style: StrokeStyle(lineWidth: 6 * uniformScale, lineCap: .round, lineJoin: .round)
                 )
-                let fraction =
-                    reduceMotion
-                    ? Double(max(0, min(100, chargeProgressPercent ?? 0))) / 100.0
-                    : animatedChargeFraction
+                let targetFraction = Double(max(0, min(100, chargeProgressPercent ?? 0))) / 100.0
+                let fraction = reduceMotion ? targetFraction : (animatedChargeFraction ?? targetFraction)
                 let aquaColor = Color(red: 0x86 / 255.0, green: 0xFF / 255.0, blue: 0xE1 / 255.0)
                 if fraction > 0.001 {
                     let litRoad = geometry.trailGlowPath.trimmedPath(from: 0, to: fraction).applying(ridgeTransform)
@@ -2372,38 +2370,60 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 * glowRevealFraction
                             guard level > 0 else { continue }
                             let activePath = path.trimmedPath(from: 0, to: level).applying(transform)
+                            let gradStartX = index == 0 ? 0.0 : (390.0 - 183.0 * level) * scaleX
+                            let gradEndX = index == 0 ? 183.0 * level * scaleX : 390.0 * scaleX
                             let palette = RideHorizonSceneColors.resolve(scene)
-                            let glow = Gradient(stops: [
-                                .init(
-                                    color: Color(red: 0xef / 255, green: 0x60 / 255, blue: 0x3e / 255), location: 0),
-                                .init(color: palette.accent, location: 0.6),
-                                .init(color: Color(red: 1, green: 0xf5 / 255, blue: 0xcc / 255), location: 1),
-                            ])
+                            let glow = Gradient(
+                                stops: index == 0
+                                    ? [
+                                        .init(
+                                            color: Color(red: 0xef / 255, green: 0x60 / 255, blue: 0x3e / 255),
+                                            location: 0),
+                                        .init(color: palette.accent, location: 0.6),
+                                        .init(color: Color(red: 1, green: 0xf5 / 255, blue: 0xcc / 255), location: 1),
+                                    ]
+                                    : [
+                                        .init(color: Color(red: 1, green: 0xf5 / 255, blue: 0xcc / 255), location: 0),
+                                        .init(color: palette.accent, location: 0.4),
+                                        .init(
+                                            color: Color(red: 0xef / 255, green: 0x60 / 255, blue: 0x3e / 255),
+                                            location: 1),
+                                    ])
                             context.drawLayer { layer in
+                                layer.opacity = 0.2 + 0.55 * level
                                 layer.addFilter(.blur(radius: 5 * scaleX))
                                 layer.stroke(
                                     activePath,
                                     with: .linearGradient(
                                         glow,
-                                        startPoint: CGPoint(
-                                            x: activePath.boundingRect.minX, y: activePath.boundingRect.midY),
-                                        endPoint: CGPoint(
-                                            x: activePath.boundingRect.maxX, y: activePath.boundingRect.midY)),
+                                        startPoint: CGPoint(x: gradStartX, y: 0),
+                                        endPoint: CGPoint(x: gradEndX, y: 0)),
                                     style: StrokeStyle(lineWidth: (12 + 18 * level) * scaleX, lineCap: .round))
                             }
-                            context.stroke(
-                                activePath,
-                                with: .linearGradient(
-                                    glow, startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: size.width, y: 0)),
-                                style: StrokeStyle(lineWidth: (3 + 8 * level) * scaleX, lineCap: .round))
-                            for (ripple, offset) in [(0.90, 10.0), (0.81, 17.0), (0.72, 24.0)] {
+                            context.drawLayer { layer in
+                                layer.opacity = 0.65 + 0.35 * level
+                                layer.stroke(
+                                    activePath,
+                                    with: .linearGradient(
+                                        glow,
+                                        startPoint: CGPoint(x: gradStartX, y: 0),
+                                        endPoint: CGPoint(x: gradEndX, y: 0)),
+                                    style: StrokeStyle(lineWidth: (3 + 8 * level) * scaleX, lineCap: .round))
+                            }
+                            for (i, pair) in [(0.90, 10.0), (0.81, 17.0), (0.72, 24.0)].enumerated() {
+                                let (ripple, offset) = pair
                                 let echo = path.trimmedPath(from: 0, to: min(1, level * ripple)).applying(
                                     CGAffineTransform(translationX: 0, y: offset).concatenating(transform))
-                                context.stroke(
-                                    echo,
-                                    with: .linearGradient(
-                                        glow, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)),
-                                    style: StrokeStyle(lineWidth: 2 * scaleX, lineCap: .round))
+                                context.drawLayer { layer in
+                                    layer.opacity = (0.8 * level) / Double(1 + i)
+                                    layer.stroke(
+                                        echo,
+                                        with: .linearGradient(
+                                            glow,
+                                            startPoint: CGPoint(x: gradStartX, y: 0),
+                                            endPoint: CGPoint(x: gradEndX, y: 0)),
+                                        style: StrokeStyle(lineWidth: 2 * scaleX, lineCap: .round))
+                                }
                             }
                         }
                         let verticalOffset = size.height - 470 * scaleY
@@ -2435,17 +2455,17 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 active
                                 ? Color(red: 0x21 / 255, green: 0x15 / 255, blue: 0x22 / 255) : cream
                             let marker = Text(title)
-                                .font(.system(size: 12 * scaleX, weight: .bold))
+                                .font(.system(size: 17 * scaleX, weight: .bold))
                                 .foregroundColor(markerColor)
                             context.draw(marker, at: center)
                         }
                         let captionText = contactText(state.contactSummary)
                         let caption = Text(captionText)
-                            .font(.system(size: 11 * scaleX, weight: .semibold))
+                            .font(.system(size: 16 * scaleX, weight: .semibold))
                             .foregroundColor(cream)
-                        let captionPoint = CGPoint(x: 195 * scaleX, y: 432 * scaleY + verticalOffset)
+                        let captionPoint = CGPoint(x: 195 * scaleX, y: 426 * scaleY + verticalOffset)
                         let outline = Text(captionText)
-                            .font(.system(size: 11 * scaleX, weight: .semibold))
+                            .font(.system(size: 16 * scaleX, weight: .semibold))
                             .foregroundColor(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255))
                         for offset in [
                             CGPoint(x: -1, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 0, y: -1), CGPoint(x: 0, y: 1),
@@ -2493,15 +2513,16 @@ private struct HorizonChargingArcView: View {
     let percent: Int
     let trackColor: Color
     let progressColor: Color
-    @State private var animatedFraction: Double = 0
+    @State private var animatedFraction: Double? = nil
 
     var body: some View {
         GeometryReader { proxy in
             let w = max(proxy.size.width, 1)
             let h = max(proxy.size.height, 1)
-            let scale = min(w / 390.0, h / 210.0)
+            let scale = min(w / 390.0, h / 185.0)
             let radius = 150.0 * scale
-            let center = CGPoint(x: w * 0.5, y: h * 0.88 + 38.4057 * scale)
+            let arcEndY = 123.0 * scale
+            let center = CGPoint(x: w * 0.5, y: arcEndY + 38.4057 * scale)
             let startDeg = 194.8395
             let endDeg = 345.1605
             let arc = Path { path in
@@ -2518,9 +2539,10 @@ private struct HorizonChargingArcView: View {
                     }
                 }
             }
+            let targetFraction = Double(max(0, min(100, percent))) / 100.0
+            let activeFraction = reduceMotion ? targetFraction : (animatedFraction ?? targetFraction)
             ZStack {
                 arc.stroke(trackColor, style: StrokeStyle(lineWidth: max(2.5, 4 * scale), lineCap: .round))
-                let activeFraction = reduceMotion ? Double(max(0, min(100, percent))) / 100.0 : animatedFraction
                 if activeFraction > 0.001 {
                     arc.trimmedPath(from: 0, to: activeFraction)
                         .stroke(progressColor, style: StrokeStyle(lineWidth: max(3, 5 * scale), lineCap: .round))
@@ -2731,7 +2753,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 } ?? geometry.size.height
             let landscape =
                 verticalSizeClass == .compact
-                || (verticalSizeClass == nil && geometry.size.width > geometry.size.height)
+                || geometry.size.width > geometry.size.height * 1.15
 
             ZStack(alignment: .top) {
                 if landscape {
@@ -2820,6 +2842,24 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let speedPointSize: CGFloat =
             dynamicTypeSize.isAccessibilitySize ? 52 : min(92, max(58, scenicHeight * 0.30))
 
+        let metricsColumn = VStack(alignment: .leading, spacing: 10) {
+            primaryInstrumentPair(compact: true)
+
+            Rectangle()
+                .fill(Self.horizonHairline)
+                .frame(height: 1)
+                .accessibilityHidden(true)
+
+            secondaryMetricsRow(compact: true)
+
+            if hasFooter {
+                footer
+            }
+        }
+        .padding(.top, 8)
+        .padding(.trailing, 16)
+        .padding(.bottom, 12)
+
         return HStack(alignment: .top, spacing: 18) {
             scenicHeaderSection(
                 scenicHeight: scenicHeight,
@@ -2830,26 +2870,15 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             .frame(width: scenicWidth, height: scenicHeight)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
-                    primaryInstrumentPair(compact: true)
-
-                    Rectangle()
-                        .fill(Self.horizonHairline)
-                        .frame(height: 1)
-                        .accessibilityHidden(true)
-
-                    secondaryMetricsRow(compact: true)
-
-                    if hasFooter {
-                        footer
-                    }
+            if dynamicTypeSize.isAccessibilitySize || hasFooter {
+                ScrollView(.vertical, showsIndicators: false) {
+                    metricsColumn
                 }
-                .padding(.top, 8)
-                .padding(.trailing, 16)
-                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity, maxHeight: visibleHeight, alignment: .top)
+            } else {
+                metricsColumn
+                    .frame(maxWidth: .infinity, maxHeight: visibleHeight, alignment: .top)
             }
-            .frame(maxWidth: .infinity, maxHeight: visibleHeight, alignment: .top)
         }
         .frame(width: width, height: visibleHeight, alignment: .top)
     }
@@ -2969,9 +2998,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let percent = batteryPercent.map { max(0, min(100, $0)) }
         let percentText = percent.map { "\($0)%" } ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
         let title = operatingProjection?.displayText ?? (percent == 100 ? "Battery full" : "Charging")
-        let pointSize: CGFloat = dynamicTypeSize.isAccessibilitySize ? 52 : (compact ? 82 : (percent == 100 ? 90 : 102))
+        let pointSize: CGFloat = dynamicTypeSize.isAccessibilitySize ? 52 : (compact ? 74 : (percent == 100 ? 86 : 98))
+        let heroHeight: CGFloat = compact ? 150 : 185
 
-        return ZStack {
+        return ZStack(alignment: .top) {
             HorizonChargingArcView(
                 percent: percent ?? 0,
                 trackColor: heroInk.opacity(0.19),
@@ -2991,7 +3021,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     .contentTransition(.identity)
 
                 Text(title)
-                    .font(.system(size: compact ? 18 : 23, weight: .semibold))
+                    .font(.system(size: compact ? 17 : 22, weight: .semibold))
                     .tracking(-0.3)
                     .foregroundStyle(heroInk)
                     .shadow(
@@ -3001,9 +3031,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     )
                     .lineLimit(1)
             }
-            .padding(.top, compact ? 10 : 16)
+            .padding(.top, compact ? 30 : 38)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: heroHeight)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityValue(percentText)
