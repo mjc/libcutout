@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -34,6 +35,7 @@ import java.io.File
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
 import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
@@ -470,6 +472,7 @@ class RideHistoryPanel(
     fun dispose() {
         clearRidePhotos()
         cancelRideVideoExport()
+        rideVideoDialog?.dismiss()
         searchRunnable?.let(::removeCallbacks)
         searchRunnable = null
     }
@@ -1007,7 +1010,12 @@ class RideHistoryPanel(
             }
             val radius = routePreferences.radiiMeters.getOrNull(radiusPicker.selectedItemPosition)
                 ?: routePreferences.defaultRadiusMeters
-            trimmedRoute = try { trimShareRoute(routePoints, radius) } catch (_: Exception) { null }
+            trimmedRoute = try {
+                trimShareRoute(routePoints, radius)
+            } catch (error: Exception) {
+                logRideHistoryFailure("trim share route", error)
+                null
+            }
             routePreview.visibility = if (trimmedRoute?.geoJson != null) View.VISIBLE else View.GONE
             routePreview.setRoute(trimmedRoute?.points.orEmpty())
             routePreviewStatus.text = if (trimmedRoute?.geoJson == null) {
@@ -1138,7 +1146,10 @@ class RideHistoryPanel(
                 Thread({
                     val bitmap = try {
                         RideVideoExport(context).previewAligned(uri, position, offsetMs, previewHandle, previewGauges)
-                    } catch (_: Exception) { null }
+                    } catch (error: Exception) {
+                        logRideHistoryFailure("render ride video preview", error)
+                        null
+                    }
                     mainHandler.post {
                         previewRunning = false
                         if (dismissed) {
@@ -1229,15 +1240,21 @@ class RideHistoryPanel(
             }
             try {
                 RideVideoExport(context).share(file)
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                logRideHistoryFailure("share ride video", error)
                 file.delete()
                 android.widget.Toast.makeText(context, R.string.ride_video_share_failed, android.widget.Toast.LENGTH_LONG).show()
             }
         }
-        if (sourceUri == null) {
-            exporter.generate(handle, timeline, gauges, canceled, onProgress, sharedRoute, onComplete)
-        } else {
-            exporter.generateImported(sourceUri, offsetMs, handle, timeline, gauges, canceled, onProgress, sharedRoute, onComplete)
+        try {
+            if (sourceUri == null) {
+                exporter.generate(handle, timeline, gauges, canceled, onProgress, sharedRoute, onComplete)
+            } else {
+                exporter.generateImported(sourceUri, offsetMs, handle, timeline, gauges, canceled, onProgress, sharedRoute, onComplete)
+            }
+        } catch (error: Exception) {
+            logRideHistoryFailure("start ride video export", error)
+            onComplete(null)
         }
     }
 
@@ -1334,7 +1351,8 @@ class RideHistoryPanel(
                 ?: routePrivacy.defaultRadiusMeters
             trimmedRoute = try {
                 trimShareRoute(routePoints, radius)
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                logRideHistoryFailure("trim share route", error)
                 null
             }
             val points = trimmedRoute?.points.orEmpty()
@@ -1433,9 +1451,14 @@ class RideHistoryPanel(
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 .apply { clipData = ClipData.newRawUri(context.getString(R.string.ride_share_route_file), uri) }
             context.startActivity(Intent.createChooser(send, context.getString(R.string.ride_map_share)))
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            logRideHistoryFailure("share ride route", error)
             android.widget.Toast.makeText(context, R.string.ride_share_route_failed, android.widget.Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun logRideHistoryFailure(operation: String, error: Exception) {
+        if (error !is CancellationException) Log.w("RideHistoryPanel", "$operation failed", error)
     }
 
     private fun renderMusic(ride: MobileRideRecordDto, state: RideHistoryState): List<MobileRideDetailListeningEventInputDto> {

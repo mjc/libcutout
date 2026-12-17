@@ -22,6 +22,8 @@ import uniffi.cutout_mobile_ffi.MobileRiderDashboardMetricDescriptorDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.displayedPackCurrents
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
+import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
+import uniffi.cutout_mobile_ffi.rideVoltageDisplay
 import java.util.Locale
 
 /** Rust-projected pack/BMS readings with Horizon overview, cell map, and group-detail flow. */
@@ -359,13 +361,13 @@ class PackPanel(
             val tempCard = card()
             snapshot.temperatures.indices.forEach { index ->
                 metric(tempCard, context.getString(R.string.pack_sensor, index + 1)) {
-                    bms?.temperatures?.getOrNull(index)?.let { number(it.value.value.toDouble() / 1000, 1) + " °C" }
+                    bms?.temperatures?.getOrNull(index)?.let { "${rideTemperatureDisplay(it.value.value).text} °C" }
                 }
             }
         } else if (snapshot.highestTemperature != null) {
             val c = card()
             metric(c, context.getString(R.string.temperature)) {
-                bms?.highestTemperature?.let { number(it.value.value.toDouble() / 1000, 1) + " °C" }
+                bms?.highestTemperature?.let { "${rideTemperatureDisplay(it.value.value).text} °C" }
             }
         }
         if (snapshot.groups.isNotEmpty() || (snapshot.topology.seriesGroupCount?.toInt() ?: 0) > 0) {
@@ -415,7 +417,7 @@ class PackPanel(
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         statsRow.addView(summaryColumn(resolveString(context, "pack_temp_short", "Temp"), "pack.overview.temp") {
             val temp = bms?.highestTemperature ?: bms?.temperatures?.maxByOrNull { it.value.value }
-            temp?.let { number(it.value.value.toDouble() / 1000, 0) + "°C" }
+            temp?.let { "${rideTemperatureDisplay(it.value.value).text}°C" }
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         hero.addView(statsRow, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
         hero.addView(HorizonScreenChrome.buildDivider(context))
@@ -429,7 +431,7 @@ class PackPanel(
                 ?: controllerBatteryText()
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(summaryColumn(context.getString(R.string.voltage), "pack.metric.${context.getString(R.string.voltage)}") {
-            (snapshot?.voltage?.value?.value ?: telemetry?.voltage?.value?.value)?.let { number(it.toDouble() / 1000, 1) + " V" }
+            (snapshot?.voltage?.value?.value ?: telemetry?.voltage?.value?.value)?.let { "${rideVoltageDisplay(it).text} V" }
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         page.addView(row)
         page.addView(HorizonScreenChrome.buildDivider(context))
@@ -660,7 +662,7 @@ class PackPanel(
 
         if (selected.temperature != null) {
             metric(card, context.getString(R.string.temperature)) {
-                current()?.temperature?.let { number(it.value.value.toDouble() / 1000, 1) + " °C" }
+                current()?.temperature?.let { "${rideTemperatureDisplay(it.value.value).text} °C" }
             }
         }
         if (selected.resistance != null) {

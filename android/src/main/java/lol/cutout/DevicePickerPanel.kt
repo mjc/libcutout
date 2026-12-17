@@ -676,7 +676,7 @@ class DevicePickerPanel(
         val vehicleName = ride.associatedVehicleName?.takeIf(String::isNotBlank)
             ?: ride.candidateVehicleName?.takeIf(String::isNotBlank)
         lastRideTitle.text = if (vehicleName != null) "$recorded · $vehicleName" else recorded
-        val distanceText = RideMetricFormatting.distance(appContext, ride.summary.distanceMillimetres.toDouble() / 1000.0)
+        val distanceText = RideMetricFormatting.rideDistance(appContext, ride.summary.distanceMillimetres, useMetricUnits = true)
         val durationText = when (val elapsed = ride.summary.elapsedTime) {
             is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
             is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
@@ -1593,7 +1593,7 @@ class DevicePickerPanel(
 
             val odoMm = vehicle.lastOdometerMm
             if (odoMm != null) {
-                val formattedDistance = RideMetricFormatting.distance(appContext, odoMm.toDouble() / 1_000.0)
+                val formattedDistance = RideMetricFormatting.rideDistance(appContext, odoMm, useMetricUnits = true)
                 odometerView.text = appContext.getString(R.string.garage_odometer, formattedDistance)
                 odometerView.visibility = View.VISIBLE
             } else {
@@ -1710,7 +1710,7 @@ class DevicePickerPanel(
                         addView(buildPairRow("Model", vehicle.displayName))
                     }
                     vehicle.lastOdometerMm?.let { odoMm ->
-                        val formattedDistance = RideMetricFormatting.distance(appContext, odoMm.toDouble() / 1_000.0)
+                        val formattedDistance = RideMetricFormatting.rideDistance(appContext, odoMm, useMetricUnits = true)
                         addView(buildPairRow("Odometer", formattedDistance))
                     }
                     addView(

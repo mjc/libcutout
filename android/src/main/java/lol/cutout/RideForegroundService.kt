@@ -143,7 +143,7 @@ class RideForegroundService : Service() {
             .setCategory(Notification.CATEGORY_SERVICE).setOnlyAlertOnce(true)
         snapshot?.liveActivityStatistics?.let { statistics ->
             val metrics = getString(R.string.ride_notification_metrics,
-                RideMetricFormatting.distance(this, statistics.distanceMillimetres.toDouble() / 1000.0),
+                RideMetricFormatting.rideDistance(this, statistics.distanceMillimetres, useMetricUnits = true),
                 RideMetricFormatting.duration(statistics.durationMilliseconds))
             builder.setContentTitle(stateText).setContentText(metrics)
                 .setStyle(Notification.BigTextStyle().bigText(metrics))
