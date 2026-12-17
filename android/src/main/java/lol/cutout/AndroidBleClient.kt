@@ -10,7 +10,6 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
-import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -23,6 +22,7 @@ import android.os.SystemClock
 import android.util.Log
 import java.util.UUID
 import java.security.SecureRandom
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
@@ -100,16 +100,20 @@ class AndroidBleClient(
     private val context: Context,
     private val onSessionObservation: (BlePresentation, CutoutSessionStateHandle) -> Unit = { _, _ -> },
 ) {
-    private val ownerThread = HandlerThread("CutoutBluetooth").apply { start() }
+    private val ownerThread = HandlerThread("CutoutBluetooth").apply {
+        isDaemon = true
+        start()
+    }
     private val owner = Handler(ownerThread.looper)
-    private val chargeEstimates by lazy(LazyThreadSafetyMode.NONE) { ChargeEstimateRuntime() }
+    private val chargeEstimatesOwner = lazy(LazyThreadSafetyMode.NONE) { ChargeEstimateRuntime() }
+    private val chargeEstimates by chargeEstimatesOwner
     private val main = Handler(Looper.getMainLooper())
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val stateOwner = lazy {
         (context.applicationContext as CutoutApplication).sessionStateForNativeOwner()
     }
     private val state by stateOwner
-    val diagnostics by lazy {
+    private val diagnosticsOwner = lazy {
         AndroidDiagnosticCaptureClient(
             context = context,
             state = { state },
@@ -134,6 +138,7 @@ class AndroidBleClient(
             },
         )
     }
+    val diagnostics by diagnosticsOwner
     // Saved editor drafts belong to this native owner, not merely a reusable attempt number.
     val settingsDraftOwnerId: String = UUID.randomUUID().toString()
     private val found = linkedMapOf<String, Pair<BluetoothDevice, NearbyPev>>()
@@ -151,33 +156,43 @@ class AndroidBleClient(
     private var scanCallback: ScanCallback? = null
     private var stopScanTimer: (() -> Unit)? = null
     // Callback counters are per-scan and atomic; forwarding/candidate counts belong to the owner.
-    private var scanCallbackCount = java.util.concurrent.atomic.AtomicInteger()
-    private var scanResultCount = java.util.concurrent.atomic.AtomicInteger()
+    private var scanCallbackCount = AtomicInteger()
+    private var scanResultCount = AtomicInteger()
     private var scanForwardedCount = 0
     private var scanCandidateCount = 0
     private var publishTimer: (() -> Unit)? = null
     private var view = BlePresentation()
     @Volatile private var listener: ((BlePresentation) -> Unit)? = null
-    private val additionalObservers = java.util.concurrent.CopyOnWriteArrayList<(BlePresentation) -> Unit>()
+    private val additionalObservers = CopyOnWriteArrayList<(BlePresentation) -> Unit>()
     @Volatile var latestPresentation: BlePresentation = view
         private set
+    @Volatile private var closed = false
+    private var closing = false
+    private var closeCompleted = false
+    private val closeWaiters = mutableListOf<() -> Unit>()
     private val pendingCallbacks = AtomicInteger()
     private val timers = NativeTimer { delay, action ->
-        val runnable = Runnable(action)
+        val runnable = Runnable {
+            if (!closing && !closed) action()
+        }
         owner.postDelayed(runnable, delay.coerceAtLeast(1))
         val cancel: () -> Unit = { owner.removeCallbacks(runnable) }
         cancel
     }
 
-    private fun postOnOwner(action: () -> Unit): Boolean = owner.post {
-        try { action() } catch (error: Exception) {
-            Log.w("CutoutBle", "Bluetooth operation could not complete", error)
-            val active = connection
-            if (active != null) active.finishTransport(failed = true)
-            else view = view.copy(scanning = false, phase = NativePhase.IDLE, session = null,
-                telemetry = null, vescMotorConfiguration = null, batterySetup = null, settings = null, bms = null, problem = true)
-            stopScanOnOwner()
-            publish()
+    private fun postOnOwner(action: () -> Unit): Boolean {
+        if (closed) return false
+        return owner.post {
+            if (closed) return@post
+            try { action() } catch (error: Exception) {
+                Log.w("CutoutBle", "Bluetooth operation could not complete", error)
+                val active = connection
+                if (active != null) active.finishTransport(failed = true)
+                else view = view.copy(scanning = false, phase = NativePhase.IDLE, session = null,
+                    telemetry = null, vescMotorConfiguration = null, batterySetup = null, settings = null, bms = null, problem = true)
+                stopScanOnOwner()
+                publish()
+            }
         }
     }
 
@@ -192,6 +207,7 @@ class AndroidBleClient(
     fun observe(callback: ((BlePresentation) -> Unit)?) {
         listener = callback
         postOnOwner {
+            if (closing) return@postOnOwner
             if (!hasPermissions()) connection?.fail("Bluetooth permission was revoked")
             else if (callback != null && pendingRetry != null && isEnabled()) {
                 pendingRetryDevice?.let { armRetryTimer(it, checkNotNull(pendingRetry)) }
@@ -221,6 +237,7 @@ class AndroidBleClient(
     }
 
     fun scan() = postOnOwner {
+        if (closing) return@postOnOwner
         if (!hasPermissions()) {
             Log.i("CutoutBle", "scan request blocked: Bluetooth permission unavailable")
             view = view.copy(problem = true); publish(); return@postOnOwner
@@ -234,8 +251,8 @@ class AndroidBleClient(
             publish(); return@postOnOwner
         }
         stopScanOnOwner()
-        val callbackCount = java.util.concurrent.atomic.AtomicInteger()
-        val resultCount = java.util.concurrent.atomic.AtomicInteger()
+        val callbackCount = AtomicInteger()
+        val resultCount = AtomicInteger()
         scanCallbackCount = callbackCount
         scanResultCount = resultCount
         scanForwardedCount = 0
@@ -301,6 +318,7 @@ class AndroidBleClient(
     fun stopScan() = postOnOwner { stopScanOnOwner(); publish() }
 
     fun connect(id: String) = postOnOwner {
+        if (closing) return@postOnOwner
         val canResolveSavedAddress = found[id] != null || BluetoothAdapter.checkBluetoothAddress(id)
         if (!canResolveSavedAddress) return@postOnOwner
         cancelPendingRetryOnOwner()
@@ -312,6 +330,7 @@ class AndroidBleClient(
             database.saveSelectedDevice(id, System.currentTimeMillis().coerceAtLeast(0L).toULong())
         }) { result ->
             owner.post {
+                if (closed) return@post
                 if (revision == selectionRevision && result.isFailure) {
                     Log.w("CutoutBle", "Saved Bluetooth selection could not be persisted", result.exceptionOrNull())
                     view = view.copy(problem = true)
@@ -325,6 +344,7 @@ class AndroidBleClient(
     }
 
     private fun connectPendingOnOwner() {
+        if (closing) return
         val id = pendingConnectId ?: return
         pendingConnectId = null
         val selected = found[id]
@@ -377,6 +397,10 @@ class AndroidBleClient(
         description: String?,
         completed: (Boolean) -> Unit,
     ) = postOnOwner {
+        if (closing) {
+            main.post { completed(false) }
+            return@postOnOwner
+        }
         val selected = found[platformId]
         if (!state.captureLifecycleSnapshot().canStart) {
             main.post { completed(false) }
@@ -453,22 +477,64 @@ class AndroidBleClient(
 
     /** Drain the current transport and finalize any capture before closing the capture worker. */
     fun close(completed: () -> Unit = {}) {
-        val posted = postOnOwner {
+        if (closed) {
+            completed()
+            return
+        }
+        val posted = owner.post {
+            if (closeCompleted) {
+                completed()
+                return@post
+            }
+            closeWaiters += completed
+            if (closing) return@post
+            closing = true
             restoreSuppressed = true
             pendingConnectId = null
-            cancelPendingRetryOnOwner()
-            stopScanOnOwner()
+            try {
+                cancelPendingRetryOnOwner()
+            } catch (error: Exception) {
+                Log.w("CutoutBle", "Failed to cancel pending Bluetooth retry during shutdown", error)
+            }
+            try {
+                stopScanOnOwner()
+            } catch (error: Exception) {
+                Log.w("CutoutBle", "Failed to stop Bluetooth scan during shutdown", error)
+            }
             val finishClose: () -> Unit = {
-                publishTimer?.invoke(); publishTimer = null
-                chargeEstimates.close()
-                diagnostics.close {
+                publishTimer?.invoke()
+                publishTimer = null
+                if (chargeEstimatesOwner.isInitialized()) {
+                    try {
+                        chargeEstimates.close()
+                    } catch (error: Exception) {
+                        Log.w("CutoutBle", "Failed to close charge estimator during shutdown", error)
+                    }
+                }
+                val finalizeOwner: () -> Unit = {
+                    closed = true
+                    closeCompleted = true
                     ownerThread.quitSafely()
-                    completed()
+                    val waiters = closeWaiters.toList()
+                    closeWaiters.clear()
+                    waiters.forEach { waiter ->
+                        try {
+                            waiter()
+                        } catch (error: Exception) {
+                            Log.w("CutoutBle", "Bluetooth shutdown callback failed", error)
+                        }
+                    }
+                }
+                if (diagnosticsOwner.isInitialized()) {
+                    diagnostics.close(finalizeOwner)
+                } else {
+                    finalizeOwner()
                 }
             }
             val active = connection
-            if (active == null) finishClose()
-            else active.finishTransport(failed = false, afterDrain = finishClose)
+            if (active == null || !active.beginShutdownDrain(finishClose)) {
+                finishClose()
+            }
         }
         if (!posted) completed()
     }
@@ -476,6 +542,7 @@ class AndroidBleClient(
     /** Restore only the exact platform identifier explicitly selected by the user. The new
      * transport still passes through fresh service discovery, GATT validation, and Rust detection. */
     private fun tryRestoreSelectedDeviceOnOwner(): Boolean {
+        if (closing || closed) return false
         val id = selectedDeviceId ?: return false
         if (restoreSuppressed || restoreAttemptedId == id || connection != null || pendingRetry != null || !isEnabled()) return false
         val adapter = manager.adapter ?: return false
@@ -509,6 +576,7 @@ class AndroidBleClient(
             work = { database -> database.selectedDevice() },
         ) { result ->
             owner.post {
+                if (closed) return@post
                 selectionLoadInFlight = false
                 if (revision != selectionRevision) return@post
                 selectionLoaded = result.isSuccess
@@ -526,6 +594,7 @@ class AndroidBleClient(
     }
 
     private fun scheduleRustRetry(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto) {
+        if (closing || closed) return
         val decision = state.requestConnectionRetry(token, now(), secureRandom.nextInt(1001).toUShort())
         when (decision) {
             is MobileConnectionRetryDecisionDto.Scheduled -> {
@@ -626,7 +695,7 @@ class AndroidBleClient(
 
     fun selectVehicleKind(token: MobileConnectionAttemptTokenDto, kind: MobileVehicleKindDto,
         completed: (Result<MobileDeviceSessionSnapshotDto>) -> Unit) = withSessionStorage(token, {
-        it.selectConnectionVehicleKind(token, kind, System.currentTimeMillis().toULong())
+        it.selectConnectionVehicleKind(token, kind, System.currentTimeMillis().coerceAtLeast(0L).toULong())
     }, completed)
 
     fun loadVescDrivetrain(token: MobileConnectionAttemptTokenDto,
@@ -636,7 +705,7 @@ class AndroidBleClient(
 
     fun saveVescDrivetrain(token: MobileConnectionAttemptTokenDto, draft: MobileVescDrivetrainDraft,
         completed: (Result<MobileVescDrivetrainDraft>) -> Unit) = withSessionStorage(token, {
-        it.saveConnectionVescDrivetrain(token, draft, System.currentTimeMillis().toULong())
+        it.saveConnectionVescDrivetrain(token, draft, System.currentTimeMillis().coerceAtLeast(0L).toULong())
     }, completed)
 
     fun restoreBatterySetup(token: MobileConnectionAttemptTokenDto,
@@ -662,6 +731,7 @@ class AndroidBleClient(
             (context.applicationContext as CutoutApplication).rides.withDatabase({ _ -> runCatching { work(sessionState) } }) { storage ->
                 val result = storage.fold(onSuccess = { it }, onFailure = { Result.failure(it) })
                 owner.post {
+                    if (closed) return@post
                     refreshAfterStorage(token)
                     main.post { completed(result) }
                 }
@@ -689,6 +759,7 @@ class AndroidBleClient(
             }
         }) { result ->
             owner.post {
+                if (closed) return@post
                 if (result.isFailure && state.connectionAttemptIsCurrent(token)) {
                     Log.w("CutoutBle", "Saved vehicle type could not be loaded", result.exceptionOrNull())
                     view = view.copy(problem = true)
@@ -698,7 +769,7 @@ class AndroidBleClient(
         }
     }
 
-    private fun now(): ULong = SystemClock.elapsedRealtime().toULong()
+    private fun now(): ULong = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
 
     private fun stopScanOnOwner(outcome: String = "stopped") {
         stopScanTimer?.invoke(); stopScanTimer = null
@@ -714,7 +785,7 @@ class AndroidBleClient(
     }
 
     private fun publish() {
-        if (publishTimer != null) return
+        if (closing || closed || publishTimer != null) return
         publishTimer = timers.after(100) {
             publishTimer = null
             val owned = view.copy(
@@ -1197,6 +1268,12 @@ class AndroidBleClient(
             if (!current()) return
             Log.w("CutoutBle", message, error)
             finishTransport(failed = true)
+        }
+
+        fun beginShutdownDrain(afterDrain: () -> Unit): Boolean {
+            if (retired) return false
+            finishTransport(failed = false, afterDrain = afterDrain)
+            return true
         }
 
         /** Preserve admitted callback order until Rust has settled the recording prefix. */

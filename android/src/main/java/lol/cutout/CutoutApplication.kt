@@ -1,14 +1,16 @@
 package lol.cutout
 
 import android.app.Application
+import android.content.Context
 import android.os.Looper
+import android.util.Log
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileMusicProviderLifecycle
 
 /** Process-owned native adapters; every screen uses the same Rust recording and storage owners. */
 open class CutoutApplication : Application() {
     /** Keep the native renderer replaceable without replacing Activity navigation or ride state. */
-    open fun createRideMapSurface(context: android.content.Context): RideMapSurface = RideRouteMapView(context)
+    open fun createRideMapSurface(context: Context): RideMapSurface = RideRouteMapView(context)
 
     private val rideOwner = lazy { RideMapRuntime(this) }
     val rides: RideMapRuntime get() = rideOwner.value
@@ -84,16 +86,22 @@ open class CutoutApplication : Application() {
     }
 
     override fun onTerminate() {
-        if (locationOwner.isInitialized()) locations.close()
-        if (cameraOwner.isInitialized()) camera.close()
-        if (musicOwner.isInitialized()) music.close()
-        if (soundCloudOwner.isInitialized()) soundCloudMusic.close()
-        if (mediaAdmissionOwner.isInitialized()) mediaPlaybackAdmission.close()
-        if (phoneAlarmOwner.isInitialized()) phoneAlarms.close()
-        if (wearableBridgeOwner.isInitialized()) wearableBridgeOwner.value.close()
-        if (chargingOwner.isInitialized()) charging.close()
-        if (bluetoothOwner.isInitialized()) bluetooth.close {
-            closeNativeOwners()
+        if (locationOwner.isInitialized()) closeSafely("locations") { locations.close() }
+        if (cameraOwner.isInitialized()) closeSafely("camera") { camera.close() }
+        if (musicOwner.isInitialized()) closeSafely("music") { music.close() }
+        if (soundCloudOwner.isInitialized()) closeSafely("soundCloudMusic") { soundCloudMusic.close() }
+        if (mediaAdmissionOwner.isInitialized()) closeSafely("mediaPlaybackAdmission") { mediaPlaybackAdmission.close() }
+        if (phoneAlarmOwner.isInitialized()) closeSafely("phoneAlarms") { phoneAlarms.close() }
+        if (wearableBridgeOwner.isInitialized()) closeSafely("wearableBridge") { wearableBridgeOwner.value.close() }
+        if (chargingOwner.isInitialized()) closeSafely("charging") { charging.close() }
+        if (lightingOwner.isInitialized()) closeSafely("lighting") { lighting.close() }
+        if (bluetoothOwner.isInitialized()) {
+            try {
+                bluetooth.close { closeNativeOwners() }
+            } catch (error: Exception) {
+                Log.w(TAG, "Failed to close bluetooth during application termination", error)
+                closeNativeOwners()
+            }
         } else {
             closeNativeOwners()
         }
@@ -105,9 +113,20 @@ open class CutoutApplication : Application() {
             if (nativeOwnersClosed) return
             nativeOwnersClosed = true
         }
-        if (sessionStateOwner.isInitialized()) sessionStateOwner.value.close()
-        if (musicLifecycleOwner.isInitialized()) musicLifecycleOwner.value.close()
-        if (lightingOwner.isInitialized()) lighting.close()
-        if (rideOwner.isInitialized()) rides.close()
+        if (sessionStateOwner.isInitialized()) closeSafely("sessionState") { sessionStateOwner.value.close() }
+        if (musicLifecycleOwner.isInitialized()) closeSafely("musicLifecycle") { musicLifecycleOwner.value.close() }
+        if (rideOwner.isInitialized()) closeSafely("rides") { rides.close() }
+    }
+
+    private inline fun closeSafely(label: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (error: Exception) {
+            Log.w(TAG, "Failed to close $label during application termination", error)
+        }
+    }
+
+    private companion object {
+        const val TAG = "CutoutApplication"
     }
 }
