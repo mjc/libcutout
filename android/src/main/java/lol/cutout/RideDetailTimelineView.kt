@@ -35,8 +35,10 @@ import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
+import uniffi.cutout_mobile_ffi.MobileRideMeasurementsDto
 import uniffi.cutout_mobile_ffi.MobileRideReplayClockHandle
 import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
+import uniffi.cutout_mobile_ffi.MobileRideSpeedEvidenceDto
 import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
 import java.util.Locale
@@ -1145,6 +1147,394 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
             paint.color = color
             canvas.drawRect(segRect, paint)
             return startX + segW
+        }
+    }
+}
+
+internal data class RideDetailMeasurementCellData(
+    val id: String,
+    val label: String,
+    val value: String,
+    val detail: String? = null,
+    val isAvailable: Boolean,
+    val isSpikeWarning: Boolean = false,
+)
+
+internal data class RideDetailRechargeStopRowData(
+    val windowText: String,
+    val energyText: String,
+    val isAvailable: Boolean,
+)
+
+internal data class RideDetailMeasurementPresentationData(
+    val energyCells: List<RideDetailMeasurementCellData>,
+    val peakCells: List<RideDetailMeasurementCellData>,
+    val qualityNote: String,
+    val rechargeStops: List<RideDetailRechargeStopRowData>,
+)
+
+internal object RideDetailMeasurementsFormatter {
+    fun wattHoursText(microwattHours: ULong): String {
+        val wh = microwattHours.toDouble() / 1_000_000.0
+        return String.format(Locale.getDefault(), "%.1f Wh", wh)
+    }
+
+    fun signedWattHoursText(microwattHours: Long): String {
+        val absValue = if (microwattHours == Long.MIN_VALUE) {
+            Long.MAX_VALUE.toDouble() + 1.0
+        } else {
+            abs(microwattHours).toDouble()
+        }
+        val formatted = String.format(Locale.getDefault(), "%.1f Wh", absValue / 1_000_000.0)
+        return when {
+            microwattHours > 0L -> "+$formatted"
+            microwattHours < 0L -> "-$formatted"
+            else -> formatted
+        }
+    }
+
+    fun present(
+        context: Context,
+        measurements: MobileRideMeasurementsDto?,
+        useMetricUnits: Boolean = false,
+    ): RideDetailMeasurementPresentationData {
+        val unavailable = context.getString(R.string.unavailable)
+        val speedUnit = RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)
+        val energy = measurements?.energy
+        val energyCells = listOf(
+            RideDetailMeasurementCellData(
+                id = "used",
+                label = context.getString(R.string.ride_detail_meas_used),
+                value = energy?.let { wattHoursText(it.usedUwh) } ?: unavailable,
+                isAvailable = energy != null,
+            ),
+            RideDetailMeasurementCellData(
+                id = "regenerated",
+                label = context.getString(R.string.ride_detail_meas_regen),
+                value = energy?.let { wattHoursText(it.regeneratedUwh) } ?: unavailable,
+                isAvailable = energy != null,
+            ),
+            RideDetailMeasurementCellData(
+                id = "recharged",
+                label = context.getString(R.string.ride_detail_meas_recharged),
+                value = energy?.let { wattHoursText(it.rechargedUwh) } ?: unavailable,
+                isAvailable = energy != null,
+            ),
+            RideDetailMeasurementCellData(
+                id = "net_change",
+                label = context.getString(R.string.ride_detail_meas_net_change),
+                value = energy?.let { signedWattHoursText(it.netChangeUwh) } ?: unavailable,
+                isAvailable = energy != null,
+            ),
+        )
+
+        val rawEvidenceDetail = measurements?.rawSpeedMmPerS?.let { raw ->
+            val ts = "@ ${RideMetricFormatting.duration(raw.atMs)}"
+            when (measurements.rawSpeedEvidence) {
+                MobileRideSpeedEvidenceDto.GPS_CORROBORATED ->
+                    "$ts · ${context.getString(R.string.ride_detail_meas_evidence_corroborated)}"
+                MobileRideSpeedEvidenceDto.WHEEL_SPIN ->
+                    "$ts · ${context.getString(R.string.ride_detail_meas_evidence_wheel_spin)}"
+                MobileRideSpeedEvidenceDto.GPS_DISAGREEMENT ->
+                    "$ts · ${context.getString(R.string.ride_detail_meas_evidence_disagreement)}"
+                MobileRideSpeedEvidenceDto.GPS_MISSING ->
+                    "$ts · ${context.getString(R.string.ride_detail_meas_evidence_gps_missing)}"
+                MobileRideSpeedEvidenceDto.NO_SPEED -> ts
+            }
+        }
+
+        val peakCells = buildList {
+            add(
+                RideDetailMeasurementCellData(
+                    id = "phase_peak",
+                    label = context.getString(R.string.ride_detail_meas_phase_peak),
+                    value = measurements?.phaseCurrentPeakMa?.let {
+                        String.format(Locale.getDefault(), "%.1f A", it.value.toDouble() / 1_000.0)
+                    } ?: unavailable,
+                    detail = measurements?.phaseCurrentPeakMa?.let {
+                        "@ ${RideMetricFormatting.duration(it.atMs)}"
+                    },
+                    isAvailable = measurements?.phaseCurrentPeakMa != null,
+                ),
+            )
+            add(
+                RideDetailMeasurementCellData(
+                    id = "pwm_peak",
+                    label = context.getString(R.string.ride_detail_meas_pwm_peak),
+                    value = measurements?.instantaneousPwmPermille?.let {
+                        "${ridePermillePercentLabel(it.value.toLong()).text}%"
+                    } ?: unavailable,
+                    detail = measurements?.instantaneousPwmPermille?.let {
+                        "@ ${RideMetricFormatting.duration(it.atMs)}"
+                    },
+                    isAvailable = measurements?.instantaneousPwmPermille != null,
+                ),
+            )
+            add(
+                RideDetailMeasurementCellData(
+                    id = "sustained_duty",
+                    label = context.getString(R.string.ride_detail_meas_sustained_duty),
+                    value = measurements?.sustainedDuty?.let {
+                        "${ridePermillePercentLabel(it.averagePwmPermille.toLong()).text}%"
+                    } ?: unavailable,
+                    detail = measurements?.sustainedDuty?.let {
+                        "${RideMetricFormatting.duration(it.startMs)}–${RideMetricFormatting.duration(it.endMs)}"
+                    },
+                    isAvailable = measurements?.sustainedDuty != null,
+                ),
+            )
+            add(
+                RideDetailMeasurementCellData(
+                    id = "verified_speed",
+                    label = context.getString(R.string.ride_detail_meas_verified_speed),
+                    value = measurements?.corroboratedSpeedMmPerS?.let {
+                        "${RideMetricFormatting.rideSpeed(it.value.toLong(), useMetricUnits)} $speedUnit"
+                    } ?: unavailable,
+                    detail = measurements?.corroboratedSpeedMmPerS?.let {
+                        "@ ${RideMetricFormatting.duration(it.atMs)}"
+                    },
+                    isAvailable = measurements?.corroboratedSpeedMmPerS != null,
+                ),
+            )
+            measurements?.rawSpeedMmPerS?.let { raw ->
+                val isSpike = measurements.rawSpeedEvidence == MobileRideSpeedEvidenceDto.WHEEL_SPIN ||
+                    measurements.rawSpeedEvidence == MobileRideSpeedEvidenceDto.GPS_DISAGREEMENT ||
+                    measurements.rawSpeedEvidence == MobileRideSpeedEvidenceDto.GPS_MISSING
+                add(
+                    RideDetailMeasurementCellData(
+                        id = "raw_speed",
+                        label = context.getString(R.string.ride_detail_meas_raw_speed),
+                        value = "${RideMetricFormatting.rideSpeed(raw.value.toLong(), useMetricUnits)} $speedUnit",
+                        detail = rawEvidenceDetail,
+                        isAvailable = true,
+                        isSpikeWarning = isSpike,
+                    ),
+                )
+            }
+        }
+
+        val excludedCount = measurements?.excludedIntervals?.let { gaps ->
+            gaps.invalidTime + gaps.gapTooLarge + gaps.missingOrUntrusted +
+                gaps.ambiguousFlow + gaps.packChangedOrUnknown + gaps.anomalousValue
+        } ?: 0uL
+
+        val qualityNote = when {
+            measurements == null -> context.getString(R.string.ride_detail_meas_quality_unavailable)
+            measurements.energy != null && excludedCount > 0uL -> context.getString(
+                R.string.ride_detail_meas_quality_mixed,
+                measurements.qualifiedIntervals.toLong(),
+                excludedCount.toLong(),
+            )
+            measurements.energy != null -> context.getString(
+                R.string.ride_detail_meas_quality_clean,
+                measurements.qualifiedIntervals.toLong(),
+            )
+            excludedCount > 0uL || measurements.unknownSamples > 0uL -> context.getString(
+                R.string.ride_detail_meas_quality_no_qualified,
+                excludedCount.toLong(),
+            )
+            else -> context.getString(R.string.ride_detail_meas_quality_unavailable)
+        }
+
+        val rechargeStops = (measurements?.rechargeStops ?: emptyList()).map { stop ->
+            val uwh = stop.rechargedUwh
+            val energyText = when {
+                uwh == null -> unavailable
+                uwh > 0uL -> "+${wattHoursText(uwh)}"
+                else -> wattHoursText(0uL)
+            }
+            RideDetailRechargeStopRowData(
+                windowText = "${RideMetricFormatting.duration(stop.startMs)}–${RideMetricFormatting.duration(stop.endMs)}",
+                energyText = energyText,
+                isAvailable = uwh != null,
+            )
+        }
+
+        return RideDetailMeasurementPresentationData(
+            energyCells = energyCells,
+            peakCells = peakCells,
+            qualityNote = qualityNote,
+            rechargeStops = rechargeStops,
+        )
+    }
+}
+
+/**
+ * Separated ride energy used/regenerated/recharged totals, plug-in recharge stops,
+ * sustained 1s duty window, and verified vs. raw wheel speed peaks backed by `MobileRideMeasurementsDto`.
+ */
+class RideDetailMeasurementsView(context: Context) : LinearLayout(context) {
+    private val ui = CutoutUi(context)
+    private val palette get() = analyticsPalette(ui)
+    private var current: MobileRideMeasurementsDto? = null
+    private var useMetricUnits: Boolean = false
+
+    private val titleView = ui.text(
+        context.getString(R.string.ride_detail_measurements_title),
+        17f,
+        true,
+        palette.ink,
+    ).apply {
+        isAccessibilityHeading = true
+    }
+    private val qualityView = ui.text("", 12f, true, palette.muted).apply {
+        tag = "ride_detail_meas_quality"
+    }
+    private val energyGridContainer = ui.column().apply {
+        tag = "ride_detail_meas_energy_grid"
+    }
+    private val stopsCard = ui.column().apply {
+        tag = "ride_detail_meas_stops_card"
+        visibility = View.GONE
+    }
+    private val peaksGridContainer = ui.column().apply {
+        tag = "ride_detail_meas_peaks_grid"
+    }
+
+    init {
+        tag = "ride_detail_measurements"
+        orientation = VERTICAL
+        setPadding(ui.dp(14), ui.dp(14), ui.dp(14), ui.dp(14))
+        background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 18f)
+
+        addView(titleView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(qualityView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
+        addView(energyGridContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        addView(stopsCard, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        addView(peaksGridContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        setMeasurements(null)
+    }
+
+    fun setMeasurements(measurements: MobileRideMeasurementsDto?, useMetric: Boolean = false) {
+        current = measurements
+        useMetricUnits = useMetric
+        val activePalette = palette
+        background = cockpitCardDrawable(context, activePalette.card, activePalette.stroke, radiusDp = 18f)
+        titleView.setTextColor(activePalette.ink)
+        qualityView.setTextColor(activePalette.muted)
+
+        val presentation = RideDetailMeasurementsFormatter.present(context, measurements, useMetric)
+        qualityView.text = presentation.qualityNote
+        renderGrid(energyGridContainer, presentation.energyCells, activePalette)
+        renderStops(presentation.rechargeStops, activePalette)
+        renderGrid(peaksGridContainer, presentation.peakCells, activePalette)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        setMeasurements(current, useMetricUnits)
+    }
+
+    private fun renderStops(stops: List<RideDetailRechargeStopRowData>, activePalette: RideCockpitPalette) {
+        stopsCard.removeAllViews()
+        if (stops.isEmpty()) {
+            stopsCard.visibility = View.GONE
+            return
+        }
+        stopsCard.visibility = View.VISIBLE
+        stopsCard.background = cockpitCardDrawable(context, activePalette.canvas, activePalette.stroke, radiusDp = 12f)
+        stopsCard.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+        stopsCard.addView(
+            ui.text(context.getString(R.string.ride_detail_meas_recharge_stops), 11.5f, true, activePalette.muted),
+        )
+        stops.forEachIndexed { index, stop ->
+            val row = ui.row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                tag = "ride_detail_meas_stop_$index"
+                contentDescription = "${stop.windowText}: ${stop.energyText}"
+            }
+            row.addView(
+                ui.text(stop.windowText, 13f, false, activePalette.ink).apply {
+                    fontFeatureSettings = "tnum"
+                },
+                LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            row.addView(
+                ui.text(
+                    stop.energyText,
+                    13.5f,
+                    true,
+                    if (stop.isAvailable) activePalette.safe else activePalette.muted,
+                ).apply { fontFeatureSettings = "tnum" },
+            )
+            stopsCard.addView(
+                row,
+                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(6)
+                },
+            )
+        }
+    }
+
+    private fun renderGrid(
+        container: LinearLayout,
+        cells: List<RideDetailMeasurementCellData>,
+        activePalette: RideCockpitPalette,
+    ) {
+        container.removeAllViews()
+        container.background = cockpitCardDrawable(context, activePalette.canvas, activePalette.stroke, radiusDp = 12f)
+        val chunkSize = if (resources.configuration.fontScale >= 1.4f) 1 else 2
+        val rows = cells.chunked(chunkSize)
+        rows.forEachIndexed { rowIndex, rowItems ->
+            if (rowIndex > 0) {
+                container.addView(
+                    View(context).apply {
+                        setBackgroundColor(activePalette.stroke)
+                        layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1).coerceAtLeast(1))
+                    },
+                )
+            }
+            val rowLayout = ui.row()
+            rowItems.forEachIndexed { colIndex, item ->
+                if (colIndex > 0) {
+                    rowLayout.addView(
+                        View(context).apply {
+                            setBackgroundColor(activePalette.stroke)
+                            layoutParams = LayoutParams(ui.dp(1).coerceAtLeast(1), ViewGroup.LayoutParams.MATCH_PARENT)
+                        },
+                    )
+                }
+                val valueColor = when {
+                    item.isSpikeWarning -> activePalette.caution
+                    item.isAvailable -> activePalette.ink
+                    else -> activePalette.muted
+                }
+                val cell = ui.column().apply {
+                    setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                }
+                cell.addView(ui.text(item.label, 11.5f, true, activePalette.muted))
+                val valueView = ui.text(item.value, 15f, true, valueColor).apply {
+                    tag = "ride_detail_meas_${item.id}"
+                    fontFeatureSettings = "tnum"
+                    contentDescription = if (item.detail != null) {
+                        "${item.label}: ${item.value}, ${item.detail}"
+                    } else {
+                        "${item.label}: ${item.value}"
+                    }
+                }
+                cell.addView(
+                    valueView,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(3)
+                    },
+                )
+                item.detail?.let { detailText ->
+                    cell.addView(
+                        ui.text(detailText, 11f, false, if (item.isSpikeWarning) activePalette.caution else activePalette.muted).apply {
+                            tag = "ride_detail_meas_${item.id}_detail"
+                            fontFeatureSettings = "tnum"
+                        },
+                        LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = ui.dp(2)
+                        },
+                    )
+                }
+                rowLayout.addView(cell, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            if (rowItems.size < chunkSize) {
+                rowLayout.addView(View(context), LayoutParams(0, 0, 1f))
+            }
+            container.addView(rowLayout, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
     }
 }

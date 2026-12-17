@@ -42,4 +42,23 @@
     <string name="ride_video_alignment_note">Choose a video from this device. Move through sample frames and adjust the signed offset until the telemetry matches. The original stays untouched; the derivative contains video only and is not uploaded.</string>
     <string name="ride_video_preview">Preview sample</string>
     <string name="ride_video_sample_position">Sample frame position</string>
+    <string name="ride_detail_measurements_title">Energy &amp; measured peaks</string>
+    <string name="ride_detail_meas_used">Energy used</string>
+    <string name="ride_detail_meas_regen">Regenerated</string>
+    <string name="ride_detail_meas_recharged">Recharged</string>
+    <string name="ride_detail_meas_net_change">Net change</string>
+    <string name="ride_detail_meas_recharge_stops">Plug-in recharge stops</string>
+    <string name="ride_detail_meas_phase_peak">Peak phase</string>
+    <string name="ride_detail_meas_pwm_peak">Instant PWM</string>
+    <string name="ride_detail_meas_sustained_duty">Sustained 1s duty</string>
+    <string name="ride_detail_meas_verified_speed">Verified speed</string>
+    <string name="ride_detail_meas_raw_speed">Raw wheel speed</string>
+    <string name="ride_detail_meas_evidence_corroborated">GPS match</string>
+    <string name="ride_detail_meas_evidence_wheel_spin">Wheel spin spike</string>
+    <string name="ride_detail_meas_evidence_disagreement">GPS mismatch</string>
+    <string name="ride_detail_meas_evidence_gps_missing">GPS missing</string>
+    <string name="ride_detail_meas_quality_clean">%1$d qualified intervals</string>
+    <string name="ride_detail_meas_quality_mixed">%1$d qualified · %2$d excluded</string>
+    <string name="ride_detail_meas_quality_no_qualified">Electrical energy unavailable (%1$d excluded)</string>
+    <string name="ride_detail_meas_quality_unavailable">Electrical energy unavailable</string>
 </resources>

@@ -20,6 +20,7 @@ import uniffi.cutout_mobile_ffi.MobileRideHistoryVehicleOptionDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryWeeklyBucketDto
 import uniffi.cutout_mobile_ffi.MobileRideIdDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
+import uniffi.cutout_mobile_ffi.MobileRideMeasurementsDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileRouteThumbnailInputPointDto
 import uniffi.cutout_mobile_ffi.MobileRouteThumbnailPointDto
@@ -47,6 +48,7 @@ data class RideHistoryState(
     val routeRideId: MobileRideIdDto? = null,
     val detailTimeline: MobileRideDetailTimelineDto? = null,
     val detailAggregates: MobileRideDetailTelemetryAggregatesDto? = null,
+    val detailMeasurements: MobileRideMeasurementsDto? = null,
     val detailAnchorWallClockMs: ULong? = null,
     val mapLayerMode: RideMapLayerMode = RideMapLayerMode.STANDARD,
     val musicHistory: MobileMusicHistoryDto? = null,
@@ -174,6 +176,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             routeRideId = if (preserveSelection) state.routeRideId else null,
             detailTimeline = if (preserveSelection) state.detailTimeline else null,
             detailAggregates = if (preserveSelection) state.detailAggregates else null,
+            detailMeasurements = if (preserveSelection) state.detailMeasurements else null,
             detailAnchorWallClockMs = if (preserveSelection) state.detailAnchorWallClockMs else null,
             musicHistory = if (preserveSelection) state.musicHistory else null,
             musicHistoryState = if (preserveSelection) state.musicHistoryState else null,
@@ -335,6 +338,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             routeRideId = state.routeRideId.takeIf { retainMatchingRoute },
             detailTimeline = state.detailTimeline.takeIf { retainMatchingRoute },
             detailAggregates = state.detailAggregates.takeIf { retainMatchingRoute },
+            detailMeasurements = state.detailMeasurements.takeIf { retainMatchingRoute },
             detailAnchorWallClockMs = state.detailAnchorWallClockMs.takeIf { retainMatchingRoute },
             error = null, loading = true)
         notifyChanged()
@@ -393,6 +397,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                         routeRideId = bundle.ride.id,
                         detailTimeline = bundle.projectedTimeline.timeline,
                         detailAggregates = aggregates,
+                        detailMeasurements = bundle.measurements,
                         knownRideAggregates = state.knownRideAggregates + (key to aggregates),
                         contextThumbnailPoints = if (enrichedThumb.isNotEmpty()) {
                             state.contextThumbnailPoints + (key to enrichedThumb)
@@ -459,7 +464,7 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             listPreviewRoute = state.route.takeIf {
                 state.selected?.let { historyRouteMatchesRide(state.routeRideId?.bytes, it.id.bytes) } == true
             }, route = null, routeRideId = null, detailTimeline = null, detailAggregates = null,
-            detailAnchorWallClockMs = null, loading = false, error = null)
+            detailMeasurements = null, detailAnchorWallClockMs = null, loading = false, error = null)
         notifyChanged()
     }
 

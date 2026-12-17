@@ -49,4 +49,23 @@
     <string name="ride_video_alignment_note">Elige un video de este dispositivo. Recorre fotogramas de muestra y ajusta el desfase hasta que coincida la telemetría. El original permanece intacto; la copia derivada solo contiene video y no se sube.</string>
     <string name="ride_video_preview">Vista previa de muestra</string>
     <string name="ride_video_sample_position">Posición del fotograma de muestra</string>
+    <string name="ride_detail_measurements_title">Energía y picos medidos</string>
+    <string name="ride_detail_meas_used">Energía usada</string>
+    <string name="ride_detail_meas_regen">Regenerada</string>
+    <string name="ride_detail_meas_recharged">Recargada</string>
+    <string name="ride_detail_meas_net_change">Cambio neto</string>
+    <string name="ride_detail_meas_recharge_stops">Paradas de recarga</string>
+    <string name="ride_detail_meas_phase_peak">Corriente fase máx.</string>
+    <string name="ride_detail_meas_pwm_peak">PWM instantáneo</string>
+    <string name="ride_detail_meas_sustained_duty">Carga 1s sostenida</string>
+    <string name="ride_detail_meas_verified_speed">Velocidad verificada</string>
+    <string name="ride_detail_meas_raw_speed">Vel. bruta de rueda</string>
+    <string name="ride_detail_meas_evidence_corroborated">Coincide con GPS</string>
+    <string name="ride_detail_meas_evidence_wheel_spin">Pico por giro en vacío</string>
+    <string name="ride_detail_meas_evidence_disagreement">Diferencia con GPS</string>
+    <string name="ride_detail_meas_evidence_gps_missing">Sin GPS</string>
+    <string name="ride_detail_meas_quality_clean">%1$d intervalos válidos</string>
+    <string name="ride_detail_meas_quality_mixed">%1$d válidos · %2$d excluidos</string>
+    <string name="ride_detail_meas_quality_no_qualified">Energía eléctrica no disponible (%1$d excluidos)</string>
+    <string name="ride_detail_meas_quality_unavailable">Energía eléctrica no disponible</string>
 </resources>

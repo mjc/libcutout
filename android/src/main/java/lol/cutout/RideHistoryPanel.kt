@@ -760,6 +760,7 @@ class RideHistoryPanel(
         val detailTimeline = state.detailTimeline.takeIf { routeMatchesRide }
         val detailAggregates = state.detailAggregates.takeIf { routeMatchesRide }
             ?: detailTimeline?.let { mobileComputeRideDetailAggregates(buildAggregateSamplesFromTimeline(it)) }
+        val detailMeasurements = state.detailMeasurements.takeIf { routeMatchesRide }
         val back = ui.action(context.getString(R.string.ride_map_back_to_history)) {
             handleBack()
         }.apply { tag = "ride_detail_back_button" }
@@ -872,6 +873,13 @@ class RideHistoryPanel(
                 setAggregates(detailAggregates)
             }
             detailContainer.addView(aggregatesView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
+        }
+
+        if (detailMeasurements != null || detailAggregates != null) {
+            val measurementsView = RideDetailMeasurementsView(context).apply {
+                setMeasurements(detailMeasurements)
+            }
+            detailContainer.addView(measurementsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
         }
 
         route?.let { projectedRoute ->

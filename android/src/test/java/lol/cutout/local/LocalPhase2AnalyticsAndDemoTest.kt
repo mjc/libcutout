@@ -24,6 +24,7 @@ import lol.cutout.R
 import lol.cutout.RideCockpitPalette
 import lol.cutout.RideDashboardView
 import lol.cutout.RideDetailAggregatesView
+import lol.cutout.RideDetailMeasurementsView
 import lol.cutout.RideDetailTimelineView
 import lol.cutout.RideHistoryController
 import lol.cutout.RideHistoryPanel
@@ -53,6 +54,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import uniffi.cutout_mobile_ffi.BatteryCurrent
+import uniffi.cutout_mobile_ffi.BatteryCurrentReading
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
@@ -83,6 +86,11 @@ import uniffi.cutout_mobile_ffi.MobileRideMapRouteDisplayPointDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRoutePresenceDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRoutePrivacyClassDto
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
+import uniffi.cutout_mobile_ffi.MobileRideMeasurementDto
+import uniffi.cutout_mobile_ffi.RideOperatingState
+import uniffi.cutout_mobile_ffi.Voltage
+import uniffi.cutout_mobile_ffi.VoltageReading
+import uniffi.cutout_mobile_ffi.mobileAnalyzeRideMeasurements
 import uniffi.cutout_mobile_ffi.MobileRideMapSegmentDisplayMetadataDto
 import uniffi.cutout_mobile_ffi.MobileRideSegmentStartReasonDto
 import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
@@ -416,6 +424,92 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertEquals(unavailable, tagged<TextView>(aggView, "ride_detail_agg_max_pitch").text.toString())
             assertEquals(unavailable, tagged<TextView>(aggView, "ride_detail_agg_max_g").text.toString())
 
+            // 2b. RideDetailMeasurementsView: separated energy, recharge stops, sustained duty,
+            // wheel-spin distinction in mph & km/h, measured zero vs unavailable '—'.
+            fun meas(
+                elapsedMs: ULong,
+                current: BatteryCurrent?,
+                plugged: Boolean = false,
+                packId: UInt = 1u,
+                phaseMa: Int? = null,
+                pwm: UShort? = null,
+                wheelSpeed: Int? = null,
+                gpsSpeed: Int? = null,
+            ) = MobileRideMeasurementDto(
+                elapsedMs = elapsedMs,
+                segmentId = 0u,
+                packId = packId,
+                voltage = VoltageReading(
+                    Voltage(50_000),
+                    MobileValueSourceDto.REPORTED,
+                    MobileValueQualityDto.KNOWN,
+                    MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                batteryCurrent = current?.let {
+                    BatteryCurrentReading(
+                        it,
+                        MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN,
+                        MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    )
+                },
+                operatingState = if (plugged) RideOperatingState.PARKED else RideOperatingState.RIDING,
+                chargerConnected = plugged,
+                phaseCurrentMa = phaseMa,
+                pwmPermille = pwm,
+                wheelSpeedMmPerS = wheelSpeed,
+                gpsSpeedMmPerS = gpsSpeed,
+            )
+            val discharge = BatteryCurrent.CurrentOut(72_000u)
+            val incoming = BatteryCurrent.CurrentIn(36_000u)
+            val measuredReport = mobileAnalyzeRideMeasurements(
+                listOf(
+                    meas(0uL, discharge, phaseMa = -45_300, pwm = 550u, wheelSpeed = 4_000, gpsSpeed = 4_000),
+                    meas(250uL, discharge, phaseMa = -20_000, pwm = 550u, wheelSpeed = 4_000, gpsSpeed = 4_000),
+                    meas(500uL, discharge, phaseMa = -20_000, pwm = 550u, wheelSpeed = 4_000, gpsSpeed = 4_000),
+                    meas(750uL, discharge, phaseMa = -20_000, pwm = 780u, wheelSpeed = 18_000, gpsSpeed = 0),
+                    meas(1_000uL, discharge, phaseMa = -20_000, pwm = 550u, wheelSpeed = 4_000, gpsSpeed = 4_000),
+                    meas(2_000uL, incoming, plugged = true),
+                    meas(3_000uL, incoming, plugged = true),
+                    meas(4_000uL, null),
+                    meas(5_000uL, incoming),
+                    meas(6_000uL, incoming),
+                    meas(7_000uL, incoming, plugged = true),
+                    meas(8_000uL, incoming, plugged = true),
+                    meas(9_000uL, incoming, plugged = true, packId = 2u),
+                ),
+            )
+            val measView = RideDetailMeasurementsView(activity)
+            measView.setMeasurements(measuredReport, useMetric = false)
+            assertEquals("1.0 Wh", tagged<TextView>(measView, "ride_detail_meas_used").text.toString())
+            assertEquals("0.5 Wh", tagged<TextView>(measView, "ride_detail_meas_regenerated").text.toString())
+            assertEquals("1.0 Wh", tagged<TextView>(measView, "ride_detail_meas_recharged").text.toString())
+            assertEquals("+0.5 Wh", tagged<TextView>(measView, "ride_detail_meas_net_change").text.toString())
+            assertEquals(View.VISIBLE, findTag(measView, "ride_detail_meas_stops_card")!!.visibility)
+            assertNotNull(findTag(measView, "ride_detail_meas_stop_2"))
+            assertEquals("45.3 A", tagged<TextView>(measView, "ride_detail_meas_phase_peak").text.toString())
+            assertEquals("78%", tagged<TextView>(measView, "ride_detail_meas_pwm_peak").text.toString())
+            assertEquals("8.9 mph", tagged<TextView>(measView, "ride_detail_meas_verified_speed").text.toString())
+            assertEquals("40.3 mph", tagged<TextView>(measView, "ride_detail_meas_raw_speed").text.toString())
+            assertTrue(tagged<TextView>(measView, "ride_detail_meas_raw_speed_detail").text.toString().contains("Wheel spin"))
+            measView.setMeasurements(measuredReport, useMetric = true)
+            assertEquals("14.4 km/h", tagged<TextView>(measView, "ride_detail_meas_verified_speed").text.toString())
+
+            val zeroReport = mobileAnalyzeRideMeasurements(
+                listOf(
+                    meas(0uL, BatteryCurrent.Zero, phaseMa = 0, pwm = 0u, wheelSpeed = 0, gpsSpeed = 0),
+                    meas(1_000uL, BatteryCurrent.Zero, phaseMa = 0, pwm = 0u, wheelSpeed = 0, gpsSpeed = 0),
+                ),
+            )
+            measView.setMeasurements(zeroReport, useMetric = false)
+            assertEquals("0.0 Wh", tagged<TextView>(measView, "ride_detail_meas_used").text.toString())
+            assertEquals("0.0 Wh", tagged<TextView>(measView, "ride_detail_meas_net_change").text.toString())
+
+            measView.setMeasurements(null)
+            assertEquals(unavailable, tagged<TextView>(measView, "ride_detail_meas_used").text.toString())
+            assertEquals(unavailable, tagged<TextView>(measView, "ride_detail_meas_phase_peak").text.toString())
+            assertEquals(View.GONE, findTag(measView, "ride_detail_meas_stops_card")!!.visibility)
+
             // 3. Full RideHistoryPanel detail: speed-colored route trace, legend, aggregates, & layer switcher.
             assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
             cleanupRide(runtime)
@@ -443,6 +537,7 @@ class LocalPhase2AnalyticsAndDemoTest {
 
             assertNotNull(findTag(panel, "ride_detail_speed_legend"))
             assertNotNull(findTag(panel, "ride_detail_aggregates"))
+            assertNotNull(findTag(panel, "ride_detail_measurements"))
             assertTrue(
                 "Expected speed-colored route segments on RideMapSurface",
                 mapSurface.lastSpeedSegments.isNotEmpty(),
