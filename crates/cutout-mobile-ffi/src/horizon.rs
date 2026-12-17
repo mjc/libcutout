@@ -8,8 +8,9 @@ use cutout_core::{
     HorizonOperatingLabel, HorizonOperatingProjection, HorizonOperatingTracker,
     HorizonPowerFlowState, HorizonRideMode, HorizonScenePreferences, HorizonSeason, HorizonSkyTime,
     RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
-    RideOperatingState as CoreRideOperatingState, VehicleKind, estimate_ride_efficiency,
-    horizon_ride_mode, project_horizon_footpad_ridge, project_horizon_power_flow,
+    RideOperatingState as CoreRideOperatingState, VehicleKind, derive_horizon_connection_condition,
+    estimate_ride_efficiency, horizon_ride_mode, project_horizon_footpad_ridge,
+    project_horizon_power_flow, resolve_horizon_vehicle_kind,
 };
 
 use crate::{
@@ -307,6 +308,19 @@ impl From<MobileHorizonConnectionConditionDto> for HorizonConnectionCondition {
     }
 }
 
+impl From<HorizonConnectionCondition> for MobileHorizonConnectionConditionDto {
+    fn from(v: HorizonConnectionCondition) -> Self {
+        match v {
+            HorizonConnectionCondition::Live => Self::Live,
+            HorizonConnectionCondition::Connecting => Self::Connecting,
+            HorizonConnectionCondition::WaitingForData => Self::WaitingForData,
+            HorizonConnectionCondition::Reconnecting => Self::Reconnecting,
+            HorizonConnectionCondition::DataStale => Self::DataStale,
+            HorizonConnectionCondition::SignalLost => Self::SignalLost,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHorizonOperatingLabelDto {
     Ready,
@@ -466,6 +480,42 @@ pub fn mobile_project_horizon_operating_state(
 #[must_use]
 pub fn mobile_horizon_ride_mode(vehicle_kind: MobileVehicleKindDto) -> MobileHorizonRideModeDto {
     horizon_ride_mode(VehicleKind::from(vehicle_kind)).into()
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_resolve_horizon_vehicle_kind(
+    vehicle_kind: MobileVehicleKindDto,
+    is_refloat_package: bool,
+    has_footpad: bool,
+) -> MobileVehicleKindDto {
+    resolve_horizon_vehicle_kind(
+        VehicleKind::from(vehicle_kind),
+        is_refloat_package,
+        has_footpad,
+    )
+    .into()
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_derive_horizon_connection_condition(
+    is_demo_lost: bool,
+    is_demo_active: bool,
+    is_verified: bool,
+    is_connecting: bool,
+    has_telemetry: bool,
+    is_stale: bool,
+) -> MobileHorizonConnectionConditionDto {
+    derive_horizon_connection_condition(
+        is_demo_lost,
+        is_demo_active,
+        is_verified,
+        is_connecting,
+        has_telemetry,
+        is_stale,
+    )
+    .into()
 }
 
 #[uniffi::export]
@@ -879,5 +929,37 @@ mod tests {
         );
         db.shutdown().unwrap();
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn vehicle_kind_and_connection_condition_resolve_in_rust() {
+        assert_eq!(
+            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, true, false),
+            MobileVehicleKindDto::Onewheel
+        );
+        assert_eq!(
+            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, false, true),
+            MobileVehicleKindDto::Onewheel
+        );
+        assert_eq!(
+            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Eskate, true, true),
+            MobileVehicleKindDto::Eskate
+        );
+        assert_eq!(
+            mobile_derive_horizon_connection_condition(false, false, true, false, false, true),
+            MobileHorizonConnectionConditionDto::WaitingForData
+        );
+        assert_eq!(
+            mobile_derive_horizon_connection_condition(false, false, true, false, true, true),
+            MobileHorizonConnectionConditionDto::DataStale
+        );
+        assert_eq!(
+            mobile_derive_horizon_connection_condition(false, false, false, false, false, false),
+            MobileHorizonConnectionConditionDto::SignalLost
+        );
+        assert_eq!(
+            mobile_derive_horizon_connection_condition(false, false, false, true, false, false),
+            MobileHorizonConnectionConditionDto::Connecting
+        );
     }
 }

@@ -486,6 +486,51 @@ pub const fn horizon_ride_mode(kind: VehicleKind) -> HorizonRideMode {
     }
 }
 
+/// Resolves the effective Horizon vehicle kind, treating Refloat or footpad-reporting
+/// `Unknown` VESC sessions as Onewheel balance boards without platform-side overrides.
+#[must_use]
+pub const fn resolve_horizon_vehicle_kind(
+    kind: VehicleKind,
+    is_refloat_package: bool,
+    has_footpad: bool,
+) -> VehicleKind {
+    match kind {
+        VehicleKind::Unknown if is_refloat_package || has_footpad => VehicleKind::Onewheel,
+        other => other,
+    }
+}
+
+/// Derives the Horizon connection condition from session readiness, transport phase, and freshness.
+#[must_use]
+pub const fn derive_horizon_connection_condition(
+    is_demo_lost: bool,
+    is_demo_active: bool,
+    is_verified: bool,
+    is_connecting: bool,
+    has_telemetry: bool,
+    is_stale: bool,
+) -> HorizonConnectionCondition {
+    if is_demo_lost {
+        return HorizonConnectionCondition::SignalLost;
+    }
+    if is_demo_active {
+        return HorizonConnectionCondition::Live;
+    }
+    if !is_verified {
+        if is_connecting {
+            return HorizonConnectionCondition::Connecting;
+        }
+        return HorizonConnectionCondition::SignalLost;
+    }
+    if !has_telemetry {
+        return HorizonConnectionCondition::WaitingForData;
+    }
+    if is_stale {
+        return HorizonConnectionCondition::DataStale;
+    }
+    HorizonConnectionCondition::Live
+}
+
 /// Projects signed power and operating conditions to the Horizon track.
 #[must_use]
 pub fn project_horizon_power_flow(
@@ -781,6 +826,11 @@ impl HorizonOperatingTracker {
         let explicitly_engaged =
             moving || input.operating_state == Some(RideOperatingState::Riding);
 
+        let effective_kind = resolve_horizon_vehicle_kind(
+            input.vehicle_kind,
+            input.is_refloat_package,
+            input.footpad_active,
+        );
         let label = if explicitly_charging {
             self.was_charging = true;
             if input.battery_percent == Some(100) {
@@ -797,7 +847,7 @@ impl HorizonOperatingTracker {
                     Some(0) => HorizonOperatingLabel::Coasting,
                     _ => HorizonOperatingLabel::Riding,
                 }
-            } else if horizon_ride_mode(input.vehicle_kind) == HorizonRideMode::Balance {
+            } else if horizon_ride_mode(effective_kind) == HorizonRideMode::Balance {
                 HorizonOperatingLabel::Balancing
             } else {
                 HorizonOperatingLabel::Stopped
@@ -1232,6 +1282,52 @@ mod tests {
                 })
                 .label,
             HorizonOperatingLabel::IdleDraw
+        );
+    }
+
+    #[test]
+    fn unknown_refloat_resolves_to_balance_and_connection_conditions_follow_priority() {
+        assert_eq!(
+            resolve_horizon_vehicle_kind(VehicleKind::Unknown, true, false),
+            VehicleKind::Onewheel
+        );
+        assert_eq!(
+            resolve_horizon_vehicle_kind(VehicleKind::Unknown, false, true),
+            VehicleKind::Onewheel
+        );
+        assert_eq!(
+            resolve_horizon_vehicle_kind(VehicleKind::Ebike, true, true),
+            VehicleKind::Ebike
+        );
+        let mut tracker = HorizonOperatingTracker::new();
+        assert_eq!(
+            tracker
+                .update(HorizonOperatingInput {
+                    condition: HorizonConnectionCondition::Live,
+                    vehicle_kind: VehicleKind::Unknown,
+                    operating_state: Some(RideOperatingState::Riding),
+                    speed_mm_per_s: Some(0),
+                    is_refloat_package: true,
+                    ..HorizonOperatingInput::default()
+                })
+                .label,
+            HorizonOperatingLabel::Balancing
+        );
+        assert_eq!(
+            derive_horizon_connection_condition(true, true, true, true, true, false),
+            HorizonConnectionCondition::SignalLost
+        );
+        assert_eq!(
+            derive_horizon_connection_condition(false, true, false, false, false, true),
+            HorizonConnectionCondition::Live
+        );
+        assert_eq!(
+            derive_horizon_connection_condition(false, false, true, false, true, true),
+            HorizonConnectionCondition::DataStale
+        );
+        assert_eq!(
+            derive_horizon_connection_condition(false, false, true, false, false, true),
+            HorizonConnectionCondition::WaitingForData
         );
     }
 }
