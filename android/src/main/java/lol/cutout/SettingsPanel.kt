@@ -827,7 +827,10 @@ class SettingsPanel(
         when (route) {
             TuneRoute.Root -> savedRootScrollY = scrollY
             is TuneRoute.Group -> savedGroupScrollY = scrollY
-            else -> Unit
+            is TuneRoute.SettingEdit,
+            is TuneRoute.SettingReview,
+            TuneRoute.BatterySetup,
+            -> Unit
         }
         route = TuneRoute.SettingEdit(id, route)
         showCurrentRoute()
@@ -848,7 +851,10 @@ class SettingsPanel(
         val targetScroll = when (route) {
             TuneRoute.Root -> savedRootScrollY
             is TuneRoute.Group -> savedGroupScrollY
-            else -> 0
+            is TuneRoute.SettingEdit,
+            is TuneRoute.SettingReview,
+            TuneRoute.BatterySetup,
+            -> 0
         }
         post { scrollTo(0, targetScroll) }
     }
@@ -1987,7 +1993,11 @@ class SettingsPanel(
             }
             val current = when (source) {
                 is MobileSettingValueDto.Number -> source
-                else -> return
+                MobileSettingValueDto.Disabled,
+                is MobileSettingValueDto.Boolean,
+                is MobileSettingValueDto.Choice,
+                null,
+                -> return
             }
             val offset = current.value.toLong() - lower
             val last = (shape.maximum.toLong() - lower) / step

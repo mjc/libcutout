@@ -8,6 +8,7 @@ import android.text.TextWatcher
 import android.text.method.DigitsKeyListener
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -105,8 +106,8 @@ class DrivetrainPanel(
 
         buildEditStep()
         buildReviewStep()
-        addView(editContainer, LayoutParams(-1, -2))
-        addView(reviewContainer, LayoutParams(-1, -2))
+        addView(editContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(reviewContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         updateSubtitle()
         updateStepVisibility()
         updateEnabled()
@@ -129,7 +130,7 @@ class DrivetrainPanel(
         }
 
     private fun buildEditStep() {
-        editContainer.addView(buildFlatHeader(ui.label("vesc.drivetrain.title"), subtitle), LayoutParams(-1, -2))
+        editContainer.addView(buildFlatHeader(ui.label("vesc.drivetrain.title"), subtitle), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         for ((editor, key) in listOf(
             diameter to "wheel_diameter",
             poles to "motor_pole_pairs",
@@ -140,18 +141,18 @@ class DrivetrainPanel(
             editContainer.addView(ui.space(6))
             editor.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
             editor.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11))
-            editContainer.addView(editor, LayoutParams(-1, -2))
+            editContainer.addView(editor, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         editContainer.addView(ui.space(14))
         val noteCard = HorizonScreenChrome.buildInfoBox(context, phoneImpactText, "vesc.drivetrain.phone-note")
-        editContainer.addView(noteCard, LayoutParams(-1, -2))
+        editContainer.addView(noteCard, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         editContainer.addView(ui.space(8))
-        editContainer.addView(feedback, LayoutParams(-1, -2))
-        editContainer.addView(retry, LayoutParams(-1, -2).apply { topMargin = ui.dp(6) })
+        editContainer.addView(feedback, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        editContainer.addView(retry, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
         editContainer.addView(ui.space(14))
-        editContainer.addView(reviewButton, LayoutParams(-1, -2))
+        editContainer.addView(reviewButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         editContainer.addView(ui.space(8))
-        editContainer.addView(cancelButton, LayoutParams(-1, -2))
+        editContainer.addView(cancelButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun buildReviewStep() {
@@ -160,7 +161,7 @@ class DrivetrainPanel(
                 resolveString(context, "vesc_drivetrain_review_changes", "Review changes"),
                 ui.text(ui.label("vesc.drivetrain.title"), 14f, color = HorizonChromeColors.MUTED_INK),
             ),
-            LayoutParams(-1, -2),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         reviewContainer.addView(ui.space(4))
         val items = listOf(
@@ -173,17 +174,17 @@ class DrivetrainPanel(
                 minimumHeight = ui.dp(50)
                 setPadding(0, ui.dp(12), 0, ui.dp(12))
                 foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-                addView(ui.text(label, 15.5f, color = HorizonChromeColors.INK), LayoutParams(0, -2, 1f))
+                addView(ui.text(label, 15.5f, color = HorizonChromeColors.INK), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 addView(valueView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
             }
-            reviewContainer.addView(row, LayoutParams(-1, -2))
+            reviewContainer.addView(row, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         reviewContainer.addView(ui.space(14))
-        reviewContainer.addView(HorizonScreenChrome.buildInfoBox(context, phoneImpactText), LayoutParams(-1, -2))
+        reviewContainer.addView(HorizonScreenChrome.buildInfoBox(context, phoneImpactText), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         reviewContainer.addView(ui.space(14))
-        reviewContainer.addView(saveButton, LayoutParams(-1, -2))
+        reviewContainer.addView(saveButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         reviewContainer.addView(ui.space(8))
-        reviewContainer.addView(editValuesButton, LayoutParams(-1, -2))
+        reviewContainer.addView(editValuesButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     /** Updates the subtitle with the active vehicle kind without disturbing editor drafts. */
@@ -496,20 +497,34 @@ class DrivetrainPanel(
     }
 
     private fun showFailure(error: Throwable, loading: Boolean) {
-        val field = when (error) {
+        val drivetrainError = error as? MobileVescDrivetrainException
+        val field = when (drivetrainError) {
             is MobileVescDrivetrainException.InvalidWheelDiameter -> diameter to "wheel_diameter"
             is MobileVescDrivetrainException.InvalidMotorPolePairs -> poles to "motor_pole_pairs"
             is MobileVescDrivetrainException.InvalidReduction -> reduction to "reduction"
-            else -> null
+            is MobileVescDrivetrainException.InvalidControllerTarget,
+            is MobileVescDrivetrainException.ConnectionUnavailable,
+            is MobileVescDrivetrainException.UnsupportedDevice,
+            is MobileVescDrivetrainException.PersistenceUnavailable,
+            is MobileVescDrivetrainException.Persistence,
+            null,
+            -> null
         }
         if (field != null) {
             field.first.error = ui.label("vesc.drivetrain.error.${field.second}")
             field.first.requestFocus()
         } else {
-            val key = when (error) {
+            val key = when (drivetrainError) {
                 is MobileVescDrivetrainException.ConnectionUnavailable -> "connection"
                 is MobileVescDrivetrainException.UnsupportedDevice -> "unsupported"
-                else -> if (loading) "load" else "persistence"
+                is MobileVescDrivetrainException.InvalidControllerTarget,
+                is MobileVescDrivetrainException.InvalidWheelDiameter,
+                is MobileVescDrivetrainException.InvalidMotorPolePairs,
+                is MobileVescDrivetrainException.InvalidReduction,
+                is MobileVescDrivetrainException.PersistenceUnavailable,
+                is MobileVescDrivetrainException.Persistence,
+                null,
+                -> if (loading) "load" else "persistence"
             }
             feedback.text = ui.label("vesc.drivetrain.error.$key")
             feedback.visibility = View.VISIBLE

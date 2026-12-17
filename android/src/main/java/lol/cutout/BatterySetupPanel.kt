@@ -3,6 +3,7 @@ package lol.cutout
 import android.content.Context
 import android.text.InputType
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -76,11 +77,11 @@ class BatterySetupPanel(
         addView(ui.text(label("battery.setup.current", "Current battery"), 18f, true))
         addView(ui.text(label("battery.setup.source", "Battery source"), 14f, color = ui.muted))
         addView(values)
-        actions.addView(editButton, LayoutParams(0, -2, 1f))
-        actions.addView(replaceButton, LayoutParams(0, -2, 1f))
-        actions.addView(setCapacityButton, LayoutParams(0, -2, 1f))
-        addView(actions, LayoutParams(-1, -2))
-        addView(resetButton, LayoutParams(-1, -2))
+        actions.addView(editButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        actions.addView(replaceButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        actions.addView(setCapacityButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(actions, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(resetButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(ui.space(14))
         addView(ui.text(label("battery.setup.series", "BMS-reported series cells"), 15f, true))
         addView(seriesValue)
@@ -170,7 +171,7 @@ class BatterySetupPanel(
         val known = current?.capacityWh != null || current?.automaticWh != null || current?.savedWh != null
         actions.visibility = if (!editing && (known || current != null)) View.VISIBLE else View.GONE
         setCapacityButton.visibility = if (!known && current != null) View.VISIBLE else View.GONE
-        setCapacityButton.layoutParams = if (known) LayoutParams(0, -2, 1f) else LayoutParams(-1, -2)
+        setCapacityButton.layoutParams = if (known) LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) else LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         editButton.visibility = if (known) View.VISIBLE else View.GONE
         replaceButton.visibility = if (known) View.VISIBLE else View.GONE
         editButton.isEnabled = available
@@ -288,13 +289,12 @@ class BatterySetupPanel(
         }
     }
 
-    private fun errorLabel(error: Throwable): String = when (error) {
+    private fun errorLabel(error: Throwable): String = when (error as? MobileBatterySetupException) {
         is MobileBatterySetupException.InvalidInput -> label("battery.setup.error.invalid", "Enter a valid positive battery capacity.")
         is MobileBatterySetupException.Conflict -> label("battery.setup.error.conflict", "Confirm the installed battery to resolve this mismatch.")
         is MobileBatterySetupException.Stale -> label("battery.setup.error.stale", "The vehicle or battery changed. Review the current values and try again.")
         is MobileBatterySetupException.Moving -> label("battery.setup.error.moving", "Stop the vehicle before changing battery capacity.")
-        is MobileBatterySetupException.Storage -> label("battery.setup.error.storage", "Battery capacity could not be saved. Try again.")
-        else -> label("battery.setup.error.storage", "Battery capacity could not be saved. Try again.")
+        is MobileBatterySetupException.Storage, null -> label("battery.setup.error.storage", "Battery capacity could not be saved. Try again.")
     }
 
     private fun edit(name: String) = EditText(context).apply {
@@ -329,7 +329,7 @@ class BatterySetupPanel(
         val whHint = ui.text(label("battery.setup.custom_hint", "Use the label on the installed battery when available."), 13f, color = ui.muted)
         whEntry.addView(ui.text(label("battery.setup.watt_hours", "Capacity (Wh)"), 14f, true))
         whEntry.addView(ui.space(5))
-        whEntry.addView(wattHours, LayoutParams(-1, -2))
+        whEntry.addView(wattHours, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         whEntry.addView(ui.space(6))
         whEntry.addView(whHint)
         form.addView(whEntry)
@@ -343,16 +343,16 @@ class BatterySetupPanel(
         form.addView(ui.space(6))
         form.addView(variants)
         form.addView(ui.space(14))
-        form.addView(saveButton, LayoutParams(-1, -2))
+        form.addView(saveButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         form.addView(ui.space(8))
-        form.addView(cancelButton, LayoutParams(-1, -2))
+        form.addView(cancelButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun addFieldInto(container: LinearLayout, title: String, editor: EditText) {
         container.addView(ui.space(8))
         container.addView(ui.text(title, 14f, true))
         container.addView(ui.space(5))
-        container.addView(editor, LayoutParams(-1, -2))
+        container.addView(editor, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun addModeButton(mode: String, title: String) {
@@ -362,7 +362,7 @@ class BatterySetupPanel(
             render()
         }
         modeButtons[mode] = button
-        modeRow.addView(button, LayoutParams(0, -2, 1f))
+        modeRow.addView(button, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
 
     private fun label(key: String, fallback: String): String {

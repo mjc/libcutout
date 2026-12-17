@@ -202,7 +202,11 @@ class AndroidChargingClient(
                 if (credentials.beginRegistration()) registerAndPersist()
                 else when (val raced = credentials.load()) {
                     is ChargingCredentialRecord.Ready -> MobileChargingIdentityDto(raced.identityId, raced.token)
-                    else -> {
+                    ChargingCredentialRecord.RegistrationStarted,
+                    is ChargingCredentialRecord.DeletionPending,
+                    ChargingCredentialRecord.Deleted,
+                    null,
+                    -> {
                         val step = refreshUnauthenticatedDirectory(database)
                         return publishRefresh(
                             database,
@@ -379,7 +383,10 @@ class AndroidChargingClient(
                     publish(status.copy(credentialState = MobileChargingSyncCredentialState.DELETION_PENDING))
                 }
                 is ChargingCredentialRecord.DeletionPending -> Unit
-                else -> error("No active charging identity is available")
+                ChargingCredentialRecord.RegistrationStarted,
+                ChargingCredentialRecord.Deleted,
+                null,
+                -> error("No active charging identity is available")
             }
             val pending = credentials.load() as ChargingCredentialRecord.DeletionPending
             try {
