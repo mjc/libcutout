@@ -1,8 +1,11 @@
 import CutoutMobileFFI
 import Foundation
+import OSLog
 
 /// Queue-confined CoreBluetooth effects for one Rust-owned, protocol-verified attempt.
 final class DeviceSessionTransport: @unchecked Sendable {
+    private static let logger = Logger(subsystem: "io.cutout.mobile", category: "device-session-transport")
+
     private typealias PendingOperation = (
         operation: CoreBluetoothPlannedOperation,
         applicationQuery: MobileApplicationQueryWriteDto?,
@@ -116,7 +119,11 @@ final class DeviceSessionTransport: @unchecked Sendable {
         chargeEstimator.configureProfile(profile: profile.dto)
         if hadModel, chargeEstimator.voltageSagModel() == nil {
             persistedVoltageSagObservations = 0
-            try? voltageSagStore.remove(for: token.platformIdentifier)
+            do {
+                try voltageSagStore.remove(for: token.platformIdentifier)
+            } catch {
+                Self.logger.error("Failed to remove voltage sag model: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
@@ -205,7 +212,12 @@ final class DeviceSessionTransport: @unchecked Sendable {
             token: token, generation: generation, contacts: contacts,
             observedAtMs: observedAtMs, monotonicMs: clock.now().rawValue
         ) {
-            _ = try? process(step, at: clock.now())
+            do {
+                _ = try process(step, at: clock.now())
+            } catch {
+                Self.logger.error(
+                    "Failed to process phone drive contacts step: \(error.localizedDescription, privacy: .public)")
+            }
         }
         publishPhoneDriveSnapshot()
         rescheduleTimer()
@@ -223,7 +235,12 @@ final class DeviceSessionTransport: @unchecked Sendable {
     private func advancePhoneDrive(at now: MonotonicMilliseconds) {
         let canSubmit = waitingForSubscription == nil && sink?.canSubmitWithoutResponse() == true
         if let step = state.tickPhoneDrive(token: token, monotonicMs: now.rawValue, canSubmit: canSubmit) {
-            _ = try? process(step, at: now)
+            do {
+                _ = try process(step, at: now)
+            } catch {
+                Self.logger.error(
+                    "Failed to process phone drive tick step: \(error.localizedDescription, privacy: .public)")
+            }
         }
         publishPhoneDriveSnapshot()
     }
@@ -580,7 +597,12 @@ final class DeviceSessionTransport: @unchecked Sendable {
         publishDeviceSessionSnapshot()
         publishSettings(at: now, immediately: false)
         guard waitingForSubscription == nil, sink?.canSubmitWithoutResponse() == true else { return }
-        _ = try? handleTick(at: now)
+        do {
+            _ = try handleTick(at: now)
+        } catch {
+            Self.logger.error(
+                "Failed to handle device session timer tick: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func publishSettings(at: MonotonicMilliseconds, immediately: Bool) {

@@ -13,4 +13,16 @@ final class MelkLightingSessionTests: XCTestCase {
         XCTAssertEqual(mobileUuid.leastSignificantBits, 0x8000_0080_5f9b_34fb)
         XCTAssertEqual(mobileUuid.coreBluetoothUuid, coreBluetoothUuid)
     }
+
+    func testMELKCommandStatusAndMusicEffectsCrossTheFFIBoundary() {
+        XCTAssertEqual(mobileMelkCommandStatus(raw: 0), .idle)
+        XCTAssertEqual(mobileMelkCommandStatus(raw: 1), .requested)
+        XCTAssertEqual(mobileMelkCommandStatus(raw: 2), .confirmed)
+        XCTAssertEqual(mobileMelkCommandStatus(raw: 3), .unconfirmed)
+        XCTAssertEqual(mobileMelkCommandStatus(raw: 99), .unconfirmed)
+
+        let effects = mobileMelkMusicEffects()
+        XCTAssertEqual(effects.count, 8)
+        XCTAssertTrue(effects.allSatisfy { $0.key.hasPrefix("lighting.music.effect.") })
+    }
 }

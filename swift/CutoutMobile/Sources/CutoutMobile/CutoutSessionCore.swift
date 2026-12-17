@@ -2,6 +2,7 @@ import CoreBluetooth
 import CoreLocation
 import CutoutMobileFFI
 import Foundation
+import OSLog
 import Synchronization
 
 func protocolIdentityFallbackDisplayName(
@@ -398,6 +399,8 @@ final class WeakCutoutSessionCoreReference: @unchecked Sendable {
 }
 
 public final class CutoutSessionCore: NSObject {
+    private static let logger = Logger(subsystem: "io.cutout.mobile", category: "cutout-session-core")
+
     public var rideSessionStateHandle: CutoutSessionStateHandle { rustSessionState }
     public var connectionSnapshot: ConnectionSnapshot { rustSessionState.connectionAttemptSnapshot() }
     public var rideMapStateHandle: MobileRideMapState? { rideMapStateForInitialization }
@@ -1865,7 +1868,8 @@ public final class CutoutSessionCore: NSObject {
                 else { return false }
                 route = detectedRoute
                 candidateModel = detectedModel
-            default:
+            case .unknownRecordable, .knownUnsupported, .ambiguous, .conflicting,
+                .rejectedNoise, .manualEntry, .unsupported:
                 return false
             }
             let selectedModel = model ?? candidateModel
@@ -3093,7 +3097,7 @@ public final class CutoutSessionCore: NSObject {
                         context: MobileRideMapErrorContext(snapshot: outcome.snapshot),
                         error: .storageError(message)
                     ))
-            default:
+            case .pending, .accepted, .rejected, .ignored:
                 presentation.append(outcome)
             }
         }
@@ -3111,7 +3115,7 @@ public final class CutoutSessionCore: NSObject {
                     .storageError(message),
                     context: MobileRideMapErrorContext(snapshot: outcome.snapshot)
                 )
-            default:
+            case .pending, .accepted, .rejected, .ignored:
                 rideMapPresentation.publishDecision(outcome.decision, for: outcome.snapshot)
             }
         }
@@ -3446,10 +3450,15 @@ public final class CutoutSessionCore: NSObject {
 
     private func observeDiagnosticCaptureLocation(generation: CaptureGeneration, active: Bool) {
         guard let rideMapStateForInitialization else { return }
-        _ = try? rideMapStateForInitialization.observeDiagnosticCaptureLocation(
-            generation: generation.dto,
-            active: active
-        )
+        do {
+            _ = try rideMapStateForInitialization.observeDiagnosticCaptureLocation(
+                generation: generation.dto,
+                active: active
+            )
+        } catch {
+            Self.logger.error(
+                "Failed to observe diagnostic capture location: \(error.localizedDescription, privacy: .public)")
+        }
         let reference = WeakCutoutSessionCoreReference(self)
         Task { @MainActor in
             reference.value?.publishRideMapAvailabilityOnMain()

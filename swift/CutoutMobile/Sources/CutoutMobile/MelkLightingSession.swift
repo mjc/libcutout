@@ -613,11 +613,11 @@ import Foundation
         }
 
         private static func commandStatus(_ value: UInt8) -> MelkLightingCommandStatus {
-            switch value {
-            case 0: .idle
-            case 1: .requested
-            case 2: .confirmed
-            default: .unconfirmed
+            switch mobileMelkCommandStatus(raw: value) {
+            case .idle: .idle
+            case .requested: .requested
+            case .confirmed: .confirmed
+            case .unconfirmed: .unconfirmed
             }
         }
 

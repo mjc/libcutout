@@ -954,12 +954,24 @@ public final class MobileRideMapState: @unchecked Sendable {
                 return
             }
             self.init(database: database)
-            _ = try? restore(atMs: Self.monotonicMillisecondsNow())
+            do {
+                _ = try restore(atMs: Self.monotonicMillisecondsNow())
+            } catch {
+                Self.logger.error("Debug ride map restore failed: \(error.localizedDescription, privacy: .public)")
+            }
             if let core, core.currentSnapshot(atMs: Self.monotonicMillisecondsNow()) != nil {
                 // Discard is only valid for a stopped ride. Finish any leftover debug
                 // ride before clearing it so each convenience instance starts empty.
-                _ = try? core.stop(atMs: Self.monotonicMillisecondsNow())
-                _ = try? core.discard()
+                do {
+                    _ = try core.stop(atMs: Self.monotonicMillisecondsNow())
+                } catch {
+                    Self.logger.error("Debug ride map stop failed: \(error.localizedDescription, privacy: .public)")
+                }
+                do {
+                    _ = try core.discard()
+                } catch {
+                    Self.logger.error("Debug ride map discard failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         }
     #endif
@@ -1199,7 +1211,7 @@ public final class MobileRideMapState: @unchecked Sendable {
             activeCommandTaskCancellations[id] = { completion.cancel() }
         }
         defer {
-            activeCommandTaskLock.withLock {
+            _ = activeCommandTaskLock.withLock {
                 activeCommandTaskCancellations.removeValue(forKey: id)
             }
         }
