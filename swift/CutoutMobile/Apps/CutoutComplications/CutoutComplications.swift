@@ -5,19 +5,19 @@ private struct RideEntry: TimelineEntry {
     let date: Date
     let snapshot: WatchSnapshot?
 
-    var current: WatchSnapshot? {
-        guard let snapshot, snapshot.fresh(at: date), [.live, .charging].contains(snapshot.state) else { return nil }
+    func observed(for instrument: Instrument) -> WatchSnapshot? {
+        guard let snapshot, snapshot.hasComplicationReading(for: instrument.snapshotInstrument) else { return nil }
         return snapshot
     }
 
-    var observed: WatchSnapshot? {
+    var rectangularObserved: WatchSnapshot? {
         guard let snapshot, snapshot.hasObservedComplicationValue else { return nil }
         return snapshot
     }
 }
 
 private struct RideProvider: TimelineProvider {
-    private let refreshInterval: TimeInterval = 60 * 60
+    private let refreshInterval: TimeInterval = 5 * 60
 
     func placeholder(in context: Context) -> RideEntry {
         var sample = WatchSnapshot(sent: .now, expires: .now.addingTimeInterval(60), state: .live)
@@ -35,16 +35,17 @@ private struct RideProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (RideEntry) -> Void) {
-        completion(entry())
+        let current = entry()
+        if context.isPreview && current.rectangularObserved == nil {
+            completion(placeholder(in: context))
+        } else {
+            completion(current)
+        }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<RideEntry>) -> Void) {
         let first = entry()
-        var entries = [first]
-        if let frame = first.current {
-            entries.append(RideEntry(date: frame.expires, snapshot: frame))
-        }
-        completion(Timeline(entries: entries, policy: .after(.now.addingTimeInterval(refreshInterval))))
+        completion(Timeline(entries: [first], policy: .after(.now.addingTimeInterval(refreshInterval))))
     }
 }
 
@@ -53,6 +54,15 @@ private enum Instrument: String, CaseIterable {
     case margin = "Headroom"
     case speed = "Speed"
     case time = "Ride time"
+
+    var snapshotInstrument: WatchSnapshot.ComplicationInstrument {
+        switch self {
+        case .battery: .battery
+        case .margin: .margin
+        case .speed: .speed
+        case .time: .time
+        }
+    }
 
     func value(_ frame: WatchSnapshot) -> String {
         switch self {
@@ -81,7 +91,7 @@ private enum Instrument: String, CaseIterable {
         switch self {
         case .battery: return "BATT"
         case .margin: return (frame?.marginName ?? "PWM").uppercased()
-        case .speed: return frame?.unit.isEmpty == false ? frame!.unit : "Speed"
+        case .speed: return frame?.unit.isEmpty == false ? (frame?.unit ?? "Speed") : "Speed"
         case .time: return "TIME"
         }
     }
@@ -97,7 +107,7 @@ private enum Instrument: String, CaseIterable {
     func accentColor(for frame: WatchSnapshot?) -> Color {
         switch self {
         case .battery: return WatchHorizonPalette.green
-        case .margin: return WatchHorizonPalette.headroomColor(frame?.margin)
+        case .margin: return WatchHorizonPalette.headroomColor(for: frame)
         case .speed, .time: return WatchHorizonPalette.gold
         }
     }
@@ -117,9 +127,13 @@ private struct ComplicationView: View {
 
     var body: some View {
         Group {
-            if let frame = entry.current {
-                liveView(frame)
-            } else if let frame = entry.observed {
+            if family == .accessoryRectangular {
+                if let frame = entry.rectangularObserved {
+                    rectangularSummary(frame, stale: true)
+                } else {
+                    emptyView
+                }
+            } else if let frame = entry.observed(for: instrument) {
                 staleView(frame)
             } else {
                 emptyView
@@ -130,37 +144,10 @@ private struct ComplicationView: View {
         .monospacedDigit()
         .containerBackground(for: .widget) {
             if family == .accessoryRectangular {
-                let quiet = dimmed || renderingMode != .fullColor || entry.current == nil
-                WatchHorizonValleyCardBackdrop(quiet: quiet, night: nightSummary)
+                WatchHorizonValleyCardBackdrop(quiet: true, night: nightSummary)
             } else {
                 WatchHorizonPalette.canvas
             }
-        }
-    }
-
-    @ViewBuilder
-    private func liveView(_ frame: WatchSnapshot) -> some View {
-        let accent = monochrome ? WatchHorizonPalette.mutedInk : instrument.accentColor(for: frame)
-        switch family {
-        case .accessoryInline:
-            Text("CutOut \(instrument.value(frame))")
-                .foregroundStyle(monochrome ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
-        case .accessoryCorner:
-            cornerView(
-                value: instrument.value(frame),
-                label: instrument.rawValue,
-                progress: instrument.progress(for: frame),
-                color: accent)
-        case .accessoryCircular:
-            circularView(
-                value: instrument.circularPrimaryValue(frame, stale: false),
-                label: instrument.circularLabel(for: frame),
-                progress: instrument.progress(for: frame),
-                color: accent,
-                showScenery: !monochrome,
-                compactValue: false)
-        default:
-            rectangularSummary(frame, stale: false)
         }
     }
 
@@ -327,7 +314,11 @@ private struct ComplicationView: View {
                 Spacer(minLength: 0)
 
                 HStack {
-                    if frame.isParked || frame.rideMode == .drive {
+                    if frame.state == .charging {
+                        Text("Pack \(frame.voltage ?? "—")")
+                            .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
+                            .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                    } else if frame.isParked || frame.rideMode == .drive {
                         Text("Power \(frame.wristPowerText ?? "—")")
                             .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
                             .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
@@ -336,7 +327,8 @@ private struct ComplicationView: View {
                             .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
                             .foregroundStyle(
                                 quiet
-                                    ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.headroomColor(frame.margin))
+                                    ? WatchHorizonPalette.mutedInk
+                                    : WatchHorizonPalette.headroomColor(for: frame))
                     }
                     Spacer()
                     Text(Instrument.battery.value(frame))

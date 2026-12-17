@@ -41,6 +41,15 @@ enum WatchHorizonPalette {
         if margin < warningThreshold { return amber }
         return blue
     }
+
+    static func headroomColor(for frame: WatchSnapshot?) -> Color {
+        guard let frame, frame.margin != nil else { return mutedInk }
+        switch frame.headroomSeverity() {
+        case .critical: return red
+        case .caution: return amber
+        case .healthy: return blue
+        }
+    }
 }
 
 enum WatchHorizonSkyPreset: String, CaseIterable, Sendable {
@@ -416,7 +425,8 @@ struct WatchHorizonMountainView: View {
 
     var body: some View {
         let motionPaused = reduceMotion || isNightMode || isOffline
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: motionPaused)) { timeline in
+        let interval = isFlowing ? (1.0 / 30.0) : (1.0 / 10.0)
+        TimelineView(.animation(minimumInterval: interval, paused: motionPaused)) { timeline in
             let elapsed = motionPaused ? 0 : max(0, timeline.date.timeIntervalSince(motionStart))
             Canvas { context, size in
                 let scaleX = size.width / WatchHorizonGeometry.referenceSize.width
@@ -624,8 +634,14 @@ struct WatchHorizonMountainView: View {
 
         let sides:
             [(transform: CGAffineTransform, badgeX: CGFloat, label: String, contact: Bool?, intensity: Double?)] = [
-                (leftMap, 20, unknownPad ? "?" : "L", footpad.leftContact, footpad.leftIntensity),
-                (rightMap, 190, unknownPad ? "?" : "R", footpad.rightContact, footpad.rightIntensity),
+                (
+                    leftMap, 20, unknownPad || footpad.leftContact == nil ? "?" : "L", footpad.leftContact,
+                    footpad.leftIntensity
+                ),
+                (
+                    rightMap, 190, unknownPad || footpad.rightContact == nil ? "?" : "R", footpad.rightContact,
+                    footpad.rightIntensity
+                ),
             ]
 
         for side in sides {
@@ -645,12 +661,11 @@ struct WatchHorizonMountainView: View {
             )
             if footpad.mode == .analog, let intensity = side.intensity, intensity > 0 {
                 let clamped = min(1, max(0, intensity))
-                let glowPath = WatchHorizonGeometry.padCurveLeft
-                    .trimmedPath(from: 0, to: clamped)
-                    .applying(side.transform)
-                let rect = glowPath.boundingRect
-                let startPt = CGPoint(x: rect.minX, y: rect.midY)
-                let endPt = CGPoint(x: max(rect.minX + 1, rect.maxX), y: rect.midY)
+                let rawGlow = WatchHorizonGeometry.padCurveLeft.trimmedPath(from: 0, to: clamped)
+                let rawRect = rawGlow.boundingRect
+                let startPt = CGPoint(x: rawRect.minX, y: rawRect.midY).applying(side.transform)
+                let endPt = CGPoint(x: max(rawRect.minX + 1, rawRect.maxX), y: rawRect.midY).applying(side.transform)
+                let glowPath = rawGlow.applying(side.transform)
                 context.drawLayer { layer in
                     layer.opacity = 0.2 + 0.6 * clamped
                     layer.addFilter(.blur(radius: 2.6 * u))

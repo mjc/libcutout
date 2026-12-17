@@ -9,7 +9,11 @@ struct CutoutWatch: App {
         WindowGroup {
             WristDashboard(link: link)
                 .onChange(of: phase, initial: true) { _, value in
-                    if value == .active { link.start() } else if value == .background { link.suspend() }
+                    if value == .active {
+                        link.start()
+                    } else {
+                        link.suspend(clearNotice: value == .background)
+                    }
                 }
         }
     }
@@ -46,14 +50,21 @@ private struct WristDashboard: View {
             }
             .monospacedDigit()
             .background(WatchHorizonPalette.canvas.ignoresSafeArea())
-        }
-        .onChange(of: link.frame?.state) { _, state in
-            if state != .live && state != .charging {
-                opened = false
+            .onChange(of: displayModeKey(at: clock.date)) { _, _ in
                 page = 0
+                if link.frame == nil || link.frame?.fresh(at: clock.date) != true
+                    || (link.frame?.state != .live && link.frame?.state != .charging)
+                {
+                    opened = false
+                }
             }
         }
         .sheet(isPresented: $settings) { AlertSettings(link: link) }
+    }
+
+    private func displayModeKey(at date: Date) -> String {
+        guard let frame = link.frame else { return "none" }
+        return "\(frame.state.rawValue)-\(frame.fresh(at: date))"
     }
 
     @ViewBuilder
@@ -67,18 +78,18 @@ private struct WristDashboard: View {
                             .foregroundStyle(WatchHorizonPalette.green)
                         Spacer()
                     }
-                    Text(frame.distance ?? notice.body)
+                    Text(notice.distance ?? (hasLegacyNoticeFields(notice) ? frame.distance : nil) ?? notice.body)
                         .font(.system(size: 32, weight: .bold, design: .rounded))
                         .foregroundStyle(WatchHorizonPalette.ink)
                         .minimumScaleFactor(0.55)
                         .lineLimit(1)
-                    if let duration = frame.duration {
+                    if let duration = notice.duration ?? (hasLegacyNoticeFields(notice) ? frame.duration : nil) {
                         HorizonMetricRow("Duration", duration)
                     }
-                    if let average = frame.average {
+                    if let average = notice.average ?? (hasLegacyNoticeFields(notice) ? frame.average : nil) {
                         HorizonMetricRow("Average", average)
                     }
-                    if let peak = frame.peak {
+                    if let peak = notice.peak ?? (hasLegacyNoticeFields(notice) ? frame.peak : nil) {
                         HorizonMetricRow("Top speed", peak)
                     }
                     Button("Dismiss") { link.notice = nil }
@@ -116,10 +127,14 @@ private struct WristDashboard: View {
         }
     }
 
+    private func hasLegacyNoticeFields(_ notice: WatchSnapshot.Notice) -> Bool {
+        notice.distance == nil && notice.duration == nil && notice.average == nil && notice.peak == nil
+    }
+
     @ViewBuilder
     private func offlineContent(_ frame: WatchSnapshot) -> some View {
         if dimmed {
-            WatchHorizonQuietView(frame: frame)
+            WatchHorizonQuietView(frame: frame, isOffline: true)
         } else {
             TabView(selection: $page) {
                 WatchHorizonOfflineView(
@@ -185,7 +200,13 @@ private struct WristDashboard: View {
         case .live:
             if dimmed {
                 WatchHorizonQuietView(frame: frame)
-            } else if !opened && frame.duration == nil && frame.speed == 0 && !frame.isParked && !frame.isBalancing {
+            } else if !opened
+                && frame.duration == nil
+                && frame.speed == 0
+                && !frame.isParked
+                && !frame.isBalancing
+                && frame.activeWarning == nil
+            {
                 HorizonStatusScreen(
                     icon: "checkmark",
                     title: "Connected",
@@ -240,12 +261,7 @@ struct WatchHorizonRideView: View {
     }
 
     private var marginColor: Color {
-        let criticalThreshold = frame.alarmLimit.map { Double(max(0, 100 - $0)) } ?? 10
-        return WatchHorizonPalette.headroomColor(
-            frame.margin,
-            criticalThreshold: max(10, criticalThreshold),
-            warningThreshold: max(15, criticalThreshold + 5)
-        )
+        WatchHorizonPalette.headroomColor(for: frame)
     }
 
     var body: some View {
@@ -277,6 +293,14 @@ struct WatchHorizonRideView: View {
                     .padding(.top, 3 * v)
                 }
 
+                if let padSummary = footpadAccessibilitySummary {
+                    Text(padSummary)
+                        .font(.system(size: 1))
+                        .opacity(0.001)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(false)
+                }
+
                 Spacer(minLength: 2 * v)
 
                 bottomPair(u: max(0.74, v))
@@ -294,7 +318,14 @@ struct WatchHorizonRideView: View {
                     footpad: frame.footpad,
                     reduceMotion: reduceMotion
                 )
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: reconnected)
+                .keyframeAnimator(initialValue: 1.0, trigger: reconnected) { content, saturation in
+                    content.saturation(saturation)
+                } keyframes: { _ in
+                    KeyframeTrack(\Double.self) {
+                        MoveKeyframe((reconnected && !reduceMotion) ? 0.1 : 1.0)
+                        CubicKeyframe(1.0, duration: (reconnected && !reduceMotion) ? 0.45 : 0)
+                    }
+                }
                 .ignoresSafeArea()
             }
             .overlay {
@@ -314,6 +345,19 @@ struct WatchHorizonRideView: View {
         }
     }
 
+    private var footpadAccessibilitySummary: String? {
+        guard let footpad = frame.footpad, footpad.mode != .hidden else { return nil }
+        if footpad.mode == .unavailable { return "Footpads unavailable" }
+        func label(_ contact: Bool?) -> String {
+            switch contact {
+            case true: "engaged"
+            case false: "clear"
+            case nil: "unknown"
+            }
+        }
+        return "Left footpad \(label(footpad.leftContact)), right footpad \(label(footpad.rightContact))"
+    }
+
     @ViewBuilder
     private func headerRow(u: CGFloat) -> some View {
         HStack(spacing: 5 * u) {
@@ -331,6 +375,12 @@ struct WatchHorizonRideView: View {
             }
             Spacer()
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            frame.isParked
+                ? "Board"
+                : "\(frame.recording ? "Recording" : "Standby"), \(frame.duration ?? "no elapsed time")"
+        )
     }
 
     @ViewBuilder
@@ -522,6 +572,7 @@ struct WatchHorizonChargeView: View {
                     .offset(y: 12 * v)
                     .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
                 }
+                .accessibilityElement(children: .combine)
                 .padding(.bottom, 12 * v)
 
                 Spacer(minLength: 4 * v)
@@ -558,10 +609,11 @@ struct WatchHorizonChargeView: View {
 
 struct WatchHorizonQuietView: View {
     let frame: WatchSnapshot
+    var isOffline = false
 
-    private var isCharging: Bool { frame.state == .charging }
-    private var isParked: Bool { frame.isParked }
-    private var hasRecording: Bool { !isCharging && !isParked && frame.duration != nil }
+    private var isCharging: Bool { !isOffline && frame.state == .charging }
+    private var isParked: Bool { !isOffline && frame.isParked }
+    private var hasRecording: Bool { !isOffline && !isCharging && !isParked && frame.duration != nil }
 
     var body: some View {
         GeometryReader { geometry in
@@ -602,10 +654,11 @@ struct WatchHorizonQuietView: View {
                         .foregroundStyle(WatchHorizonPalette.quietHero)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                    Text(hasRecording ? "Ride time" : "CutOut")
-                        .font(.system(size: max(12, 15 * v), weight: .medium, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.quietSub)
-                        .opacity(hasRecording ? 1 : 0)
+                    if hasRecording {
+                        Text("Ride time")
+                            .font(.system(size: max(12, 15 * v), weight: .medium, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.quietSub)
+                    }
                 }
 
                 Spacer(minLength: 4 * v)
@@ -738,7 +791,7 @@ private struct WatchHorizonHeadroomDetailView: View {
     let frame: WatchSnapshot
 
     private var color: Color {
-        WatchHorizonPalette.headroomColor(frame.margin)
+        WatchHorizonPalette.headroomColor(for: frame)
     }
 
     var body: some View {
@@ -938,7 +991,11 @@ private struct AlertSettings: View {
                     .tint(WatchHorizonPalette.toggleOn)
                 Toggle("Sound", isOn: $link.sound)
                     .tint(WatchHorizonPalette.toggleOn)
-                Button(link.sound ? "Test both" : "Test haptic") {
+                Button(
+                    (link.haptics && link.sound)
+                        ? "Test both"
+                        : (link.sound ? "Test sound" : "Test haptic")
+                ) {
                     link.play(critical: false)
                     tested = true
                 }
@@ -949,7 +1006,7 @@ private struct AlertSettings: View {
                 .alert("Test alert", isPresented: $tested) {
                     Button("Done") {}
                 } message: {
-                    Text(link.errorText ?? "This is a test.")
+                    Text(link.alertErrorText ?? "This is a test.")
                 }
                 if let frame = link.frame {
                     if !frame.authorized {

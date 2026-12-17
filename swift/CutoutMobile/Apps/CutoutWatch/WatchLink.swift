@@ -10,6 +10,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
     private(set) var frame: WatchSnapshot?
     private(set) var reachable = false
     private(set) var errorText: String?
+    private(set) var alertErrorText: String?
     private(set) var samples: [WatchSnapshot] = []
     var notice: WatchSnapshot.Notice?
     var haptics = UserDefaults.standard.object(forKey: "haptics") as? Bool ?? true {
@@ -29,6 +30,10 @@ final class WatchLink: NSObject, WCSessionDelegate {
     .flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
     @ObservationIgnored private var pendingSnapshot = UserDefaults.standard.data(forKey: "complicationPendingSnapshot")
         .flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
+    @ObservationIgnored private var lastObservedSnapshot = UserDefaults.standard.data(
+        forKey: "complicationLastObservedSnapshot"
+    )
+    .flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
     @ObservationIgnored private var observationReloadPending = UserDefaults.standard.bool(
         forKey: "complicationObservationReloadPending")
     @ObservationIgnored private var pendingReloadTask: Task<Void, Never>?
@@ -36,6 +41,10 @@ final class WatchLink: NSObject, WCSessionDelegate {
     private let complicationReloadInterval: TimeInterval = 15 * 60
     private var player: AVAudioPlayer?
     private var active = false
+    private var sessionEpoch: UInt64 = 0
+    private var errorEpoch: UInt64 = 0
+    private var nextPollID: UInt64 = 0
+    private var activePollID: UInt64?
 
     func start() {
         active = true
@@ -53,15 +62,17 @@ final class WatchLink: NSObject, WCSessionDelegate {
         startPollIfNeeded()
     }
 
-    func suspend() {
+    func suspend(clearNotice: Bool = true) {
         active = false
+        sessionEpoch &+= 1
+        errorEpoch &+= 1
+        activePollID = nil
         pollTask?.cancel()
         pollTask = nil
-        notice = nil
+        if clearNotice { notice = nil }
         if let frame {
             let now = Date()
-            let target = sharedComplicationSnapshot(
-                for: frame, previous: pendingSnapshot ?? lastReloadedObservation, at: now)
+            let target = sharedComplicationSnapshot(for: frame, at: now)
             writeSharedSnapshot(target, at: now)
         }
         pendingReloadTask?.cancel()
@@ -76,41 +87,60 @@ final class WatchLink: NSObject, WCSessionDelegate {
         servicePendingReload(at: Date())
         guard reachable, active else { return }
         lastRequest = Date()
-        sendSnapshotRequest(session)
+        sendSnapshotRequest(session, sessionEpoch: sessionEpoch, errorEpoch: errorEpoch, pollID: nil)
     }
 
     private func startPollIfNeeded() {
         guard pollTask == nil else { return }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard !Task.isCancelled, let self else { break }
-                guard self.active else { continue }
+                guard self.active, self.activePollID == nil else { continue }
                 let session = WCSession.default
                 self.reachable = session.isReachable
                 let now = Date()
                 if session.activationState == .activated,
                     session.isReachable,
-                    now.timeIntervalSince(self.lastReceive) >= 0.6,
-                    now.timeIntervalSince(self.lastRequest) >= 0.6
+                    now.timeIntervalSince(self.lastReceive) >= 1.2,
+                    now.timeIntervalSince(self.lastRequest) >= 1.2
                 {
                     self.lastRequest = now
-                    self.sendSnapshotRequest(session)
+                    self.nextPollID &+= 1
+                    let pollID = self.nextPollID
+                    self.activePollID = pollID
+                    self.sendSnapshotRequest(
+                        session,
+                        sessionEpoch: self.sessionEpoch,
+                        errorEpoch: self.errorEpoch,
+                        pollID: pollID
+                    )
                 }
             }
         }
     }
 
-    private nonisolated func sendSnapshotRequest(_ session: WCSession) {
+    private nonisolated func sendSnapshotRequest(
+        _ session: WCSession, sessionEpoch: UInt64, errorEpoch: UInt64, pollID: UInt64?
+    ) {
         session.sendMessageData(
             Data(WatchSnapshot.key.utf8),
             replyHandler: { [weak self] data in
-                guard !data.isEmpty else { return }
-                Task { @MainActor in self?.receive(data) }
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let pollID, self.activePollID == pollID { self.activePollID = nil }
+                    guard !data.isEmpty, self.active, self.sessionEpoch == sessionEpoch else { return }
+                    self.receive(data)
+                }
             },
             errorHandler: { [weak self] error in
                 let message = error.localizedDescription
-                Task { @MainActor in self?.errorText = message }
+                Task { @MainActor in
+                    guard let self else { return }
+                    if let pollID, self.activePollID == pollID { self.activePollID = nil }
+                    guard self.active, self.errorEpoch == errorEpoch else { return }
+                    self.errorText = message
+                }
             }
         )
     }
@@ -118,12 +148,13 @@ final class WatchLink: NSObject, WCSessionDelegate {
     private func receive(_ data: Data) {
         let now = Date()
         guard let next = WatchSnapshot.receive(data, after: frame, at: now) else { return }
+        errorEpoch &+= 1
         lastReceive = now
         let previous = frame
         let wasOfflineOrStale = previous != nil && (previous?.fresh(at: now) != true || previous?.state != .live)
         frame = next
         errorText = nil
-        if previous?.state != next.state || previous?.fresh(at: now) != true {
+        if previous?.state != next.state || previous?.fresh(at: now) != true || previous?.unit != next.unit {
             samples.removeAll()
             if wasOfflineOrStale, next.state == .live, next.fresh(at: now) {
                 reconnectedUntil = now.addingTimeInterval(2)
@@ -134,7 +165,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
             samples.append(next)
             if samples.count > 40 { samples.removeFirst() }
         }
-        let sharedTarget = sharedComplicationSnapshot(for: next, previous: previous, at: now)
+        let sharedTarget = sharedComplicationSnapshot(for: next, at: now)
         let lifecycleChanged =
             previous?.state != next.state
             || previous?.recording != next.recording
@@ -201,12 +232,20 @@ final class WatchLink: NSObject, WCSessionDelegate {
         }
     }
 
-    private func sharedComplicationSnapshot(
-        for next: WatchSnapshot, previous: WatchSnapshot?, at now: Date
-    ) -> WatchSnapshot {
-        if next.state == .delayed, let previous, previous.hasObservedComplicationValue {
-            var expired = previous
-            expired.expires = min(previous.expires, now)
+    private func sharedComplicationSnapshot(for next: WatchSnapshot, at now: Date) -> WatchSnapshot {
+        if next.hasObservedComplicationValue, [.live, .charging].contains(next.state) {
+            lastObservedSnapshot = next
+            if let data = try? JSONEncoder().encode(next) {
+                UserDefaults.standard.set(data, forKey: "complicationLastObservedSnapshot")
+            }
+            return next
+        }
+        if let retained = [lastObservedSnapshot, pendingSnapshot, lastReloadedObservation]
+            .compactMap({ $0 })
+            .first(where: { $0.hasObservedComplicationValue })
+        {
+            var expired = retained
+            expired.expires = min(retained.expires, now)
             return expired
         }
         return next
@@ -224,14 +263,14 @@ final class WatchLink: NSObject, WCSessionDelegate {
     }
 
     func play(critical: Bool) {
-        errorText = nil
+        alertErrorText = nil
         if haptics { WKInterfaceDevice.current().play(critical ? .failure : .notification) }
         guard sound, let url = Bundle.main.url(forResource: "Alert", withExtension: "wav") else { return }
         do {
             player = try AVAudioPlayer(contentsOf: url)
-            if player?.play() != true { errorText = "Couldn’t play the alert." }
+            if player?.play() != true { alertErrorText = "Couldn’t play the alert." }
         } catch {
-            errorText = error.localizedDescription
+            alertErrorText = error.localizedDescription
         }
     }
 

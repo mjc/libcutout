@@ -693,6 +693,7 @@ final class CutoutAppModel {
         activeCockpitVehicleKind = kind
         rideEfficiencyTracker.reset()
         resetHorizonOperatingState()
+        latestPlatformDisplayState = nil
         horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
         rideDisplayPreferences = defaultPreferences
 
@@ -715,6 +716,7 @@ final class CutoutAppModel {
         guard let driver = demoDriver else { return }
         rideEfficiencyTracker.reset()
         resetHorizonOperatingState()
+        latestPlatformDisplayState = nil
         driver.stop()
         demoDriver = nil
         sessionProxy.current = core
@@ -846,11 +848,11 @@ final class CutoutAppModel {
         isRideDisplayPreferencesLoading = false
         rideDisplayPreferencesError = nil
         rideDisplayPreferencesLoadError = nil
-        #if os(iOS)
-            watch?.publish(force: true)
-        #endif
         if let demoDriver {
             demoDriver.alarmHeadroomPermille = normalized.alarmHeadroomPermille
+            #if os(iOS)
+                watch?.publish(force: true)
+            #endif
             return
         }
         rideDisplayPreferencesLoadTask?.cancel()
@@ -884,7 +886,12 @@ final class CutoutAppModel {
                 } else {
                     database = nil
                 }
-                guard let database else { return }
+                guard let database else {
+                    #if os(iOS)
+                        watch?.publish(force: true)
+                    #endif
+                    return
+                }
                 let saved = try await Task.detached(priority: .userInitiated) {
                     try database.saveRideDisplayPreferences(
                         deviceIdentity: identity,
@@ -898,6 +905,9 @@ final class CutoutAppModel {
                 else { return }
                 self.rideDisplayPreferences = saved
                 self.rideDisplayPreferencesError = nil
+                #if os(iOS)
+                    watch?.publish(force: true)
+                #endif
             } catch {
                 guard !Task.isCancelled,
                     self.effectiveRideDisplayDeviceIdentity == identity,
@@ -908,6 +918,9 @@ final class CutoutAppModel {
                     self.committedRideDisplayPreferencesByIdentity[identity]
                     ?? mobileDefaultRideDisplayPreferences(vehicleKind: vehicleKindAtSave)
                 self.rideDisplayPreferencesError = error.localizedDescription
+                #if os(iOS)
+                    watch?.publish(force: true)
+                #endif
             }
         }
         rideDisplayPreferencesSaveTask = saveTask
@@ -1038,7 +1051,9 @@ final class CutoutAppModel {
         footpad: FootpadTelemetry?,
         isRefloatPackage: Bool,
         isStale: Bool,
-        connectionPhase: SessionConnectionPhase
+        connectionPhase: SessionConnectionPhase,
+        isDemoActive: Bool = false,
+        freshReadingsAt: MonotonicMilliseconds? = nil
     ) -> MobileHorizonOperatingProjectionDto {
         let isConnecting: Bool =
             switch connectionPhase {
@@ -1049,7 +1064,7 @@ final class CutoutAppModel {
             }
         let condition = mobileDeriveHorizonConnectionCondition(
             isDemoLost: isDemoTelemetryLost,
-            isDemoActive: false,
+            isDemoActive: isDemoActive,
             isVerified: connectionPhase == .live,
             isConnecting: isConnecting,
             hasTelemetry: telemetry?.hasVisibleRideValues == true,
@@ -1064,8 +1079,26 @@ final class CutoutAppModel {
             footpad?.contactState == .left
             || footpad?.contactState == .right
             || footpad?.contactState == .both
-        let speedMmPerS = telemetry?.speed.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
-        let powerMw = (telemetry?.powerPresentation.power ?? telemetry?.power)?.value
+        let isMetricFresh: (MonotonicMilliseconds?) -> Bool = { stamp in
+            guard let freshReadingsAt, let fallback = telemetry?.at ?? freshReadingsAt as MonotonicMilliseconds? else {
+                return true
+            }
+            return RideDisplayPolicy.telemetryIsFresh(observedAt: stamp ?? fallback, now: freshReadingsAt)
+        }
+        let speedMmPerS =
+            isMetricFresh(telemetry?.speedObservedAt)
+            ? telemetry?.speed.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
+            : nil
+        let powerMw: Int64? =
+            switch telemetry?.powerPresentation {
+            case .calculatedPackCurrent(let raw):
+                (isMetricFresh(telemetry?.voltageObservedAt) && isMetricFresh(telemetry?.batteryCurrentObservedAt))
+                    ? raw.value : nil
+            case .calculated(let raw), .estimated(let raw), .reported(let raw):
+                isMetricFresh(telemetry?.powerObservedAt) ? raw.value : nil
+            case .unavailable, .none:
+                nil
+            }
         let input = makeHorizonOperatingInput(
             condition: condition,
             vehicleKind: resolvedKind,
@@ -2166,10 +2199,21 @@ final class CutoutAppModel {
         }
         #if os(iOS)
             if let finished {
-                var result = watchFrame()
-                result.setRide(finished)
+                let now = Date()
+                var result = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+                result.setRide(finished, useMetricUnits: rideDisplayPreferences.useMetricUnits)
                 let body = [result.distance, result.duration, result.average].compactMap { $0 }.joined(separator: " · ")
-                watch?.publish(notice: .init(title: "Ride saved", body: body, critical: false, saved: true))
+                watch?.publish(
+                    notice: .init(
+                        title: "Ride saved",
+                        body: body,
+                        critical: false,
+                        saved: true,
+                        distance: result.distance,
+                        duration: result.duration,
+                        average: result.average
+                    )
+                )
             }
         #endif
         liveRide.invalidateProjection(clearPoints: false)
@@ -2472,7 +2516,9 @@ final class CutoutAppModel {
         }
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
         lastGarageUpsert = nil
+        latestPlatformDisplayState = nil
         exitDemoSession()
+        resetHorizonOperatingState()
         rideCockpitTracker.reset()
         applyPhoneAlarmActions(core.rideSessionStateHandle.deactivatePhoneAlarmDevice())
         phoneAlarmSettings = nil
@@ -3018,21 +3064,66 @@ final class CutoutAppModel {
         }
         switch phase {
         case .live where !isRecordOnlyCapture:
-            let displayed = latestPlatformDisplayState ?? displayState
-            var vehicleKind = currentCockpitVehicleKind
-            if vehicleKind == .unknown,
-                device.deviceSessionSnapshot?.identity?.vescApplication == .refloat
-                    || displayed.telemetry?.footpad != nil
-            {
-                vehicleKind = .onewheel
+            let displayed = isDemoActive ? displayState : (latestPlatformDisplayState ?? displayState)
+            let sampleNow = isDemoActive ? (demoDriver?.now() ?? core.now()) : core.now()
+            let isRefloat = device.deviceSessionSnapshot?.identity?.vescApplication == .refloat
+            let vehicleKind = mobileResolveHorizonVehicleKind(
+                vehicleKind: currentCockpitVehicleKind,
+                isRefloatPackage: isRefloat,
+                hasFootpad: displayed.telemetry?.footpad != nil
+            )
+            let operatingProjection: MobileHorizonOperatingProjectionDto?
+            if let telemetry = displayed.telemetry {
+                let rideScreen = EucRideScreenState(phase: phase, displayState: displayed)
+                let stale =
+                    isDemoTelemetryLost
+                    || rideScreen.updateAge(
+                        at: sampleNow,
+                        staleAfter: RideTelemetryFreshnessPolicy.staleAfter
+                    ).freshness == .stale
+                let freshBattery: Int? =
+                    if let reported = telemetry.batteryLevelReported,
+                        RideDisplayPolicy.telemetryIsFresh(
+                            observedAt: telemetry.batteryLevelReportedObservedAt ?? telemetry.at ?? sampleNow,
+                            now: sampleNow
+                        )
+                    {
+                        Int(reported.value)
+                    } else if let estimated = telemetry.batteryLevelEstimated,
+                        RideDisplayPolicy.telemetryIsFresh(
+                            observedAt: telemetry.batteryLevelEstimatedObservedAt ?? telemetry.at ?? sampleNow,
+                            now: sampleNow
+                        )
+                    {
+                        Int(estimated.value)
+                    } else {
+                        nil
+                    }
+                operatingProjection = resolveHorizonOperatingProjection(
+                    vehicleKind: vehicleKind,
+                    telemetry: telemetry,
+                    batteryPercent: freshBattery,
+                    footpad: telemetry.footpad,
+                    isRefloatPackage: isRefloat,
+                    isStale: stale,
+                    connectionPhase: phase,
+                    isDemoActive: isDemoActive,
+                    freshReadingsAt: sampleNow
+                )
+            } else {
+                operatingProjection = nil
             }
             frame.setTelemetry(
                 displayed,
-                now: demoDriver?.now() ?? core.now(),
+                now: sampleNow,
                 board: device.deviceSessionSnapshot?.identity?.protocol == .vesc,
                 vehicleKind: vehicleKind,
                 useMetricUnits: useMetric,
-                alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille)
+                alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille,
+                operatingProjection: operatingProjection,
+                isRefloatPackage: isRefloat,
+                isDemoTelemetryLost: isDemoTelemetryLost
+            )
             let peaks = cockpitSessionPeaks
             frame.minimum = peaks.minHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }
             frame.peak = peaks.maxSpeedMmPerS.map {

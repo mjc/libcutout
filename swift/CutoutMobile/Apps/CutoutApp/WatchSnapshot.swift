@@ -36,6 +36,10 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         var body: String
         var critical: Bool
         var saved = false
+        var distance: String?
+        var duration: String?
+        var average: String?
+        var peak: String?
 
         func visible(on frame: WatchSnapshot, at date: Date) -> Bool {
             if saved { return date.timeIntervalSince(created) < 30 }
@@ -51,6 +55,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var operatingState: OperatingState?
     var footpad: Footpad?
     var isBalancing = false
+    var isParkedState: Bool?
+    var isMovingState: Bool?
     var speed: Double?
     var unit = ""
     var battery: Int?
@@ -72,9 +78,22 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var alarmLimit: Int?
     var alarmsEnabled = false
     var authorized = false
+    var criticalHeadroomPercent: Double?
+    var warningEvaluated: Bool?
     var warningTitle: String?
     var warningCritical = false
     var notice: Notice?
+
+    enum ComplicationInstrument: String, CaseIterable, Sendable {
+        case battery = "Battery"
+        case margin = "Headroom"
+        case speed = "Speed"
+        case time = "Ride time"
+    }
+
+    enum HeadroomSeverity: Equatable, Sendable {
+        case healthy, caution, critical
+    }
 
     init(
         sent: Date,
@@ -84,6 +103,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         operatingState: OperatingState? = nil,
         footpad: Footpad? = nil,
         isBalancing: Bool = false,
+        isParkedState: Bool? = nil,
+        isMovingState: Bool? = nil,
         speed: Double? = nil,
         unit: String = "",
         battery: Int? = nil,
@@ -105,6 +126,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         alarmLimit: Int? = nil,
         alarmsEnabled: Bool = false,
         authorized: Bool = false,
+        criticalHeadroomPercent: Double? = nil,
+        warningEvaluated: Bool? = nil,
         warningTitle: String? = nil,
         warningCritical: Bool = false,
         notice: Notice? = nil
@@ -116,6 +139,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.operatingState = operatingState
         self.footpad = footpad
         self.isBalancing = isBalancing
+        self.isParkedState = isParkedState
+        self.isMovingState = isMovingState
         self.speed = speed
         self.unit = unit
         self.battery = battery
@@ -137,6 +162,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.alarmLimit = alarmLimit
         self.alarmsEnabled = alarmsEnabled
         self.authorized = authorized
+        self.criticalHeadroomPercent = criticalHeadroomPercent
+        self.warningEvaluated = warningEvaluated
         self.warningTitle = warningTitle
         self.warningCritical = warningCritical
         self.notice = notice
@@ -172,13 +199,17 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         alarmLimit = try c.decodeIfPresent(Int.self, forKey: .alarmLimit)
         alarmsEnabled = try c.decodeIfPresent(Bool.self, forKey: .alarmsEnabled) ?? false
         authorized = try c.decodeIfPresent(Bool.self, forKey: .authorized) ?? false
+        isParkedState = try c.decodeIfPresent(Bool.self, forKey: .isParkedState)
+        isMovingState = try c.decodeIfPresent(Bool.self, forKey: .isMovingState)
+        criticalHeadroomPercent = try c.decodeIfPresent(Double.self, forKey: .criticalHeadroomPercent)
+        warningEvaluated = try c.decodeIfPresent(Bool.self, forKey: .warningEvaluated)
         warningTitle = try c.decodeIfPresent(String.self, forKey: .warningTitle)
         warningCritical = try c.decodeIfPresent(Bool.self, forKey: .warningCritical) ?? false
         notice = try c.decodeIfPresent(Notice.self, forKey: .notice)
     }
 
     var isParked: Bool {
-        state == .live && operatingState == .parked
+        state == .live && (isParkedState ?? (operatingState == .parked))
     }
 
     var hasPadSurface: Bool {
@@ -188,13 +219,76 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var isTrailFlowing: Bool {
         switch state {
         case .charging:
+            if let isMovingState { return isMovingState }
             guard let battery else { return false }
             return battery > 0 && battery < 100
         case .live where !isParked:
-            return (speed ?? 0) > 0
+            return isMovingState ?? (abs(speed ?? 0) > 0)
         default:
             return false
         }
+    }
+
+    static func headroomThresholds(
+        criticalHeadroomPercent: Double?,
+        alarmLimit: Int?
+    ) -> (critical: Double, caution: Double, inclusive: Bool) {
+        if let criticalHeadroomPercent {
+            let clamped = max(0, min(100, criticalHeadroomPercent))
+            return (clamped, min(100, clamped + 12), true)
+        }
+        let critical = alarmLimit.map { Double(max(0, 100 - $0)) } ?? 10
+        return (max(10, critical), max(15, critical + 5), false)
+    }
+
+    static func headroomSeverity(
+        for value: Double?,
+        criticalHeadroomPercent: Double?,
+        alarmLimit: Int?
+    ) -> HeadroomSeverity {
+        guard let value else { return .healthy }
+        let thresholds = headroomThresholds(
+            criticalHeadroomPercent: criticalHeadroomPercent,
+            alarmLimit: alarmLimit
+        )
+        if thresholds.inclusive {
+            if value <= thresholds.critical { return .critical }
+            if value <= thresholds.caution { return .caution }
+            return .healthy
+        }
+        if value < thresholds.critical { return .critical }
+        if value < thresholds.caution { return .caution }
+        return .healthy
+    }
+
+    static func headroomWarning(
+        for margin: Double?,
+        marginName: String,
+        criticalHeadroomPercent: Double?,
+        alarmLimit: Int?
+    ) -> (title: String, critical: Bool)? {
+        guard margin != nil else { return nil }
+        switch headroomSeverity(
+            for: margin,
+            criticalHeadroomPercent: criticalHeadroomPercent,
+            alarmLimit: alarmLimit
+        ) {
+        case .critical: return ("\(marginName) low", true)
+        case .caution: return ("\(marginName) caution", false)
+        case .healthy: return nil
+        }
+    }
+
+    var headroomThresholds: (critical: Double, caution: Double, inclusive: Bool) {
+        Self.headroomThresholds(criticalHeadroomPercent: criticalHeadroomPercent, alarmLimit: alarmLimit)
+    }
+
+    func headroomSeverity(for value: Double? = nil) -> HeadroomSeverity {
+        Self.headroomSeverity(
+            for: value ?? margin,
+            criticalHeadroomPercent: criticalHeadroomPercent,
+            alarmLimit: alarmLimit
+        )
     }
 
     var activeWarning: (title: String, critical: Bool)? {
@@ -202,15 +296,15 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         if let warningTitle, !warningTitle.isEmpty {
             return (warningTitle, warningCritical)
         }
-        guard let margin else { return nil }
-        let criticalThreshold = alarmLimit.map { Double(max(0, 100 - $0)) } ?? 10
-        if margin < max(10, criticalThreshold) {
-            return ("\(marginName) low", true)
+        if warningEvaluated == true {
+            return nil
         }
-        if margin < max(15, criticalThreshold + 5) {
-            return ("\(marginName) caution", false)
-        }
-        return nil
+        return Self.headroomWarning(
+            for: margin,
+            marginName: marginName,
+            criticalHeadroomPercent: criticalHeadroomPercent,
+            alarmLimit: alarmLimit
+        )
     }
 
     var wristPowerText: String? {
@@ -238,6 +332,15 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var hasObservedComplicationValue: Bool {
         speed != nil || battery != nil || margin != nil || voltage != nil || current != nil || watts != nil
             || duration != nil
+    }
+
+    func hasComplicationReading(for instrument: ComplicationInstrument) -> Bool {
+        switch instrument {
+        case .battery: battery != nil
+        case .margin: margin != nil
+        case .speed: speed != nil
+        case .time: duration != nil
+        }
     }
 
     static func complicationReloadDelay(lastReload: Date, now: Date, minimumInterval: TimeInterval) -> TimeInterval {

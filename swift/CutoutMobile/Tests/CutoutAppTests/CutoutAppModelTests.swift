@@ -5504,4 +5504,96 @@ extension CutoutAppModelTests {
         model.exitDemoSession()
         XCTAssertNotEqual(model.watchFrame().state, .live)
     }
+
+    @MainActor
+    func testDemoWatchFrameIgnoresCachedRealDeviceTelemetryAndHonorsDropout() async throws {
+        let suiteName = "CutoutAppModelTests.demoWatchCache.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let selected = CutoutUITestSessionFixture.euc.candidate
+        let driver = SessionDriverSpy(rows: [selected.pickerRow])
+        let model = CutoutAppModel(
+            core: driver,
+            selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults),
+            garageDatabase: database
+        )
+        model.start()
+        XCTAssertTrue(model.pair(platformIdentifier: selected.platformIdentifier))
+        driver.emitPhase(.subscribing)
+        await model.waitForRideDisplayPreferences()
+
+        driver.nowValue = 10_000
+        driver.emitPhase(.live)
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                telemetry: TelemetrySnapshot(
+                    at: .init(9_900),
+                    speed: .init(value: 9_000),
+                    speedObservedAt: .init(9_900),
+                    batteryLevelReported: .init(value: 42),
+                    batteryLevelReportedObservedAt: .init(9_900)
+                ),
+                lastUpdate: .init(9_900)
+            )
+        )
+        let realFrame = model.watchFrame()
+        XCTAssertEqual(realFrame.state, .live)
+        XCTAssertEqual(realFrame.battery, 42)
+
+        // Starting Demo after a real session must isolate Demo telemetry from cached real BLE state.
+        model.startDemoSession(profile: .electricSkateboard, baseMonotonicMs: 50_000)
+        model.demoStep(toMs: 24_000)
+        let demoFrame = model.watchFrame()
+        XCTAssertEqual(demoFrame.state, .live)
+        XCTAssertEqual(demoFrame.rideMode, .drive)
+        XCTAssertNotEqual(demoFrame.battery, 42)
+
+        // Signal loss dropout marks watchFrame delayed immediately.
+        model.demoInjectDropout()
+        XCTAssertEqual(model.watchFrame().state, .delayed)
+
+        // Exiting Demo must not resurrect the stale real BLE display cache.
+        model.exitDemoSession()
+        XCTAssertNotEqual(model.watchFrame().state, .live)
+
+        // Expired nonzero speed on an otherwise fresh charging sample keeps Watch in .charging.
+        driver.nowValue = 20_000
+        driver.emitPhase(.live)
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                telemetry: TelemetrySnapshot(
+                    at: .init(19_900),
+                    speed: .init(value: 4_000),
+                    speedObservedAt: .init(10_000),  // expired relative to 20_000
+                    operatingState: .standing,
+                    batteryLevelReported: .init(value: 80),
+                    batteryLevelReportedObservedAt: .init(19_900),
+                    chargeMode: .charging
+                ),
+                lastUpdate: .init(19_900)
+            )
+        )
+        let chargingFrame = model.watchFrame()
+        XCTAssertEqual(chargingFrame.state, .charging)
+        XCTAssertNil(chargingFrame.speed)
+
+        // Expired 100% battery does not classify an otherwise fresh charging frame as BatteryFull (missing battery).
+        driver.nowValue = 25_000
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                telemetry: TelemetrySnapshot(
+                    at: .init(24_900),
+                    operatingState: .charging,
+                    batteryLevelReported: .init(value: 100),
+                    batteryLevelReportedObservedAt: .init(15_000),  // expired relative to 25_000
+                    chargeMode: .charging
+                ),
+                lastUpdate: .init(24_900)
+            )
+        )
+        let expiredBatteryCharging = model.watchFrame()
+        XCTAssertEqual(expiredBatteryCharging.state, .charging)
+        XCTAssertNil(expiredBatteryCharging.battery)
+    }
 }

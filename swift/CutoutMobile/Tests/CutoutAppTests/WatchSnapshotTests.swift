@@ -450,4 +450,196 @@ final class WatchSnapshotTests: XCTestCase {
                 size: CGSize(width: 41, height: 41), name: "native-se40-circular-bg")
         #endif
     }
+
+    func testRefloatOperatingLifecycleHeadroomThresholdsAndComplications() throws {
+        let tracker = MobileHorizonOperatingTrackerHandle()
+        func project(
+            operatingState: RideOperatingState,
+            chargeMode: ChargeMode? = nil,
+            speedMmPerS: UInt32? = nil,
+            batteryPercent: UInt8? = 72,
+            footpadActive: Bool = false
+        ) -> MobileHorizonOperatingProjectionDto {
+            tracker.update(
+                input: makeHorizonOperatingInput(
+                    condition: .live,
+                    vehicleKind: .onewheel,
+                    operatingState: operatingState,
+                    chargeMode: chargeMode,
+                    speedMmPerS: speedMmPerS,
+                    powerMilliwatts: 0,
+                    batteryPercent: batteryPercent,
+                    isRefloatPackage: true,
+                    footpadActive: footpadActive
+                )
+            )
+        }
+
+        // Refloat initial .parked before first engagement projects as Ready, NOT Parked.
+        let readyProj = project(operatingState: .parked)
+        var readyFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        readyFrame.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900), speed: .init(value: 0), speedObservedAt: .init(4900),
+                    operatingState: .parked,
+                    footpad: FootpadTelemetry(state: 0, contactState: .none, adc1Milliunits: 0, adc2Milliunits: 0))
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel,
+            operatingProjection: readyProj,
+            isRefloatPackage: true
+        )
+        XCTAssertEqual(readyFrame.state, .live)
+        XCTAssertFalse(readyFrame.isParked)
+        XCTAssertFalse(readyFrame.isBalancing)
+
+        // Engaging stationary at 0 speed is Balancing without flowing trail.
+        let balanceProj = project(operatingState: .riding, speedMmPerS: 0, footpadActive: true)
+        var balanceFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        balanceFrame.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900), speed: .init(value: 0), speedObservedAt: .init(4900),
+                    operatingState: .riding,
+                    footpad: FootpadTelemetry(state: 3, contactState: .both, adc1Milliunits: 2800, adc2Milliunits: 2600)
+                )
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel,
+            operatingProjection: balanceProj,
+            isRefloatPackage: true
+        )
+        XCTAssertTrue(balanceFrame.isBalancing)
+        XCTAssertFalse(balanceFrame.isParked)
+        XCTAssertFalse(balanceFrame.isTrailFlowing)
+
+        // Moving Refloat board clears Balancing and animates trail even in reverse.
+        let movingProj = project(operatingState: .riding, speedMmPerS: 2000, footpadActive: true)
+        var movingFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        movingFrame.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900), speed: .init(value: -2000), speedObservedAt: .init(4900),
+                    operatingState: .riding,
+                    footpad: FootpadTelemetry(state: 3, contactState: .both, adc1Milliunits: 2800, adc2Milliunits: 2600)
+                )
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel,
+            operatingProjection: movingProj,
+            isRefloatPackage: true
+        )
+        XCTAssertFalse(movingFrame.isBalancing)
+        XCTAssertFalse(movingFrame.isParked)
+        XCTAssertTrue(movingFrame.isTrailFlowing)
+
+        // Disengaging after riding transitions Refloat .parked -> Parked.
+        let parkedProj = project(operatingState: .parked, speedMmPerS: 0, footpadActive: false)
+        var parkedFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        parkedFrame.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900), speed: .init(value: 0), speedObservedAt: .init(4900),
+                    operatingState: .parked,
+                    vescStopReason: .switchFull,
+                    footpad: FootpadTelemetry(state: 0, contactState: .none, adc1Milliunits: 0, adc2Milliunits: 0))
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel,
+            operatingProjection: parkedProj,
+            isRefloatPackage: true
+        )
+        XCTAssertTrue(parkedFrame.isParked)
+        XCTAssertFalse(parkedFrame.isBalancing)
+        XCTAssertNil(parkedFrame.activeWarning)
+
+        // Parked + moving switchFull triggers Footpad off via Rust helper.
+        var movingStopFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        movingStopFrame.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900), speed: .init(value: 3000), speedObservedAt: .init(4900),
+                    operatingState: .parked,
+                    vescStopReason: .switchFull)
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel,
+            isRefloatPackage: true
+        )
+        XCTAssertEqual(movingStopFrame.activeWarning?.title, "Footpad off")
+
+        // ChargeMode.charging promotes to .charging even with non-.charging operatingState.
+        var chargeModeFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        chargeModeFrame.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900), speed: .init(value: 0), speedObservedAt: .init(4900),
+                    operatingState: .standing,
+                    batteryLevelReported: .init(value: 68),
+                    batteryLevelReportedObservedAt: .init(4900),
+                    chargeMode: .charging)
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel
+        )
+        XCTAssertEqual(chargeModeFrame.state, .charging)
+        XCTAssertTrue(chargeModeFrame.hasComplicationReading(for: .battery))
+        XCTAssertTrue(chargeModeFrame.hasComplicationReading(for: .speed))
+        XCTAssertFalse(chargeModeFrame.hasComplicationReading(for: .margin))
+
+        // Evaluated headroom thresholds prevent Watch alarmLimit from adding un-emitted warnings.
+        var evaluatedHealthy = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        evaluatedHealthy.alarmLimit = 70  // 30% duty headroom limit
+        evaluatedHealthy.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900),
+                    pwmObservedAt: .init(4900), pwm: .init(permille: 750))  // 25% headroom
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel,
+            alarmThresholdPermille: 100  // 10% critical visual preference
+        )
+        XCTAssertNil(evaluatedHealthy.activeWarning)
+        XCTAssertEqual(evaluatedHealthy.headroomSeverity(), .healthy)
+
+        var evaluatedCaution = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        evaluatedCaution.setTelemetry(
+            .init(
+                telemetry: TelemetrySnapshot(
+                    at: .init(4900),
+                    pwmObservedAt: .init(4900), pwm: .init(permille: 750))  // 25% headroom
+            ),
+            now: .init(5000),
+            board: true,
+            vehicleKind: .onewheel,
+            alarmThresholdPermille: 200  // 20% crit / 32% caution
+        )
+        XCTAssertEqual(evaluatedCaution.activeWarning?.title, "Duty caution")
+        XCTAssertEqual(evaluatedCaution.activeWarning?.critical, false)
+        XCTAssertEqual(evaluatedCaution.headroomSeverity(), .caution)
+
+        // Memberwise init preserves criticalHeadroomPercent and warningEvaluated.
+        let directEvaluated = WatchSnapshot(
+            sent: now,
+            expires: now.addingTimeInterval(30),
+            state: .live,
+            margin: 35,
+            alarmLimit: 50,
+            criticalHeadroomPercent: 10,
+            warningEvaluated: true
+        )
+        XCTAssertEqual(directEvaluated.criticalHeadroomPercent, 10)
+        XCTAssertEqual(directEvaluated.warningEvaluated, true)
+        XCTAssertNil(directEvaluated.activeWarning)
+        XCTAssertEqual(directEvaluated.headroomSeverity(), .healthy)
+    }
 }
