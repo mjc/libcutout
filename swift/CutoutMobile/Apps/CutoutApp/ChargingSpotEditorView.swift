@@ -129,11 +129,13 @@ struct ChargingSpotEditorView: View {
                             .frame(minWidth: 48, minHeight: 48)
                             .contentShape(Rectangle())
                         }
+                        .foregroundStyle(RideHorizonTheme.peach)
                         .accessibilityIdentifier("charging.editor.keyboard.done")
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .background(.bar)
+                    .background(RideHorizonTheme.canvas)
+                    .overlay(alignment: .top) { RideHorizonTheme.divider.frame(height: 1) }
                 }
             }
         #endif

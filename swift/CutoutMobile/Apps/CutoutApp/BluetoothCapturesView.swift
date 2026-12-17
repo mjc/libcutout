@@ -447,6 +447,8 @@ private struct CaptureSubmissionBatchReviewView: View {
                         }
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
 
                 Section("Private Send review") {
                     LabeledContent(localizedAppText("capture.batch.eligible"), value: model.eligibleCount.formatted())
@@ -480,6 +482,8 @@ private struct CaptureSubmissionBatchReviewView: View {
                         }
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
 
                 Section(localizedAppText("capture.batch.recordings")) {
                     ForEach(model.candidates) { candidate in
@@ -500,7 +504,7 @@ private struct CaptureSubmissionBatchReviewView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(
                                         candidate.isEligible || candidate.isChecking
-                                            ? .secondary : RideHorizonTheme.coral)
+                                            ? RideHorizonTheme.mutedInk : RideHorizonTheme.coral)
                                 }
                             }
                             .disabled(!candidate.isEligible || model.isSending)
@@ -518,12 +522,16 @@ private struct CaptureSubmissionBatchReviewView: View {
                         .accessibilityIdentifier("captures.batch.candidate.\(candidate.sourceArtifactID)")
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
 
                 if !model.failedSourceArtifactIDs.isEmpty {
                     Section(localizedAppText("capture.batch.failed_section")) {
                         Text(localizedAppText("capture.batch.retained"))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
                 }
                 if model.didFinishSend, model.requiresFreshReview {
                     Section {
@@ -531,6 +539,8 @@ private struct CaptureSubmissionBatchReviewView: View {
                             .disabled(model.isReviewing || model.isSending)
                             .accessibilityIdentifier("captures.batch.reviewAgain")
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
                 if model.didFinishSend, !model.requiresFreshReview, !model.failedSourceArtifactIDs.isEmpty {
                     Section {
@@ -538,8 +548,15 @@ private struct CaptureSubmissionBatchReviewView: View {
                             .disabled(model.isSending)
                             .accessibilityIdentifier("captures.batch.reviewFailedAgain")
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(RideHorizonTheme.canvas)
+            .foregroundStyle(RideHorizonTheme.ink)
+            .tint(RideHorizonTheme.peach)
             .navigationTitle(localizedAppText("capture.batch.title"))
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -576,7 +593,7 @@ private struct CaptureSubmissionBatchReviewView: View {
                     }
                 }
                 .padding()
-                .background(.bar)
+                .background(RideHorizonTheme.canvas)
             }
             .confirmationDialog(
                 model.sendConfirmsPendingScan

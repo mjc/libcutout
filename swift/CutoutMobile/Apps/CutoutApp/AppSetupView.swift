@@ -296,10 +296,14 @@ struct AppSetupView: View {
                         Text(localizedAppText("setup.account.confirm_message"))
                         Text(localizedAppText("setup.account.before_delete"))
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
                     Section {
                         Text(localizedAppText("setup.account.local_data"))
                         Text(localizedAppText("setup.account.retention"))
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
                     Section {
                         Button(localizedAppText("setup.account.confirm_delete"), role: .destructive) {
                             confirmsAccountDeletion = false
@@ -307,10 +311,14 @@ struct AppSetupView: View {
                         }
                         .accessibilityIdentifier("setup.account.confirm-delete")
                     }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .background(RideHorizonTheme.canvas)
+                .foregroundStyle(RideHorizonTheme.ink)
+                .tint(RideHorizonTheme.peach)
                 .navigationTitle(localizedAppText("setup.account.confirm_title"))
                 .accessibilityIdentifier("setup.account.confirmation")
                 .toolbar {

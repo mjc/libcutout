@@ -239,12 +239,19 @@ struct ChargingSyncIssuesView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let error = resolutionError ?? model.blockedOperationsError {
-                    Text(localizedAppText(ChargingSpotPresentation.loadErrorKey(error)))
-                        .foregroundStyle(RideHorizonTheme.coral)
-                }
-                if model.blockedChargingOperations.isEmpty {
-                    Text(localizedAppText("charging.sync.no_issues"))
+                if (resolutionError ?? model.blockedOperationsError) != nil || model.blockedChargingOperations.isEmpty {
+                    Section {
+                        if let error = resolutionError ?? model.blockedOperationsError {
+                            Text(localizedAppText(ChargingSpotPresentation.loadErrorKey(error)))
+                                .foregroundStyle(RideHorizonTheme.coral)
+                        }
+                        if model.blockedChargingOperations.isEmpty {
+                            Text(localizedAppText("charging.sync.no_issues"))
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
                 ForEach(model.blockedChargingOperations, id: \.operationId) { issue in
                     Section {
@@ -304,7 +311,6 @@ struct ChargingSyncIssuesView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(RideHorizonTheme.canvas)
-            .listRowBackground(RideHorizonTheme.canvas)
             .foregroundStyle(RideHorizonTheme.ink)
             .tint(RideHorizonTheme.peach)
             .safeAreaInset(edge: .top, spacing: 0) {
