@@ -498,7 +498,7 @@ struct ContentView: View {
             case .map: "map"
             case .tune: "slider.vertical.3"
             case .more: "ellipsis"
-            default: tab.systemImage
+            case .camera, .lighting, .pack, .debug, .logs: tab.systemImage
             }
         }
     #endif
@@ -507,7 +507,8 @@ struct ContentView: View {
         switch destination {
         case .capture:
             true
-        default:
+        case .devicePicker, .more, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug, .camera, .rideMap,
+            .rideMapDetail, .garage, .watches, .music, .captures, .permissions, .account, .help:
             false
         }
     }
@@ -540,8 +541,6 @@ struct ContentView: View {
             !dynamicTypeSize.isAccessibilitySize
         case .vescRide:
             vescRideUsesOwnHeader
-        default:
-            false
         }
     }
 
@@ -554,10 +553,11 @@ struct ContentView: View {
             switch packScreen {
             case .bmsCellDetail, .bmsCellMap:
                 return false
-            default:
+            case .root, .bmsOverview, .bmsUnknownTopology, .bmsNoData:
                 return true
             }
-        default:
+        case .devicePicker, .more, .eucRide, .lighting, .tune, .vescRide, .rideMap, .rideMapDetail, .garage,
+            .watches, .music, .captures, .permissions, .account, .help, .capture:
             return false
         }
     }
@@ -900,7 +900,10 @@ struct ContentView: View {
             return true
         case .vescRide:
             return model.vescRideSnapshot?.application != .absent
-        default:
+        case nil, .some(.devicePicker), .some(.more), .some(.lighting), .some(.eucPack), .some(.tune),
+            .some(.vescDebug), .some(.capture), .some(.camera), .some(.rideMap), .some(.rideMapDetail),
+            .some(.garage), .some(.watches), .some(.music), .some(.captures), .some(.permissions), .some(.account),
+            .some(.help):
             return false
         }
     }

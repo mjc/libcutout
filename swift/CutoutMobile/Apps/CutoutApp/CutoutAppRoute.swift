@@ -138,7 +138,7 @@ enum CutoutAppRoute: Hashable {
             [.tune, route]
         case .camera, .lighting, .garage, .watches, .music, .captures, .permissions, .account, .help:
             [.more, route]
-        default:
+        case .more, .eucRide, .tune, .vescRide, .capture, .rideMap:
             [route]
         }
     }
@@ -148,7 +148,8 @@ enum CutoutAppRoute: Hashable {
         switch navigationPath.first {
         case .eucRide?, .vescRide?, .tune?, .rideMap?, .more?:
             navigationPath[0]
-        default:
+        case .devicePicker?, .capture?, .lighting?, .eucPack?, .vescDebug?, .camera?, .rideMapDetail?,
+            .garage?, .watches?, .music?, .captures?, .permissions?, .account?, .help?, nil:
             .devicePicker
         }
     }
@@ -172,7 +173,7 @@ enum CutoutAppRoute: Hashable {
         case .capture, .camera, .rideMap, .rideMapDetail, .lighting, .more,
             .garage, .watches, .music, .captures, .permissions, .account, .help:
             true
-        default:
+        case .devicePicker, .eucRide, .eucPack, .tune, .vescRide, .vescDebug:
             false
         }
     }
@@ -263,7 +264,7 @@ enum CutoutAppRoute: Hashable {
                     disabledReason: tab.disabledReason
                 )
             }
-        default:
+        case .devicePicker, .capture, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug:
             tabs = routeTabs(for: connectionRoute, protocolFamily: protocolFamily)
         }
         guard !tabs.isEmpty else { return tabs }
@@ -315,7 +316,8 @@ enum CutoutAppRoute: Hashable {
         switch self {
         case .camera, .lighting, .garage, .watches, .music, .captures, .permissions, .account, .help:
             true
-        default:
+        case .devicePicker, .more, .eucRide, .eucPack, .tune, .vescRide, .vescDebug, .capture, .rideMap,
+            .rideMapDetail:
             false
         }
     }
@@ -358,7 +360,9 @@ enum CutoutAppRoute: Hashable {
         switch self {
         case .eucRide, .eucPack, .lighting(.euc): .euc
         case .vescRide, .vescDebug, .lighting(.vesc): .vesc
-        default: nil
+        case .devicePicker, .more, .tune, .capture, .camera, .rideMap, .rideMapDetail, .garage, .watches,
+            .music, .captures, .permissions, .account, .help:
+            nil
         }
     }
 

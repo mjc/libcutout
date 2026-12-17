@@ -66,7 +66,7 @@ enum CaptureStatus: Equatable {
     var statusStripTone: CaptureStatusTone {
         switch self {
         case .failed: .critical
-        default: .nominal
+        case .recordingLocally, .recording, .labelStarted, .labelStopped, .saved, .stored: .nominal
         }
     }
 
@@ -94,6 +94,7 @@ enum CaptureStatus: Equatable {
             case ("started", .some): "capture.status.label_started_file"
             case ("stopped", .some): "capture.status.label_stopped_file"
             case ("started", nil): "capture.status.label_started"
+            // `action` is an open string at this boundary, so retain a fallback for unknown values.
             default: "capture.status.label_stopped"
             }
         guard let fileName else { return localizedAppText(key, label) }

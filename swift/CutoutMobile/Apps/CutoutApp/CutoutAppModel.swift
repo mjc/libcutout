@@ -612,7 +612,7 @@ final class CutoutAppModel {
 
     var cockpitRideDistanceMillimetres: UInt64? {
         if let demoDriver {
-            return demoDriver.isTelemetryLost ? nil : demoDriver.latestFrame.tripDistanceMm
+            return demoDriver.latestFrame.tripDistanceMm
         }
         return liveRide.snapshot?.liveActivityStatistics?.distanceMillimetres
     }
@@ -2596,12 +2596,13 @@ final class CutoutAppModel {
     private func handlePhaseChange(_ presentation: SessionConnectionPresentation) {
         let phase = presentation.phase
         device.deviceSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
-        switch (phase, connectionState) {
-        case (.starting, .identified), (.starting, .connecting), (.starting, .retrying), (.starting, .connected),
-            (.scanning, .identified), (.scanning, .connecting), (.scanning, .retrying), (.scanning, .connected):
-            return
-        default:
-            break
+        if phase == .starting || phase == .scanning {
+            switch connectionState {
+            case .identified, .connecting, .retrying, .connected:
+                return
+            case .picker, .failed:
+                break
+            }
         }
         guard !phase.supportsLiveActivity || connectionState.selection != nil || permitsStoredDeviceAutoPairing else {
             return
@@ -2612,7 +2613,11 @@ final class CutoutAppModel {
                 break
             case .connecting(_, phase: .discoveringServices) where presentation.isRecordOnly:
                 break
-            default:
+            case .connecting(_, phase: .starting), .connecting(_, phase: .bluetoothPermissionDenied),
+                .connecting(_, phase: .bluetoothUnavailable), .connecting(_, phase: .scanning),
+                .connecting(_, phase: .connecting), .connecting(_, phase: .discoveringServices),
+                .connecting(_, phase: .failed), .connecting(_, phase: .live), .picker, .retrying, .connected,
+                .failed:
                 return
             }
         }
@@ -2924,7 +2929,7 @@ final class CutoutAppModel {
                 self?.liveActivityError = await liveActivityCoordinator.lastError
             }
             return
-        default:
+        case .starting, .scanning, .connecting, .discoveringServices, .subscribing, .live, .failed:
             break
         }
 
@@ -2958,7 +2963,7 @@ final class CutoutAppModel {
                 .disconnected
             case .bluetoothPermissionDenied, .bluetoothUnavailable, .failed:
                 .unavailable
-            default:
+            case .starting, .connecting, .discoveringServices, .subscribing, .live:
                 .sessionEnded
             }
         guard shouldReconcileLiveActivity(snapshot: snapshot, shouldBeActive: shouldBeActive) else { return }
@@ -3105,7 +3110,7 @@ final class CutoutAppModel {
             }
         case .failed, .bluetoothUnavailable, .bluetoothPermissionDenied: frame.state = .disconnected
         case .connecting, .discoveringServices, .subscribing: frame.state = .connecting
-        default: break
+        case .starting, .scanning, .live: break
         }
         return frame
     }

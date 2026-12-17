@@ -5244,8 +5244,18 @@ extension CutoutAppModelTests {
             .boolean(value: true)
         )
 
+        let tripDistanceBeforeDropout = try XCTUnwrap(model.cockpitRideDistanceMillimetres)
         model.demoInjectDropout(durationMs: 3_500)
         XCTAssertTrue(model.isDemoTelemetryLost)
+        XCTAssertEqual(model.cockpitRideDistanceMillimetres, tripDistanceBeforeDropout)
+        XCTAssertEqual(model.watchFrame().state, .delayed)
+        let staleEfficiency = model.rideEfficiencyTracker.projection(
+            nowMs: model.currentMonotonicTime.rawValue,
+            isStale: model.isDemoTelemetryLost
+        )
+        XCTAssertEqual(staleEfficiency.status, .unavailable)
+        XCTAssertNil(staleEfficiency.whPerKmTenths)
+        XCTAssertNil(staleEfficiency.estimatedRangeMeters)
         model.demoStep(toMs: 28_000)
         XCTAssertFalse(model.isDemoTelemetryLost)
 
