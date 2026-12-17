@@ -343,10 +343,10 @@ struct VescRideScreenView: View {
             && liveSnapshot?.isVescProtocol != false && makeDrivetrainEditor != nil
         let controllerContext: String? =
             liveSnapshot?.controllerTemperature.map {
-                "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
+                "Controller \(rideTemperatureDisplay(millicelsius: $0.value).text)°C"
             }
             ?? liveSnapshot?.motorTemperature.map {
-                "Motor \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
+                "Motor \(rideTemperatureDisplay(millicelsius: $0.value).text)°C"
             }
         let additionalTiles = readings.filter {
             $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature

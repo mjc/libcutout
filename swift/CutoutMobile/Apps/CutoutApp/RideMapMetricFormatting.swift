@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 import Foundation
 
 enum RideMapMetricFormatting {
@@ -21,11 +22,8 @@ enum RideMapMetricFormatting {
         guard let wholeMillimetres = Int64(exactly: millimetres) else {
             return "0.0 \(RideUnits.distanceUnitImperial)"
         }
-        let text = RideUnits.distanceText(
-            millimetres: wholeMillimetres,
-            unit: RideUnits.distanceUnitImperial
-        )
-        return "\(text) \(RideUnits.distanceUnit(forSpeedUnit: RideUnits.speedUnit))"
+        let display = rideDistanceDisplayForUnits(millimetres: wholeMillimetres, useMetricUnits: false)
+        return "\(display.text) \(RideUnits.distanceUnit(useMetricUnits: false))"
     }
 
     static func movingTimeText(for summary: MobileRideMapSummaryDto) -> String {

@@ -34,7 +34,8 @@ extension WatchSnapshot {
         board: Bool,
         vehicleKind: MobileVehicleKindDto = .unknown,
         useMetricUnits: Bool = false,
-        alarmThresholdPermille: UInt16 = 100,
+        alarmThresholdPermille: UInt16? = nil,
+        legacyAlarmLimitPercent: UInt8? = nil,
         operatingProjection: MobileHorizonOperatingProjectionDto? = nil,
         isRefloatPackage: Bool = false,
         isDemoTelemetryLost: Bool = false
@@ -74,6 +75,7 @@ extension WatchSnapshot {
             var scale = 1.0
             for _ in 0..<displaySpeed.fractionDigits { scale *= 10 }
             speed = scale > 0 ? Double(displaySpeed.scaled) / scale : 0
+            speedText = displaySpeed.text
         }
         if let reported = t.batteryLevelReported, include(t.batteryLevelReportedObservedAt) {
             battery = Int(reported.value)
@@ -137,19 +139,47 @@ extension WatchSnapshot {
         isMovingState = state == .charging ? projection.chargeSparkActive : projection.isMoving
         unit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
         if include(t.motorTemperatureObservedAt) {
-            motor = t.motorTemperature.map { RideUnits.temperatureText(millicelsius: $0.value) + "°C" }
+            motor = t.motorTemperature.map { rideTemperatureDisplay(millicelsius: $0.value).text + "°C" }
         }
         if include(t.controllerTemperatureObservedAt) {
             controller = t.controllerTemperature.map {
-                RideUnits.temperatureText(millicelsius: $0.value) + "°C"
+                rideTemperatureDisplay(millicelsius: $0.value).text + "°C"
             }
         }
         marginName = board ? "Duty" : "PWM"
-        if include(t.pwmObservedAt) {
-            margin = ride.pwmHeadroomPermille.map { Double($0) / 10 }
+        let freshPwm = include(t.pwmObservedAt)
+        let headroomDisplay =
+            freshPwm
+            ? ride.pwmHeadroomPermille.map {
+                ridePermillePercentLabel(permille: Int64($0))
+            } : nil
+        if let headroomDisplay {
+            var scale = 1.0
+            for _ in 0..<headroomDisplay.fractionDigits { scale *= 10 }
+            margin = scale > 0 ? Double(headroomDisplay.scaled) / scale : 0
+            marginText = headroomDisplay.text + "%"
             duty = t.pwm.map { RideUnits.permillePercentText($0.permille) + "%" }
         }
-        criticalHeadroomPercent = Double(alarmThresholdPermille) / 10
+        let wristPolicy: MobileHorizonWristMarginPolicyDto =
+            if let alarmThresholdPermille {
+                .evaluatedAlarm(alarmThresholdPermille: alarmThresholdPermille)
+            } else {
+                .legacyDutyLimit(alarmLimitPercent: legacyAlarmLimitPercent)
+            }
+        let wristProjection = mobileResolveHorizonWristMargin(
+            headroomPermille: freshPwm ? ride.pwmHeadroomPermille : nil,
+            isStale: false,
+            policy: wristPolicy
+        )
+        resolvedHeadroomSeverity =
+            switch wristProjection.severity {
+            case .healthy: .healthy
+            case .caution: .caution
+            case .alarm: .critical
+            case .stale, .unavailable: nil
+            }
+        showsWarningRing = wristProjection.showsWarningRing
+        criticalHeadroomPercent = nil
         warningEvaluated = true
         if state == .live {
             footpad = Self.projectFootpad(t.footpad, vehicleKind: resolvedKind)
@@ -158,9 +188,9 @@ extension WatchSnapshot {
                 telemetry: t,
                 operatingState: ride.operatingState,
                 freshSpeedMmPerS: freshSpeedRaw?.value,
-                margin: margin,
+                headroomPermille: freshPwm ? ride.pwmHeadroomPermille : nil,
                 marginName: marginName,
-                alarmThresholdPermille: alarmThresholdPermille
+                wristProjection: wristProjection
             )
             warningTitle = warning?.title
             warningCritical = warning?.critical ?? false
@@ -234,9 +264,9 @@ extension WatchSnapshot {
         telemetry t: TelemetrySnapshot,
         operatingState: RideOperatingState,
         freshSpeedMmPerS: Int32?,
-        margin: Double?,
+        headroomPermille: UInt16?,
         marginName: String,
-        alarmThresholdPermille: UInt16
+        wristProjection: MobileHorizonWristMarginProjectionDto
     ) -> (title: String, critical: Bool)? {
         if let warning = t.vescWarning {
             switch warning {
@@ -276,12 +306,12 @@ extension WatchSnapshot {
                 if operatingState != .parked { return ("Quick stop", false) }
             }
         }
-        return headroomWarning(
-            for: margin,
-            marginName: marginName,
-            criticalHeadroomPercent: Double(alarmThresholdPermille) / 10,
-            alarmLimit: nil
-        )
+        guard headroomPermille != nil else { return nil }
+        switch wristProjection.severity {
+        case .alarm: return ("\(marginName) low", true)
+        case .caution: return ("\(marginName) caution", false)
+        case .healthy, .stale, .unavailable: return nil
+        }
     }
 }
 

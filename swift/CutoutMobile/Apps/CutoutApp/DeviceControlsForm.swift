@@ -917,10 +917,13 @@ enum DeviceControlPresentation {
         let nonEmptyName = (trimmedName?.isEmpty == false) ? trimmedName : nil
         let kindText: String? =
             switch kind {
-            case .some(let kind) where kind != .unknown:
-                vescVehicleKindText(kind)
-            default:
-                nil
+            case .electricUnicycle?: vescVehicleKindText(.electricUnicycle)
+            case .onewheel?: vescVehicleKindText(.onewheel)
+            case .scooter?: vescVehicleKindText(.scooter)
+            case .eskate?: vescVehicleKindText(.eskate)
+            case .ebike?: vescVehicleKindText(.ebike)
+            case .emoto?: vescVehicleKindText(.emoto)
+            case .unknown?, nil: nil
             }
         switch (nonEmptyName, kindText) {
         case (let name?, let kind?) where name != kind:

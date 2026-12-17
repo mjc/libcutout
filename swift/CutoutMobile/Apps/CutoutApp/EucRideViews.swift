@@ -184,10 +184,10 @@ struct EucRideScreenView: View {
         let telemetry = rideState?.telemetry
         let vehicleContext: String? =
             telemetry?.controllerTemperature.map {
-                "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
+                "Controller \(rideTemperatureDisplay(millicelsius: $0.value).text)°C"
             }
             ?? telemetry?.motorTemperature.map {
-                "Motor \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
+                "Motor \(rideTemperatureDisplay(millicelsius: $0.value).text)°C"
             }
         let powerMilliwatts: Int64? = telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
         let speedMmPerS: UInt32? = telemetry?.speed.map { UInt32(clamping: $0.value) }

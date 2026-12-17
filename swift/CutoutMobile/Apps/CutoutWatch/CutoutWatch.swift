@@ -342,6 +342,18 @@ struct WatchHorizonRideView: View {
                         .accessibilityHidden(true)
                 }
             }
+            .overlay {
+                if activeAlert == nil, frame.showsWarningRing == true {
+                    let tone =
+                        frame.headroomSeverity() == .critical
+                        ? WatchHorizonPalette.red : WatchHorizonPalette.amber
+                    ContainerRelativeShape()
+                        .strokeBorder(tone, lineWidth: 2.5)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
         }
     }
 
@@ -398,8 +410,11 @@ struct WatchHorizonRideView: View {
             .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
             .accessibilityElement(children: .combine)
         } else {
-            let speedText = frame.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—"
-            let unitBase = frame.unit.isEmpty ? "mph" : frame.unit
+            let speedText =
+                frame.speedText
+                ?? frame.speed.map { $0.formatted(.number.precision(.fractionLength(0))) }
+                ?? "—"
+            let unitBase = frame.unit
             let subtitle = frame.isBalancing ? "\(unitBase) · Balancing" : unitBase
             VStack(spacing: -4 * v) {
                 Text(speedText)
@@ -416,8 +431,7 @@ struct WatchHorizonRideView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Speed")
             .accessibilityValue(
-                frame.speed.map { "\($0.formatted(.number.precision(.fractionLength(0)))) \(subtitle)" }
-                    ?? "Unavailable"
+                speedText == "—" ? "Unavailable" : "\(speedText) \(subtitle)"
             )
         }
     }
@@ -458,7 +472,10 @@ struct WatchHorizonRideView: View {
                     : (frame.wristPowerText == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
                 pairColumn(value: powerValue, label: "Power", color: powerColor, u: u)
             } else {
-                let marginValue = frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0))))%" } ?? "—"
+                let marginValue =
+                    frame.marginText
+                    ?? frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0))))%" }
+                    ?? "—"
                 pairColumn(
                     value: marginValue,
                     label: "\(frame.marginName) margin",
@@ -797,9 +814,13 @@ private struct WatchHorizonHeadroomDetailView: View {
     var body: some View {
         VStack(spacing: 8) {
             detailHeader(frame.marginName, color: color)
-            Text(frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0...1))))%" } ?? "—")
-                .font(.system(size: 44, weight: .semibold, design: .rounded))
-                .foregroundStyle(color)
+            Text(
+                frame.marginText
+                    ?? frame.margin.map { "\($0.formatted(.number.precision(.fractionLength(0...1))))%" }
+                    ?? "—"
+            )
+            .font(.system(size: 44, weight: .semibold, design: .rounded))
+            .foregroundStyle(color)
             SegmentedBarGauge(percent: frame.margin, color: color)
             Text("\(frame.marginName) headroom")
                 .font(.system(size: 14, weight: .medium, design: .rounded))
@@ -1020,7 +1041,7 @@ private struct AlertSettings: View {
                     }
                     HorizonMetricRow(
                         frame.marginName == "Duty" ? "Duty limit" : "PWM limit",
-                        frame.alarmLimit.map { "\($0)%" }
+                        frame.alarmLimitText ?? frame.alarmLimit.map { "\($0)%" }
                     )
                 }
                 Text("Change limits on iPhone.")

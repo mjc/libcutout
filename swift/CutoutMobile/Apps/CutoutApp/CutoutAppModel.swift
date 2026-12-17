@@ -106,24 +106,13 @@ final class CutoutAppModel {
     @ObservationIgnored private var activeCockpitDeviceIdentity: String?
     @ObservationIgnored private var activeCockpitVehicleKind: MobileVehicleKindDto = .unknown
 
-    private struct GarageUpsertThrottleState: Equatable {
-        let platformIdentifier: String
-        let lastUpsertMonotonicMs: UInt64
-        let lastTelemetryObservedAtMs: UInt64?
-        let lastBatteryPercent: UInt8?
-        let lastVoltageMv: UInt32?
-        let lastVoltageObservedAtMs: UInt64?
-        let lastVehicleKind: MobileVehicleKindDto
-        let lastDisplayName: String
-    }
-
     private(set) var garageVehicles: [MobileGarageVehicleDto] = []
     private(set) var garageError: String?
     private let garageDatabaseOverride: RideDatabaseHandle?
     private let usesDefaultPersistenceStore: Bool
     @ObservationIgnored private var garageTask: Task<Void, Never>?
     @ObservationIgnored private var garageGeneration: UInt64 = 0
-    @ObservationIgnored private var lastGarageUpsert: GarageUpsertThrottleState?
+    @ObservationIgnored private var garageSnapshotRecorder: MobileGarageSnapshotRecorder?
 
     func garageNickname(for platformIdentifier: String?) -> String? {
         guard let platformIdentifier else { return nil }
@@ -186,7 +175,7 @@ final class CutoutAppModel {
             let activityID: String?
             switch session.activity {
             case .active(let identifier), .stale(let identifier): activityID = identifier
-            default: activityID = nil
+            case .absent, .starting, .ending, .ended, .unavailable: activityID = nil
             }
             let script = (core as? CutoutSessionCore)?.uiTestScriptReadback ?? "injected"
             return "fixture=\(String(describing: Self.uiTestFixture));script=\(script);"
@@ -1170,7 +1159,7 @@ final class CutoutAppModel {
             RideDisplayPolicy.telemetryIsFresh(observedAt: speedObservedAt, now: snapshotAt)
         else {
             rideEfficiencyTracker.pause()
-            if !isDemoActive { maybePersistGarageSnapshot(from: displayState, force: false) }
+            if !isDemoActive { maybePersistGarageSnapshot(from: displayState) }
             return
         }
         let sampleTimestamp = max(powerObservedAt.rawValue, speedObservedAt.rawValue)
@@ -1186,7 +1175,7 @@ final class CutoutAppModel {
                 ? telemetry.batteryLevelEstimatedObservedAt
                 : telemetry.batteryLevelReportedObservedAt)?.rawValue
         )
-        if !isDemoActive { maybePersistGarageSnapshot(from: displayState, force: false) }
+        if !isDemoActive { maybePersistGarageSnapshot(from: displayState) }
     }
 
     @discardableResult
@@ -1211,9 +1200,6 @@ final class CutoutAppModel {
 
     @discardableResult
     func removeGarageVehicle(platformIdentifier: String) -> Task<Void, Never> {
-        if lastGarageUpsert?.platformIdentifier == platformIdentifier {
-            lastGarageUpsert = nil
-        }
         return enqueueGarageOperation { database in
             try database.removeGarageVehicle(platformIdentifier: platformIdentifier)
             return try database.listGarageVehicles()
@@ -1249,14 +1235,46 @@ final class CutoutAppModel {
                 self.garageError = nil
             } catch {
                 guard !Task.isCancelled, self.garageGeneration == generation else { return }
-                self.garageError = error.localizedDescription
+                self.garageError = "Garage snapshot failed: \(error.localizedDescription)"
             }
         }
         garageTask = task
         return task
     }
 
-    private func maybePersistGarageSnapshot(from displayState: RideDisplayState, force: Bool) {
+    private func flushGarageSnapshotOnDisconnect() async {
+        guard garageDatabaseOverride != nil || usesDefaultPersistenceStore,
+            device.selectedRideIdentifier?.isEmpty == false
+        else { return }
+        do {
+            let database: RideDatabaseHandle?
+            if let garageDatabaseOverride {
+                database = garageDatabaseOverride
+            } else if usesDefaultPersistenceStore {
+                database = try await RustPersistenceStore.open()
+            } else {
+                database = nil
+            }
+            guard let database else { return }
+            let recorder = garageSnapshotRecorder ?? database.garageSnapshotRecorder()
+            garageSnapshotRecorder = recorder
+            let wallNowMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+            let monotonicNowMs = core.now().rawValue
+            let outcome = try await Task.detached(priority: .userInitiated) {
+                try recorder.disconnect(wallNowMs: wallNowMs, monotonicNowMs: monotonicNowMs)
+            }.value
+            guard case .recorded(_) = outcome else { return }
+            let updated = try await Task.detached(priority: .userInitiated) {
+                try database.listGarageVehicles()
+            }.value
+            garageVehicles = updated
+            garageError = nil
+        } catch {
+            garageError = "Garage disconnect snapshot failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func maybePersistGarageSnapshot(from displayState: RideDisplayState) {
         guard !isDemoActive else { return }
         guard garageDatabaseOverride != nil || usesDefaultPersistenceStore else { return }
         guard phase == .live, !isRecordOnlyCapture,
@@ -1264,134 +1282,37 @@ final class CutoutAppModel {
             let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues
         else { return }
 
-        let nowMonotonicMs = core.now().rawValue
-        let previousForVehicle =
-            lastGarageUpsert?.platformIdentifier == platformIdentifier ? lastGarageUpsert : nil
-        let snapshotObservedAt = telemetry.at ?? displayState.lastUpdate
-        let snapshotFresh = RideDisplayPolicy.telemetryIsFresh(
-            observedAt: snapshotObservedAt,
-            now: MonotonicMilliseconds(nowMonotonicMs)
-        )
-        let isNewerSample =
-            snapshotFresh
-            && snapshotObservedAt != nil
-            && (previousForVehicle == nil
-                || previousForVehicle?.lastTelemetryObservedAtMs != snapshotObservedAt?.rawValue)
-        let rawBatteryPercent = (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated)?.value
-        let rawVoltageMv = telemetry.voltage.flatMap { $0.value >= 0 ? UInt32($0.value) : nil }
-        let voltageObservedAt = telemetry.voltageObservedAt
-        let voltageStillFresh =
-            rawVoltageMv != nil
-            && (voltageObservedAt.map {
-                RideDisplayPolicy.telemetryIsFresh(
-                    observedAt: $0,
-                    now: MonotonicMilliseconds(nowMonotonicMs)
-                )
-            } ?? snapshotFresh)
-        let voltageObservedFreshly: Bool
-        if let voltageObservedAt {
-            voltageObservedFreshly =
-                voltageStillFresh
-                && (previousForVehicle == nil
-                    || previousForVehicle?.lastVoltageObservedAtMs != voltageObservedAt.rawValue)
-        } else {
-            voltageObservedFreshly = isNewerSample && rawVoltageMv != nil
-        }
-        let isSpeedOrOtherOnlyDelta =
-            voltageObservedAt != nil && telemetry.at != nil && voltageObservedAt != telemetry.at
-        let batteryObservedFreshly: Bool
-        if let rawBatteryPercent, isNewerSample {
-            if isSpeedOrOtherOnlyDelta {
-                batteryObservedFreshly = previousForVehicle?.lastBatteryPercent != rawBatteryPercent
-            } else {
-                batteryObservedFreshly = true
-            }
-        } else {
-            batteryObservedFreshly = false
-        }
-        let hasFreshBatteryOrVoltage = batteryObservedFreshly || voltageObservedFreshly
-        // When either battery % or voltage updated freshly, retain any still-fresh sibling so
-        // SQLite's atomic battery snapshot update never wipes the unchanged sibling to NULL.
-        let batteryPercent: UInt8? =
-            if !hasFreshBatteryOrVoltage {
-                nil
-            } else if batteryObservedFreshly || (voltageObservedFreshly && rawBatteryPercent != nil && snapshotFresh) {
-                rawBatteryPercent
-            } else {
-                previousForVehicle?.lastBatteryPercent
-            }
-        let voltageMv: UInt32? =
-            if !hasFreshBatteryOrVoltage {
-                nil
-            } else if voltageObservedFreshly || voltageStillFresh {
-                rawVoltageMv
-            } else if voltageObservedAt == nil {
-                previousForVehicle?.lastVoltageMv
-            } else {
-                nil
-            }
-        let hasBatteryReading = hasFreshBatteryOrVoltage && (batteryPercent != nil || voltageMv != nil)
-        let odometerMm = telemetry.distance?.value
+        let monotonicNow = core.now().rawValue
+        let wallNow = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+        let snapshotAt = telemetry.at ?? displayState.lastUpdate
         let vehicleKind = currentCockpitVehicleKind
         let candidateName = (device.rideMapVehicleName ?? device.selectedRideTitle ?? platformIdentifier)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = candidateName.isEmpty ? platformIdentifier : candidateName
-
-        let shouldPersist: Bool
-        if force {
-            shouldPersist = true
-        } else if let previous = lastGarageUpsert {
-            shouldPersist =
-                previous.platformIdentifier != platformIdentifier
-                || (hasBatteryReading
-                    && (previous.lastBatteryPercent != batteryPercent
-                        || previous.lastVoltageMv != voltageMv))
-                || previous.lastVehicleKind != vehicleKind
-                || previous.lastDisplayName != displayName
-                || nowMonotonicMs >= previous.lastUpsertMonotonicMs + 30_000
-        } else {
-            shouldPersist = true
-        }
-        guard shouldPersist else { return }
-
-        let storedBatteryPercent =
-            hasBatteryReading
-            ? batteryPercent
-            : previousForVehicle?.lastBatteryPercent
-        let storedVoltageMv =
-            hasBatteryReading
-            ? voltageMv
-            : previousForVehicle?.lastVoltageMv
-        let storedTelemetryObservedAtMs =
-            isNewerSample
-            ? snapshotObservedAt?.rawValue
-            : previousForVehicle?.lastTelemetryObservedAtMs
-        let storedVoltageObservedAtMs =
-            voltageObservedFreshly
-            ? voltageObservedAt?.rawValue
-            : previousForVehicle?.lastVoltageObservedAtMs
-        let candidateUpsertState = GarageUpsertThrottleState(
-            platformIdentifier: platformIdentifier,
-            lastUpsertMonotonicMs: nowMonotonicMs,
-            lastTelemetryObservedAtMs: storedTelemetryObservedAtMs,
-            lastBatteryPercent: storedBatteryPercent,
-            lastVoltageMv: storedVoltageMv,
-            lastVoltageObservedAtMs: storedVoltageObservedAtMs,
-            lastVehicleKind: vehicleKind,
-            lastDisplayName: displayName
-        )
-
-        let nowWallClockMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
-        let record = MobileGarageVehicleUpsertDto(
+        let battery = telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated
+        let voltage = telemetry.voltage.flatMap { $0.value >= 0 ? UInt32($0.value) : nil }
+        let batteryObservedAt =
+            telemetry.batteryLevelReported != nil
+            ? telemetry.batteryLevelReportedObservedAt : telemetry.batteryLevelEstimatedObservedAt
+        let observation = MobileGarageSnapshotObservationDto(
             platformIdentifier: platformIdentifier,
             displayName: displayName,
-            nickname: nil,
             vehicleKind: vehicleKind,
-            lastConnectedAtMs: nowWallClockMs,
-            lastBatteryPercent: hasBatteryReading ? batteryPercent : nil,
-            lastVoltageMv: hasBatteryReading ? voltageMv : nil,
-            lastOdometerMm: odometerMm,
-            batteryObservedAtMs: hasBatteryReading ? nowWallClockMs : nil
+            connected: true,
+            wallNowMs: wallNow,
+            monotonicNowMs: monotonicNow,
+            batteryPercent: battery.map { UInt8(clamping: $0.value) },
+            voltageMv: voltage,
+            odometerMm: telemetry.distance?.value,
+            batteryFresh: battery != nil
+                && RideDisplayPolicy.telemetryIsFresh(
+                    observedAt: batteryObservedAt, now: MonotonicMilliseconds(monotonicNow)),
+            voltageFresh: voltage != nil
+                && RideDisplayPolicy.telemetryIsFresh(
+                    observedAt: telemetry.voltageObservedAt ?? snapshotAt,
+                    now: MonotonicMilliseconds(monotonicNow)),
+            telemetryObservedAtMs: snapshotAt?.rawValue,
+            voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue
         )
         let priorTask = garageTask
         let overrideDatabase = garageDatabaseOverride
@@ -1411,12 +1332,17 @@ final class CutoutAppModel {
                     database = nil
                 }
                 guard let database else { return }
-                try await Task.detached(priority: .userInitiated) {
-                    try database.upsertGarageVehicle(record: record)
+                let recorder = self.garageSnapshotRecorder ?? database.garageSnapshotRecorder()
+                self.garageSnapshotRecorder = recorder
+                let outcome = try await Task.detached(priority: .userInitiated) {
+                    try recorder.recordObservation(observation: observation)
                 }.value
-                // Commit throttle state only after the database write actually succeeds so failed
-                // writes remain eligible for retry with their original battery reading.
-                self.lastGarageUpsert = candidateUpsertState
+                let didPersist: Bool
+                switch outcome {
+                case .recorded(_), .switched(_, _): didPersist = true
+                case .unchanged: didPersist = false
+                }
+                guard didPersist else { return }
                 let updated = try await Task.detached(priority: .userInitiated) {
                     try database.listGarageVehicles()
                 }.value
@@ -1425,7 +1351,7 @@ final class CutoutAppModel {
                 self.garageError = nil
             } catch {
                 guard !Task.isCancelled, self.garageGeneration == generation else { return }
-                self.garageError = error.localizedDescription
+                self.garageError = "Garage snapshot failed: \(error.localizedDescription)"
             }
         }
         garageTask = task
@@ -2282,7 +2208,6 @@ final class CutoutAppModel {
             permitsStoredDeviceAutoPairing = false
             return false
         case .accepted(let selectedRow):
-            lastGarageUpsert = nil
             exitDemoSession(restorePickerState: false)
             rideCockpitTracker.reset()
             refreshRideDisplayPreferencesForActiveDevice()
@@ -2337,7 +2262,6 @@ final class CutoutAppModel {
             permitsStoredDeviceAutoPairing = false
             return false
         }
-        lastGarageUpsert = nil
         exitDemoSession(restorePickerState: false)
         rideCockpitTracker.reset()
         refreshRideDisplayPreferencesForActiveDevice()
@@ -2512,10 +2436,11 @@ final class CutoutAppModel {
             let displayStateForGarage = latestPlatformDisplayState
                 ?? (device.displayState.telemetry != nil ? device.displayState : nil)
         {
-            maybePersistGarageSnapshot(from: displayStateForGarage, force: true)
+            maybePersistGarageSnapshot(from: displayStateForGarage)
         }
+        await garageTask?.value
+        await flushGarageSnapshotOnDisconnect()
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
-        lastGarageUpsert = nil
         latestPlatformDisplayState = nil
         exitDemoSession()
         resetHorizonOperatingState()
@@ -3056,6 +2981,9 @@ final class CutoutAppModel {
         frame.authorized = phoneAlarmAuthorization.capability.canSchedule
         frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
         frame.alarmLimit = phoneAlarmSettings.map { Int($0.pwmDutyPercent) }
+        frame.alarmLimitText = phoneAlarmSettings.map {
+            RideUnits.permillePercentText(Int64($0.pwmDutyPercent) * 10) + "%"
+        }
         if let ride = currentRecordingSnapshot, ride.state.isOpen, let selectedRideIdentifier,
             recordingMatchesConnectedVehicle(
                 associatedVehicle: ride.associatedVehicle, connectedPlatformId: selectedRideIdentifier)
@@ -3120,6 +3048,7 @@ final class CutoutAppModel {
                 vehicleKind: vehicleKind,
                 useMetricUnits: useMetric,
                 alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille,
+                legacyAlarmLimitPercent: phoneAlarmSettings?.pwmDutyPercent,
                 operatingProjection: operatingProjection,
                 isRefloatPackage: isRefloat,
                 isDemoTelemetryLost: isDemoTelemetryLost

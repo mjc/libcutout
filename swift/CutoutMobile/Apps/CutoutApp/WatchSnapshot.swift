@@ -58,6 +58,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var isParkedState: Bool?
     var isMovingState: Bool?
     var speed: Double?
+    var speedText: String?
     var unit = ""
     var battery: Int?
     var voltage: String?
@@ -67,6 +68,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var motor: String?
     var controller: String?
     var margin: Double?
+    var marginText: String?
     var marginName = "PWM"
     var minimum: String?
     var duty: String?
@@ -76,12 +78,15 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var average: String?
     var peak: String?
     var alarmLimit: Int?
+    var alarmLimitText: String?
     var alarmsEnabled = false
     var authorized = false
     var criticalHeadroomPercent: Double?
     var warningEvaluated: Bool?
     var warningTitle: String?
     var warningCritical = false
+    var resolvedHeadroomSeverity: HeadroomSeverity?
+    var showsWarningRing: Bool?
     var notice: Notice?
 
     enum ComplicationInstrument: String, CaseIterable, Sendable {
@@ -91,7 +96,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         case time = "Ride time"
     }
 
-    enum HeadroomSeverity: Equatable, Sendable {
+    enum HeadroomSeverity: String, Codable, Equatable, Sendable {
         case healthy, caution, critical
     }
 
@@ -106,6 +111,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         isParkedState: Bool? = nil,
         isMovingState: Bool? = nil,
         speed: Double? = nil,
+        speedText: String? = nil,
         unit: String = "",
         battery: Int? = nil,
         voltage: String? = nil,
@@ -115,6 +121,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         motor: String? = nil,
         controller: String? = nil,
         margin: Double? = nil,
+        marginText: String? = nil,
         marginName: String = "PWM",
         minimum: String? = nil,
         duty: String? = nil,
@@ -124,12 +131,15 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         average: String? = nil,
         peak: String? = nil,
         alarmLimit: Int? = nil,
+        alarmLimitText: String? = nil,
         alarmsEnabled: Bool = false,
         authorized: Bool = false,
         criticalHeadroomPercent: Double? = nil,
         warningEvaluated: Bool? = nil,
         warningTitle: String? = nil,
         warningCritical: Bool = false,
+        resolvedHeadroomSeverity: HeadroomSeverity? = nil,
+        showsWarningRing: Bool? = nil,
         notice: Notice? = nil
     ) {
         self.sent = sent
@@ -142,6 +152,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.isParkedState = isParkedState
         self.isMovingState = isMovingState
         self.speed = speed
+        self.speedText = speedText
         self.unit = unit
         self.battery = battery
         self.voltage = voltage
@@ -151,6 +162,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.motor = motor
         self.controller = controller
         self.margin = margin
+        self.marginText = marginText
         self.marginName = marginName
         self.minimum = minimum
         self.duty = duty
@@ -160,12 +172,15 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         self.average = average
         self.peak = peak
         self.alarmLimit = alarmLimit
+        self.alarmLimitText = alarmLimitText
         self.alarmsEnabled = alarmsEnabled
         self.authorized = authorized
         self.criticalHeadroomPercent = criticalHeadroomPercent
         self.warningEvaluated = warningEvaluated
         self.warningTitle = warningTitle
         self.warningCritical = warningCritical
+        self.resolvedHeadroomSeverity = resolvedHeadroomSeverity
+        self.showsWarningRing = showsWarningRing
         self.notice = notice
     }
 
@@ -179,6 +194,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         footpad = try c.decodeIfPresent(Footpad.self, forKey: .footpad)
         isBalancing = try c.decodeIfPresent(Bool.self, forKey: .isBalancing) ?? false
         speed = try c.decodeIfPresent(Double.self, forKey: .speed)
+        speedText = try c.decodeIfPresent(String.self, forKey: .speedText)
         unit = try c.decodeIfPresent(String.self, forKey: .unit) ?? ""
         battery = try c.decodeIfPresent(Int.self, forKey: .battery)
         voltage = try c.decodeIfPresent(String.self, forKey: .voltage)
@@ -188,6 +204,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         motor = try c.decodeIfPresent(String.self, forKey: .motor)
         controller = try c.decodeIfPresent(String.self, forKey: .controller)
         margin = try c.decodeIfPresent(Double.self, forKey: .margin)
+        marginText = try c.decodeIfPresent(String.self, forKey: .marginText)
         marginName = try c.decodeIfPresent(String.self, forKey: .marginName) ?? "PWM"
         minimum = try c.decodeIfPresent(String.self, forKey: .minimum)
         duty = try c.decodeIfPresent(String.self, forKey: .duty)
@@ -197,6 +214,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         average = try c.decodeIfPresent(String.self, forKey: .average)
         peak = try c.decodeIfPresent(String.self, forKey: .peak)
         alarmLimit = try c.decodeIfPresent(Int.self, forKey: .alarmLimit)
+        alarmLimitText = try c.decodeIfPresent(String.self, forKey: .alarmLimitText)
         alarmsEnabled = try c.decodeIfPresent(Bool.self, forKey: .alarmsEnabled) ?? false
         authorized = try c.decodeIfPresent(Bool.self, forKey: .authorized) ?? false
         isParkedState = try c.decodeIfPresent(Bool.self, forKey: .isParkedState)
@@ -205,6 +223,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         warningEvaluated = try c.decodeIfPresent(Bool.self, forKey: .warningEvaluated)
         warningTitle = try c.decodeIfPresent(String.self, forKey: .warningTitle)
         warningCritical = try c.decodeIfPresent(Bool.self, forKey: .warningCritical) ?? false
+        resolvedHeadroomSeverity = try c.decodeIfPresent(HeadroomSeverity.self, forKey: .resolvedHeadroomSeverity)
+        showsWarningRing = try c.decodeIfPresent(Bool.self, forKey: .showsWarningRing)
         notice = try c.decodeIfPresent(Notice.self, forKey: .notice)
     }
 
@@ -229,66 +249,9 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    static func headroomThresholds(
-        criticalHeadroomPercent: Double?,
-        alarmLimit: Int?
-    ) -> (critical: Double, caution: Double, inclusive: Bool) {
-        if let criticalHeadroomPercent {
-            let clamped = max(0, min(100, criticalHeadroomPercent))
-            return (clamped, min(100, clamped + 12), true)
-        }
-        let critical = alarmLimit.map { Double(max(0, 100 - $0)) } ?? 10
-        return (max(10, critical), max(15, critical + 5), false)
-    }
-
-    static func headroomSeverity(
-        for value: Double?,
-        criticalHeadroomPercent: Double?,
-        alarmLimit: Int?
-    ) -> HeadroomSeverity {
-        guard let value else { return .healthy }
-        let thresholds = headroomThresholds(
-            criticalHeadroomPercent: criticalHeadroomPercent,
-            alarmLimit: alarmLimit
-        )
-        if thresholds.inclusive {
-            if value <= thresholds.critical { return .critical }
-            if value <= thresholds.caution { return .caution }
-            return .healthy
-        }
-        if value < thresholds.critical { return .critical }
-        if value < thresholds.caution { return .caution }
-        return .healthy
-    }
-
-    static func headroomWarning(
-        for margin: Double?,
-        marginName: String,
-        criticalHeadroomPercent: Double?,
-        alarmLimit: Int?
-    ) -> (title: String, critical: Bool)? {
-        guard margin != nil else { return nil }
-        switch headroomSeverity(
-            for: margin,
-            criticalHeadroomPercent: criticalHeadroomPercent,
-            alarmLimit: alarmLimit
-        ) {
-        case .critical: return ("\(marginName) low", true)
-        case .caution: return ("\(marginName) caution", false)
-        case .healthy: return nil
-        }
-    }
-
-    var headroomThresholds: (critical: Double, caution: Double, inclusive: Bool) {
-        Self.headroomThresholds(criticalHeadroomPercent: criticalHeadroomPercent, alarmLimit: alarmLimit)
-    }
-
     func headroomSeverity(for value: Double? = nil) -> HeadroomSeverity {
-        Self.headroomSeverity(
-            for: value ?? margin,
-            criticalHeadroomPercent: criticalHeadroomPercent,
-            alarmLimit: alarmLimit
-        )
+        _ = value
+        return resolvedHeadroomSeverity ?? .healthy
     }
 
     var activeWarning: (title: String, critical: Bool)? {
@@ -299,12 +262,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         if warningEvaluated == true {
             return nil
         }
-        return Self.headroomWarning(
-            for: margin,
-            marginName: marginName,
-            criticalHeadroomPercent: criticalHeadroomPercent,
-            alarmLimit: alarmLimit
-        )
+        return nil
     }
 
     var wristPowerText: String? {
