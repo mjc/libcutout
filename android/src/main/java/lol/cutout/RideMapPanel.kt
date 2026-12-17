@@ -1855,6 +1855,7 @@ class RideMapPanel(
             }
             .create()
         dialog.setOnShowListener {
+            HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
                 isAllCaps = false
                 setBackgroundColor(apricotFill)

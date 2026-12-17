@@ -1091,12 +1091,14 @@ class ChargingMapPanel(
     private fun confirmResolve(conflict: MobileChargingSyncConflictDto, resolution: MobileChargingResolutionDto) {
         val label = if (resolution == MobileChargingResolutionDto.RETRY) R.string.charging_review_retry
             else if (conflict.remoteStatus == null) R.string.charging_review_discard else R.string.charging_review_use_server
-        AlertDialog.Builder(context)
-            .setMessage(if (resolution == MobileChargingResolutionDto.RETRY) R.string.charging_review_retry_confirm
-                else R.string.charging_review_discard_confirm)
-            .setNegativeButton(R.string.charging_cancel, null)
-            .setPositiveButton(label) { _, _ -> resolveBlocked(conflict, resolution) }
-            .show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setMessage(if (resolution == MobileChargingResolutionDto.RETRY) R.string.charging_review_retry_confirm
+                    else R.string.charging_review_discard_confirm)
+                .setNegativeButton(R.string.charging_cancel, null)
+                .setPositiveButton(label) { _, _ -> resolveBlocked(conflict, resolution) },
+        )
     }
 
     private fun resolveBlocked(conflict: MobileChargingSyncConflictDto, resolution: MobileChargingResolutionDto) {
@@ -1634,29 +1636,36 @@ class ChargingMapPanel(
 
     private fun showConflict(spot: MobileChargingSpotDto?) {
         if (spot == null) return
-        AlertDialog.Builder(context)
-            .setMessage(R.string.charging_conflict)
-            .setNegativeButton(R.string.charging_cancel, null)
-            .setPositiveButton(R.string.charging_reload) { _, _ ->
-                controller.reloadSpot(spot.id) { result -> result.onSuccess { fresh -> if (fresh != null) openEditor(fresh) } }
-            }.show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setMessage(R.string.charging_conflict)
+                .setNegativeButton(R.string.charging_cancel, null)
+                .setPositiveButton(R.string.charging_reload) { _, _ ->
+                    controller.reloadSpot(spot.id) { result -> result.onSuccess { fresh -> if (fresh != null) openEditor(fresh) } }
+                },
+        )
     }
 
     private fun confirmDelete(spot: MobileChargingSpotDto) {
-        AlertDialog.Builder(context).setMessage(R.string.charging_delete_confirm)
-            .setNegativeButton(R.string.charging_cancel, null)
-            .setPositiveButton(R.string.charging_delete) { _, _ ->
-                controller.withdraw(spot) { result ->
-                    result.onSuccess {
-                        mode = directoryMode
-                        clearSheet()
-                        controller.select(null)
-                        lastSelectedSpotId = null
-                        render()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context).setMessage(R.string.charging_delete_confirm)
+                .setNegativeButton(R.string.charging_cancel, null)
+                .setPositiveButton(R.string.charging_delete) { _, _ ->
+                    controller.withdraw(spot) { result ->
+                        result.onSuccess {
+                            mode = directoryMode
+                            clearSheet()
+                            controller.select(null)
+                            lastSelectedSpotId = null
+                            render()
+                        }
+                        result.onFailure { syncMessage = it.message; render() }
                     }
-                    result.onFailure { syncMessage = it.message; render() }
-                }
-            }.show()
+                },
+            positiveColor = HorizonTokens.CORAL,
+        )
     }
 
     private fun promptReport(spot: MobileChargingSpotDto) {
@@ -1694,6 +1703,7 @@ class ChargingMapPanel(
         var submitting = false
         var received = false
         dialog.setOnShowListener {
+            HorizonScreenChrome.styleDialog(context, dialog)
             val cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
             val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             cancel.setOnClickListener {
@@ -1770,16 +1780,19 @@ class ChargingMapPanel(
     }
 
     private fun showFilters() {
-        AlertDialog.Builder(context).setTitle(R.string.charging_filter)
-            .setItems(arrayOf(context.getString(R.string.charging_cost), context.getString(R.string.charging_venue),
-                context.getString(R.string.charging_connector), context.getString(R.string.charging_voltage))) { _, selected ->
-                when (selected) {
-                    0 -> selectCostFilter()
-                    1 -> selectVenueFilter()
-                    2 -> selectConnectorFilter()
-                    3 -> selectVoltageFilter()
-                }
-            }.show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context).setTitle(R.string.charging_filter)
+                .setItems(arrayOf(context.getString(R.string.charging_cost), context.getString(R.string.charging_venue),
+                    context.getString(R.string.charging_connector), context.getString(R.string.charging_voltage))) { _, selected ->
+                    when (selected) {
+                        0 -> selectCostFilter()
+                        1 -> selectVenueFilter()
+                        2 -> selectConnectorFilter()
+                        3 -> selectVoltageFilter()
+                    }
+                },
+        )
     }
 
     private fun selectCostFilter() = choose(
@@ -1802,23 +1815,32 @@ class ChargingMapPanel(
         val choices = connectorChoices
         val labels = listOf(context.getString(R.string.charging_all)) + choices.map(::connectorText)
         val selectedIndex = controller.filter.connector?.let { selected -> choices.indexOf(selected) + 1 } ?: 0
-        AlertDialog.Builder(context).setTitle(R.string.charging_connector)
-            .setSingleChoiceItems(labels.toTypedArray(), selectedIndex) { dialog, index ->
-                controller.setFilter(controller.filter.copy(connector = choices.getOrNull(index - 1)))
-                dialog.dismiss()
-            }.setNegativeButton(R.string.charging_cancel, null).show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context).setTitle(R.string.charging_connector)
+                .setSingleChoiceItems(labels.toTypedArray(), selectedIndex) { dialog, index ->
+                    controller.setFilter(controller.filter.copy(connector = choices.getOrNull(index - 1)))
+                    dialog.dismiss()
+                }.setNegativeButton(R.string.charging_cancel, null),
+        )
     }
 
     private fun selectVoltageFilter() {
         val choices = controller.state.spots.flatMap { it.input?.supplies.orEmpty() }.mapNotNull { it.voltageVolts }.distinct().sorted()
         val labels = listOf(context.getString(R.string.charging_all)) + choices.map { "$it V" }
-        AlertDialog.Builder(context).setItems(labels.toTypedArray()) { _, index ->
-            controller.setFilter(controller.filter.copy(voltageVolts = choices.getOrNull(index - 1)))
-        }.show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context).setItems(labels.toTypedArray()) { _, index ->
+                controller.setFilter(controller.filter.copy(voltageVolts = choices.getOrNull(index - 1)))
+            },
+        )
     }
 
     private fun choose(labels: List<Int>, picked: (Int) -> Unit) {
-        AlertDialog.Builder(context).setItems(labels.map(context::getString).toTypedArray()) { _, index -> picked(index) }.show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context).setItems(labels.map(context::getString).toTypedArray()) { _, index -> picked(index) },
+        )
     }
 
     private fun currentBounds(): MobileGeoBoundsDto? = controller.currentBounds() ?: lastViewport

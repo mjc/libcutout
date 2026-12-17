@@ -1447,22 +1447,26 @@ class DiagnosticCapturePanel(
             item.id.isNotBlank() && (connectedId == null || item.id == connectedId)
         }
         if (candidates.isEmpty()) {
-            AlertDialog.Builder(context)
-                .setMessage(R.string.capture_no_devices)
-                .setPositiveButton(R.string.capture_scan) { _, _ -> requestBluetoothOrScan() }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context)
+                    .setMessage(R.string.capture_no_devices)
+                    .setPositiveButton(R.string.capture_scan) { _, _ -> requestBluetoothOrScan() }
+                    .setNegativeButton(android.R.string.cancel, null),
+            )
             return
         }
         val labels = candidates.map { item ->
             val name = item.advertisedName?.takeIf(String::isNotBlank) ?: item.name
             "$name  ·  ${item.id.takeLast(8)}"
         }.toTypedArray()
-        AlertDialog.Builder(context)
-            .setTitle(R.string.capture_choose_device)
-            .setItems(labels) { _, which -> openNewCaptureWorksheet(candidates[which]) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.capture_choose_device)
+                .setItems(labels) { _, which -> openNewCaptureWorksheet(candidates[which]) }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun requestBluetoothOrScan() {
@@ -1630,7 +1634,7 @@ internal class CaptureSubmissionBatchDialog(
             .setPositiveButton(R.string.capture_batch_send, null)
             .create()
         reviewDialog?.setOnShowListener {
-            reviewDialog?.window?.setBackgroundDrawable(ColorDrawable(HorizonChromeColors.CANVAS))
+            reviewDialog?.let { HorizonScreenChrome.styleDialog(context, it) }
             reviewDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
                 if (canSend()) confirm()
             }
@@ -1713,6 +1717,7 @@ internal class CaptureSubmissionBatchDialog(
             )
             .create()
         confirmationDialog?.setOnShowListener {
+            confirmationDialog?.let { HorizonScreenChrome.styleDialog(context, it) }
             confirmationDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
                 confirmationDialog?.dismiss()
                 drive(session.requestSend())

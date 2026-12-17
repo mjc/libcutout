@@ -541,11 +541,14 @@ private class MusicSettingsContent(
         context.getString(R.string.music_spotify_disconnect),
         tag = "music.disconnect-spotify",
     ) {
-        AlertDialog.Builder(context)
-            .setMessage(R.string.music_spotify_disconnect_confirm)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.music_spotify_disconnect) { _, _ -> client.disconnectSpotify() }
-            .show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setMessage(R.string.music_spotify_disconnect_confirm)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.music_spotify_disconnect) { _, _ -> client.disconnectSpotify() },
+            positiveColor = HorizonTokens.CORAL,
+        )
     }
     private val soundCloudChoose = ui.action(context.getString(R.string.music_soundcloud_choose_music), primary = true) {
         onChooseSoundCloud()

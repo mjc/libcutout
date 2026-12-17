@@ -280,7 +280,7 @@ internal class CaptureEvidenceDialog(
             sendProgress.clear()
         }
         dialog.show()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(HorizonChromeColors.CANVAS))
+        HorizonScreenChrome.styleDialog(context, dialog)
         note.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -534,6 +534,7 @@ internal class CaptureEvidenceDialog(
             .create()
         confirmationDialog = confirmation
         confirmation.setOnShowListener {
+            HorizonScreenChrome.styleDialog(context, confirmation)
             confirmation.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 confirmation.dismiss()
                 message.text = ""

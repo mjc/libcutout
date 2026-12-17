@@ -12,16 +12,19 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckedTextView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.TextView
 
 internal object HorizonChromeColors {
@@ -305,6 +308,45 @@ internal object HorizonScreenChrome {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             textSize = 15f
         }
+        dialog.listView?.let(::styleDialogList)
+    }
+
+    /** Creates, shows, and applies Horizon styling to an AlertDialog built with [builder]. */
+    fun showStyledDialog(
+        context: Context,
+        builder: AlertDialog.Builder,
+        positiveColor: Int = HorizonChromeColors.PEACH,
+        negativeColor: Int = HorizonChromeColors.MUTED_INK,
+        hideTitlePanel: Boolean = false,
+    ): AlertDialog = builder.create().also { dialog ->
+        dialog.show()
+        styleDialog(context, dialog, positiveColor, negativeColor, hideTitlePanel)
+    }
+
+    private fun styleDialogList(list: ListView) {
+        list.setBackgroundColor(HorizonChromeColors.CANVAS)
+        list.divider = ColorDrawable(HorizonChromeColors.DIVIDER)
+        list.dividerHeight = list.context.dp(1).toInt().coerceAtLeast(1)
+        fun styleChild(view: View) {
+            (view as? TextView)?.setTextColor(HorizonChromeColors.INK)
+            (view as? CheckedTextView)?.let { checked ->
+                checked.checkMarkTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.MUTED_INK),
+                )
+            }
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) styleChild(view.getChildAt(i))
+            }
+        }
+        for (i in 0 until list.childCount) styleChild(list.getChildAt(i))
+        list.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+            override fun onChildViewAdded(parent: View?, child: View?) {
+                if (child != null) styleChild(child)
+            }
+
+            override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+        })
     }
 
     private fun button(context: Context, label: String, tag: String?, minHeight: Int, fill: Int, ink: Int, onClick: () -> Unit) = TextView(context).apply {

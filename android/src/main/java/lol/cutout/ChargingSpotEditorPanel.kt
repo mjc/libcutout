@@ -415,6 +415,7 @@ class ChargingSpotEditorPanel(
             }
         }
         dialog.show()
+        HorizonScreenChrome.styleDialog(context, dialog)
     }
 
     private fun save() {
@@ -745,36 +746,54 @@ class ChargingSpotEditorPanel(
             val checked = BooleanArray(labels.size) { index ->
                 options.getOrNull(index)?.let(selectedConnectors::contains) ?: false
             }
-            AlertDialog.Builder(root.context)
-                .setTitle(R.string.charging_choose_connector)
-                .setMultiChoiceItems(labels.toTypedArray(), checked) { _, which, isChecked ->
-                    if (which < options.size) {
-                        val item = options[which]
-                        if (isChecked && item !in selectedConnectors) selectedConnectors += item
-                        if (!isChecked) selectedConnectors.remove(item)
-                        setConnectorLabel()
-                        syncManualEdit()
+            HorizonScreenChrome.showStyledDialog(
+                root.context,
+                AlertDialog.Builder(root.context)
+                    .setTitle(R.string.charging_choose_connector)
+                    .setMultiChoiceItems(labels.toTypedArray(), checked) { _, which, isChecked ->
+                        if (which < options.size) {
+                            val item = options[which]
+                            if (isChecked && item !in selectedConnectors) selectedConnectors += item
+                            if (!isChecked) selectedConnectors.remove(item)
+                            setConnectorLabel()
+                            syncManualEdit()
+                        }
                     }
-                }
-                .setPositiveButton(R.string.charging_done, null)
-                .setNeutralButton(R.string.charging_other_connector) { _, _ -> askOtherConnector() }
-                .show()
+                    .setPositiveButton(R.string.charging_done, null)
+                    .setNeutralButton(R.string.charging_other_connector) { _, _ -> askOtherConnector() },
+            )
         }
 
         private fun askOtherConnector() {
-            val input = EditText(root.context).apply { hint = root.context.getString(R.string.charging_other_connector_name) }
-            AlertDialog.Builder(root.context).setTitle(R.string.charging_other_connector).setView(input)
-                .setNegativeButton(R.string.charging_cancel, null)
-                .setPositiveButton(R.string.charging_done) { _, _ ->
-                    val label = input.text.toString().trim()
-                    if (label.isNotEmpty()) {
-                        selectedConnectors.remove(MobileChargingConnectorDto.Unknown)
-                        val other = MobileChargingConnectorDto.Other(label)
-                        if (other !in selectedConnectors) selectedConnectors += other
-                        setConnectorLabel()
-                        syncManualEdit()
-                    }
-                }.show()
+            val input = EditText(root.context).apply {
+                hint = root.context.getString(R.string.charging_other_connector_name)
+                setTextColor(HorizonChromeColors.INK)
+                setHintTextColor(0xFF9B8FA3.toInt())
+                setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+                minimumHeight = ui.dp(48)
+                background = HorizonScreenChrome.roundedDrawable(
+                    root.context,
+                    HorizonChromeColors.INPUT_FILL,
+                    HorizonChromeColors.INPUT_BORDER,
+                    radiusDp = 12f,
+                    strokeDp = 1f,
+                )
+            }
+            HorizonScreenChrome.showStyledDialog(
+                root.context,
+                AlertDialog.Builder(root.context).setTitle(R.string.charging_other_connector).setView(input)
+                    .setNegativeButton(R.string.charging_cancel, null)
+                    .setPositiveButton(R.string.charging_done) { _, _ ->
+                        val label = input.text.toString().trim()
+                        if (label.isNotEmpty()) {
+                            selectedConnectors.remove(MobileChargingConnectorDto.Unknown)
+                            val other = MobileChargingConnectorDto.Other(label)
+                            if (other !in selectedConnectors) selectedConnectors += other
+                            setConnectorLabel()
+                            syncManualEdit()
+                        }
+                    },
+            )
         }
 
         private fun setConnectorLabel() {

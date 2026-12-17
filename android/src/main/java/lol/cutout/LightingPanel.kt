@@ -468,15 +468,17 @@ class LightingPanel(
 
     private fun showModePicker(mode: LightingMode) {
         val entries = LightingMode.entries
-        AlertDialog.Builder(context)
-            .setTitle(ui.label("lighting.controls"))
-            .setSingleChoiceItems(entries.map { ui.label(it.labelKey) }.toTypedArray(), entries.indexOf(mode)) { dialog, which ->
-                selectedMode = entries[which]
-                dialog.dismiss()
-                current?.let(::render)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(ui.label("lighting.controls"))
+                .setSingleChoiceItems(entries.map { ui.label(it.labelKey) }.toTypedArray(), entries.indexOf(mode)) { dialog, which ->
+                    selectedMode = entries[which]
+                    dialog.dismiss()
+                    current?.let(::render)
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun renderEffects(parent: LinearLayout, state: MobileMelkLightingRestoreStateDto, pending: Boolean) {
@@ -570,14 +572,16 @@ class LightingPanel(
         selectedFamily: String?,
     ) {
         val families = patterns.map(MobileMelkLightingPatternDto::group).distinct()
-        AlertDialog.Builder(context)
-            .setTitle(context.getString(R.string.lighting_effect_family))
-            .setSingleChoiceItems(families.map(::familyLabel).toTypedArray(), families.indexOf(selectedFamily)) { dialog, which ->
-                dialog.dismiss()
-                showPatternPicker(state, patterns, families[which])
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(context.getString(R.string.lighting_effect_family))
+                .setSingleChoiceItems(families.map(::familyLabel).toTypedArray(), families.indexOf(selectedFamily)) { dialog, which ->
+                    dialog.dismiss()
+                    showPatternPicker(state, patterns, families[which])
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun showPatternPicker(
@@ -587,14 +591,16 @@ class LightingPanel(
     ) {
         val choices = patterns.filter { family == null || it.group == family }
         val speed = (state.playback as? MobileLightingPlaybackDto.Effect)?.speed ?: 0u
-        AlertDialog.Builder(context)
-            .setTitle(family?.let(::familyLabel) ?: ui.label("lighting.patterns"))
-            .setItems(choices.map { it.name }.toTypedArray()) { _, index ->
-                selectedMode = LightingMode.EFFECTS
-                client.applyPlayback(MobileLightingPlaybackDto.Effect(choices[index].id, speed))
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(family?.let(::familyLabel) ?: ui.label("lighting.patterns"))
+                .setItems(choices.map { it.name }.toTypedArray()) { _, index ->
+                    selectedMode = LightingMode.EFFECTS
+                    client.applyPlayback(MobileLightingPlaybackDto.Effect(choices[index].id, speed))
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun familyLabel(name: String): String = ui.label(
@@ -614,15 +620,17 @@ class LightingPanel(
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                AlertDialog.Builder(context)
-                    .setTitle(ui.label("lighting.music.effect"))
-                    .setItems(effects.map { it.second }.toTypedArray()) { _, which ->
-                        val sensitivity = playback?.sensitivity ?: 50u
-                        selectedMode = LightingMode.MUSIC
-                        client.applyPlayback(MobileLightingPlaybackDto.Music(effects[which].first.toUByte(), sensitivity))
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                HorizonScreenChrome.showStyledDialog(
+                    context,
+                    AlertDialog.Builder(context)
+                        .setTitle(ui.label("lighting.music.effect"))
+                        .setItems(effects.map { it.second }.toTypedArray()) { _, which ->
+                            val sensitivity = playback?.sensitivity ?: 50u
+                            selectedMode = LightingMode.MUSIC
+                            client.applyPlayback(MobileLightingPlaybackDto.Music(effects[which].first.toUByte(), sensitivity))
+                        }
+                        .setNegativeButton(android.R.string.cancel, null),
+                )
             }
         })
         if (playback != null) {
@@ -983,11 +991,13 @@ class LightingPanel(
                 contentDescription = context.getString(R.string.lighting_preset_accessibility, preset.name, summary)
                 setOnClickListener { client.applyPreset(preset) }
                 setOnLongClickListener {
-                    AlertDialog.Builder(context)
-                        .setItems(arrayOf(ui.label("lighting.preset.replace"), ui.label("lighting.preset.delete"))) { _, which ->
-                            if (which == 0) client.replacePreset(preset.name) else client.removePreset(preset.name)
-                        }
-                        .show()
+                    HorizonScreenChrome.showStyledDialog(
+                        context,
+                        AlertDialog.Builder(context)
+                            .setItems(arrayOf(ui.label("lighting.preset.replace"), ui.label("lighting.preset.delete"))) { _, which ->
+                                if (which == 0) client.replacePreset(preset.name) else client.removePreset(preset.name)
+                            },
+                    )
                     true
                 }
                 accessibilityDelegate = buttonRole(false)
@@ -1066,18 +1076,22 @@ class LightingPanel(
             (it.name?.takeIf(String::isNotBlank) ?: ui.label("lighting.pairing.unknown_name")) + "  ·  ${it.rssi} dBm"
         }.toTypedArray()
         if (labels.isEmpty()) {
-            AlertDialog.Builder(context)
-                .setTitle(ui.label("lighting.pairing.nearby_title"))
-                .setMessage(context.getString(R.string.lighting_pair_guidance))
-                .setPositiveButton(ui.label("lighting.choose_accessory")) { _, _ -> client.resume() }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context)
+                    .setTitle(ui.label("lighting.pairing.nearby_title"))
+                    .setMessage(context.getString(R.string.lighting_pair_guidance))
+                    .setPositiveButton(ui.label("lighting.choose_accessory")) { _, _ -> client.resume() }
+                    .setNegativeButton(android.R.string.cancel, null),
+            )
         } else {
-            AlertDialog.Builder(context)
-                .setTitle(ui.label("lighting.pairing.nearby_title"))
-                .setItems(labels) { _, which -> client.selectCandidate(candidates[which].platformIdentifier) }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context)
+                    .setTitle(ui.label("lighting.pairing.nearby_title"))
+                    .setItems(labels) { _, which -> client.selectCandidate(candidates[which].platformIdentifier) }
+                    .setNegativeButton(android.R.string.cancel, null),
+            )
         }
     }
 
@@ -1091,12 +1105,24 @@ class LightingPanel(
             setSingleLine(true)
             hint = ui.label("lighting.alias.placeholder")
             setText(presentation.alias.orEmpty())
+            setTextColor(HorizonChromeColors.INK)
+            setHintTextColor(0xFF9B8FA3.toInt())
+            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+            minimumHeight = ui.dp(48)
+            background = HorizonScreenChrome.roundedDrawable(
+                context,
+                HorizonChromeColors.INPUT_FILL,
+                HorizonChromeColors.INPUT_BORDER,
+                radiusDp = 12f,
+                strokeDp = 1f,
+            )
         }
         val content = ui.column().apply {
             setPadding(ui.dp(12), ui.dp(4), ui.dp(12), 0)
             addView(name)
             val restore = Switch(context).apply {
                 text = ui.label("lighting.restore.toggle")
+                setTextColor(HorizonChromeColors.INK)
                 isChecked = presentation.restoreEnabled
                 setOnCheckedChangeListener { _, checked -> client.setRestoreEnabled(checked) }
             }
@@ -1138,20 +1164,25 @@ class LightingPanel(
                 )
             }
         }
-        AlertDialog.Builder(context)
-            .setTitle(presentation.alias ?: presentation.snapshot.name ?: ui.label("lighting.default_name"))
-            .setView(content)
-            .setPositiveButton(ui.label("lighting.save")) { _, _ -> client.setAlias(name.text.toString()) }
-            .setNeutralButton(ui.label("lighting.forget")) { _, _ ->
-                AlertDialog.Builder(context)
-                    .setTitle(ui.label("lighting.forget.confirm_title"))
-                    .setMessage(ui.label("lighting.forget.confirm_message"))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(ui.label("lighting.forget")) { _, _ -> client.forgetAccessory() }
-                    .show()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(presentation.alias ?: presentation.snapshot.name ?: ui.label("lighting.default_name"))
+                .setView(content)
+                .setPositiveButton(ui.label("lighting.save")) { _, _ -> client.setAlias(name.text.toString()) }
+                .setNeutralButton(ui.label("lighting.forget")) { _, _ ->
+                    HorizonScreenChrome.showStyledDialog(
+                        context,
+                        AlertDialog.Builder(context)
+                            .setTitle(ui.label("lighting.forget.confirm_title"))
+                            .setMessage(ui.label("lighting.forget.confirm_message"))
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(ui.label("lighting.forget")) { _, _ -> client.forgetAccessory() },
+                        positiveColor = HorizonTokens.CORAL,
+                    )
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun presetSummary(requested: MobileMelkLightingRestoreStateDto): String = when (val playback = requested.playback) {

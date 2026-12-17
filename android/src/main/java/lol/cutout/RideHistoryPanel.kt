@@ -1050,6 +1050,7 @@ class RideHistoryPanel(
                     }
                 }
                 dialog.show()
+                HorizonScreenChrome.styleDialog(context, dialog)
             }
     }
 
@@ -1062,6 +1063,17 @@ class RideHistoryPanel(
             setText("0")
             hint = context.getString(R.string.ride_video_offset_hint)
             contentDescription = context.getString(R.string.ride_video_offset_label)
+            setTextColor(HorizonChromeColors.INK)
+            setHintTextColor(0xFF9B8FA3.toInt())
+            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+            minimumHeight = ui.dp(48)
+            background = HorizonScreenChrome.roundedDrawable(
+                context,
+                HorizonChromeColors.INPUT_FILL,
+                HorizonChromeColors.INPUT_BORDER,
+                radiusDp = 12f,
+                strokeDp = 1f,
+            )
         }
         val preview = ImageView(context).apply {
             contentDescription = context.getString(R.string.ride_video_preview)
@@ -1159,6 +1171,7 @@ class RideHistoryPanel(
             previewFrame()
         }
         dialog.show()
+        HorizonScreenChrome.styleDialog(context, dialog)
     }
 
     private fun generateRideVideo(
@@ -1176,14 +1189,16 @@ class RideHistoryPanel(
             max = 100
             setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(12))
         }
-        rideVideoDialog = AlertDialog.Builder(context)
-            .setTitle(R.string.ride_video_generating)
-            .setView(progress)
-            .setCancelable(false)
-            .setNegativeButton(R.string.cancel) { _, _ ->
-                if (rideVideoExportCancellation === canceled) cancelRideVideoExport()
-            }
-            .show()
+        rideVideoDialog = HorizonScreenChrome.showStyledDialog(
+            context,
+            AlertDialog.Builder(context)
+                .setTitle(R.string.ride_video_generating)
+                .setView(progress)
+                .setCancelable(false)
+                .setNegativeButton(R.string.cancel) { _, _ ->
+                    if (rideVideoExportCancellation === canceled) cancelRideVideoExport()
+                },
+        )
         val exporter = RideVideoExport(context)
         val onProgress: (Int) -> Unit = { value ->
             if (rideVideoExportCancellation === canceled) progress.progress = value
@@ -1341,6 +1356,7 @@ class RideHistoryPanel(
             .setNegativeButton(R.string.ride_detail_share_return, null)
             .create()
         dialog.setOnShowListener {
+            HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
                 isAllCaps = false
                 setBackgroundColor(apricotFill)
@@ -1478,15 +1494,19 @@ class RideHistoryPanel(
         }
         musicForgetError?.let { detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_forget_failed), 14f, false, ui.red), spaced()) }
         if (canForget) detailContainer.addView(ui.action(context.getString(R.string.ride_map_music_forget)) {
-            AlertDialog.Builder(context).setMessage(R.string.ride_map_music_forget_confirm)
-                .setNegativeButton(R.string.charging_cancel, null)
-                .setPositiveButton(R.string.ride_map_music_forget) { _, _ ->
-                    musicForgetError = null
-                    controller.forgetMusicHistory(ride) { result ->
-                        result.onFailure { musicForgetError = it.message }
-                        render()
-                    }
-                }.show()
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context).setMessage(R.string.ride_map_music_forget_confirm)
+                    .setNegativeButton(R.string.charging_cancel, null)
+                    .setPositiveButton(R.string.ride_map_music_forget) { _, _ ->
+                        musicForgetError = null
+                        controller.forgetMusicHistory(ride) { result ->
+                            result.onFailure { musicForgetError = it.message }
+                            render()
+                        }
+                    },
+                positiveColor = HorizonTokens.CORAL,
+            )
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
         return detailEvents
     }

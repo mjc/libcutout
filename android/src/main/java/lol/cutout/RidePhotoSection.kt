@@ -291,6 +291,7 @@ internal class RidePhotoSection(
             previewBitmap = null
         }
         dialog.show()
+        HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
         loadPreview(item, token, dialog)
     }
 
@@ -357,6 +358,7 @@ internal class RidePhotoSection(
         removeDialog = dialog
         dialog.setOnDismissListener { if (removeDialog === dialog) removeDialog = null }
         dialog.show()
+        HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
     }
 
     private fun removePhoto(photo: MobileRidePhotoDto, token: Long) {
