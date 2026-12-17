@@ -163,7 +163,7 @@ pub struct MobileChargeProfileDto {
     /// Capacity verification state.
     pub verification: MobileVerificationStatusDto,
 
-    /// Independent charge-flow/polarity verification from LIBCU-521.
+    /// Independent charge-flow/polarity verification state.
     pub charge_flow_verification: MobileVerificationStatusDto,
 }
 
