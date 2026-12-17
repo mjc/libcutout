@@ -97,7 +97,9 @@ use ride_write::{
     wall_clock_now_milliseconds,
 };
 
-const COMMAND_QUEUE_CAPACITY: usize = 64;
+// Leave headroom above the application's 64-item pending location burst so lifecycle transitions
+// can still enter the bounded queue while a saturated batch awaits the worker.
+const COMMAND_QUEUE_CAPACITY: usize = 128;
 pub(crate) const DATABASE_PAGE_SIZE_BYTES: u32 = 16 * 1024;
 /// Canonical `SQLite` expression computing one ride's duration in milliseconds.
 pub(super) const RIDE_DURATION_MS_SQL: &str = "CASE

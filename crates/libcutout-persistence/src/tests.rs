@@ -7305,6 +7305,64 @@ fn background_location_submission_waits_for_capacity_without_losing_the_point() 
 }
 
 #[test]
+fn lifecycle_transition_succeeds_behind_sixty_four_pending_locations_on_gated_worker() {
+    let _guard = test_guard();
+    let (database, path) = music_test_database("transition-behind-64-locations");
+    let ride = database.create_started_live_ride(1_000, 100, None).unwrap();
+    let sample = |index: u64| {
+        let monotonic_ms = 1_001 + index * 1_000;
+        let lat = 40.0 + f64::from(u32::try_from(index).unwrap()) * 0.000_01;
+        LocationSample::new(
+            Coordinate::from_degrees(lat, -105.0).unwrap(),
+            monotonic_ms,
+            1_700_000_000_000 + monotonic_ms,
+            None,
+            LocationSource::Live,
+        )
+    };
+    let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(0);
+    let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(0);
+    let gate = database
+        .enqueue_location_with_worker_gate_for_test(
+            ride,
+            sample(0),
+            RideMapSegmentId::new(0),
+            RouteTelemetryState::GpsOnly,
+            entered_sender,
+            release_receiver,
+        )
+        .unwrap();
+    entered_receiver
+        .recv_timeout(Duration::from_secs(1))
+        .unwrap();
+    let mut locations = Vec::with_capacity(64);
+    for index in 1..=64_u64 {
+        locations.push(
+            database
+                .queue_location(
+                    ride,
+                    sample(index),
+                    RideMapSegmentId::new(0),
+                    RideSegmentStartReason::Initial,
+                    RouteTelemetryState::GpsOnly,
+                )
+                .unwrap(),
+        );
+    }
+    let stop = database
+        .queue_transition_at(ride, RideEvent::Stop, 66_000)
+        .expect("stop transition must retain headroom behind 64 queued locations");
+    release_sender.send(()).unwrap();
+    gate.wait_result().unwrap().unwrap();
+    for pending in locations {
+        pending.wait_result().unwrap().unwrap();
+    }
+    assert_eq!(stop.wait_result().unwrap(), RideLifecycleState::Stopped);
+    database.shutdown().unwrap();
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn queued_ride_restore_snapshot_does_not_wait_for_a_busy_sqlite_worker() {
     let _guard = test_guard();
     let path = std::env::temp_dir().join(format!(
