@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cutout_core::{DemoTelemetryFrame, DemoTelemetrySimulator, DemoVehicleProfile};
-use cutout_protocols::{DeviceConnectionStep, VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
+use cutout_protocols::{VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
 
 use crate::{
     BatteryCurrent, BatteryCurrentReading, CutoutSessionStateHandle,
@@ -1039,7 +1039,23 @@ fn tick_session(
 ) -> MobileDeviceSessionStepDto {
     session_state
         .ingest_device_session(token.clone(), tick_input(monotonic_ms))
-        .unwrap_or_else(|| DeviceConnectionStep::default().into())
+        .unwrap_or_else(|| MobileDeviceSessionStepDto {
+            session: session_state.device_session_snapshot(),
+            result: crate::MobileSessionStepResultDto {
+                outputs: Vec::new(),
+                error: None,
+            },
+            telemetry: cutout_core::TelemetrySnapshotDto::from(
+                cutout_core::TelemetrySnapshot::default(),
+            )
+            .into(),
+            diagnostics: cutout_core::ParserDiagnosticsDto::from(
+                cutout_core::ParserDiagnostics::default(),
+            )
+            .into(),
+            capture_notification_evidence:
+                crate::MobileCaptureNotificationEvidenceDto::Unclassified,
+        })
 }
 
 fn link_up_input(monotonic_ms: u64) -> MobileSessionInputDto {
