@@ -7,6 +7,76 @@ use crate::{
     RideOperatingState, RideWarning, VehicleKind,
 };
 
+/// Per-field observation timestamps retained while projecting mobile telemetry into Ride.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CockpitTelemetryObservationTimes {
+    /// Power observation timestamp in monotonic milliseconds.
+    pub power_ms: Option<u64>,
+    /// Controller temperature observation timestamp in monotonic milliseconds.
+    pub controller_temperature_ms: Option<u64>,
+    /// Motor temperature observation timestamp in monotonic milliseconds.
+    pub motor_temperature_ms: Option<u64>,
+    /// Battery temperature observation timestamp in monotonic milliseconds.
+    pub battery_temperature_ms: Option<u64>,
+    /// Reported battery level observation timestamp in monotonic milliseconds.
+    pub battery_level_reported_ms: Option<u64>,
+    /// Estimated battery level observation timestamp in monotonic milliseconds.
+    pub battery_level_estimated_ms: Option<u64>,
+}
+
+/// Applies the source timestamps for values retained in a cockpit telemetry snapshot.
+///
+/// Each observed field advances the snapshot timestamp through the ordinary telemetry
+/// delta path, including when the snapshot has no overall timestamp.
+pub fn apply_cockpit_observation_times(
+    snapshot: &mut crate::TelemetrySnapshot,
+    times: CockpitTelemetryObservationTimes,
+) {
+    let power = snapshot.power;
+    let controller_temperature = snapshot.controller_temperature;
+    let motor_temperature = snapshot.motor_temperature;
+    let battery_temperature = snapshot.battery_temperature;
+    let battery_level_reported = snapshot.battery_level_reported;
+    let battery_level_estimated = snapshot.battery_level_estimated;
+    apply_observed_value(snapshot, times.power_ms, |delta| {
+        delta.power = power;
+    });
+    apply_observed_value(snapshot, times.controller_temperature_ms, |delta| {
+        delta.controller_temperature = controller_temperature;
+    });
+    apply_observed_value(snapshot, times.motor_temperature_ms, |delta| {
+        delta.motor_temperature = motor_temperature;
+    });
+    apply_observed_value(snapshot, times.battery_temperature_ms, |delta| {
+        delta.battery_temperature = battery_temperature;
+    });
+    apply_observed_value(snapshot, times.battery_level_reported_ms, |delta| {
+        delta.battery_level_reported = battery_level_reported;
+    });
+    if let Some(at_ms) = times.battery_level_estimated_ms {
+        let mut delta =
+            crate::TelemetryDelta::empty(crate::MonotonicTimestamp::from_milliseconds(at_ms));
+        delta.battery_level_estimated = battery_level_estimated.map_or(
+            crate::TelemetryFieldUpdate::Unchanged,
+            crate::TelemetryFieldUpdate::Set,
+        );
+        snapshot.apply_delta(delta);
+    }
+}
+
+fn apply_observed_value(
+    snapshot: &mut crate::TelemetrySnapshot,
+    at_ms: Option<u64>,
+    apply: impl FnOnce(&mut crate::TelemetryDelta),
+) {
+    if let Some(at_ms) = at_ms {
+        let mut delta =
+            crate::TelemetryDelta::empty(crate::MonotonicTimestamp::from_milliseconds(at_ms));
+        apply(&mut delta);
+        snapshot.apply_delta(delta);
+    }
+}
+
 /// The Horizon Balance presentation is used by self-balancing wheel vehicles.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HorizonRideMode {

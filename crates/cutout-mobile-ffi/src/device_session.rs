@@ -1240,81 +1240,19 @@ fn capture_notification_evidence(
     input: &MobileSessionInputDto,
     step: &DeviceConnectionStep,
 ) -> MobileCaptureNotificationEvidenceDto {
-    use cutout_core::{
-        ConnectionReadiness, ConnectionTransportState, DeviceEvent, NotificationIngestOutcome,
-        ProtocolFamily, ReadOnlyResponse, SessionOutput, Speed,
-    };
-
-    if input.kind != crate::MobileSessionInputKindDto::Notification
-        || step.notification_framing
-            != cutout_protocols::NotificationFramingEvidence::EmptyBoundaries
-        || step.result.error.is_some()
-        || step.session.connection.readiness != ConnectionReadiness::Verified
-        || step.session.connection.transport != ConnectionTransportState::Connected
-        || step.session.connection.token.is_none()
-        || step
-            .session
-            .identity
-            .is_none_or(|identity| identity.protocol != ProtocolFamily::VeteranLeaperkimNosfet)
-        || input.channel.as_slice() != cutout_protocols::VETERAN_DATA_CHANNEL.as_bytes()
-    {
-        return MobileCaptureNotificationEvidenceDto::Unclassified;
-    }
-    // Only one self-contained Veteran telemetry frame can qualify. Completing a
-    // prior fragment, concatenated frames, and trailing partial frames retain
-    // every byte. Other adapters need their own complete-frame proof.
-    let Ok(frame) = cutout_protocols::VeteranFrame::try_from_slice(&input.bytes) else {
-        return MobileCaptureNotificationEvidenceDto::Unclassified;
-    };
-    if frame
-        .as_slice()
-        .get(46)
-        .is_some_and(|selector| *selector != 0)
-    {
-        return MobileCaptureNotificationEvidenceDto::Unclassified;
-    }
-    let Some(speed) = step.telemetry.speed else {
-        return MobileCaptureNotificationEvidenceDto::Unclassified;
-    };
-    if step
-        .telemetry
-        .speed_observed_at_ms
-        .map(|at| at.milliseconds)
-        != Some(input.monotonic_ms.milliseconds)
-        || speed.source != cutout_core::ValueSourceDto::Reported
-        || speed.quality != cutout_core::ValueQualityDto::Known
-        || Speed::from_millimetres_per_second(speed.value).is_moving()
-    {
-        return MobileCaptureNotificationEvidenceDto::Unclassified;
-    }
-    let mut telemetry_events = 0;
-    let mut complete_frames = 0;
-    for output in &step.result.outputs {
-        match output {
-            SessionOutput::Event(DeviceEvent::Telemetry(delta))
-                if delta.speed.is_some_and(|measured| {
-                    measured.value.as_millimetres_per_second() == speed.value
-                }) =>
-            {
-                telemetry_events += 1;
-            }
-            // These readbacks are decoded from this same telemetry frame; its
-            // exact bytes remain part of the material comparison key.
-            SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
-                ReadOnlyResponse::Firmware(_)
-                | ReadOnlyResponse::Settings(_)
-                | ReadOnlyResponse::RawTelemetry(_),
-            )) => {}
-            SessionOutput::NotificationIngest(NotificationIngestOutcome::SemanticEvents {
-                ..
-            }) => complete_frames += 1,
-            _ => return MobileCaptureNotificationEvidenceDto::Unclassified,
+    match cutout_protocols::capture_notification_evidence(
+        input.kind == crate::MobileSessionInputKindDto::Notification,
+        &input.channel,
+        &input.bytes,
+        input.monotonic_ms.milliseconds,
+        step,
+    ) {
+        cutout_protocols::NotificationCaptureEvidence::Unclassified => {
+            MobileCaptureNotificationEvidenceDto::Unclassified
         }
-    }
-    if telemetry_events == 1 && complete_frames == 1 {
-        MobileCaptureNotificationEvidenceDto::StationaryTelemetry
-    } else {
-        MobileCaptureNotificationEvidenceDto::Unclassified
+        cutout_protocols::NotificationCaptureEvidence::StationaryTelemetry => {
+            MobileCaptureNotificationEvidenceDto::StationaryTelemetry
+        }
     }
 }
 

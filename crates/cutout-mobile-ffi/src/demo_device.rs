@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cutout_core::{DemoTelemetryFrame, DemoTelemetrySimulator, DemoVehicleProfile};
-use cutout_protocols::{VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
+use cutout_protocols::{DeviceConnectionStep, VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
 
 use crate::{
     BatteryCurrent, BatteryCurrentReading, CutoutSessionStateHandle,
@@ -464,9 +464,9 @@ fn connect_fake_peripheral(
 ) {
     let platform_id = platform_identifier_for(inner.profile).to_owned();
     let attempt = session_state.begin_connection_attempt(platform_id, 0);
-    let token = attempt
-        .token
-        .expect("begin_connection_attempt always issues a token");
+    let Some(token) = attempt.token else {
+        return;
+    };
     inner.token = token.clone();
     session_state.connection_link_established(token.clone());
 
@@ -574,9 +574,10 @@ fn connect_fake_vesc_road_vehicle(
     let fw_info = encode_vesc_fw_info(7, 0, 0);
     let _ = session_state.observe_connection_notification(token.clone(), fw_info.clone());
     let _ = session_state.resolve_device_session(token.clone(), false, 1);
-    let link_step = session_state
-        .ingest_device_session(token.clone(), link_up_input(1))
-        .expect("resolved VESC session accepts LinkUp");
+    let Some(link_step) = session_state.ingest_device_session(token.clone(), link_up_input(1))
+    else {
+        return;
+    };
     if let Some(query) = link_step
         .result
         .outputs
@@ -1038,7 +1039,7 @@ fn tick_session(
 ) -> MobileDeviceSessionStepDto {
     session_state
         .ingest_device_session(token.clone(), tick_input(monotonic_ms))
-        .expect("active demo connection always accepts tick")
+        .unwrap_or_else(|| DeviceConnectionStep::default().into())
 }
 
 fn link_up_input(monotonic_ms: u64) -> MobileSessionInputDto {
@@ -1432,18 +1433,7 @@ fn encode_fiido_speed(frame: &DemoTelemetryFrame, parked: bool) -> Vec<u8> {
 }
 
 fn encode_vesc_frame(payload: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(payload.len() + 6);
-    if let Ok(len) = u8::try_from(payload.len()) {
-        frame.extend_from_slice(&[2, len]);
-    } else {
-        frame.push(3);
-        let len = u16::try_from(payload.len()).unwrap_or(u16::MAX);
-        frame.extend_from_slice(&len.to_be_bytes());
-    }
-    frame.extend_from_slice(payload);
-    frame.extend_from_slice(&crc16_xmodem(payload).to_be_bytes());
-    frame.push(3);
-    frame
+    cutout_protocols::protocols::vesc_float::encode_vesc_frame(payload).unwrap_or_default()
 }
 
 fn vesc_frame_payload(frame: &[u8]) -> Option<&[u8]> {
@@ -1456,20 +1446,6 @@ fn vesc_frame_payload(frame: &[u8]) -> Option<&[u8]> {
         _ => return None,
     };
     frame.get(start..start.checked_add(len)?)
-}
-
-fn crc16_xmodem(bytes: &[u8]) -> u16 {
-    bytes.iter().fold(0_u16, |crc, byte| {
-        let mut value = crc ^ (u16::from(*byte) << 8);
-        for _ in 0..8 {
-            value = if value & 0x8000 != 0 {
-                (value << 1) ^ 0x1021
-            } else {
-                value << 1
-            };
-        }
-        value
-    })
 }
 
 fn crc32_ieee(bytes: &[u8]) -> u32 {
