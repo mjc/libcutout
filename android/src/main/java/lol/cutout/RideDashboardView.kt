@@ -32,7 +32,7 @@ import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.DistanceReading
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileChargeEstimateStateDto
-import uniffi.cutout_mobile_ffi.MobileChargeEstimateStateKindDto
+import uniffi.cutout_mobile_ffi.MobileChargeEstimatePhaseDto
 import uniffi.cutout_mobile_ffi.MobileChargeEstimateUnavailableReasonDto
 import uniffi.cutout_mobile_ffi.MobileChargeModeDto
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
@@ -740,14 +740,14 @@ class RideDashboardView(
         if ((classificationRequirement == null || classificationRequirement == MobileVehicleClassificationRequirementDto.RESOLVED) &&
             liveSnapshot?.operatingState == RideOperatingState.CHARGING
         ) {
-            when (chargeEstimate?.kind) {
-                MobileChargeEstimateStateKindDto.FULL -> statusText = ui.label("charge.estimate.value.full")
-                MobileChargeEstimateStateKindDto.BALANCING -> statusText = ui.label("charge.estimate.value.balancing")
-                MobileChargeEstimateStateKindDto.AVAILABLE,
-                MobileChargeEstimateStateKindDto.COLLECTING_SAMPLES,
-                MobileChargeEstimateStateKindDto.STALE,
-                MobileChargeEstimateStateKindDto.UNAVAILABLE,
-                MobileChargeEstimateStateKindDto.FAILED,
+            when (chargeEstimate?.phase) {
+                MobileChargeEstimatePhaseDto.Full -> statusText = ui.label("charge.estimate.value.full")
+                MobileChargeEstimatePhaseDto.Balancing -> statusText = ui.label("charge.estimate.value.balancing")
+                is MobileChargeEstimatePhaseDto.CollectingSamples,
+                is MobileChargeEstimatePhaseDto.Available,
+                is MobileChargeEstimatePhaseDto.Unavailable,
+                MobileChargeEstimatePhaseDto.Stale,
+                is MobileChargeEstimatePhaseDto.Failed,
                 null,
                 -> Unit
             }
@@ -966,8 +966,17 @@ class RideDashboardView(
                         add(RideDetailReading(context.getString(R.string.battery), if (battery != null) "$batteryText%" else unavailable))
                     is MobileRiderDashboardMetricDescriptorDto.ChargeEstimate -> {
                         val estimate = chargeEstimate.takeIf { liveTelemetryFresh }
-                        val hasDuration = estimate?.kind == MobileChargeEstimateStateKindDto.AVAILABLE ||
-                            estimate?.kind == MobileChargeEstimateStateKindDto.COLLECTING_SAMPLES
+                        val hasDuration = when (estimate?.phase) {
+                            is MobileChargeEstimatePhaseDto.Available,
+                            is MobileChargeEstimatePhaseDto.CollectingSamples -> true
+                            MobileChargeEstimatePhaseDto.Full,
+                            MobileChargeEstimatePhaseDto.Balancing,
+                            MobileChargeEstimatePhaseDto.Stale,
+                            is MobileChargeEstimatePhaseDto.Unavailable,
+                            is MobileChargeEstimatePhaseDto.Failed,
+                            null,
+                            -> false
+                        }
                         val label = ui.label(if (hasDuration) "ride.metric.charge" else "euc.status.charging")
                         val estimateVal = if (!liveTelemetryFresh) {
                             unavailable
@@ -2712,35 +2721,32 @@ class RideDashboardView(
         HorizonScreenChrome.styleDialog(context, dialog)
     }
 
-    private fun chargeEstimateDisplayValue(state: MobileChargeEstimateStateDto): String = when (state.kind) {
-        MobileChargeEstimateStateKindDto.FULL -> ui.label("charge.estimate.value.full")
-        MobileChargeEstimateStateKindDto.BALANCING -> ui.label("charge.estimate.value.balancing")
-        MobileChargeEstimateStateKindDto.AVAILABLE -> state.estimate?.expected?.let(::durationText)
-            ?: ui.label("metric.availability.unavailable")
-        MobileChargeEstimateStateKindDto.COLLECTING_SAMPLES -> ui.label("charge.estimate.value.collecting")
-        MobileChargeEstimateStateKindDto.STALE,
-        MobileChargeEstimateStateKindDto.UNAVAILABLE,
-        MobileChargeEstimateStateKindDto.FAILED -> ui.label("euc.status.charging")
+    private fun chargeEstimateDisplayValue(state: MobileChargeEstimateStateDto): String = when (val phase = state.phase) {
+        MobileChargeEstimatePhaseDto.Full -> ui.label("charge.estimate.value.full")
+        MobileChargeEstimatePhaseDto.Balancing -> ui.label("charge.estimate.value.balancing")
+        is MobileChargeEstimatePhaseDto.Available -> phase.estimate.expected.let(::durationText)
+        is MobileChargeEstimatePhaseDto.CollectingSamples -> ui.label("charge.estimate.value.collecting")
+        MobileChargeEstimatePhaseDto.Stale,
+        is MobileChargeEstimatePhaseDto.Unavailable,
+        is MobileChargeEstimatePhaseDto.Failed -> ui.label("euc.status.charging")
     }
 
-    private fun chargeEstimateDisplayDetail(state: MobileChargeEstimateStateDto): String = when (state.kind) {
-        MobileChargeEstimateStateKindDto.FULL -> ui.label("charge.estimate.value.full")
-        MobileChargeEstimateStateKindDto.BALANCING -> ui.label("charge.estimate.value.balancing")
-        MobileChargeEstimateStateKindDto.AVAILABLE -> state.estimate?.let { estimate ->
+    private fun chargeEstimateDisplayDetail(state: MobileChargeEstimateStateDto): String = when (val phase = state.phase) {
+        MobileChargeEstimatePhaseDto.Full -> ui.label("charge.estimate.value.full")
+        MobileChargeEstimatePhaseDto.Balancing -> ui.label("charge.estimate.value.balancing")
+        is MobileChargeEstimatePhaseDto.Available -> phase.estimate.let { estimate ->
             formatLabel(
                 "charge.estimate.detail.available",
                 ui.label(estimateKindKey(estimate.kind)),
                 ui.label(confidenceKey(estimate.confidence)),
             )
-        } ?: ui.label("charge.estimate.detail.unavailable")
-        MobileChargeEstimateStateKindDto.COLLECTING_SAMPLES -> if (state.samples == 1.toUShort()) {
+        }
+        is MobileChargeEstimatePhaseDto.CollectingSamples -> if (phase.samples == 1.toUShort()) {
             ui.label("charge.estimate.detail.collecting.singular")
-        } else formatLabel("charge.estimate.detail.collecting.plural", state.samples.toInt())
-        MobileChargeEstimateStateKindDto.STALE -> ui.label("charge.estimate.detail.stale")
-        MobileChargeEstimateStateKindDto.UNAVAILABLE -> state.unavailableReason?.let { reason ->
-            ui.label("charge.estimate.unavailable.${unavailableReasonSuffix(reason)}")
-        } ?: ui.label("charge.estimate.detail.unavailable")
-        MobileChargeEstimateStateKindDto.FAILED -> ui.label("charge.estimate.detail.failed")
+        } else formatLabel("charge.estimate.detail.collecting.plural", phase.samples.toInt())
+        MobileChargeEstimatePhaseDto.Stale -> ui.label("charge.estimate.detail.stale")
+        is MobileChargeEstimatePhaseDto.Unavailable -> ui.label("charge.estimate.unavailable.${unavailableReasonSuffix(phase.reason)}")
+        is MobileChargeEstimatePhaseDto.Failed -> ui.label("charge.estimate.detail.failed")
     }
 
     private fun durationText(duration: MobileDurationDto): String {

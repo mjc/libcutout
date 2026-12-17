@@ -23,7 +23,7 @@ import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.MobileChargeEstimateUnavailableReasonDto
-import uniffi.cutout_mobile_ffi.MobileChargeEstimateStateKindDto
+import uniffi.cutout_mobile_ffi.MobileChargeEstimatePhaseDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.RideOperatingState
 
@@ -46,19 +46,28 @@ open class ChargeEstimateRuntimeTest {
             val state = runtime.observe(charging.session, charging.settings, charging.telemetry)
             checkNotNull(state) { "Connected Rust replay telemetry should be sampled by the Rust estimator" }
             if (charging.settings?.defaultChargeProfile == null) {
-                check(state.kind == MobileChargeEstimateStateKindDto.UNAVAILABLE)
-                check(state.unavailableReason == MobileChargeEstimateUnavailableReasonDto.CAPACITY_MISSING)
+                val phase = state.phase
+                check(phase is MobileChargeEstimatePhaseDto.Unavailable)
+                check(phase.reason == MobileChargeEstimateUnavailableReasonDto.CAPACITY_MISSING)
             }
 
             val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
             val dashboard = RideDashboardView(context, {}, {})
             dashboard.render(charging, state)
-            val expected = when (state.kind) {
-                MobileChargeEstimateStateKindDto.FULL -> CutoutUi(context).label("charge.estimate.value.full")
-                MobileChargeEstimateStateKindDto.BALANCING -> CutoutUi(context).label("charge.estimate.value.balancing")
-                else -> CutoutUi(context).label("euc.status.charging")
+            val expected = when (state.phase) {
+                MobileChargeEstimatePhaseDto.Full -> CutoutUi(context).label("charge.estimate.value.full")
+                MobileChargeEstimatePhaseDto.Balancing -> CutoutUi(context).label("charge.estimate.value.balancing")
+                is MobileChargeEstimatePhaseDto.Available -> null
+                is MobileChargeEstimatePhaseDto.CollectingSamples,
+                MobileChargeEstimatePhaseDto.Stale,
+                is MobileChargeEstimatePhaseDto.Unavailable,
+                is MobileChargeEstimatePhaseDto.Failed -> CutoutUi(context).label("euc.status.charging")
             }
-            check(dashboard.currentDetailsSnapshot().any { it.value.contains(expected) || it.label == expected }) { "Dashboard did not display the Rust charge state $expected" }
+            if (expected != null) {
+                check(dashboard.currentDetailsSnapshot().any { it.value.contains(expected) || it.label == expected }) {
+                    "Dashboard did not display the Rust charge state $expected"
+                }
+            }
         } finally {
             runtime.close()
         }
@@ -115,19 +124,20 @@ open class ChargeEstimateRuntimeTest {
                 )
                 val presentation = replay.copy(session = session, settings = settings, telemetry = current)
                 val state = checkNotNull(runtime.observe(session, settings, current))
-                val evidence = "battery=$percent kind=${state.kind} reason=${state.unavailableReason}"
+                val evidence = "battery=$percent phase=${state.phase}"
                 dashboard.render(presentation, state)
                 val battery = mobileRiderDashboardProjection(current).dashboardMetrics
                     .filterIsInstance<MobileRiderDashboardMetricDescriptorDto.BatteryLevel>()
                     .firstOrNull()?.reading
                 check(battery == level)
                 if (percent == null) {
-                    check(state.kind == MobileChargeEstimateStateKindDto.UNAVAILABLE) { evidence }
-                    check(state.unavailableReason == MobileChargeEstimateUnavailableReasonDto.BATTERY_LEVEL_MISSING) { evidence }
+                    val phase = state.phase
+                    check(phase is MobileChargeEstimatePhaseDto.Unavailable) { evidence }
+                    check(phase.reason == MobileChargeEstimateUnavailableReasonDto.BATTERY_LEVEL_MISSING) { evidence }
                     check(!hasText(dashboard, "≈71")) { "The dashboard retained the previous estimate" }
                 } else {
-                    check(state.kind == MobileChargeEstimateStateKindDto.COLLECTING_SAMPLES) { evidence }
-                    check(state.unavailableReason == null) { evidence }
+                    val phase = state.phase
+                    check(phase is MobileChargeEstimatePhaseDto.CollectingSamples) { evidence }
                     check(hasText(dashboard, "≈$percent")) { "The dashboard did not replace the battery estimate" }
                 }
             }

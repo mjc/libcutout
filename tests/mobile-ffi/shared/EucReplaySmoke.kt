@@ -4,7 +4,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileCaptureNotificationEvidenceDto
-import uniffi.cutout_mobile_ffi.MobileNotificationIngestOutcomeKindDto
+import uniffi.cutout_mobile_ffi.MobileNotificationIngestOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
 import uniffi.cutout_mobile_ffi.MobileSessionOutputKindDto
 import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
@@ -43,10 +43,15 @@ fun checkEucCaptureReplay() {
                     // Each result owns this input's ordered outputs. Consume each exactly once;
                     // replay observes transport requests but never executes them on hardware.
                     for (output in step.result.outputs) {
-                        when (output.ingest?.kind) {
-                            MobileNotificationIngestOutcomeKindDto.SEMANTIC_EVENTS -> semantic++
-                            MobileNotificationIngestOutcomeKindDto.BUFFERED_FRAGMENT -> buffered++
-                            else -> Unit
+                        when (output.ingest) {
+                            is MobileNotificationIngestOutcomeDto.SemanticEvents -> semantic++
+                            is MobileNotificationIngestOutcomeDto.BufferedFragment -> buffered++
+                            is MobileNotificationIngestOutcomeDto.ParserDiagnostic,
+                            is MobileNotificationIngestOutcomeDto.KnownReserved,
+                            is MobileNotificationIngestOutcomeDto.ParserGap,
+                            is MobileNotificationIngestOutcomeDto.Ignored,
+                            null,
+                            -> Unit
                         }
                         if (output.kind == MobileSessionOutputKindDto.SUBSCRIBE) subscribed = true
                     }
