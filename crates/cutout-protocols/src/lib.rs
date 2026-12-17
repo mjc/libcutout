@@ -65,6 +65,10 @@ pub use begode_telemetry::{
     select_begode_pack_voltage_profile, select_begode_pack_voltage_profile_from_annotations,
     validate_begode_pack_evidence,
 };
+mod bms_group_projection;
+pub use bms_group_projection::{
+    BmsGroupProjection, bms_groups_from_cell_voltages, bms_groups_from_observations,
+};
 mod battery_profile;
 pub use battery_profile::{
     BatteryVoltagePoint, BatteryVoltageProfile, SAMSUNG_50S_CELL_POINTS, SAMSUNG_50S_PROFILE,
@@ -209,6 +213,7 @@ pub use vesc_codec::{
     VescReadOnlyCodec, VescReadOnlyReply, VescReadOnlyRequest, VescReadOnlyStreamDecoder,
     VescReadOnlyStreamResult, VescSpeedGeometry, VescStatsMask, VescStatsTelemetry, VescStatus,
     VescValuesMask, VescValuesTelemetry, decode_fw_version_hardware_identity,
+    sony_vtc6_nominal_pack_energy,
 };
 pub use veteran_bms::{
     VETERAN_BMS_CELL_VALUES_OFFSET, VETERAN_BMS_CELL_VALUES_PER_PAGE,

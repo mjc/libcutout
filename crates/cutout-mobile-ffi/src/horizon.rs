@@ -724,30 +724,6 @@ pub fn mobile_resolve_horizon_connection_condition(
     resolve_horizon_connection_condition(state.into()).into()
 }
 
-/// Legacy boolean-bag wrapper kept while native callers migrate to
-/// [`mobile_resolve_horizon_connection_condition`].
-#[allow(clippy::fn_params_excessive_bools)]
-#[uniffi::export]
-#[must_use]
-pub fn mobile_derive_horizon_connection_condition(
-    is_demo_lost: bool,
-    is_demo_active: bool,
-    is_verified: bool,
-    is_connecting: bool,
-    has_telemetry: bool,
-    is_stale: bool,
-) -> MobileHorizonConnectionConditionDto {
-    resolve_horizon_connection_condition(HorizonConnectionState::from_legacy_flags(
-        is_demo_lost,
-        is_demo_active,
-        is_verified,
-        is_connecting,
-        has_telemetry,
-        is_stale,
-    ))
-    .into()
-}
-
 /// Resolves Horizon cockpit margin or banner severity in Rust.
 #[uniffi::export]
 #[must_use]
@@ -1234,19 +1210,27 @@ mod tests {
             MobileVehicleKindDto::Eskate
         );
         assert_eq!(
-            mobile_derive_horizon_connection_condition(false, false, true, false, false, true),
+            mobile_resolve_horizon_connection_condition(
+                MobileHorizonConnectionStateDto::WaitingForData
+            ),
             MobileHorizonConnectionConditionDto::WaitingForData
         );
         assert_eq!(
-            mobile_derive_horizon_connection_condition(false, false, true, false, true, true),
+            mobile_resolve_horizon_connection_condition(
+                MobileHorizonConnectionStateDto::VerifiedTelemetry { is_stale: true }
+            ),
             MobileHorizonConnectionConditionDto::DataStale
         );
         assert_eq!(
-            mobile_derive_horizon_connection_condition(false, false, false, false, false, false),
+            mobile_resolve_horizon_connection_condition(
+                MobileHorizonConnectionStateDto::Disconnected
+            ),
             MobileHorizonConnectionConditionDto::SignalLost
         );
         assert_eq!(
-            mobile_derive_horizon_connection_condition(false, false, false, true, false, false),
+            mobile_resolve_horizon_connection_condition(
+                MobileHorizonConnectionStateDto::Connecting
+            ),
             MobileHorizonConnectionConditionDto::Connecting
         );
         assert_eq!(

@@ -40,6 +40,25 @@ const VESC_MCCONF_SIGNATURE: u32 = VESC_MCCONF_SIGNATURE_V7;
 #[cfg(test)]
 const VESC_MCCONF_SETUP_OFFSET: usize = VESC_MCCONF_SETUP_OFFSET_V7;
 const VESC_MCCONF_TEMP_SETUP_OFFSET: usize = 40;
+const SONY_VTC6_NOMINAL_MILLIVOLTS: u64 = 3_600;
+
+/// Estimates nominal pack energy for a Sony/Murata VTC6 series pack.
+///
+/// The capacity is the total usable pack capacity, including parallel strings.
+#[must_use]
+pub fn sony_vtc6_nominal_pack_energy(
+    capacity_milliamp_hours: u32,
+    series_cells: u8,
+) -> Option<Energy> {
+    let watt_hours = u64::from(capacity_milliamp_hours)
+        .checked_mul(u64::from(series_cells))?
+        .checked_mul(SONY_VTC6_NOMINAL_MILLIVOLTS)?
+        / 1_000_000;
+    u32::try_from(watt_hours)
+        .ok()
+        .filter(|watt_hours| *watt_hours > 0)
+        .map(Energy::from_watt_hours)
+}
 
 /// Parser-owned result for one VESC UART stream feed.
 #[allow(
@@ -3651,5 +3670,18 @@ mod tests {
         f256_long.extend_from_slice(&vesc_crc16(&p256).to_be_bytes());
         f256_long.push(VESC_FRAME_END);
         assert_eq!(frame_parts(&f256_long), Ok(Some((3, 256, 262))));
+    }
+
+    #[test]
+    fn sony_vtc6_nominal_pack_energy_uses_nominal_cell_voltage() {
+        assert_eq!(
+            sony_vtc6_nominal_pack_energy(5_000, 20),
+            Some(Energy::from_watt_hours(360))
+        );
+        assert_eq!(sony_vtc6_nominal_pack_energy(1, 1), None);
+        assert_eq!(
+            sony_vtc6_nominal_pack_energy(u32::MAX, u8::MAX),
+            Some(Energy::from_watt_hours(3_942_779_976))
+        );
     }
 }

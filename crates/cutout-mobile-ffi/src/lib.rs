@@ -14435,90 +14435,50 @@ fn bms_page_kind_label(kind: BatteryPageKindDto) -> &'static str {
     }
 }
 
+impl From<cutout_protocols::BmsGroupProjection> for MobileBmsGroupSnapshotDto {
+    fn from(group: cutout_protocols::BmsGroupProjection) -> Self {
+        Self {
+            index: group.index,
+            pack_number: group.pack_number,
+            pack_reading_index: group.pack_reading_index,
+            label: Some(group.label),
+            voltage: Some(group.voltage.into()),
+            latest_voltage: Some(Voltage {
+                value: group.latest_voltage.as_millivolts(),
+            }),
+            recent_voltages: group
+                .recent_voltages
+                .into_iter()
+                .map(|voltage| Voltage {
+                    value: voltage.as_millivolts(),
+                })
+                .collect(),
+            recent_observation_milliseconds: group.recent_observation_milliseconds,
+            temperature: None,
+            resistance: None,
+            is_balancing: None,
+            alert_level: MobileBmsAlertLevelDto::Nominal,
+            detail: None,
+        }
+    }
+}
+
 fn bms_groups_from_cell_voltages(
     cell_voltages: &[VoltageReadingDto],
     first_observation_index: Option<u16>,
 ) -> Vec<MobileBmsGroupSnapshotDto> {
-    cell_voltages
-        .iter()
-        .enumerate()
-        .filter_map(|(index, voltage)| {
-            let group_index = bms_group_index(first_observation_index, index)?;
-            Some(MobileBmsGroupSnapshotDto {
-                index: group_index,
-                pack_number: None,
-                pack_reading_index: None,
-                label: Some(format!("group {group_index}")),
-                voltage: Some((*voltage).into()),
-                latest_voltage: Some(Voltage {
-                    value: voltage.value,
-                }),
-                recent_voltages: vec![Voltage {
-                    value: voltage.value,
-                }],
-                recent_observation_milliseconds: Vec::new(),
-                temperature: None,
-                resistance: None,
-                is_balancing: None,
-                alert_level: MobileBmsAlertLevelDto::Nominal,
-                detail: None,
-            })
-        })
+    cutout_protocols::bms_groups_from_cell_voltages(cell_voltages, first_observation_index)
+        .into_iter()
+        .map(Into::into)
         .collect()
 }
 
 fn bms_groups_from_observations(
     observations: &[cutout_core::BmsVoltageObservation],
 ) -> Vec<MobileBmsGroupSnapshotDto> {
-    observations
-        .iter()
-        .filter_map(|observation| {
-            let index = observation.index.get().checked_add(1)?;
-            let pack_number = observation
-                .pack_index
-                .and_then(|pack| pack.get().checked_add(1));
-            let pack_reading_index = observation
-                .pack_observation_index
-                .and_then(|reading| reading.get().checked_add(1));
-            let label = match (pack_number, pack_reading_index) {
-                (Some(pack), Some(reading)) => Some(format!("Pack {pack} · cell {reading}")),
-                _ => Some(format!("Reading {index}")),
-            };
-            Some(MobileBmsGroupSnapshotDto {
-                index,
-                pack_number,
-                pack_reading_index,
-                label,
-                voltage: Some(VoltageReading {
-                    value: Voltage {
-                        value: observation.voltage.as_millivolts(),
-                    },
-                    source: MobileValueSourceDto::Calculated,
-                    quality: MobileValueQualityDto::Known,
-                    verification: MobileVerificationStatusDto::SourceVerified,
-                }),
-                latest_voltage: Some(Voltage {
-                    value: observation.latest_voltage.as_millivolts(),
-                }),
-                recent_voltages: observation
-                    .samples
-                    .iter()
-                    .map(|sample| Voltage {
-                        value: sample.voltage.as_millivolts(),
-                    })
-                    .collect(),
-                recent_observation_milliseconds: observation
-                    .samples
-                    .iter()
-                    .map(|sample| sample.observed_at.as_milliseconds())
-                    .collect(),
-                temperature: None,
-                resistance: None,
-                is_balancing: None,
-                alert_level: MobileBmsAlertLevelDto::Nominal,
-                detail: None,
-            })
-        })
+    cutout_protocols::bms_groups_from_observations(observations)
+        .into_iter()
+        .map(Into::into)
         .collect()
 }
 
@@ -14529,13 +14489,6 @@ fn bms_temperatures(temperatures: &[Option<TemperatureReadingDto>]) -> Vec<Tempe
         .copied()
         .map(Into::into)
         .collect()
-}
-
-fn bms_group_index(first_observation_index: Option<u16>, local_index: usize) -> Option<u16> {
-    first_observation_index
-        .unwrap_or_default()
-        .checked_add(u16::try_from(local_index).ok()?)
-        .and_then(|index| index.checked_add(1))
 }
 
 impl MobileBmsTopologyDto {
@@ -17765,16 +17718,11 @@ impl From<VescBoardProfile> for CoreVescBoardProfile {
             && charge.usable_capacity.verification.is_trusted()
             && charge.usable_capacity.source != cutout_core::CapacitySource::Estimated
         {
-            // Murata US18650VTC6 datasheet, nominal 3.6 V per series group.
             // The configured charge capacity already covers all parallel strings.
-            let wh = u64::from(charge.usable_capacity.as_milliamp_hours())
-                * u64::from(profile.battery_cells)
-                * 3_600
-                / 1_000_000;
-            core_profile.configured_pack_energy = u32::try_from(wh)
-                .ok()
-                .filter(|wh| *wh > 0)
-                .map(cutout_core::Energy::from_watt_hours);
+            core_profile.configured_pack_energy = cutout_protocols::sony_vtc6_nominal_pack_energy(
+                charge.usable_capacity.as_milliamp_hours(),
+                profile.battery_cells,
+            );
         }
         core_profile
     }
@@ -21953,7 +21901,11 @@ mod tests {
 
         assert_eq!(groups.len(), 1);
         assert_eq!(groups.last().map(|group| group.index), Some(u16::MAX));
-        assert_eq!(bms_group_index(Some(u16::MAX - 1), 1), None);
+        assert!(
+            cutout_protocols::bms_groups_from_cell_voltages(&cell_voltages, Some(u16::MAX - 1))
+                .get(1)
+                .is_none()
+        );
     }
 
     #[test]

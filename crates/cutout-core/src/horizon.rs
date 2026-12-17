@@ -597,35 +597,6 @@ pub enum HorizonConnectionState {
 }
 
 impl HorizonConnectionState {
-    /// Constructs a connection state from legacy boolean flags using Horizon's priority order.
-    #[allow(clippy::fn_params_excessive_bools)]
-    #[must_use]
-    pub const fn from_legacy_flags(
-        is_demo_lost: bool,
-        is_demo_active: bool,
-        is_verified: bool,
-        is_connecting: bool,
-        has_telemetry: bool,
-        is_stale: bool,
-    ) -> Self {
-        if is_demo_lost {
-            return Self::Demo { is_lost: true };
-        }
-        if is_demo_active {
-            return Self::Demo { is_lost: false };
-        }
-        if !is_verified {
-            if is_connecting {
-                return Self::Connecting;
-            }
-            return Self::Disconnected;
-        }
-        if !has_telemetry {
-            return Self::WaitingForData;
-        }
-        Self::VerifiedTelemetry { is_stale }
-    }
-
     /// Resolves the [`HorizonConnectionCondition`] for this state.
     #[must_use]
     pub const fn condition(self) -> HorizonConnectionCondition {
@@ -650,29 +621,6 @@ pub const fn resolve_horizon_connection_condition(
     state: HorizonConnectionState,
 ) -> HorizonConnectionCondition {
     state.condition()
-}
-
-/// Derives the Horizon connection condition from session readiness, transport phase, and freshness.
-///
-/// Prefer [`resolve_horizon_connection_condition`] with [`HorizonConnectionState`].
-#[allow(clippy::fn_params_excessive_bools)]
-#[must_use]
-pub const fn derive_horizon_connection_condition(
-    is_demo_lost: bool,
-    is_demo_active: bool,
-    is_verified: bool,
-    is_connecting: bool,
-    has_telemetry: bool,
-    is_stale: bool,
-) -> HorizonConnectionCondition {
-    resolve_horizon_connection_condition(HorizonConnectionState::from_legacy_flags(
-        is_demo_lost,
-        is_demo_active,
-        is_verified,
-        is_connecting,
-        has_telemetry,
-        is_stale,
-    ))
 }
 
 /// Caution margin added above the configured headroom alarm threshold in permille (`12%`).
@@ -1829,26 +1777,10 @@ mod tests {
                 .label,
             HorizonOperatingLabel::Balancing
         );
-        assert_eq!(
-            derive_horizon_connection_condition(true, true, true, true, true, false),
-            HorizonConnectionCondition::SignalLost
-        );
-        assert_eq!(
-            derive_horizon_connection_condition(false, true, false, false, false, true),
-            HorizonConnectionCondition::Live
-        );
-        assert_eq!(
-            derive_horizon_connection_condition(false, false, true, false, true, true),
-            HorizonConnectionCondition::DataStale
-        );
-        assert_eq!(
-            derive_horizon_connection_condition(false, false, true, false, false, true),
-            HorizonConnectionCondition::WaitingForData
-        );
     }
 
     #[test]
-    fn connection_state_resolves_every_variant_and_matches_legacy_flags() {
+    fn connection_state_resolves_every_variant() {
         assert_eq!(
             resolve_horizon_connection_condition(HorizonConnectionState::Demo { is_lost: true }),
             HorizonConnectionCondition::SignalLost
@@ -1885,37 +1817,6 @@ mod tests {
             }),
             HorizonConnectionCondition::Live
         );
-        for is_demo_lost in [false, true] {
-            for is_demo_active in [false, true] {
-                for is_verified in [false, true] {
-                    for is_connecting in [false, true] {
-                        for has_telemetry in [false, true] {
-                            for is_stale in [false, true] {
-                                let state = HorizonConnectionState::from_legacy_flags(
-                                    is_demo_lost,
-                                    is_demo_active,
-                                    is_verified,
-                                    is_connecting,
-                                    has_telemetry,
-                                    is_stale,
-                                );
-                                assert_eq!(
-                                    derive_horizon_connection_condition(
-                                        is_demo_lost,
-                                        is_demo_active,
-                                        is_verified,
-                                        is_connecting,
-                                        has_telemetry,
-                                        is_stale,
-                                    ),
-                                    resolve_horizon_connection_condition(state)
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     #[test]
