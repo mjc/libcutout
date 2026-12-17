@@ -1028,20 +1028,26 @@ final class CutoutAppModel {
         isStale: Bool,
         connectionPhase: SessionConnectionPhase
     ) -> MobileHorizonOperatingProjectionDto {
-        let condition: MobileHorizonConnectionConditionDto = {
-            if isDemoTelemetryLost { return .signalLost }
+        let isConnecting: Bool =
             switch connectionPhase {
             case .starting, .scanning, .connecting, .discoveringServices, .subscribing:
-                return .connecting
-            case .bluetoothPermissionDenied, .bluetoothUnavailable, .failed:
-                return .signalLost
-            case .live:
-                guard let telemetry, telemetry.hasVisibleRideValues else {
-                    return .waitingForData
-                }
-                return isStale ? .dataStale : .live
+                true
+            case .bluetoothPermissionDenied, .bluetoothUnavailable, .failed, .live:
+                false
             }
-        }()
+        let condition = mobileDeriveHorizonConnectionCondition(
+            isDemoLost: isDemoTelemetryLost,
+            isDemoActive: false,
+            isVerified: connectionPhase == .live,
+            isConnecting: isConnecting,
+            hasTelemetry: telemetry?.hasVisibleRideValues == true,
+            isStale: isStale
+        )
+        let resolvedKind = mobileResolveHorizonVehicleKind(
+            vehicleKind: vehicleKind,
+            isRefloatPackage: isRefloatPackage,
+            hasFootpad: footpad != nil
+        )
         let footpadActive =
             footpad?.contactState == .left
             || footpad?.contactState == .right
@@ -1050,7 +1056,7 @@ final class CutoutAppModel {
         let powerMw = (telemetry?.powerPresentation.power ?? telemetry?.power)?.value
         let input = makeHorizonOperatingInput(
             condition: condition,
-            vehicleKind: vehicleKind,
+            vehicleKind: resolvedKind,
             operatingState: telemetry?.operatingState,
             chargeMode: telemetry?.chargeMode,
             speedMmPerS: speedMmPerS,

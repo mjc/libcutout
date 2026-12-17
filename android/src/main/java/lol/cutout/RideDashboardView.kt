@@ -82,7 +82,9 @@ import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
 import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
 import uniffi.cutout_mobile_ffi.RideOperatingState
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
+import uniffi.cutout_mobile_ffi.mobileDeriveHorizonConnectionCondition
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
+import uniffi.cutout_mobile_ffi.mobileResolveHorizonVehicleKind
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileHorizonRideMode
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
@@ -2104,17 +2106,14 @@ class RideDashboardView(
         }
         val previousLevel = currentHorizonAlertLevel
         currentHorizonAlertLevel = if (useHorizon) horizonLevel else HorizonAlertLevel.NONE
-        val condition = when {
-            demoState?.inDropout == true -> MobileHorizonConnectionConditionDto.SIGNAL_LOST
-            demoState != null -> MobileHorizonConnectionConditionDto.LIVE
-            latestPresentation?.session?.connection?.readiness != MobileConnectionReadinessDto.VERIFIED -> when (latestPresentation?.phase) {
-                NativePhase.CONNECTING, NativePhase.DISCOVERING, NativePhase.IDENTIFYING -> MobileHorizonConnectionConditionDto.CONNECTING
-                else -> MobileHorizonConnectionConditionDto.SIGNAL_LOST
-            }
-            latestPresentation?.telemetry == null -> MobileHorizonConnectionConditionDto.WAITING_FOR_DATA
-            !telemetryFresh -> MobileHorizonConnectionConditionDto.DATA_STALE
-            else -> MobileHorizonConnectionConditionDto.LIVE
-        }
+        val condition = mobileDeriveHorizonConnectionCondition(
+            isDemoLost = demoState?.inDropout == true,
+            isDemoActive = demoState != null,
+            isVerified = latestPresentation?.session?.connection?.readiness == MobileConnectionReadinessDto.VERIFIED,
+            isConnecting = latestPresentation?.phase in setOf(NativePhase.CONNECTING, NativePhase.DISCOVERING, NativePhase.IDENTIFYING),
+            hasTelemetry = latestPresentation?.telemetry != null,
+            isStale = !telemetryFresh,
+        )
         val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
         val footpadActive = snapshot?.footpad?.contactState in setOf(
             uniffi.cutout_mobile_ffi.MobileFootpadContactState.LEFT,
@@ -2122,12 +2121,12 @@ class RideDashboardView(
             uniffi.cutout_mobile_ffi.MobileFootpadContactState.BOTH,
         )
         val identity = latestPresentation?.session?.identity
-        val resolvedVehicleKind = when {
-            identity?.vehicleKind != null && identity.vehicleKind != MobileVehicleKindDto.UNKNOWN -> identity.vehicleKind
-            identity?.protocol == MobileProtocolFamilyDto.VESC &&
-                identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT && snapshot?.footpad != null -> MobileVehicleKindDto.ONEWHEEL
-            else -> MobileVehicleKindDto.UNKNOWN
-        }
+        val resolvedVehicleKind = mobileResolveHorizonVehicleKind(
+            vehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN,
+            isRefloatPackage = identity?.protocol == MobileProtocolFamilyDto.VESC &&
+                identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT,
+            hasFootpad = snapshot?.footpad != null,
+        )
         val projectedPowerMw = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
             ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
             ?.firstOrNull()?.power?.value

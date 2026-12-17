@@ -933,14 +933,11 @@ struct VescRideRouteView: View {
                                         observedAt: telemetry?.at ?? model.displayState.lastUpdate,
                                         now: now
                                     )
-                                let vehicleKind: MobileVehicleKindDto =
-                                    if let snapshot {
-                                        snapshot.vehicleKind == .unknown
-                                            && (snapshot.application == .refloat || snapshot.footpad != nil)
-                                            ? .onewheel : snapshot.vehicleKind
-                                    } else {
-                                        .unknown
-                                    }
+                                let vehicleKind = mobileResolveHorizonVehicleKind(
+                                    vehicleKind: snapshot?.vehicleKind ?? .unknown,
+                                    isRefloatPackage: snapshot?.application == .refloat,
+                                    hasFootpad: snapshot?.footpad != nil
+                                )
                                 let battery =
                                     (snapshot?.batteryLevelReported ?? snapshot?.batteryLevelEstimated
                                     ?? telemetry?.batteryLevelReported ?? telemetry?.batteryLevelEstimated).map {

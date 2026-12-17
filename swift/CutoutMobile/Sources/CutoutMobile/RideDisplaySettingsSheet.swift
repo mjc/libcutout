@@ -241,24 +241,29 @@ public struct RideDisplaySettingsView: View {
                 }
                 .disabled(editsDisabled)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HorizonSectionLabel("Headroom indicator · \(alarmPercent)%")
-                        .accessibilityIdentifier("ride.display.alarm-label")
-                    Slider(
-                        value: Binding(
-                            get: { Double(alarmPercent) },
-                            set: { newValue in
-                                let clamped = max(5, min(50, Int(newValue.rounded())))
-                                update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
-                            }
-                        ), in: 5...50, step: 1
-                    )
-                    .tint(RideHorizonTheme.peach)
-                    .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
-                    .accessibilityValue("\(alarmPercent)%")
-                    .accessibilityIdentifier("ride.display.alarm-slider")
+                if mobileHorizonRideMode(vehicleKind: vehicleKind) == .balance {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HorizonSectionLabel("Headroom indicator · \(alarmPercent)%")
+                            .accessibilityIdentifier("ride.display.alarm-label")
+                        Slider(
+                            value: Binding(
+                                get: { Double(alarmPercent) },
+                                set: { newValue in
+                                    let clamped = max(5, min(50, Int(newValue.rounded())))
+                                    update { $0.alarmHeadroomPermille = UInt16(clamped * 10) }
+                                }
+                            ), in: 5...50, step: 1
+                        )
+                        .tint(RideHorizonTheme.peach)
+                        .accessibilityLabel(pevLocalizedText("ride.display.alarm_headroom"))
+                        .accessibilityValue("\(alarmPercent)%")
+                        .accessibilityIdentifier("ride.display.alarm-slider")
+                    }
+                    .disabled(editsDisabled)
+                } else {
+                    HorizonInfoBox("Power flow shows when you draw power, coast or regenerate.")
+                        .accessibilityIdentifier("ride.display.drive-note")
                 }
-                .disabled(editsDisabled)
 
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {

@@ -196,6 +196,14 @@ struct VescRideScreenView: View {
     @State private var showsDisplaySettings = false
     @State private var drivetrainEditor: VescDrivetrainEditor?
 
+    private var effectiveVehicleKind: MobileVehicleKindDto {
+        mobileResolveHorizonVehicleKind(
+            vehicleKind: liveSnapshot?.vehicleKind ?? .unknown,
+            isRefloatPackage: liveSnapshot?.application == .refloat,
+            hasFootpad: liveSnapshot?.footpad != nil
+        )
+    }
+
     private var effectivePreferences: MobileRideDisplayPreferencesDto {
         displayPreferences
             ?? mobileDefaultRideDisplayPreferences(vehicleKind: liveSnapshot?.vehicleKind ?? .onewheel)
@@ -323,12 +331,6 @@ struct VescRideScreenView: View {
             liveSnapshot?.application == .refloat
             || liveSnapshot?.vehicleKind == .onewheel
             || liveSnapshot?.footpad != nil
-        let effectiveVehicleKind: MobileVehicleKindDto = {
-            guard liveSnapshot?.vehicleKind == .unknown,
-                liveSnapshot?.application == .refloat || liveSnapshot?.footpad != nil
-            else { return liveSnapshot?.vehicleKind ?? .unknown }
-            return .onewheel
-        }()
         let drivetrainRecoveryNeeded =
             phase == .live && !speedReadout.isAvailable
             && liveSnapshot?.isVescProtocol != false && makeDrivetrainEditor != nil
@@ -449,7 +451,7 @@ struct VescRideScreenView: View {
         .sheet(isPresented: $showsDisplaySettings) {
             if let onSaveDisplayPreferences {
                 RideDisplaySettingsSheet(
-                    vehicleKind: liveSnapshot?.vehicleKind ?? .onewheel,
+                    vehicleKind: effectiveVehicleKind,
                     preferences: effectivePreferences,
                     isLoading: isLoadingDisplayPreferences,
                     loadError: displayPreferencesLoadError,

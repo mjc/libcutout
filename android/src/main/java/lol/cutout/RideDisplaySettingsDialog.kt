@@ -21,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
@@ -29,6 +30,7 @@ import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.mobileAllRideTelemetryTiles
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
+import uniffi.cutout_mobile_ffi.mobileHorizonRideMode
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
 
 /**
@@ -276,7 +278,21 @@ object RideDisplaySettingsDialog {
                     topMargin = ui.dp(8)
                 },
             )
+            val isBalanceVehicle = mobileHorizonRideMode(vehicleKind) == MobileHorizonRideModeDto.BALANCE
+            alarmSection.visibility = if (isBalanceVehicle) View.VISIBLE else View.GONE
             body.addView(alarmSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            if (!isBalanceVehicle) {
+                body.addView(
+                    HorizonScreenChrome.buildInfoBox(
+                        context,
+                        "Power flow shows when you draw power, coast or regenerate.",
+                    ).apply { tag = "ride.display.drive_note" },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = ui.dp(12)
+                        bottomMargin = ui.dp(6)
+                    },
+                )
+            }
 
             sessionStripSwitch = horizonToggle(
                 context.getString(R.string.ride_display_session_strip),
