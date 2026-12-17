@@ -43,8 +43,10 @@ final class VoltageSagModelStoreTests: XCTestCase {
     func testSagVerificationUsesPublicVerificationState() throws {
         let state = ChargeEstimateState(
             MobileChargeEstimateStateDto(
-                kind: .collectingSamples,
-                estimate: nil,
+                phase: .collectingSamples(
+                    samples: 0,
+                    observedFor: MobileDurationDto(milliseconds: 0)
+                ),
                 voltageSag: MobileVoltageSagEstimateDto(
                     deltaMillivolts: -1_250,
                     loadCurrent: BatteryCurrentReading(
@@ -59,11 +61,7 @@ final class VoltageSagModelStoreTests: XCTestCase {
                     calculatedAt: MobileMonotonicMillisDto(milliseconds: 1_000),
                     validUntil: MobileMonotonicMillisDto(milliseconds: 3_000)
                 ),
-                unavailableReason: nil,
-                error: nil,
-                resetReason: nil,
-                samples: 0,
-                observedFor: MobileDurationDto(milliseconds: 0)
+                resetReason: nil
             ))
 
         XCTAssertEqual(

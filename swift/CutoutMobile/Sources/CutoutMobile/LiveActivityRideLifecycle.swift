@@ -1,5 +1,6 @@
 import CutoutMobileFFI
 import Foundation
+import OSLog
 
 public enum LiveActivityRideLifecycleEndReason: String, Codable, Equatable, Hashable, Sendable {
     case disconnected
@@ -99,6 +100,7 @@ func liveActivityRideReconciliation<Identity: Equatable & Sendable>(
 }
 
 public actor LiveActivityRideLifecycleCoordinator {
+    private static let logger = Logger(subsystem: "io.cutout.mobile", category: "live-activity")
     private let manager: any LiveActivityRideLifecycleManaging
     private let sessionState: CutoutSessionStateHandle
     private let markerStore: RideSessionMarkerStore
@@ -116,6 +118,7 @@ public actor LiveActivityRideLifecycleCoordinator {
     private var latestPresentationTiming: PresentationTiming?
     private var hasReconciledInactiveState = false
     private var lastSnapshot: LiveActivityRideSnapshot?
+    private var markerPersistenceError: LiveActivityRideLifecycleError?
     public private(set) var lastError: LiveActivityRideLifecycleError?
     private var pendingPresentation: (requestID: UInt64, operation: @Sendable () async -> Void)?
     private var terminalEndReason: (requestID: UInt64, reason: LiveActivityRideLifecycleEndReason)?
@@ -177,7 +180,8 @@ public actor LiveActivityRideLifecycleCoordinator {
                 case .startActivity: .adopted
                 case .endActivity: .ended(requiresUserAction: restoredPlatformIdentifier != nil)
                 case .none: .reconnecting
-                default: .ended(requiresUserAction: false)
+                case .updateActivity, .markActivityStale, .requestCaptureFlush:
+                    .ended(requiresUserAction: false)
                 }
             persistSessionMarker()
             switch decision.effect {
@@ -185,7 +189,7 @@ public actor LiveActivityRideLifecycleCoordinator {
                 await enqueueTerminal(requestID: requestID, decision: decision, endReason: .sessionEnded)
             case .none:
                 break
-            default:
+            case .startActivity, .updateActivity, .markActivityStale, .requestCaptureFlush:
                 latestPresentationTiming = timing
                 await enqueuePresentation(requestID: requestID) { [weak self] in
                     await self?.execute(
@@ -197,7 +201,13 @@ public actor LiveActivityRideLifecycleCoordinator {
             }
             return result
         } catch {
-            try? markerStore.clear()
+            do {
+                try markerStore.clear()
+            } catch {
+                Self.logger.error(
+                    "Could not clear the rejected ride session marker: \(String(describing: error), privacy: .public)"
+                )
+            }
             lastError = Self.lifecycleError(from: error)
             return .ended(requiresUserAction: false)
         }
@@ -404,7 +414,7 @@ public actor LiveActivityRideLifecycleCoordinator {
         case .markActivityStale:
             // A newer scene observation must preserve pending disconnect presentation.
             break
-        default:
+        case .startActivity, .updateActivity, .endActivity, .requestCaptureFlush:
             guard lastSnapshot != snapshot else { return }
         }
         await enqueuePresentation(requestID: requestID, lifecycleProjection: true) { [weak self] in
@@ -417,9 +427,23 @@ public actor LiveActivityRideLifecycleCoordinator {
             if let input = rideActivityAdmittedTelemetryInput(
                 snapshot: sessionState.rideSessionSnapshot(), telemetryAtMs: timing.telemetryAtMs
             ) {
-                _ = try? reduce(input)
+                do {
+                    _ = try reduce(input)
+                } catch {
+                    lastError = Self.lifecycleError(from: error)
+                    Self.logger.error(
+                        "Could not reduce admitted ride telemetry during lifecycle projection: \(String(describing: error), privacy: .public)"
+                    )
+                }
             }
-            _ = try? reduce(.freshnessChecked(nowMs: dispatchTime(for: timing)))
+            do {
+                _ = try reduce(.freshnessChecked(nowMs: dispatchTime(for: timing)))
+            } catch {
+                lastError = Self.lifecycleError(from: error)
+                Self.logger.error(
+                    "Could not check ride freshness during lifecycle projection: \(String(describing: error), privacy: .public)"
+                )
+            }
         }
         let rustSnapshot = sessionState.rideSessionSnapshot()
         await execute(
@@ -615,7 +639,7 @@ public actor LiveActivityRideLifecycleCoordinator {
                 if let telemetryAtMs { workQueue.presentationUpdated(telemetryAtMs: telemetryAtMs) }
                 hasReconciledInactiveState = false
                 lastSnapshot = value
-                lastError = nil
+                clearErrorAfterSuccessfulPlatformOperation()
                 await apply(
                     input: .activityStarted(identity: identity, activityId: outcome.activityID),
                     snapshot: snapshot,
@@ -627,7 +651,13 @@ public actor LiveActivityRideLifecycleCoordinator {
             } catch {
                 lastSnapshot = nil
                 lastError = Self.lifecycleError(from: error)
-                _ = try? reduce(.activityUnavailable(identity: identity))
+                do {
+                    _ = try reduce(.activityUnavailable(identity: identity))
+                } catch {
+                    Self.logger.error(
+                        "Could not record unavailable ride activity after start failure: \(String(describing: error), privacy: .public)"
+                    )
+                }
             }
         case .updateActivity, .markActivityStale:
             guard let snapshot else {
@@ -639,7 +669,7 @@ public actor LiveActivityRideLifecycleCoordinator {
                     switch effect {
                     case .markActivityStale:
                         0
-                    default:
+                    case .none, .startActivity, .updateActivity, .endActivity, .requestCaptureFlush:
                         staleAfterMilliseconds
                     }
                 let expiry =
@@ -650,7 +680,7 @@ public actor LiveActivityRideLifecycleCoordinator {
                 switch effect {
                 case .markActivityStale:
                     freshnessExpiresAt = min(expiry, wallClock())
-                default:
+                case .none, .startActivity, .updateActivity, .endActivity, .requestCaptureFlush:
                     freshnessExpiresAt = expiry
                 }
                 _ = try await manager.update(
@@ -660,7 +690,7 @@ public actor LiveActivityRideLifecycleCoordinator {
                 )
                 if let telemetryAtMs { workQueue.presentationUpdated(telemetryAtMs: telemetryAtMs) }
                 lastSnapshot = snapshot
-                lastError = nil
+                clearErrorAfterSuccessfulPlatformOperation()
             } catch {
                 lastError = Self.lifecycleError(from: error)
             }
@@ -668,7 +698,7 @@ public actor LiveActivityRideLifecycleCoordinator {
             do {
                 _ = try await manager.end(reason: Self.endReason(from: reason, fallback: endReason))
                 lastSnapshot = nil
-                lastError = nil
+                clearErrorAfterSuccessfulPlatformOperation()
                 hasReconciledInactiveState = true
                 await apply(
                     input: .activityEnded(identity: identity),
@@ -680,7 +710,13 @@ public actor LiveActivityRideLifecycleCoordinator {
                 )
             } catch {
                 lastError = Self.lifecycleError(from: error)
-                _ = try? reduce(.activityUnavailable(identity: identity))
+                do {
+                    _ = try reduce(.activityUnavailable(identity: identity))
+                } catch {
+                    Self.logger.error(
+                        "Could not record unavailable ride activity after end failure: \(String(describing: error), privacy: .public)"
+                    )
+                }
             }
         case .requestCaptureFlush:
             _ = await captureFlush?()
@@ -733,7 +769,7 @@ public actor LiveActivityRideLifecycleCoordinator {
 
         do {
             _ = try await manager.end(reason: reason)
-            lastError = nil
+            clearErrorAfterSuccessfulPlatformOperation()
             hasReconciledInactiveState = true
             lastSnapshot = nil
             return true
@@ -750,13 +786,52 @@ public actor LiveActivityRideLifecycleCoordinator {
     }
 
     private func persistSessionMarker() {
-        guard let marker = try? sessionState.exportRideSessionMarker() else {
-            if rideActivityMayClearMarker(snapshot: sessionState.rideSessionSnapshot()) {
-                try? markerStore.clear()
+        do {
+            if let marker = try sessionState.exportRideSessionMarker() {
+                markerStore.save(marker)
+                clearMarkerPersistenceError()
+                return
             }
-            return
+            if rideActivityMayClearMarker(snapshot: sessionState.rideSessionSnapshot()) {
+                clearPersistedMarker()
+            }
+        } catch {
+            let exportError = Self.lifecycleError(from: error)
+            Self.logger.error(
+                "Could not export the ride session marker: \(String(describing: error), privacy: .public)"
+            )
+            if rideActivityMayClearMarker(snapshot: sessionState.rideSessionSnapshot()) {
+                clearPersistedMarker()
+            } else {
+                markerPersistenceError = exportError
+                lastError = exportError
+            }
         }
-        markerStore.save(marker)
+    }
+
+    private func clearPersistedMarker() {
+        do {
+            try markerStore.clear()
+            clearMarkerPersistenceError()
+        } catch {
+            let clearError = Self.lifecycleError(from: error)
+            markerPersistenceError = clearError
+            lastError = clearError
+            Self.logger.error(
+                "Could not clear the ride session marker: \(String(describing: error), privacy: .public)"
+            )
+        }
+    }
+
+    private func clearMarkerPersistenceError() {
+        if let markerError = markerPersistenceError, lastError == markerError {
+            lastError = nil
+        }
+        markerPersistenceError = nil
+    }
+
+    private func clearErrorAfterSuccessfulPlatformOperation() {
+        lastError = markerPersistenceError
     }
 }
 

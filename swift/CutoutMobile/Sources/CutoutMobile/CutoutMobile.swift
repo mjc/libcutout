@@ -894,18 +894,6 @@ public enum ChargeEstimateStateKind: Equatable, Hashable, Sendable {
     case stale
     case failed
 
-    fileprivate init(_ dto: MobileChargeEstimateStateKindDto) {
-        switch dto {
-        case .full: self = .full
-        case .balancing: self = .balancing
-        case .collectingSamples: self = .collectingSamples
-        case .available: self = .available
-        case .unavailable: self = .unavailable
-        case .stale: self = .stale
-        case .failed: self = .failed
-        }
-    }
-
     public func dashboardMetricValue(display: String) -> PevDashboardMetricValue {
         switch self {
         case .available:
@@ -1119,14 +1107,44 @@ public struct ChargeEstimateState: Equatable, Hashable, Sendable {
     public let observedFor: ChargeEstimateDuration
 
     init(_ dto: MobileChargeEstimateStateDto) {
-        self.kind = ChargeEstimateStateKind(dto.kind)
-        self.estimate = dto.estimate.map(ChargeTimeEstimate.init)
         self.voltageSag = dto.voltageSag.map(ChargeVoltageSagEstimate.init)
-        self.unavailableReason = dto.unavailableReason.map(ChargeEstimateUnavailableReason.init)
-        self.error = dto.error.map(ChargeEstimateError.init)
         self.resetReason = dto.resetReason.map(ChargeEstimateResetReason.init)
-        self.samples = dto.samples
-        self.observedFor = ChargeEstimateDuration(dto.observedFor)
+
+        var kind: ChargeEstimateStateKind
+        var estimate: ChargeTimeEstimate?
+        var unavailableReason: ChargeEstimateUnavailableReason?
+        var error: ChargeEstimateError?
+        var samples: UInt16 = 0
+        var observedForMilliseconds: UInt64 = 0
+
+        switch dto.phase {
+        case .full:
+            kind = .full
+        case .balancing:
+            kind = .balancing
+        case .collectingSamples(let phaseSamples, let phaseObservedFor):
+            kind = .collectingSamples
+            samples = phaseSamples
+            observedForMilliseconds = phaseObservedFor.milliseconds
+        case .available(let phaseEstimate):
+            kind = .available
+            estimate = ChargeTimeEstimate(phaseEstimate)
+        case .unavailable(let phaseReason):
+            kind = .unavailable
+            unavailableReason = ChargeEstimateUnavailableReason(phaseReason)
+        case .stale:
+            kind = .stale
+        case .failed(let phaseError):
+            kind = .failed
+            error = ChargeEstimateError(phaseError)
+        }
+
+        self.kind = kind
+        self.estimate = estimate
+        self.unavailableReason = unavailableReason
+        self.error = error
+        self.samples = samples
+        self.observedFor = ChargeEstimateDuration(MobileDurationDto(milliseconds: observedForMilliseconds))
     }
 
     #if DEBUG && targetEnvironment(simulator)
@@ -1139,14 +1157,9 @@ public struct ChargeEstimateState: Equatable, Hashable, Sendable {
     static var missingProfile: Self {
         Self(
             MobileChargeEstimateStateDto(
-                kind: .unavailable,
-                estimate: nil,
+                phase: .unavailable(reason: .capacityMissing),
                 voltageSag: nil,
-                unavailableReason: .capacityMissing,
-                error: nil,
-                resetReason: nil,
-                samples: 0,
-                observedFor: MobileDurationDto(milliseconds: 0)
+                resetReason: nil
             ))
     }
 

@@ -99,24 +99,22 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
     func testChargeEstimateDisplayNamesPreserveCollectingFullAndBalancingStates() {
         let collecting = ChargeEstimateState(
             MobileChargeEstimateStateDto(
-                kind: .collectingSamples,
-                estimate: nil,
+                phase: .collectingSamples(
+                    samples: 2,
+                    observedFor: MobileDurationDto(milliseconds: 15_000)
+                ),
                 voltageSag: nil,
-                unavailableReason: nil,
-                error: nil,
-                resetReason: nil,
-                samples: 2,
-                observedFor: MobileDurationDto(milliseconds: 15_000)
+                resetReason: nil
             ))
         XCTAssertEqual(collecting.displayValue, "estimating")
         XCTAssertEqual(collecting.displayDetail, "estimating charge time · 2 samples")
 
-        for (kind, expected) in [(MobileChargeEstimateStateKindDto.full, "Full"), (.balancing, "Balancing")] {
+        for (phase, expected) in [(MobileChargeEstimatePhaseDto.full, "Full"), (.balancing, "Balancing")] {
             let state = ChargeEstimateState(
                 MobileChargeEstimateStateDto(
-                    kind: kind, estimate: nil, voltageSag: nil, unavailableReason: nil,
-                    error: nil, resetReason: nil, samples: 0,
-                    observedFor: MobileDurationDto(milliseconds: 0)
+                    phase: phase,
+                    voltageSag: nil,
+                    resetReason: nil
                 ))
             XCTAssertEqual(state.displayValue, expected)
             XCTAssertEqual(state.displayDetail, expected)
@@ -142,14 +140,9 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
     func testStaleChargeEstimateIsHiddenWhileDisconnected() {
         let staleEstimate = ChargeEstimateState(
             MobileChargeEstimateStateDto(
-                kind: .stale,
-                estimate: nil,
+                phase: .stale,
                 voltageSag: nil,
-                unavailableReason: nil,
-                error: nil,
-                resetReason: nil,
-                samples: 3,
-                observedFor: MobileDurationDto(milliseconds: 30_000)
+                resetReason: nil
             ))
         let rideState = liveRideState(
             speed: nil,
@@ -197,28 +190,32 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
             calculatedAt: MobileMonotonicMillisDto(milliseconds: 4_000),
             validUntil: MobileMonotonicMillisDto(milliseconds: 5_000)
         )
-        let state = ChargeEstimateState(
+        let availableState = ChargeEstimateState(
             MobileChargeEstimateStateDto(
-                kind: .available,
-                estimate: estimate,
+                phase: .available(estimate: estimate),
                 voltageSag: nil,
-                unavailableReason: nil,
-                error: .arithmeticOverflow,
-                resetReason: .profileChanged,
-                samples: 5,
-                observedFor: MobileDurationDto(milliseconds: 30_000)
+                resetReason: .profileChanged
+            ))
+        let failedState = ChargeEstimateState(
+            MobileChargeEstimateStateDto(
+                phase: .failed(error: .arithmeticOverflow),
+                voltageSag: nil,
+                resetReason: .profileChanged
             ))
 
-        let wrappedEstimate = try XCTUnwrap(state.estimate)
+        let wrappedEstimate = try XCTUnwrap(availableState.estimate)
         let basis: BatteryLevelBasis = wrappedEstimate.batteryLevelBasis
         let capacitySource: ChargeCapacitySource = wrappedEstimate.capacitySource
-        let error: ChargeEstimateError? = state.error
-        let resetReason: ChargeEstimateResetReason? = state.resetReason
+        let error: ChargeEstimateError? = failedState.error
+        let resetReason: ChargeEstimateResetReason? = availableState.resetReason
 
         XCTAssertEqual(basis, .profileEstimated)
         XCTAssertEqual(capacitySource, .hardwareMeasured)
+        XCTAssertNil(availableState.error)
         XCTAssertEqual(error, .arithmeticOverflow)
+        XCTAssertNil(failedState.estimate)
         XCTAssertEqual(resetReason, .profileChanged)
+        XCTAssertEqual(failedState.resetReason, .profileChanged)
     }
 
     func testAccessibilityValuesSpeakAvailabilityAndFreshness() {
