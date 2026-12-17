@@ -2266,9 +2266,9 @@ class RideDashboardView(
                 snapshot?.speedObservedAtMs?.milliseconds?.let { observed -> telemetrySampleIsFresh(observed, updateNowMs) } ?: true
             } ?: true
             val flow = mobileProjectHorizonPowerFlow(
-                snapshot?.power?.value?.value,
+                projectedPowerMw,
                 snapshot?.speed?.value?.value?.toLong()?.let { kotlin.math.abs(it).toUInt() },
-                snapshot?.operatingState == RideOperatingState.CHARGING,
+                showChargeHero,
                 effectiveMissing || !powerFresh || !speedFresh,
             )
             horizonPowerFlowView?.update(flow, formatPowerFlow(flow))

@@ -182,12 +182,19 @@ struct EucRideScreenView: View {
         )
 
         let telemetry = rideState?.telemetry
-        let vehicleContext: String? = telemetry?.controllerTemperature.map {
-            "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
-        }
+        let vehicleContext: String? =
+            telemetry?.controllerTemperature.map {
+                "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
+            }
+            ?? telemetry?.motorTemperature.map {
+                "Motor \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
+            }
         let powerMilliwatts: Int64? = telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
         let speedMmPerS: UInt32? = telemetry?.speed.map { UInt32(clamping: $0.value) }
-        let isCharging: Bool = telemetry?.operatingState == .charging
+        let isCharging: Bool =
+            operatingProjection?.usesChargeHero == true
+            || telemetry?.operatingState == .charging
+            || telemetry?.chargeMode == .charging
         let headroomAccessibilityValue: String =
             if headroomIsStale {
                 PevDashboardMetricValue.unavailable.accessibilityText

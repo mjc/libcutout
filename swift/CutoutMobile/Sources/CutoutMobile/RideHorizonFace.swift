@@ -3192,11 +3192,12 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         } else if mobileHorizonRideMode(vehicleKind: vehicleKind) == .drive {
             let labelRowHeight: CGFloat = compact ? 18 : 22
             let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
+            let activeCharging = (operatingProjection?.usesChargeHero ?? isCharging) && !effectivelyStale
             let powerColumn = HorizonPowerFlowInstrument(
                 projection: mobileProjectHorizonPowerFlow(
                     powerMilliwatts: effectivelyStale ? nil : powerMilliwatts,
                     speedMmPerS: effectivelyStale ? nil : speedMmPerS,
-                    isCharging: isCharging,
+                    isCharging: activeCharging,
                     isStale: effectivelyStale
                 ),
                 isStale: effectivelyStale,

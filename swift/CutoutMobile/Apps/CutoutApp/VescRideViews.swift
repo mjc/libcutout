@@ -332,9 +332,13 @@ struct VescRideScreenView: View {
         let drivetrainRecoveryNeeded =
             phase == .live && !speedReadout.isAvailable
             && liveSnapshot?.isVescProtocol != false && makeDrivetrainEditor != nil
-        let controllerContext = liveSnapshot?.controllerTemperature.map {
-            "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
-        }
+        let controllerContext: String? =
+            liveSnapshot?.controllerTemperature.map {
+                "Controller \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
+            }
+            ?? liveSnapshot?.motorTemperature.map {
+                "Motor \(RideUnits.temperatureText(millicelsius: $0.value, fractionDigits: 0))\(RideUnits.temperatureUnit)"
+            }
         let additionalTiles = readings.filter {
             $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
         }
@@ -380,6 +384,10 @@ struct VescRideScreenView: View {
             onDisconnect: disconnect
         )
 
+        let horizonCharging: Bool =
+            operatingProjection?.usesChargeHero == true
+            || liveSnapshot?.operatingState == .charging
+            || telemetry?.chargeMode == .charging
         let cockpit = RideHorizonCockpitView(
             heroSpeed: heroSpeed,
             vehicleKind: effectiveVehicleKind,
@@ -388,7 +396,7 @@ struct VescRideScreenView: View {
             onSpeedAction: speedActionHandler,
             powerMilliwatts: cockpitPowerMilliwatts,
             speedMmPerS: cockpitSpeedMmPerS,
-            isCharging: liveSnapshot?.operatingState == .charging,
+            isCharging: horizonCharging,
             scenePreferences: scenePreferences,
             efficiencyProjection: efficiencyProjection,
             rangeLearningEligible: rangeEligible,
