@@ -1,6 +1,7 @@
 import CutoutMobile
 import CutoutMobileFFI
 import Foundation
+import OSLog
 import Observation
 
 enum DevicePairOutcome {
@@ -14,6 +15,8 @@ enum DevicePairOutcome {
 @MainActor
 @Observable
 final class DevicePresentationModel {
+    private static let logger = Logger(subsystem: "lol.cutout.app", category: "device-presentation")
+
     private let selectedDeviceStore: DevicePickerSelectionStore
     private var vehicleNameCache = [String: String]()
     private(set) var savedPlatformIdentifier: String?
@@ -411,7 +414,13 @@ final class DevicePresentationModel {
 
     func forgetSavedDevice() {
         retireSelectionRestoration()
-        try? selectedDeviceStore.clear()
+        do {
+            try selectedDeviceStore.clear()
+        } catch {
+            Self.logger.error(
+                "Failed to clear saved device selection: \(String(describing: error), privacy: .public)"
+            )
+        }
         savedPlatformIdentifier = nil
         hasSavedDevice = false
     }

@@ -494,7 +494,9 @@ extension ChargingSpotPresentation {
         case .Throttled: "charging.sync.throttled"
         case .Conflict, .NotOwned, .NotFound: "charging.status.refused"
         case .OutboxFull: "charging.status.outbox_full"
-        default: "charging.status.failed"
+        case .InvalidPin, .AccessNoteBlank, .AccessNoteTooLong, .AccessNoteControlCharacter,
+            .InvalidMetadata, .InvalidIdentifier, .InvalidLimit, .Rejected, .Network:
+            "charging.status.failed"
         }
     }
 
@@ -504,7 +506,9 @@ extension ChargingSpotPresentation {
         case .StorageFailure: "charging.vote.storage_failed"
         case .Conflict, .NotOwned, .NotFound: "charging.vote.refused"
         case .OutboxFull: "charging.vote.outbox_full"
-        default: "charging.vote.failed"
+        case .InvalidPin, .AccessNoteBlank, .AccessNoteTooLong, .AccessNoteControlCharacter,
+            .InvalidMetadata, .InvalidIdentifier, .InvalidLimit, .Unauthorized, .Rejected, .Throttled, .Network:
+            "charging.vote.failed"
         }
     }
 

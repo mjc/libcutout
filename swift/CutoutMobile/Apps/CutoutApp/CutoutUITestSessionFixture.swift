@@ -1086,9 +1086,9 @@ import Foundation
                 batteryLevelReported: BatteryLevel(value: 64),
                 chargeEstimate: .withPresentationFixture(
                     MobileChargeEstimateStateDto(
-                        kind: .available, estimate: estimate, voltageSag: nil,
-                        unavailableReason: nil, error: nil, resetReason: nil,
-                        samples: 5, observedFor: MobileDurationDto(milliseconds: 30_000)
+                        phase: .available(estimate: estimate),
+                        voltageSag: nil,
+                        resetReason: nil
                     ))
             )
             return EucRideScreenState(

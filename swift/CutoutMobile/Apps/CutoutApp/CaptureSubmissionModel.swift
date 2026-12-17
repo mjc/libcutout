@@ -1,6 +1,7 @@
 import CutoutMobile
 import CutoutMobileFFI
 import Foundation
+import OSLog
 import Observation
 
 /// Native task and presentation ownership. Rust retains the source, snapshot,
@@ -8,6 +9,8 @@ import Observation
 @MainActor
 @Observable
 final class CaptureSubmissionModel {
+    private static let logger = Logger(subsystem: "lol.cutout.app", category: "capture-submission")
+
     typealias LoadStatus =
         @MainActor (MobileCaptureSubmissionSourceDto) async throws ->
         MobileCaptureSubmissionStatusDto?
@@ -138,7 +141,15 @@ final class CaptureSubmissionModel {
         } catch {
             let message = Self.message(for: error)
             var latest: MobileCaptureSubmissionStatusDto?
-            if readBackOnFailure { latest = try? await loadStatus(source) }
+            if readBackOnFailure {
+                do {
+                    latest = try await loadStatus(source)
+                } catch {
+                    Self.logger.error(
+                        "Failed to read back capture submission status: \(String(describing: error), privacy: .public)"
+                    )
+                }
+            }
             guard generation == publicationGeneration else { return }
             if let latest { status = latest }
             self.error = message

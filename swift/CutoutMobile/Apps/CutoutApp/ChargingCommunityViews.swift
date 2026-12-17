@@ -55,7 +55,10 @@ final class ChargingContentReportModel {
             case .Unauthorized: key = "charging.report.identity_required"
             case .Unavailable: key = "charging.report.unavailable"
             case .Throttled: key = "charging.report.throttled"
-            default: key = "charging.report.failed"
+            case .InvalidPin, .AccessNoteBlank, .AccessNoteTooLong, .AccessNoteControlCharacter,
+                .InvalidIdentifier, .InvalidLimit, .Conflict, .NotOwned, .NotFound, .OutboxFull,
+                .StorageFailure, .Rejected, .Network:
+                key = "charging.report.failed"
             }
             state = .failed(key)
         } catch {
