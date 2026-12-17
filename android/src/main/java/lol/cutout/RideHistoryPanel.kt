@@ -54,6 +54,7 @@ import uniffi.cutout_mobile_ffi.MobileMusicRideEventKindDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
 import uniffi.cutout_mobile_ffi.mobileComputeWeeklyRideSeries
+import uniffi.cutout_mobile_ffi.rideElevationDisplayForUnits
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 import kotlin.math.abs
 import java.util.concurrent.atomic.AtomicBoolean
@@ -371,10 +372,10 @@ class RideHistoryPanel(
         val unavailable = context.getString(R.string.unavailable)
         rollupCountView.text = rollup.rideCount.toString()
         rollupDistanceView.text = if (rollup.rideCount == 0u) unavailable
-        else RideMetricFormatting.distance(context, rollup.totalDistanceMm.toDouble() / 1_000.0)
+        else RideMetricFormatting.rideDistance(context, rollup.totalDistanceMm, useMetricUnits = false)
         rollupTimeView.text = if (rollup.rideCount == 0u) unavailable else RideMetricFormatting.duration(rollup.totalDurationMs)
         rollupLongestView.text = state.rollups[selectedPeriod]?.longestRideMm?.let {
-            RideMetricFormatting.distance(context, it.toDouble() / 1_000.0)
+            RideMetricFormatting.rideDistance(context, it, useMetricUnits = false)
         } ?: unavailable
         rollupPeakSpeedView.text = rollup.peakSpeedMmPerS?.let {
             "${RideMetricFormatting.speed(kotlin.math.abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
@@ -565,7 +566,7 @@ class RideHistoryPanel(
                 monthGroups.forEach { (monthKey, group) ->
                     val (monthTitle, groupRides) = group
                     val totalDistMm = groupRides.sumOf { it.summary.distanceMillimetres }
-                    val formattedTotal = RideMetricFormatting.distance(context, totalDistMm.toDouble() / 1_000.0)
+                    val formattedTotal = RideMetricFormatting.rideDistance(context, totalDistMm, useMetricUnits = false)
                     val summaryRes = if (groupRides.size == 1) R.string.ride_history_month_summary_one else R.string.ride_history_month_summary_many
                     val summaryText = context.getString(summaryRes, groupRides.size, formattedTotal)
 
@@ -802,7 +803,9 @@ class RideHistoryPanel(
         }
         val statsRow = ui.row()
         if (resources.configuration.fontScale >= 1.3f) statsRow.orientation = LinearLayout.VERTICAL
-        val climbText = detailAggregates?.elevationGainMm?.let(::formatElevationFeet) ?: context.getString(R.string.unavailable)
+        val climbText = detailAggregates?.elevationGainMm?.let {
+            rideElevationDisplayForUnits(it, useMetricUnits = false).let { d -> "${d.text} ${d.unitSymbol}" }
+        } ?: context.getString(R.string.unavailable)
         listOf(
             R.string.live_map_distance to distance(ride),
             R.string.ride_history_rollup_time to elapsed(ride),
@@ -1393,7 +1396,8 @@ class RideHistoryPanel(
         aggregates: uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto?,
     ) {
         val climbPart = aggregates?.elevationGainMm?.let {
-            " · ${context.getString(R.string.live_map_climb)} ${formatElevationFeet(it)}"
+            val climb = rideElevationDisplayForUnits(it, useMetricUnits = false)
+            " · ${context.getString(R.string.live_map_climb)} ${climb.text} ${climb.unitSymbol}"
         }.orEmpty()
         val summary = context.getString(R.string.ride_map_detail) + "\n" + distance(ride) + " · " +
             context.getString(R.string.ride_map_elapsed_time, elapsed(ride)) + " · " +
@@ -1412,7 +1416,8 @@ class RideHistoryPanel(
     ) {
         try {
             val climbPart = aggregates?.elevationGainMm?.let {
-                " · ${context.getString(R.string.live_map_climb)} ${formatElevationFeet(it)}"
+                val climb = rideElevationDisplayForUnits(it, useMetricUnits = false)
+                " · ${context.getString(R.string.live_map_climb)} ${climb.text} ${climb.unitSymbol}"
             }.orEmpty()
             val simplifiedLabel = if (simplified) "\n${context.getString(R.string.ride_share_simplified_notice)}" else ""
             val summary = context.getString(R.string.ride_map_detail) + "\n" + distance(ride) + " · " +
@@ -1647,7 +1652,7 @@ class RideHistoryPanel(
             .format(Date(milliseconds.toLong()))
 
     private fun distance(ride: MobileRideRecordDto): String =
-        RideMetricFormatting.distance(context, ride.summary.distanceMillimetres.toDouble() / 1000.0)
+        RideMetricFormatting.rideDistance(context, ride.summary.distanceMillimetres, useMetricUnits = false)
 
     private fun elapsed(ride: MobileRideRecordDto): String = when (val value = ride.summary.elapsedTime) {
         is MobileRideElapsedTimeDto.Complete -> duration(value.durationMilliseconds)

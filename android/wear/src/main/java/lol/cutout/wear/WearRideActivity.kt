@@ -232,8 +232,9 @@ private class RideDial(context: Context) : View(context) {
             else -> R.string.live
         })
         val absent = "—"
-        speed = if (fresh && ride.speedMmPerSecond != null) {
-            String.format("%.0f", kotlin.math.abs(ride.speedMph ?: 0.0))
+        speed = if (fresh && ride.speedDisplayText != null) {
+            ride.speedDisplayText.toDoubleOrNull()?.let { String.format("%.0f", kotlin.math.abs(it)) }
+                ?: ride.speedDisplayText
         } else absent
         margin = if (fresh && ride.headroomPermille != null) "${ride.headroomPermille / 10}%" else absent
         battery = if (fresh && ride.batteryPercent != null) "${ride.batteryPercent}%" else absent
@@ -348,6 +349,7 @@ private class RideDial(context: Context) : View(context) {
             "CAUTION" -> amber
             "HEALTHY" -> blue
             "STALE", "UNAVAILABLE", null -> muted
+            else -> muted
         }
         if (liveRide?.showsWarningRing == true) {
             paint.style = Paint.Style.STROKE

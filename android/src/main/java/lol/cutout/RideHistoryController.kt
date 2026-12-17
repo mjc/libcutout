@@ -357,7 +357,8 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         val epoch = selectionRequestEpoch.incrementAndGet()
         val syncToken = try {
             runtime.beginHistorySelectionByIdString(idString)
-        } catch (_: MobileRideDatabaseException) {
+        } catch (error: MobileRideDatabaseException) {
+            Log.w(TAG, "Failed to begin history selection for ride $idString", error)
             return
         }
         state = state.copy(error = null, loading = true)

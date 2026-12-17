@@ -2020,7 +2020,9 @@ class SettingsPanel(
                     setNumericText(formatFixed(value.value, it.precision.toInt()), force = true)
                 }
                 is MobileSettingValueDto.Disabled -> setNumericText("", force = true)
-                else -> Unit
+                is MobileSettingValueDto.Boolean,
+                is MobileSettingValueDto.Choice,
+                -> Unit
             }
             updateSummary()
             updateFeedback()
@@ -2235,7 +2237,7 @@ class SettingsPanel(
                         MobileSettingValueSourceDto.LIVE_READBACK -> ui.label("controls.accessibility.reported")
                         MobileSettingValueSourceDto.CAPTURE_REPLAY -> ui.label("settings.value.replay")
                         MobileSettingValueSourceDto.USER_REQUEST -> ui.label("controls.accessibility.requested")
-                        else -> null
+                        MobileSettingValueSourceDto.UNKNOWN, null -> null
                     }
                     else -> null
                 }
@@ -2329,7 +2331,10 @@ class SettingsPanel(
         MobileSettingUnitDto.REVOLUTIONS_PER_MINUTE -> " rpm"
         MobileSettingUnitDto.MILLIMETRES -> " mm"
         MobileSettingUnitDto.AMP_HOURS -> " Ah"
-        else -> ""
+        MobileSettingUnitDto.LEVEL,
+        MobileSettingUnitDto.SCALAR,
+        MobileSettingUnitDto.RAW,
+        -> ""
     }
 
     private fun formatLabel(key: String, vararg values: String): String {

@@ -101,7 +101,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val margin = mobileResolveHorizonWristMargin(
             headroom?.toUShort(),
             !connected || snapshot == null || !(hasSpeed || hasBattery || hasPwm),
-            MobileHorizonWristMarginPolicyDto.WEAR_BANDS,
+            MobileHorizonWristMarginPolicyDto.WearBands,
         )
         val speedDisplay = speed?.takeIf { hasSpeed }?.let {
             rideSpeedDisplayForUnits(it.value.value.toLong(), false)

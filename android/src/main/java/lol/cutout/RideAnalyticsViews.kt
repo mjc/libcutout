@@ -37,12 +37,12 @@ import uniffi.cutout_mobile_ffi.MobileRouteThumbnailPointDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.mobileBuildRouteThumbnailPolyline
 import uniffi.cutout_mobile_ffi.mobileComputeRidePersonalRecords
+import uniffi.cutout_mobile_ffi.rideElevationDisplayForUnits
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 
 internal fun analyticsPalette(ui: CutoutUi): RideCockpitPalette =
     RideCockpitPalette(
@@ -65,10 +65,8 @@ internal fun speedTierColor(palette: RideCockpitPalette, tier: MobileRideSpeedIn
     MobileRideSpeedIntensityTierDto.UNKNOWN -> palette.muted
 }
 
-internal fun formatElevationFeet(millimetres: ULong): String {
-    val feet = ((millimetres.toDouble() / 1_000.0) * 3.280839895).roundToLong()
-    return "$feet ft"
-}
+internal fun formatElevationFeet(millimetres: ULong): String =
+    rideElevationDisplayForUnits(millimetres, useMetricUnits = false).let { "${it.text} ${it.unitSymbol}" }
 
 /**
  * Custom Canvas 8-week mileage bar chart backed by `mobileComputeWeeklyRideSeries`.
@@ -187,7 +185,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     internal fun accessibilityDescriptionForBar(index: Int, bucket: MobileRideHistoryWeeklyBucketDto): String {
         val count = bucket.rideCount.toInt()
         val countText = resources.getQuantityString(R.plurals.ride_history_weekly_rides_count, count, count)
-        val dist = RideMetricFormatting.distance(context, bucket.totalDistanceMm.toDouble() / 1_000.0)
+        val dist = RideMetricFormatting.rideDistance(context, bucket.totalDistanceMm, useMetricUnits = false)
         return context.getString(
             R.string.ride_history_weekly_bar_accessibility,
             index + 1,
@@ -207,7 +205,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     private fun syncHeaderAndCanvas() {
         val selected = selectedBucket()
         if (selected != null) {
-            val distance = RideMetricFormatting.distance(context, selected.totalDistanceMm.toDouble() / 1_000.0)
+            val distance = RideMetricFormatting.rideDistance(context, selected.totalDistanceMm, useMetricUnits = false)
             activeLabelView.text = context.getString(
                 R.string.ride_history_weekly_filter_active,
                 selected.rideCount.toInt(),
@@ -677,7 +675,7 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
                     ChipSpec(
                         tag = "ride_history_pr_longest",
                         label = context.getString(R.string.ride_history_pr_longest),
-                        value = RideMetricFormatting.distance(context, longestMm.toDouble() / 1_000.0),
+                        value = RideMetricFormatting.rideDistance(context, longestMm, useMetricUnits = false),
                         rideId = longestId,
                         accentColor = palette.safe,
                     ),

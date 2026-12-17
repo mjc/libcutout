@@ -41,17 +41,26 @@ import uniffi.cutout_mobile_ffi.MobileDurationDto
 import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileEstimateKindDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
+import uniffi.cutout_mobile_ffi.MobileHorizonBatteryReadingDto
 import uniffi.cutout_mobile_ffi.MobileHorizonConnectionConditionDto
+import uniffi.cutout_mobile_ffi.MobileHorizonConnectionStateDto
+import uniffi.cutout_mobile_ffi.MobileHorizonMarginInputDto
+import uniffi.cutout_mobile_ffi.MobileHorizonMarginSeverityDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingLabelDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingTrackerHandle
+import uniffi.cutout_mobile_ffi.MobileHorizonRangeLearningInputDto
+import uniffi.cutout_mobile_ffi.MobileHorizonRangeSlotDecisionDto
+import uniffi.cutout_mobile_ffi.MobileHorizonRangeSlotInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto
+import uniffi.cutout_mobile_ffi.MobileRideEfficiencyProjectionDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyStatusDto
+import uniffi.cutout_mobile_ffi.MobileRideTelemetryDisplayUnitDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationFreshnessDto
@@ -82,8 +91,10 @@ import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
 import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
 import uniffi.cutout_mobile_ffi.RideOperatingState
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
-import uniffi.cutout_mobile_ffi.mobileDeriveHorizonConnectionCondition
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
+import uniffi.cutout_mobile_ffi.mobileResolveHorizonConnectionCondition
+import uniffi.cutout_mobile_ffi.mobileResolveHorizonMarginSeverity
+import uniffi.cutout_mobile_ffi.mobileResolveHorizonRangeSlotDecision
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonVehicleKind
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileHorizonRideMode
@@ -91,7 +102,13 @@ import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidge
 import uniffi.cutout_mobile_ffi.mobileRideShowsFootpadStop
 import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
+import uniffi.cutout_mobile_ffi.rideAngleDisplay
+import uniffi.cutout_mobile_ffi.rideCurrentDisplay
+import uniffi.cutout_mobile_ffi.rideEfficiencyDisplayForUnits
+import uniffi.cutout_mobile_ffi.rideHorizonPowerFlowDisplay
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
+import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
+import uniffi.cutout_mobile_ffi.rideVoltageDisplay
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -523,7 +540,13 @@ class RideDashboardView(
             }
             MobileProtocolFamilyDto.CATALOG -> when (identity.vehicleKind) {
                 MobileVehicleKindDto.ELECTRIC_UNICYCLE -> DisplayKind.EUC
-                else -> DisplayKind.UNKNOWN
+                MobileVehicleKindDto.ONEWHEEL,
+                MobileVehicleKindDto.ESKATE,
+                MobileVehicleKindDto.SCOOTER,
+                MobileVehicleKindDto.EBIKE,
+                MobileVehicleKindDto.EMOTO,
+                MobileVehicleKindDto.UNKNOWN,
+                -> DisplayKind.UNKNOWN
             }
             MobileProtocolFamilyDto.BACKFIRE, null -> DisplayKind.UNKNOWN
         }
@@ -702,15 +725,10 @@ class RideDashboardView(
         val speed = speedMmPerSecond?.let { RideMetricFormatting.rideSpeed(it, useMetricUnits) } ?: "—"
         val batteryText = battery?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + it.value.value }
             ?: context.getString(R.string.unavailable)
-        val freshBatteryEvidence = preferredBatteryReading?.value?.value?.toInt()?.let { percent ->
-            percent <= 100 && preferredBatteryObservedAt?.let { observedAt ->
-                telemetrySampleIsFresh(observedAt, nowMs)
-            } == true
-        } == true
         val unavailable = context.getString(R.string.unavailable)
-        val voltageText = voltage?.let { format(it.value.toDouble() / 1000, 1) + " V" } ?: unavailable
+        val voltageText = voltage?.let { rideVoltageDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
         val powerText = power?.let { RideMetricFormatting.power(context, it.value) } ?: unavailable
-        val thermalText = thermal?.maximum?.let { format(it.value.toDouble() / 1000, 0) + " °C" } ?: unavailable
+        val thermalText = thermal?.maximum?.let { rideTemperatureDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
         val fallbackTemperatureText = if (liveTelemetryFresh) {
             liveSnapshot?.let { currentSnapshot ->
                 listOfNotNull(
@@ -724,15 +742,23 @@ class RideDashboardView(
                         telemetrySampleIsFresh(currentSnapshot.batteryTemperatureObservedAtMs?.milliseconds, nowMs)
                     }?.value?.value,
                 ).maxOrNull()
-            }?.let { format(it.toDouble() / 1000.0, 0) + " °C" } ?: unavailable
+            }?.let { rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
         } else unavailable
         val headroomText = (headroom as? MobileRiderHeadroomValueDto.Available)?.let {
             "${ridePermillePercentLabel(it.permille.toLong()).text}%"
         } ?: unavailable
-        val vescVoltageText = liveSnapshot?.voltage?.value?.value?.let { format(it.toDouble() / 1000, 1) + " V" } ?: unavailable
-        val motorCurrentText = liveSnapshot?.motorCurrent?.value?.value?.let { format(it.toDouble() / 1000, 1) + " A" } ?: unavailable
-        val boardAngleText = liveSnapshot?.pitch?.value?.value?.let { format(it.toDouble() / 1000, 1) + "°" } ?: unavailable
-        val vescTemperatureText = liveSnapshot?.controllerTemperature?.value?.value?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable
+        val vescVoltageText = liveSnapshot?.voltage?.value?.value?.let {
+            rideVoltageDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+        } ?: unavailable
+        val motorCurrentText = liveSnapshot?.motorCurrent?.value?.value?.let {
+            rideCurrentDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+        } ?: unavailable
+        val boardAngleText = liveSnapshot?.pitch?.value?.value?.let {
+            rideAngleDisplay(it).let { d -> "${d.text}${d.unitSymbol}" }
+        } ?: unavailable
+        val vescTemperatureText = liveSnapshot?.controllerTemperature?.value?.value?.let {
+            rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+        } ?: unavailable
         val footpadText = liveSnapshot?.footpad?.let(::footpadText).orEmpty()
         val vescMotorConfiguration = value.vescMotorConfiguration.takeIf {
             displayKind in setOf(DisplayKind.VESC, DisplayKind.STANDARD_VESC) && value.session?.connection?.token != null &&
@@ -742,38 +768,50 @@ class RideDashboardView(
             nowMs,
             !liveTelemetryFresh || !efficiencyInputsFresh,
         )
-        val distanceIsMetric = useMetricUnits
-        val efficiencyText = when (efficiencyProjection?.status) {
-            MobileRideEfficiencyStatusDto.LEARNING -> {
-                val tenths = if (distanceIsMetric) efficiencyProjection.whPerKmTenths else efficiencyProjection.whPerMileTenths
-                tenths?.let {
-                    val unit = context.getString(if (distanceIsMetric) R.string.ride_efficiency_wh_per_km else R.string.ride_efficiency_wh_per_mile)
-                    context.getString(R.string.ride_efficiency_value, "≈${format(it.toDouble() / 10.0, 1)}", unit)
-                } ?: context.getString(R.string.ride_efficiency_unavailable)
-            }
-            MobileRideEfficiencyStatusDto.RECOVERING -> context.getString(R.string.ride_efficiency_recovering)
-            MobileRideEfficiencyStatusDto.UNAVAILABLE, null -> context.getString(R.string.ride_efficiency_unavailable)
-            MobileRideEfficiencyStatusDto.READY -> {
-                val tenths = if (distanceIsMetric) efficiencyProjection.whPerKmTenths else efficiencyProjection.whPerMileTenths
-                tenths?.let {
-                    val unit = context.getString(if (distanceIsMetric) R.string.ride_efficiency_wh_per_km else R.string.ride_efficiency_wh_per_mile)
-                    context.getString(R.string.ride_efficiency_value, format(it.toDouble() / 10.0, 1), unit)
-                } ?: context.getString(R.string.ride_efficiency_unavailable)
-            }
+        val efficiencyText = formatEfficiencyProjection(efficiencyProjection, useMetricUnits)
+        val rangeNowMs = if (activeDemo != null) {
+            liveSnapshot?.atMs?.milliseconds ?: nowMs
+        } else {
+            nowMs
         }
-        val rangeEligible = (liveSnapshot?.packCapacityWh ?: 0U) > 0U && freshBatteryEvidence
-        val rangeText = when (efficiencyProjection?.status.takeIf { rangeEligible }) {
-            MobileRideEfficiencyStatusDto.LEARNING -> efficiencyProjection?.estimatedRangeMeters?.let {
+        val rangeLearningInput = MobileHorizonRangeLearningInputDto(
+            isLive = (activeDemo != null && !activeDemo.inDropout) ||
+                (active && readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null),
+            isStale = !liveTelemetryFresh,
+            operatingState = liveSnapshot?.operatingState,
+            chargeMode = liveSnapshot?.chargeMode?.value,
+            packCapacityWh = liveSnapshot?.packCapacityWh,
+            batteryReported = liveSnapshot?.batteryLevelReported?.let { reading ->
+                MobileHorizonBatteryReadingDto(
+                    percent = reading.value.value,
+                    observedAtMs = liveSnapshot.batteryLevelReportedObservedAtMs?.milliseconds,
+                )
+            },
+            batteryEstimated = liveSnapshot?.batteryLevelEstimated?.let { reading ->
+                MobileHorizonBatteryReadingDto(
+                    percent = reading.value.value,
+                    observedAtMs = liveSnapshot.batteryLevelEstimatedObservedAtMs?.milliseconds,
+                )
+            },
+            nowMs = rangeNowMs,
+        )
+        val rangeSlotDecision = mobileResolveHorizonRangeSlotDecision(
+            MobileHorizonRangeSlotInputDto(
+                showEstimatedRange = displayPreferences.showEstimatedRange,
+                warning = liveSnapshot?.vescWarning,
+                learning = rangeLearningInput,
+                efficiencyStatus = efficiencyProjection?.status,
+                estimatedRangeMeters = efficiencyProjection?.estimatedRangeMeters,
+            ),
+        )
+        val rangeText = when (rangeSlotDecision) {
+            MobileHorizonRangeSlotDecisionDto.SHOW_RANGE -> efficiencyProjection?.estimatedRangeMeters?.let {
                 val distance = RideMetricFormatting.rideDistance(context, it.toLong() * 1_000L, useMetricUnits)
                 context.getString(R.string.ride_range_approximation, distance)
             } ?: context.getString(R.string.ride_efficiency_unavailable)
-            MobileRideEfficiencyStatusDto.READY -> efficiencyProjection?.estimatedRangeMeters?.let {
-                val distance = RideMetricFormatting.rideDistance(context, it.toLong() * 1_000L, useMetricUnits)
-                context.getString(R.string.ride_range_approximation, distance)
-            } ?: context.getString(R.string.ride_efficiency_unavailable)
-            MobileRideEfficiencyStatusDto.RECOVERING,
-            MobileRideEfficiencyStatusDto.UNAVAILABLE,
-            null,
+            MobileHorizonRangeSlotDecisionDto.HIDE_FOR_THERMAL_WARNING,
+            MobileHorizonRangeSlotDecisionDto.LEARNING_ELIGIBLE,
+            MobileHorizonRangeSlotDecisionDto.UNAVAILABLE,
             -> context.getString(R.string.ride_efficiency_unavailable)
         }
         val efficiencyIsStale = snapshot != null &&
@@ -791,12 +829,8 @@ class RideDashboardView(
         } else null
         val staleWarning = if (isStaleTelemetry) context.getString(R.string.ride_cockpit_telemetry_lost) else null
         val bannerWarning = staleWarning ?: activeVescWarning ?: guidanceWarning ?: demoWarning
-        val showRange = displayPreferences.showEstimatedRange && when (liveSnapshot?.vescWarning) {
-            MobileVescRideWarningDto.MOSFET_TEMPERATURE,
-            MobileVescRideWarningDto.MOTOR_TEMPERATURE,
-            MobileVescRideWarningDto.TEMPERATURE_PUSHBACK -> false
-            else -> true
-        }
+        val showRange = displayPreferences.showEstimatedRange &&
+            rangeSlotDecision != MobileHorizonRangeSlotDecisionDto.HIDE_FOR_THERMAL_WARNING
 
         details = buildList {
             add(RideDetailReading(context.getString(R.string.speed), "$speed $rideSpeedUnit"))
@@ -839,7 +873,9 @@ class RideDashboardView(
                 add(
                     RideDetailReading(
                         ui.label("vesc.metric.motor_temperature"),
-                        liveSnapshot?.motorTemperature?.value?.value?.let { format(it.toDouble() / 1000, 1) + " °C" } ?: unavailable,
+                        liveSnapshot?.motorTemperature?.value?.value?.let {
+                            rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+                        } ?: unavailable,
                     ),
                 )
                 add(RideDetailReading(ui.label("vesc.metric.trip"), recordingTripText()))
@@ -2128,36 +2164,53 @@ class RideDashboardView(
             null
         }
         val alarmBoundary = displayPreferences.alarmHeadroomPermille.toInt()
-        val horizonLevel = when {
-            !telemetryFresh && bannerWarning != null -> {
+        val bannerSeverity = mobileResolveHorizonMarginSeverity(
+            MobileHorizonMarginInputDto(
+                headroomPermille = liveHeadroomPermille?.coerceIn(0, 1_000)?.toUShort(),
+                alarmThresholdPermille = displayPreferences.alarmHeadroomPermille,
+                trend = traceProjection.trend,
+                isStale = !telemetryFresh && bannerWarning != null,
+                hasActiveWarning = bannerWarning != null,
+            ),
+        )
+        val horizonLevel = when (bannerSeverity) {
+            MobileHorizonMarginSeverityDto.STALE -> {
                 warningBanner?.updateHorizon(bannerWarning, HorizonTokens.STALE_BAND)
                 HorizonAlertLevel.STALE
             }
-            bannerWarning != null || (headroomFresh && liveHeadroomPermille != null && liveHeadroomPermille <= alarmBoundary) -> {
+            MobileHorizonMarginSeverityDto.ALARM -> {
                 val alarmMsg = bannerWarning ?: context.getString(R.string.ride_cockpit_headroom_alarm)
                 warningBanner?.updateHorizon(alarmMsg, HorizonTokens.CORAL)
                 HorizonAlertLevel.ALARM
             }
-            headroomFresh && liveHeadroomPermille != null &&
-                (liveHeadroomPermille <= alarmBoundary + 120 || traceProjection.trend == MobileHeadroomTrendDto.DIPPING) -> {
+            MobileHorizonMarginSeverityDto.CAUTION -> {
                 warningBanner?.updateHorizon(context.getString(R.string.ride_cockpit_low_headroom), HorizonTokens.AMBER)
                 HorizonAlertLevel.CAUTION
             }
-            else -> {
+            MobileHorizonMarginSeverityDto.HEALTHY,
+            MobileHorizonMarginSeverityDto.UNAVAILABLE,
+            -> {
                 warningBanner?.updateHorizon(null, HorizonTokens.CORAL)
                 HorizonAlertLevel.NONE
             }
         }
         val previousLevel = currentHorizonAlertLevel
         currentHorizonAlertLevel = if (useHorizon) horizonLevel else HorizonAlertLevel.NONE
-        val condition = mobileDeriveHorizonConnectionCondition(
-            isDemoLost = demoState?.inDropout == true,
-            isDemoActive = demoState != null,
-            isVerified = latestPresentation?.session?.connection?.readiness == MobileConnectionReadinessDto.VERIFIED,
-            isConnecting = latestPresentation?.phase in setOf(NativePhase.CONNECTING, NativePhase.DISCOVERING, NativePhase.IDENTIFYING),
-            hasTelemetry = latestPresentation?.telemetry != null,
-            isStale = !telemetryFresh,
-        )
+        val connectionState = when {
+            demoState != null -> MobileHorizonConnectionStateDto.Demo(isLost = demoState?.inDropout == true)
+            latestPresentation?.session?.connection?.readiness != MobileConnectionReadinessDto.VERIFIED -> when (latestPresentation?.phase) {
+                NativePhase.CONNECTING,
+                NativePhase.DISCOVERING,
+                NativePhase.IDENTIFYING,
+                -> MobileHorizonConnectionStateDto.Connecting
+                NativePhase.IDLE,
+                null,
+                -> MobileHorizonConnectionStateDto.Disconnected
+            }
+            latestPresentation?.telemetry == null -> MobileHorizonConnectionStateDto.WaitingForData
+            else -> MobileHorizonConnectionStateDto.VerifiedTelemetry(isStale = !telemetryFresh)
+        }
+        val condition = mobileResolveHorizonConnectionCondition(connectionState)
         val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
         val footpadActive = snapshot?.footpad?.contactState in setOf(
             uniffi.cutout_mobile_ffi.MobileFootpadContactState.LEFT,
@@ -2245,8 +2298,10 @@ class RideDashboardView(
         val contextText = when {
             effectiveMissing -> null
             restoredBannerVisible -> "Signal restored"
-            controllerTemperature?.value?.value != null -> "Controller ${format(controllerTemperature.value.value.toDouble() / 1000.0, 0)}°C"
-            motorTemperature?.value?.value != null -> "Motor ${format(motorTemperature.value.value.toDouble() / 1000.0, 0)}°C"
+            controllerTemperature?.value?.value != null ->
+                rideTemperatureDisplay(controllerTemperature.value.value).let { d -> "Controller ${d.text}${d.unitSymbol}" }
+            motorTemperature?.value?.value != null ->
+                rideTemperatureDisplay(motorTemperature.value.value).let { d -> "Motor ${d.text}${d.unitSymbol}" }
             else -> null
         }
         horizonStatusPill?.apply { text = contextText.orEmpty(); visibility = if (contextText == null) GONE else VISIBLE }
@@ -2284,11 +2339,22 @@ class RideDashboardView(
                 ?: traceProjection.latestHeadroomPermille?.toInt()
         } else null
         val supportsHeadroom = displayKind == DisplayKind.EUC || displayKind == DisplayKind.VESC
-        val headroomAlert = when {
-            liveHeadroom == null -> HorizonAlertLevel.STALE
-            liveHeadroom <= alarmBoundary -> HorizonAlertLevel.ALARM
-            liveHeadroom <= alarmBoundary + 120 || traceProjection.trend == MobileHeadroomTrendDto.DIPPING -> HorizonAlertLevel.CAUTION
-            else -> HorizonAlertLevel.NONE
+        val headroomSeverity = mobileResolveHorizonMarginSeverity(
+            MobileHorizonMarginInputDto(
+                headroomPermille = liveHeadroom?.coerceIn(0, 1_000)?.toUShort(),
+                alarmThresholdPermille = displayPreferences.alarmHeadroomPermille,
+                trend = traceProjection.trend,
+                isStale = !headroomFresh || effectiveMissing,
+                hasActiveWarning = false,
+            ),
+        )
+        val headroomAlert = when (headroomSeverity) {
+            MobileHorizonMarginSeverityDto.STALE,
+            MobileHorizonMarginSeverityDto.UNAVAILABLE,
+            -> HorizonAlertLevel.STALE
+            MobileHorizonMarginSeverityDto.ALARM -> HorizonAlertLevel.ALARM
+            MobileHorizonMarginSeverityDto.CAUTION -> HorizonAlertLevel.CAUTION
+            MobileHorizonMarginSeverityDto.HEALTHY -> HorizonAlertLevel.NONE
         }
         horizonHeadroomView?.update(liveHeadroom, alarmBoundary, headroomAlert, !headroomFresh || effectiveMissing, supportsHeadroom && !horizonDriveMode)
         val unavailable = context.getString(R.string.unavailable)
@@ -2410,18 +2476,58 @@ class RideDashboardView(
         if (animator.isPaused) animator.resume() else if (!animator.isStarted) animator.start()
     }
 
+    private fun formatEfficiencyProjection(
+        projection: MobileRideEfficiencyProjectionDto?,
+        useMetricUnits: Boolean,
+    ): String {
+        val status = projection?.status ?: return context.getString(R.string.ride_efficiency_unavailable)
+        return when (status) {
+            MobileRideEfficiencyStatusDto.RECOVERING -> context.getString(R.string.ride_efficiency_recovering)
+            MobileRideEfficiencyStatusDto.UNAVAILABLE -> context.getString(R.string.ride_efficiency_unavailable)
+            MobileRideEfficiencyStatusDto.LEARNING,
+            MobileRideEfficiencyStatusDto.READY,
+            -> {
+                val whPerMile = projection.whPerMileTenths
+                val whPerKm = projection.whPerKmTenths
+                val formatted = when {
+                    whPerMile != null && whPerKm != null ->
+                        rideEfficiencyDisplayForUnits(whPerMile, whPerKm, useMetricUnits)
+                    useMetricUnits && whPerKm != null ->
+                        rideEfficiencyDisplayForUnits(0u, whPerKm, true)
+                    !useMetricUnits && whPerMile != null ->
+                        rideEfficiencyDisplayForUnits(whPerMile, 0u, false)
+                    else -> null
+                } ?: return context.getString(R.string.ride_efficiency_unavailable)
+                val unit = when (formatted.unit) {
+                    MobileRideTelemetryDisplayUnitDto.WATT_HOURS_PER_KILOMETRE ->
+                        context.getString(R.string.ride_efficiency_wh_per_km)
+                    MobileRideTelemetryDisplayUnitDto.WATT_HOURS_PER_MILE ->
+                        context.getString(R.string.ride_efficiency_wh_per_mile)
+                    MobileRideTelemetryDisplayUnitDto.WATT_HOURS,
+                    MobileRideTelemetryDisplayUnitDto.FEET,
+                    MobileRideTelemetryDisplayUnitDto.METRES,
+                    MobileRideTelemetryDisplayUnitDto.WATTS,
+                    MobileRideTelemetryDisplayUnitDto.KILOWATTS,
+                    MobileRideTelemetryDisplayUnitDto.VOLTS,
+                    MobileRideTelemetryDisplayUnitDto.AMPS,
+                    MobileRideTelemetryDisplayUnitDto.DEGREES_CELSIUS,
+                    MobileRideTelemetryDisplayUnitDto.DEGREES,
+                    MobileRideTelemetryDisplayUnitDto.GRAVITY_G,
+                    -> formatted.unitSymbol
+                }
+                val number = if (status == MobileRideEfficiencyStatusDto.LEARNING) {
+                    "≈${formatted.text}"
+                } else {
+                    formatted.text
+                }
+                context.getString(R.string.ride_efficiency_value, number, unit)
+            }
+        }
+    }
+
     private fun formatPowerFlow(flow: MobileHorizonPowerFlowDto): String {
         val milliwatts = flow.powerMilliwatts ?: return "—"
-        if (milliwatts == 0L) return "0 W"
-        val magnitude = kotlin.math.abs(milliwatts).toDouble()
-        val sign = if (milliwatts < 0) "−" else ""
-        return if (magnitude >= 1_000_000.0) {
-            "$sign${format(magnitude / 1_000_000.0, 2)} kW"
-        } else if (magnitude >= 1000.0) {
-            "$sign${format(magnitude / 1000.0, 0)} W"
-        } else {
-            "$sign${format(magnitude / 1000.0, 1)} W"
-        }
+        return rideHorizonPowerFlowDisplay(milliwatts).let { "${it.text} ${it.unitSymbol}" }
     }
 
     private fun formatTileValue(
@@ -2436,11 +2542,15 @@ class RideDashboardView(
         }
         return when (tile) {
             MobileRideTelemetryTileKindDto.PACK_VOLTAGE ->
-                snapshot?.voltage?.value?.value?.let { format(it.toDouble() / 1000.0, 1) + " V" } ?: unavailable
+                snapshot?.voltage?.value?.value?.let {
+                    rideVoltageDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+                } ?: unavailable
             MobileRideTelemetryTileKindDto.BATTERY_CURRENT ->
                 snapshot?.batteryCurrent?.value?.let { TelemetryValueFormatting.current(context, it) } ?: unavailable
             MobileRideTelemetryTileKindDto.MOTOR_CURRENT ->
-                snapshot?.motorCurrent?.value?.value?.let { format(it.toDouble() / 1000.0, 1) + " A" } ?: unavailable
+                snapshot?.motorCurrent?.value?.value?.let {
+                    rideCurrentDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+                } ?: unavailable
             MobileRideTelemetryTileKindDto.POWER -> {
                 val power = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
                     ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()?.firstOrNull()?.power
@@ -2450,16 +2560,24 @@ class RideDashboardView(
             MobileRideTelemetryTileKindDto.TEMPERATURE -> {
                 val maxTemp = thermal?.maximum ?: snapshot?.controllerTemperature?.value
                     ?: snapshot?.motorTemperature?.value ?: snapshot?.batteryTemperature?.value
-                maxTemp?.let { format(it.value.toDouble() / 1000.0, 0) + " °C" } ?: unavailable
+                maxTemp?.let { rideTemperatureDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
             }
             MobileRideTelemetryTileKindDto.CONTROLLER_TEMPERATURE ->
-                snapshot?.controllerTemperature?.value?.value?.let { format(it.toDouble() / 1000.0, 1) + " °C" } ?: unavailable
+                snapshot?.controllerTemperature?.value?.value?.let {
+                    rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+                } ?: unavailable
             MobileRideTelemetryTileKindDto.MOTOR_TEMPERATURE ->
-                snapshot?.motorTemperature?.value?.value?.let { format(it.toDouble() / 1000.0, 1) + " °C" } ?: unavailable
+                snapshot?.motorTemperature?.value?.value?.let {
+                    rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+                } ?: unavailable
             MobileRideTelemetryTileKindDto.PITCH ->
-                snapshot?.pitch?.value?.value?.let { format(it.toDouble() / 1000.0, 1) + "°" } ?: unavailable
+                snapshot?.pitch?.value?.value?.let {
+                    rideAngleDisplay(it).let { d -> "${d.text}${d.unitSymbol}" }
+                } ?: unavailable
             MobileRideTelemetryTileKindDto.ROLL ->
-                snapshot?.roll?.value?.value?.let { format(it.toDouble() / 1000.0, 1) + "°" } ?: unavailable
+                snapshot?.roll?.value?.value?.let {
+                    rideAngleDisplay(it).let { d -> "${d.text}${d.unitSymbol}" }
+                } ?: unavailable
             MobileRideTelemetryTileKindDto.ODOMETER -> boardDistanceText(snapshot?.distance)
             MobileRideTelemetryTileKindDto.TRIP_DISTANCE ->
                 if (snapshot?.tripDistance != null || showsBoardDistances()) {

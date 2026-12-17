@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicReference
 import lol.cutout.BlePresentation
 import lol.cutout.CutoutUi
 import lol.cutout.DevicePickerPanel
-import lol.cutout.GarageSnapshotState
 import lol.cutout.NativePhase
 import lol.cutout.NearbyPev
 import lol.cutout.R
@@ -35,7 +34,7 @@ import lol.cutout.RideMapSurface
 import lol.cutout.buildTimelineRenderGeometry
 import lol.cutout.ffitest.productionReplayPresentation
 import lol.cutout.formatGarageReadingAge
-import lol.cutout.nextGarageSnapshotState
+import lol.cutout.garageObservationForPresentation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -58,6 +57,7 @@ import uniffi.cutout_mobile_ffi.BatteryLevelReading
 import uniffi.cutout_mobile_ffi.DiscoveryServiceUuid
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileGarageRecordOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
@@ -986,71 +986,36 @@ class LocalGarageAndRideAnalyticsTest {
                 ),
             )
 
-            val (active1, persist1) = nextGarageSnapshotState(
-                value = voltageOnlySample,
-                previousActive = null,
-                lastPersisted = null,
-                knownDisplayName = null,
-                nowWallMs = 10_000uL,
-                nowMonotonicMs = 1_500uL,
-            )
-            assertNotNull(persist1)
-            assertEquals(10_000uL, persist1?.batteryObservedAtMs)
-            assertEquals(50_400u, persist1?.voltageMv)
-            assertEquals(null, persist1?.batteryPercent)
-
-            // Re-rendering retained snapshot later (same telemetry atMs = 1_000uL) must NOT restamp batteryObservedAtMs.
-            val (active2, persist2) = nextGarageSnapshotState(
-                value = voltageOnlySample,
-                previousActive = active1,
-                lastPersisted = persist1,
-                knownDisplayName = null,
-                nowWallMs = 45_000uL,
-                nowMonotonicMs = 2_000uL,
-            )
-            assertEquals(10_000uL, active2?.batteryObservedAtMs)
-            assertEquals(null, persist2)
-
-            // Disconnect later must update persistedAtMs (lastConnectedAtMs) without restamping batteryObservedAtMs.
-            val disconnected = voltageOnlySample.copy(session = null)
-            val (active3, persist3) = nextGarageSnapshotState(
-                value = disconnected,
-                previousActive = active2,
-                lastPersisted = persist1,
-                knownDisplayName = null,
-                nowWallMs = 90_000uL,
-                nowMonotonicMs = 5_000uL,
-            )
-            assertEquals(null, active3)
-            assertNotNull(persist3)
-            assertEquals(10_000uL, persist3?.batteryObservedAtMs)
-            assertEquals(90_000uL, persist3?.persistedAtMs)
-
-            // Persist through real SQLite and verify voltage-only observation timestamp survives round-trip.
-            val savedVehicles = await<List<MobileGarageVehicleDto>> { done ->
+            val obs1 = checkNotNull(garageObservationForPresentation(voltageOnlySample, null, 10_000uL, 1_500uL))
+            val obs2 = checkNotNull(garageObservationForPresentation(voltageOnlySample, null, 45_000uL, 2_000uL))
+            val (outcomes, savedVehicles) = await<Pair<List<MobileGarageRecordOutcomeDto>, List<MobileGarageVehicleDto>>> { done ->
                 runtime.withDatabase({ db ->
-                    db.removeGarageVehicle(vescId)
-                    val snap = checkNotNull(persist3)
-                    db.upsertGarageVehicle(
-                        MobileGarageVehicleUpsertDto(
-                            platformIdentifier = snap.platformIdentifier,
-                            displayName = snap.displayName,
-                            nickname = null,
-                            vehicleKind = snap.vehicleKind,
-                            lastConnectedAtMs = snap.persistedAtMs,
-                            lastBatteryPercent = snap.batteryPercent,
-                            lastVoltageMv = snap.voltageMv,
-                            lastOdometerMm = snap.odometerMm,
-                            batteryObservedAtMs = snap.batteryObservedAtMs,
-                        ),
-                    )
-                    db.listGarageVehicles()
+                    runCatching { db.removeGarageVehicle(vescId) }
+                    val recorder = db.garageSnapshotRecorder()
+                    val o1 = recorder.recordObservation(obs1)
+                    // Re-rendering retained snapshot later (same telemetry atMs = 1_000uL) must NOT restamp batteryObservedAtMs.
+                    val o2 = recorder.recordObservation(obs2)
+                    // Disconnect later must update lastConnectedAtMs without restamping batteryObservedAtMs.
+                    val o3 = recorder.disconnect(90_000uL, 5_000uL)
+                    listOf(o1, o2, o3) to db.listGarageVehicles()
                 }, done)
             }
+            val (out1, out2, out3) = Triple(outcomes[0], outcomes[1], outcomes[2])
+            val rec1 = (out1 as? MobileGarageRecordOutcomeDto.Recorded)?.record
+            assertNotNull(rec1)
+            assertEquals(10_000uL, rec1?.batteryObservedAtMs)
+            assertEquals(50_400u, rec1?.lastVoltageMv)
+            assertEquals(null, rec1?.lastBatteryPercent)
+            assertEquals(MobileGarageRecordOutcomeDto.Unchanged, out2)
+            val rec3 = (out3 as? MobileGarageRecordOutcomeDto.Recorded)?.record
+            assertNotNull(rec3)
+            assertEquals(10_000uL, rec3?.batteryObservedAtMs)
+            assertEquals(90_000uL, rec3?.lastConnectedAtMs)
             val savedVesc = savedVehicles.first { it.platformIdentifier == vescId }
             assertEquals(null, savedVesc.lastBatteryPercent)
             assertEquals(50_400u, savedVesc.lastVoltageMv)
             assertEquals(10_000uL, savedVesc.batteryObservedAtMs)
+            assertEquals(90_000uL, savedVesc.lastConnectedAtMs)
 
             // Coalesced voltage + speed delta must keep unchanged battery %, and subsequent speed-only delta
             // must not advance batteryObservedAtMs or wipe voltage.
@@ -1078,18 +1043,6 @@ class LocalGarageAndRideAnalyticsTest {
                     ),
                 ),
             )
-            val (cActive1, cPersist1) = nextGarageSnapshotState(
-                value = bothInitial,
-                previousActive = null,
-                lastPersisted = null,
-                knownDisplayName = null,
-                nowWallMs = 100_000uL,
-                nowMonotonicMs = 2_200uL,
-            )
-            assertNotNull(cPersist1)
-            assertEquals(80.toUByte(), cActive1?.batteryPercent)
-            assertEquals(84_000u, cActive1?.voltageMv)
-
             val coalescedVoltageAndSpeed = bothInitial.copy(
                 telemetry = checkNotNull(bothInitial.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(2_800uL),
@@ -1102,35 +1055,30 @@ class LocalGarageAndRideAnalyticsTest {
                     ),
                 ),
             )
-            val (cActive2, _) = nextGarageSnapshotState(
-                value = coalescedVoltageAndSpeed,
-                previousActive = cActive1,
-                lastPersisted = cPersist1,
-                knownDisplayName = null,
-                nowWallMs = 110_000uL,
-                nowMonotonicMs = 2_900uL,
-            )
-            assertEquals(80.toUByte(), cActive2?.batteryPercent)
-            assertEquals(83_500u, cActive2?.voltageMv)
-            assertEquals(110_000uL, cActive2?.batteryObservedAtMs)
-
             val speedOnlyAfterVoltage = coalescedVoltageAndSpeed.copy(
                 telemetry = checkNotNull(coalescedVoltageAndSpeed.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(3_000uL),
                 ),
             )
-            val (cActive3, cPersist3) = nextGarageSnapshotState(
-                value = speedOnlyAfterVoltage,
-                previousActive = cActive2,
-                lastPersisted = cPersist1,
-                knownDisplayName = null,
-                nowWallMs = 120_000uL,
-                nowMonotonicMs = 3_100uL,
-            )
-            assertEquals(80.toUByte(), cActive3?.batteryPercent)
-            assertEquals(83_500u, cActive3?.voltageMv)
-            assertEquals(110_000uL, cActive3?.batteryObservedAtMs)
-            assertEquals(null, cPersist3)
+            val coalesceOutcomes = await<List<MobileGarageRecordOutcomeDto>> { done ->
+                runtime.withDatabase({ db ->
+                    val recorder = db.garageSnapshotRecorder()
+                    val c1 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(bothInitial, null, 100_000uL, 2_200uL)))
+                    val c2 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(coalescedVoltageAndSpeed, null, 110_000uL, 2_900uL)))
+                    val c3 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(speedOnlyAfterVoltage, null, 120_000uL, 3_100uL)))
+                    val c4 = recorder.disconnect(125_000uL, 4_000uL)
+                    listOf(c1, c2, c3, c4)
+                }, done)
+            }
+            val cRec1 = (coalesceOutcomes[0] as? MobileGarageRecordOutcomeDto.Recorded)?.record
+            assertEquals(80.toUByte(), cRec1?.lastBatteryPercent)
+            assertEquals(84_000u, cRec1?.lastVoltageMv)
+            assertEquals(MobileGarageRecordOutcomeDto.Unchanged, coalesceOutcomes[1])
+            assertEquals(MobileGarageRecordOutcomeDto.Unchanged, coalesceOutcomes[2])
+            val cRec4 = (coalesceOutcomes[3] as? MobileGarageRecordOutcomeDto.Recorded)?.record
+            assertEquals(80.toUByte(), cRec4?.lastBatteryPercent)
+            assertEquals(83_500u, cRec4?.lastVoltageMv)
+            assertEquals(110_000uL, cRec4?.batteryObservedAtMs)
         } finally {
             try {
                 await<Unit> { done -> runtime.withDatabase({ it.removeGarageVehicle(vescId) }, done) }

@@ -35,13 +35,22 @@ import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
+import uniffi.cutout_mobile_ffi.MobileRideMeasurementQualityDto
 import uniffi.cutout_mobile_ffi.MobileRideMeasurementsDto
 import uniffi.cutout_mobile_ffi.MobileRideReplayClockHandle
 import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
 import uniffi.cutout_mobile_ffi.MobileRideSpeedEvidenceDto
+import uniffi.cutout_mobile_ffi.mobileClassifyRideMeasurementQuality
 import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
+import uniffi.cutout_mobile_ffi.mobileSpeedEvidenceIsSpikeWarning
+import uniffi.cutout_mobile_ffi.rideAccelGDisplay
+import uniffi.cutout_mobile_ffi.rideAngleDisplay
+import uniffi.cutout_mobile_ffi.rideCurrentDisplay
+import uniffi.cutout_mobile_ffi.rideElevationDisplayForUnits
+import uniffi.cutout_mobile_ffi.rideEnergyWhDisplay
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
-import java.util.Locale
+import uniffi.cutout_mobile_ffi.rideSignedEnergyWhDisplay
+import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -1047,12 +1056,16 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
         bind(
             climbDescentValueView,
             if (gainMm != null && lossMm != null) {
-                "+${formatElevationFeet(gainMm)} / -${formatElevationFeet(lossMm)}"
+                val gain = rideElevationDisplayForUnits(gainMm, useMetricUnits = false)
+                val loss = rideElevationDisplayForUnits(lossMm, useMetricUnits = false)
+                "+${gain.text} ${gain.unitSymbol} / -${loss.text} ${loss.unitSymbol}"
             } else null,
         )
         bind(
             maxTempValueView,
-            aggregates.maxTemperatureMc?.let { String.format(Locale.getDefault(), "%.0f °C", it.toDouble() / 1_000.0) },
+            aggregates.maxTemperatureMc?.let {
+                rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+            },
         )
         val startBattery = aggregates.batteryStartPercent
         val endBattery = aggregates.batteryEndPercent
@@ -1066,11 +1079,16 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
         )
         bind(
             maxPitchValueView,
-            aggregates.maxPitchMillidegrees?.let { String.format(Locale.getDefault(), "%.1f°", abs(it).toDouble() / 1_000.0) },
+            aggregates.maxPitchMillidegrees?.let {
+                rideAngleDisplay(abs(it)).let { d -> "${d.text}${d.unitSymbol}" }
+            },
         )
         bind(
             maxGValueView,
-            aggregates.maxAccelMilliG?.let { String.format(Locale.getDefault(), "%.2f g", it.toDouble() / 1_000.0) },
+            aggregates.maxAccelMilliG?.let {
+                rideAccelGDisplay(it.coerceAtMost(Int.MAX_VALUE.toUInt()).toInt())
+                    .let { d -> "${d.text} ${d.unitSymbol}" }
+            },
         )
     }
 
@@ -1174,24 +1192,11 @@ internal data class RideDetailMeasurementPresentationData(
 )
 
 internal object RideDetailMeasurementsFormatter {
-    fun wattHoursText(microwattHours: ULong): String {
-        val wh = microwattHours.toDouble() / 1_000_000.0
-        return String.format(Locale.getDefault(), "%.1f Wh", wh)
-    }
+    fun wattHoursText(microwattHours: ULong): String =
+        rideEnergyWhDisplay(microwattHours).let { "${it.text} ${it.unitSymbol}" }
 
-    fun signedWattHoursText(microwattHours: Long): String {
-        val absValue = if (microwattHours == Long.MIN_VALUE) {
-            Long.MAX_VALUE.toDouble() + 1.0
-        } else {
-            abs(microwattHours).toDouble()
-        }
-        val formatted = String.format(Locale.getDefault(), "%.1f Wh", absValue / 1_000_000.0)
-        return when {
-            microwattHours > 0L -> "+$formatted"
-            microwattHours < 0L -> "-$formatted"
-            else -> formatted
-        }
-    }
+    fun signedWattHoursText(microwattHours: Long): String =
+        rideSignedEnergyWhDisplay(microwattHours).let { "${it.text} ${it.unitSymbol}" }
 
     fun present(
         context: Context,
@@ -1249,7 +1254,8 @@ internal object RideDetailMeasurementsFormatter {
                     id = "phase_peak",
                     label = context.getString(R.string.ride_detail_meas_phase_peak),
                     value = measurements?.phaseCurrentPeakMa?.let {
-                        String.format(Locale.getDefault(), "%.1f A", it.value.toDouble() / 1_000.0)
+                        rideCurrentDisplay(it.value.coerceAtMost(Int.MAX_VALUE.toUInt()).toInt())
+                            .let { d -> "${d.text} ${d.unitSymbol}" }
                     } ?: unavailable,
                     detail = measurements?.phaseCurrentPeakMa?.let {
                         "@ ${RideMetricFormatting.duration(it.atMs)}"
@@ -1297,9 +1303,7 @@ internal object RideDetailMeasurementsFormatter {
                 ),
             )
             measurements?.rawSpeedMmPerS?.let { raw ->
-                val isSpike = measurements.rawSpeedEvidence == MobileRideSpeedEvidenceDto.WHEEL_SPIN ||
-                    measurements.rawSpeedEvidence == MobileRideSpeedEvidenceDto.GPS_DISAGREEMENT ||
-                    measurements.rawSpeedEvidence == MobileRideSpeedEvidenceDto.GPS_MISSING
+                val isSpike = mobileSpeedEvidenceIsSpikeWarning(measurements.rawSpeedEvidence)
                 add(
                     RideDetailMeasurementCellData(
                         id = "raw_speed",
@@ -1313,27 +1317,25 @@ internal object RideDetailMeasurementsFormatter {
             }
         }
 
-        val excludedCount = measurements?.excludedIntervals?.let { gaps ->
-            gaps.invalidTime + gaps.gapTooLarge + gaps.missingOrUntrusted +
-                gaps.ambiguousFlow + gaps.packChangedOrUnknown + gaps.anomalousValue
-        } ?: 0uL
-
-        val qualityNote = when {
-            measurements == null -> context.getString(R.string.ride_detail_meas_quality_unavailable)
-            measurements.energy != null && excludedCount > 0uL -> context.getString(
+        val qualityNote = when (
+            val quality = measurements?.let(::mobileClassifyRideMeasurementQuality)
+                ?: MobileRideMeasurementQualityDto.Unavailable
+        ) {
+            is MobileRideMeasurementQualityDto.Mixed -> context.getString(
                 R.string.ride_detail_meas_quality_mixed,
-                measurements.qualifiedIntervals.toLong(),
-                excludedCount.toLong(),
+                quality.qualifiedIntervals.toLong(),
+                quality.excludedIntervals.toLong(),
             )
-            measurements.energy != null -> context.getString(
+            is MobileRideMeasurementQualityDto.Clean -> context.getString(
                 R.string.ride_detail_meas_quality_clean,
-                measurements.qualifiedIntervals.toLong(),
+                quality.qualifiedIntervals.toLong(),
             )
-            excludedCount > 0uL || measurements.unknownSamples > 0uL -> context.getString(
+            is MobileRideMeasurementQualityDto.NoQualified -> context.getString(
                 R.string.ride_detail_meas_quality_no_qualified,
-                excludedCount.toLong(),
+                quality.excludedIntervals.toLong(),
             )
-            else -> context.getString(R.string.ride_detail_meas_quality_unavailable)
+            MobileRideMeasurementQualityDto.Unavailable ->
+                context.getString(R.string.ride_detail_meas_quality_unavailable)
         }
 
         val rechargeStops = (measurements?.rechargeStops ?: emptyList()).map { stop ->

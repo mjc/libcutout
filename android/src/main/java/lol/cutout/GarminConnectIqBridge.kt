@@ -160,7 +160,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             }
         }
         snapshot?.tripDistance?.let {
-            val display = rideDistanceDisplayForUnits(it.value.value, false)
+            val display = rideDistanceDisplayForUnits(it.value.value.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), false)
             message["distance"] = display.scaled / 10.0
             message["distanceUnit"] = when (display.unit) {
                 MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
