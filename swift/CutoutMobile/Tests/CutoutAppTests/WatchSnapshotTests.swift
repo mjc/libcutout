@@ -483,7 +483,8 @@ final class WatchSnapshotTests: XCTestCase {
                 telemetry: TelemetrySnapshot(
                     at: .init(4900), speed: .init(value: 0), speedObservedAt: .init(4900),
                     operatingState: .parked,
-                    footpad: FootpadTelemetry(state: 0, contactState: .none, adc1Milliunits: 0, adc2Milliunits: 0))
+                    footpad: FootpadTelemetry(
+                        state: 0, contactState: FootpadContactState.none, adc1Milliunits: 0, adc2Milliunits: 0))
             ),
             now: .init(5000),
             board: true,
@@ -546,7 +547,8 @@ final class WatchSnapshotTests: XCTestCase {
                     at: .init(4900), speed: .init(value: 0), speedObservedAt: .init(4900),
                     operatingState: .parked,
                     vescStopReason: .switchFull,
-                    footpad: FootpadTelemetry(state: 0, contactState: .none, adc1Milliunits: 0, adc2Milliunits: 0))
+                    footpad: FootpadTelemetry(
+                        state: 0, contactState: FootpadContactState.none, adc1Milliunits: 0, adc2Milliunits: 0))
             ),
             now: .init(5000),
             board: true,
