@@ -5284,4 +5284,171 @@ extension CutoutAppModelTests {
         XCTAssertEqual(try database.listGarageVehicles().count, garageCountBefore)
         XCTAssertEqual(try mapState.storedSummaries(limit: 50).count, historyCountBefore)
     }
+
+    @MainActor
+    func testHorizonOperatingProjectionTransitionsAndDisconnectReset() async {
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+
+        let footpadBoth = FootpadTelemetry(state: 0x03, contactState: .both)
+        let footpadOff = FootpadTelemetry(state: 0x00, contactState: .none)
+
+        let ready = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(1_000),
+                speed: Speed(value: 0),
+                operatingState: .parked
+            ),
+            batteryPercent: 72,
+            footpad: footpadOff,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(ready.label, .ready)
+        XCTAssertEqual(ready.displayText, "Ready")
+        XCTAssertFalse(ready.isMoving)
+
+        let balancing = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(2_000),
+                speed: Speed(value: 0),
+                operatingState: .riding
+            ),
+            batteryPercent: 72,
+            footpad: footpadBoth,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(balancing.label, .balancing)
+        XCTAssertFalse(balancing.isMoving)
+        XCTAssertTrue(balancing.padGlowEngaged)
+
+        let parked = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(3_000),
+                speed: Speed(value: 0),
+                operatingState: .parked
+            ),
+            batteryPercent: 72,
+            footpad: footpadOff,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(parked.label, .parked)
+        XCTAssertEqual(parked.displayText, "Parked")
+        XCTAssertFalse(parked.isMoving)
+
+        let charging = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(4_000),
+                speed: Speed(value: 0),
+                operatingState: .unknown,
+                chargeMode: .charging
+            ),
+            batteryPercent: 84,
+            footpad: footpadOff,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(charging.label, .charging)
+        XCTAssertTrue(charging.usesChargeHero)
+        XCTAssertTrue(charging.chargeSparkActive)
+        XCTAssertTrue(charging.usesChargePanel)
+
+        let full = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(5_000),
+                speed: Speed(value: 0),
+                operatingState: .unknown,
+                chargeMode: .charging
+            ),
+            batteryPercent: 100,
+            footpad: footpadOff,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(full.label, .batteryFull)
+        XCTAssertTrue(full.usesChargeHero)
+        XCTAssertFalse(full.chargeSparkActive)
+
+        let chargeStopped = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(6_000),
+                speed: Speed(value: 0),
+                operatingState: .unknown,
+                chargeMode: .notCharging
+            ),
+            batteryPercent: 92,
+            footpad: footpadOff,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(chargeStopped.label, .chargingStopped)
+        XCTAssertFalse(chargeStopped.usesChargeHero)
+        XCTAssertTrue(chargeStopped.usesChargePanel)
+
+        let stale = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(7_000),
+                speed: Speed(value: 4_500),
+                operatingState: .riding,
+                power: Power(value: 350_000)
+            ),
+            batteryPercent: 91,
+            footpad: footpadBoth,
+            isRefloatPackage: true,
+            isStale: true,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(stale.label, .dataStale)
+        XCTAssertTrue(stale.isMissing)
+
+        let restored = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(8_000),
+                speed: Speed(value: 4_500),
+                operatingState: .riding,
+                power: Power(value: 350_000)
+            ),
+            batteryPercent: 91,
+            footpad: footpadBoth,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(restored.label, .riding)
+        XCTAssertTrue(restored.isRestoredTransition)
+
+        model.resetHorizonOperatingState()
+        let freshReady = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(9_000),
+                speed: Speed(value: 0),
+                operatingState: .parked
+            ),
+            batteryPercent: 91,
+            footpad: footpadOff,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live
+        )
+        XCTAssertEqual(freshReady.label, .ready)
+        XCTAssertFalse(freshReady.isRestoredTransition)
+    }
 }

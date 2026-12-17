@@ -18,6 +18,7 @@ import lol.cutout.CutoutUi
 import lol.cutout.HorizonTokens
 import lol.cutout.HorizonAlertLevel
 import lol.cutout.MainActivity
+import lol.cutout.NativePhase
 import lol.cutout.R
 import lol.cutout.RideCockpitPalette
 import lol.cutout.RideDashboardView
@@ -50,6 +51,8 @@ import uniffi.cutout_mobile_ffi.MobileBmsAlertLevelDto
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBmsTopologyConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileBmsTopologyDto
+import uniffi.cutout_mobile_ffi.MobileChargeModeDto
+import uniffi.cutout_mobile_ffi.MobileChargeModeReadingDto
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
@@ -76,6 +79,8 @@ import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
 import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
 import uniffi.cutout_mobile_ffi.PhaseCurrent
 import uniffi.cutout_mobile_ffi.PhaseCurrentReading
+import uniffi.cutout_mobile_ffi.Power
+import uniffi.cutout_mobile_ffi.PowerReading
 import uniffi.cutout_mobile_ffi.RideOperatingState
 import uniffi.cutout_mobile_ffi.Speed
 import uniffi.cutout_mobile_ffi.SpeedReading
@@ -101,9 +106,9 @@ class LocalRideCockpitTest {
         val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
+        val context = configuredContext(app, dark = true)
+        val ride = RideDashboardView(context, {}, {})
         try {
-            val context = configuredContext(app, dark = true)
-            val ride = RideDashboardView(context, {}, {})
             activity.setContentView(ride)
             controller.visible()
             ride.applyDisplayPreferences(
@@ -355,9 +360,9 @@ class LocalRideCockpitTest {
         val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
+        val context = configuredContext(app, dark = true)
+        val ride = RideDashboardView(context, {}, {})
         try {
-            val context = configuredContext(app, dark = true)
-            val ride = RideDashboardView(context, {}, {})
             activity.setContentView(ride)
             controller.visible()
 
@@ -449,9 +454,9 @@ class LocalRideCockpitTest {
         val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
+        val context = configuredContext(app, dark = true)
+        val ride = RideDashboardView(context, {}, {})
         try {
-            val context = configuredContext(app, dark = true)
-            val ride = RideDashboardView(context, {}, {})
             activity.setContentView(ride)
             controller.visible()
 
@@ -808,9 +813,9 @@ class LocalRideCockpitTest {
         val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
+        val context = configuredContext(app, dark = true)
+        val ride = RideDashboardView(context, {}, {})
         try {
-            val context = configuredContext(app, dark = true)
-            val ride = RideDashboardView(context, {}, {})
             activity.setContentView(ride)
             controller.visible()
 
@@ -876,9 +881,9 @@ class LocalRideCockpitTest {
         val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
+        val context = configuredContext(app, dark = true)
+        val ride = RideDashboardView(context, {}, {})
         try {
-            val context = configuredContext(app, dark = true)
-            val ride = RideDashboardView(context, {}, {})
             activity.setContentView(ride)
             controller.visible()
 
@@ -1306,6 +1311,144 @@ class LocalRideCockpitTest {
             val after = tagged<TextView>(ride, "ride.hero.speed").text.toString()
             assertEquals("Re-attached RideDashboardView must preserve live speed", before, after)
         } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun horizonOperatingStatesDriveChargingArcAndSignalRecovery() {
+        val app = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val context = configuredContext(app, dark = true)
+        val ride = RideDashboardView(context, {}, {})
+        try {
+            activity.setContentView(ride)
+            controller.visible()
+
+            fun frame(
+                operatingState: RideOperatingState,
+                speedMmPerS: Int,
+                footpadActive: Boolean = false,
+                powerMilliwatts: Long = 0L,
+                chargeMode: MobileChargeModeDto = MobileChargeModeDto.UNKNOWN,
+                batteryPercent: UByte? = 84u,
+                transportState: MobileConnectionTransportStateDto = MobileConnectionTransportStateDto.CONNECTED,
+                readiness: MobileConnectionReadinessDto = MobileConnectionReadinessDto.VERIFIED,
+                phase: NativePhase = NativePhase.IDLE,
+            ): lol.cutout.BlePresentation {
+                val base = freshReplay()
+                val session = checkNotNull(base.session)
+                val telemetry = checkNotNull(base.telemetry)
+                val sampleMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+                return base.copy(
+                    phase = phase,
+                    session = session.copy(
+                        connection = session.connection.copy(
+                            transport = transportState,
+                            readiness = readiness,
+                        ),
+                        identity = checkNotNull(session.identity).copy(
+                            protocol = MobileProtocolFamilyDto.VESC,
+                            vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+                            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                        ),
+                    ),
+                    telemetry = telemetry.copy(
+                        atMs = MobileMonotonicMillisDto(sampleMs),
+                        speedObservedAtMs = MobileMonotonicMillisDto(sampleMs),
+                        speed = SpeedReading(
+                            Speed(speedMmPerS),
+                            MobileValueSourceDto.REPORTED,
+                            MobileValueQualityDto.KNOWN,
+                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                        batteryCurrent = null,
+                        batteryCurrentObservedAtMs = null,
+                        power = PowerReading(
+                            Power(powerMilliwatts),
+                            MobileValueSourceDto.REPORTED,
+                            MobileValueQualityDto.KNOWN,
+                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                        powerObservedAtMs = MobileMonotonicMillisDto(sampleMs),
+                        operatingState = operatingState,
+                        footpad = MobileFootpadTelemetryDto(
+                            state = if (footpadActive) 3u else 0u,
+                            contactState = if (footpadActive) MobileFootpadContactState.BOTH else MobileFootpadContactState.NONE,
+                            adc1Milliunits = if (footpadActive) 3_100 else 0,
+                            adc2Milliunits = if (footpadActive) 3_100 else 0,
+                        ),
+                        chargeMode = MobileChargeModeReadingDto(
+                            chargeMode,
+                            MobileValueSourceDto.REPORTED,
+                            MobileValueQualityDto.KNOWN,
+                            MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                        ),
+                        batteryLevelReported = batteryPercent?.let {
+                            BatteryLevelReading(
+                                BatteryLevel(it),
+                                MobileValueSourceDto.REPORTED,
+                                MobileValueQualityDto.KNOWN,
+                                MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                            )
+                        },
+                        batteryLevelReportedObservedAtMs = batteryPercent?.let { MobileMonotonicMillisDto(sampleMs) },
+                    ),
+                )
+            }
+
+            ride.render(frame(RideOperatingState.RIDING, 0, footpadActive = true))
+            layoutView(ride, 1080, 2200)
+            assertEquals("  ·  Balancing", tagged<TextView>(ride, "ride.hero.speed.state").text.toString())
+            assertEquals(View.GONE, tagged<View>(ride, "ride.hero.charging_arc").visibility)
+
+            ride.render(frame(RideOperatingState.PARKED, 0, footpadActive = false))
+            layoutView(ride, 1080, 2200)
+            assertEquals("  ·  Parked", tagged<TextView>(ride, "ride.hero.speed.state").text.toString())
+
+            ride.render(frame(RideOperatingState.UNKNOWN, 0, chargeMode = MobileChargeModeDto.CHARGING, batteryPercent = 84u))
+            layoutView(ride, 1080, 2200)
+            assertEquals("  ·  Charging", tagged<TextView>(ride, "ride.hero.speed.state").text.toString())
+            assertEquals(View.VISIBLE, tagged<View>(ride, "ride.hero.charging_arc").visibility)
+            assertTrue(tagged<View>(ride, "ride.horizon.charge.voltage").isShown)
+
+            ride.render(frame(RideOperatingState.UNKNOWN, 0, chargeMode = MobileChargeModeDto.CHARGING, batteryPercent = 100u))
+            layoutView(ride, 1080, 2200)
+            assertEquals("  ·  Battery full", tagged<TextView>(ride, "ride.hero.speed.state").text.toString())
+            assertEquals(View.VISIBLE, tagged<View>(ride, "ride.hero.charging_arc").visibility)
+
+            ride.render(frame(RideOperatingState.UNKNOWN, 0, chargeMode = MobileChargeModeDto.NOT_CHARGING, batteryPercent = 92u))
+            layoutView(ride, 1080, 2200)
+            assertEquals("  ·  Charging stopped", tagged<TextView>(ride, "ride.hero.speed.state").text.toString())
+            assertEquals(View.GONE, tagged<View>(ride, "ride.hero.charging_arc").visibility)
+            assertTrue(tagged<View>(ride, "ride.horizon.charge.voltage").isShown)
+
+            ride.render(
+                frame(
+                    RideOperatingState.RIDING,
+                    4_500,
+                    footpadActive = true,
+                    powerMilliwatts = 350_000L,
+                    transportState = MobileConnectionTransportStateDto.DISCONNECTED,
+                    readiness = MobileConnectionReadinessDto.DISCONNECTED,
+                ),
+            )
+            layoutView(ride, 1080, 2200)
+            assertEquals("Signal lost", tagged<TextView>(ride, "ride.hero.speed.state").text.toString())
+            assertEquals(View.GONE, tagged<View>(ride, "ride.hero.speed.unit").visibility)
+            assertEquals(View.GONE, tagged<View>(ride, "ride.hero.charging_arc").visibility)
+
+            ride.render(frame(RideOperatingState.RIDING, 4_500, footpadActive = true, powerMilliwatts = 350_000L))
+            layoutView(ride, 1080, 2200)
+            assertEquals("  ·  Riding", tagged<TextView>(ride, "ride.hero.speed.state").text.toString())
+            assertEquals(View.VISIBLE, tagged<View>(ride, "ride.hero.context").visibility)
+            assertEquals("Signal restored", tagged<TextView>(ride, "ride.hero.context").text.toString())
+        } finally {
+            (ride.parent as? ViewGroup)?.removeView(ride)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             controller.pause().stop().destroy()
         }
     }

@@ -1071,6 +1071,7 @@ class RideDashboardView(
         loadingPreferencesTarget = null
         loadingPreferencesGeneration += 1
         cancelStalenessRefresh()
+        removeCallbacks(restoredBannerHideRunnable)
         detailsDialog?.dismiss()
         detailsDialog = null
         horizonBackdropDrawable?.release()
@@ -2110,7 +2111,7 @@ class RideDashboardView(
                 NativePhase.CONNECTING, NativePhase.DISCOVERING, NativePhase.IDENTIFYING -> MobileHorizonConnectionConditionDto.CONNECTING
                 else -> MobileHorizonConnectionConditionDto.SIGNAL_LOST
             }
-            snapshot == null -> MobileHorizonConnectionConditionDto.WAITING_FOR_DATA
+            latestPresentation?.telemetry == null -> MobileHorizonConnectionConditionDto.WAITING_FOR_DATA
             !telemetryFresh -> MobileHorizonConnectionConditionDto.DATA_STALE
             else -> MobileHorizonConnectionConditionDto.LIVE
         }
