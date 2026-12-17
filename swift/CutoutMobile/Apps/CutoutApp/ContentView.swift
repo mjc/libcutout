@@ -531,7 +531,8 @@ struct ContentView: View {
 
     private func usesOwnHorizonHeader(_ destination: CutoutAppRoute) -> Bool {
         switch destination {
-        case .devicePicker, .more, .tune, .rideMap, .lighting, .camera, .eucPack, .vescDebug, .garage, .music:
+        case .devicePicker, .more, .tune, .rideMap, .lighting, .camera, .eucPack, .vescDebug, .garage, .music,
+            .watches, .captures, .permissions, .account, .help, .capture:
             true
         case .rideMapDetail:
             true
@@ -608,11 +609,11 @@ struct ContentView: View {
                         }
                         .padding(.horizontal, 24)
 
-                        routedContent(for: destination)
+                        routedContent(for: destination, back: back)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     }
                 } else {
-                    routedContent(for: destination)
+                    routedContent(for: destination, back: back)
                 }
             } else {
                 PevAppShell(
@@ -621,7 +622,7 @@ struct ContentView: View {
                     disconnect: disconnectAction(for: destination),
                     back: back
                 ) {
-                    routedContent(for: destination)
+                    routedContent(for: destination, back: back)
                 }
             }
         }
@@ -633,7 +634,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func routedContent(for destination: CutoutAppRoute) -> some View {
+    private func routedContent(for destination: CutoutAppRoute, back: (() -> Void)? = nil) -> some View {
         switch destination {
         case .more:
             MoreToolsView(
@@ -697,7 +698,7 @@ struct ContentView: View {
         case .vescDebug:
             VescDebugRouteView(device: model.device, capture: model.capture)
         case .capture:
-            CaptureRouteView(capture: model.capture)
+            CaptureRouteView(capture: model.capture, onBack: back)
         case .camera:
             VStack(alignment: .leading, spacing: 0) {
                 HorizonScreenHeader(

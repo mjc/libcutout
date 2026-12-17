@@ -375,6 +375,7 @@ struct EucRideRouteView: View {
 
 struct CaptureRouteView: View {
     let capture: CaptureFeatureModel
+    var onBack: (() -> Void)? = nil
 
     var body: some View {
         if capture.activeGeneration == nil, capture.status != nil,
@@ -388,6 +389,7 @@ struct CaptureRouteView: View {
 
     private var recording: some View {
         CaptureRecordingScreen(
+            onBack: onBack,
             deviceKind: capture.device?.title ?? capture.deviceKind,
             advertisedName: capture.device?.advertisedName,
             captureStatusText: capture.recordingSummary,

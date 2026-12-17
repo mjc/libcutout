@@ -54,6 +54,7 @@ enum CaptureStatusTone {
 }
 
 struct CaptureRecordingScreen: View {
+    var onBack: (() -> Void)? = nil
     let deviceKind: String?
     let advertisedName: String?
     let captureStatusText: String?
@@ -83,7 +84,7 @@ struct CaptureRecordingScreen: View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: onBack),
                     title: "Recording Bluetooth",
                     subtitle: "\(advertisedName ?? deviceKind ?? "Unknown device") · Read only"
                 )
