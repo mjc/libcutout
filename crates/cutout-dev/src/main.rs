@@ -910,17 +910,18 @@ fn verify_ios_app(product: &Path) -> Result<()> {
         build_version,
         true,
     )?;
-    for (name, id) in [(
-        "CutoutLiveActivityExtension.appex",
-        format!("{bundle_id}.liveactivity"),
-    )] {
-        let extension = product.join("PlugIns").join(name);
-        verify_release_bundle(&extension, &id, marketing_version, build_version, false)?;
-        ensure!(
-            plist_json(&extension.join("PrivacyInfo.xcprivacy"))? == privacy,
-            "Live Activity privacy manifest differs from app"
-        );
-    }
+    let live_activity = product.join("PlugIns/CutoutLiveActivityExtension.appex");
+    verify_release_bundle(
+        &live_activity,
+        &format!("{bundle_id}.liveactivity"),
+        marketing_version,
+        build_version,
+        false,
+    )?;
+    ensure!(
+        plist_json(&live_activity.join("PrivacyInfo.xcprivacy"))? == privacy,
+        "Live Activity privacy manifest differs from app"
+    );
     Ok(())
 }
 

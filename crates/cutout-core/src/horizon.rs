@@ -501,6 +501,7 @@ pub const fn resolve_horizon_vehicle_kind(
 }
 
 /// Derives the Horizon connection condition from session readiness, transport phase, and freshness.
+#[allow(clippy::fn_params_excessive_bools)]
 #[must_use]
 pub const fn derive_horizon_connection_condition(
     is_demo_lost: bool,
@@ -710,6 +711,86 @@ impl HorizonOperatingLabel {
             Self::SignalRestored => "Signal restored",
         }
     }
+
+    const fn uses_charge_hero(self) -> bool {
+        match self {
+            Self::Charging | Self::BatteryFull => true,
+            Self::Ready
+            | Self::Balancing
+            | Self::Parked
+            | Self::ChargingStopped
+            | Self::Riding
+            | Self::Coasting
+            | Self::Regen
+            | Self::Stopped
+            | Self::IdleDraw
+            | Self::Connecting
+            | Self::WaitingForData
+            | Self::DataStale
+            | Self::SignalLost
+            | Self::Reconnecting
+            | Self::SignalRestored => false,
+        }
+    }
+
+    const fn uses_charge_panel(self) -> bool {
+        match self {
+            Self::Charging | Self::BatteryFull | Self::ChargingStopped => true,
+            Self::Ready
+            | Self::Balancing
+            | Self::Parked
+            | Self::Riding
+            | Self::Coasting
+            | Self::Regen
+            | Self::Stopped
+            | Self::IdleDraw
+            | Self::Connecting
+            | Self::WaitingForData
+            | Self::DataStale
+            | Self::SignalLost
+            | Self::Reconnecting
+            | Self::SignalRestored => false,
+        }
+    }
+
+    const fn is_moving(self) -> bool {
+        match self {
+            Self::Riding | Self::Coasting | Self::Regen => true,
+            Self::Ready
+            | Self::Balancing
+            | Self::Parked
+            | Self::Charging
+            | Self::BatteryFull
+            | Self::ChargingStopped
+            | Self::Stopped
+            | Self::IdleDraw
+            | Self::Connecting
+            | Self::WaitingForData
+            | Self::DataStale
+            | Self::SignalLost
+            | Self::Reconnecting
+            | Self::SignalRestored => false,
+        }
+    }
+
+    const fn pad_glow_engaged(self) -> bool {
+        match self {
+            Self::Balancing | Self::Riding | Self::Coasting | Self::Regen => true,
+            Self::Ready
+            | Self::Parked
+            | Self::Charging
+            | Self::BatteryFull
+            | Self::ChargingStopped
+            | Self::Stopped
+            | Self::IdleDraw
+            | Self::Connecting
+            | Self::WaitingForData
+            | Self::DataStale
+            | Self::SignalLost
+            | Self::Reconnecting
+            | Self::SignalRestored => false,
+        }
+    }
 }
 
 /// Inputs required to evaluate Horizon's operating-state presentation.
@@ -736,6 +817,7 @@ pub struct HorizonOperatingInput {
 }
 
 /// Complete UI projection derived from [`HorizonOperatingTracker`].
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HorizonOperatingProjection {
     /// Resolved state classification.
@@ -799,7 +881,7 @@ impl HorizonOperatingTracker {
             HorizonConnectionCondition::SignalLost => Some(HorizonOperatingLabel::SignalLost),
         };
         if let Some(label) = missing_label {
-            if !matches!(input.condition, HorizonConnectionCondition::Connecting) {
+            if input.condition != HorizonConnectionCondition::Connecting {
                 self.was_offline = true;
             }
             return HorizonOperatingProjection {
@@ -875,30 +957,11 @@ impl HorizonOperatingTracker {
             is_missing: false,
             is_offline_desaturated: false,
             is_restored_transition,
-            uses_charge_hero: matches!(
-                label,
-                HorizonOperatingLabel::Charging | HorizonOperatingLabel::BatteryFull
-            ),
-            uses_charge_panel: matches!(
-                label,
-                HorizonOperatingLabel::Charging
-                    | HorizonOperatingLabel::BatteryFull
-                    | HorizonOperatingLabel::ChargingStopped
-            ),
+            uses_charge_hero: label.uses_charge_hero(),
+            uses_charge_panel: label.uses_charge_panel(),
             charge_spark_active: label == HorizonOperatingLabel::Charging,
-            is_moving: matches!(
-                label,
-                HorizonOperatingLabel::Riding
-                    | HorizonOperatingLabel::Coasting
-                    | HorizonOperatingLabel::Regen
-            ),
-            pad_glow_engaged: matches!(
-                label,
-                HorizonOperatingLabel::Balancing
-                    | HorizonOperatingLabel::Riding
-                    | HorizonOperatingLabel::Coasting
-                    | HorizonOperatingLabel::Regen
-            ),
+            is_moving: label.is_moving(),
+            pad_glow_engaged: label.pad_glow_engaged(),
         }
     }
 }

@@ -366,6 +366,7 @@ impl From<HorizonOperatingLabel> for MobileHorizonOperatingLabelDto {
     }
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileHorizonOperatingProjectionDto {
     pub label: MobileHorizonOperatingLabelDto,
@@ -497,6 +498,7 @@ pub fn mobile_resolve_horizon_vehicle_kind(
     .into()
 }
 
+#[allow(clippy::fn_params_excessive_bools)]
 #[uniffi::export]
 #[must_use]
 pub fn mobile_derive_horizon_connection_condition(
