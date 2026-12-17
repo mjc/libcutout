@@ -2,7 +2,10 @@
 
 use std::collections::VecDeque;
 
-use crate::{ChargeMode, FootpadContactState, FootpadTelemetry, RideOperatingState, VehicleKind};
+use crate::{
+    ChargeMode, FootpadContactState, FootpadTelemetry, HeadroomTrend, RIDE_SESSION_STALE_AFTER,
+    RideOperatingState, RideWarning, VehicleKind,
+};
 
 /// The Horizon Balance presentation is used by self-balancing wheel vehicles.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -500,7 +503,88 @@ pub const fn resolve_horizon_vehicle_kind(
     }
 }
 
+/// Structured connection and telemetry readiness state for Horizon operating-state projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonConnectionState {
+    /// Demo playback session is active.
+    Demo {
+        /// True when the simulated demo connection is currently in a dropout.
+        is_lost: bool,
+    },
+    /// BLE transport is actively connecting, discovering, or verifying.
+    Connecting,
+    /// BLE transport is attempting to re-establish a dropped link.
+    Reconnecting,
+    /// BLE transport is disconnected or lost before verification.
+    Disconnected,
+    /// Transport is verified and awaiting the first visible telemetry frame.
+    WaitingForData,
+    /// Transport is verified with visible telemetry.
+    VerifiedTelemetry {
+        /// True when the latest telemetry has aged past the freshness budget.
+        is_stale: bool,
+    },
+}
+
+impl HorizonConnectionState {
+    /// Constructs a connection state from legacy boolean flags using Horizon's priority order.
+    #[allow(clippy::fn_params_excessive_bools)]
+    #[must_use]
+    pub const fn from_legacy_flags(
+        is_demo_lost: bool,
+        is_demo_active: bool,
+        is_verified: bool,
+        is_connecting: bool,
+        has_telemetry: bool,
+        is_stale: bool,
+    ) -> Self {
+        if is_demo_lost {
+            return Self::Demo { is_lost: true };
+        }
+        if is_demo_active {
+            return Self::Demo { is_lost: false };
+        }
+        if !is_verified {
+            if is_connecting {
+                return Self::Connecting;
+            }
+            return Self::Disconnected;
+        }
+        if !has_telemetry {
+            return Self::WaitingForData;
+        }
+        Self::VerifiedTelemetry { is_stale }
+    }
+
+    /// Resolves the [`HorizonConnectionCondition`] for this state.
+    #[must_use]
+    pub const fn condition(self) -> HorizonConnectionCondition {
+        match self {
+            Self::Demo { is_lost: true } | Self::Disconnected => {
+                HorizonConnectionCondition::SignalLost
+            }
+            Self::Demo { is_lost: false } | Self::VerifiedTelemetry { is_stale: false } => {
+                HorizonConnectionCondition::Live
+            }
+            Self::Connecting => HorizonConnectionCondition::Connecting,
+            Self::Reconnecting => HorizonConnectionCondition::Reconnecting,
+            Self::WaitingForData => HorizonConnectionCondition::WaitingForData,
+            Self::VerifiedTelemetry { is_stale: true } => HorizonConnectionCondition::DataStale,
+        }
+    }
+}
+
+/// Resolves the Horizon connection condition from a structured [`HorizonConnectionState`].
+#[must_use]
+pub const fn resolve_horizon_connection_condition(
+    state: HorizonConnectionState,
+) -> HorizonConnectionCondition {
+    state.condition()
+}
+
 /// Derives the Horizon connection condition from session readiness, transport phase, and freshness.
+///
+/// Prefer [`resolve_horizon_connection_condition`] with [`HorizonConnectionState`].
 #[allow(clippy::fn_params_excessive_bools)]
 #[must_use]
 pub const fn derive_horizon_connection_condition(
@@ -511,25 +595,324 @@ pub const fn derive_horizon_connection_condition(
     has_telemetry: bool,
     is_stale: bool,
 ) -> HorizonConnectionCondition {
-    if is_demo_lost {
-        return HorizonConnectionCondition::SignalLost;
+    resolve_horizon_connection_condition(HorizonConnectionState::from_legacy_flags(
+        is_demo_lost,
+        is_demo_active,
+        is_verified,
+        is_connecting,
+        has_telemetry,
+        is_stale,
+    ))
+}
+
+/// Caution margin added above the configured headroom alarm threshold in permille (`12%`).
+pub const HORIZON_CAUTION_MARGIN_PERMILLE: u16 = 120;
+
+const WEAR_ALARM_HEADROOM_PERMILLE: u16 = 100;
+const WEAR_WARNING_RING_HEADROOM_PERMILLE: u16 = 150;
+const WEAR_CAUTION_HEADROOM_PERMILLE: u16 = 250;
+const WATCH_MIN_CRITICAL_HEADROOM_PERMILLE: u16 = 100;
+const WATCH_MIN_CAUTION_HEADROOM_PERMILLE: u16 = 150;
+const WATCH_LEGACY_CAUTION_MARGIN_PERMILLE: u16 = 50;
+
+/// Severity classification for Horizon headroom and banner status presentation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonMarginSeverity {
+    /// Headroom is safely above the caution threshold and not dipping.
+    Healthy,
+    /// Headroom is within `alarm + 120` permille or trending downward (`Dipping`).
+    Caution,
+    /// Headroom is at or below the alarm threshold, or an active warning is present.
+    Alarm,
+    /// Telemetry has aged past the freshness window.
+    Stale,
+    /// Fresh headroom telemetry is unavailable.
+    Unavailable,
+}
+
+/// Inputs used to evaluate Horizon's margin and banner severity.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonMarginInput {
+    /// Latest fresh headroom in permille (`0..=1_000`), or `None` when absent.
+    pub headroom_permille: Option<u16>,
+    /// Configured alarm threshold in permille (`0..=1_000`).
+    pub alarm_threshold_permille: u16,
+    /// Recent headroom trend direction.
+    pub trend: HeadroomTrend,
+    /// True when telemetry is stale or timed out.
+    pub is_stale: bool,
+    /// True when an active controller, guidance, or demo warning overrides headroom.
+    pub has_active_warning: bool,
+}
+
+/// Evaluates Horizon margin or banner severity from freshness, active warnings, headroom,
+/// alarm threshold, and trend.
+#[must_use]
+pub fn resolve_horizon_margin_severity(input: HorizonMarginInput) -> HorizonMarginSeverity {
+    if input.is_stale {
+        return HorizonMarginSeverity::Stale;
     }
-    if is_demo_active {
-        return HorizonConnectionCondition::Live;
+    if input.has_active_warning {
+        return HorizonMarginSeverity::Alarm;
     }
-    if !is_verified {
-        if is_connecting {
-            return HorizonConnectionCondition::Connecting;
-        }
-        return HorizonConnectionCondition::SignalLost;
+    let Some(headroom_permille) = input.headroom_permille else {
+        return HorizonMarginSeverity::Unavailable;
+    };
+    if headroom_permille <= input.alarm_threshold_permille {
+        return HorizonMarginSeverity::Alarm;
     }
-    if !has_telemetry {
-        return HorizonConnectionCondition::WaitingForData;
+    let caution_boundary = input
+        .alarm_threshold_permille
+        .saturating_add(HORIZON_CAUTION_MARGIN_PERMILLE);
+    if input.trend == HeadroomTrend::Dipping || headroom_permille <= caution_boundary {
+        return HorizonMarginSeverity::Caution;
     }
+    HorizonMarginSeverity::Healthy
+}
+
+/// Wrist display threshold policy for Watch and Wear headroom gauges.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonWristMarginPolicy {
+    /// Fixed Wear watch-face bands: `< 10%` alarm + ring, `< 15%` caution + ring, `< 25%` caution.
+    WearBands,
+    /// Phone-evaluated Horizon alarm threshold (`<= alarm` alarm, `<= alarm + 120` caution).
+    EvaluatedAlarm {
+        /// Configured critical headroom threshold in permille (`0..=1_000`).
+        alarm_threshold_permille: u16,
+    },
+    /// Legacy wrist fallback derived from an optional controller duty-alarm limit (`%`).
+    LegacyDutyLimit {
+        /// Optional controller duty alarm percentage (`0..=100`).
+        alarm_limit_percent: Option<u8>,
+    },
+}
+
+/// Wrist headroom severity and border-ring projection for Watch and Wear faces.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HorizonWristMarginProjection {
+    /// Resolved severity classification (`Healthy`, `Caution`, `Alarm`, `Stale`, or `Unavailable`).
+    pub severity: HorizonMarginSeverity,
+    /// True when the wrist face should stroke its warning perimeter ring.
+    pub shows_warning_ring: bool,
+}
+
+/// Resolves wrist headroom severity and border-ring visibility for Watch and Wear faces.
+#[must_use]
+pub fn resolve_horizon_wrist_margin(
+    headroom_permille: Option<u16>,
+    is_stale: bool,
+    policy: HorizonWristMarginPolicy,
+) -> HorizonWristMarginProjection {
     if is_stale {
-        return HorizonConnectionCondition::DataStale;
+        return HorizonWristMarginProjection {
+            severity: HorizonMarginSeverity::Stale,
+            shows_warning_ring: false,
+        };
     }
-    HorizonConnectionCondition::Live
+    let Some(raw_headroom) = headroom_permille else {
+        return HorizonWristMarginProjection {
+            severity: HorizonMarginSeverity::Unavailable,
+            shows_warning_ring: false,
+        };
+    };
+    let headroom = raw_headroom.min(1_000);
+    match policy {
+        HorizonWristMarginPolicy::WearBands => {
+            let severity = if headroom < WEAR_ALARM_HEADROOM_PERMILLE {
+                HorizonMarginSeverity::Alarm
+            } else if headroom < WEAR_CAUTION_HEADROOM_PERMILLE {
+                HorizonMarginSeverity::Caution
+            } else {
+                HorizonMarginSeverity::Healthy
+            };
+            HorizonWristMarginProjection {
+                severity,
+                shows_warning_ring: headroom < WEAR_WARNING_RING_HEADROOM_PERMILLE,
+            }
+        }
+        HorizonWristMarginPolicy::EvaluatedAlarm {
+            alarm_threshold_permille,
+        } => {
+            let critical = alarm_threshold_permille.min(1_000);
+            let caution = critical
+                .saturating_add(HORIZON_CAUTION_MARGIN_PERMILLE)
+                .min(1_000);
+            let severity = if headroom <= critical {
+                HorizonMarginSeverity::Alarm
+            } else if headroom <= caution {
+                HorizonMarginSeverity::Caution
+            } else {
+                HorizonMarginSeverity::Healthy
+            };
+            HorizonWristMarginProjection {
+                severity,
+                shows_warning_ring: severity == HorizonMarginSeverity::Alarm
+                    || headroom < WEAR_WARNING_RING_HEADROOM_PERMILLE,
+            }
+        }
+        HorizonWristMarginPolicy::LegacyDutyLimit {
+            alarm_limit_percent,
+        } => {
+            let critical =
+                alarm_limit_percent.map_or(WATCH_MIN_CRITICAL_HEADROOM_PERMILLE, |limit| {
+                    100_u16
+                        .saturating_sub(u16::from(limit))
+                        .saturating_mul(10)
+                        .max(WATCH_MIN_CRITICAL_HEADROOM_PERMILLE)
+                });
+            let caution = critical
+                .saturating_add(WATCH_LEGACY_CAUTION_MARGIN_PERMILLE)
+                .max(WATCH_MIN_CAUTION_HEADROOM_PERMILLE);
+            let severity = if headroom < critical {
+                HorizonMarginSeverity::Alarm
+            } else if headroom < caution {
+                HorizonMarginSeverity::Caution
+            } else {
+                HorizonMarginSeverity::Healthy
+            };
+            HorizonWristMarginProjection {
+                severity,
+                shows_warning_ring: severity == HorizonMarginSeverity::Alarm
+                    || headroom < WEAR_WARNING_RING_HEADROOM_PERMILLE,
+            }
+        }
+    }
+}
+
+/// Returns true when `warning` represents a thermal limit or thermal pushback condition.
+#[must_use]
+pub const fn is_thermal_ride_warning(warning: RideWarning) -> bool {
+    match warning {
+        RideWarning::MosfetTemperature
+        | RideWarning::MotorTemperature
+        | RideWarning::TemperaturePushback => true,
+        RideWarning::None
+        | RideWarning::LowVoltage
+        | RideWarning::HighVoltage
+        | RideWarning::Current
+        | RideWarning::DutyPushback
+        | RideWarning::SpeedPushback
+        | RideWarning::Wheelslip
+        | RideWarning::Sensors
+        | RideWarning::LowBattery
+        | RideWarning::Error
+        | RideWarning::BmsConnection
+        | RideWarning::Unknown => false,
+    }
+}
+
+/// Battery level reading and monotonic observation timestamp used to validate range eligibility.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonBatteryReading {
+    /// Percentage (`0..=100`).
+    pub percent: u8,
+    /// Monotonic observation time in milliseconds.
+    pub observed_at_ms: Option<u64>,
+}
+
+/// Inputs required to determine whether estimated range learning and calculation are eligible.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonRangeLearningInput {
+    /// True when the vehicle connection is in the live phase.
+    pub is_live: bool,
+    /// True when the telemetry snapshot as a whole is stale.
+    pub is_stale: bool,
+    /// Fresh operating state, if known.
+    pub operating_state: Option<RideOperatingState>,
+    /// Fresh charge mode, if known.
+    pub charge_mode: Option<ChargeMode>,
+    /// Configured pack capacity in watt-hours (`> 0` required).
+    pub pack_capacity_wh: Option<u32>,
+    /// Preferred reported battery reading (`0..=100`), if present.
+    pub battery_reported: Option<HorizonBatteryReading>,
+    /// Fallback estimated battery reading (`0..=100`), used only when reported is absent.
+    pub battery_estimated: Option<HorizonBatteryReading>,
+    /// Current monotonic clock time in milliseconds.
+    pub now_ms: u64,
+}
+
+/// Returns true when live non-charging telemetry has a positive pack rating and fresh `0..=100`
+/// battery evidence.
+#[must_use]
+pub fn is_range_learning_eligible(input: HorizonRangeLearningInput) -> bool {
+    if !input.is_live
+        || input.is_stale
+        || input.operating_state == Some(RideOperatingState::Charging)
+        || input.charge_mode == Some(ChargeMode::Charging)
+    {
+        return false;
+    }
+    if input.pack_capacity_wh.is_none_or(|wh| wh == 0) {
+        return false;
+    }
+    let Some(reading) = input.battery_reported.or(input.battery_estimated) else {
+        return false;
+    };
+    if reading.percent > 100 {
+        return false;
+    }
+    let Some(observed_at_ms) = reading.observed_at_ms else {
+        return false;
+    };
+    observed_at_ms <= input.now_ms
+        && input.now_ms.saturating_sub(observed_at_ms) <= RIDE_SESSION_STALE_AFTER.as_milliseconds()
+}
+
+/// Decision for Horizon's estimated-range / thermal-fallback metric slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonRangeSlotDecision {
+    /// Display the estimated range value from the efficiency projection.
+    ShowRange,
+    /// Hide estimated range and restore temperature because an active thermal warning is present.
+    HideForThermalWarning,
+    /// Range learning is eligible, but no range estimate is available yet.
+    LearningEligible,
+    /// Range cannot be shown or learned (stale, disconnected, disabled, charging, missing inputs, or recovering).
+    Unavailable,
+}
+
+/// Inputs for resolving Horizon's estimated-range / thermal-fallback metric slot.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonRangeSlotInput {
+    /// Whether the user preference enables showing estimated range in the final summary slot.
+    pub show_estimated_range: bool,
+    /// Active controller warning, if any.
+    pub warning: Option<RideWarning>,
+    /// Range-learning eligibility inputs.
+    pub learning: HorizonRangeLearningInput,
+    /// Rolling efficiency status, when available.
+    pub efficiency_status: Option<RideEfficiencyStatus>,
+    /// Estimated remaining range in metres, when available.
+    pub estimated_range_meters: Option<u32>,
+}
+
+/// Resolves whether Horizon's final summary slot shows estimated range, hides it for a thermal
+/// warning, indicates learning eligibility, or stays unavailable.
+#[must_use]
+pub fn resolve_horizon_range_slot_decision(
+    input: HorizonRangeSlotInput,
+) -> HorizonRangeSlotDecision {
+    if !input.learning.is_live || input.learning.is_stale || !input.show_estimated_range {
+        return HorizonRangeSlotDecision::Unavailable;
+    }
+    if input.warning.is_some_and(is_thermal_ride_warning) {
+        return HorizonRangeSlotDecision::HideForThermalWarning;
+    }
+    if !is_range_learning_eligible(input.learning) {
+        return HorizonRangeSlotDecision::Unavailable;
+    }
+    match input.efficiency_status {
+        Some(RideEfficiencyStatus::Unavailable | RideEfficiencyStatus::Recovering) => {
+            HorizonRangeSlotDecision::Unavailable
+        }
+        Some(RideEfficiencyStatus::Learning | RideEfficiencyStatus::Ready) | None => {
+            if input.estimated_range_meters.is_some() {
+                HorizonRangeSlotDecision::ShowRange
+            } else {
+                HorizonRangeSlotDecision::LearningEligible
+            }
+        }
+    }
 }
 
 /// Projects signed power and operating conditions to the Horizon track.
@@ -1392,5 +1775,496 @@ mod tests {
             derive_horizon_connection_condition(false, false, true, false, false, true),
             HorizonConnectionCondition::WaitingForData
         );
+    }
+
+    #[test]
+    fn connection_state_resolves_every_variant_and_matches_legacy_flags() {
+        assert_eq!(
+            resolve_horizon_connection_condition(HorizonConnectionState::Demo { is_lost: true }),
+            HorizonConnectionCondition::SignalLost
+        );
+        assert_eq!(
+            resolve_horizon_connection_condition(HorizonConnectionState::Demo { is_lost: false }),
+            HorizonConnectionCondition::Live
+        );
+        assert_eq!(
+            resolve_horizon_connection_condition(HorizonConnectionState::Connecting),
+            HorizonConnectionCondition::Connecting
+        );
+        assert_eq!(
+            resolve_horizon_connection_condition(HorizonConnectionState::Reconnecting),
+            HorizonConnectionCondition::Reconnecting
+        );
+        assert_eq!(
+            resolve_horizon_connection_condition(HorizonConnectionState::Disconnected),
+            HorizonConnectionCondition::SignalLost
+        );
+        assert_eq!(
+            resolve_horizon_connection_condition(HorizonConnectionState::WaitingForData),
+            HorizonConnectionCondition::WaitingForData
+        );
+        assert_eq!(
+            resolve_horizon_connection_condition(HorizonConnectionState::VerifiedTelemetry {
+                is_stale: true
+            }),
+            HorizonConnectionCondition::DataStale
+        );
+        assert_eq!(
+            resolve_horizon_connection_condition(HorizonConnectionState::VerifiedTelemetry {
+                is_stale: false
+            }),
+            HorizonConnectionCondition::Live
+        );
+        for is_demo_lost in [false, true] {
+            for is_demo_active in [false, true] {
+                for is_verified in [false, true] {
+                    for is_connecting in [false, true] {
+                        for has_telemetry in [false, true] {
+                            for is_stale in [false, true] {
+                                let state = HorizonConnectionState::from_legacy_flags(
+                                    is_demo_lost,
+                                    is_demo_active,
+                                    is_verified,
+                                    is_connecting,
+                                    has_telemetry,
+                                    is_stale,
+                                );
+                                assert_eq!(
+                                    derive_horizon_connection_condition(
+                                        is_demo_lost,
+                                        is_demo_active,
+                                        is_verified,
+                                        is_connecting,
+                                        has_telemetry,
+                                        is_stale,
+                                    ),
+                                    resolve_horizon_connection_condition(state)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn margin_severity_covers_all_variants_and_exact_alarm_boundaries() {
+        let base = HorizonMarginInput {
+            headroom_permille: Some(500),
+            alarm_threshold_permille: 200,
+            trend: HeadroomTrend::Steady,
+            is_stale: false,
+            has_active_warning: false,
+        };
+        assert_eq!(
+            resolve_horizon_margin_severity(base),
+            HorizonMarginSeverity::Healthy
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: Some(321),
+                ..base
+            }),
+            HorizonMarginSeverity::Healthy
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: Some(320),
+                ..base
+            }),
+            HorizonMarginSeverity::Caution
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: Some(201),
+                ..base
+            }),
+            HorizonMarginSeverity::Caution
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: Some(200),
+                ..base
+            }),
+            HorizonMarginSeverity::Alarm
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: Some(800),
+                trend: HeadroomTrend::Dipping,
+                ..base
+            }),
+            HorizonMarginSeverity::Caution
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: None,
+                trend: HeadroomTrend::Dipping,
+                ..base
+            }),
+            HorizonMarginSeverity::Unavailable
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: Some(1_000),
+                has_active_warning: true,
+                ..base
+            }),
+            HorizonMarginSeverity::Alarm
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: None,
+                has_active_warning: true,
+                ..base
+            }),
+            HorizonMarginSeverity::Alarm
+        );
+        assert_eq!(
+            resolve_horizon_margin_severity(HorizonMarginInput {
+                headroom_permille: Some(100),
+                has_active_warning: true,
+                is_stale: true,
+                ..base
+            }),
+            HorizonMarginSeverity::Stale
+        );
+    }
+
+    #[test]
+    fn wrist_margin_wear_and_evaluated_alarm_bands() {
+        // Wear fixed <10% / <15% / <25% bands + perimeter ring below 15%.
+        let wear = HorizonWristMarginPolicy::WearBands;
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(99), false, wear),
+            HorizonWristMarginProjection {
+                severity: HorizonMarginSeverity::Alarm,
+                shows_warning_ring: true
+            }
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(100), false, wear),
+            HorizonWristMarginProjection {
+                severity: HorizonMarginSeverity::Caution,
+                shows_warning_ring: true
+            }
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(149), false, wear),
+            HorizonWristMarginProjection {
+                severity: HorizonMarginSeverity::Caution,
+                shows_warning_ring: true
+            }
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(150), false, wear),
+            HorizonWristMarginProjection {
+                severity: HorizonMarginSeverity::Caution,
+                shows_warning_ring: false
+            }
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(249), false, wear),
+            HorizonWristMarginProjection {
+                severity: HorizonMarginSeverity::Caution,
+                shows_warning_ring: false
+            }
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(250), false, wear),
+            HorizonWristMarginProjection {
+                severity: HorizonMarginSeverity::Healthy,
+                shows_warning_ring: false
+            }
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(None, false, wear),
+            HorizonWristMarginProjection {
+                severity: HorizonMarginSeverity::Unavailable,
+                shows_warning_ring: false
+            }
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(50), true, wear),
+            HorizonWristMarginProjection {
+                severity: HorizonMarginSeverity::Stale,
+                shows_warning_ring: false
+            }
+        );
+
+        // Watch evaluated alarm threshold uses inclusive alarm and alarm + 120 boundaries.
+        let evaluated = HorizonWristMarginPolicy::EvaluatedAlarm {
+            alarm_threshold_permille: 200,
+        };
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(200), false, evaluated).severity,
+            HorizonMarginSeverity::Alarm
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(320), false, evaluated).severity,
+            HorizonMarginSeverity::Caution
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(321), false, evaluated).severity,
+            HorizonMarginSeverity::Healthy
+        );
+    }
+
+    #[test]
+    fn wrist_margin_legacy_duty_limit_bands() {
+        // Watch legacy duty-limit fallback floors at <10% critical and <15% caution.
+        let legacy_default = HorizonWristMarginPolicy::LegacyDutyLimit {
+            alarm_limit_percent: None,
+        };
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(99), false, legacy_default).severity,
+            HorizonMarginSeverity::Alarm
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(100), false, legacy_default).severity,
+            HorizonMarginSeverity::Caution
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(149), false, legacy_default).severity,
+            HorizonMarginSeverity::Caution
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(150), false, legacy_default).severity,
+            HorizonMarginSeverity::Healthy
+        );
+        let legacy_eighty = HorizonWristMarginPolicy::LegacyDutyLimit {
+            alarm_limit_percent: Some(80),
+        };
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(199), false, legacy_eighty).severity,
+            HorizonMarginSeverity::Alarm
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(200), false, legacy_eighty).severity,
+            HorizonMarginSeverity::Caution
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(249), false, legacy_eighty).severity,
+            HorizonMarginSeverity::Caution
+        );
+        assert_eq!(
+            resolve_horizon_wrist_margin(Some(250), false, legacy_eighty).severity,
+            HorizonMarginSeverity::Healthy
+        );
+    }
+
+    #[test]
+    fn range_learning_enforces_freshness_and_percent_bounds() {
+        let now = 60_000_u64;
+        let fresh_battery = HorizonBatteryReading {
+            percent: 0,
+            observed_at_ms: Some(now - 2_000),
+        };
+        let base_learning = HorizonRangeLearningInput {
+            is_live: true,
+            is_stale: false,
+            operating_state: Some(RideOperatingState::Riding),
+            charge_mode: Some(ChargeMode::NotCharging),
+            pack_capacity_wh: Some(900),
+            battery_reported: Some(fresh_battery),
+            battery_estimated: None,
+            now_ms: now,
+        };
+        assert!(is_range_learning_eligible(base_learning));
+        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: Some(HorizonBatteryReading {
+                percent: 100,
+                observed_at_ms: Some(now),
+            }),
+            ..base_learning
+        }));
+        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: Some(HorizonBatteryReading {
+                percent: 101,
+                observed_at_ms: Some(now),
+            }),
+            ..base_learning
+        }));
+        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now - 2_001),
+            }),
+            battery_estimated: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now),
+            }),
+            ..base_learning
+        }));
+        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: None,
+            battery_estimated: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now),
+            }),
+            ..base_learning
+        }));
+        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now + 1),
+            }),
+            ..base_learning
+        }));
+        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
+            pack_capacity_wh: Some(0),
+            ..base_learning
+        }));
+        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
+            operating_state: Some(RideOperatingState::Charging),
+            ..base_learning
+        }));
+        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
+            charge_mode: Some(ChargeMode::Charging),
+            ..base_learning
+        }));
+    }
+
+    #[test]
+    fn range_slot_decision_enforces_thermal_and_preference_overrides() {
+        let now = 60_000_u64;
+        let base_learning = HorizonRangeLearningInput {
+            is_live: true,
+            is_stale: false,
+            operating_state: Some(RideOperatingState::Riding),
+            charge_mode: Some(ChargeMode::NotCharging),
+            pack_capacity_wh: Some(900),
+            battery_reported: Some(HorizonBatteryReading {
+                percent: 0,
+                observed_at_ms: Some(now - 2_000),
+            }),
+            battery_estimated: None,
+            now_ms: now,
+        };
+        let base_slot = HorizonRangeSlotInput {
+            show_estimated_range: true,
+            warning: None,
+            learning: base_learning,
+            efficiency_status: Some(RideEfficiencyStatus::Ready),
+            estimated_range_meters: Some(18_500),
+        };
+        assert_eq!(
+            resolve_horizon_range_slot_decision(base_slot),
+            HorizonRangeSlotDecision::ShowRange
+        );
+        assert_eq!(
+            resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                efficiency_status: Some(RideEfficiencyStatus::Learning),
+                estimated_range_meters: Some(12_000),
+                ..base_slot
+            }),
+            HorizonRangeSlotDecision::ShowRange
+        );
+        assert_eq!(
+            resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                efficiency_status: Some(RideEfficiencyStatus::Learning),
+                estimated_range_meters: None,
+                ..base_slot
+            }),
+            HorizonRangeSlotDecision::LearningEligible
+        );
+        assert_eq!(
+            resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                efficiency_status: None,
+                estimated_range_meters: None,
+                ..base_slot
+            }),
+            HorizonRangeSlotDecision::LearningEligible
+        );
+        assert_eq!(
+            resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                efficiency_status: Some(RideEfficiencyStatus::Recovering),
+                estimated_range_meters: None,
+                ..base_slot
+            }),
+            HorizonRangeSlotDecision::Unavailable
+        );
+        assert_eq!(
+            resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                show_estimated_range: false,
+                ..base_slot
+            }),
+            HorizonRangeSlotDecision::Unavailable
+        );
+        assert_eq!(
+            resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                learning: HorizonRangeLearningInput {
+                    is_stale: true,
+                    ..base_learning
+                },
+                warning: Some(RideWarning::MosfetTemperature),
+                ..base_slot
+            }),
+            HorizonRangeSlotDecision::Unavailable
+        );
+    }
+
+    #[test]
+    fn range_slot_decision_hides_only_for_thermal_warnings() {
+        let now = 60_000_u64;
+        let base_slot = HorizonRangeSlotInput {
+            show_estimated_range: true,
+            warning: None,
+            learning: HorizonRangeLearningInput {
+                is_live: true,
+                is_stale: false,
+                operating_state: Some(RideOperatingState::Riding),
+                charge_mode: Some(ChargeMode::NotCharging),
+                pack_capacity_wh: Some(900),
+                battery_reported: Some(HorizonBatteryReading {
+                    percent: 0,
+                    observed_at_ms: Some(now - 2_000),
+                }),
+                battery_estimated: None,
+                now_ms: now,
+            },
+            efficiency_status: Some(RideEfficiencyStatus::Ready),
+            estimated_range_meters: Some(18_500),
+        };
+
+        for thermal in [
+            RideWarning::MosfetTemperature,
+            RideWarning::MotorTemperature,
+            RideWarning::TemperaturePushback,
+        ] {
+            assert!(is_thermal_ride_warning(thermal));
+            assert_eq!(
+                resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                    warning: Some(thermal),
+                    ..base_slot
+                }),
+                HorizonRangeSlotDecision::HideForThermalWarning
+            );
+        }
+
+        for unrelated in [
+            RideWarning::None,
+            RideWarning::LowVoltage,
+            RideWarning::HighVoltage,
+            RideWarning::Current,
+            RideWarning::DutyPushback,
+            RideWarning::SpeedPushback,
+            RideWarning::Wheelslip,
+            RideWarning::Sensors,
+            RideWarning::LowBattery,
+            RideWarning::Error,
+            RideWarning::BmsConnection,
+            RideWarning::Unknown,
+        ] {
+            assert!(!is_thermal_ride_warning(unrelated));
+            assert_eq!(
+                resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                    warning: Some(unrelated),
+                    ..base_slot
+                }),
+                HorizonRangeSlotDecision::ShowRange
+            );
+        }
     }
 }

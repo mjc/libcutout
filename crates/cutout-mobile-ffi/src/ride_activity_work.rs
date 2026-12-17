@@ -389,6 +389,50 @@ pub struct MobileRideQuantityDisplayDto {
     pub unit: MobileRideDisplayUnitDto,
 }
 
+/// Unit selected for extended ride and telemetry display quantities.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileRideTelemetryDisplayUnitDto {
+    /// Watt-hours.
+    WattHours,
+    /// Feet.
+    Feet,
+    /// Metres.
+    Metres,
+    /// Watts.
+    Watts,
+    /// Kilowatts.
+    Kilowatts,
+    /// Volts.
+    Volts,
+    /// Amperes.
+    Amps,
+    /// Degrees Celsius.
+    DegreesCelsius,
+    /// Degrees of angle.
+    Degrees,
+    /// Standard gravity (`g`).
+    GravityG,
+    /// Watt-hours per mile.
+    WattHoursPerMile,
+    /// Watt-hours per kilometre.
+    WattHoursPerKilometre,
+}
+
+/// Rounded telemetry or analytics quantity with its canonical unit symbol.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideTelemetryDisplayDto {
+    /// Canonical decimal text, including sign and a `.` decimal point.
+    pub text: String,
+    /// Canonical unit symbol corresponding to `unit`.
+    pub unit_symbol: String,
+    /// Signed integer of the last displayed digit.
+    pub scaled: i64,
+    /// Digits after the decimal point. Zero means `text` is an integer.
+    pub fraction_digits: u8,
+    /// Typed unit already applied to `text` and `scaled`.
+    pub unit: MobileRideTelemetryDisplayUnitDto,
+}
+
 /// One displayed pack current. A pack index is present only for paired values.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct MobileDisplayedPackCurrentDto {
@@ -476,6 +520,132 @@ pub fn ride_permille_percent_label(permille: i64) -> MobileRideQuantityDisplayDt
 #[uniffi::export]
 pub fn ride_duration_text(milliseconds: u64) -> String {
     cutout_core::ride_duration_text(milliseconds)
+}
+
+fn telemetry_display_dto(
+    value: cutout_core::RideTelemetryDisplay,
+) -> MobileRideTelemetryDisplayDto {
+    let unit = match value.unit {
+        cutout_core::RideTelemetryDisplayUnit::WattHours => {
+            MobileRideTelemetryDisplayUnitDto::WattHours
+        }
+        cutout_core::RideTelemetryDisplayUnit::Feet => MobileRideTelemetryDisplayUnitDto::Feet,
+        cutout_core::RideTelemetryDisplayUnit::Metres => MobileRideTelemetryDisplayUnitDto::Metres,
+        cutout_core::RideTelemetryDisplayUnit::Watts => MobileRideTelemetryDisplayUnitDto::Watts,
+        cutout_core::RideTelemetryDisplayUnit::Kilowatts => {
+            MobileRideTelemetryDisplayUnitDto::Kilowatts
+        }
+        cutout_core::RideTelemetryDisplayUnit::Volts => MobileRideTelemetryDisplayUnitDto::Volts,
+        cutout_core::RideTelemetryDisplayUnit::Amps => MobileRideTelemetryDisplayUnitDto::Amps,
+        cutout_core::RideTelemetryDisplayUnit::DegreesCelsius => {
+            MobileRideTelemetryDisplayUnitDto::DegreesCelsius
+        }
+        cutout_core::RideTelemetryDisplayUnit::Degrees => {
+            MobileRideTelemetryDisplayUnitDto::Degrees
+        }
+        cutout_core::RideTelemetryDisplayUnit::GravityG => {
+            MobileRideTelemetryDisplayUnitDto::GravityG
+        }
+        cutout_core::RideTelemetryDisplayUnit::WattHoursPerMile => {
+            MobileRideTelemetryDisplayUnitDto::WattHoursPerMile
+        }
+        cutout_core::RideTelemetryDisplayUnit::WattHoursPerKilometre => {
+            MobileRideTelemetryDisplayUnitDto::WattHoursPerKilometre
+        }
+    };
+    MobileRideTelemetryDisplayDto {
+        text: value.text,
+        unit_symbol: value.unit_symbol.to_owned(),
+        scaled: value.scaled,
+        fraction_digits: value.fraction_digits,
+        unit,
+    }
+}
+
+/// Unsigned energy in watt-hours with one fractional digit, from microwatt-hours.
+#[must_use]
+#[uniffi::export]
+pub fn ride_energy_wh_display(microwatt_hours: u64) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_energy_wh_display(microwatt_hours))
+}
+
+/// Signed energy delta in watt-hours with one fractional digit (`+`, `-`, or `0.0`), without
+/// overflowing `i64::MIN`.
+#[must_use]
+#[uniffi::export]
+pub fn ride_signed_energy_wh_display(microwatt_hours: i64) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_signed_energy_wh_display(microwatt_hours))
+}
+
+/// Elevation in whole feet or whole metres from millimetres.
+#[must_use]
+#[uniffi::export]
+pub fn ride_elevation_display_for_units(
+    millimetres: u64,
+    use_metric_units: bool,
+) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_elevation_display_for_units(
+        millimetres,
+        use_metric_units,
+    ))
+}
+
+/// Horizon power flow formatting: whole watts below 1 kW (`< 1_000_000 mW`) and two-decimal
+/// kilowatts at or above 1 kW, using the Horizon minus sign (`−`) for negative rounded values.
+#[must_use]
+#[uniffi::export]
+pub fn ride_horizon_power_flow_display(milliwatts: i64) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_horizon_power_flow_display(milliwatts))
+}
+
+/// Voltage in volts with one fractional digit, from millivolts.
+#[must_use]
+#[uniffi::export]
+pub fn ride_voltage_display(millivolts: i32) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_voltage_display(millivolts))
+}
+
+/// Current in amperes with one fractional digit, from milliamperes.
+#[must_use]
+#[uniffi::export]
+pub fn ride_current_display(milliamps: i32) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_current_display(milliamps))
+}
+
+/// Temperature in whole degrees Celsius, from millicelsius.
+#[must_use]
+#[uniffi::export]
+pub fn ride_temperature_display(millicelsius: i32) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_temperature_display(millicelsius))
+}
+
+/// Angle in degrees with one fractional digit, from millidegrees.
+#[must_use]
+#[uniffi::export]
+pub fn ride_angle_display(millidegrees: i32) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_angle_display(millidegrees))
+}
+
+/// Acceleration in `g` with two fractional digits, from milli-g.
+#[must_use]
+#[uniffi::export]
+pub fn ride_accel_g_display(milli_g: i32) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_accel_g_display(milli_g))
+}
+
+/// Efficiency in watt-hours per mile or kilometre with one fractional digit, from tenths.
+#[must_use]
+#[uniffi::export]
+pub fn ride_efficiency_display_for_units(
+    wh_per_mile_tenths: u32,
+    wh_per_km_tenths: u32,
+    use_metric_units: bool,
+) -> MobileRideTelemetryDisplayDto {
+    telemetry_display_dto(cutout_core::ride_efficiency_display_for_units(
+        wh_per_mile_tenths,
+        wh_per_km_tenths,
+        use_metric_units,
+    ))
 }
 
 /// Telemetry is fresh only inside the shared two-second receipt window.
@@ -1221,5 +1391,36 @@ mod tests {
         );
         assert_eq!(paired.len(), 1);
         assert_eq!(paired[0].pack_index, Some(1));
+
+        let energy = ride_energy_wh_display(1_000_000);
+        assert_eq!(energy.text, "1.0");
+        assert_eq!(energy.unit_symbol, "Wh");
+        assert_eq!(energy.unit, MobileRideTelemetryDisplayUnitDto::WattHours);
+        assert_eq!(ride_signed_energy_wh_display(500_000).text, "+0.5");
+        assert_eq!(ride_signed_energy_wh_display(-500_000).text, "-0.5");
+        assert_eq!(ride_signed_energy_wh_display(0).text, "0.0");
+        assert_eq!(
+            ride_signed_energy_wh_display(i64::MIN).text,
+            "-9223372036854.8"
+        );
+        assert_eq!(
+            ride_elevation_display_for_units(304_800, false).unit,
+            MobileRideTelemetryDisplayUnitDto::Feet
+        );
+        assert_eq!(ride_elevation_display_for_units(180_500, true).text, "181");
+        assert_eq!(ride_horizon_power_flow_display(-640_000).text, "−640");
+        assert_eq!(
+            ride_horizon_power_flow_display(1_420_000).unit,
+            MobileRideTelemetryDisplayUnitDto::Kilowatts
+        );
+        assert_eq!(ride_voltage_display(84_000).text, "84.0");
+        assert_eq!(ride_current_display(45_300).text, "45.3");
+        assert_eq!(ride_temperature_display(41_000).text, "41");
+        assert_eq!(ride_angle_display(12_300).text, "12.3");
+        assert_eq!(ride_accel_g_display(520).text, "0.52");
+        assert_eq!(
+            ride_efficiency_display_for_units(296, 184, true).unit_symbol,
+            "Wh/km"
+        );
     }
 }

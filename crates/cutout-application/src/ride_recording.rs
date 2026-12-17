@@ -12,7 +12,7 @@ pub use verified_connection::{
 };
 
 use crate::music::observation_admission::StopFence;
-use cutout_core::{BatteryCurrent, Measured, RideOperatingState, Voltage};
+use cutout_core::{BatteryCurrent, ChargeMode, Measured, RideOperatingState, Voltage};
 use cutout_music::MusicHistoryPolicy;
 use cutout_ride_maps::{
     AdmittedLocationSample, LocationAdmission, LocationRecordingDecision, MonotonicMilliseconds,
@@ -70,6 +70,126 @@ pub struct VerifiedRideVehicle {
     pub platform_identifier: String,
     /// Connection generation that authenticated this frame's source.
     pub connection_generation: u64,
+}
+
+/// Pack identity attributes and clocks passed to [`build_verified_measurement_input`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VerifiedMeasurementMetadata<'a> {
+    /// Wheel model identifier used in the pack identity fingerprint.
+    pub model: &'a str,
+    /// Battery pack series cell count (`0` when unknown).
+    pub series_cells: u16,
+    /// Rated battery pack energy in watt-hours (`0` when unknown).
+    pub rated_capacity_wh: u32,
+    /// Battery setup revision number (`0` when unset).
+    pub pack_revision: u64,
+    /// Monotonic sample reference clock in milliseconds.
+    pub at_ms: u64,
+    /// Wall-clock Unix timestamp in milliseconds attached to persisted evidence.
+    pub wall_clock_ms: u64,
+}
+
+/// Builds durable measurement evidence from verified telemetry and its source identity.
+///
+/// Freshness, numeric bounds, operating-state resolution, and pack fingerprint construction
+/// are shared application decisions. The caller supplies both clocks so this remains deterministic
+/// and independent of a platform runtime.
+#[must_use]
+pub fn build_verified_measurement_input(
+    verified_vehicle: VerifiedRideVehicle,
+    metadata: VerifiedMeasurementMetadata<'_>,
+    telemetry: &cutout_core::TelemetrySnapshot,
+) -> Option<RideVerifiedMeasurementInput> {
+    let VerifiedMeasurementMetadata {
+        model,
+        series_cells,
+        rated_capacity_wh,
+        pack_revision,
+        at_ms,
+        wall_clock_ms,
+    } = metadata;
+    let is_fresh = |observed: Option<cutout_core::MonotonicTimestamp>| {
+        observed.is_some_and(|timestamp| {
+            timestamp.get() <= at_ms
+                && at_ms.saturating_sub(timestamp.get())
+                    <= cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS
+        })
+    };
+    let fresh_delta = is_fresh(telemetry.at_ms);
+    let voltage = telemetry
+        .voltage
+        .filter(|_| is_fresh(telemetry.voltage_observed_at_ms));
+    let battery_current = telemetry
+        .battery_current
+        .filter(|_| is_fresh(telemetry.battery_current_observed_at_ms));
+    let pwm_permille = telemetry
+        .pwm
+        .filter(|_| is_fresh(telemetry.pwm_observed_at_ms))
+        .map(|pwm| pwm.value.as_permille().unsigned_abs())
+        .filter(|pwm| *pwm <= 1_000);
+    let wheel_speed_mm_per_s = telemetry
+        .speed
+        .filter(|_| is_fresh(telemetry.speed_observed_at_ms))
+        .map(|speed| speed.value.as_millimetres_per_second());
+    let phase_current_ma = telemetry
+        .motor_current
+        .filter(|_| fresh_delta)
+        .map(|current| current.value.as_milliamps());
+    let battery_percent = telemetry
+        .battery_level_reported
+        .filter(|_| is_fresh(telemetry.battery_level_reported_observed_at_ms()))
+        .or_else(|| {
+            telemetry
+                .battery_level_estimated
+                .filter(|_| is_fresh(telemetry.battery_level_estimated_observed_at_ms()))
+        })
+        .map(|level| level.value.as_percent())
+        .filter(|percent| *percent <= 100);
+
+    let (operating_state, resolved_charge) = RideOperatingState::resolve_fresh(
+        fresh_delta.then_some(telemetry.operating_state).flatten(),
+        fresh_delta
+            .then_some(telemetry.charge_mode.map(|measured| measured.value))
+            .flatten(),
+        telemetry.speed.map(|speed| speed.value),
+        telemetry.speed_observed_at_ms,
+        Some(cutout_core::MonotonicTimestamp::new(at_ms)),
+    );
+    let charger_connected = match resolved_charge {
+        Some(ChargeMode::Charging) => Some(true),
+        Some(ChargeMode::NotCharging) => Some(false),
+        Some(ChargeMode::Unknown) | None => None,
+    };
+
+    if voltage.is_none()
+        && battery_current.is_none()
+        && pwm_permille.is_none()
+        && wheel_speed_mm_per_s.is_none()
+        && phase_current_ma.is_none()
+        && battery_percent.is_none()
+        && charger_connected.is_none()
+    {
+        return None;
+    }
+
+    let pack_identity =
+        (!model.is_empty() || series_cells > 0 || rated_capacity_wh > 0 || pack_revision > 0)
+            .then(|| format!("{model}:{series_cells}s:{rated_capacity_wh}wh:r{pack_revision}"));
+
+    Some(RideVerifiedMeasurementInput {
+        verified_vehicle,
+        pack_identity,
+        monotonic_ms: at_ms,
+        wall_clock_ms,
+        voltage,
+        battery_current,
+        operating_state,
+        charger_connected,
+        phase_current_ma,
+        pwm_permille,
+        wheel_speed_mm_per_s,
+        battery_percent,
+    })
 }
 
 /// Wheel speed and its original logical source timestamp.
@@ -408,7 +528,7 @@ impl RideLocationAdmission {
             | Self::AcceptedInMemory { .. }
             | Self::ClockOnly
             | Self::Parked => true,
-            _ => false,
+            Self::MotionHistoryRetired | Self::QueueFull | Self::Rejected(_) => false,
         }
     }
 }
@@ -617,11 +737,14 @@ impl RideRecordingApplication {
             .recorder
             .state()
             .is_some_and(|lifecycle| match lifecycle {
+                RideLifecycleState::Draft
+                | RideLifecycleState::Active
+                | RideLifecycleState::Paused
+                | RideLifecycleState::Imported => true,
                 RideLifecycleState::Stopped
                 | RideLifecycleState::Interrupted
                 | RideLifecycleState::Saved
                 | RideLifecycleState::Discarded => false,
-                _ => true,
             })
         {
             return Err(RideRecordingError::InvalidTransition);
@@ -2113,8 +2236,10 @@ fn restore_projection(
 mod tests {
     use super::{
         PendingLiveRideCreation, PendingRideLifecycleTransition, RideMapRecorder,
-        RideRecordingApplication, RideRecordingError,
+        RideRecordingApplication, RideRecordingError, VerifiedMeasurementMetadata,
+        VerifiedRideVehicle, build_verified_measurement_input,
     };
+    use cutout_core::{DutyCycle, Measured, MonotonicTimestamp, TelemetrySnapshot};
     use cutout_ride_maps::{
         Coordinate, LocationAdmission, LocationSample, LocationSource, MonotonicMilliseconds,
         RideEvent, RideLifecycleState, WallClockUnixMilliseconds,
@@ -2131,6 +2256,69 @@ mod tests {
             std::process::id(),
             Uuid::new_v4()
         ))
+    }
+
+    #[test]
+    fn verified_measurement_extractor_enforces_freshness_pwm_bounds_and_pack_identity() {
+        let at_ms = 10_000;
+        let timestamp = MonotonicTimestamp::new(at_ms);
+        let telemetry = TelemetrySnapshot {
+            at_ms: Some(timestamp),
+            pwm_observed_at_ms: Some(timestamp),
+            pwm: Some(Measured::reported(DutyCycle::from_permille(-1_000))),
+            ..TelemetrySnapshot::default()
+        };
+
+        let verified_vehicle = VerifiedRideVehicle {
+            platform_identifier: "wheel-1".to_owned(),
+            connection_generation: 7,
+        };
+        let measurement = build_verified_measurement_input(
+            verified_vehicle.clone(),
+            VerifiedMeasurementMetadata {
+                model: "Model X",
+                series_cells: 20,
+                rated_capacity_wh: 1_200,
+                pack_revision: 3,
+                at_ms,
+                wall_clock_ms: 1_700_000_000_000,
+            },
+            &telemetry,
+        )
+        .expect("fresh in-range PWM is recordable");
+        assert_eq!(measurement.pwm_permille, Some(1_000));
+        assert_eq!(
+            measurement.pack_identity.as_deref(),
+            Some("Model X:20s:1200wh:r3")
+        );
+
+        let empty_metadata = VerifiedMeasurementMetadata {
+            model: "",
+            series_cells: 0,
+            rated_capacity_wh: 0,
+            pack_revision: 0,
+            at_ms,
+            wall_clock_ms: 1_700_000_000_000,
+        };
+        let stale = TelemetrySnapshot {
+            pwm_observed_at_ms: Some(MonotonicTimestamp::new(
+                at_ms.saturating_sub(cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS + 1),
+            )),
+            ..telemetry
+        };
+        assert!(
+            build_verified_measurement_input(verified_vehicle.clone(), empty_metadata, &stale)
+                .is_none()
+        );
+
+        let out_of_range = TelemetrySnapshot {
+            pwm: Some(Measured::reported(DutyCycle::from_permille(1_001))),
+            ..telemetry
+        };
+        assert!(
+            build_verified_measurement_input(verified_vehicle, empty_metadata, &out_of_range)
+                .is_none()
+        );
     }
 
     #[test]

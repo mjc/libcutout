@@ -64,7 +64,10 @@ pub use summary::{
     distance_between, distance_between_millimetres,
 };
 mod share_privacy;
-pub use share_privacy::{ShareRouteIndex, ShareRoutePoint, ShareRouteZone, trim_shared_route};
+pub use share_privacy::{
+    SHARE_ROUTE_RADII_M, ShareRouteIndex, ShareRoutePoint, ShareRouteZone, TrimmedSharedRoute,
+    build_route_geojson, trim_shared_route, trimmed_shared_route,
+};
 mod recording;
 pub use recording::{
     BackgroundGapCount, ClockOnlyLocationObservation, LocationRecordingDecision,

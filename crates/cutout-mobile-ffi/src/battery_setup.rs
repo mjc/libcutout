@@ -23,6 +23,7 @@ pub struct MobileBatteryVariantDto {
 
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileBatterySetupDto {
+    /// Revision used by setup edits as their expected configuration revision.
     pub revision: u64,
     pub source: MobileBatteryCapacitySourceDto,
     pub capacity_wh: Option<u32>,
@@ -32,6 +33,7 @@ pub struct MobileBatterySetupDto {
     pub candidates: Vec<MobileBatteryVariantDto>,
     pub needs_review: bool,
     pub can_edit: bool,
+    /// Compatibility alias of `revision`; existing Swift and Kotlin callers still read this field.
     pub pack_revision: u64,
     pub selected_variant_id: Option<String>,
     pub confirmed_series_cells: Option<u16>,

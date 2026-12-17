@@ -1,9 +1,14 @@
 //! Privacy trimming for routes prepared for sharing.
 
+use std::fmt::Write as _;
+
 use crate::Coordinate;
 
 const EARTH_RADIUS_METRES: f64 = 6_371_000.0;
 const ARC_EPSILON_RADIANS: f64 = 1.0e-10;
+
+/// Endpoint protection radii offered by the native share controls, in metres.
+pub const SHARE_ROUTE_RADII_M: [u32; 4] = [200, 100, 500, 1_000];
 
 /// A route point considered by the share privacy policy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +39,97 @@ pub struct ShareRouteIndex {
     pub index: usize,
     /// Whether the retained point remains connected to its original predecessor.
     pub connected_to_previous: bool,
+}
+
+/// Privacy-filtered route points and the matching `GeoJSON` export, when shareable lines remain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrimmedSharedRoute {
+    /// Points used by both the preview and export.
+    pub points: Vec<ShareRoutePoint>,
+    /// A `GeoJSON` `MultiLineString` containing only connected retained points.
+    pub geo_json: Option<String>,
+}
+
+/// Trims a full route and builds preview points and `GeoJSON` from the same retained lines.
+///
+/// Isolated retained points are omitted because they cannot form a route segment. The original
+/// continuity boundaries are preserved, so disjoint source segments remain separate lines.
+#[must_use]
+pub fn trimmed_shared_route(
+    points: &[ShareRoutePoint],
+    radius_m: u32,
+    zones: &[ShareRouteZone],
+) -> TrimmedSharedRoute {
+    let visible = trim_shared_route(points, radius_m, zones);
+    let mut lines = Vec::<Vec<[f64; 2]>>::new();
+    let mut preview = Vec::new();
+
+    for (position, kept) in visible.iter().enumerate() {
+        if !kept.connected_to_previous {
+            let starts_line = visible
+                .get(position + 1)
+                .is_some_and(|next| next.connected_to_previous);
+            if !starts_line {
+                continue;
+            }
+            lines.push(Vec::new());
+        }
+        let Some(point) = points.get(kept.index).copied() else {
+            continue;
+        };
+        if let Some(line) = lines.last_mut() {
+            let retained = ShareRoutePoint {
+                connected_to_previous: kept.connected_to_previous,
+                ..point
+            };
+            line.push([retained.longitude_degrees, retained.latitude_degrees]);
+            preview.push(retained);
+        }
+    }
+
+    let geo_json = build_route_geojson(&lines);
+    TrimmedSharedRoute {
+        points: preview,
+        geo_json,
+    }
+}
+
+/// Serializes connected route lines as a `GeoJSON` `MultiLineString`.
+#[must_use]
+pub fn build_route_geojson(lines: &[Vec<[f64; 2]>]) -> Option<String> {
+    if lines.is_empty()
+        || lines.iter().any(|line| {
+            line.len() < 2
+                || line.iter().any(|coordinate| {
+                    let [longitude, latitude] = *coordinate;
+                    !longitude.is_finite()
+                        || !latitude.is_finite()
+                        || !(-180.0..=180.0).contains(&longitude)
+                        || !(-90.0..=90.0).contains(&latitude)
+                })
+        })
+    {
+        return None;
+    }
+
+    let mut json = String::from(r#"{"type":"MultiLineString","coordinates":["#);
+    for (line_index, line) in lines.iter().enumerate() {
+        if line_index > 0 {
+            json.push(',');
+        }
+        json.push('[');
+        for (point_index, [longitude, latitude]) in line.iter().enumerate() {
+            if point_index > 0 {
+                json.push(',');
+            }
+            let lon = if *longitude == 0.0 { 0.0 } else { *longitude };
+            let lat = if *latitude == 0.0 { 0.0 } else { *latitude };
+            let _ = write!(json, "[{lon:?},{lat:?}]");
+        }
+        json.push(']');
+    }
+    json.push_str("]}");
+    Some(json)
 }
 
 /// Returns route points that can be shared without exposing protected locations.
@@ -207,7 +303,10 @@ fn subtract(first: [f64; 3], second: [f64; 3]) -> [f64; 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::{ShareRouteIndex, ShareRoutePoint, ShareRouteZone, trim_shared_route};
+    use super::{
+        SHARE_ROUTE_RADII_M, ShareRouteIndex, ShareRoutePoint, ShareRouteZone, build_route_geojson,
+        trim_shared_route, trimmed_shared_route,
+    };
 
     fn point(latitude_degrees: f64, longitude_degrees: f64) -> ShareRoutePoint {
         ShareRoutePoint {
@@ -350,5 +449,72 @@ mod tests {
             radius_m: 0,
         };
         assert_eq!(trim_shared_route(&valid, 10, &[zero_radius_zone]), []);
+    }
+
+    #[test]
+    fn shared_projection_keeps_preview_and_geojson_lines_in_sync() {
+        assert_eq!(SHARE_ROUTE_RADII_M, [200, 100, 500, 1_000]);
+        let mut route = [
+            point(0.0, 0.0),
+            point(0.0, 0.01),
+            point(0.0, 0.02),
+            point(0.0, 0.03),
+            point(0.0, 0.04),
+            point(0.0, 0.05),
+            point(0.0, 0.06),
+            point(0.0, 0.07),
+        ];
+        route[5].connected_to_previous = false;
+        let zone = ShareRouteZone {
+            latitude_degrees: 0.0,
+            longitude_degrees: 0.03,
+            radius_m: 200,
+        };
+
+        let result = trimmed_shared_route(&route, SHARE_ROUTE_RADII_M[0], &[zone]);
+        assert_eq!(
+            result.points,
+            [(0.01, false), (0.02, true), (0.05, false), (0.06, true)].map(
+                |(longitude_degrees, connected_to_previous)| ShareRoutePoint {
+                    connected_to_previous,
+                    ..point(0.0, longitude_degrees)
+                }
+            )
+        );
+        let file: serde_json::Value = serde_json::from_str(
+            result
+                .geo_json
+                .as_deref()
+                .expect("retained lines have a GeoJSON file"),
+        )
+        .expect("GeoJSON is valid");
+        assert_eq!(
+            file,
+            serde_json::json!({
+                "type": "MultiLineString",
+                "coordinates": [[[0.01, 0.0], [0.02, 0.0]], [[0.05, 0.0], [0.06, 0.0]]]
+            })
+        );
+    }
+
+    #[test]
+    fn geojson_builder_omits_empty_route_geometry() {
+        assert_eq!(build_route_geojson(&[]), None);
+        assert_eq!(build_route_geojson(&[vec![[1.0, 2.0]]]), None);
+        assert_eq!(
+            build_route_geojson(&[vec![[f64::NAN, 2.0], [3.0, 4.0]]]),
+            None
+        );
+        let geo_json = build_route_geojson(&[vec![[1.0, 2.0], [3.0, 4.0]]])
+            .expect("non-empty route lines have a GeoJSON file");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&geo_json).expect("GeoJSON serialization parses");
+        assert_eq!(
+            parsed,
+            serde_json::json!({
+                "type": "MultiLineString",
+                "coordinates": [[[1.0, 2.0], [3.0, 4.0]]]
+            })
+        );
     }
 }

@@ -1,7 +1,9 @@
 //! Location-only projection for the share preview, outgoing route and video overlay.
 //! A private ride export (including listening history) is never a share payload.
 
-use cutout_ride_maps::{ShareRoutePoint, ShareRouteZone, trim_shared_route};
+use cutout_ride_maps::{
+    SHARE_ROUTE_RADII_M, ShareRoutePoint, ShareRouteZone, trimmed_shared_route,
+};
 
 /// A WGS84 position. A false continuity flag always starts a new line.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -31,7 +33,7 @@ pub struct MobileSharedRideRouteDto {
 #[uniffi::export]
 #[must_use]
 pub fn mobile_share_route_radii_m() -> Vec<u32> {
-    vec![200, 100, 500, 1_000]
+    SHARE_ROUTE_RADII_M.to_vec()
 }
 
 /// Project the entire ordered route before sharing. Never run on just a viewport.
@@ -62,36 +64,18 @@ pub fn mobile_shared_ride_route(
             radius_m: p.radius_m,
         })
         .collect();
-    let visible = trim_shared_route(&source, radius_m, &areas);
-    let mut lines = Vec::<Vec<[f64; 2]>>::new();
-    let mut preview = Vec::new();
-    for (index, kept) in visible.iter().enumerate() {
-        if !kept.connected_to_previous {
-            // Suppress isolated dots. They cannot form a shareable route.
-            if !visible
-                .get(index + 1)
-                .is_some_and(|next| next.connected_to_previous)
-            {
-                continue;
-            }
-            lines.push(Vec::new());
-        }
-        if let Some(line) = lines.last_mut() {
-            let mut point = points[kept.index];
-            point.connected_to_previous = kept.connected_to_previous;
-            line.push([point.longitude_degrees, point.latitude_degrees]);
-            preview.push(point);
-        }
-    }
-    let geo_json = (!lines.is_empty()).then(|| {
-        serde_json::json!({
-            "type": "MultiLineString", "coordinates": lines
-        })
-        .to_string()
-    });
+    let route = trimmed_shared_route(&source, radius_m, &areas);
     MobileSharedRideRouteDto {
-        points: preview,
-        geo_json,
+        points: route
+            .points
+            .into_iter()
+            .map(|point| MobileShareRoutePointDto {
+                latitude_degrees: point.latitude_degrees,
+                longitude_degrees: point.longitude_degrees,
+                connected_to_previous: point.connected_to_previous,
+            })
+            .collect(),
+        geo_json: route.geo_json,
     }
 }
 

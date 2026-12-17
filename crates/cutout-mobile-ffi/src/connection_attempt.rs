@@ -1,9 +1,9 @@
 //! Immutable connection admission through the existing session-state mutex.
 
-use cutout_application::ride_recording::{RideVerifiedMeasurementInput, VerifiedRideVehicle};
+use cutout_application::ride_recording::build_verified_measurement_input;
 use cutout_core::{
-    ChargeMode, ConnectionAttemptSnapshot, ConnectionAttemptToken, ConnectionReadiness,
-    ConnectionRetryDecision, ConnectionTransportState, RideOperatingState,
+    ConnectionAttemptSnapshot, ConnectionAttemptToken, ConnectionReadiness,
+    ConnectionRetryDecision, ConnectionTransportState,
 };
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -361,14 +361,25 @@ impl CutoutSessionStateHandle {
                 })
                 .unwrap_or(0);
             let revision = battery_setup.as_ref().map_or(0, |setup| setup.revision);
-            let pack_identity = (!model.is_empty() || series > 0 || rated_wh > 0 || revision > 0)
-                .then(|| format!("{model}:{series}s:{rated_wh}wh:r{revision}"));
+            let wall_clock_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+                .unwrap_or(0);
             let measurement = telemetry.as_ref().and_then(|telemetry| {
                 build_verified_measurement_input(
-                    verified.platform_identifier().to_owned(),
-                    verified.generation(),
-                    pack_identity,
-                    at_ms,
+                    cutout_application::ride_recording::VerifiedRideVehicle {
+                        platform_identifier: verified.platform_identifier().to_owned(),
+                        connection_generation: verified.generation(),
+                    },
+                    cutout_application::ride_recording::VerifiedMeasurementMetadata {
+                        model,
+                        series_cells: u16::from(series),
+                        rated_capacity_wh: rated_wh,
+                        pack_revision: revision,
+                        at_ms,
+                        wall_clock_ms,
+                    },
                     telemetry,
                 )
             });
@@ -451,102 +462,6 @@ pub fn aggregate_write_dispositions(
 #[must_use]
 pub fn protocol_detection_response_timeout_ms() -> u64 {
     cutout_core::DeviceIdentityState::PROBE_RESPONSE_TIMEOUT.as_milliseconds()
-}
-
-fn build_verified_measurement_input(
-    platform_identifier: String,
-    connection_generation: u64,
-    pack_identity: Option<String>,
-    at_ms: u64,
-    telemetry: &cutout_core::TelemetrySnapshot,
-) -> Option<RideVerifiedMeasurementInput> {
-    let freshness_window_ms = cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS;
-    let is_fresh = |observed: Option<MonotonicTimestamp>| {
-        observed.is_some_and(|ts| {
-            ts.get() <= at_ms && at_ms.saturating_sub(ts.get()) <= freshness_window_ms
-        })
-    };
-    let fresh_delta = is_fresh(telemetry.at_ms);
-
-    let voltage = telemetry
-        .voltage
-        .filter(|_| is_fresh(telemetry.voltage_observed_at_ms));
-    let battery_current = telemetry
-        .battery_current
-        .filter(|_| is_fresh(telemetry.battery_current_observed_at_ms));
-    let pwm_permille = telemetry
-        .pwm
-        .filter(|_| is_fresh(telemetry.pwm_observed_at_ms))
-        .map(|pwm| pwm.value.as_permille().unsigned_abs())
-        .filter(|pwm| *pwm <= 1_000);
-    let wheel_speed_mm_per_s = telemetry
-        .speed
-        .filter(|_| is_fresh(telemetry.speed_observed_at_ms))
-        .map(|speed| speed.value.as_millimetres_per_second());
-    let phase_current_ma = telemetry
-        .motor_current
-        .filter(|_| fresh_delta)
-        .map(|current| current.value.as_milliamps());
-    let battery_percent = telemetry
-        .battery_level_reported
-        .filter(|_| is_fresh(telemetry.battery_level_reported_observed_at_ms()))
-        .or_else(|| {
-            telemetry
-                .battery_level_estimated
-                .filter(|_| is_fresh(telemetry.battery_level_estimated_observed_at_ms()))
-        })
-        .map(|level| level.value.as_percent())
-        .filter(|percent| *percent <= 100);
-
-    let (operating_state, resolved_charge) = RideOperatingState::resolve_fresh(
-        fresh_delta.then_some(telemetry.operating_state).flatten(),
-        fresh_delta
-            .then_some(telemetry.charge_mode.map(|measured| measured.value))
-            .flatten(),
-        telemetry.speed.map(|speed| speed.value),
-        telemetry.speed_observed_at_ms,
-        Some(MonotonicTimestamp::new(at_ms)),
-    );
-    let charger_connected = match resolved_charge {
-        Some(ChargeMode::Charging) => Some(true),
-        Some(ChargeMode::NotCharging) => Some(false),
-        Some(ChargeMode::Unknown) | None => None,
-    };
-
-    if voltage.is_none()
-        && battery_current.is_none()
-        && pwm_permille.is_none()
-        && wheel_speed_mm_per_s.is_none()
-        && phase_current_ma.is_none()
-        && battery_percent.is_none()
-        && charger_connected.is_none()
-    {
-        return None;
-    }
-
-    let wall_clock_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|d| u64::try_from(d.as_millis()).ok())
-        .unwrap_or(0);
-
-    Some(RideVerifiedMeasurementInput {
-        verified_vehicle: VerifiedRideVehicle {
-            platform_identifier,
-            connection_generation,
-        },
-        pack_identity,
-        monotonic_ms: at_ms,
-        wall_clock_ms,
-        voltage,
-        battery_current,
-        operating_state,
-        charger_connected,
-        phase_current_ma,
-        pwm_permille,
-        wheel_speed_mm_per_s,
-        battery_percent,
-    })
 }
 
 #[cfg(test)]

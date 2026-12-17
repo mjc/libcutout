@@ -168,6 +168,10 @@ pub(super) enum Command {
         record: GarageVehicleRecord,
         reply: Reply<()>,
     },
+    Get {
+        platform_identifier: String,
+        reply: Reply<Option<GarageVehicleRecord>>,
+    },
     Rename {
         platform_identifier: String,
         nickname: Option<String>,
@@ -246,6 +250,26 @@ impl RideDatabase {
     /// Returns [`StorageError`] when a stored row is corrupt or SQLite fails.
     pub fn list_garage_vehicles(&self) -> Result<Vec<GarageVehicleRecord>, StorageError> {
         self.request(|reply| super::Command::Garage(Command::List { reply }))
+    }
+
+    /// Loads one garage vehicle by `platform_identifier`, if present.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when `platform_identifier` is invalid, a stored row is corrupt,
+    /// or `SQLite` fails.
+    pub fn get_garage_vehicle(
+        &self,
+        platform_identifier: &str,
+    ) -> Result<Option<GarageVehicleRecord>, StorageError> {
+        let platform_identifier =
+            normalize_stored_text(platform_identifier, "platform identifier")?;
+        self.request(move |reply| {
+            super::Command::Garage(Command::Get {
+                platform_identifier,
+                reply,
+            })
+        })
     }
 
     /// Removes a vehicle from the garage by `platform_identifier`.
@@ -335,6 +359,12 @@ pub(super) fn dispatch(connection: &Connection, command: Command) {
     match command {
         Command::Upsert { record, reply } => {
             let _ = reply.send(upsert(connection, &record));
+        }
+        Command::Get {
+            platform_identifier,
+            reply,
+        } => {
+            let _ = reply.send(get(connection, &platform_identifier));
         }
         Command::Rename {
             platform_identifier,
@@ -899,6 +929,85 @@ fn rename(
     }
 }
 
+type GarageVehicleRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    u64,
+    Option<u8>,
+    Option<u32>,
+    Option<u64>,
+    Option<u64>,
+);
+
+fn map_garage_vehicle_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GarageVehicleRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+    ))
+}
+
+fn parse_garage_vehicle_row(row: GarageVehicleRow) -> Result<GarageVehicleRecord, StorageError> {
+    let (
+        platform_identifier,
+        display_name,
+        nickname,
+        vehicle_kind_raw,
+        last_connected_at_ms,
+        last_battery_percent,
+        last_voltage_mv,
+        last_odometer_mm,
+        battery_observed_at_ms,
+    ) = row;
+    let vehicle_kind = parse_kind_key(&vehicle_kind_raw)?;
+    if let Some(percent) = last_battery_percent
+        && percent > 100
+    {
+        return Err(StorageError::InvalidStoredValue {
+            field: "garage vehicle battery percent",
+            value: percent.to_string(),
+        });
+    }
+    Ok(GarageVehicleRecord {
+        platform_identifier,
+        display_name,
+        nickname,
+        vehicle_kind,
+        last_connected_at_ms,
+        last_battery_percent,
+        last_voltage_mv,
+        last_odometer_mm,
+        battery_observed_at_ms,
+    })
+}
+
+fn get(
+    connection: &Connection,
+    platform_identifier: &str,
+) -> Result<Option<GarageVehicleRecord>, StorageError> {
+    connection
+        .query_row(
+            "SELECT platform_identifier, display_name, nickname, vehicle_kind,
+                    last_connected_at_ms, last_battery_percent, last_voltage_mv,
+                    last_odometer_mm, battery_observed_at_ms
+               FROM garage_vehicles
+              WHERE platform_identifier = ?1",
+            [platform_identifier],
+            map_garage_vehicle_row,
+        )
+        .optional()?
+        .map(parse_garage_vehicle_row)
+        .transpose()
+}
+
 fn list(connection: &Connection) -> Result<Vec<GarageVehicleRecord>, StorageError> {
     let mut statement = connection.prepare(
         "SELECT platform_identifier, display_name, nickname, vehicle_kind,
@@ -907,55 +1016,8 @@ fn list(connection: &Connection) -> Result<Vec<GarageVehicleRecord>, StorageErro
            FROM garage_vehicles
           ORDER BY last_connected_at_ms DESC, platform_identifier ASC",
     )?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, u64>(4)?,
-            row.get::<_, Option<u8>>(5)?,
-            row.get::<_, Option<u32>>(6)?,
-            row.get::<_, Option<u64>>(7)?,
-            row.get::<_, Option<u64>>(8)?,
-        ))
-    })?;
-
-    let mut vehicles = Vec::new();
-    for row in rows {
-        let (
-            platform_identifier,
-            display_name,
-            nickname,
-            vehicle_kind_raw,
-            last_connected_at_ms,
-            last_battery_percent,
-            last_voltage_mv,
-            last_odometer_mm,
-            battery_observed_at_ms,
-        ) = row?;
-        let vehicle_kind = parse_kind_key(&vehicle_kind_raw)?;
-        if let Some(percent) = last_battery_percent
-            && percent > 100
-        {
-            return Err(StorageError::InvalidStoredValue {
-                field: "garage vehicle battery percent",
-                value: percent.to_string(),
-            });
-        }
-        vehicles.push(GarageVehicleRecord {
-            platform_identifier,
-            display_name,
-            nickname,
-            vehicle_kind,
-            last_connected_at_ms,
-            last_battery_percent,
-            last_voltage_mv,
-            last_odometer_mm,
-            battery_observed_at_ms,
-        });
-    }
-    Ok(vehicles)
+    let rows = statement.query_map([], map_garage_vehicle_row)?;
+    rows.map(|row| parse_garage_vehicle_row(row?)).collect()
 }
 
 const fn kind_key(kind: VehicleKind) -> &'static str {
@@ -967,4 +1029,38 @@ fn parse_kind_key(key: &str) -> Result<VehicleKind, StorageError> {
         field: "garage vehicle kind",
         value: key.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn get_garage_vehicle_returns_saved_record_and_rejects_blank_identifier() {
+        let dir = tempdir().unwrap();
+        let db = RideDatabase::open(&dir.path().join("garage-get.sqlite")).unwrap();
+
+        assert_eq!(db.get_garage_vehicle("missing").unwrap(), None);
+        assert!(matches!(
+            db.get_garage_vehicle("   "),
+            Err(StorageError::InvalidStoredValue { .. })
+        ));
+
+        let record = GarageVehicleRecord {
+            platform_identifier: "wheel-get".to_owned(),
+            display_name: "Veteran Lynx".to_owned(),
+            nickname: Some("Commuter".to_owned()),
+            vehicle_kind: VehicleKind::ElectricUnicycle,
+            last_connected_at_ms: 42_000,
+            last_battery_percent: Some(88),
+            last_voltage_mv: Some(138_200),
+            last_odometer_mm: Some(12_345_000),
+            battery_observed_at_ms: Some(41_500),
+        };
+        db.upsert_garage_vehicle(record.clone()).unwrap();
+
+        assert_eq!(db.get_garage_vehicle("wheel-get").unwrap(), Some(record));
+        db.shutdown().unwrap();
+    }
 }

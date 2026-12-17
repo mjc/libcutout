@@ -173,6 +173,84 @@ impl From<RideMeasurementsReport> for MobileRideMeasurementsDto {
     }
 }
 
+/// Quality classification for ride energy measurement coverage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MobileRideMeasurementQualityDto {
+    /// All observed intervals qualified and energy totals are available.
+    Clean { qualified_intervals: u64 },
+    /// Energy totals are available from qualified intervals alongside excluded gaps.
+    Mixed {
+        qualified_intervals: u64,
+        excluded_intervals: u64,
+    },
+    /// No qualified intervals produced energy totals, though excluded gaps or unknown samples exist.
+    NoQualified { excluded_intervals: u64 },
+    /// No energy measurements, excluded intervals, or unknown samples were observed.
+    Unavailable,
+}
+
+/// Total number of energy intervals excluded across all gap reasons.
+#[must_use]
+#[uniffi::export]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports owned boundary records"
+)]
+pub fn mobile_ride_measurements_excluded_count(gaps: MobileRideEnergyGapsDto) -> u64 {
+    gaps.invalid_time
+        .saturating_add(gaps.gap_too_large)
+        .saturating_add(gaps.missing_or_untrusted)
+        .saturating_add(gaps.ambiguous_flow)
+        .saturating_add(gaps.pack_changed_or_unknown)
+        .saturating_add(gaps.anomalous_value)
+}
+
+/// Classifies ride energy measurement coverage into clean, mixed, none-qualified, or unavailable.
+#[must_use]
+#[uniffi::export]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports owned boundary records"
+)]
+pub fn mobile_classify_ride_measurement_quality(
+    report: MobileRideMeasurementsDto,
+) -> MobileRideMeasurementQualityDto {
+    let excluded_intervals = mobile_ride_measurements_excluded_count(report.excluded_intervals);
+    if report.energy.is_some() {
+        if excluded_intervals > 0 {
+            MobileRideMeasurementQualityDto::Mixed {
+                qualified_intervals: report.qualified_intervals,
+                excluded_intervals,
+            }
+        } else {
+            MobileRideMeasurementQualityDto::Clean {
+                qualified_intervals: report.qualified_intervals,
+            }
+        }
+    } else if excluded_intervals > 0 || report.unknown_samples > 0 {
+        MobileRideMeasurementQualityDto::NoQualified { excluded_intervals }
+    } else {
+        MobileRideMeasurementQualityDto::Unavailable
+    }
+}
+
+/// Returns `true` when raw speed peak evidence indicates a potential wheel-speed spike or lacks GPS
+/// corroboration.
+#[must_use]
+#[uniffi::export]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports owned enum values"
+)]
+pub fn mobile_speed_evidence_is_spike_warning(evidence: MobileRideSpeedEvidenceDto) -> bool {
+    match evidence {
+        MobileRideSpeedEvidenceDto::WheelSpin
+        | MobileRideSpeedEvidenceDto::GpsDisagreement
+        | MobileRideSpeedEvidenceDto::GpsMissing => true,
+        MobileRideSpeedEvidenceDto::NoSpeed | MobileRideSpeedEvidenceDto::GpsCorroborated => false,
+    }
+}
+
 /// Analyze the original ordered observations, before route or display downsampling.
 #[must_use]
 #[uniffi::export]
@@ -264,5 +342,99 @@ mod tests {
         assert_eq!(result.excluded_intervals.missing_or_untrusted, 1);
         assert_eq!(result.instantaneous_pwm_permille.unwrap().value, 550);
         assert!(result.sustained_duty.is_none());
+    }
+
+    #[test]
+    fn excluded_count_quality_classification_and_spike_warning_cover_all_states() {
+        let gaps = MobileRideEnergyGapsDto {
+            invalid_time: 1,
+            gap_too_large: 2,
+            missing_or_untrusted: 3,
+            ambiguous_flow: 4,
+            pack_changed_or_unknown: 5,
+            anomalous_value: 6,
+        };
+        assert_eq!(mobile_ride_measurements_excluded_count(gaps.clone()), 21);
+        assert_eq!(
+            mobile_ride_measurements_excluded_count(MobileRideEnergyGapsDto {
+                invalid_time: u64::MAX,
+                gap_too_large: 1,
+                ..MobileRideEnergyGapsDto::default()
+            }),
+            u64::MAX
+        );
+
+        let unavailable = MobileRideMeasurementsDto::default();
+        assert_eq!(
+            mobile_classify_ride_measurement_quality(unavailable),
+            MobileRideMeasurementQualityDto::Unavailable
+        );
+
+        let clean = MobileRideMeasurementsDto {
+            energy: Some(MobileRideEnergyTotalsDto {
+                used_uwh: 100,
+                regenerated_uwh: 0,
+                recharged_uwh: 0,
+                net_change_uwh: -100,
+            }),
+            qualified_intervals: 8,
+            ..MobileRideMeasurementsDto::default()
+        };
+        assert_eq!(
+            mobile_classify_ride_measurement_quality(clean.clone()),
+            MobileRideMeasurementQualityDto::Clean {
+                qualified_intervals: 8
+            }
+        );
+
+        let mixed = MobileRideMeasurementsDto {
+            excluded_intervals: gaps.clone(),
+            ..clean
+        };
+        assert_eq!(
+            mobile_classify_ride_measurement_quality(mixed),
+            MobileRideMeasurementQualityDto::Mixed {
+                qualified_intervals: 8,
+                excluded_intervals: 21
+            }
+        );
+
+        let no_qualified_unknown = MobileRideMeasurementsDto {
+            unknown_samples: 2,
+            ..MobileRideMeasurementsDto::default()
+        };
+        assert_eq!(
+            mobile_classify_ride_measurement_quality(no_qualified_unknown),
+            MobileRideMeasurementQualityDto::NoQualified {
+                excluded_intervals: 0
+            }
+        );
+
+        let no_qualified_gaps = MobileRideMeasurementsDto {
+            excluded_intervals: gaps,
+            ..MobileRideMeasurementsDto::default()
+        };
+        assert_eq!(
+            mobile_classify_ride_measurement_quality(no_qualified_gaps),
+            MobileRideMeasurementQualityDto::NoQualified {
+                excluded_intervals: 21
+            }
+        );
+
+        assert!(mobile_speed_evidence_is_spike_warning(
+            MobileRideSpeedEvidenceDto::WheelSpin
+        ));
+        assert!(mobile_speed_evidence_is_spike_warning(
+            MobileRideSpeedEvidenceDto::GpsDisagreement
+        ));
+        assert!(mobile_speed_evidence_is_spike_warning(
+            MobileRideSpeedEvidenceDto::GpsMissing
+        ));
+        assert!(!mobile_speed_evidence_is_spike_warning(
+            MobileRideSpeedEvidenceDto::NoSpeed
+        ));
+        assert!(!mobile_speed_evidence_is_spike_warning(
+            MobileRideSpeedEvidenceDto::GpsCorroborated
+        ));
     }
 }

@@ -3,19 +3,25 @@
 use std::sync::{Arc, Mutex};
 
 use cutout_core::{
-    ChargeMode, FootpadContactState, FootpadTelemetry, HorizonConnectionCondition,
-    HorizonFootpadContactSummary, HorizonFootpadRidgeMode, HorizonOperatingInput,
+    ChargeMode, FootpadContactState, FootpadTelemetry, HeadroomTrend, HorizonBatteryReading,
+    HorizonConnectionCondition, HorizonConnectionState, HorizonFootpadContactSummary,
+    HorizonFootpadRidgeMode, HorizonMarginInput, HorizonMarginSeverity, HorizonOperatingInput,
     HorizonOperatingLabel, HorizonOperatingProjection, HorizonOperatingTracker,
-    HorizonPowerFlowState, HorizonRideMode, HorizonScenePreferences, HorizonSeason, HorizonSkyTime,
-    RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
-    RideOperatingState as CoreRideOperatingState, VehicleKind, derive_horizon_connection_condition,
-    estimate_ride_efficiency, horizon_ride_mode, project_horizon_footpad_ridge,
-    project_horizon_power_flow, resolve_horizon_vehicle_kind,
+    HorizonPowerFlowState, HorizonRangeLearningInput, HorizonRangeSlotDecision,
+    HorizonRangeSlotInput, HorizonRideMode, HorizonScenePreferences, HorizonSeason, HorizonSkyTime,
+    HorizonWristMarginPolicy, HorizonWristMarginProjection, RideEfficiencyProjection,
+    RideEfficiencyStatus, RideEfficiencyTracker, RideOperatingState as CoreRideOperatingState,
+    RideWarning, VehicleKind, estimate_ride_efficiency, horizon_ride_mode,
+    is_range_learning_eligible, is_thermal_ride_warning, project_horizon_footpad_ridge,
+    project_horizon_power_flow, resolve_horizon_connection_condition,
+    resolve_horizon_margin_severity, resolve_horizon_range_slot_decision,
+    resolve_horizon_vehicle_kind, resolve_horizon_wrist_margin,
 };
 
 use crate::{
-    MobileChargeModeDto, MobileFootpadTelemetryDto, MobileRideDatabaseError, MobileVehicleKindDto,
-    RideDatabaseHandle, RideOperatingState, map_ride_database_error,
+    MobileChargeModeDto, MobileFootpadTelemetryDto, MobileHeadroomTrendDto,
+    MobileRideDatabaseError, MobileVehicleKindDto, MobileVescRideWarningDto, RideDatabaseHandle,
+    RideOperatingState, map_ride_database_error,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -321,6 +327,227 @@ impl From<HorizonConnectionCondition> for MobileHorizonConnectionConditionDto {
     }
 }
 
+/// Structured connection and telemetry readiness state for Horizon operating-state projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonConnectionStateDto {
+    /// Demo playback session is active.
+    Demo {
+        /// True when the simulated demo connection is currently in a dropout.
+        is_lost: bool,
+    },
+    /// BLE transport is actively connecting, discovering, or verifying.
+    Connecting,
+    /// BLE transport is attempting to re-establish a dropped link.
+    Reconnecting,
+    /// BLE transport is disconnected or lost before verification.
+    Disconnected,
+    /// Transport is verified and awaiting the first visible telemetry frame.
+    WaitingForData,
+    /// Transport is verified with visible telemetry.
+    VerifiedTelemetry {
+        /// True when the latest telemetry has aged past the freshness budget.
+        is_stale: bool,
+    },
+}
+
+impl From<MobileHorizonConnectionStateDto> for HorizonConnectionState {
+    fn from(v: MobileHorizonConnectionStateDto) -> Self {
+        match v {
+            MobileHorizonConnectionStateDto::Demo { is_lost } => Self::Demo { is_lost },
+            MobileHorizonConnectionStateDto::Connecting => Self::Connecting,
+            MobileHorizonConnectionStateDto::Reconnecting => Self::Reconnecting,
+            MobileHorizonConnectionStateDto::Disconnected => Self::Disconnected,
+            MobileHorizonConnectionStateDto::WaitingForData => Self::WaitingForData,
+            MobileHorizonConnectionStateDto::VerifiedTelemetry { is_stale } => {
+                Self::VerifiedTelemetry { is_stale }
+            }
+        }
+    }
+}
+
+/// Severity classification for Horizon headroom and banner status presentation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonMarginSeverityDto {
+    Healthy,
+    Caution,
+    Alarm,
+    Stale,
+    Unavailable,
+}
+
+impl From<HorizonMarginSeverity> for MobileHorizonMarginSeverityDto {
+    fn from(v: HorizonMarginSeverity) -> Self {
+        match v {
+            HorizonMarginSeverity::Healthy => Self::Healthy,
+            HorizonMarginSeverity::Caution => Self::Caution,
+            HorizonMarginSeverity::Alarm => Self::Alarm,
+            HorizonMarginSeverity::Stale => Self::Stale,
+            HorizonMarginSeverity::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+/// Inputs used to evaluate Horizon's margin and banner severity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonMarginInputDto {
+    pub headroom_permille: Option<u16>,
+    pub alarm_threshold_permille: u16,
+    pub trend: MobileHeadroomTrendDto,
+    pub is_stale: bool,
+    pub has_active_warning: bool,
+}
+
+/// Wrist display threshold policy for Watch and Wear headroom gauges.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonWristMarginPolicyDto {
+    WearBands,
+    EvaluatedAlarm { alarm_threshold_permille: u16 },
+    LegacyDutyLimit { alarm_limit_percent: Option<u8> },
+}
+
+impl From<MobileHorizonWristMarginPolicyDto> for HorizonWristMarginPolicy {
+    fn from(v: MobileHorizonWristMarginPolicyDto) -> Self {
+        match v {
+            MobileHorizonWristMarginPolicyDto::WearBands => Self::WearBands,
+            MobileHorizonWristMarginPolicyDto::EvaluatedAlarm {
+                alarm_threshold_permille,
+            } => Self::EvaluatedAlarm {
+                alarm_threshold_permille,
+            },
+            MobileHorizonWristMarginPolicyDto::LegacyDutyLimit {
+                alarm_limit_percent,
+            } => Self::LegacyDutyLimit {
+                alarm_limit_percent,
+            },
+        }
+    }
+}
+
+/// Wrist headroom severity and border-ring projection for Watch and Wear faces.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonWristMarginProjectionDto {
+    pub severity: MobileHorizonMarginSeverityDto,
+    pub shows_warning_ring: bool,
+}
+
+impl From<HorizonWristMarginProjection> for MobileHorizonWristMarginProjectionDto {
+    fn from(v: HorizonWristMarginProjection) -> Self {
+        Self {
+            severity: v.severity.into(),
+            shows_warning_ring: v.shows_warning_ring,
+        }
+    }
+}
+
+/// Decision for Horizon's estimated-range / thermal-fallback metric slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonRangeSlotDecisionDto {
+    ShowRange,
+    HideForThermalWarning,
+    LearningEligible,
+    Unavailable,
+}
+
+impl From<HorizonRangeSlotDecision> for MobileHorizonRangeSlotDecisionDto {
+    fn from(v: HorizonRangeSlotDecision) -> Self {
+        match v {
+            HorizonRangeSlotDecision::ShowRange => Self::ShowRange,
+            HorizonRangeSlotDecision::HideForThermalWarning => Self::HideForThermalWarning,
+            HorizonRangeSlotDecision::LearningEligible => Self::LearningEligible,
+            HorizonRangeSlotDecision::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+/// Battery level reading and monotonic observation timestamp for range eligibility.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonBatteryReadingDto {
+    pub percent: u8,
+    pub observed_at_ms: Option<u64>,
+}
+
+impl From<MobileHorizonBatteryReadingDto> for HorizonBatteryReading {
+    fn from(v: MobileHorizonBatteryReadingDto) -> Self {
+        Self {
+            percent: v.percent,
+            observed_at_ms: v.observed_at_ms,
+        }
+    }
+}
+
+/// Inputs required to determine whether estimated range learning and calculation are eligible.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonRangeLearningInputDto {
+    pub is_live: bool,
+    pub is_stale: bool,
+    pub operating_state: Option<RideOperatingState>,
+    pub charge_mode: Option<MobileChargeModeDto>,
+    pub pack_capacity_wh: Option<u32>,
+    pub battery_reported: Option<MobileHorizonBatteryReadingDto>,
+    pub battery_estimated: Option<MobileHorizonBatteryReadingDto>,
+    pub now_ms: u64,
+}
+
+/// Inputs for resolving Horizon's estimated-range / thermal-fallback metric slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonRangeSlotInputDto {
+    pub show_estimated_range: bool,
+    pub warning: Option<MobileVescRideWarningDto>,
+    pub learning: MobileHorizonRangeLearningInputDto,
+    pub efficiency_status: Option<MobileRideEfficiencyStatusDto>,
+    pub estimated_range_meters: Option<u32>,
+}
+
+const fn core_operating_state(state: RideOperatingState) -> CoreRideOperatingState {
+    match state {
+        RideOperatingState::Unknown => CoreRideOperatingState::Unknown,
+        RideOperatingState::Parked => CoreRideOperatingState::Parked,
+        RideOperatingState::Standing => CoreRideOperatingState::Standing,
+        RideOperatingState::Riding => CoreRideOperatingState::Riding,
+        RideOperatingState::Charging => CoreRideOperatingState::Charging,
+    }
+}
+
+const fn core_charge_mode(mode: MobileChargeModeDto) -> ChargeMode {
+    match mode {
+        MobileChargeModeDto::Unknown => ChargeMode::Unknown,
+        MobileChargeModeDto::Charging => ChargeMode::Charging,
+        MobileChargeModeDto::NotCharging => ChargeMode::NotCharging,
+    }
+}
+
+const fn core_headroom_trend(trend: MobileHeadroomTrendDto) -> HeadroomTrend {
+    match trend {
+        MobileHeadroomTrendDto::Unavailable => HeadroomTrend::Unavailable,
+        MobileHeadroomTrendDto::NearLimit => HeadroomTrend::NearLimit,
+        MobileHeadroomTrendDto::Dipping => HeadroomTrend::Dipping,
+        MobileHeadroomTrendDto::Recovering => HeadroomTrend::Recovering,
+        MobileHeadroomTrendDto::Steady => HeadroomTrend::Steady,
+    }
+}
+
+const fn core_efficiency_status(status: MobileRideEfficiencyStatusDto) -> RideEfficiencyStatus {
+    match status {
+        MobileRideEfficiencyStatusDto::Learning => RideEfficiencyStatus::Learning,
+        MobileRideEfficiencyStatusDto::Ready => RideEfficiencyStatus::Ready,
+        MobileRideEfficiencyStatusDto::Unavailable => RideEfficiencyStatus::Unavailable,
+        MobileRideEfficiencyStatusDto::Recovering => RideEfficiencyStatus::Recovering,
+    }
+}
+
+fn core_range_learning_input(v: MobileHorizonRangeLearningInputDto) -> HorizonRangeLearningInput {
+    HorizonRangeLearningInput {
+        is_live: v.is_live,
+        is_stale: v.is_stale,
+        operating_state: v.operating_state.map(core_operating_state),
+        charge_mode: v.charge_mode.map(core_charge_mode),
+        pack_capacity_wh: v.pack_capacity_wh,
+        battery_reported: v.battery_reported.map(Into::into),
+        battery_estimated: v.battery_estimated.map(Into::into),
+        now_ms: v.now_ms,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHorizonOperatingLabelDto {
     Ready,
@@ -415,18 +642,8 @@ fn core_operating_input(v: MobileHorizonOperatingInputDto) -> HorizonOperatingIn
     HorizonOperatingInput {
         condition: v.condition.into(),
         vehicle_kind: VehicleKind::from(v.vehicle_kind),
-        operating_state: v.operating_state.map(|state| match state {
-            RideOperatingState::Unknown => CoreRideOperatingState::Unknown,
-            RideOperatingState::Parked => CoreRideOperatingState::Parked,
-            RideOperatingState::Standing => CoreRideOperatingState::Standing,
-            RideOperatingState::Riding => CoreRideOperatingState::Riding,
-            RideOperatingState::Charging => CoreRideOperatingState::Charging,
-        }),
-        charge_mode: v.charge_mode.map(|mode| match mode {
-            MobileChargeModeDto::Unknown => ChargeMode::Unknown,
-            MobileChargeModeDto::Charging => ChargeMode::Charging,
-            MobileChargeModeDto::NotCharging => ChargeMode::NotCharging,
-        }),
+        operating_state: v.operating_state.map(core_operating_state),
+        charge_mode: v.charge_mode.map(core_charge_mode),
         speed_mm_per_s: v.speed_mm_per_s,
         power_milliwatts: v.power_milliwatts,
         battery_percent: v.battery_percent,
@@ -498,6 +715,17 @@ pub fn mobile_resolve_horizon_vehicle_kind(
     .into()
 }
 
+/// Resolves Horizon connection readiness from a structured [`MobileHorizonConnectionStateDto`].
+#[uniffi::export]
+#[must_use]
+pub fn mobile_resolve_horizon_connection_condition(
+    state: MobileHorizonConnectionStateDto,
+) -> MobileHorizonConnectionConditionDto {
+    resolve_horizon_connection_condition(state.into()).into()
+}
+
+/// Legacy boolean-bag wrapper kept while native callers migrate to
+/// [`mobile_resolve_horizon_connection_condition`].
 #[allow(clippy::fn_params_excessive_bools)]
 #[uniffi::export]
 #[must_use]
@@ -509,14 +737,72 @@ pub fn mobile_derive_horizon_connection_condition(
     has_telemetry: bool,
     is_stale: bool,
 ) -> MobileHorizonConnectionConditionDto {
-    derive_horizon_connection_condition(
+    resolve_horizon_connection_condition(HorizonConnectionState::from_legacy_flags(
         is_demo_lost,
         is_demo_active,
         is_verified,
         is_connecting,
         has_telemetry,
         is_stale,
-    )
+    ))
+    .into()
+}
+
+/// Resolves Horizon cockpit margin or banner severity in Rust.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_resolve_horizon_margin_severity(
+    input: MobileHorizonMarginInputDto,
+) -> MobileHorizonMarginSeverityDto {
+    resolve_horizon_margin_severity(HorizonMarginInput {
+        headroom_permille: input.headroom_permille,
+        alarm_threshold_permille: input.alarm_threshold_permille,
+        trend: core_headroom_trend(input.trend),
+        is_stale: input.is_stale,
+        has_active_warning: input.has_active_warning,
+    })
+    .into()
+}
+
+/// Resolves Watch and Wear headroom severity and border-ring state in Rust.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_resolve_horizon_wrist_margin(
+    headroom_permille: Option<u16>,
+    is_stale: bool,
+    policy: MobileHorizonWristMarginPolicyDto,
+) -> MobileHorizonWristMarginProjectionDto {
+    resolve_horizon_wrist_margin(headroom_permille, is_stale, policy.into()).into()
+}
+
+/// Returns true when live non-charging telemetry has pack and fresh `0..=100` battery evidence.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_horizon_range_learning_eligible(input: MobileHorizonRangeLearningInputDto) -> bool {
+    is_range_learning_eligible(core_range_learning_input(input))
+}
+
+/// Returns true when the VESC warning indicates a thermal limit or thermal pushback.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_is_thermal_ride_warning(warning: MobileVescRideWarningDto) -> bool {
+    is_thermal_ride_warning(RideWarning::from(warning))
+}
+
+/// Resolves whether Horizon's final summary slot shows range, hides it for a thermal warning,
+/// stays learning-eligible, or is unavailable.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_resolve_horizon_range_slot_decision(
+    input: MobileHorizonRangeSlotInputDto,
+) -> MobileHorizonRangeSlotDecisionDto {
+    resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+        show_estimated_range: input.show_estimated_range,
+        warning: input.warning.map(RideWarning::from),
+        learning: core_range_learning_input(input.learning),
+        efficiency_status: input.efficiency_status.map(core_efficiency_status),
+        estimated_range_meters: input.estimated_range_meters,
+    })
     .into()
 }
 
@@ -962,6 +1248,156 @@ mod tests {
         assert_eq!(
             mobile_derive_horizon_connection_condition(false, false, false, true, false, false),
             MobileHorizonConnectionConditionDto::Connecting
+        );
+        assert_eq!(
+            mobile_resolve_horizon_connection_condition(MobileHorizonConnectionStateDto::Demo {
+                is_lost: true
+            }),
+            MobileHorizonConnectionConditionDto::SignalLost
+        );
+        assert_eq!(
+            mobile_resolve_horizon_connection_condition(MobileHorizonConnectionStateDto::Demo {
+                is_lost: false
+            }),
+            MobileHorizonConnectionConditionDto::Live
+        );
+        assert_eq!(
+            mobile_resolve_horizon_connection_condition(
+                MobileHorizonConnectionStateDto::Reconnecting
+            ),
+            MobileHorizonConnectionConditionDto::Reconnecting
+        );
+        assert_eq!(
+            mobile_resolve_horizon_connection_condition(
+                MobileHorizonConnectionStateDto::VerifiedTelemetry { is_stale: true }
+            ),
+            MobileHorizonConnectionConditionDto::DataStale
+        );
+        assert_eq!(
+            mobile_resolve_horizon_connection_condition(
+                MobileHorizonConnectionStateDto::VerifiedTelemetry { is_stale: false }
+            ),
+            MobileHorizonConnectionConditionDto::Live
+        );
+    }
+
+    #[test]
+    fn margin_severity_wrist_bands_and_range_slot_export_through_ffi() {
+        assert_eq!(
+            mobile_resolve_horizon_margin_severity(MobileHorizonMarginInputDto {
+                headroom_permille: Some(320),
+                alarm_threshold_permille: 200,
+                trend: MobileHeadroomTrendDto::Steady,
+                is_stale: false,
+                has_active_warning: false,
+            }),
+            MobileHorizonMarginSeverityDto::Caution
+        );
+        assert_eq!(
+            mobile_resolve_horizon_margin_severity(MobileHorizonMarginInputDto {
+                headroom_permille: Some(321),
+                alarm_threshold_permille: 200,
+                trend: MobileHeadroomTrendDto::Steady,
+                is_stale: false,
+                has_active_warning: false,
+            }),
+            MobileHorizonMarginSeverityDto::Healthy
+        );
+        assert_eq!(
+            mobile_resolve_horizon_margin_severity(MobileHorizonMarginInputDto {
+                headroom_permille: Some(200),
+                alarm_threshold_permille: 200,
+                trend: MobileHeadroomTrendDto::Steady,
+                is_stale: false,
+                has_active_warning: false,
+            }),
+            MobileHorizonMarginSeverityDto::Alarm
+        );
+        assert_eq!(
+            mobile_resolve_horizon_margin_severity(MobileHorizonMarginInputDto {
+                headroom_permille: Some(100),
+                alarm_threshold_permille: 200,
+                trend: MobileHeadroomTrendDto::NearLimit,
+                is_stale: true,
+                has_active_warning: true,
+            }),
+            MobileHorizonMarginSeverityDto::Stale
+        );
+
+        let wear_caution_ring = mobile_resolve_horizon_wrist_margin(
+            Some(140),
+            false,
+            MobileHorizonWristMarginPolicyDto::WearBands,
+        );
+        assert_eq!(
+            wear_caution_ring.severity,
+            MobileHorizonMarginSeverityDto::Caution
+        );
+        assert!(wear_caution_ring.shows_warning_ring);
+
+        let wear_caution_no_ring = mobile_resolve_horizon_wrist_margin(
+            Some(200),
+            false,
+            MobileHorizonWristMarginPolicyDto::WearBands,
+        );
+        assert_eq!(
+            wear_caution_no_ring.severity,
+            MobileHorizonMarginSeverityDto::Caution
+        );
+        assert!(!wear_caution_no_ring.shows_warning_ring);
+    }
+
+    #[test]
+    fn range_slot_decision_exports_through_ffi() {
+        let learning = MobileHorizonRangeLearningInputDto {
+            is_live: true,
+            is_stale: false,
+            operating_state: Some(RideOperatingState::Riding),
+            charge_mode: Some(MobileChargeModeDto::NotCharging),
+            pack_capacity_wh: Some(900),
+            battery_reported: Some(MobileHorizonBatteryReadingDto {
+                percent: 75,
+                observed_at_ms: Some(10_000),
+            }),
+            battery_estimated: None,
+            now_ms: 11_000,
+        };
+        assert!(mobile_horizon_range_learning_eligible(learning));
+        assert!(mobile_is_thermal_ride_warning(
+            MobileVescRideWarningDto::MosfetTemperature
+        ));
+        assert!(!mobile_is_thermal_ride_warning(
+            MobileVescRideWarningDto::LowVoltage
+        ));
+        assert_eq!(
+            mobile_resolve_horizon_range_slot_decision(MobileHorizonRangeSlotInputDto {
+                show_estimated_range: true,
+                warning: Some(MobileVescRideWarningDto::TemperaturePushback),
+                learning,
+                efficiency_status: Some(MobileRideEfficiencyStatusDto::Ready),
+                estimated_range_meters: Some(12_000),
+            }),
+            MobileHorizonRangeSlotDecisionDto::HideForThermalWarning
+        );
+        assert_eq!(
+            mobile_resolve_horizon_range_slot_decision(MobileHorizonRangeSlotInputDto {
+                show_estimated_range: true,
+                warning: Some(MobileVescRideWarningDto::DutyPushback),
+                learning,
+                efficiency_status: Some(MobileRideEfficiencyStatusDto::Ready),
+                estimated_range_meters: Some(12_000),
+            }),
+            MobileHorizonRangeSlotDecisionDto::ShowRange
+        );
+        assert_eq!(
+            mobile_resolve_horizon_range_slot_decision(MobileHorizonRangeSlotInputDto {
+                show_estimated_range: true,
+                warning: None,
+                learning,
+                efficiency_status: Some(MobileRideEfficiencyStatusDto::Learning),
+                estimated_range_meters: None,
+            }),
+            MobileHorizonRangeSlotDecisionDto::LearningEligible
         );
     }
 }
