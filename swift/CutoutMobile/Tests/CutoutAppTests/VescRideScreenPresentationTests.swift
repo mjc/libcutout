@@ -122,4 +122,37 @@ final class VescRideScreenPresentationTests: XCTestCase {
             ).warningCard
         )
     }
+
+    func testResolvedRefloatAndStandardVescOwnTheirHorizonHeader() {
+        XCTAssertTrue(
+            VescRideScreenPresentation.usesOwnHeader(
+                application: .absent,
+                classificationRequirement: .resolved
+            )
+        )
+        XCTAssertTrue(
+            VescRideScreenPresentation.usesOwnHeader(
+                application: .refloat,
+                classificationRequirement: .resolved
+            )
+        )
+        XCTAssertTrue(
+            VescRideScreenPresentation.usesOwnHeader(
+                application: .refloat,
+                classificationRequirement: nil
+            )
+        )
+        XCTAssertFalse(
+            VescRideScreenPresentation.usesOwnHeader(
+                application: .pending,
+                classificationRequirement: .pending
+            )
+        )
+        XCTAssertFalse(
+            VescRideScreenPresentation.usesOwnHeader(
+                application: .absent,
+                classificationRequirement: .userSelectionRequired
+            )
+        )
+    }
 }

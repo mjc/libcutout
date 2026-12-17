@@ -7,14 +7,15 @@ struct VescRideScreenPresentation {
     let now: MonotonicMilliseconds
     let connectionStatusText: String?
 
-    /// Standard Ride owns its quiet status header. Discovery and setup retain the app shell.
+    /// Resolved VESC Ride (Refloat or Standard VESC) owns its Horizon header. Discovery and setup retain the app shell.
     static func usesOwnHeader(
         application: VescApplication?,
         classificationRequirement: MobileVehicleClassificationRequirementDto?
     ) -> Bool {
         switch classificationRequirement {
         case .pending?, .userSelectionRequired?: false
-        case .resolved?, nil: application == .absent
+        case .resolved?, nil:
+            application == .absent || application == .refloat
         }
     }
 
