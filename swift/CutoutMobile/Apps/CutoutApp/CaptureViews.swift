@@ -127,6 +127,8 @@ struct CaptureRecordingScreen: View {
                 .padding(15)
                 .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 14))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             Section {
                 Button {
@@ -141,6 +143,8 @@ struct CaptureRecordingScreen: View {
                 .buttonStyle(.plain).disabled(!canAnnotate)
                 HorizonInfoBox("Stop when you’ve captured the behavior. You can review the file before attaching it.")
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             Section(localizedAppText("captures.observed_activity")) {
                 CaptureLabelControls(
@@ -151,6 +155,8 @@ struct CaptureRecordingScreen: View {
                     stopCaptureLabel: stopCaptureLabel
                 ).disabled(!canAnnotate)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             Section("Settings & actions") {
                 Button("Record settings values") { showingWorksheet = true }
                     .disabled(!canAnnotate).accessibilityIdentifier("capture.settings.record")
@@ -179,6 +185,8 @@ struct CaptureRecordingScreen: View {
                     Text(localizedAppText("captures.more_actions")).accessibilityIdentifier("captures.labels")
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
 
             if let captureProgress {
                 Section {
@@ -195,12 +203,15 @@ struct CaptureRecordingScreen: View {
                             .accessibilityIdentifier("captures.technical")
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
             }
 
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {

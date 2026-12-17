@@ -42,6 +42,8 @@ struct BluetoothReportFlowView: View {
                         compact: true)
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             Section {
                 if let selectedCapture {
                     HorizonFlatRow(
@@ -90,24 +92,40 @@ struct BluetoothReportFlowView: View {
             } header: {
                 HorizonSectionLabel("Bluetooth capture · Optional")
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
         .task { await library.refresh() }
         .sheet(isPresented: $showingSaved) {
-            NavigationStack {
-                List(library.captures, id: \.liveCaptureId) { capture in
-                    Button {
-                        selectedCapture = capture
-                        showingSaved = false
-                    } label: {
-                        DatabaseCaptureRow(capture: capture)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HorizonScreenHeader(
+                        style: .detail(onBack: { showingSaved = false }),
+                        title: "Saved captures",
+                        subtitle: "Select one PEVCAP to review"
+                    )
+                    .padding(.horizontal, -20)
+                    ForEach(library.captures, id: \.liveCaptureId) { capture in
+                        Button {
+                            selectedCapture = capture
+                            showingSaved = false
+                        } label: {
+                            DatabaseCaptureRow(capture: capture)
+                                .padding(.vertical, 10)
+                                .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .navigationTitle("Choose a saved capture")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSaved = false } } }
-                .scrollContentBackground(.hidden).background(RideHorizonTheme.canvas)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
             }
+            .horizonScreenCanvas()
+            .foregroundStyle(RideHorizonTheme.ink)
+            .tint(RideHorizonTheme.peach)
         }
         .sheet(isPresented: $showingDevicePicker) {
             NavigationStack {
@@ -221,8 +239,12 @@ private struct BluetoothReportReviewView: View {
                 }
                 Button("Edit report") { dismiss() }.foregroundStyle(RideHorizonTheme.peach).frame(maxWidth: .infinity)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
         #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -269,6 +291,8 @@ struct BluetoothCapturesView: View {
                     }
                     .accessibilityIdentifier("captures.active")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
             }
 
             Section {
@@ -279,6 +303,8 @@ struct BluetoothCapturesView: View {
             } header: {
                 HorizonSectionLabel(localizedAppText("captures.subtitle"))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             Section {
                 Button {
@@ -291,6 +317,7 @@ struct BluetoothCapturesView: View {
                     showsBatchReview = true
                 } label: {
                     Label(localizedAppText("capture.batch.review"), systemImage: "paperplane")
+                        .foregroundStyle(RideHorizonTheme.peach)
                 }
                 .accessibilityIdentifier("captures.batch.review")
                 ForEach(library.captures, id: \.liveCaptureId) { capture in
@@ -304,20 +331,24 @@ struct BluetoothCapturesView: View {
                     .accessibilityIdentifier("captures.database.\(capture.liveCaptureId)")
                 }
                 if library.captures.isEmpty && !library.isLoading {
-                    Text(localizedAppText("captures.empty")).foregroundStyle(.secondary)
+                    Text(localizedAppText("captures.empty")).foregroundStyle(RideHorizonTheme.mutedInk)
                 }
-                if library.isLoading { ProgressView() }
+                if library.isLoading { ProgressView().tint(RideHorizonTheme.peach) }
                 if library.hasMore {
                     Button("Load more recordings") { Task { await library.loadMore() } }
+                        .foregroundStyle(RideHorizonTheme.peach)
                 }
                 if let error = library.error {
                     Text(error).foregroundStyle(RideHorizonTheme.coral)
                     Button("Retry") { Task { await library.refresh() } }
+                        .foregroundStyle(RideHorizonTheme.peach)
                 }
                 HorizonInfoBox(localizedAppText("captures.home.privacy_note"))
             } header: {
                 HorizonSectionLabel(localizedAppText("captures.saved_on_phone"))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             // Session failures and file-only recordings have no durable database row.
             let local = model.capture.completed.filter { artifact in
                 switch artifact.outcome {
@@ -335,11 +366,14 @@ struct BluetoothCapturesView: View {
                         }
                     }
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparatorTint(RideHorizonTheme.divider)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
         #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -1304,6 +1338,8 @@ struct CaptureArtifactDetailView: View {
                         artifact.isUserInitiated ? "captures.manual" : "captures.automatic"
                     ))
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             Section {
                 if !localPayloadAvailable {
                     Text(
@@ -1328,8 +1364,10 @@ struct CaptureArtifactDetailView: View {
                     .accessibilityIdentifier("captures.share")
                 }
             } footer: {
-                Text(localizedAppText("captures.privacy"))
+                Text(localizedAppText("captures.privacy")).foregroundStyle(RideHorizonTheme.mutedInk)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             Section {
                 DisclosureGroup(localizedAppText("captures.technical")) {
                     if let fileURL = artifact.fileURL {
@@ -1351,6 +1389,8 @@ struct CaptureArtifactDetailView: View {
                     }
                 }
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             if let source = artifact.submissionSource {
                 CaptureSavedSettingsSection(source: source)
                 CaptureSubmissionSection(
@@ -1373,13 +1413,18 @@ struct CaptureArtifactDetailView: View {
                         dismiss()
                     }
                     .frame(maxWidth: .infinity)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityIdentifier("captures.detail.keep-local")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
         #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -1528,6 +1573,8 @@ private struct DatabaseCaptureDetailView: View {
                 }
                 LabeledContent(localizedAppText("captures.detail.local_state"), value: localStateText)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             Section {
                 if !localPayloadAvailable {
                     Text(
@@ -1550,7 +1597,10 @@ private struct DatabaseCaptureDetailView: View {
                 if let error = export.error { Text(error).foregroundStyle(RideHorizonTheme.coral) }
             } footer: {
                 Text("Export creates a shareable file from locally retained capture data.")
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparatorTint(RideHorizonTheme.divider)
             CaptureSavedSettingsSection(source: capture.submission.source)
             CaptureSubmissionSection(
                 source: capture.submission.source,
@@ -1572,8 +1622,11 @@ private struct DatabaseCaptureDetailView: View {
                         dismiss()
                     }
                     .frame(maxWidth: .infinity)
+                    .foregroundStyle(RideHorizonTheme.peach)
                     .accessibilityIdentifier("captures.detail.keep-local")
                 }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
         #if os(iOS)
@@ -1582,6 +1635,7 @@ private struct DatabaseCaptureDetailView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(RideHorizonTheme.canvas)
+        .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
     }
 }
