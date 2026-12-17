@@ -33,31 +33,55 @@ public struct RideCockpitTileReading: Identifiable, Equatable, Sendable {
 public enum RideCockpitTelemetryFormatter {
     public static let unavailablePlaceholder = "—"
 
+    public static func horizonRangeLearningInput(
+        telemetry: TelemetrySnapshot?,
+        isLive: Bool,
+        isStale: Bool,
+        now: MonotonicMilliseconds
+    ) -> MobileHorizonRangeLearningInputDto {
+        let chargeMode: MobileChargeModeDto? = telemetry?.chargeMode.map { mode in
+            switch mode {
+            case .unknown: .unknown
+            case .charging: .charging
+            case .notCharging: .notCharging
+            }
+        }
+        return MobileHorizonRangeLearningInputDto(
+            isLive: isLive,
+            isStale: isStale,
+            operatingState: telemetry?.operatingState,
+            chargeMode: chargeMode,
+            packCapacityWh: telemetry?.packCapacityWh,
+            batteryReported: telemetry?.batteryLevelReported.map {
+                MobileHorizonBatteryReadingDto(
+                    percent: $0.value,
+                    observedAtMs: telemetry?.batteryLevelReportedObservedAt?.rawValue
+                )
+            },
+            batteryEstimated: telemetry?.batteryLevelEstimated.map {
+                MobileHorizonBatteryReadingDto(
+                    percent: $0.value,
+                    observedAtMs: telemetry?.batteryLevelEstimatedObservedAt?.rawValue
+                )
+            },
+            nowMs: now.rawValue
+        )
+    }
+
     public static func rangeLearningEligible(
         telemetry: TelemetrySnapshot?,
         isLive: Bool,
         isStale: Bool,
         now: MonotonicMilliseconds
     ) -> Bool {
-        guard isLive, !isStale,
-            let telemetry,
-            telemetry.operatingState != .charging,
-            telemetry.chargeMode != .charging,
-            let capacity = telemetry.packCapacityWh,
-            capacity > 0
-        else { return false }
-
-        let batteryLevel: BatteryLevel?
-        let observedAt: MonotonicMilliseconds?
-        if let reported = telemetry.batteryLevelReported {
-            batteryLevel = reported
-            observedAt = telemetry.batteryLevelReportedObservedAt
-        } else {
-            batteryLevel = telemetry.batteryLevelEstimated
-            observedAt = telemetry.batteryLevelEstimatedObservedAt
-        }
-        guard let batteryLevel, batteryLevel.value <= 100 else { return false }
-        return RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
+        mobileHorizonRangeLearningEligible(
+            input: horizonRangeLearningInput(
+                telemetry: telemetry,
+                isLive: isLive,
+                isStale: isStale,
+                now: now
+            )
+        )
     }
 
     /// Converts directional controller speed to nonnegative ride distance speed without signed overflow.
@@ -240,10 +264,7 @@ public enum RideCockpitTelemetryFormatter {
                     if let power = telemetry?.powerPresentation.power ?? telemetry?.power {
                         return availableReading(
                             kind: kind,
-                            value: RideUnits.powerText(
-                                milliwatts: power.value,
-                                fractionDigits: power.value.magnitude < 1_000_000 ? 2 : 1
-                            ),
+                            value: RideUnits.powerText(milliwatts: power.value),
                             unit: RideUnits.powerUnit
                         )
                     }
@@ -370,10 +391,7 @@ public enum RideCockpitTelemetryFormatter {
             }
             return availableReading(
                 kind: kind,
-                value: RideUnits.powerText(
-                    milliwatts: power.value,
-                    fractionDigits: power.value.magnitude < 1_000_000 ? 2 : 1
-                ),
+                value: RideUnits.powerText(milliwatts: power.value),
                 unit: RideUnits.powerUnit
             )
         case .temperature:

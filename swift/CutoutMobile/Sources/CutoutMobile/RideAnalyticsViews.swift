@@ -95,6 +95,7 @@ public struct RideHistoryPeriodRollupCard: View {
         speedUnit: String = RideUnits.speedUnit
     ) -> RideHistoryRollupMetrics {
         let placeholder = RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let useMetric = RideUnits.isMetricSpeedUnit(speedUnit)
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
 
         let totalDistanceText =
@@ -106,11 +107,11 @@ public struct RideHistoryPeriodRollupCard: View {
             } ?? placeholder
         let peakSpeedText =
             rollup.peakSpeedMmPerS.map {
-                "\(RideUnits.speedText(millimetersPerSecond: $0)) \(speedUnit)"
+                "\(RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetric)) \(speedUnit)"
             } ?? placeholder
         let averageSpeedText =
             rollup.averageSpeedMmPerS.map {
-                "\(RideUnits.speedText(millimetersPerSecond: $0)) \(speedUnit)"
+                "\(RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetric)) \(speedUnit)"
             } ?? placeholder
 
         return RideHistoryRollupMetrics(
@@ -546,9 +547,10 @@ public struct RideDetailSyncedTimelineView: View {
                 isInGap: true
             )
         }
+        let useMetric = RideUnits.isMetricSpeedUnit(speedUnit)
         let speedText =
             cursor.speedMmPerS.map {
-                "\(RideUnits.speedText(millimetersPerSecond: $0)) \(speedUnit)"
+                "\(RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetric)) \(speedUnit)"
             } ?? placeholder
         let headroomText =
             cursor.headroomPermille.map {
@@ -1382,7 +1384,9 @@ public struct RideHistoryPersonalRecordsBar: View {
             )
         }
         if let rideID = records.fastestRideId, let speedMmPerS = records.fastestSpeedMmPerS {
-            let text = "\(RideUnits.speedText(millimetersPerSecond: speedMmPerS)) \(speedUnit)"
+            let useMetric = RideUnits.isMetricSpeedUnit(speedUnit)
+            let text =
+                "\(RideUnits.speedText(millimetersPerSecond: Int64(speedMmPerS), useMetricUnits: useMetric)) \(speedUnit)"
             result.append(
                 RideHistoryPersonalRecordChip(
                     kind: .fastest,
@@ -1983,12 +1987,9 @@ public enum RideDetailPeakTelemetryFormatter {
         millimetres: UInt64,
         distanceUnit: String
     ) -> String {
-        if distanceUnit == RideUnits.distanceUnitImperial {
-            let feet = (Double(millimetres) / 304.8).rounded()
-            return "\(Int64(feet)) ft"
-        }
-        let meters = (Double(millimetres) / 1_000.0).rounded()
-        return "\(Int64(meters)) m"
+        let useMetric = distanceUnit != RideUnits.distanceUnitImperial
+        let display = RideUnits.elevationDisplay(millimetres: millimetres, useMetricUnits: useMetric)
+        return "\(display.text) \(display.unitSymbol)"
     }
 
     public static func cells(
@@ -1996,13 +1997,14 @@ public enum RideDetailPeakTelemetryFormatter {
         speedUnit: String = RideUnits.speedUnit
     ) -> [RideDetailPeakTelemetryCell] {
         let placeholder = RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let useMetric = RideUnits.isMetricSpeedUnit(speedUnit)
         let distanceUnit = RideUnits.distanceUnit(forSpeedUnit: speedUnit)
 
         let maxSpeedText = aggregates.maxSpeedMmPerS.map {
-            "\(RideUnits.speedText(millimetersPerSecond: $0)) \(speedUnit)"
+            "\(RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetric)) \(speedUnit)"
         }
         let avgSpeedText = aggregates.averageSpeedMmPerS.map {
-            "\(RideUnits.speedText(millimetersPerSecond: $0)) \(speedUnit)"
+            "\(RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetric)) \(speedUnit)"
         }
 
         let peakPwmText: String? = aggregates.maxPwmPermille.map { pwm in
@@ -2092,12 +2094,12 @@ public enum RideDetailPeakTelemetryFormatter {
         }
 
         if let maxAccelMilliG = aggregates.maxAccelMilliG {
-            let accelText = RideUnits.decimalString(Double(maxAccelMilliG) / 1_000.0, fractionDigits: 2)
+            let accelDisplay = RideUnits.accelGDisplay(milliG: maxAccelMilliG)
             result.append(
                 RideDetailPeakTelemetryCell(
                     id: "max_accel",
                     label: pevLocalizedText("ride_analytics.peaks.max_accel"),
-                    value: "\(accelText) g",
+                    value: "\(accelDisplay.text) \(accelDisplay.unitSymbol)",
                     isAvailable: true
                 )
             )
@@ -2376,19 +2378,49 @@ public enum RideDetailMeasurementsFormatter {
         microwattHours: UInt64,
         locale: Locale = .current
     ) -> String {
-        let wh = Double(microwattHours) / 1_000_000.0
-        return "\(RideUnits.decimalString(wh, fractionDigits: 1, locale: locale)) Wh"
+        let display = RideUnits.energyWhDisplay(microwattHours: microwattHours)
+        let text = RideUnits.formattedTelemetryValue(display, locale: locale)
+        return "\(text) \(display.unitSymbol)"
     }
 
     public static func signedWattHoursText(
         microwattHours: Int64,
         locale: Locale = .current
     ) -> String {
-        let wh = Double(microwattHours.magnitude) / 1_000_000.0
-        let formatted = "\(RideUnits.decimalString(wh, fractionDigits: 1, locale: locale)) Wh"
-        if microwattHours > 0 { return "+\(formatted)" }
-        if microwattHours < 0 { return "-\(formatted)" }
-        return formatted
+        let display = RideUnits.signedEnergyWhDisplay(microwattHours: microwattHours)
+        let text = RideUnits.formattedTelemetryValue(display, locale: locale, includePlusSign: true)
+        return "\(text) \(display.unitSymbol)"
+    }
+
+    public static func excludedIntervalsCount(for measurements: MobileRideMeasurementsDto?) -> UInt64 {
+        guard let measurements else { return 0 }
+        return mobileRideMeasurementsExcludedCount(gaps: measurements.excludedIntervals)
+    }
+
+    public static func qualityNote(for measurements: MobileRideMeasurementsDto?) -> String {
+        guard let measurements else {
+            return pevLocalizedText("ride_analytics.measurements.quality_unavailable")
+        }
+        switch mobileClassifyRideMeasurementQuality(report: measurements) {
+        case .clean(let qualifiedIntervals):
+            return pevLocalizedText(
+                "ride_analytics.measurements.quality_clean",
+                Int64(clamping: qualifiedIntervals)
+            )
+        case .mixed(let qualifiedIntervals, let excludedIntervals):
+            return pevLocalizedText(
+                "ride_analytics.measurements.quality_mixed",
+                Int64(clamping: qualifiedIntervals),
+                Int64(clamping: excludedIntervals)
+            )
+        case .noQualified(let excludedIntervals):
+            return pevLocalizedText(
+                "ride_analytics.measurements.quality_no_qualified",
+                Int64(clamping: excludedIntervals)
+            )
+        case .unavailable:
+            return pevLocalizedText("ride_analytics.measurements.quality_unavailable")
+        }
     }
 
     public static func present(
@@ -2397,8 +2429,7 @@ public enum RideDetailMeasurementsFormatter {
         locale: Locale = .current
     ) -> RideDetailMeasurementPresentation {
         let placeholder = RideCockpitTelemetryFormatter.unavailablePlaceholder
-        let metricUnit = RideUnits.speedUnit(useMetricUnits: true)
-        let useMetric = speedUnit == metricUnit
+        let useMetric = RideUnits.isMetricSpeedUnit(speedUnit)
         let effectiveSpeedUnit = RideUnits.speedUnit(useMetricUnits: useMetric)
 
         let energy = measurements?.energy
@@ -2492,11 +2523,8 @@ public enum RideDetailMeasurementsFormatter {
             ),
         ]
 
-        if let rawSpeed = measurements?.rawSpeedMmPerS {
-            let isSpikeWarning =
-                measurements?.rawSpeedEvidence == .wheelSpin
-                || measurements?.rawSpeedEvidence == .gpsDisagreement
-                || measurements?.rawSpeedEvidence == .gpsMissing
+        if let measurements, let rawSpeed = measurements.rawSpeedMmPerS {
+            let isSpikeWarning = mobileSpeedEvidenceIsSpikeWarning(evidence: measurements.rawSpeedEvidence)
             peakCells.append(
                 RideDetailMeasurementCell(
                     id: "raw_speed",
@@ -2510,49 +2538,17 @@ public enum RideDetailMeasurementsFormatter {
             )
         }
 
-        let excludedCount: UInt64 =
-            measurements.map {
-                let gaps = $0.excludedIntervals
-                return gaps.invalidTime
-                    + gaps.gapTooLarge
-                    + gaps.missingOrUntrusted
-                    + gaps.ambiguousFlow
-                    + gaps.packChangedOrUnknown
-                    + gaps.anomalousValue
-            } ?? 0
-
-        let qualityNote: String = {
-            guard let measurements else {
-                return pevLocalizedText("ride_analytics.measurements.quality_unavailable")
-            }
-            if measurements.energy != nil {
-                if excludedCount > 0 {
-                    return pevLocalizedText(
-                        "ride_analytics.measurements.quality_mixed",
-                        Int64(measurements.qualifiedIntervals),
-                        Int64(excludedCount)
-                    )
-                }
-                return pevLocalizedText(
-                    "ride_analytics.measurements.quality_clean",
-                    Int64(measurements.qualifiedIntervals)
-                )
-            }
-            if excludedCount > 0 || measurements.unknownSamples > 0 {
-                return pevLocalizedText(
-                    "ride_analytics.measurements.quality_no_qualified",
-                    Int64(excludedCount)
-                )
-            }
-            return pevLocalizedText("ride_analytics.measurements.quality_unavailable")
-        }()
+        let qualityNote = qualityNote(for: measurements)
 
         let rechargeStops: [RideDetailRechargeStopItem] = (measurements?.rechargeStops ?? []).enumerated().map {
             index, stop in
             let energyText: String
             if let uwh = stop.rechargedUwh {
-                let formatted = wattHoursText(microwattHours: uwh, locale: locale)
-                energyText = uwh > 0 ? "+\(formatted)" : formatted
+                if let signedUwh = Int64(exactly: uwh) {
+                    energyText = signedWattHoursText(microwattHours: signedUwh, locale: locale)
+                } else {
+                    energyText = "+\(wattHoursText(microwattHours: uwh, locale: locale))"
+                }
             } else {
                 energyText = placeholder
             }

@@ -1292,8 +1292,9 @@ final class CutoutAppModel {
         let battery = telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated
         let voltage = telemetry.voltage.flatMap { $0.value >= 0 ? UInt32($0.value) : nil }
         let batteryObservedAt =
-            telemetry.batteryLevelReported != nil
-            ? telemetry.batteryLevelReportedObservedAt : telemetry.batteryLevelEstimatedObservedAt
+            (telemetry.batteryLevelReported != nil
+                ? telemetry.batteryLevelReportedObservedAt : telemetry.batteryLevelEstimatedObservedAt)
+            ?? snapshotAt
         let observation = MobileGarageSnapshotObservationDto(
             platformIdentifier: platformIdentifier,
             displayName: displayName,

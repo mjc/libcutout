@@ -232,6 +232,209 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertFalse(VescRideWarning.lowVoltage.isThermal)
         XCTAssertFalse(VescRideWarning.dutyPushback.isThermal)
         XCTAssertFalse(VescRideWarning.unknown.isThermal)
+
+        XCTAssertTrue(RideHorizonSummaryMetric.isThermalWarning(.mosfetTemperature))
+        XCTAssertTrue(RideHorizonSummaryMetric.isThermalWarning(.motorTemperature))
+        XCTAssertTrue(RideHorizonSummaryMetric.isThermalWarning(.temperaturePushback))
+        XCTAssertFalse(RideHorizonSummaryMetric.isThermalWarning(.lowVoltage))
+        XCTAssertFalse(RideHorizonSummaryMetric.isThermalWarning(.dutyPushback))
+        XCTAssertFalse(RideHorizonSummaryMetric.isThermalWarning(nil))
+    }
+
+    func testRustHorizonPolicyHelpersCoverConnectionSeverityAndRangeSlotDecisions() throws {
+        XCTAssertEqual(
+            resolveHorizonConnectionCondition(state: .demo(isLost: false)),
+            .live
+        )
+        XCTAssertEqual(
+            resolveHorizonConnectionCondition(state: .demo(isLost: true)),
+            .signalLost
+        )
+        XCTAssertEqual(
+            resolveHorizonConnectionCondition(state: .connecting),
+            .connecting
+        )
+        XCTAssertEqual(
+            resolveHorizonConnectionCondition(state: .reconnecting),
+            .reconnecting
+        )
+        XCTAssertEqual(
+            resolveHorizonConnectionCondition(state: .disconnected),
+            .signalLost
+        )
+        XCTAssertEqual(
+            resolveHorizonConnectionCondition(state: .waitingForData),
+            .waitingForData
+        )
+        XCTAssertEqual(
+            resolveHorizonConnectionCondition(state: .verifiedTelemetry(isStale: false)),
+            .live
+        )
+        XCTAssertEqual(
+            resolveHorizonConnectionCondition(state: .verifiedTelemetry(isStale: true)),
+            .dataStale
+        )
+
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: false,
+                warningTitle: nil,
+                headroomPermille: 320,
+                trend: .steady,
+                alarmThresholdPermille: 200
+            ),
+            .caution
+        )
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: false,
+                warningTitle: nil,
+                headroomPermille: 321,
+                trend: .steady,
+                alarmThresholdPermille: 200
+            ),
+            .healthy
+        )
+        XCTAssertEqual(
+            RideHorizonStatusState.resolve(
+                isStale: false,
+                warningTitle: nil,
+                headroomPermille: 600,
+                trend: .dipping,
+                alarmThresholdPermille: 200
+            ),
+            .caution
+        )
+
+        let learning = MobileHorizonRangeLearningInputDto(
+            isLive: true,
+            isStale: false,
+            operatingState: .riding,
+            chargeMode: .notCharging,
+            packCapacityWh: 900,
+            batteryReported: MobileHorizonBatteryReadingDto(percent: 75, observedAtMs: 10_000),
+            batteryEstimated: nil,
+            nowMs: 11_000
+        )
+        let range = RideHorizonSummaryMetric(
+            label: "Est. range", value: "~14", unit: "mi", accessibilityValue: "approximately 14 miles"
+        )
+        let unavailableRange = RideHorizonSummaryMetric(
+            label: "Est. range", value: "—", unit: "", accessibilityValue: "unavailable"
+        )
+        let temperature = RideHorizonSummaryMetric(
+            label: "Temperature", value: "41", unit: "°C", accessibilityValue: "41 °C"
+        )
+
+        let showDecision = mobileResolveHorizonRangeSlotDecision(
+            input: MobileHorizonRangeSlotInputDto(
+                showEstimatedRange: true,
+                warning: .dutyPushback,
+                learning: learning,
+                efficiencyStatus: .ready,
+                estimatedRangeMeters: 22_531
+            )
+        )
+        XCTAssertEqual(showDecision, .showRange)
+        XCTAssertEqual(
+            RideHorizonSummaryMetric.rangeSlot(
+                range: range, temperature: temperature, showEstimatedRange: true, decision: showDecision
+            ),
+            range
+        )
+
+        let thermalDecision = mobileResolveHorizonRangeSlotDecision(
+            input: MobileHorizonRangeSlotInputDto(
+                showEstimatedRange: true,
+                warning: .temperaturePushback,
+                learning: learning,
+                efficiencyStatus: .ready,
+                estimatedRangeMeters: 22_531
+            )
+        )
+        XCTAssertEqual(thermalDecision, .hideForThermalWarning)
+        XCTAssertEqual(
+            RideHorizonSummaryMetric.rangeSlot(
+                range: range, temperature: temperature, showEstimatedRange: true, decision: thermalDecision
+            ),
+            temperature
+        )
+
+        let learningDecision = mobileResolveHorizonRangeSlotDecision(
+            input: MobileHorizonRangeSlotInputDto(
+                showEstimatedRange: true,
+                warning: nil,
+                learning: learning,
+                efficiencyStatus: .learning,
+                estimatedRangeMeters: nil
+            )
+        )
+        XCTAssertEqual(learningDecision, .learningEligible)
+        XCTAssertEqual(
+            RideHorizonSummaryMetric.rangeSlot(
+                range: unavailableRange, temperature: temperature, showEstimatedRange: true, decision: learningDecision
+            ),
+            unavailableRange
+        )
+
+        let staleChargingScreen = RideHorizonCockpitView(
+            heroSpeed: RideCockpitHeroSpeed(
+                valueText: "0.0",
+                unitText: "mph",
+                captionText: "Speed",
+                accessibilityValue: "0.0 mph",
+                isUnavailableOrStale: true
+            ),
+            vehicleKind: .onewheel,
+            projection: makeSampleProjection(permille: 1_000, trend: .steady, isStale: true),
+            isStale: false,
+            warningTitle: nil,
+            headroomLabel: "PWM headroom",
+            headroomAccessibilityValue: "unavailable",
+            batteryPercent: 68,
+            isBatteryEstimated: false,
+            packVoltageText: "83.9",
+            cellSpreadMillivolts: nil,
+            tripMetric: RideHorizonSummaryMetric(
+                label: "Trip", value: "14.8", unit: "mi", accessibilityValue: "14.8 mi"),
+            powerMetric: RideHorizonSummaryMetric(
+                label: "Power", value: "—", unit: "", accessibilityValue: "unavailable"),
+            temperatureMetric: temperature,
+            additionalTiles: [],
+            showSessionStrip: false,
+            rideDistanceMillimetres: 23_818_000,
+            sessionPeaks: MobileRideSessionPeaksDto(
+                maxSpeedMmPerS: nil,
+                minHeadroomPermille: nil,
+                peakPwmPermille: nil,
+                startBatteryPercent: nil,
+                latestBatteryPercent: nil,
+                batteryUsedPercent: nil,
+                maxPowerMilliwatts: nil,
+                maxTemperatureMillicelsius: nil
+            ),
+            operatingProjection: MobileHorizonOperatingProjectionDto(
+                label: .charging,
+                displayText: "Charging",
+                isMissing: false,
+                isOfflineDesaturated: false,
+                isRestoredTransition: false,
+                usesChargeHero: true,
+                usesChargePanel: true,
+                chargeSparkActive: true,
+                isMoving: false,
+                padGlowEngaged: false
+            ),
+            chargePowerWattsText: "250 W"
+        ) {
+            RideHorizonTopBar(title: "Onewheel", statusText: "Telemetry lost")
+        }
+        .frame(width: 390, height: 844)
+
+        let renderer = ImageRenderer(content: staleChargingScreen)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertGreaterThan(image.width, 0)
     }
 
     func testHorizonBackdropGeometryIsDeterministic() throws {

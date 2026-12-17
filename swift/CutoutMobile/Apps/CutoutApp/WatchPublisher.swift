@@ -166,8 +166,12 @@ extension WatchSnapshot {
             } else {
                 .legacyDutyLimit(alarmLimitPercent: legacyAlarmLimitPercent)
             }
+        let headroomPermille =
+            freshPwm
+            ? ride.pwmHeadroomPermille.map { UInt16(clamping: max(0, $0)) }
+            : nil
         let wristProjection = mobileResolveHorizonWristMargin(
-            headroomPermille: freshPwm ? ride.pwmHeadroomPermille : nil,
+            headroomPermille: headroomPermille,
             isStale: false,
             policy: wristPolicy
         )
@@ -188,7 +192,7 @@ extension WatchSnapshot {
                 telemetry: t,
                 operatingState: ride.operatingState,
                 freshSpeedMmPerS: freshSpeedRaw?.value,
-                headroomPermille: freshPwm ? ride.pwmHeadroomPermille : nil,
+                headroomPermille: headroomPermille,
                 marginName: marginName,
                 wristProjection: wristProjection
             )

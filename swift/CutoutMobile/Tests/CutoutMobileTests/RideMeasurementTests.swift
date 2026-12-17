@@ -178,5 +178,160 @@ final class RideMeasurementTests: XCTestCase {
         XCTAssertEqual(unavailable.energyCells.first { $0.id == "used" }?.value, "—")
         XCTAssertEqual(unavailable.energyCells.first { $0.id == "used" }?.isAvailable, false)
         XCTAssertEqual(unavailable.peakCells.first { $0.id == "phase_peak" }?.isAvailable, false)
+        XCTAssertEqual(
+            unavailable.qualityNote,
+            pevLocalizedText("ride_analytics.measurements.quality_unavailable")
+        )
+    }
+
+    func testRustMeasurementQualitySpikeWarningsAndAnalyticsFormatters() throws {
+        let posix = Locale(identifier: "en_US_POSIX")
+        XCTAssertEqual(
+            RideDetailMeasurementsFormatter.signedWattHoursText(microwattHours: -49_999, locale: posix),
+            "0.0 Wh"
+        )
+        XCTAssertEqual(
+            RideDetailMeasurementsFormatter.signedWattHoursText(microwattHours: -500_000, locale: posix),
+            "-0.5 Wh"
+        )
+        XCTAssertEqual(
+            RideDetailMeasurementsFormatter.signedWattHoursText(microwattHours: Int64.min, locale: posix),
+            "-9223372036854.8 Wh"
+        )
+
+        let gaps = MobileRideEnergyGapsDto(
+            invalidTime: 1,
+            gapTooLarge: 2,
+            missingOrUntrusted: 3,
+            ambiguousFlow: 4,
+            packChangedOrUnknown: 5,
+            anomalousValue: 6
+        )
+        let zeroGaps = MobileRideEnergyGapsDto(
+            invalidTime: 0,
+            gapTooLarge: 0,
+            missingOrUntrusted: 0,
+            ambiguousFlow: 0,
+            packChangedOrUnknown: 0,
+            anomalousValue: 0
+        )
+
+        let clean = MobileRideMeasurementsDto(
+            phaseCurrentPeakMa: nil,
+            instantaneousPwmPermille: nil,
+            sustainedDuty: nil,
+            rawSpeedMmPerS: MobileRidePeakDto(atMs: 1_000, value: 8_000),
+            rawSpeedEvidence: .gpsCorroborated,
+            corroboratedSpeedMmPerS: MobileRidePeakDto(atMs: 1_000, value: 8_000),
+            energy: MobileRideEnergyTotalsDto(
+                usedUwh: 100_000,
+                regeneratedUwh: 0,
+                rechargedUwh: 0,
+                netChangeUwh: -100_000
+            ),
+            qualifiedIntervals: 8,
+            unknownSamples: 0,
+            excludedIntervals: zeroGaps,
+            rechargeStops: []
+        )
+        XCTAssertEqual(RideDetailMeasurementsFormatter.excludedIntervalsCount(for: clean), 0)
+        XCTAssertEqual(
+            RideDetailMeasurementsFormatter.qualityNote(for: clean),
+            pevLocalizedText("ride_analytics.measurements.quality_clean", 8)
+        )
+        let cleanPresentation = RideDetailMeasurementsFormatter.present(
+            measurements: clean,
+            speedUnit: "mph",
+            locale: posix
+        )
+        XCTAssertEqual(
+            cleanPresentation.peakCells.first { $0.id == "raw_speed" }?.isSpikeWarning,
+            false
+        )
+
+        let mixed = MobileRideMeasurementsDto(
+            phaseCurrentPeakMa: nil,
+            instantaneousPwmPermille: nil,
+            sustainedDuty: nil,
+            rawSpeedMmPerS: MobileRidePeakDto(atMs: 1_000, value: 18_000),
+            rawSpeedEvidence: .gpsDisagreement,
+            corroboratedSpeedMmPerS: nil,
+            energy: clean.energy,
+            qualifiedIntervals: 8,
+            unknownSamples: 0,
+            excludedIntervals: gaps,
+            rechargeStops: []
+        )
+        XCTAssertEqual(RideDetailMeasurementsFormatter.excludedIntervalsCount(for: mixed), 21)
+        XCTAssertEqual(
+            RideDetailMeasurementsFormatter.qualityNote(for: mixed),
+            pevLocalizedText("ride_analytics.measurements.quality_mixed", 8, 21)
+        )
+        let mixedPresentation = RideDetailMeasurementsFormatter.present(
+            measurements: mixed,
+            speedUnit: "mph",
+            locale: posix
+        )
+        XCTAssertEqual(
+            mixedPresentation.peakCells.first { $0.id == "raw_speed" }?.isSpikeWarning,
+            true
+        )
+
+        let noQualified = MobileRideMeasurementsDto(
+            phaseCurrentPeakMa: nil,
+            instantaneousPwmPermille: nil,
+            sustainedDuty: nil,
+            rawSpeedMmPerS: nil,
+            rawSpeedEvidence: .noSpeed,
+            corroboratedSpeedMmPerS: nil,
+            energy: nil,
+            qualifiedIntervals: 0,
+            unknownSamples: 2,
+            excludedIntervals: gaps,
+            rechargeStops: []
+        )
+        XCTAssertEqual(
+            RideDetailMeasurementsFormatter.qualityNote(for: noQualified),
+            pevLocalizedText("ride_analytics.measurements.quality_no_qualified", 21)
+        )
+
+        XCTAssertEqual(
+            RideDetailPeakTelemetryFormatter.elevationMagnitudeText(
+                millimetres: 180_000,
+                distanceUnit: RideUnits.distanceUnitImperial
+            ),
+            "591 ft"
+        )
+        XCTAssertEqual(
+            RideDetailPeakTelemetryFormatter.elevationMagnitudeText(
+                millimetres: 180_500,
+                distanceUnit: RideUnits.distanceUnitMetric
+            ),
+            "181 m"
+        )
+        let aggregates = MobileRideDetailTelemetryAggregatesDto(
+            maxSpeedMmPerS: 10_000,
+            averageSpeedMmPerS: 10_000,
+            maxPwmPermille: 500,
+            peakPwmHeldMs: nil,
+            elevationGainMm: 180_500,
+            elevationLossMm: 0,
+            maxTemperatureMc: 41_500,
+            batteryStartPercent: 80,
+            batteryEndPercent: 70,
+            batteryUsedPercent: 10,
+            maxPitchMillidegrees: -12_350,
+            maxAccelMilliG: 525,
+            cruiseSharePermille: 500,
+            fastSharePermille: 500,
+            sendSharePermille: 0,
+            unknownSharePermille: 0
+        )
+        let metricCells = RideDetailPeakTelemetryFormatter.cells(for: aggregates, speedUnit: "km/h")
+        XCTAssertEqual(metricCells.first { $0.id == "max_speed" }?.value, "36.0 km/h")
+        XCTAssertEqual(metricCells.first { $0.id == "elevation" }?.value, "+181 m / -0 m")
+        XCTAssertEqual(metricCells.first { $0.id == "max_temp" }?.value, "42 °C")
+        XCTAssertEqual(metricCells.first { $0.id == "max_pitch" }?.value, "-12.4°")
+        XCTAssertEqual(metricCells.first { $0.id == "max_accel" }?.value, "0.53 g")
     }
 }

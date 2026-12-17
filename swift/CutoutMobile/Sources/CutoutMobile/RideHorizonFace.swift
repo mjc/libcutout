@@ -1068,6 +1068,13 @@ struct HorizonPortraitLayout: Sendable {
     }
 }
 
+/// Resolves Horizon connection condition from a structured `MobileHorizonConnectionStateDto`.
+public func resolveHorizonConnectionCondition(
+    state: MobileHorizonConnectionStateDto
+) -> MobileHorizonConnectionConditionDto {
+    mobileResolveHorizonConnectionCondition(state: state)
+}
+
 /// Builds a Rust operating-state input from Swift `CutoutMobile` telemetry models.
 public func makeHorizonOperatingInput(
     condition: MobileHorizonConnectionConditionDto,
@@ -1101,6 +1108,31 @@ public func makeHorizonOperatingInput(
         vehicleKind: vehicleKind,
         operatingState: ffiOperating,
         chargeMode: ffiCharge,
+        speedMmPerS: speedMmPerS,
+        powerMilliwatts: powerMilliwatts,
+        batteryPercent: batteryPercent,
+        isRefloatPackage: isRefloatPackage,
+        footpadActive: footpadActive
+    )
+}
+
+/// Builds a Rust operating-state input by resolving `connectionState` via Rust.
+public func makeHorizonOperatingInput(
+    connectionState: MobileHorizonConnectionStateDto,
+    vehicleKind: MobileVehicleKindDto,
+    operatingState: RideOperatingState?,
+    chargeMode: ChargeMode?,
+    speedMmPerS: UInt32?,
+    powerMilliwatts: Int64?,
+    batteryPercent: UInt8?,
+    isRefloatPackage: Bool,
+    footpadActive: Bool
+) -> MobileHorizonOperatingInputDto {
+    makeHorizonOperatingInput(
+        condition: mobileResolveHorizonConnectionCondition(state: connectionState),
+        vehicleKind: vehicleKind,
+        operatingState: operatingState,
+        chargeMode: chargeMode,
         speedMmPerS: speedMmPerS,
         powerMilliwatts: powerMilliwatts,
         batteryPercent: batteryPercent,
@@ -1991,21 +2023,33 @@ enum RideHorizonStatusState: Equatable {
         trend: MobileHeadroomTrendDto,
         alarmThresholdPermille: UInt16
     ) -> RideHorizonStatusState {
-        if isStale {
-            return .stale
-        }
-        if let warningTitle, !warningTitle.isEmpty {
-            return .alarm(title: warningTitle)
-        }
-        guard let headroomPermille else { return .unavailable }
-        let alarmThreshold = Int(alarmThresholdPermille)
-        if headroomPermille <= alarmThreshold {
-            return .alarm(title: pevLocalizedText("ride.cockpit.horizon.headroom_alarm"))
-        }
-        if trend == .dipping || headroomPermille <= alarmThreshold + 120 {
+        let hasActiveWarning = warningTitle.map { !$0.isEmpty } ?? false
+        let clampedHeadroom = headroomPermille.map { UInt16(max(0, min(1_000, $0))) }
+        let severity = mobileResolveHorizonMarginSeverity(
+            input: MobileHorizonMarginInputDto(
+                headroomPermille: clampedHeadroom,
+                alarmThresholdPermille: alarmThresholdPermille,
+                trend: trend,
+                isStale: isStale,
+                hasActiveWarning: hasActiveWarning
+            )
+        )
+        switch severity {
+        case .healthy:
+            return .healthy
+        case .caution:
             return .caution
+        case .alarm:
+            let title =
+                hasActiveWarning
+                ? (warningTitle ?? pevLocalizedText("ride.cockpit.horizon.headroom_alarm"))
+                : pevLocalizedText("ride.cockpit.horizon.headroom_alarm")
+            return .alarm(title: title)
+        case .stale:
+            return .stale
+        case .unavailable:
+            return .unavailable
         }
-        return .healthy
     }
 
     var visualAlert: RideHorizonVisualAlert {
@@ -2102,13 +2146,74 @@ public struct RideHorizonSummaryMetric: Equatable, Sendable {
         )
     }
 
+    public static func isThermalWarning(_ warning: VescRideWarning?) -> Bool {
+        guard let warning else { return false }
+        let dto: MobileVescRideWarningDto =
+            switch warning {
+            case .none: .none
+            case .lowVoltage: .lowVoltage
+            case .highVoltage: .highVoltage
+            case .mosfetTemperature: .mosfetTemperature
+            case .motorTemperature: .motorTemperature
+            case .current: .current
+            case .dutyPushback: .dutyPushback
+            case .speedPushback: .speedPushback
+            case .temperaturePushback: .temperaturePushback
+            case .wheelslip: .wheelslip
+            case .sensors: .sensors
+            case .lowBattery: .lowBattery
+            case .error: .error
+            case .bmsConnection: .bmsConnection
+            case .unknown: .unknown
+            }
+        return mobileIsThermalRideWarning(warning: dto)
+    }
+
+    public static func rangeSlot(
+        range: RideHorizonSummaryMetric,
+        temperature: RideHorizonSummaryMetric,
+        showEstimatedRange: Bool,
+        decision: MobileHorizonRangeSlotDecisionDto
+    ) -> RideHorizonSummaryMetric {
+        guard showEstimatedRange else { return temperature }
+        switch decision {
+        case .showRange, .learningEligible, .unavailable:
+            return range
+        case .hideForThermalWarning:
+            return temperature
+        }
+    }
+
     public static func rangeSlot(
         range: RideHorizonSummaryMetric,
         temperature: RideHorizonSummaryMetric,
         showEstimatedRange: Bool,
         hasThermalWarning: Bool
     ) -> RideHorizonSummaryMetric {
-        hasThermalWarning || !showEstimatedRange ? temperature : range
+        let decision = mobileResolveHorizonRangeSlotDecision(
+            input: MobileHorizonRangeSlotInputDto(
+                showEstimatedRange: showEstimatedRange,
+                warning: hasThermalWarning ? .temperaturePushback : nil,
+                learning: MobileHorizonRangeLearningInputDto(
+                    isLive: true,
+                    isStale: false,
+                    operatingState: nil,
+                    chargeMode: nil,
+                    packCapacityWh: 1,
+                    batteryReported: MobileHorizonBatteryReadingDto(percent: 100, observedAtMs: 0),
+                    batteryEstimated: nil,
+                    nowMs: 0
+                ),
+                efficiencyStatus: nil,
+                estimatedRangeMeters: nil
+            )
+        )
+        return rangeSlot(
+            range: range,
+            temperature: temperature,
+            showEstimatedRange: showEstimatedRange,
+            decision: decision
+        )
     }
 }
 
@@ -2156,15 +2261,8 @@ private struct HorizonPowerFlowInstrument: View {
         guard projection.state != .unavailable, let mw = projection.powerMilliwatts else {
             return ("—", "")
         }
-        let absMw = abs(mw)
-        let prefix = mw < 0 ? "−" : ""
-        if absMw >= 1_000_000 {
-            let kw = Double(absMw) / 1_000_000.0
-            return ("\(prefix)\(String(format: "%.2f", kw))", "kW")
-        } else {
-            let watts = Int((Double(absMw) / 1_000.0).rounded())
-            return ("\(prefix)\(watts)", "W")
-        }
+        let display = RideUnits.horizonPowerFlowDisplay(milliwatts: mw)
+        return (display.text, display.unitSymbol)
     }
 
     private var accessibilityPowerText: String {
@@ -3260,10 +3358,14 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let labelRowHeight: CGFloat = compact ? 18 : 22
         let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
         let valuePointSize: CGFloat = dynamicTypeSize.isAccessibilitySize ? 30 : (compact ? 38 : 47)
-        let voltageNumber = packVoltageText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let activePackVoltageText = effectivelyStale ? nil : packVoltageText
+        let activeChargePowerWattsText = effectivelyStale ? nil : chargePowerWattsText
+        let voltageNumber = activePackVoltageText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
         let ended = operatingProjection?.label == .chargingStopped
-        let activeBattery = isStale ? nil : batteryPercent.map { max(0, min(100, $0)) }
-        let batteryPercentText = activeBattery.map { "\(RideUnits.percentText($0))%" } ?? "—"
+        let activeBattery = effectivelyStale ? nil : batteryPercent.map { max(0, min(100, $0)) }
+        let batteryPercentText =
+            activeBattery.map { "\(RideUnits.percentText($0))%" }
+            ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
 
         return HStack(alignment: .top, spacing: compact ? 18 : 24) {
             VStack(alignment: .leading, spacing: compact ? 3 : 4) {
@@ -3280,7 +3382,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                         .monospacedDigit()
                         .tracking(-valuePointSize * 0.045)
                         .foregroundStyle(Self.horizonIvory)
-                    if packVoltageText != nil {
+                    if activePackVoltageText != nil {
                         Text(RideUnits.voltageUnit)
                             .font(.system(size: compact ? 15 : 18, weight: .medium))
                             .foregroundStyle(Self.horizonMuted)
@@ -3321,7 +3423,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                         .lineLimit(1)
                         .frame(height: labelRowHeight, alignment: .trailing)
 
-                    Text(chargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder)
+                    Text(activeChargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder)
                         .font(.system(size: valuePointSize, weight: .semibold))
                         .monospacedDigit()
                         .tracking(-valuePointSize * 0.045)
@@ -3330,7 +3432,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                         .minimumScaleFactor(0.65)
                         .frame(height: valueRowHeight, alignment: .bottomTrailing)
 
-                    Text(chargePowerWattsText == nil ? "Unavailable" : "")
+                    Text(activeChargePowerWattsText == nil ? "Unavailable" : "")
                         .font(.system(size: compact ? 12 : 14, weight: .medium))
                         .foregroundStyle(Self.horizonMuted)
                         .lineLimit(1)
@@ -3360,16 +3462,43 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         return rideAccessibilityValue(parts)
     }
 
+    private var rangeSlotDecision: MobileHorizonRangeSlotDecisionDto {
+        mobileResolveHorizonRangeSlotDecision(
+            input: MobileHorizonRangeSlotInputDto(
+                showEstimatedRange: showEstimatedRange,
+                warning: hasThermalWarning ? .temperaturePushback : nil,
+                learning: MobileHorizonRangeLearningInputDto(
+                    isLive: !effectivelyStale,
+                    isStale: effectivelyStale,
+                    operatingState: nil,
+                    chargeMode: nil,
+                    packCapacityWh: rangeLearningEligible ? 1 : nil,
+                    batteryReported: rangeLearningEligible
+                        ? MobileHorizonBatteryReadingDto(
+                            percent: UInt8(clamping: max(0, min(100, batteryPercent ?? 0))),
+                            observedAtMs: 0
+                        )
+                        : nil,
+                    batteryEstimated: nil,
+                    nowMs: 0
+                ),
+                efficiencyStatus: efficiencyProjection?.status ?? .unavailable,
+                estimatedRangeMeters: efficiencyProjection?.estimatedRangeMeters
+            )
+        )
+    }
+
     private func secondaryMetricsRow(compact: Bool) -> some View {
         let balance = mobileHorizonRideMode(vehicleKind: vehicleKind) == .balance
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         let efficiency = efficiencyMetric(distanceUnit: distanceUnit)
-        let range = rangeMetric(distanceUnit: distanceUnit)
+        let decision = rangeSlotDecision
+        let range = rangeMetric(distanceUnit: distanceUnit, decision: decision)
         let lastMetric = RideHorizonSummaryMetric.rangeSlot(
             range: range,
             temperature: temperatureMetric,
             showEstimatedRange: showEstimatedRange,
-            hasThermalWarning: hasThermalWarning
+            decision: decision
         )
         let metrics: [RideHorizonSummaryMetric] =
             if isOperatingMissing {
@@ -3426,6 +3555,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     private func efficiencyMetric(distanceUnit: String) -> RideHorizonSummaryMetric {
+        _ = distanceUnit
         let projection = efficiencyProjection
         let value: String
         let accessible: String
@@ -3436,13 +3566,19 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         } else if projection?.status == .recovering {
             value = "—"
             accessible = pevLocalizedText("ride.horizon.recovering")
-        } else {
-            let isLearning = projection?.status == .learning
-            let tenths = useMetricUnits ? projection?.whPerKmTenths : projection?.whPerMileTenths
-            if let tenths {
-                let formatted = RideUnits.decimalString(Double(tenths) / 10, fractionDigits: 1)
+        } else if let projection {
+            let isLearning = projection.status == .learning
+            let hasSelectedTenths =
+                (useMetricUnits ? projection.whPerKmTenths : projection.whPerMileTenths) != nil
+            if hasSelectedTenths {
+                let display = RideUnits.efficiencyDisplay(
+                    whPerMileTenths: projection.whPerMileTenths ?? 0,
+                    whPerKmTenths: projection.whPerKmTenths ?? 0,
+                    useMetricUnits: useMetricUnits
+                )
+                let formatted = display.text
                 value = isLearning ? "≈\(formatted)" : formatted
-                unit = "Wh/\(distanceUnit)"
+                unit = display.unitSymbol
                 let spokenUnit =
                     useMetricUnits
                     ? pevLocalizedText("ride.horizon.efficiency.wh_per_kilometer")
@@ -3455,6 +3591,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 value = "—"
                 accessible = pevLocalizedText("ride.horizon.unavailable")
             }
+        } else {
+            value = "—"
+            accessible = pevLocalizedText("ride.horizon.unavailable")
         }
         return RideHorizonSummaryMetric(
             label: pevLocalizedText("ride.horizon.efficiency"),
@@ -3464,26 +3603,33 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         )
     }
 
-    private func rangeMetric(distanceUnit: String) -> RideHorizonSummaryMetric {
+    private func rangeMetric(
+        distanceUnit: String,
+        decision: MobileHorizonRangeSlotDecisionDto
+    ) -> RideHorizonSummaryMetric {
         let value: String
         let accessible: String
         var showsEstimatedRange = false
-        if effectivelyStale || efficiencyProjection == nil || efficiencyProjection?.status == .unavailable
-            || efficiencyProjection?.status == .recovering
-        {
-            value = "—"
-            accessible = pevLocalizedText("ride.horizon.unavailable")
-        } else if rangeLearningEligible, let meters = efficiencyProjection?.estimatedRangeMeters {
-            let distanceValue = useMetricUnits ? Double(meters) / 1_000.0 : Double(meters) / 1_609.344
-            let rounded = String(Int(distanceValue.rounded()))
-            value = pevLocalizedText("ride.horizon.range.approximate_value", rounded)
-            showsEstimatedRange = true
-            let spokenUnit =
-                useMetricUnits
-                ? pevLocalizedText("ride.horizon.range.kilometers")
-                : pevLocalizedText("ride.horizon.range.miles")
-            accessible = pevLocalizedText("ride.horizon.range.approximately", rounded, spokenUnit)
-        } else {
+        switch decision {
+        case .showRange:
+            if let meters = efficiencyProjection?.estimatedRangeMeters {
+                let rounded = RideUnits.distanceText(
+                    millimeters: Int64(meters) * 1_000,
+                    unit: distanceUnit,
+                    fractionDigits: 0
+                )
+                value = pevLocalizedText("ride.horizon.range.approximate_value", rounded)
+                showsEstimatedRange = true
+                let spokenUnit =
+                    useMetricUnits
+                    ? pevLocalizedText("ride.horizon.range.kilometers")
+                    : pevLocalizedText("ride.horizon.range.miles")
+                accessible = pevLocalizedText("ride.horizon.range.approximately", rounded, spokenUnit)
+            } else {
+                value = "—"
+                accessible = pevLocalizedText("ride.horizon.unavailable")
+            }
+        case .hideForThermalWarning, .learningEligible, .unavailable:
             value = "—"
             accessible = pevLocalizedText("ride.horizon.unavailable")
         }

@@ -41,6 +41,18 @@ public enum RideUnits {
         localizedUnit(rideDistanceDisplayForUnits(millimetres: 0, useMetricUnits: useMetricUnits).unit)
     }
 
+    public static func isMetricSpeedUnit(_ speedUnit: String) -> Bool {
+        switch speedUnit.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "")
+        {
+        case "km/h", "kmh", "kph":
+            true
+        default:
+            false
+        }
+    }
+
     public static func speedValue(millimetersPerSecond: Int32) -> Double {
         scaledValue(rideSpeedDisplay(millimetresPerSecond: Int64(millimetersPerSecond)))
     }
@@ -50,33 +62,132 @@ public enum RideUnits {
     }
 
     public static func speedText(millimetresPerSecond: Int64, fractionDigits: Int = 1) -> String {
-        _ = fractionDigits
-        return rideSpeedDisplay(millimetresPerSecond: millimetresPerSecond).text
+        let display = rideSpeedDisplay(millimetresPerSecond: millimetresPerSecond)
+        return formattedQuantityValue(display, fractionDigits: fractionDigits)
     }
 
     public static func speedText(millimetersPerSecond: Int64, useMetricUnits: Bool) -> String {
         rideSpeedDisplayForUnits(millimetresPerSecond: millimetersPerSecond, useMetricUnits: useMetricUnits).text
     }
 
+    public static func voltageDisplay<T: BinaryInteger>(millivolts: T) -> MobileRideTelemetryDisplayDto {
+        rideVoltageDisplay(millivolts: Int32(clamping: millivolts))
+    }
+
     public static func voltageText<T: BinaryInteger>(millivolts: T, fractionDigits: Int = 1) -> String {
-        decimalString(Double(Int64(millivolts)) / 1_000.0, fractionDigits: fractionDigits)
+        if fractionDigits == 1, let clamped = Int32(exactly: millivolts) {
+            return rideVoltageDisplay(millivolts: clamped).text
+        }
+        return decimalString(Double(Int64(clamping: millivolts)) / 1_000.0, fractionDigits: fractionDigits)
+    }
+
+    public static func currentDisplay<T: BinaryInteger>(milliamps: T) -> MobileRideTelemetryDisplayDto {
+        rideCurrentDisplay(milliamps: Int32(clamping: milliamps))
     }
 
     public static func currentText<T: BinaryInteger>(milliamps: T, fractionDigits: Int = 1) -> String {
-        decimalString(Double(Int64(milliamps)) / 1_000.0, fractionDigits: fractionDigits)
+        if fractionDigits == 1, let clamped = Int32(exactly: milliamps) {
+            return rideCurrentDisplay(milliamps: clamped).text
+        }
+        return decimalString(Double(Int64(clamping: milliamps)) / 1_000.0, fractionDigits: fractionDigits)
+    }
+
+    public static func angleDisplay<T: BinaryInteger>(millidegrees: T) -> MobileRideTelemetryDisplayDto {
+        rideAngleDisplay(millidegrees: Int32(clamping: millidegrees))
     }
 
     public static func angleText<T: BinaryInteger>(millidegrees: T, fractionDigits: Int = 1) -> String {
-        decimalString(Double(Int64(millidegrees)) / 1_000.0, fractionDigits: fractionDigits)
+        if fractionDigits == 1, let clamped = Int32(exactly: millidegrees) {
+            return rideAngleDisplay(millidegrees: clamped).text
+        }
+        return decimalString(Double(Int64(clamping: millidegrees)) / 1_000.0, fractionDigits: fractionDigits)
+    }
+
+    public static func temperatureDisplay<T: BinaryInteger>(millicelsius: T) -> MobileRideTelemetryDisplayDto {
+        rideTemperatureDisplay(millicelsius: Int32(clamping: millicelsius))
     }
 
     public static func temperatureText<T: BinaryInteger>(millicelsius: T, fractionDigits: Int = 0) -> String {
-        decimalString(Double(Int64(millicelsius)) / 1_000.0, fractionDigits: fractionDigits)
+        if fractionDigits == 0, let clamped = Int32(exactly: millicelsius) {
+            return rideTemperatureDisplay(millicelsius: clamped).text
+        }
+        return decimalString(Double(Int64(clamping: millicelsius)) / 1_000.0, fractionDigits: fractionDigits)
+    }
+
+    public static func accelGDisplay<T: BinaryInteger>(milliG: T) -> MobileRideTelemetryDisplayDto {
+        rideAccelGDisplay(milliG: Int32(clamping: milliG))
+    }
+
+    public static func accelGText<T: BinaryInteger>(milliG: T, fractionDigits: Int = 2) -> String {
+        if fractionDigits == 2, let clamped = Int32(exactly: milliG) {
+            return rideAccelGDisplay(milliG: clamped).text
+        }
+        return decimalString(Double(Int64(clamping: milliG)) / 1_000.0, fractionDigits: fractionDigits)
+    }
+
+    public static func powerText<T: BinaryInteger>(milliwatts: T) -> String {
+        ridePowerDisplay(milliwatts: Int64(clamping: milliwatts)).text
     }
 
     public static func powerText<T: BinaryInteger>(milliwatts: T, fractionDigits: Int) -> String {
-        _ = fractionDigits
-        return ridePowerDisplay(milliwatts: Int64(clamping: milliwatts)).text
+        let clamped = Int64(clamping: milliwatts)
+        let display = ridePowerDisplay(milliwatts: clamped)
+        if fractionDigits == Int(display.fractionDigits) {
+            return display.text
+        }
+        return decimalString(Double(clamped) / 1_000_000.0, fractionDigits: max(0, fractionDigits))
+    }
+
+    public static func horizonPowerFlowDisplay(milliwatts: Int64) -> MobileRideTelemetryDisplayDto {
+        rideHorizonPowerFlowDisplay(milliwatts: milliwatts)
+    }
+
+    public static func energyWhDisplay(microwattHours: UInt64) -> MobileRideTelemetryDisplayDto {
+        rideEnergyWhDisplay(microwattHours: microwattHours)
+    }
+
+    public static func signedEnergyWhDisplay(microwattHours: Int64) -> MobileRideTelemetryDisplayDto {
+        rideSignedEnergyWhDisplay(microwattHours: microwattHours)
+    }
+
+    public static func elevationDisplay(millimetres: UInt64, useMetricUnits: Bool) -> MobileRideTelemetryDisplayDto {
+        rideElevationDisplayForUnits(millimetres: millimetres, useMetricUnits: useMetricUnits)
+    }
+
+    public static func efficiencyDisplay(
+        whPerMileTenths: UInt32,
+        whPerKmTenths: UInt32,
+        useMetricUnits: Bool
+    ) -> MobileRideTelemetryDisplayDto {
+        rideEfficiencyDisplayForUnits(
+            whPerMileTenths: whPerMileTenths,
+            whPerKmTenths: whPerKmTenths,
+            useMetricUnits: useMetricUnits
+        )
+    }
+
+    public static func formattedTelemetryValue(
+        _ display: MobileRideTelemetryDisplayDto,
+        locale: Locale = .current,
+        includePlusSign: Bool = false
+    ) -> String {
+        let separator = locale.decimalSeparator ?? "."
+        if separator == "." {
+            return display.text
+        }
+        var scale = 1.0
+        for _ in 0..<display.fractionDigits {
+            scale *= 10
+        }
+        let formatted = decimalString(
+            scale > 0 ? Double(display.scaled) / scale : Double(display.scaled),
+            fractionDigits: Int(display.fractionDigits),
+            locale: locale
+        )
+        if includePlusSign && display.scaled > 0 && !formatted.hasPrefix("+") {
+            return "+\(formatted)"
+        }
+        return formatted
     }
 
     public static func percentText<T: BinaryInteger>(_ percent: T) -> String {
@@ -92,9 +203,7 @@ public enum RideUnits {
     }
 
     public static func distanceUnit(forSpeedUnit speedUnit: String) -> String {
-        // History and Garage retain their original mile-based format until they
-        // have a vehicle preference. Ride passes useMetricUnits explicitly.
-        distanceUnit(useMetricUnits: false)
+        distanceUnit(useMetricUnits: isMetricSpeedUnit(speedUnit))
     }
 
     public static func distanceText<T: BinaryInteger>(
@@ -102,9 +211,12 @@ public enum RideUnits {
         unit: String,
         fractionDigits: Int = 1
     ) -> String {
-        _ = unit
-        _ = fractionDigits
-        return rideDistanceDisplay(millimetres: Int64(clamping: millimeters)).text
+        let useMetric = unit == distanceUnitMetric
+        let display = rideDistanceDisplayForUnits(
+            millimetres: Int64(clamping: millimeters),
+            useMetricUnits: useMetric
+        )
+        return formattedQuantityValue(display, fractionDigits: fractionDigits)
     }
 
     public static func distanceText<T: BinaryInteger>(
@@ -117,6 +229,16 @@ public enum RideUnits {
 
     public static func distanceText<T: BinaryInteger>(millimeters: T, useMetricUnits: Bool) -> String {
         rideDistanceDisplayForUnits(millimetres: Int64(clamping: millimeters), useMetricUnits: useMetricUnits).text
+    }
+
+    private static func formattedQuantityValue(
+        _ display: MobileRideQuantityDisplayDto,
+        fractionDigits: Int
+    ) -> String {
+        if fractionDigits == Int(display.fractionDigits) {
+            return display.text
+        }
+        return decimalString(scaledValue(display), fractionDigits: max(0, fractionDigits))
     }
 
     private static func scaledValue(_ display: MobileRideQuantityDisplayDto) -> Double {
