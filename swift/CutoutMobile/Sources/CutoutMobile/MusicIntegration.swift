@@ -1614,7 +1614,10 @@ public final class MusicIntegrationCoordinator {
             // Keep the current player as the baseline while history is off so
             // a later re-enable can deliberately start a new association.
             lifecycle.resetObservationBaselines()
-        default:
+        case (.opaqueItem, .opaqueItem),
+            (.opaqueItem, .humanReadable),
+            (.humanReadable, .opaqueItem),
+            (.humanReadable, .humanReadable):
             // Redaction and display-policy changes are not music transitions.
             // Preserve the baseline so the next poll cannot duplicate one.
             break

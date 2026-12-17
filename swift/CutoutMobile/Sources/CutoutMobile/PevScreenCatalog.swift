@@ -356,7 +356,7 @@ extension PevBmsScreenKind {
         switch self {
         case .noData:
             pevLocalizedText("bms.subtitle.controller_estimate", snapshot.topologyDisplayLabel)
-        default:
+        case .overview, .cellMap, .cellDetail, .unknownTopology:
             fallback
         }
     }
@@ -365,7 +365,7 @@ extension PevBmsScreenKind {
         switch self {
         case .noData:
             snapshot.captureActionState ?? fallback
-        default:
+        case .overview, .cellMap, .cellDetail, .unknownTopology:
             fallback
         }
     }

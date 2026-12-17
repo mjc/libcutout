@@ -1,3 +1,4 @@
+import CutoutMobileFFI
 import Foundation
 import XCTest
 
@@ -103,5 +104,109 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
 
         XCTAssertNil(store.displayName(for: platformIdentifier))
         XCTAssertNil(defaults.string(forKey: key))
+    }
+
+    func testLegacySelectedDeviceAndNameMigrateIntoIsolatedDatabase() throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let previousSelected = try database.selectedDevice()
+        defer {
+            if let previousSelected {
+                let previousName = try? database.deviceName(platformIdentifier: previousSelected)
+                try? database.rememberSelectedDevice(
+                    platformIdentifier: previousSelected,
+                    displayName: previousName,
+                    updatedAtMilliseconds: 1
+                )
+            } else {
+                try? database.clearSelectedDevice()
+            }
+        }
+
+        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let identifier = "ios-local-aero-\(UUID().uuidString)"
+        let selectionKey = "io.cutout.devicePicker.selectedPlatformIdentifier"
+        let nameKey = "io.cutout.devicePicker.deviceName.\(identifier)"
+        defaults.set("  \(identifier)  ", forKey: selectionKey)
+        defaults.set("NF2557", forKey: nameKey)
+
+        let store = DevicePickerSelectionStore(database: database, defaults: defaults)
+        XCTAssertEqual(store.platformIdentifier, identifier)
+        XCTAssertEqual(store.displayName(for: identifier), "NF2557")
+        XCTAssertNil(defaults.string(forKey: selectionKey))
+        XCTAssertNil(defaults.string(forKey: nameKey))
+        XCTAssertEqual(try database.selectedDevice(), identifier)
+        XCTAssertEqual(try database.deviceName(platformIdentifier: identifier), "NF2557")
+    }
+
+    func testDatabaseFailureDuringClearThrowsAndLoadFailsClosed() throws {
+        let database = StubSelectionDatabase()
+        let suiteName = "DevicePickerSelectionStoreTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = DevicePickerSelectionStore(database: database, defaults: defaults)
+        store.save(platformIdentifier: "ios-local-aero", displayName: "NF2557")
+        XCTAssertEqual(store.platformIdentifier, "ios-local-aero")
+        XCTAssertEqual(store.displayName(for: "ios-local-aero"), "NF2557")
+
+        database.isClosed = true
+
+        XCTAssertThrowsError(try store.clear())
+        XCTAssertNil(store.platformIdentifier)
+        XCTAssertNil(store.displayName(for: "ios-local-aero"))
+    }
+}
+
+private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
+    enum StubError: Error { case closed }
+
+    var isClosed = false
+    private var selected: String?
+    private var names: [String: String] = [:]
+
+    func userVehicleKind(platformIdentifier _: String) throws -> MobileVehicleKindDto? {
+        if isClosed { throw StubError.closed }
+        return nil
+    }
+
+    func saveDeviceName(
+        platformIdentifier: String, displayName: String, updatedAtMilliseconds _: UInt64
+    ) throws {
+        if isClosed { throw StubError.closed }
+        names[platformIdentifier] = displayName
+    }
+
+    func clearSelectedDevice() throws {
+        if isClosed { throw StubError.closed }
+        selected = nil
+    }
+
+    func rememberSelectedDevice(
+        platformIdentifier: String, displayName: String?, updatedAtMilliseconds _: UInt64
+    ) throws {
+        if isClosed { throw StubError.closed }
+        selected = platformIdentifier
+        if let displayName { names[platformIdentifier] = displayName }
+    }
+
+    func selectedDevice() throws -> String? {
+        if isClosed { throw StubError.closed }
+        return selected
+    }
+
+    func deviceName(platformIdentifier: String) throws -> String? {
+        if isClosed { throw StubError.closed }
+        return names[platformIdentifier]
+    }
+
+    func migrateDeviceName(
+        platformIdentifier: String, displayName: String, updatedAtMilliseconds _: UInt64
+    ) throws -> String? {
+        if isClosed { throw StubError.closed }
+        if names[platformIdentifier] == nil { names[platformIdentifier] = displayName }
+        return names[platformIdentifier]
     }
 }

@@ -1,5 +1,6 @@
 import CutoutMobileFFI
 import Foundation
+import OSLog
 
 #if canImport(UIKit) && os(iOS)
     import UIKit
@@ -108,6 +109,7 @@ struct SpotifyRenewalRetryPolicy {
         private static let accessTokenKey = "io.cutout.music.spotify.access-token"
         private static let sessionKey = "io.cutout.music.spotify.session-v1"
         private static let accessTokenAccount = "default"
+        private static let logger = Logger(subsystem: "io.cutout.mobile", category: "music-spotify")
 
         private final class AppRemoteBridge: NSObject, SPTAppRemoteDelegate, SPTAppRemotePlayerStateDelegate {
             weak var owner: SpotifyProviderAdapter?
@@ -286,86 +288,110 @@ struct SpotifyRenewalRetryPolicy {
             super.init()
         }
 
-        private static func keychainQuery() -> [String: Any] {
+        private static func keychainQuery(service: String) -> [String: Any] {
             [
                 kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: accessTokenKey,
+                kSecAttrService as String: service,
                 kSecAttrAccount as String: accessTokenAccount,
             ]
+        }
+
+        private static func loadKeychainData(service: String) -> Data? {
+            #if canImport(Security)
+                var query = keychainQuery(service: service)
+                query[kSecReturnData as String] = true
+                query[kSecMatchLimit as String] = kSecMatchLimitOne
+                var result: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &result)
+                guard status == errSecSuccess else {
+                    if status != errSecItemNotFound {
+                        logger.error(
+                            "Failed to read Spotify keychain item \(service, privacy: .public): status \(status, privacy: .public)"
+                        )
+                    }
+                    return nil
+                }
+                return result as? Data
+            #else
+                nil
+            #endif
+        }
+
+        private static func storeKeychainData(_ data: Data?, service: String) {
+            #if canImport(Security)
+                guard let data else {
+                    _ = deleteKeychainData(service: service)
+                    return
+                }
+                let query = keychainQuery(service: service)
+                let attributes = [kSecValueData as String: data]
+                let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+                guard updateStatus != errSecSuccess else { return }
+                var item = query
+                item[kSecValueData as String] = data
+                let addStatus = SecItemAdd(item as CFDictionary, nil)
+                if addStatus != errSecSuccess {
+                    logger.error(
+                        "Failed to store Spotify keychain item \(service, privacy: .public): update=\(updateStatus, privacy: .public) add=\(addStatus, privacy: .public)"
+                    )
+                }
+            #endif
+        }
+
+        @discardableResult
+        private static func deleteKeychainData(service: String) -> Bool {
+            #if canImport(Security)
+                let status = SecItemDelete(keychainQuery(service: service) as CFDictionary)
+                if status == errSecSuccess || status == errSecItemNotFound {
+                    return true
+                }
+                logger.error(
+                    "Failed to delete Spotify keychain item \(service, privacy: .public): status \(status, privacy: .public)"
+                )
+                return false
+            #else
+                true
+            #endif
         }
 
         private static func loadAccessToken() -> String? {
-            #if canImport(Security)
-                var query = keychainQuery()
-                query[kSecReturnData as String] = true
-                query[kSecMatchLimit as String] = kSecMatchLimitOne
-                var result: CFTypeRef?
-                guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-                    let data = result as? Data,
-                    let token = String(data: data, encoding: .utf8),
-                    !token.isEmpty
-                else { return nil }
-                return token
-            #else
-                nil
-            #endif
+            guard let data = loadKeychainData(service: accessTokenKey),
+                let token = String(data: data, encoding: .utf8),
+                !token.isEmpty
+            else { return nil }
+            return token
         }
 
         private static func storeAccessToken(_ token: String?) {
-            #if canImport(Security)
-                let query = keychainQuery()
-                guard let token, let data = token.data(using: .utf8) else {
-                    SecItemDelete(query as CFDictionary)
-                    return
-                }
-                let attributes = [kSecValueData as String: data]
-                if SecItemUpdate(query as CFDictionary, attributes as CFDictionary) != errSecSuccess {
-                    var item = query
-                    item[kSecValueData as String] = data
-                    SecItemAdd(item as CFDictionary, nil)
-                }
-            #endif
-        }
-
-        private static func sessionQuery() -> [String: Any] {
-            [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: sessionKey,
-                kSecAttrAccount as String: accessTokenAccount,
-            ]
+            storeKeychainData(token.flatMap { $0.data(using: .utf8) }, service: accessTokenKey)
         }
 
         private static func loadSession() -> SPTSession? {
-            #if canImport(Security)
-                var query = sessionQuery()
-                query[kSecReturnData as String] = true
-                query[kSecMatchLimit as String] = kSecMatchLimitOne
-                var result: CFTypeRef?
-                guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-                    let data = result as? Data
-                else { return nil }
-                return try? NSKeyedUnarchiver.unarchivedObject(ofClass: SPTSession.self, from: data)
-            #else
-                nil
-            #endif
+            guard let data = loadKeychainData(service: sessionKey) else { return nil }
+            do {
+                return try NSKeyedUnarchiver.unarchivedObject(ofClass: SPTSession.self, from: data)
+            } catch {
+                logger.error(
+                    "Failed to unarchive Spotify session from keychain: \(String(describing: error), privacy: .public)"
+                )
+                return nil
+            }
         }
 
         private static func storeSession(_ session: SPTSession?) {
-            #if canImport(Security)
-                let query = sessionQuery()
-                guard let session,
-                    let data = try? NSKeyedArchiver.archivedData(withRootObject: session, requiringSecureCoding: true)
-                else {
-                    SecItemDelete(query as CFDictionary)
-                    return
-                }
-                let attributes = [kSecValueData as String: data]
-                if SecItemUpdate(query as CFDictionary, attributes as CFDictionary) != errSecSuccess {
-                    var item = query
-                    item[kSecValueData as String] = data
-                    SecItemAdd(item as CFDictionary, nil)
-                }
-            #endif
+            guard let session else {
+                storeKeychainData(nil, service: sessionKey)
+                return
+            }
+            do {
+                let data = try NSKeyedArchiver.archivedData(withRootObject: session, requiringSecureCoding: true)
+                storeKeychainData(data, service: sessionKey)
+            } catch {
+                logger.error(
+                    "Failed to archive Spotify session for keychain: \(String(describing: error), privacy: .public)"
+                )
+                storeKeychainData(nil, service: sessionKey)
+            }
         }
 
         /// Starts provider observation. Returns false when passive observation has
@@ -770,7 +796,11 @@ struct SpotifyRenewalRetryPolicy {
                     if case SpotifyPlaybackAPI.Failure.rateLimited(let seconds) = error {
                         // Honor the server's Retry-After while this one cancellable
                         // request owns the poll slot. Never retry a playback command.
-                        try? await Task.sleep(for: .seconds(seconds))
+                        do {
+                            try await Task.sleep(for: .seconds(seconds))
+                        } catch {
+                            return
+                        }
                     }
                 }
             }
@@ -782,7 +812,17 @@ struct SpotifyRenewalRetryPolicy {
                 let effect = lifecycle.beginArtworkEffect(providerGeneration: generation, nowMs: connectionNowMs)
             else { return }
             webArtworkTask = Task { [weak self, playbackAPI] in
-                let artwork = try? await playbackAPI.artwork(url: url)
+                let artwork: MusicArtwork?
+                do {
+                    artwork = try await playbackAPI.artwork(url: url)
+                } catch {
+                    if !Task.isCancelled {
+                        Self.logger.error(
+                            "Failed to fetch Spotify web artwork: \(String(describing: error), privacy: .public)"
+                        )
+                    }
+                    artwork = nil
+                }
                 guard !Task.isCancelled, let self,
                     self.lifecycle.classifyProviderSession(id: generation) == .current,
                     self.webPlayback?.item?.uri == uri
@@ -1579,14 +1619,9 @@ struct SpotifyRenewalRetryPolicy {
             accessToken = nil
             session = nil
             authorizationNeedsUserAction = true
-            #if canImport(Security)
-                let tokenResult = SecItemDelete(Self.keychainQuery() as CFDictionary)
-                let sessionResult = SecItemDelete(Self.sessionQuery() as CFDictionary)
-                return (tokenResult == errSecSuccess || tokenResult == errSecItemNotFound)
-                    && (sessionResult == errSecSuccess || sessionResult == errSecItemNotFound)
-            #else
-                return true
-            #endif
+            let tokenDeleted = Self.deleteKeychainData(service: Self.accessTokenKey)
+            let sessionDeleted = Self.deleteKeychainData(service: Self.sessionKey)
+            return tokenDeleted && sessionDeleted
         }
 
         public func cancelPendingPlayHandoff() {

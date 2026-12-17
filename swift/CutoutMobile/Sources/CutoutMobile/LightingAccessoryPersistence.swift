@@ -109,6 +109,7 @@ public final class LightingAccessoryPersistence {
         currentVehicleIdentifier = identifier
         do {
             record = try store.selectVehicle(vehicleIdentifier: identifier)
+            lastPersistenceError = nil
         } catch {
             Self.logger.error(
                 "Failed to select lighting accessory for vehicle \(identifier ?? "default", privacy: .private): \(String(describing: error), privacy: .public)"
@@ -341,32 +342,41 @@ public final class LightingAccessoryPersistence {
 
     private static func loadRecord(from defaults: UserDefaults) -> LoadResult {
         guard let data = defaults.data(forKey: Key.record) else { return .missing }
-        if let envelope = try? JSONDecoder().decode(Envelope.self, from: data) {
-            do {
-                let record = try MobileRgbLightingAccessoryRecord.decode(bytes: envelope.record)
-                guard canonicalIdentifier(record.platformIdentifier()) != nil else {
-                    logger.error("Loaded lighting accessory envelope has invalid platform identifier")
-                    return .invalid("Invalid lighting accessory identifier")
-                }
-                return .valid(record, fingerprint: envelope.capabilitiesFingerprint)
-            } catch {
-                logger.error(
-                    "Failed to decode lighting accessory envelope record: \(String(describing: error), privacy: .public)"
-                )
-                return .invalid(String(describing: error))
-            }
-        }
         do {
-            let record = try MobileRgbLightingAccessoryRecord.decode(bytes: data)
+            let envelope = try JSONDecoder().decode(Envelope.self, from: data)
+            return decodeValidatedRecord(
+                bytes: envelope.record,
+                fingerprint: envelope.capabilitiesFingerprint,
+                source: "lighting accessory envelope record"
+            )
+        } catch {
+            // Raw records predate the atomic envelope. Never trust their separate fingerprint key.
+            logger.debug(
+                "Lighting accessory record is not an atomic envelope, trying legacy record decode: \(String(describing: error), privacy: .public)"
+            )
+        }
+        return decodeValidatedRecord(
+            bytes: data,
+            fingerprint: nil,
+            source: "lighting accessory record"
+        )
+    }
+
+    private static func decodeValidatedRecord(
+        bytes: Data,
+        fingerprint: String?,
+        source: String
+    ) -> LoadResult {
+        do {
+            let record = try MobileRgbLightingAccessoryRecord.decode(bytes: bytes)
             guard canonicalIdentifier(record.platformIdentifier()) != nil else {
-                logger.error("Loaded lighting accessory record has invalid platform identifier")
+                logger.error("Loaded \(source, privacy: .public) has invalid platform identifier")
                 return .invalid("Invalid lighting accessory identifier")
             }
-            // Raw records predate the atomic envelope. Never trust their separate fingerprint key.
-            return .valid(record, fingerprint: nil)
+            return .valid(record, fingerprint: fingerprint)
         } catch {
             logger.error(
-                "Failed to decode lighting accessory record: \(String(describing: error), privacy: .public)"
+                "Failed to decode \(source, privacy: .public): \(String(describing: error), privacy: .public)"
             )
             return .invalid(String(describing: error))
         }

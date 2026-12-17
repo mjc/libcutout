@@ -1,5 +1,6 @@
 import CutoutMobileFFI
 import Foundation
+import OSLog
 
 public typealias Angle = CutoutMobileFFI.Angle
 public typealias BatteryCurrent = CutoutMobileFFI.BatteryCurrent
@@ -283,6 +284,7 @@ public struct DeviceDetectionGattFingerprint: Equatable, Hashable, Sendable {
 }
 
 public final class DeviceDetectionSession {
+    private static let logger = Logger(subsystem: "io.cutout.mobile", category: "device-detection")
     private let inner: CutoutSessionStateHandle
 
     public convenience init() {
@@ -369,13 +371,19 @@ public final class DeviceDetectionSession {
         case .unsupported:
             return .unsupported
         case .writes(let writes):
-            return .writes(
-                writes.map { write in
-                    IdentificationProbeWrite(
-                        channel: BluetoothUuid(write.characteristic)!,
-                        bytes: write.payload
+            let probeWrites = writes.compactMap { write -> IdentificationProbeWrite? in
+                guard let channel = BluetoothUuid(write.characteristic) else {
+                    Self.logger.error(
+                        "Ignored identification probe write with invalid UUID byte length \(write.characteristic.count, privacy: .public)"
                     )
-                })
+                    return nil
+                }
+                return IdentificationProbeWrite(channel: channel, bytes: write.payload)
+            }
+            if !writes.isEmpty && probeWrites.isEmpty {
+                return .unsupported
+            }
+            return .writes(probeWrites)
         case .alreadyPending:
             return .alreadyPending
         }
@@ -1872,7 +1880,8 @@ public enum VescRideWarning: Equatable, Hashable, Sendable {
         switch self {
         case .mosfetTemperature, .motorTemperature, .temperaturePushback:
             true
-        default:
+        case .none, .lowVoltage, .highVoltage, .current, .dutyPushback, .speedPushback,
+            .wheelslip, .sensors, .lowBattery, .error, .bmsConnection, .unknown:
             false
         }
     }
@@ -2129,7 +2138,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
                 telemetry.tripDistance ?? routeDistance
             case .vesc where identity?.vescApplication == .refloat:
                 telemetry.tripDistance ?? routeDistance
-            default:
+            case .vesc, .veteranLeaperkimNosfet, .begodeGotway, nil:
                 routeDistance
             }
         self.init(
@@ -2409,8 +2418,11 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
 
     public var isStale: Bool {
         switch self {
-        case .available(_, _, .stale, _), .unavailable(.stale, _): true
-        default: false
+        case .available(_, _, .stale, _), .unavailable(.stale, _):
+            true
+        case .available(_, _, .fresh, _), .available(_, _, .unavailable, _),
+            .unavailable(.fresh, _), .unavailable(.unavailable, _):
+            false
         }
     }
 
@@ -4576,6 +4588,18 @@ extension ElectricUnicycleModel {
     }
 }
 
+protocol VoltageSagModelDatabase {
+    func voltageSagModel(deviceIdentity: String) throws -> MobileVoltageSagModelDto?
+    func saveVoltageSagModel(
+        deviceIdentity: String, model: MobileVoltageSagModelDto, learnedAtMilliseconds: UInt64
+    ) throws
+    func removeVoltageSagModel(deviceIdentity: String) throws
+}
+
+extension RideDatabaseHandle: VoltageSagModelDatabase {}
+
+/// Persists per-device learned voltage-sag models in the Rust database with legacy `UserDefaults`
+/// migration and tombstone cleanup.
 struct VoltageSagModelStore {
     private struct Record: Codable {
         let schemaVersion: UInt16
@@ -4586,122 +4610,170 @@ struct VoltageSagModelStore {
         let lastLearnedWallClockMilliseconds: Int64
     }
 
+    private static let logger = Logger(subsystem: "io.cutout.mobile", category: "voltage-sag")
     private static let keyPrefix = "io.cutout.voltage-sag.v1."
     private let defaults: UserDefaults
-    private let database: RideDatabaseHandle?
+    private let database: (any VoltageSagModelDatabase)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.database = defaults === UserDefaults.standard ? RustPersistenceStore.shared : nil
     }
 
-    init(database: RideDatabaseHandle) {
-        self.defaults = .standard
+    init(database: any VoltageSagModelDatabase, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.database = database
     }
 
+    /// Loads the stored voltage-sag model for `deviceIdentity`, migrating any legacy `UserDefaults`
+    /// entry or clearing pending tombstones when a database is present.
     func load(for deviceIdentity: String) -> MobileVoltageSagModelDto? {
         guard !deviceIdentity.isEmpty else { return nil }
+        let key = Self.keyPrefix + deviceIdentity
         if let database {
-            let key = Self.keyPrefix + deviceIdentity
             if let data = defaults.data(forKey: key) {
                 if data.isEmpty {
-                    if (try? database.removeVoltageSagModel(deviceIdentity: deviceIdentity)) != nil {
+                    do {
+                        try database.removeVoltageSagModel(deviceIdentity: deviceIdentity)
                         defaults.removeObject(forKey: key)
+                    } catch {
+                        Self.logger.error(
+                            "Failed to apply pending voltage-sag tombstone for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                        )
                     }
                     return nil
                 }
-                guard
-                    let legacy = try? JSONDecoder().decode(Record.self, from: data),
-                    legacy.schemaVersion == 1,
-                    legacy.deviceIdentity == deviceIdentity
+                guard let (model, learnedAtMilliseconds) = decodeLegacyModel(from: data, deviceIdentity: deviceIdentity)
                 else {
                     return nil
                 }
-                let model = MobileVoltageSagModelDto(
-                    schemaVersion: legacy.schemaVersion,
-                    effectiveResistanceMilliohms: legacy.effectiveResistanceMilliohms,
-                    observations: legacy.observations,
-                    hardwareVerified: legacy.hardwareVerified
-                )
-                if (try? database.saveVoltageSagModel(
-                    deviceIdentity: deviceIdentity,
-                    model: model,
-                    learnedAtMilliseconds: UInt64(max(legacy.lastLearnedWallClockMilliseconds, 0))
-                )) != nil {
+                do {
+                    try database.saveVoltageSagModel(
+                        deviceIdentity: deviceIdentity,
+                        model: model,
+                        learnedAtMilliseconds: learnedAtMilliseconds
+                    )
                     defaults.removeObject(forKey: key)
+                } catch {
+                    Self.logger.error(
+                        "Failed to migrate legacy voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                    )
                 }
                 return model
             }
-            if let persisted = try? database.voltageSagModel(deviceIdentity: deviceIdentity) {
-                return persisted
+            do {
+                return try database.voltageSagModel(deviceIdentity: deviceIdentity)
+            } catch {
+                Self.logger.error(
+                    "Failed to load voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
+                return nil
             }
+        }
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return decodeLegacyModel(from: data, deviceIdentity: deviceIdentity)?.model
+    }
+
+    /// Persists the learned voltage-sag model for `deviceIdentity`, falling back to `UserDefaults`
+    /// if the database write fails.
+    func save(_ model: MobileVoltageSagModelDto, for deviceIdentity: String) {
+        guard !deviceIdentity.isEmpty else { return }
+        guard let learnedAtMilliseconds = unixMilliseconds(for: Date()) else {
+            Self.logger.error(
+                "Wall clock cannot supply a valid persistence timestamp for voltage-sag model \(deviceIdentity, privacy: .private)"
+            )
+            return
+        }
+        let key = Self.keyPrefix + deviceIdentity
+        if let database {
+            do {
+                try database.saveVoltageSagModel(
+                    deviceIdentity: deviceIdentity,
+                    model: model,
+                    learnedAtMilliseconds: learnedAtMilliseconds
+                )
+                defaults.removeObject(forKey: key)
+            } catch {
+                Self.logger.error(
+                    "Failed to save voltage-sag model for \(deviceIdentity, privacy: .private) to database; writing fallback record: \(String(describing: error), privacy: .public)"
+                )
+                saveLegacyRecord(model, for: deviceIdentity, learnedAtMilliseconds: learnedAtMilliseconds)
+            }
+            return
+        }
+        saveLegacyRecord(model, for: deviceIdentity, learnedAtMilliseconds: learnedAtMilliseconds)
+    }
+
+    /// Removes the stored voltage-sag model for `deviceIdentity`, recording a tombstone if
+    /// database deletion fails so stale data cannot reappear on reload.
+    func remove(for deviceIdentity: String) throws {
+        guard !deviceIdentity.isEmpty else { return }
+        let key = Self.keyPrefix + deviceIdentity
+        if let database {
+            do {
+                try database.removeVoltageSagModel(deviceIdentity: deviceIdentity)
+                defaults.removeObject(forKey: key)
+            } catch {
+                Self.logger.error(
+                    "Failed to remove voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
+                defaults.set(Data(), forKey: key)
+                throw error
+            }
+            return
+        }
+        defaults.removeObject(forKey: key)
+    }
+
+    private func decodeLegacyModel(
+        from data: Data,
+        deviceIdentity: String
+    ) -> (model: MobileVoltageSagModelDto, learnedAtMilliseconds: UInt64)? {
+        let legacy: Record
+        do {
+            legacy = try JSONDecoder().decode(Record.self, from: data)
+        } catch {
+            Self.logger.error(
+                "Failed to decode legacy voltage-sag record for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+            )
             return nil
         }
-        guard
-            let data = defaults.data(forKey: Self.keyPrefix + deviceIdentity),
-            let legacy = try? JSONDecoder().decode(Record.self, from: data),
-            legacy.schemaVersion == 1,
-            legacy.deviceIdentity == deviceIdentity
-        else {
+        guard legacy.schemaVersion == 1, legacy.deviceIdentity == deviceIdentity else {
+            Self.logger.error(
+                "Rejected legacy voltage-sag record with mismatched identity or schema version \(legacy.schemaVersion, privacy: .public) for \(deviceIdentity, privacy: .private)"
+            )
             return nil
         }
-        return MobileVoltageSagModelDto(
+        let model = MobileVoltageSagModelDto(
             schemaVersion: legacy.schemaVersion,
             effectiveResistanceMilliohms: legacy.effectiveResistanceMilliohms,
             observations: legacy.observations,
             hardwareVerified: legacy.hardwareVerified
         )
+        return (model, UInt64(max(legacy.lastLearnedWallClockMilliseconds, 0)))
     }
 
-    func save(_ model: MobileVoltageSagModelDto, for deviceIdentity: String) {
-        guard !deviceIdentity.isEmpty else { return }
-        if let database {
-            if (try? database.saveVoltageSagModel(
-                deviceIdentity: deviceIdentity,
-                model: model,
-                learnedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000)
-            )) != nil {
-                defaults.removeObject(forKey: Self.keyPrefix + deviceIdentity)
-            } else if let data = try? JSONEncoder().encode(
-                Record(
-                    schemaVersion: model.schemaVersion,
-                    deviceIdentity: deviceIdentity,
-                    effectiveResistanceMilliohms: model.effectiveResistanceMilliohms,
-                    observations: model.observations,
-                    hardwareVerified: model.hardwareVerified,
-                    lastLearnedWallClockMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000)
-                ))
-            {
-                defaults.set(data, forKey: Self.keyPrefix + deviceIdentity)
-            }
-            return
-        }
+    private func saveLegacyRecord(
+        _ model: MobileVoltageSagModelDto,
+        for deviceIdentity: String,
+        learnedAtMilliseconds: UInt64
+    ) {
         let record = Record(
             schemaVersion: model.schemaVersion,
             deviceIdentity: deviceIdentity,
             effectiveResistanceMilliohms: model.effectiveResistanceMilliohms,
             observations: model.observations,
             hardwareVerified: model.hardwareVerified,
-            lastLearnedWallClockMilliseconds: Int64(Date().timeIntervalSince1970 * 1_000)
+            lastLearnedWallClockMilliseconds: Int64(clamping: learnedAtMilliseconds)
         )
-        guard let data = try? JSONEncoder().encode(record) else { return }
-        defaults.set(data, forKey: Self.keyPrefix + deviceIdentity)
-    }
-
-    func remove(for deviceIdentity: String) throws {
-        guard !deviceIdentity.isEmpty else { return }
-        if let database {
-            do {
-                try database.removeVoltageSagModel(deviceIdentity: deviceIdentity)
-                defaults.removeObject(forKey: Self.keyPrefix + deviceIdentity)
-            } catch {
-                defaults.set(Data(), forKey: Self.keyPrefix + deviceIdentity)
-                throw error
-            }
-            return
+        do {
+            let data = try JSONEncoder().encode(record)
+            defaults.set(data, forKey: Self.keyPrefix + deviceIdentity)
+        } catch {
+            Self.logger.error(
+                "Failed to encode legacy voltage-sag record for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+            )
         }
-        defaults.removeObject(forKey: Self.keyPrefix + deviceIdentity)
     }
 }
 
@@ -4808,53 +4880,58 @@ public struct BluetoothUuid: Equatable, Hashable, Sendable {
         self.bytes = bytes
     }
 
+    private init(fixedBytes bytes: Data) {
+        precondition(bytes.count == 16)
+        self.bytes = bytes
+    }
+
     public static let eucSerialFfe0 = bluetooth16(0xffe0)
 
     public static let vescSerialFff0 = bluetooth16(0xfff0)
 
     public static let vescNordicUartNotify = BluetoothUuid(
-        Data([
+        fixedBytes: Data([
             0x6e, 0x40, 0x00, 0x03,
             0xb5, 0xa3,
             0xf3, 0x93,
             0xe0, 0xa9,
             0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-        ]))!
+        ]))
 
     public static let vescNordicUartService = BluetoothUuid(
-        Data([
+        fixedBytes: Data([
             0x6e, 0x40, 0x00, 0x01,
             0xb5, 0xa3,
             0xf3, 0x93,
             0xe0, 0xa9,
             0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-        ]))!
+        ]))
 
     public static let backfireService = bluetooth16(0xf1f0)
 
     public static let backfireTelemetry = bluetooth16(0xf1f2)
 
     public static let vescNordicUartWrite = BluetoothUuid(
-        Data([
+        fixedBytes: Data([
             0x6e, 0x40, 0x00, 0x02,
             0xb5, 0xa3,
             0xf3, 0x93,
             0xe0, 0xa9,
             0xe5, 0x0e, 0x24, 0xdc, 0xca, 0x9e,
-        ]))!
+        ]))
 
     public static func bluetooth16(_ value: UInt16) -> BluetoothUuid {
         let high = UInt8((value >> 8) & 0xff)
         let low = UInt8(value & 0xff)
         return BluetoothUuid(
-            Data([
+            fixedBytes: Data([
                 0x00, 0x00, high, low,
                 0x00, 0x00,
                 0x10, 0x00,
                 0x80, 0x00,
                 0x00, 0x80,
                 0x5f, 0x9b, 0x34, 0xfb,
-            ]))!
+            ]))
     }
 }
 
@@ -5217,28 +5294,16 @@ public struct CoreBluetoothOperationExecutor {
         case .subscribe(let channel):
             sink?.subscribe(channel: channel)
             return nil
-        case .writeWithoutResponse(let channel, let bytes):
+        case .writeWithoutResponse(let channel, let bytes),
+            .writeWithoutResponseWithOperationID(let channel, let bytes, _):
             guard let sink else {
                 onWriteReceipt(.rejected)
                 return .rejected
             }
             return sink.writeWithoutResponse(
                 channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
-        case .writeWithoutResponseWithOperationID(let channel, let bytes, _):
-            guard let sink else {
-                onWriteReceipt(.rejected)
-                return .rejected
-            }
-            return sink.writeWithoutResponse(
-                channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
-        case .writeWithResponse(let channel, let bytes):
-            guard let sink else {
-                onWriteReceipt(.rejected)
-                return .rejected
-            }
-            return sink.writeWithResponse(
-                channel: channel, bytes: bytes, priority: priority, isCurrent: isCurrent, onReceipt: onWriteReceipt)
-        case .writeWithResponseWithOperationID(let channel, let bytes, _):
+        case .writeWithResponse(let channel, let bytes),
+            .writeWithResponseWithOperationID(let channel, let bytes, _):
             guard let sink else {
                 onWriteReceipt(.rejected)
                 return .rejected

@@ -12,6 +12,7 @@ public enum DeviceVehicleSelectionError: Error, Equatable {
     case invalidTimestamp
 }
 
+/// Snapshot of the persisted device picker selection and its normalized display name.
 public struct DevicePickerSelectionSnapshot: Equatable, Sendable {
     public let platformIdentifier: String?
     public let displayName: String?
@@ -22,13 +23,31 @@ public struct DevicePickerSelectionSnapshot: Equatable, Sendable {
     }
 }
 
-/// Immutable handles; UserDefaults supports concurrent access and Rust owns database serialization.
+protocol DevicePickerSelectionDatabase {
+    func userVehicleKind(platformIdentifier: String) throws -> MobileVehicleKindDto?
+    func saveDeviceName(platformIdentifier: String, displayName: String, updatedAtMilliseconds: UInt64) throws
+    func clearSelectedDevice() throws
+    func rememberSelectedDevice(platformIdentifier: String, displayName: String?, updatedAtMilliseconds: UInt64) throws
+    func selectedDevice() throws -> String?
+    func deviceName(platformIdentifier: String) throws -> String?
+    func migrateDeviceName(
+        platformIdentifier: String, displayName: String, updatedAtMilliseconds: UInt64
+    ) throws -> String?
+}
+
+extension RideDatabaseHandle: DevicePickerSelectionDatabase {}
+
+/// Persists the selected device identifier and per-device display names.
+///
+/// Uses the Rust database when available and falls back to `UserDefaults` for injected
+/// preference-only stores. Immutable handles; `UserDefaults` supports concurrent access and Rust
+/// owns database serialization.
 public struct DevicePickerSelectionStore: @unchecked Sendable {
     private static let logger = Logger(subsystem: "io.cutout.mobile", category: "device-selection")
     private static let key = "io.cutout.devicePicker.selectedPlatformIdentifier"
     private static let deviceNameKeyPrefix = "io.cutout.devicePicker.deviceName."
     private let defaults: UserDefaults
-    private let database: RideDatabaseHandle?
+    private let database: (any DevicePickerSelectionDatabase)?
     private let injectedUserVehicleKindLoader: (@Sendable (String) throws -> MobileVehicleKindDto?)?
 
     public init(defaults: UserDefaults = .standard) {
@@ -37,7 +56,7 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
         self.injectedUserVehicleKindLoader = nil
     }
 
-    init(database: RideDatabaseHandle, defaults: UserDefaults = .standard) {
+    init(database: any DevicePickerSelectionDatabase, defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.database = database
         self.injectedUserVehicleKindLoader = nil
@@ -96,10 +115,13 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
     public func saveDisplayName(_ name: String, for identifier: String) {
         let key = Self.deviceNameKeyPrefix + identifier
         if let database {
+            guard let updatedAtMilliseconds = currentTimestampMilliseconds(context: "save device display name") else {
+                return
+            }
             do {
                 try database.saveDeviceName(
                     platformIdentifier: identifier, displayName: name,
-                    updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000))
+                    updatedAtMilliseconds: updatedAtMilliseconds)
                 defaults.removeObject(forKey: key)
             } catch {
                 Self.logger.error(
@@ -108,18 +130,7 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
             }
             return
         }
-        do {
-            if let normalized = try normalizeDeviceDisplayName(platformIdentifier: identifier, displayName: name) {
-                defaults.set(normalized, forKey: key)
-            } else {
-                defaults.removeObject(forKey: key)
-            }
-        } catch {
-            Self.logger.error(
-                "Failed to normalize device display name for \(identifier, privacy: .private): \(String(describing: error), privacy: .public)"
-            )
-            defaults.removeObject(forKey: key)
-        }
+        saveLegacyDisplayName(name, for: identifier, context: "normalize device display name")
     }
 
     public func saveDisplayNameAsync(
@@ -151,14 +162,18 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
                     defaults.removeObject(forKey: Self.key)
                     return nil
                 }
+                guard let updatedAtMilliseconds = currentTimestampMilliseconds(context: "migrate selected device")
+                else {
+                    return nil
+                }
                 let legacyName = defaults.string(
                     forKey: Self.deviceNameKeyPrefix + normalizedIdentifier
                 )
                 do {
                     try database.rememberSelectedDevice(
-                        platformIdentifier: legacy,
+                        platformIdentifier: normalizedIdentifier,
                         displayName: legacyName,
-                        updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000)
+                        updatedAtMilliseconds: updatedAtMilliseconds
                     )
                     defaults.removeObject(forKey: Self.key)
                     defaults.removeObject(
@@ -201,11 +216,15 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
                 return nil
             }
             if let legacy = defaults.string(forKey: legacyKey) {
+                guard let updatedAtMilliseconds = currentTimestampMilliseconds(context: "migrate device display name")
+                else {
+                    return nil
+                }
                 do {
                     let migrated = try database.migrateDeviceName(
                         platformIdentifier: trimmed,
                         displayName: legacy,
-                        updatedAtMilliseconds: UInt64(Date().timeIntervalSince1970 * 1_000)
+                        updatedAtMilliseconds: updatedAtMilliseconds
                     )
                     defaults.removeObject(forKey: legacyKey)
                     return migrated
@@ -238,12 +257,15 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
         return nil
     }
 
+    /// Saves the selected device identifier and optional display name.
     public func save(platformIdentifier: String, displayName: String? = nil) {
         let trimmed = platformIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        let updatedAtMilliseconds = UInt64(Date().timeIntervalSince1970 * 1_000)
         if let database {
+            guard let updatedAtMilliseconds = currentTimestampMilliseconds(context: "remember selected device") else {
+                return
+            }
             do {
                 try database.rememberSelectedDevice(
                     platformIdentifier: trimmed,
@@ -261,25 +283,11 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
         }
         defaults.set(trimmed, forKey: Self.key)
         if let displayName {
-            do {
-                let normalized = try normalizeDeviceDisplayName(
-                    platformIdentifier: trimmed,
-                    displayName: displayName
-                )
-                if let normalized {
-                    defaults.set(normalized, forKey: Self.deviceNameKeyPrefix + trimmed)
-                } else {
-                    defaults.removeObject(forKey: Self.deviceNameKeyPrefix + trimmed)
-                }
-            } catch {
-                Self.logger.error(
-                    "Failed to normalize display name when saving \(trimmed, privacy: .private): \(String(describing: error), privacy: .public)"
-                )
-                defaults.removeObject(forKey: Self.deviceNameKeyPrefix + trimmed)
-            }
+            saveLegacyDisplayName(displayName, for: trimmed, context: "normalize display name when saving")
         }
     }
 
+    /// Clears the persisted selected device identifier.
     public func clear() throws {
         if let database {
             do {
@@ -294,6 +302,32 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
             return
         }
         defaults.removeObject(forKey: Self.key)
+    }
+
+    private func saveLegacyDisplayName(_ name: String, for identifier: String, context: String) {
+        let key = Self.deviceNameKeyPrefix + identifier
+        do {
+            if let normalized = try normalizeDeviceDisplayName(platformIdentifier: identifier, displayName: name) {
+                defaults.set(normalized, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        } catch {
+            Self.logger.error(
+                "Failed to \(context, privacy: .public) for \(identifier, privacy: .private): \(String(describing: error), privacy: .public)"
+            )
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    private func currentTimestampMilliseconds(context: String) -> UInt64? {
+        guard let timestamp = unixMilliseconds(for: Date()) else {
+            Self.logger.error(
+                "Wall clock cannot supply a valid persistence timestamp to \(context, privacy: .public)"
+            )
+            return nil
+        }
+        return timestamp
     }
 
 }

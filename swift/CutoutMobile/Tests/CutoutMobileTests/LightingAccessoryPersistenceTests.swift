@@ -315,6 +315,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
         let store = LightingAccessoryPersistence(defaults: defaults)
 
         XCTAssertNil(store.platformIdentifier)
+        XCTAssertNotNil(store.lastPersistenceError)
         XCTAssertNotNil(defaults.data(forKey: "lighting.accessory.record"))
         XCTAssertNotNil(defaults.string(forKey: "lighting.restore.platformIdentifier"))
     }
@@ -363,6 +364,7 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
         let store = LightingAccessoryPersistence(defaults: defaults)
 
         XCTAssertNil(store.platformIdentifier)
+        XCTAssertEqual(store.lastPersistenceError, "Invalid lighting accessory identifier")
     }
 
     func testRestoreCandidateReplaysOptedInRequestWithoutConfirmation() throws {
@@ -440,9 +442,31 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
         defaults.set(try old.encode(), forKey: "lighting.accessory.record")
         defaults.set(Data([0xff]), forKey: "lighting.accessories.store")
         let reopened = LightingAccessoryPersistence(defaults: defaults)
+        XCTAssertNotNil(reopened.lastPersistenceError)
         reopened.selectVehicle("aero")
         XCTAssertNil(reopened.platformIdentifier)
+        XCTAssertNil(reopened.lastPersistenceError)
         XCTAssertEqual(defaults.data(forKey: "lighting.accessories.store"), Data([0xff]))
+    }
+
+    func testCorruptEnvelopeRecordSurfacesErrorWithoutFallingBack() throws {
+        let suiteName = "LightingAccessoryPersistenceTests-corrupt-envelope-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        struct Envelope: Encodable {
+            let record: Data
+            let capabilitiesFingerprint: String
+        }
+        let envelope = Envelope(
+            record: Data([0xff, 0x00]),
+            capabilitiesFingerprint: "stale-capabilities"
+        )
+        defaults.set(try JSONEncoder().encode(envelope), forKey: "lighting.accessory.record")
+
+        let reopened = LightingAccessoryPersistence(defaults: defaults)
+        XCTAssertNil(reopened.platformIdentifier)
+        XCTAssertNotNil(reopened.lastPersistenceError)
     }
 
 }

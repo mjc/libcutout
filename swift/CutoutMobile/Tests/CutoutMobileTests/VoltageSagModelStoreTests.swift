@@ -100,4 +100,105 @@ final class VoltageSagModelStoreTests: XCTestCase {
         }
         XCTAssertEqual(packSag, sag)
     }
+
+    func testLegacyUserDefaultsModelMigratesIntoDatabaseAndClearsLegacyKey() throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let identity = "wheel-a-\(UUID().uuidString)"
+        defer { try? database.removeVoltageSagModel(deviceIdentity: identity) }
+
+        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let legacyStore = VoltageSagModelStore(defaults: defaults)
+        let model = MobileVoltageSagModelDto(
+            schemaVersion: 1,
+            effectiveResistanceMilliohms: 140,
+            observations: 9,
+            hardwareVerified: true
+        )
+        legacyStore.save(model, for: identity)
+        let legacyKey = "io.cutout.voltage-sag.v1.\(identity)"
+        XCTAssertNotNil(defaults.data(forKey: legacyKey))
+
+        let dbStore = VoltageSagModelStore(database: database, defaults: defaults)
+        let migrated = try XCTUnwrap(dbStore.load(for: identity))
+        XCTAssertEqual(migrated, model)
+        XCTAssertNil(defaults.data(forKey: legacyKey))
+        XCTAssertEqual(try database.voltageSagModel(deviceIdentity: identity), model)
+    }
+
+    func testCorruptAndMismatchedLegacyRecordsReturnNil() throws {
+        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = VoltageSagModelStore(defaults: defaults)
+
+        defaults.set(Data([0xff, 0x00]), forKey: "io.cutout.voltage-sag.v1.wheel-corrupt")
+        XCTAssertNil(store.load(for: "wheel-corrupt"))
+
+        store.save(
+            MobileVoltageSagModelDto(
+                schemaVersion: 1,
+                effectiveResistanceMilliohms: 120,
+                observations: 5,
+                hardwareVerified: false
+            ),
+            for: "wheel-a"
+        )
+        let raw = try XCTUnwrap(defaults.data(forKey: "io.cutout.voltage-sag.v1.wheel-a"))
+        defaults.set(raw, forKey: "io.cutout.voltage-sag.v1.wheel-b")
+        XCTAssertNil(store.load(for: "wheel-b"))
+    }
+
+    func testFailedRemoveWritesTombstoneThatClearsDatabaseOnRecovery() throws {
+        let database = StubVoltageSagDatabase()
+        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = VoltageSagModelStore(database: database, defaults: defaults)
+        let model = MobileVoltageSagModelDto(
+            schemaVersion: 1,
+            effectiveResistanceMilliohms: 130,
+            observations: 6,
+            hardwareVerified: true
+        )
+        store.save(model, for: "wheel-tombstone")
+        XCTAssertEqual(try database.voltageSagModel(deviceIdentity: "wheel-tombstone"), model)
+
+        database.isClosed = true
+        XCTAssertThrowsError(try store.remove(for: "wheel-tombstone"))
+        XCTAssertEqual(defaults.data(forKey: "io.cutout.voltage-sag.v1.wheel-tombstone"), Data())
+
+        database.isClosed = false
+        let recoveredStore = VoltageSagModelStore(database: database, defaults: defaults)
+        XCTAssertNil(recoveredStore.load(for: "wheel-tombstone"))
+        XCTAssertNil(defaults.data(forKey: "io.cutout.voltage-sag.v1.wheel-tombstone"))
+        XCTAssertNil(try database.voltageSagModel(deviceIdentity: "wheel-tombstone"))
+    }
+}
+
+private final class StubVoltageSagDatabase: VoltageSagModelDatabase {
+    enum StubError: Error { case closed }
+
+    var isClosed = false
+    private var models: [String: MobileVoltageSagModelDto] = [:]
+
+    func voltageSagModel(deviceIdentity: String) throws -> MobileVoltageSagModelDto? {
+        if isClosed { throw StubError.closed }
+        return models[deviceIdentity]
+    }
+
+    func saveVoltageSagModel(
+        deviceIdentity: String, model: MobileVoltageSagModelDto, learnedAtMilliseconds _: UInt64
+    ) throws {
+        if isClosed { throw StubError.closed }
+        models[deviceIdentity] = model
+    }
+
+    func removeVoltageSagModel(deviceIdentity: String) throws {
+        if isClosed { throw StubError.closed }
+        models.removeValue(forKey: deviceIdentity)
+    }
 }
