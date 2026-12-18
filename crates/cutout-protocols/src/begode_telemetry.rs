@@ -1206,7 +1206,7 @@ impl BegodeExtraTelemetry {
         TelemetryDelta {
             battery_current: Some(source_reported(
                 self.battery_current
-                    .normalize(BatteryCurrentPolarity::Unknown),
+                    .normalize(BatteryCurrentPolarity::PositiveIsOut),
             )),
             motor_temperature: Some(source_reported(self.motor_temperature)),
             pwm: self
@@ -1429,8 +1429,14 @@ mod tests {
     }
 
     #[test]
-    fn extra_current_extrema_preserve_signed_wire_values_and_unknown_magnitudes() {
-        for (raw, magnitude) in [(i16::MIN, 327_680), (i16::MAX, 327_670)] {
+    fn extra_current_polarity_maps_signs_zero_and_extrema_without_overflow() {
+        for (raw, expected) in [
+            (i16::MIN, cutout_core::BatteryCurrent::current_in(327_680)),
+            (-100, cutout_core::BatteryCurrent::current_in(1_000)),
+            (0, cutout_core::BatteryCurrent::Zero),
+            (100, cutout_core::BatteryCurrent::current_out(1_000)),
+            (i16::MAX, cutout_core::BatteryCurrent::current_out(327_670)),
+        ] {
             let mut bytes = EXTRA;
             bytes[2..4].copy_from_slice(&raw.to_be_bytes());
             let frame = BegodeFrame::try_from_slice(&bytes).expect("extra frame is valid");
@@ -1445,7 +1451,7 @@ mod tests {
                     .to_delta(ms(1))
                     .battery_current
                     .map(|reading| reading.value),
-                Some(cutout_core::BatteryCurrent::unknown(magnitude))
+                Some(expected)
             );
         }
     }
@@ -1618,7 +1624,9 @@ mod tests {
 
         assert_eq!(
             delta.battery_current,
-            Some(source_reported(cutout_core::BatteryCurrent::unknown(1_000)))
+            Some(source_reported(cutout_core::BatteryCurrent::current_in(
+                1_000
+            )))
         );
         assert_eq!(
             delta.motor_temperature,

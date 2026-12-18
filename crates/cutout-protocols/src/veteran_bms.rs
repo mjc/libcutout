@@ -656,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn metadata_current_extrema_preserve_raw_and_unknown_semantics() {
+    fn metadata_current_extrema_preserve_raw_and_positive_is_out_semantics() {
         let mut body = [0_u8; body_offset(VETERAN_BMS_PACK_CURRENT_VALUES_OFFSET) + 4];
         let offset = body_offset(VETERAN_BMS_PACK_CURRENT_VALUES_OFFSET);
         body[offset..offset + 2].copy_from_slice(&i16::MIN.to_be_bytes());
@@ -669,10 +669,10 @@ mod tests {
         assert_eq!(page.currents[1].as_milliamps(), i32::from(i16::MAX) * 10);
         assert_eq!(
             page.currents
-                .map(|raw| raw.normalize(cutout_core::BatteryCurrentPolarity::Unknown)),
+                .map(|raw| raw.normalize(cutout_core::BatteryCurrentPolarity::PositiveIsOut)),
             [
-                cutout_core::BatteryCurrent::unknown(327_680),
-                cutout_core::BatteryCurrent::unknown(327_670),
+                cutout_core::BatteryCurrent::current_in(327_680),
+                cutout_core::BatteryCurrent::current_out(327_670),
             ]
         );
     }

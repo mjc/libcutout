@@ -1139,7 +1139,8 @@ fn begode_falcon_session_emits_live_a_telemetry() {
 }
 
 #[test]
-fn falcon_live_a_phase_current_does_not_become_pack_power_when_battery_direction_is_unknown() {
+fn falcon_live_a_phase_current_does_not_become_pack_power_and_extra_reports_signed_battery_current()
+{
     let live_a = live_begode_a_frame();
     let extra = live_begode_extra_frame();
     let deltas = falcon_telemetry_for_notifications(&[&live_a, &extra]);
@@ -1153,10 +1154,8 @@ fn falcon_live_a_phase_current_does_not_become_pack_power_when_battery_direction
     );
     assert_eq!(deltas[0].power, None);
     assert_eq!(
-        deltas[1]
-            .battery_current
-            .map(|reading| reading.value.direction()),
-        Some(cutout_core::BatteryCurrentDirection::Unknown)
+        deltas[1].battery_current.map(|reading| reading.value),
+        Some(cutout_core::BatteryCurrent::current_in(1_000))
     );
     assert_eq!(deltas[1].power, None);
 }
@@ -3403,15 +3402,9 @@ fn nosfet_aero_session_emits_fixed_header_telemetry_from_live_fixture_notificati
             cutout_core::Speed::from_millimetres_per_second(0)
         ))
     );
-    assert_eq!(
-        telemetry.battery_current,
-        Some(Measured::reported(BatteryCurrent::Zero))
-    );
+    assert_eq!(telemetry.battery_current, None);
     assert_eq!(telemetry.motor_current, None);
-    assert_eq!(
-        telemetry.power,
-        Some(Measured::calculated(cutout_core::Power::from_milliwatts(0)))
-    );
+    assert_eq!(telemetry.power, None);
     assert_eq!(
         telemetry.controller_temperature,
         Some(Measured::reported(Temperature::from_millicelsius(33_270)))
@@ -3545,8 +3538,8 @@ fn nosfet_aero_session_emits_metadata_bms_current_response() {
                 && payload.battery().current.is_none()
                 && payload.bms_pack_currents()
                     == Some(cutout_core::BmsPackCurrents::reported(
-                        BatteryCurrent::unknown(20),
-                        BatteryCurrent::unknown(20)
+                        BatteryCurrent::current_out(20),
+                        BatteryCurrent::current_out(20)
                     )))
         )
     );
@@ -3571,9 +3564,131 @@ fn veteran_bms_metadata_payload_preserves_two_distinct_pack_currents() {
     assert_eq!(
         payload.bms_pack_currents(),
         Some(cutout_core::BmsPackCurrents::reported(
-            BatteryCurrent::unknown(327_680),
-            BatteryCurrent::unknown(327_670)
+            BatteryCurrent::current_in(327_680),
+            BatteryCurrent::current_out(327_670)
         ))
+    );
+}
+
+fn live_aero_metadata_frame_with_currents(
+    selector: u8,
+    offset_16_centiamps: i16,
+    pack_currents_centiamps: [i16; 2],
+) -> [u8; 77] {
+    let mut frame = live_aero_selector_0_frame();
+    frame[16..18].copy_from_slice(&offset_16_centiamps.to_be_bytes());
+    frame[VeteranBmsPageEvidence::SELECTOR_OFFSET] = selector;
+    let offset = crate::VETERAN_BMS_PACK_CURRENT_VALUES_OFFSET;
+    frame[offset..offset + 2].copy_from_slice(&pack_currents_centiamps[0].to_be_bytes());
+    frame[offset + 2..offset + 4].copy_from_slice(&pack_currents_centiamps[1].to_be_bytes());
+    let declared_len = usize::from(frame[3]);
+    let crc = crc32fast::hash(&frame[..declared_len]);
+    frame[declared_len..declared_len + 4].copy_from_slice(&crc.to_be_bytes());
+    frame
+}
+
+fn live_aero_cell_page_1_with_offset_16_current(offset_16_centiamps: i16) -> [u8; 87] {
+    let mut frame = live_aero_frame();
+    frame[16..18].copy_from_slice(&offset_16_centiamps.to_be_bytes());
+    frame[VeteranBmsPageEvidence::SELECTOR_OFFSET] = 1;
+    let declared_len = usize::from(frame[3]);
+    let crc = crc32fast::hash(&frame[..declared_len]);
+    frame[declared_len..declared_len + 4].copy_from_slice(&crc.to_be_bytes());
+    frame
+}
+
+#[test]
+fn nosfet_aero_smart_bms_metadata_currents_sum_with_positive_is_out_and_cell_page_preserves_snapshot()
+ {
+    let charging_page_0 = live_aero_metadata_frame_with_currents(0, 0, [-116, -114]);
+    let charging_page_4 = live_aero_metadata_frame_with_currents(4, 0, [-116, -114]);
+    let discharging_page_0 = live_aero_metadata_frame_with_currents(0, 0, [8, 7]);
+    let discharging_page_4 = live_aero_metadata_frame_with_currents(4, 0, [8, 7]);
+    let cell_page_1 = live_aero_cell_page_1_with_offset_16_current(1_234);
+
+    for frame in [charging_page_0, charging_page_4] {
+        let output = aero_output_for_notification(&frame);
+        let telemetry = telemetry_events(&output);
+        assert_eq!(telemetry.len(), 1);
+        assert_eq!(
+            telemetry[0].battery_current,
+            Some(Measured::reported(BatteryCurrent::current_in(2_300)))
+        );
+        assert_eq!(
+            telemetry[0].power,
+            Some(Measured::calculated(cutout_core::Power::from_milliwatts(
+                -249_734
+            )))
+        );
+    }
+
+    for frame in [discharging_page_0, discharging_page_4] {
+        let output = aero_output_for_notification(&frame);
+        let telemetry = telemetry_events(&output);
+        assert_eq!(telemetry.len(), 1);
+        assert_eq!(
+            telemetry[0].battery_current,
+            Some(Measured::reported(BatteryCurrent::current_out(150)))
+        );
+        assert_eq!(
+            telemetry[0].power,
+            Some(Measured::calculated(cutout_core::Power::from_milliwatts(
+                16_287
+            )))
+        );
+    }
+
+    let mut session = ReadOnlySession::<NosfetAeroModel>::default();
+    let mut output = Vec::new();
+    session.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(1),
+            max_write_len: Some(write_len(185)),
+        }),
+        &mut output,
+    );
+    output.clear();
+    session.handle(
+        SessionInput::Notification {
+            service: None,
+            channel: VETERAN_DATA_CHANNEL,
+            bytes: &charging_page_0,
+            monotonic_ms: ms(10),
+        },
+        &mut output,
+    );
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    output.clear();
+
+    session.handle(
+        SessionInput::Notification {
+            service: None,
+            channel: VETERAN_DATA_CHANNEL,
+            bytes: &cell_page_1,
+            monotonic_ms: ms(20),
+        },
+        &mut output,
+    );
+    let cell_telemetry = telemetry_events(&output);
+    assert_eq!(cell_telemetry.len(), 1);
+    assert_eq!(cell_telemetry[0].battery_current, None);
+    assert_eq!(cell_telemetry[0].power, None);
+    for delta in cell_telemetry {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(
+        snapshot.battery_current,
+        Some(Measured::reported(BatteryCurrent::current_in(2_300)))
+    );
+    assert_eq!(snapshot.battery_current_observed_at_ms, Some(ms(10)));
+    assert_eq!(
+        snapshot.power,
+        Some(Measured::calculated(cutout_core::Power::from_milliwatts(
+            -249_734
+        )))
     );
 }
 

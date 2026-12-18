@@ -745,17 +745,17 @@ mod tests {
                 (
                     &metadata[..],
                     0,
-                    cutout_core::BatteryCurrentDto::Unknown { milliamps: 20 },
+                    cutout_core::BatteryCurrentDto::Out { milliamps: 20 },
                 ),
                 (
                     &cells[..],
                     2,
-                    cutout_core::BatteryCurrentDto::Unknown { milliamps: 20 },
+                    cutout_core::BatteryCurrentDto::Out { milliamps: 20 },
                 ),
                 (
                     &temperatures[..],
                     3,
-                    cutout_core::BatteryCurrentDto::Unknown { milliamps: 20 },
+                    cutout_core::BatteryCurrentDto::Out { milliamps: 20 },
                 ),
                 (&zero_current[..], 0, cutout_core::BatteryCurrentDto::Zero),
                 (&cells[..], 2, cutout_core::BatteryCurrentDto::Zero),

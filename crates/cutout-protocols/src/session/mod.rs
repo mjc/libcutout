@@ -1,22 +1,19 @@
 use arrayvec::ArrayVec;
 use core::{fmt, marker::PhantomData};
 use cutout_core::{
-    BATTERY_TEMPERATURE_VALUES_PER_PAGE, BatteryCurrentPolarity, BatteryInfo, BatteryPageKind,
-    BatteryPageMetadata, BatteryPagePayload, BatteryReadback, BatterySpec, Capabilities,
-    CommandKind, ControlRefusal, ControlRefusalReason, Count, DeviceCommand, DeviceEvent,
-    DiagnosticDetail, DiagnosticReadback, DiagnosticSeverity, FirmwareInfo, GattChannel,
-    GattFingerprint, GattRoles, LightCommandState, Measured, ModelRegistryEntry,
+    BATTERY_TEMPERATURE_VALUES_PER_PAGE, BatteryCurrent, BatteryCurrentPolarity, BatteryInfo,
+    BatteryPageKind, BatteryPageMetadata, BatteryPagePayload, BatteryReadback, BatterySpec,
+    Capabilities, CommandKind, ControlRefusal, ControlRefusalReason, Count, DeviceCommand,
+    DeviceEvent, DiagnosticDetail, DiagnosticReadback, DiagnosticSeverity, FirmwareInfo,
+    GattChannel, GattFingerprint, GattRoles, LightCommandState, Measured, ModelRegistryEntry,
     MonotonicTimestamp, NotificationByteLen, NotificationIngestOutcome, ParserDiagnostics,
-    ParserError, ParserGapEvidence, PayloadBodyLen, PayloadClassifier, ProtocolFamily,
+    ParserError, ParserGapEvidence, PayloadBodyLen, PayloadClassifier, Power, ProtocolFamily,
     ProtocolSelector, ProtocolSession, Quantity, RawFieldValue, RawTelemetryReadback,
-    ReadOnlyResponse, RequestedLightState, ReservedPayloadEvidence, RetainedNotificationPayload,
-    SafetyClass, SemanticEventCount, SeriesCount, SessionInput, SessionOutput, Temperature,
-    TransportAction, Unit, ValueQuality, VerificationStatus, VerifiedValue, Voltage, WriteMode,
-    WritePayload,
+    ReadOnlyResponse, ReportedBatteryCurrent, RequestedLightState, ReservedPayloadEvidence,
+    RetainedNotificationPayload, SafetyClass, SemanticEventCount, SeriesCount, SessionInput,
+    SessionOutput, Temperature, TransportAction, Unit, ValueQuality, VerificationStatus,
+    VerifiedValue, Voltage, WriteMode, WritePayload,
 };
-
-#[cfg(test)]
-use cutout_core::BatteryCurrent;
 
 use crate::{
     AeroProbe, AeroRequestEncoder, BEGODE_DATA_CHANNEL, BEGODE_SERVICE_CHANNEL, BegodeFrame,
@@ -2382,9 +2379,27 @@ fn push_veteran_frame(
             let settings_count = SemanticEventCount::from_events(
                 settings_responses.len() + usize::from(aero_settings.is_some()),
             );
-            output.push(SessionOutput::Event(DeviceEvent::Telemetry(
-                telemetry.to_delta(monotonic_ms),
-            )));
+            let mut delta = telemetry.to_delta(monotonic_ms);
+            let bms_evidence = VeteranBmsPageEvidence::from_frame(frame);
+            if let Some(evidence) = bms_evidence {
+                let metadata_current = if evidence.kind == BatteryPageKind::Metadata {
+                    VeteranBmsMetadataPage::from_body(evidence.selector, evidence.body)
+                        .ok()
+                        .map(veteran_bms_combined_pack_current)
+                } else {
+                    None
+                };
+                if let Some(combined_pack_current) = metadata_current {
+                    delta.battery_current = Some(Measured::reported(combined_pack_current));
+                    delta.power =
+                        Power::from_pack_voltage_current(telemetry.voltage, combined_pack_current)
+                            .map(Measured::calculated);
+                } else {
+                    delta.battery_current = None;
+                    delta.power = None;
+                }
+            }
+            output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
             output.push(SessionOutput::Event(DeviceEvent::read_only_response(
                 telemetry.to_firmware_response(),
             )));
@@ -2393,7 +2408,7 @@ fn push_veteran_frame(
                     response,
                 )));
             }
-            if let Some(evidence) = VeteranBmsPageEvidence::from_frame(frame)
+            if let Some(evidence) = bms_evidence
                 && evidence.kind != BatteryPageKind::Raw
                 && let Some(readback) = veteran_bms_readback(evidence)
             {
@@ -2462,10 +2477,18 @@ fn veteran_bms_temperature_payload(page: VeteranBmsTemperaturePage) -> BatteryPa
     )
 }
 
+fn veteran_bms_combined_pack_current(page: VeteranBmsMetadataPage) -> BatteryCurrent {
+    let total_milliamps = page.currents[0]
+        .as_milliamps()
+        .saturating_add(page.currents[1].as_milliamps());
+    ReportedBatteryCurrent::from_milliamps(total_milliamps)
+        .normalize(BatteryCurrentPolarity::PositiveIsOut)
+}
+
 fn veteran_bms_metadata_payload(page: VeteranBmsMetadataPage) -> BatteryPagePayload {
     let currents = cutout_core::BmsPackCurrents::reported(
-        page.currents[0].normalize(BatteryCurrentPolarity::Unknown),
-        page.currents[1].normalize(BatteryCurrentPolarity::Unknown),
+        page.currents[0].normalize(BatteryCurrentPolarity::PositiveIsOut),
+        page.currents[1].normalize(BatteryCurrentPolarity::PositiveIsOut),
     );
     BatteryPagePayload::raw(
         BatteryPageMetadata::metadata(page.selector, VerificationStatus::HardwareVerified),

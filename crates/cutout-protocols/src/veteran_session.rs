@@ -1,12 +1,12 @@
 use cutout_core::{
-    BATTERY_TEMPERATURE_VALUES_PER_PAGE, BatteryCurrentPolarity, BatteryInfo, BatteryPageKind,
-    BatteryPageMetadata, BatteryPagePayload, BatteryReadback, BatterySpec, BmsPackCurrents,
-    Capabilities, CommandKind, Count, DeviceEvent, GattChannel, GattFingerprint, GattRoles,
-    Measured, ModelRegistryEntry, MonotonicTimestamp, NotificationByteLen,
+    BATTERY_TEMPERATURE_VALUES_PER_PAGE, BatteryCurrent, BatteryCurrentPolarity, BatteryInfo,
+    BatteryPageKind, BatteryPageMetadata, BatteryPagePayload, BatteryReadback, BatterySpec,
+    BmsPackCurrents, Capabilities, CommandKind, Count, DeviceEvent, GattChannel, GattFingerprint,
+    GattRoles, Measured, ModelRegistryEntry, MonotonicTimestamp, NotificationByteLen,
     NotificationIngestOutcome, ParserError, ParserGapEvidence, PayloadBodyLen, PayloadClassifier,
-    ProtocolFamily, ProtocolSelector, Quantity, ReadOnlyResponse, ReservedPayloadEvidence,
-    SemanticEventCount, SeriesCount, SessionOutput, SessionOutputError, SessionOutputSink,
-    Temperature, Unit, VerificationStatus, VerifiedValue, Voltage,
+    Power, ProtocolFamily, ProtocolSelector, Quantity, ReadOnlyResponse, ReportedBatteryCurrent,
+    ReservedPayloadEvidence, SemanticEventCount, SeriesCount, SessionOutput, SessionOutputError,
+    SessionOutputSink, Temperature, Unit, VerificationStatus, VerifiedValue, Voltage,
 };
 
 use crate::{
@@ -199,9 +199,27 @@ fn push_veteran_frame(
         Ok(telemetry) => {
             let settings_responses = telemetry.to_settings_responses();
             let settings_count = SemanticEventCount::from_events(settings_responses.len());
-            output.push(SessionOutput::Event(DeviceEvent::Telemetry(
-                telemetry.to_delta(monotonic_ms),
-            )))?;
+            let mut delta = telemetry.to_delta(monotonic_ms);
+            let bms_evidence = VeteranBmsPageEvidence::from_frame(frame);
+            if let Some(evidence) = bms_evidence {
+                let metadata_current = if evidence.kind == BatteryPageKind::Metadata {
+                    VeteranBmsMetadataPage::from_body(evidence.selector, evidence.body)
+                        .ok()
+                        .map(veteran_bms_combined_pack_current)
+                } else {
+                    None
+                };
+                if let Some(combined_pack_current) = metadata_current {
+                    delta.battery_current = Some(Measured::reported(combined_pack_current));
+                    delta.power =
+                        Power::from_pack_voltage_current(telemetry.voltage, combined_pack_current)
+                            .map(Measured::calculated);
+                } else {
+                    delta.battery_current = None;
+                    delta.power = None;
+                }
+            }
+            output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)))?;
             output.push(SessionOutput::Event(DeviceEvent::read_only_response(
                 telemetry.to_firmware_response(),
             )))?;
@@ -210,7 +228,7 @@ fn push_veteran_frame(
                     response,
                 )))?;
             }
-            if let Some(evidence) = VeteranBmsPageEvidence::from_frame(frame) {
+            if let Some(evidence) = bms_evidence {
                 if evidence.kind != BatteryPageKind::Raw
                     && let Some(readback) = veteran_bms_readback(evidence)
                 {
@@ -277,9 +295,17 @@ fn veteran_bms_temperature_payload(page: VeteranBmsTemperaturePage) -> BatteryPa
     )
 }
 
+fn veteran_bms_combined_pack_current(page: VeteranBmsMetadataPage) -> BatteryCurrent {
+    let total_milliamps = page.currents[0]
+        .as_milliamps()
+        .saturating_add(page.currents[1].as_milliamps());
+    ReportedBatteryCurrent::from_milliamps(total_milliamps)
+        .normalize(BatteryCurrentPolarity::PositiveIsOut)
+}
+
 pub(crate) fn veteran_bms_metadata_payload(page: VeteranBmsMetadataPage) -> BatteryPagePayload {
-    let current_0 = page.currents[0].normalize(BatteryCurrentPolarity::Unknown);
-    let current_1 = page.currents[1].normalize(BatteryCurrentPolarity::Unknown);
+    let current_0 = page.currents[0].normalize(BatteryCurrentPolarity::PositiveIsOut);
+    let current_1 = page.currents[1].normalize(BatteryCurrentPolarity::PositiveIsOut);
     let battery = BatteryInfo {
         current: Some(Measured::reported(current_0)),
         ..BatteryInfo::default()

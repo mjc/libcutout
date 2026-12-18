@@ -10,7 +10,9 @@ final class BatteryCapacitySessionTests: XCTestCase {
 
         XCTAssertEqual(telemetry.packCapacityWh, 1_110)
         XCTAssertEqual(telemetry.speed?.value, 0)
-        XCTAssertEqual(telemetry.power?.value, 0)
+        // `live_aero_frame()` is a smart-BMS cell-voltage page; pack current and power
+        // arrive on metadata pages (selectors 0/4) rather than offset-16 phase current.
+        XCTAssertNil(telemetry.power)
 
         // Exercise the same Rust-owned efficiency projection consumed by the ride app.
         // Feed its actual zero-speed, zero-power measurements and attempt-resolved capacity.
