@@ -636,12 +636,12 @@ final class CutoutAppUITests: XCTestCase {
         scrollElementFrameIntoViewport(hide, in: expandedPlayer.collectionViews.firstMatch, maxScrolls: 8)
         hide.tap()
         XCTAssertFalse(app.descendants(matching: .any)["music.compact-player"].exists)
-        app.tabBars.buttons["More"].tap()
+        navigationTab("more", title: "More").tap()
         app.buttons["more.music"].tap()
         XCTAssertTrue(expandedPlayer.waitForExistence(timeout: 5))
         assertReachableSheetDone("music.done")
         let pause = expandedPlayer.buttons["Pause"]
-        scrollElementFrameIntoViewport(pause, in: expandedPlayer.collectionViews.firstMatch, maxScrolls: 8)
+        scrollElementFrameIntoViewport(pause, in: app.collectionViews.firstMatch, maxScrolls: 8)
         let pauseIsHittable = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in pause.isHittable }, object: pause
         )
