@@ -439,6 +439,26 @@ final class CutoutAppUITests: XCTestCase {
         try verifySetupNavigation()
     }
 
+    func testMusicSettingsDoneReturnsToMore() {
+        let more = navigationTab("more", title: "More")
+        XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
+        more.tap()
+        let music = app.buttons["more.music"]
+        XCTAssertTrue(music.waitForExistence(timeout: 5), app.debugDescription)
+        music.tap()
+        let settings = app.buttons["music.open-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        settings.tap()
+
+        XCTAssertTrue(app.buttons["music.provider-picker"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Music settings"].exists, app.debugDescription)
+        let done = app.buttons["music.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(done.isHittable, app.debugDescription)
+        done.tap()
+        XCTAssertTrue(app.buttons["more.music"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testSetupOffersManualCapturesWithoutAutomaticDiagnosticsSetting() {
         app.terminate()
         app.launchEnvironment["CUTOUT_UI_TEST_RIDE_DATABASE_ID"] = UUID().uuidString
@@ -899,7 +919,7 @@ final class CutoutAppUITests: XCTestCase {
     }
 
     private func verifySetupNavigation() throws {
-        let more = app.tabBars.buttons["More"]
+        let more = navigationTab("more", title: "More")
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         XCTAssertTrue(more.isHittable)
         more.tap()
@@ -913,6 +933,7 @@ final class CutoutAppUITests: XCTestCase {
         settings.tap()
         XCTAssertTrue(app.buttons["music.provider-picker"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["music.provider-picker"].isHittable)
+        XCTAssertFalse(app.staticTexts["Music settings"].exists, app.debugDescription)
         XCTAssertTrue(app.buttons["music.history-picker"].exists)
         XCTAssertEqual(app.state, .runningForeground)
         try performVisibleLayoutAccessibilityAudit()

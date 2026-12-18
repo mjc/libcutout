@@ -680,7 +680,6 @@ public enum MusicHistoryFailureContext: Equatable, Sendable {
 /// Configuration is separate from live playback. Bindings publish changes
 /// directly to the app's persisted, Rust-owned settings instead of shadow state.
 public struct MusicSettingsView: View {
-    @Environment(\.dismiss) private var dismiss
     let nowPlaying: MusicNowPlaying?
     @Binding var selectedProvider: MobileMusicProviderDto
     @Binding var historyPolicy: MobileMusicHistoryPolicyDto
@@ -727,15 +726,6 @@ public struct MusicSettingsView: View {
 
     public var body: some View {
         List {
-            Section {
-                HorizonScreenHeader(
-                    style: .detail(onBack: { dismiss() }),
-                    title: pevLocalizedText("music.settings.title"),
-                    subtitle: "Live player"
-                )
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
             Section(pevLocalizedText("music.provider.select")) {
                 Picker(pevLocalizedText("music.provider.select"), selection: $selectedProvider) {
                     ForEach(MobileMusicProviderDto.allCases, id: \.self) { provider in
