@@ -14,6 +14,9 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
 
     private static let expectedLocalization: [(key: String, en: String, es: String)] = [
         ("battery.estimator.title", "Battery estimator", "Estimador de batería"),
+        ("battery.estimator.screen_title", "Battery", "Batería"),
+        ("battery.estimator.series_cells", "Series cells", "Celdas en serie"),
+        ("battery.setup.capacity_short", "Capacity", "Capacidad"),
         (
             "battery.estimator.off_hint",
             "Adjust for voltage dips under load and track charge used. Only on this phone.",

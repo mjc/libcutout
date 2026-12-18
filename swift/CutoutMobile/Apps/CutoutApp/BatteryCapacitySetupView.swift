@@ -274,79 +274,104 @@ struct BatteryCapacitySetupView: View {
             } else {
                 estimatorSummaryCard(projection)
 
-                VStack(spacing: 0) {
-                    estimatorPhaseRow(labelKey: "battery.estimator.phase.esr", status: projection.esrStatus)
-                    estimatorPhaseRow(labelKey: "battery.estimator.phase.coulomb", status: projection.coulombStatus)
-                    estimatorPhaseRow(labelKey: "battery.estimator.phase.ocv", status: projection.ocvStatus)
-                }
-
-                if projection.coulombStatus == .needsChemistry {
-                    let hintKey =
-                        setup?.capacityWh != nil
-                        ? "battery.estimator.hint.choose_chemistry"
-                        : "battery.estimator.hint.choose_chemistry_and_wh"
-                    Text(localizedAppText(hintKey))
-                        .font(.footnote)
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                DisclosureGroup(
-                    localizedAppText("battery.estimator.how_it_works"),
-                    isExpanded: $isHowItWorksExpanded
-                ) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(localizedAppText("battery.estimator.how_it_works.esr_coulomb"))
+                if projection.coulombStatus == .needsChemistry && projection.ocvStatus == .needsChemistry {
+                    VStack(alignment: .leading, spacing: 10) {
+                        estimatorPhaseRow(labelKey: "battery.estimator.phase.esr", status: projection.esrStatus)
+                        let hintKey =
+                            setup?.capacityWh != nil
+                            ? "battery.estimator.hint.choose_chemistry"
+                            : "battery.estimator.hint.choose_chemistry_and_wh"
+                        Text(localizedAppText(hintKey))
                             .font(.footnote)
                             .foregroundStyle(RideHorizonTheme.mutedInk)
                             .fixedSize(horizontal: false, vertical: true)
-
-                        VStack(spacing: 0) {
-                            estimatorDetailRow(
-                                "battery.estimator.detail.measured_voltage",
-                                value: voltageText(projection.observedVoltageMv)
-                            )
-                            estimatorDetailRow(
-                                "battery.estimator.detail.corrected_voltage",
-                                value: voltageText(projection.compensatedVoltageMv)
-                            )
-                            estimatorDetailRow(
-                                "battery.estimator.detail.reported_charge",
-                                value: percentText(projection.reportedSocPercent)
-                            )
-                            estimatorDetailRow(
-                                "battery.estimator.detail.sag_adjusted_charge",
-                                value: percentText(projection.esrVoltageSocPercent)
-                            )
-                            estimatorDetailRow(
-                                "battery.estimator.detail.counted_charge",
-                                value: percentText(projection.coulombSocPercent)
-                            )
-                            estimatorDetailRow(
-                                "battery.estimator.detail.remaining_energy",
-                                value: energyWhText(projection.coulombWhRemainingMilliwattHours)
-                            )
-                        }
-
-                        Text(localizedAppText("battery.estimator.how_it_works.ocv"))
-                            .font(.footnote)
-                            .foregroundStyle(RideHorizonTheme.mutedInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 4)
-
-                        if projection.eligibility.supportsOcvLearning {
-                            let coverage =
-                                "\(RideUnits.permillePercentText(projection.ocvCoveragePermille))\(RideUnits.percentUnit)"
-                            let ocvValue =
-                                projection.ocvCurveActive
-                                ? "\(localizedAppText("battery.estimator.status.active")) · \(coverage)"
-                                : coverage
-                            estimatorDetailRow("battery.estimator.detail.estimated_ocv", value: ocvValue)
-                        }
                     }
-                    .padding(.top, 8)
+                } else {
+                    VStack(spacing: 0) {
+                        estimatorPhaseRow(labelKey: "battery.estimator.phase.esr", status: projection.esrStatus)
+                        estimatorPhaseRow(labelKey: "battery.estimator.phase.coulomb", status: projection.coulombStatus)
+                        estimatorPhaseRow(labelKey: "battery.estimator.phase.ocv", status: projection.ocvStatus)
+                    }
                 }
-                .tint(RideHorizonTheme.peach)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        isHowItWorksExpanded.toggle()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(localizedAppText("battery.estimator.how_it_works"))
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(RideHorizonTheme.ink)
+                            Spacer(minLength: 8)
+                            Image(systemName: isHowItWorksExpanded ? "chevron.down" : "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(isHowItWorksExpanded ? "Expanded" : "Collapsed")
+
+                    if isHowItWorksExpanded {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(localizedAppText("battery.estimator.how_it_works.esr_coulomb"))
+                                .font(.footnote)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            VStack(spacing: 0) {
+                                estimatorDetailRow(
+                                    "battery.estimator.detail.measured_voltage",
+                                    value: voltageText(projection.observedVoltageMv)
+                                )
+                                estimatorDetailRow(
+                                    "battery.estimator.detail.corrected_voltage",
+                                    value: voltageText(projection.compensatedVoltageMv)
+                                )
+                                estimatorDetailRow(
+                                    "battery.estimator.detail.reported_charge",
+                                    value: percentText(projection.reportedSocPercent)
+                                )
+                                estimatorDetailRow(
+                                    "battery.estimator.detail.sag_adjusted_charge",
+                                    value: percentText(projection.esrVoltageSocPercent)
+                                )
+                                estimatorDetailRow(
+                                    "battery.estimator.detail.counted_charge",
+                                    value: percentText(projection.coulombSocPercent)
+                                )
+                                estimatorDetailRow(
+                                    "battery.estimator.detail.remaining_energy",
+                                    value: energyWhText(projection.coulombWhRemainingMilliwattHours)
+                                )
+                            }
+
+                            Text(localizedAppText("battery.estimator.how_it_works.ocv"))
+                                .font(.footnote)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 4)
+
+                            if projection.eligibility.supportsOcvLearning {
+                                let coverage =
+                                    "\(RideUnits.permillePercentText(projection.ocvCoveragePermille))\(RideUnits.percentUnit)"
+                                let ocvValue =
+                                    projection.ocvCurveActive
+                                    ? "\(localizedAppText("battery.estimator.status.active")) · \(coverage)"
+                                    : coverage
+                                estimatorDetailRow("battery.estimator.detail.estimated_ocv", value: ocvValue)
+                            }
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 12)
+                    }
+
+                    RideHorizonTheme.divider
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
+                }
             }
         }
     }
@@ -446,167 +471,191 @@ struct BatteryCapacitySetupView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if setup?.canEdit == false {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HorizonSectionLabel(localizedAppText("battery.setup.current"))
-                            valueRow("battery.setup.capacity", value: capacityText(setup?.capacityWh))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: { dismiss() }),
+                    title: localizedAppText("battery.estimator.screen_title"),
+                    subtitle: model.selectedRideTitle ?? ""
+                ) {
+                    if !isEditing {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Text(pevLocalizedText("music.done"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(RideHorizonTheme.peach)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 36)
+                                .background(RideHorizonTheme.inputFill.opacity(0.85), in: Capsule())
+                                .contentShape(Rectangle())
                         }
-                        HorizonInfoBox(localizedAppText("battery.estimator.moving_hint"))
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("battery.setup.done")
+                    }
+                }
+                .padding(.horizontal, -20)
+
+                if setup?.canEdit == false {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HorizonSectionLabel(localizedAppText("battery.setup.current"))
+                        valueRow("battery.setup.capacity", value: capacityText(setup?.capacityWh))
+                    }
+                    HorizonInfoBox(localizedAppText("battery.estimator.moving_hint"))
+                } else {
+                    if !isEditing,
+                        let projection = model.batteryEstimatorProjection,
+                        projection.eligibility.showInSettings
+                    {
+                        estimatorSection(projection)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HorizonSectionLabel(localizedAppText("battery.estimator.details_header"))
+                        VStack(spacing: 0) {
+                            chemistryPickerRow
+                            if let series = setup?.seriesCells, series > 0, !isReplacing {
+                                valueRow("battery.estimator.series_cells", value: "\(series)S")
+                            }
+                            if setup?.capacityWh != nil && !isReplacing {
+                                if let confirmed = setup?.confirmedSeriesCells {
+                                    valueRow("battery.setup.confirmed_series", value: "\(confirmed)S")
+                                }
+                                if setup?.needsReview != true {
+                                    HorizonFlatRow(
+                                        title: localizedAppText("battery.setup.capacity_short"),
+                                        subtitle: sourceText(setup?.source)
+                                    ) {
+                                        EmptyView()
+                                    } trailing: {
+                                        Text(capacityText(setup?.capacityWh))
+                                            .font(.body.weight(.semibold))
+                                            .foregroundStyle(RideHorizonTheme.peach)
+                                            .monospacedDigit()
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                        }
+                        if setup?.needsReview == true && isEditing {
+                            conflictCallout
+                                .padding(.top, 8)
+                        }
+                    }
+
+                    if setup?.canEdit == true && isEditing {
+                        entryForm
+
+                        VStack(spacing: 12) {
+                            HorizonPrimaryButton(
+                                localizedAppText(
+                                    setup?.needsReview == true
+                                        ? "battery.setup.conflict.confirm_action"
+                                        : "battery.setup.save"
+                                ),
+                                isEnabled: !isSaving && hasEntry
+                            ) {
+                                Task { await save() }
+                            }
+                            .overlay {
+                                if isSaving {
+                                    ProgressView()
+                                        .tint(RideHorizonTheme.bannerInk)
+                                }
+                            }
+                            .accessibilityIdentifier("battery.setup.save")
+
+                            HorizonSecondaryButton(localizedAppText("common.cancel"), isEnabled: !isSaving) {
+                                isEditing = false
+                                isReplacing = false
+                                draftChemistry = nil
+                                errorText = nil
+                                _ = model.loadBatterySetup(token: token)
+                                setup = model.batterySetup
+                                model.refreshBatteryEstimator()
+                            }
+
+                            if setup?.savedWh != nil {
+                                resetRowButton
+                            }
+                        }
+                    } else if setup == nil {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .tint(RideHorizonTheme.peach)
+                            Spacer()
+                        }
+                        .padding(.vertical, 12)
                     } else {
-                        if !isEditing,
-                            let projection = model.batteryEstimatorProjection,
-                            projection.eligibility.showInSettings
-                        {
-                            estimatorSection(projection)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HorizonSectionLabel(localizedAppText("battery.estimator.details_header"))
-                            VStack(spacing: 0) {
-                                chemistryPickerRow
-                                if setup?.capacityWh != nil && !isReplacing {
-                                    if let series = setup?.seriesCells {
-                                        valueRow("battery.setup.series", value: "\(series)S")
-                                    }
-                                    if let confirmed = setup?.confirmedSeriesCells {
-                                        valueRow("battery.setup.confirmed_series", value: "\(confirmed)S")
-                                    }
-                                    if setup?.needsReview != true {
-                                        valueRow("battery.setup.capacity", value: capacityText(setup?.capacityWh))
-                                        valueRow("battery.setup.source", value: sourceText(setup?.source))
-                                    }
+                        VStack(spacing: 12) {
+                            if setup?.capacityWh != nil {
+                                HorizonPrimaryButton(localizedAppText("battery.setup.edit")) {
+                                    beginEditing(replacing: false)
                                 }
-                            }
-                            if setup?.needsReview == true && isEditing {
-                                conflictCallout
-                                    .padding(.top, 8)
-                            }
-                        }
+                                .accessibilityIdentifier("battery.setup.edit")
 
-                        if setup?.canEdit == true && isEditing {
-                            entryForm
-
-                            VStack(spacing: 12) {
-                                HorizonPrimaryButton(
-                                    localizedAppText(
-                                        setup?.needsReview == true
-                                            ? "battery.setup.conflict.confirm_action"
-                                            : "battery.setup.save"
-                                    ),
-                                    isEnabled: !isSaving && hasEntry
-                                ) {
-                                    Task { await save() }
+                                HorizonSecondaryButton(localizedAppText("battery.setup.replace")) {
+                                    beginEditing(replacing: true)
                                 }
-                                .overlay {
-                                    if isSaving {
-                                        ProgressView()
-                                            .tint(RideHorizonTheme.bannerInk)
-                                    }
-                                }
-                                .accessibilityIdentifier("battery.setup.save")
-
-                                HorizonSecondaryButton(localizedAppText("common.cancel"), isEnabled: !isSaving) {
-                                    isEditing = false
-                                    isReplacing = false
-                                    draftChemistry = nil
-                                    errorText = nil
-                                    _ = model.loadBatterySetup(token: token)
-                                    setup = model.batterySetup
-                                    model.refreshBatteryEstimator()
-                                }
+                                .accessibilityIdentifier("battery.setup.replace")
 
                                 if setup?.savedWh != nil {
                                     resetRowButton
                                 }
-                            }
-                        } else if setup == nil {
-                            HStack {
-                                Spacer()
-                                ProgressView()
-                                    .tint(RideHorizonTheme.peach)
-                                Spacer()
-                            }
-                            .padding(.vertical, 12)
-                        } else {
-                            VStack(spacing: 12) {
-                                if setup?.capacityWh != nil {
-                                    HorizonPrimaryButton(localizedAppText("battery.setup.edit")) {
-                                        beginEditing(replacing: false)
-                                    }
-                                    .accessibilityIdentifier("battery.setup.edit")
-
-                                    HorizonSecondaryButton(localizedAppText("battery.setup.replace")) {
-                                        beginEditing(replacing: true)
-                                    }
-                                    .accessibilityIdentifier("battery.setup.replace")
-
-                                    if setup?.savedWh != nil {
-                                        resetRowButton
-                                    }
-                                } else {
-                                    HorizonPrimaryButton(
-                                        localizedAppText(
-                                            setup?.capacityWh == nil
-                                                ? "battery.setup.set_capacity" : "battery.setup.edit"
-                                        )
-                                    ) {
-                                        beginEditing(replacing: setup?.capacityWh == nil)
-                                    }
-                                    .accessibilityIdentifier("battery.setup.edit")
+                            } else {
+                                HorizonPrimaryButton(
+                                    localizedAppText(
+                                        setup?.capacityWh == nil
+                                            ? "battery.setup.set_capacity" : "battery.setup.edit"
+                                    )
+                                ) {
+                                    beginEditing(replacing: setup?.capacityWh == nil)
                                 }
+                                .accessibilityIdentifier("battery.setup.edit")
                             }
-                        }
-
-                        if setup?.needsReview == true && !isEditing {
-                            VStack(alignment: .leading, spacing: 12) {
-                                conflictCallout
-                                HorizonPrimaryButton(localizedAppText("battery.setup.review")) {
-                                    beginEditing(replacing: false)
-                                }
-                            }
-                        }
-
-                        if let errorText {
-                            Text(errorText)
-                                .font(.footnote)
-                                .foregroundStyle(RideHorizonTheme.coral)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityIdentifier("battery.setup.error")
                         }
                     }
+
+                    if setup?.needsReview == true && !isEditing {
+                        VStack(alignment: .leading, spacing: 12) {
+                            conflictCallout
+                            HorizonPrimaryButton(localizedAppText("battery.setup.review")) {
+                                beginEditing(replacing: false)
+                            }
+                        }
+                    }
+
+                    if let errorText {
+                        Text(errorText)
+                            .font(.footnote)
+                            .foregroundStyle(RideHorizonTheme.coral)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("battery.setup.error")
+                    }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
             }
-            .scrollContentBackground(.hidden)
-            .background(RideHorizonTheme.canvas.ignoresSafeArea())
-            .foregroundStyle(RideHorizonTheme.ink)
-            .tint(RideHorizonTheme.peach)
-            .horizonScreenCanvas()
-            .navigationTitle(localizedAppText("battery.setup.title"))
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-                .scrollDismissesKeyboard(.interactively)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(localizedAppText("common.cancel")) { dismiss() }
-                }
-            }
-            .task { await load() }
-            .onChange(of: model.device.deviceSessionSnapshot?.connection.token) { _, currentToken in
-                if currentToken != token { dismiss() }
-            }
-            .onChange(of: model.batterySetup?.capacityWh) { _, _ in refreshReadbackIfIdle() }
-            .onChange(of: model.batterySetup?.seriesCells) { _, _ in refreshReadbackIfIdle() }
-            .onChange(of: model.batterySetup?.needsReview) { _, _ in refreshReadbackIfIdle() }
-            .onChange(of: model.batterySetup?.canEdit) { _, _ in refreshReadbackIfIdle() }
-            .onChange(of: model.batterySetup?.packRevision) { _, _ in refreshReadbackIfIdle() }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
         }
+        .scrollContentBackground(.hidden)
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
+        .horizonScreenCanvas()
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
+        #endif
+        .task { await load() }
+        .onChange(of: model.device.deviceSessionSnapshot?.connection.token) { _, currentToken in
+            if currentToken != token { dismiss() }
+        }
+        .onChange(of: model.batterySetup?.capacityWh) { _, _ in refreshReadbackIfIdle() }
+        .onChange(of: model.batterySetup?.seriesCells) { _, _ in refreshReadbackIfIdle() }
+        .onChange(of: model.batterySetup?.needsReview) { _, _ in refreshReadbackIfIdle() }
+        .onChange(of: model.batterySetup?.canEdit) { _, _ in refreshReadbackIfIdle() }
+        .onChange(of: model.batterySetup?.packRevision) { _, _ in refreshReadbackIfIdle() }
     }
 
     private var hasEntry: Bool {

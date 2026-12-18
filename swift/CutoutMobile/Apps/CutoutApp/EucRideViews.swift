@@ -4,7 +4,6 @@ import CutoutMobileFFI
 import SwiftUI
 
 struct EucRideScreenView: View {
-    @State private var showsDisplaySettings = false
     @State private var showsReadings = false
     let rideState: EucRideScreenState?
     let rideTitle: String?
@@ -267,28 +266,12 @@ struct EucRideScreenView: View {
                 logoColor: RideHorizonSceneColors.resolve(scenePreferences).isDay
                     ? RideHorizonSceneColors.resolve(scenePreferences).ink
                     : RideHorizonSceneColors.resolve(scenePreferences).accent,
-                onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
                 onDisconnect: disconnect
             )
         }
         .accessibilityElement(children: .contain)
         .sheet(isPresented: $showsReadings) {
             PevRideReadingsDetail(tiles: dashboardTiles + [gpsSpeedTile], footpadText: nil)
-        }
-        .sheet(isPresented: $showsDisplaySettings) {
-            if let onSaveDisplayPreferences {
-                RideDisplaySettingsSheet(
-                    vehicleKind: .electricUnicycle,
-                    preferences: effectivePreferences,
-                    isLoading: isLoadingDisplayPreferences,
-                    loadError: displayPreferencesLoadError,
-                    saveError: displayPreferencesError,
-                    onRetryLoad: onRetryLoadDisplayPreferences,
-                    onUpdate: onSaveDisplayPreferences,
-                    scenePreferences: scenePreferences,
-                    onUpdateScene: onSaveScenePreferences
-                )
-            }
         }
         .onChange(of: warningState?.severity) { _, severity in
             if let announcement = severity?.accessibilityAnnouncement {
@@ -309,7 +292,7 @@ struct EucRideScreenView: View {
             isStale: isTelemetryStale,
             clearsVisualValue: isTelemetryStale,
             warningTitle: warningTitle,
-            exposesCustomize: onSaveDisplayPreferences != nil
+            exposesCustomize: false
         )
     }
 

@@ -8,9 +8,9 @@ use cutout_core::{
     BatteryCurrent, BatteryEsrFilterProfile, BatteryEstimatorChemistry,
     BatteryEstimatorEligibility, BatteryEstimatorEngine, BatteryEstimatorPackContext,
     BatteryEstimatorPersistedState, BatteryEstimatorProjection, BatteryEstimatorRestoreOutcome,
-    BatteryEstimatorSample, BatteryEstimatorSettings, BatteryPackDraft, BatteryPackSelection,
-    Capacity, ChargeProfile, ConnectionAttemptToken, ConnectionReadiness, Energy,
-    ModelRegistryEntry, MonotonicTimestamp, ProtocolFamily, RideWarning, SeriesCount,
+    BatteryEstimatorSample, BatteryEstimatorSettings, BatteryLevel, BatteryPackDraft,
+    BatteryPackSelection, Capacity, ChargeProfile, ConnectionAttemptToken, ConnectionReadiness,
+    Energy, ModelRegistryEntry, MonotonicTimestamp, ProtocolFamily, RideWarning, SeriesCount,
     TelemetrySnapshot, evaluate_battery_estimator_eligibility,
 };
 use cutout_protocols::{
@@ -28,6 +28,8 @@ pub(super) struct BatteryEstimatorSessionState {
     vesc_board_profile: Option<VescBoardProfile>,
     observed_voltage: bool,
     observed_signed_current: bool,
+    last_observed_voltage_mv: Option<u32>,
+    last_reported_soc_percent: Option<u8>,
 }
 
 impl Default for BatteryEstimatorSessionState {
@@ -41,6 +43,8 @@ impl Default for BatteryEstimatorSessionState {
             vesc_board_profile: None,
             observed_voltage: false,
             observed_signed_current: false,
+            last_observed_voltage_mv: None,
+            last_reported_soc_percent: None,
         }
     }
 }
@@ -51,6 +55,8 @@ impl BatteryEstimatorSessionState {
         self.vesc_board_profile = None;
         self.observed_voltage = false;
         self.observed_signed_current = false;
+        self.last_observed_voltage_mv = None;
+        self.last_reported_soc_percent = None;
         if let Some(engine) = &mut self.engine {
             engine.notify_disconnect();
             engine.update_settings(self.settings);
@@ -82,11 +88,12 @@ impl BatteryEstimatorSessionState {
     }
 
     fn observe_evidence(&mut self, telemetry: &TelemetrySnapshot) {
-        if telemetry
-            .voltage
-            .is_some_and(|m| m.verification.is_trusted() && m.value.as_millivolts() > 0)
-        {
+        if let Some(mv) = trusted_pack_voltage_mv(telemetry) {
             self.observed_voltage = true;
+            self.last_observed_voltage_mv = Some(mv);
+        }
+        if let Some(soc) = trusted_reported_soc(telemetry) {
+            self.last_reported_soc_percent = Some(soc.as_percent());
         }
         if telemetry.battery_current.is_some_and(|m| {
             m.verification.is_trusted() && is_nonzero_signed_battery_current(m.value)
@@ -121,6 +128,7 @@ impl ApplicationDeviceSession {
     /// Returns the latest battery estimator projection for the active connection.
     #[must_use]
     pub fn battery_estimator_projection(&self) -> BatteryEstimatorProjection {
+        let verified = self.is_battery_estimator_verified();
         let eligibility = self.battery_estimator_eligibility();
         let settings = self.battery_estimator.settings;
         if let Some(engine) = &self.battery_estimator.engine {
@@ -128,9 +136,15 @@ impl ApplicationDeviceSession {
             projection.enabled = settings.enabled;
             projection.active_mode = settings.mode;
             projection.eligibility = eligibility;
-            projection.active = self.is_battery_estimator_verified()
-                && settings.enabled
-                && eligibility.show_in_settings;
+            projection.active = verified && settings.enabled && eligibility.show_in_settings;
+            if verified {
+                projection.observed_voltage_mv = projection
+                    .observed_voltage_mv
+                    .or(self.battery_estimator.last_observed_voltage_mv);
+                projection.reported_soc_percent = projection
+                    .reported_soc_percent
+                    .or(self.battery_estimator.last_reported_soc_percent);
+            }
             projection
         } else {
             BatteryEstimatorProjection {
@@ -138,13 +152,17 @@ impl ApplicationDeviceSession {
                 active: false,
                 eligibility,
                 active_mode: settings.mode,
-                observed_voltage_mv: None,
+                observed_voltage_mv: verified
+                    .then_some(self.battery_estimator.last_observed_voltage_mv)
+                    .flatten(),
                 compensated_voltage_mv: None,
                 learned_esr_milliohms: None,
                 esr_r_squared_permille: None,
                 esr_fit_age_ms: None,
                 esr_status_flags: cutout_core::BatteryEsrStatusFlags::NONE,
-                reported_soc_percent: None,
+                reported_soc_percent: verified
+                    .then_some(self.battery_estimator.last_reported_soc_percent)
+                    .flatten(),
                 esr_voltage_soc_percent: None,
                 coulomb_soc_percent: None,
                 coulomb_ah_remaining_milliamp_hours: None,
@@ -394,23 +412,36 @@ const fn is_nonzero_signed_battery_current(current: BatteryCurrent) -> bool {
     }
 }
 
+fn trusted_pack_voltage_mv(telemetry: &TelemetrySnapshot) -> Option<u32> {
+    telemetry
+        .voltage
+        .filter(|m| m.verification.is_trusted())
+        .and_then(|m| u32::try_from(m.value.as_millivolts()).ok())
+        .filter(|&mv| mv > 0)
+}
+
+fn trusted_reported_soc(telemetry: &TelemetrySnapshot) -> Option<BatteryLevel> {
+    telemetry
+        .battery_level_reported
+        .filter(|m| m.verification.is_trusted())
+        .or_else(|| {
+            telemetry
+                .battery_level_estimated
+                .filter(|m| m.verification.is_trusted())
+        })
+        .map(|m| m.value)
+}
+
 fn sample_from_telemetry(
     telemetry: &TelemetrySnapshot,
     observed_at: MonotonicTimestamp,
 ) -> BatteryEstimatorSample {
-    let pack_voltage_mv = telemetry
-        .voltage
-        .filter(|m| m.verification.is_trusted())
-        .and_then(|m| u32::try_from(m.value.as_millivolts()).ok())
-        .filter(|&mv| mv > 0);
+    let pack_voltage_mv = trusted_pack_voltage_mv(telemetry);
     let pack_current = telemetry
         .battery_current
         .filter(|m| m.verification.is_trusted() && is_signed_battery_current(m.value))
         .map(|m| m.value);
-    let reported_soc = telemetry
-        .battery_level_reported
-        .filter(|m| m.verification.is_trusted())
-        .map(|m| m.value);
+    let reported_soc = trusted_reported_soc(telemetry);
     let temperature = telemetry
         .battery_temperature
         .or(telemetry.controller_temperature)
@@ -1164,5 +1195,62 @@ mod tests {
                 soc_restored: true,
             }
         );
+    }
+
+    #[test]
+    fn estimated_battery_level_populates_reported_soc_and_persists_when_enabled_while_parked() {
+        use cutout_core::{Measured, VerificationStatus, Voltage};
+
+        let mut session = ApplicationDeviceSession::default();
+        let token = connect_vesc(&mut session, "aero-soc", Some(vesc_profile(true, 30)), 1);
+
+        let mut untrusted_est = Measured::reported(BatteryLevel::from_percent(12));
+        untrusted_est.verification = VerificationStatus::Unverified;
+        let untrusted_snapshot = TelemetrySnapshot {
+            voltage: Some(Measured::reported(Voltage::from_millivolts(113_400))),
+            battery_level_estimated: Some(untrusted_est),
+            ..TelemetrySnapshot::default()
+        };
+        assert_eq!(
+            sample_from_telemetry(&untrusted_snapshot, MonotonicTimestamp::new(10)).reported_soc,
+            None
+        );
+
+        let parked_snapshot = TelemetrySnapshot {
+            voltage: Some(Measured::reported(Voltage::from_millivolts(113_400))),
+            battery_level_reported: None,
+            battery_level_estimated: Some(Measured::reported(BatteryLevel::from_percent(77))),
+            battery_current: Some(Measured::reported(BatteryCurrent::Zero)),
+            ..TelemetrySnapshot::default()
+        };
+        assert_eq!(
+            sample_from_telemetry(&parked_snapshot, MonotonicTimestamp::new(20)).reported_soc,
+            Some(BatteryLevel::from_percent(77))
+        );
+
+        let mut both_snapshot = parked_snapshot;
+        both_snapshot.battery_level_reported =
+            Some(Measured::reported(BatteryLevel::from_percent(79)));
+        assert_eq!(
+            sample_from_telemetry(&both_snapshot, MonotonicTimestamp::new(25)).reported_soc,
+            Some(BatteryLevel::from_percent(79))
+        );
+
+        session.step_battery_estimator(&token, &parked_snapshot, MonotonicTimestamp::new(30));
+        let disabled = session.battery_estimator_projection();
+        assert!(!disabled.enabled);
+        assert_eq!(disabled.observed_voltage_mv, Some(113_400));
+        assert_eq!(disabled.reported_soc_percent, Some(77));
+
+        let mut settings = session.battery_estimator_settings();
+        settings.enabled = true;
+        let enabled = session.set_battery_estimator_settings(settings);
+        assert!(enabled.enabled);
+        assert_eq!(enabled.observed_voltage_mv, Some(113_400));
+        assert_eq!(enabled.reported_soc_percent, Some(77));
+
+        session.battery_estimator.reset_for_new_attempt();
+        assert_eq!(session.battery_estimator.last_observed_voltage_mv, None);
+        assert_eq!(session.battery_estimator.last_reported_soc_percent, None);
     }
 }

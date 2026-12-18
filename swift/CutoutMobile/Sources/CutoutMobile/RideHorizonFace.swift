@@ -2857,7 +2857,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 if landscape {
                     landscapeBody(visibleHeight: visibleHeight, width: geometry.size.width)
                 } else {
-                    portraitBody(visibleHeight: visibleHeight, width: geometry.size.width)
+                    portraitBody(
+                        visibleHeight: visibleHeight,
+                        width: geometry.size.width,
+                        topSafeAreaInset: geometry.safeAreaInsets.top
+                    )
                 }
 
                 if !hostOwnsWarningEdge {
@@ -2895,7 +2899,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     @ViewBuilder
-    private func portraitBody(visibleHeight: CGFloat, width: CGFloat) -> some View {
+    private func portraitBody(
+        visibleHeight: CGFloat,
+        width: CGFloat,
+        topSafeAreaInset: CGFloat
+    ) -> some View {
         let layout = HorizonPortraitLayout(visibleHeight: visibleHeight)
         let compact = layout.compact
         let scenicHeight = layout.scenicHeight
@@ -2909,7 +2917,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 scenicHeight: scenicHeight,
                 speedPointSize: speedPointSize,
                 compact: compact,
-                includesTopBar: true
+                includesTopBar: true,
+                topSafeAreaInset: topSafeAreaInset
             )
 
             VStack(alignment: .leading, spacing: 0) {
@@ -2936,7 +2945,6 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
         content
             .frame(width: width, height: visibleHeight, alignment: .top)
-            .clipped()
     }
 
     private func landscapeBody(visibleHeight: CGFloat, width: CGFloat) -> some View {
@@ -2990,29 +2998,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         scenicHeight: CGFloat,
         speedPointSize: CGFloat,
         compact: Bool,
-        includesTopBar: Bool
+        includesTopBar: Bool,
+        topSafeAreaInset: CGFloat = 0
     ) -> some View {
         let bannerTop = (scenicHeight * (244.0 / 470.0)).rounded()
         let activeChargingHero = (operatingProjection?.usesChargeHero ?? isCharging) && !effectivelyStale
         let isMoving = operatingProjection?.isMoving ?? (!isCharging && (speedMmPerS ?? 0) > 0)
         return ZStack(alignment: .top) {
-            ZStack {
-                RideHorizonBackdrop(
-                    isStale: effectivelyStale,
-                    scene: scenePreferences,
-                    isMoving: isMoving,
-                    isCharging: activeChargingHero,
-                    chargeProgressPercent: batteryPercent,
-                    chargeSparkActive: operatingProjection?.chargeSparkActive ?? activeChargingHero,
-                    isRestoringColor: operatingProjection?.isRestoredTransition ?? false
-                )
-                RideHorizonWarningWashOverlay(
-                    alert: isOperatingMissing ? .none : statusState.visualAlert,
-                    includeBottomFade: false
-                )
-            }
-            .frame(height: scenicHeight)
-
             HorizonFootpadRidgeOverlay(
                 vehicleKind: vehicleKind,
                 footpad: footpad,
@@ -3089,6 +3081,26 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .frame(height: scenicHeight)
         .clipped()
+        .background(alignment: .top) {
+            ZStack {
+                RideHorizonBackdrop(
+                    isStale: effectivelyStale,
+                    scene: scenePreferences,
+                    isMoving: isMoving,
+                    isCharging: activeChargingHero,
+                    chargeProgressPercent: batteryPercent,
+                    chargeSparkActive: operatingProjection?.chargeSparkActive ?? activeChargingHero,
+                    isRestoringColor: operatingProjection?.isRestoredTransition ?? false
+                )
+                RideHorizonWarningWashOverlay(
+                    alert: isOperatingMissing ? .none : statusState.visualAlert,
+                    includeBottomFade: false
+                )
+            }
+            .frame(height: scenicHeight + topSafeAreaInset)
+            .clipped()
+            .offset(y: -topSafeAreaInset)
+        }
     }
 
     private func chargingHeroReadout(compact: Bool) -> some View {
@@ -3679,7 +3691,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             } else {
-                Color.clear.frame(height: compact ? 15 : 17)
+                Text(" ")
+                    .font(compact ? .system(size: 12, weight: .medium) : .system(size: 14, weight: .medium))
+                    .accessibilityHidden(true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .center)

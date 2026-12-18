@@ -196,8 +196,7 @@ class MainActivity : Activity() {
             autoConnectAttemptedId = null
             if (demoController.isActive) exitDemoMode() else client.disconnect()
         }, onChooseDevice = { showPage(R.string.devices) },
-            onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind,
-            onOpenDisplaySettings = ::openRideDisplaySettings).apply {
+            onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind).apply {
             hostOwnsWarningChrome = true
             onHorizonChromeChanged = { updateNavigation() }
         }

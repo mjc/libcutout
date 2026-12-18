@@ -200,7 +200,6 @@ struct VescRideScreenView: View {
     var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
     @State private var showsRefloatReadings = false
     @State private var showsPhoneDriveSettings = false
-    @State private var showsDisplaySettings = false
     @State private var drivetrainEditor: VescDrivetrainEditor?
 
     private var effectiveVehicleKind: MobileVehicleKindDto {
@@ -388,7 +387,6 @@ struct VescRideScreenView: View {
             isRecordingOrLive: presentation.statusTone != .warning,
             inkColor: scenePalette.ink,
             logoColor: scenePalette.isDay ? scenePalette.ink : scenePalette.accent,
-            onOpenDisplaySettings: onSaveDisplayPreferences != nil ? { showsDisplaySettings = true } : nil,
             onOpenPhoneSettings: headerPhoneSettings,
             onDisconnect: disconnect
         )
@@ -455,21 +453,6 @@ struct VescRideScreenView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .sheet(isPresented: $showsDisplaySettings) {
-            if let onSaveDisplayPreferences {
-                RideDisplaySettingsSheet(
-                    vehicleKind: effectiveVehicleKind,
-                    preferences: effectivePreferences,
-                    isLoading: isLoadingDisplayPreferences,
-                    loadError: displayPreferencesLoadError,
-                    saveError: displayPreferencesError,
-                    onRetryLoad: onRetryLoadDisplayPreferences,
-                    onUpdate: onSaveDisplayPreferences,
-                    scenePreferences: scenePreferences,
-                    onUpdateScene: onSaveScenePreferences
-                )
-            }
-        }
         .sheet(
             isPresented: $showsPhoneDriveSettings,
             onDismiss: {
@@ -499,7 +482,6 @@ struct VescRideScreenView: View {
             if let request, request > 0 { showsPhoneDriveSettings = true }
         }
         .onChange(of: showsRefloatReadings) { _, _ in phoneDrive?.cancel(.navigation) }
-        .onChange(of: showsDisplaySettings) { _, _ in phoneDrive?.cancel(.navigation) }
         .onChange(of: drivetrainEditor != nil) { _, _ in phoneDrive?.cancel(.navigation) }
         .onChange(of: liveSnapshot?.warning) { _, warning in
             if let announcement = warning?.accessibilityAnnouncement {
@@ -531,7 +513,7 @@ struct VescRideScreenView: View {
             isStale: isTelemetryStale,
             clearsVisualValue: isTelemetryStale,
             warningTitle: presentation.warningCard?.title,
-            exposesCustomize: onSaveDisplayPreferences != nil,
+            exposesCustomize: false,
             exposesDisconnectInHeader: disconnect != nil
         )
     }

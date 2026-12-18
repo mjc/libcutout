@@ -1246,9 +1246,12 @@ class LocalRideCockpitTest {
                 "Expected Wheel A prefs $prefsA, got ${ride.currentDisplayPreferences()}"
             }
 
-            // 2. Open display settings on Wheel A, change face style, click Save, and switch to Wheel B
+            // 2. Open display settings on Wheel A via Tune, change face style, click Save, and switch to Wheel B
             // BEFORE draining the async save/load callbacks.
-            tagged<View>(ride, "ride.customize-display").performClick()
+            assertNull(children(ride).firstOrNull { it.tag == "ride.customize-display" })
+            tagged<View>(activity.window.decorView, "navigation.${R.string.configuration}").performClick()
+            ShadowLooper.idleMainLooper()
+            tagged<View>(activity.window.decorView, "settings.open-ride-display").performClick()
             ShadowLooper.idleMainLooper()
             val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             val decor = checkNotNull(dialog.window?.decorView)

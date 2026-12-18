@@ -1393,7 +1393,6 @@
         const header =
           logo(23, 24, p.day ? p.ink : p.accent) +
           label(62, 44, v.name, 19, p.ink, "start", 670) +
-          icon(4, 292, 24, p.ink, 1.08) +
           icon(5, 344, 24, p.ink, 1.08);
         const context =
           warning || (mode === "unknown" ? "" : mode === "charge" ? "Charger connected" : v.context);
@@ -1567,7 +1566,7 @@
           "</g>" +
           logo(23, 24, p.day ? p.ink : p.accent) +
           label(62, 44, v.name, 19, p.ink, "start", 670) +
-          icon(4, 292, 24, p.ink, 1.08) + icon(5, 344, 24, p.ink, 1.08) +
+          icon(5, 344, 24, p.ink, 1.08) +
           (charge ? chargeHero(percent, p, title) :
             txt(190, 191, missing ? "—" : (speed * (metric ? 1.609344 : 1)).toFixed(1),
               139, p.ink, 620, "middle", -9, 'class="speed"') +

@@ -46,7 +46,8 @@ public struct HorizonScreenHeader<Trailing: View>: View {
                 } else if case .detail(let onBack) = style, let onBack {
                     Button(action: onBack) {
                         Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(RideHorizonTheme.mutedInk).frame(width: 44, height: 44)
+                            .foregroundStyle(RideHorizonTheme.ink).frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityLabel("Back")
                 }
@@ -60,7 +61,7 @@ public struct HorizonScreenHeader<Trailing: View>: View {
                 Text(title).font(.system(size: titleSize, weight: .bold, design: .default)).tracking(-0.5)
                     .foregroundStyle(RideHorizonTheme.ink).fixedSize(horizontal: false, vertical: true)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.subheadline).foregroundStyle(RideHorizonTheme.mutedInk)
+                    Text(subtitle).font(.subheadline).foregroundStyle(RideHorizonTheme.ink.opacity(0.84))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -75,11 +76,17 @@ public struct HorizonScreenHeader<Trailing: View>: View {
                 ZStack {
                     RideHorizonBackdrop().opacity(isRoot ? 1 : 0.78)
                     LinearGradient(
-                        colors: [.clear, RideHorizonTheme.canvas.opacity(0.12), RideHorizonTheme.canvas],
+                        colors: [
+                            .clear,
+                            RideHorizonTheme.canvas.opacity(0.28),
+                            RideHorizonTheme.canvas.opacity(0.72),
+                            RideHorizonTheme.canvas,
+                        ],
                         startPoint: .center, endPoint: .bottom)
                 }
                 .frame(width: proxy.size.width, height: max(proxy.size.height, isRoot ? 172 : 132))
             }
+            .ignoresSafeArea(edges: .top)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: title)
         .accessibilityElement(children: .contain)
