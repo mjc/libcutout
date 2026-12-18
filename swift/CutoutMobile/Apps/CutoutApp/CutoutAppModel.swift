@@ -1,6 +1,7 @@
 import CutoutMobile
 import CutoutMobileFFI
 import Foundation
+import OSLog
 import Observation
 
 private enum RideSessionRestorationState {
@@ -79,13 +80,22 @@ final class CutoutAppModel {
     private(set) var isRideDisplayPreferencesLoading = false
     private(set) var rideDisplayPreferencesLoadError: String?
     private(set) var rideDisplayPreferencesError: String?
+    private static let logger = Logger(subsystem: "lol.cutout.app", category: "battery-estimator")
+
     private(set) var batterySetup: MobileBatterySetupDto?
+    private(set) var batteryEstimatorProjection: MobileBatteryEstimatorProjectionDto?
+    private(set) var batteryEstimatorPreferences: MobileBatteryEstimatorPreferencesDto?
+    private(set) var batteryEstimatorError: String?
     @ObservationIgnored private var batterySetupConnectionToken: ConnectionAttemptToken?
     @ObservationIgnored private var batterySetupRestoreToken: ConnectionAttemptToken?
     @ObservationIgnored private var batterySetupRestoreTask: Task<Void, Never>?
     @ObservationIgnored private var batterySetupRestoreGeneration: UInt64 = 0
     @ObservationIgnored private var batterySetupPackRevision: UInt64?
     @ObservationIgnored private var batterySetupPollKey: BatterySetupPollKey?
+    @ObservationIgnored private var batteryEstimatorSyncedToken: ConnectionAttemptToken?
+    @ObservationIgnored private var batteryEstimatorSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var batteryEstimatorSyncGeneration: UInt64 = 0
+    @ObservationIgnored private var batteryEstimatorMutationGeneration: UInt64 = 0
 
     private struct BatterySetupPollKey: Equatable {
         let token: ConnectionAttemptToken
@@ -524,7 +534,9 @@ final class CutoutAppModel {
             batterySetupPollKey = nil
             batterySetupConnectionToken = currentToken
             batterySetupRestoreToken = nil
+            resetBatteryEstimatorState()
         }
+        syncBatteryEstimatorIfNeeded(snapshot)
         guard let token = currentToken,
             snapshot.connection.readiness == .verified,
             snapshot.identity != nil,
@@ -579,6 +591,161 @@ final class CutoutAppModel {
             batterySetupPackRevision = revision
         }
         batterySetup = value
+        refreshBatteryEstimator()
+    }
+
+    private var verifiedBatteryEstimatorDeviceIdentity: String? {
+        guard !isDemoActive,
+            let snapshot = device.deviceSessionSnapshot,
+            snapshot.connection.readiness == .verified,
+            let token = snapshot.connection.token
+        else { return nil }
+        let trimmed = token.platformIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private var isBatteryEstimatorTelemetryStale: Bool {
+        if isDemoTelemetryLost { return true }
+        let displayed = isDemoActive ? displayState : (latestPlatformDisplayState ?? displayState)
+        let sampleNow = isDemoActive ? (demoDriver?.now() ?? core.now()) : core.now()
+        return EucRideScreenState(phase: phase, displayState: displayed)
+            .updateAge(at: sampleNow, staleAfter: RideTelemetryFreshnessPolicy.staleAfter)
+            .freshness == .stale
+    }
+
+    private func resetBatteryEstimatorState() {
+        batteryEstimatorSyncGeneration &+= 1
+        batteryEstimatorMutationGeneration &+= 1
+        batteryEstimatorSyncTask?.cancel()
+        batteryEstimatorSyncTask = nil
+        batteryEstimatorSyncedToken = nil
+        batteryEstimatorProjection = nil
+        batteryEstimatorPreferences = nil
+        batteryEstimatorError = nil
+    }
+
+    private func syncBatteryEstimatorIfNeeded(_ snapshot: MobileDeviceSessionSnapshotDto) {
+        guard !isDemoActive,
+            snapshot.connection.readiness == .verified,
+            let token = snapshot.connection.token
+        else { return }
+        let identity = token.platformIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !identity.isEmpty, batteryEstimatorSyncedToken != token else { return }
+        batteryEstimatorSyncTask?.cancel()
+        batteryEstimatorSyncGeneration &+= 1
+        let generation = batteryEstimatorSyncGeneration
+        let mutationGeneration = batteryEstimatorMutationGeneration
+        batteryEstimatorSyncedToken = token
+        let driver = core
+        batteryEstimatorSyncTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.batteryEstimatorSyncGeneration == generation {
+                    self.batteryEstimatorSyncTask = nil
+                }
+            }
+            do {
+                let synced = try driver.syncBatteryEstimator(deviceIdentity: identity)
+                guard let self, !Task.isCancelled,
+                    self.batteryEstimatorSyncGeneration == generation,
+                    self.batteryEstimatorMutationGeneration == mutationGeneration,
+                    self.device.deviceSessionSnapshot?.connection.token == token
+                else { return }
+                let stale = self.isBatteryEstimatorTelemetryStale
+                self.batteryEstimatorProjection =
+                    stale
+                    ? (driver.batteryEstimatorProjection(isStale: true) ?? synced)
+                    : (synced ?? driver.batteryEstimatorProjection(isStale: false))
+                self.batteryEstimatorPreferences = driver.batteryEstimatorPreferences()
+                self.batteryEstimatorError = nil
+            } catch {
+                guard let self, !Task.isCancelled,
+                    self.batteryEstimatorSyncGeneration == generation,
+                    self.batteryEstimatorMutationGeneration == mutationGeneration,
+                    self.device.deviceSessionSnapshot?.connection.token == token
+                else { return }
+                Self.logger.error(
+                    "Failed to sync battery estimator for device: \(error.localizedDescription, privacy: .public)"
+                )
+                self.batteryEstimatorSyncedToken = nil
+                self.batteryEstimatorProjection = driver.batteryEstimatorProjection(
+                    isStale: self.isBatteryEstimatorTelemetryStale
+                )
+                self.batteryEstimatorPreferences = driver.batteryEstimatorPreferences()
+            }
+        }
+    }
+
+    func refreshBatteryEstimator() {
+        batteryEstimatorProjection = activeCore.batteryEstimatorProjection(isStale: isBatteryEstimatorTelemetryStale)
+        batteryEstimatorPreferences = activeCore.batteryEstimatorPreferences()
+    }
+
+    func setBatteryEstimatorEnabled(_ enabled: Bool) async -> Bool {
+        await persistBatteryEstimatorPreferences { preferences in
+            preferences.enabled = enabled
+        }
+    }
+
+    func setBatteryEstimatorChemistry(_ chemistry: MobileBatteryEstimatorChemistryDto?) async -> Bool {
+        let normalized: MobileBatteryEstimatorChemistryDto? = chemistry == .unknown ? nil : chemistry
+        return await persistBatteryEstimatorPreferences { preferences in
+            preferences.chemistryOverride = normalized
+        }
+    }
+
+    private func persistBatteryEstimatorPreferences(
+        _ mutate: (inout MobileBatteryEstimatorPreferencesDto) -> Void
+    ) async -> Bool {
+        guard let identity = verifiedBatteryEstimatorDeviceIdentity,
+            let expectedToken = device.deviceSessionSnapshot?.connection.token
+        else {
+            Self.logger.error("Cannot save battery estimator preferences without a verified device connection")
+            batteryEstimatorError = localizedAppText("battery.estimator.save_error")
+            return false
+        }
+        var updated =
+            batteryEstimatorPreferences
+            ?? activeCore.batteryEstimatorPreferences()
+            ?? MobileBatteryEstimatorPreferencesDto(
+                enabled: false,
+                mode: .esr,
+                chemistryOverride: nil,
+                esrOverrideMilliohms: nil,
+                ocvLearningEnabled: true,
+                updatedAtMs: 0
+            )
+        if updated.chemistryOverride == .unknown {
+            updated.chemistryOverride = nil
+        }
+        mutate(&updated)
+        updated.updatedAtMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+        batteryEstimatorMutationGeneration &+= 1
+        do {
+            let saved = try activeCore.saveBatteryEstimatorPreferences(
+                deviceIdentity: identity,
+                preferences: updated
+            )
+            guard device.deviceSessionSnapshot?.connection.token == expectedToken else {
+                return false
+            }
+            let stale = isBatteryEstimatorTelemetryStale
+            batteryEstimatorProjection =
+                stale
+                ? (activeCore.batteryEstimatorProjection(isStale: true) ?? saved)
+                : (saved ?? activeCore.batteryEstimatorProjection(isStale: false))
+            batteryEstimatorPreferences = activeCore.batteryEstimatorPreferences() ?? updated
+            batteryEstimatorError = nil
+            return true
+        } catch {
+            Self.logger.error(
+                "Failed to save battery estimator preferences: \(error.localizedDescription, privacy: .public)"
+            )
+            guard device.deviceSessionSnapshot?.connection.token == expectedToken else {
+                return false
+            }
+            batteryEstimatorError = localizedAppText("battery.estimator.save_error")
+            return false
+        }
     }
 
     private func refreshBatterySetupWhenEvidenceChanges(from displayState: RideDisplayState) {
@@ -685,6 +852,7 @@ final class CutoutAppModel {
         activeCockpitVehicleKind = kind
         rideEfficiencyTracker.reset()
         resetHorizonOperatingState()
+        resetBatteryEstimatorState()
         latestPlatformDisplayState = nil
         horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
         rideDisplayPreferences = defaultPreferences
@@ -713,6 +881,7 @@ final class CutoutAppModel {
         demoDriver = nil
         sessionProxy.current = core
         if restorePickerState {
+            resetBatteryEstimatorState()
             device.phase = lastLivePhase
             device.connectionState = .picker
             device.protocolIdentityCandidate = core.protocolIdentityCandidate
@@ -1122,6 +1291,9 @@ final class CutoutAppModel {
 
     private func observeCockpitTelemetry(from displayState: RideDisplayState) {
         refreshBatterySetupWhenEvidenceChanges(from: displayState)
+        if verifiedBatteryEstimatorDeviceIdentity != nil {
+            refreshBatteryEstimator()
+        }
         guard phase == .live, let telemetry = displayState.telemetry, telemetry.hasVisibleRideValues
         else {
             rideEfficiencyTracker.pause()
@@ -2480,7 +2652,18 @@ final class CutoutAppModel {
         }
         await garageTask?.value
         await flushGarageSnapshotOnDisconnect()
+        if let identity = verifiedBatteryEstimatorDeviceIdentity {
+            let updatedAtMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+            do {
+                try core.persistBatteryEstimatorState(deviceIdentity: identity, updatedAtMs: updatedAtMs)
+            } catch {
+                Self.logger.error(
+                    "Failed to persist battery estimator state on disconnect: \(error.localizedDescription, privacy: .public)"
+                )
+            }
+        }
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
+        resetBatteryEstimatorState()
         latestPlatformDisplayState = nil
         exitDemoSession()
         resetHorizonOperatingState()

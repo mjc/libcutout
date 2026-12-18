@@ -461,6 +461,7 @@ impl From<MobileBatteryEstimatorPreferencesDto> for BatteryEstimatorSettings {
 
 /// Unified battery estimator output projection separating raw, `ESR`, voltage-`SoC`, and Coulomb
 /// signals alongside Rust-derived subsystem readiness statuses.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileBatteryEstimatorProjectionDto {
     /// Whether the user has opted into the estimator.
@@ -471,6 +472,9 @@ pub struct MobileBatteryEstimatorProjectionDto {
     pub eligibility: MobileBatteryEstimatorEligibilityDto,
     /// Currently configured output selection mode.
     pub active_mode: MobileBatteryEstimatorModeDto,
+    /// Whether the active verified connection's battery setup conflicts with live evidence and
+    /// requires user review.
+    pub needs_pack_review: bool,
     /// Readiness status of the `ESR` sag-compensation subsystem.
     pub esr_status: MobileBatteryEstimatorSubsystemStatusDto,
     /// Readiness status of the hybrid Coulomb charge-counting subsystem.
@@ -520,14 +524,19 @@ pub struct MobileBatteryEstimatorProjectionDto {
 }
 
 impl MobileBatteryEstimatorProjectionDto {
-    fn from_projection(projection: &BatteryEstimatorProjection, is_stale: bool) -> Self {
+    fn from_projection(
+        projection: &BatteryEstimatorProjection,
+        is_stale: bool,
+        needs_pack_review: bool,
+    ) -> Self {
         let (esr_status, coulomb_status, ocv_status) =
-            mobile_battery_estimator_subsystem_statuses(projection, is_stale);
+            mobile_battery_estimator_subsystem_statuses(projection, is_stale, needs_pack_review);
         Self {
             enabled: projection.enabled,
             active: projection.active,
             eligibility: projection.eligibility.into(),
             active_mode: projection.active_mode.into(),
+            needs_pack_review,
             esr_status,
             coulomb_status,
             ocv_status,
@@ -555,12 +564,14 @@ impl MobileBatteryEstimatorProjectionDto {
     }
 }
 
-/// Derives `(esr_status, coulomb_status, ocv_status)` directly from a core estimator projection
-/// and telemetry freshness flag so Swift and Kotlin UI layers never duplicate readiness rules.
+/// Derives `(esr_status, coulomb_status, ocv_status)` directly from a core estimator projection,
+/// telemetry freshness flag, and pack-review flag so Swift and Kotlin UI layers never duplicate
+/// readiness rules.
 #[must_use]
 pub const fn mobile_battery_estimator_subsystem_statuses(
     projection: &BatteryEstimatorProjection,
     is_stale: bool,
+    needs_pack_review: bool,
 ) -> (
     MobileBatteryEstimatorSubsystemStatusDto,
     MobileBatteryEstimatorSubsystemStatusDto,
@@ -575,11 +586,14 @@ pub const fn mobile_battery_estimator_subsystem_statuses(
             Status::Unsupported,
         );
     }
-    if !projection.enabled || !projection.active {
+    if !projection.enabled {
         return (Status::Inactive, Status::Inactive, Status::Inactive);
     }
-    if is_stale {
+    if is_stale || needs_pack_review {
         return (Status::Paused, Status::Paused, Status::Paused);
+    }
+    if !projection.active {
+        return (Status::Inactive, Status::Inactive, Status::Inactive);
     }
 
     let esr_status = if projection.learned_esr_milliohms.is_some()
@@ -740,8 +754,18 @@ impl CutoutSessionStateHandle {
         &self,
         is_stale: bool,
     ) -> MobileBatteryEstimatorProjectionDto {
-        let projection = self.lock_inner().battery_estimator_projection();
-        MobileBatteryEstimatorProjectionDto::from_projection(&projection, is_stale)
+        let (projection, needs_pack_review) = {
+            let session = self.lock_inner();
+            (
+                session.battery_estimator_projection(),
+                session.battery_estimator_needs_pack_review(),
+            )
+        };
+        MobileBatteryEstimatorProjectionDto::from_projection(
+            &projection,
+            is_stale,
+            needs_pack_review,
+        )
     }
 
     /// Returns the battery estimator preferences currently applied to the in-memory session.
@@ -758,10 +782,54 @@ impl CutoutSessionStateHandle {
         &self,
         preferences: MobileBatteryEstimatorPreferencesDto,
     ) -> MobileBatteryEstimatorProjectionDto {
-        let projection = self
-            .lock_inner()
-            .set_battery_estimator_settings(preferences.into());
-        MobileBatteryEstimatorProjectionDto::from_projection(&projection, false)
+        let (projection, needs_pack_review) = {
+            let mut session = self.lock_inner();
+            let projection = session.set_battery_estimator_settings(preferences.into());
+            let needs_pack_review = session.battery_estimator_needs_pack_review();
+            (projection, needs_pack_review)
+        };
+        MobileBatteryEstimatorProjectionDto::from_projection(&projection, false, needs_pack_review)
+    }
+
+    /// Persists per-device battery estimator preferences before applying them to the live
+    /// session, and when enabled loads and restores pack-fingerprint-matched `ESR`, `OCV`, and
+    /// Coulomb `SoC` state.
+    ///
+    /// When a database is attached, a failed save returns an error without mutating the live
+    /// session. When no database is attached (for example, a demo or in-memory session),
+    /// preferences are applied directly in memory.
+    ///
+    /// Call off native UI and callback threads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MobileRideDatabaseError`] when the identity or override fields are invalid, the
+    /// database is closed, or `SQLite` cannot commit or read the row.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings and records"
+    )]
+    pub fn save_device_battery_estimator_preferences(
+        &self,
+        device_identity: String,
+        preferences: MobileBatteryEstimatorPreferencesDto,
+    ) -> Result<MobileBatteryEstimatorProjectionDto, MobileRideDatabaseError> {
+        let _selection = self
+            .configuration_updates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let persisted = PersistedBatteryEstimatorPreferences::from(preferences);
+        if let Some(database) = self.diagnostic_database.as_ref() {
+            database
+                .save_battery_estimator_preferences(&device_identity, &persisted)
+                .map_err(map_ride_database_error)?;
+        }
+        let settings = BatteryEstimatorSettings::from(preferences);
+        self.apply_and_restore_battery_estimator(
+            &device_identity,
+            settings,
+            self.diagnostic_database.as_ref(),
+        )
     }
 
     /// Loads saved per-device estimator preferences from the attached database, applies them to
@@ -796,31 +864,7 @@ impl CutoutSessionStateHandle {
         let settings = BatteryEstimatorSettings::from(MobileBatteryEstimatorPreferencesDto::from(
             saved_preferences,
         ));
-        let (mut projection, pack_fingerprint) = {
-            let mut session = self.lock_inner();
-            let projection = session.set_battery_estimator_settings(settings);
-            let pack_fingerprint = session.battery_estimator_pack_fingerprint();
-            (projection, pack_fingerprint)
-        };
-        if saved_preferences.enabled
-            && let Some(persisted_state) = database
-                .load_battery_estimator_state(&device_identity, pack_fingerprint)
-                .map_err(map_ride_database_error)?
-        {
-            let core_state = BatteryEstimatorPersistedState {
-                pack_fingerprint: persisted_state.pack_fingerprint,
-                esr: persisted_state.esr,
-                ocv: persisted_state.ocv,
-                soc: persisted_state.soc,
-            };
-            let mut session = self.lock_inner();
-            let _outcome = session.restore_battery_estimator_state(&core_state);
-            projection = session.battery_estimator_projection();
-        }
-        Ok(MobileBatteryEstimatorProjectionDto::from_projection(
-            &projection,
-            false,
-        ))
+        self.apply_and_restore_battery_estimator(&device_identity, settings, Some(database))
     }
 
     /// Exports learned `ESR`, `OCV`, and Coulomb `SoC` state from the session and persists it to
@@ -872,6 +916,45 @@ impl CutoutSessionStateHandle {
     /// integration.
     pub fn anchor_device_battery_estimator_full_charge(&self) -> bool {
         self.lock_inner().anchor_battery_estimator_full_charge()
+    }
+}
+
+impl CutoutSessionStateHandle {
+    fn apply_and_restore_battery_estimator(
+        &self,
+        device_identity: &str,
+        settings: BatteryEstimatorSettings,
+        database: Option<&libcutout_persistence::RideDatabase>,
+    ) -> Result<MobileBatteryEstimatorProjectionDto, MobileRideDatabaseError> {
+        let (mut projection, pack_fingerprint, mut needs_pack_review) = {
+            let mut session = self.lock_inner();
+            let projection = session.set_battery_estimator_settings(settings);
+            let pack_fingerprint = session.battery_estimator_pack_fingerprint();
+            let needs_pack_review = session.battery_estimator_needs_pack_review();
+            (projection, pack_fingerprint, needs_pack_review)
+        };
+        if settings.enabled
+            && let Some(database) = database
+            && let Some(persisted_state) = database
+                .load_battery_estimator_state(device_identity, pack_fingerprint)
+                .map_err(map_ride_database_error)?
+        {
+            let core_state = BatteryEstimatorPersistedState {
+                pack_fingerprint: persisted_state.pack_fingerprint,
+                esr: persisted_state.esr,
+                ocv: persisted_state.ocv,
+                soc: persisted_state.soc,
+            };
+            let mut session = self.lock_inner();
+            let _outcome = session.restore_battery_estimator_state(&core_state);
+            projection = session.battery_estimator_projection();
+            needs_pack_review = session.battery_estimator_needs_pack_review();
+        }
+        Ok(MobileBatteryEstimatorProjectionDto::from_projection(
+            &projection,
+            false,
+            needs_pack_review,
+        ))
     }
 }
 
@@ -1071,6 +1154,7 @@ mod tests {
             mobile_battery_estimator_subsystem_statuses(
                 &projection_for(&ineligible, &enabled_settings),
                 false,
+                false,
             ),
             (
                 Status::Unsupported,
@@ -1084,13 +1168,14 @@ mod tests {
             mobile_battery_estimator_subsystem_statuses(
                 &projection_for(&base_context(), &disabled),
                 false,
+                false,
             ),
             (Status::Inactive, Status::Inactive, Status::Inactive)
         );
 
         let active_proj = projection_for(&base_context(), &enabled_settings);
         assert_eq!(
-            mobile_battery_estimator_subsystem_statuses(&active_proj, true),
+            mobile_battery_estimator_subsystem_statuses(&active_proj, true, false),
             (Status::Paused, Status::Paused, Status::Paused)
         );
 
@@ -1099,6 +1184,7 @@ mod tests {
         assert_eq!(
             mobile_battery_estimator_subsystem_statuses(
                 &projection_for(&missing_chemistry, &enabled_settings),
+                false,
                 false,
             ),
             (
@@ -1114,6 +1200,7 @@ mod tests {
             mobile_battery_estimator_subsystem_statuses(
                 &projection_for(&missing_cells, &enabled_settings),
                 false,
+                false,
             ),
             (
                 Status::CollectingData,
@@ -1128,12 +1215,69 @@ mod tests {
             mobile_battery_estimator_subsystem_statuses(
                 &projection_for(&missing_capacity, &enabled_settings),
                 false,
+                false,
             ),
             (
                 Status::CollectingData,
                 Status::NeedsCapacity,
                 Status::NeedsCapacity
             )
+        );
+    }
+
+    #[test]
+    fn subsystem_statuses_pause_on_stale_or_pack_review() {
+        use MobileBatteryEstimatorSubsystemStatusDto as Status;
+
+        let enabled_settings = BatteryEstimatorSettings {
+            enabled: true,
+            mode: BatteryEstimatorMode::Coulomb,
+            ..BatteryEstimatorSettings::default()
+        };
+        let active_proj = projection_for(&base_context(), &enabled_settings);
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&active_proj, false, true),
+            (Status::Paused, Status::Paused, Status::Paused)
+        );
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&active_proj, true, false),
+            (Status::Paused, Status::Paused, Status::Paused)
+        );
+
+        let mut inactive_enabled = active_proj;
+        inactive_enabled.active = false;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&inactive_enabled, false, true),
+            (Status::Paused, Status::Paused, Status::Paused)
+        );
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&inactive_enabled, true, false),
+            (Status::Paused, Status::Paused, Status::Paused)
+        );
+
+        let mut ineligible = base_context();
+        ineligible.device_reports_signed_battery_current = false;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&ineligible, &enabled_settings),
+                false,
+                true,
+            ),
+            (
+                Status::Unsupported,
+                Status::Unsupported,
+                Status::Unsupported
+            )
+        );
+
+        let disabled = BatteryEstimatorSettings::default();
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&base_context(), &disabled),
+                false,
+                true,
+            ),
+            (Status::Inactive, Status::Inactive, Status::Inactive)
         );
     }
 
@@ -1152,6 +1296,7 @@ mod tests {
             mobile_battery_estimator_subsystem_statuses(
                 &projection_for(&lifepo4, &enabled_settings),
                 false,
+                false,
             ),
             (
                 Status::CollectingData,
@@ -1166,6 +1311,7 @@ mod tests {
             mobile_battery_estimator_subsystem_statuses(
                 &projection_for(&lead_acid, &enabled_settings),
                 false,
+                false,
             ),
             (Status::CollectingData, Status::Inactive, Status::Inactive)
         );
@@ -1174,7 +1320,7 @@ mod tests {
         lipo.chemistry = BatteryEstimatorChemistry::LiPo;
         let mut lipo_proj = projection_for(&lipo, &enabled_settings);
         assert_eq!(
-            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false),
+            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false, false),
             (
                 Status::CollectingData,
                 Status::CollectingData,
@@ -1187,13 +1333,13 @@ mod tests {
         lipo_proj.coulomb_soc_percent = Some(72);
         lipo_proj.ocv_curve_active = true;
         assert_eq!(
-            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false),
+            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false, false),
             (Status::Active, Status::Active, Status::Active)
         );
 
         lipo_proj.coulomb_unavailable = Some(BatterySocUnavailableReason::StaleOrGap);
         assert_eq!(
-            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false),
+            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false, false),
             (Status::Active, Status::Paused, Status::Active)
         );
 
@@ -1202,7 +1348,11 @@ mod tests {
             ..enabled_settings
         };
         assert_eq!(
-            mobile_battery_estimator_subsystem_statuses(&projection_for(&lipo, &ocv_off), false,),
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&lipo, &ocv_off),
+                false,
+                false,
+            ),
             (
                 Status::CollectingData,
                 Status::CollectingData,
@@ -1368,6 +1518,82 @@ mod tests {
             detached.persist_device_battery_estimator_state(device.to_owned(), 1_700_000_020_000),
             Err(MobileRideDatabaseError::StorageFailure)
         );
+
+        db.shutdown().unwrap();
+    }
+
+    #[test]
+    fn save_device_battery_estimator_preferences_is_atomic_and_handles_detached_sessions() {
+        let dir = TempDatabaseDir::new("session-save-atomic");
+        let db = crate::open_ride_database(dir.db_path()).unwrap();
+        let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));
+        let device = "ble:wheel-gamma";
+
+        let initial = MobileBatteryEstimatorPreferencesDto {
+            enabled: false,
+            mode: MobileBatteryEstimatorModeDto::Esr,
+            chemistry_override: Some(MobileBatteryEstimatorChemistryDto::LiIon),
+            esr_override_milliohms: Some(120),
+            ocv_learning_enabled: true,
+            updated_at_ms: 1_700_000_001_000,
+        };
+        let saved = session
+            .save_device_battery_estimator_preferences(device.to_owned(), initial)
+            .unwrap();
+        assert!(!saved.enabled);
+        assert!(!saved.needs_pack_review);
+        assert_eq!(saved.active_mode, MobileBatteryEstimatorModeDto::Esr);
+        assert_eq!(
+            db.battery_estimator_preferences(device.to_owned()).unwrap(),
+            initial
+        );
+
+        let rejected = MobileBatteryEstimatorPreferencesDto {
+            enabled: true,
+            mode: MobileBatteryEstimatorModeDto::Coulomb,
+            chemistry_override: Some(MobileBatteryEstimatorChemistryDto::LiPo),
+            esr_override_milliohms: Some(250),
+            ocv_learning_enabled: false,
+            updated_at_ms: 1_700_000_002_000,
+        };
+        assert!(
+            session
+                .save_device_battery_estimator_preferences("   ".to_owned(), rejected)
+                .is_err()
+        );
+        let live_after_reject = session.device_battery_estimator_preferences();
+        assert!(!live_after_reject.enabled);
+        assert_eq!(live_after_reject.mode, MobileBatteryEstimatorModeDto::Esr);
+        assert_eq!(
+            live_after_reject.chemistry_override,
+            Some(MobileBatteryEstimatorChemistryDto::LiIon)
+        );
+        assert_eq!(live_after_reject.esr_override_milliohms, Some(120));
+        assert!(live_after_reject.ocv_learning_enabled);
+        assert_eq!(
+            db.battery_estimator_preferences(device.to_owned()).unwrap(),
+            initial
+        );
+
+        let detached = CutoutSessionStateHandle::new();
+        let applied_detached = detached
+            .save_device_battery_estimator_preferences(device.to_owned(), rejected)
+            .unwrap();
+        assert!(applied_detached.enabled);
+        assert!(!applied_detached.needs_pack_review);
+        assert_eq!(
+            applied_detached.active_mode,
+            MobileBatteryEstimatorModeDto::Coulomb
+        );
+        let live_detached = detached.device_battery_estimator_preferences();
+        assert!(live_detached.enabled);
+        assert_eq!(live_detached.mode, MobileBatteryEstimatorModeDto::Coulomb);
+        assert_eq!(
+            live_detached.chemistry_override,
+            Some(MobileBatteryEstimatorChemistryDto::LiPo)
+        );
+        assert_eq!(live_detached.esr_override_milliohms, Some(250));
+        assert!(!live_detached.ocv_learning_enabled);
 
         db.shutdown().unwrap();
     }

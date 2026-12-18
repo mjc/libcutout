@@ -1,34 +1,73 @@
 package lol.cutout
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
-import uniffi.cutout_mobile_ffi.MobileBatterySetupException
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorChemistryDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorModeDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorPreferencesDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorSubsystemStatusDto
 import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
+import uniffi.cutout_mobile_ffi.MobileBatterySetupException
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.rideEnergyWhDisplay
+import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
+import uniffi.cutout_mobile_ffi.rideVoltageDisplay
 import java.util.Locale
 
-/** Device-local battery capacity editor. All validation and persistence belongs to Rust. */
+/** Device-local battery capacity and estimator editor. All validation, statuses, and persistence belong to Rust. */
 class BatterySetupPanel(
     context: Context,
     private val save: (MobileConnectionAttemptTokenDto, MobileBatteryDraftDto, (Result<MobileBatterySetupDto>) -> Unit) -> Unit,
     private val reset: (MobileConnectionAttemptTokenDto, ULong, (Result<MobileBatterySetupDto>) -> Unit) -> Unit,
     private val onClose: () -> Unit,
+    private val saveEstimatorPreferences: (MobileBatteryEstimatorPreferencesDto, (Result<MobileBatteryEstimatorProjectionDto>) -> Unit) -> Unit = { _, done ->
+        done(Result.failure(IllegalStateException("Battery estimator storage unavailable")))
+    },
 ) : LinearLayout(context) {
     private val ui = CutoutUi(context)
     private var token: MobileConnectionAttemptTokenDto? = null
     private var setup: MobileBatterySetupDto? = null
+    private var estimatorProjection: MobileBatteryEstimatorProjectionDto? = null
+    private var estimatorPreferences: MobileBatteryEstimatorPreferencesDto? = null
     private var selectedVariant: String? = null
     private var busy = false
+    private var estimatorBusy = false
     private var errorText: String? = null
+    private var estimatorErrorText: String? = null
     private var confirmConflict = false
     private var inputMode = "variant"
     private var editing = false
+    private var userInitiatedEdit = false
+    private var replacingPack = false
+    private var draftReplaceChemistry: MobileBatteryEstimatorChemistryDto? = null
+    private var estimatorMutationGeneration = 0L
+    private var howItWorksExpanded = false
+    private var suppressToggleListener = false
+    private var suppressChemistryListener = false
+    private var lastAppliedChemistryIndex = 0
+
+    private val chemistryChoices: List<Pair<MobileBatteryEstimatorChemistryDto?, Int>> = listOf(
+        null to R.string.battery_estimator_chemistry_unknown,
+        MobileBatteryEstimatorChemistryDto.LI_ION to R.string.battery_estimator_chemistry_li_ion,
+        MobileBatteryEstimatorChemistryDto.LI_PO to R.string.battery_estimator_chemistry_li_po,
+        MobileBatteryEstimatorChemistryDto.LI_FE_PO4 to R.string.battery_estimator_chemistry_lifepo4,
+        MobileBatteryEstimatorChemistryDto.LEAD_ACID to R.string.battery_estimator_chemistry_lead_acid,
+    )
 
     private val wattHours = edit("watt-hours")
     private val ampHours = edit("amp-hours")
@@ -66,6 +105,130 @@ class BatterySetupPanel(
     private val seriesValue = ui.text("", 15f, color = ui.muted).apply { tag = "battery.setup.series-value" }
     private val modeButtons = linkedMapOf<String, View>()
 
+    private val estimatorContainer = ui.column().apply {
+        tag = "battery.estimator.container"
+        visibility = View.GONE
+    }
+    private val estimatorToggle = Switch(context).apply {
+        tag = "battery.estimator.toggle"
+        contentDescription = context.getString(R.string.battery_estimator_title)
+        thumbTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(HorizonChromeColors.BANNER_INK, HorizonChromeColors.INK),
+        )
+        trackTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.INPUT_BORDER),
+        )
+    }
+    private val estimatorOffHint = ui.text(
+        context.getString(R.string.battery_estimator_off_hint),
+        14f,
+        color = ui.muted,
+    ).apply {
+        tag = "battery.estimator.off-hint"
+        visibility = View.GONE
+    }
+    private val estimatorPausedBanner = ui.text("", 14f, color = HorizonChromeColors.PEACH).apply {
+        tag = "battery.estimator.paused-banner"
+        background = HorizonScreenChrome.roundedDrawable(
+            context,
+            HorizonChromeColors.INFO_CARD_FILL,
+            HorizonChromeColors.INPUT_BORDER,
+            12f,
+            1f,
+        )
+        setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+        visibility = View.GONE
+    }
+    private val estimatorErrorView = ui.text("", 14f, color = ui.red).apply {
+        tag = "battery.estimator.error"
+        visibility = View.GONE
+    }
+    private val estimatorActiveBody = ui.column().apply {
+        tag = "battery.estimator.active-body"
+        visibility = View.GONE
+    }
+    private val summaryCard = ui.row().apply {
+        tag = "battery.estimator.summary"
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xFF302333.toInt(), 0xFF1B1A2A.toInt()),
+        ).apply {
+            cornerRadius = ui.dp(16).toFloat()
+            setStroke(ui.dp(1).coerceAtLeast(1), HorizonChromeColors.INPUT_BORDER)
+        }
+        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+    }
+    private val summaryReportedValue = ui.text("—", 28f, true, HorizonChromeColors.PEACH).apply {
+        tag = "battery.estimator.summary.reported"
+    }
+    private val summaryEstimatedValue = ui.text("—", 28f, true, HorizonChromeColors.MINT).apply {
+        tag = "battery.estimator.summary.estimated"
+        gravity = Gravity.END
+    }
+    private val esrStatusValue = ui.text("", 14f, true, HorizonChromeColors.MUTED_INK)
+    private val coulombStatusValue = ui.text("", 14f, true, HorizonChromeColors.MUTED_INK)
+    private val ocvStatusValue = ui.text("", 14f, true, HorizonChromeColors.MUTED_INK)
+    private val estimatorChemistryHint = ui.text("", 13.5f, color = HorizonChromeColors.MUTED_INK).apply {
+        tag = "battery.estimator.chemistry-hint"
+        visibility = View.GONE
+    }
+    private val howItWorksToggle = ui.row().apply {
+        tag = "battery.estimator.how-it-works"
+        isClickable = true
+        isFocusable = true
+        minimumHeight = ui.dp(44)
+        setPadding(0, ui.dp(6), 0, ui.dp(6))
+    }
+    private val howItWorksLabel = ui.text(
+        "▸ ${context.getString(R.string.battery_estimator_how_it_works)}",
+        15f,
+        true,
+        HorizonChromeColors.PEACH,
+    )
+    private val howItWorksBody = ui.column().apply {
+        tag = "battery.estimator.how-it-works.body"
+        visibility = View.GONE
+    }
+    private val detailMeasuredVoltage = ui.text("—", 14f, true, HorizonChromeColors.INK)
+    private val detailCorrectedVoltage = ui.text("—", 14f, true, HorizonChromeColors.INK)
+    private val detailReportedCharge = ui.text("—", 14f, true, HorizonChromeColors.INK)
+    private val detailSagAdjustedCharge = ui.text("—", 14f, true, HorizonChromeColors.INK)
+    private val detailCountedCharge = ui.text("—", 14f, true, HorizonChromeColors.INK)
+    private val detailRemainingEnergy = ui.text("—", 14f, true, HorizonChromeColors.INK)
+    private val detailEstimatedOcvRow = ui.row()
+    private val detailEstimatedOcv = ui.text("—", 14f, true, HorizonChromeColors.INK)
+
+    private val detailsHeader = ui.text(
+        context.getString(R.string.battery_estimator_details_header),
+        18f,
+        true,
+    ).apply {
+        tag = "battery.estimator.details-header"
+        isAccessibilityHeading = true
+    }
+    private val chemistryRow = ui.row().apply {
+        tag = "battery.estimator.chemistry-row"
+        minimumHeight = ui.dp(48)
+    }
+    private val chemistrySpinner = Spinner(context).apply {
+        tag = "battery.estimator.chemistry"
+        contentDescription = context.getString(R.string.battery_estimator_chemistry_label)
+        background = HorizonScreenChrome.roundedDrawable(
+            context,
+            HorizonChromeColors.INPUT_FILL,
+            HorizonChromeColors.INPUT_BORDER,
+            12f,
+            1f,
+        )
+        minimumHeight = ui.dp(44)
+        adapter = chemistrySpinnerAdapter()
+    }
+    private val currentCapacityHeader = ui.text(label("battery.setup.current", "Current battery"), 18f, true)
+    private val currentSourceHeader = ui.text(label("battery.setup.source", "Battery source"), 14f, color = ui.muted)
+    private val seriesHeader = ui.text(label("battery.setup.series", "BMS-reported series cells"), 15f, true)
+
     init {
         orientation = VERTICAL
         tag = "battery.setup.editor"
@@ -74,8 +237,21 @@ class BatterySetupPanel(
             contentDescription = context.getString(R.string.back)
         })
         addView(HorizonScreenChrome.buildHeader(context, label("battery.setup.title", "Battery capacity"), "", HorizonHeaderStyle.DETAIL))
-        addView(ui.text(label("battery.setup.current", "Current battery"), 18f, true))
-        addView(ui.text(label("battery.setup.source", "Battery source"), 14f, color = ui.muted))
+        buildEstimatorSection()
+        addView(estimatorContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(estimatorErrorView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(ui.space(10))
+        addView(detailsHeader, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(ui.space(8))
+        chemistryRow.addView(
+            ui.text(context.getString(R.string.battery_estimator_chemistry_label), 15f, color = HorizonChromeColors.MUTED_INK),
+            LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        chemistryRow.addView(chemistrySpinner, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(chemistryRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(ui.space(10))
+        addView(currentCapacityHeader)
+        addView(currentSourceHeader)
         addView(values)
         actions.addView(editButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actions.addView(replaceButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -83,35 +259,63 @@ class BatterySetupPanel(
         addView(actions, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(resetButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(ui.space(14))
-        addView(ui.text(label("battery.setup.series", "BMS-reported series cells"), 15f, true))
+        addView(seriesHeader)
         addView(seriesValue)
         addView(ui.space(14))
         addView(form)
         buildForm()
         addView(status)
+        wireEstimatorListeners()
     }
 
-    fun bind(nextToken: MobileConnectionAttemptTokenDto?, nextSetup: MobileBatterySetupDto?) {
+    fun bind(
+        nextToken: MobileConnectionAttemptTokenDto?,
+        nextSetup: MobileBatterySetupDto?,
+        nextEstimatorProjection: MobileBatteryEstimatorProjectionDto? = estimatorProjection,
+        nextEstimatorPreferences: MobileBatteryEstimatorPreferencesDto? = estimatorPreferences,
+    ) {
         val tokenChanged = token != nextToken
+        val previousSetup = setup
         if (tokenChanged) {
             token = nextToken
             setup = null
+            estimatorProjection = nextEstimatorProjection
+            estimatorPreferences = nextEstimatorPreferences
             selectedVariant = null
             busy = false
+            estimatorBusy = false
+            estimatorMutationGeneration += 1
             errorText = null
+            estimatorErrorText = null
             editing = false
+            userInitiatedEdit = false
+            replacingPack = false
+            draftReplaceChemistry = null
+            howItWorksExpanded = false
             inputMode = "wh"
             clearDraft()
         }
-        val setupChanged = setup != nextSetup
+        val setupChanged = previousSetup != nextSetup
+        val estimatorChanged = estimatorProjection != nextEstimatorProjection ||
+            estimatorPreferences != nextEstimatorPreferences
         setup = nextSetup
-        if (tokenChanged || setupChanged) {
+        estimatorProjection = nextEstimatorProjection
+        estimatorPreferences = nextEstimatorPreferences
+        if (tokenChanged || setupChanged || estimatorChanged) {
             if (selectedVariant == null) selectedVariant = nextSetup?.selectedVariantId
             if (nextSetup?.candidates.isNullOrEmpty() && inputMode == "variant") inputMode = "wh"
-            if (nextSetup != null && nextSetup.canEdit &&
-                (nextSetup.needsReview || (nextSetup.capacityWh == null && nextSetup.automaticWh == null))) {
+            val needsAutoOpen = nextSetup != null && nextSetup.canEdit &&
+                (nextSetup.needsReview || (nextSetup.capacityWh == null && nextSetup.automaticWh == null))
+            val transitionedIntoAutoOpen = tokenChanged ||
+                previousSetup == null ||
+                previousSetup.canEdit != true ||
+                previousSetup.needsReview != nextSetup?.needsReview ||
+                ((previousSetup.capacityWh != null || previousSetup.automaticWh != null) &&
+                    nextSetup?.capacityWh == null && nextSetup?.automaticWh == null)
+            if (needsAutoOpen && transitionedIntoAutoOpen) {
                 editing = true
-                inputMode = if (nextSetup.candidates.isNotEmpty()) "variant" else "wh"
+                userInitiatedEdit = false
+                inputMode = if (nextSetup?.candidates?.isNotEmpty() == true) "variant" else "wh"
             }
             render()
         }
@@ -121,6 +325,7 @@ class BatterySetupPanel(
         val current = setup ?: return
         if (current.canEdit && current.capacityWh == null && current.savedWh == null && current.automaticWh == null) {
             editing = true
+            userInitiatedEdit = false
             if (current.candidates.isEmpty()) inputMode = "wh"
         }
         render()
@@ -130,6 +335,9 @@ class BatterySetupPanel(
         val current = setup ?: return
         if (!current.canEdit || busy) return
         editing = true
+        userInitiatedEdit = true
+        replacingPack = replace
+        draftReplaceChemistry = null
         errorText = null
         confirmConflict = false
         selectedVariant = null
@@ -147,6 +355,9 @@ class BatterySetupPanel(
 
     private fun cancelEdit() {
         editing = false
+        userInitiatedEdit = false
+        replacingPack = false
+        draftReplaceChemistry = null
         clearDraft()
         errorText = null
         render()
@@ -167,9 +378,11 @@ class BatterySetupPanel(
 
     private fun render() {
         val current = setup
-        val available = token != null && current != null && current.canEdit && !busy
+        val canEdit = current?.canEdit == true
+        val moving = current != null && !canEdit
+        val available = token != null && canEdit && !busy
         val known = current?.capacityWh != null || current?.automaticWh != null || current?.savedWh != null
-        actions.visibility = if (!editing && (known || current != null)) View.VISIBLE else View.GONE
+        actions.visibility = if (!editing && canEdit) View.VISIBLE else View.GONE
         setCapacityButton.visibility = if (!known && current != null) View.VISIBLE else View.GONE
         setCapacityButton.layoutParams = if (known) LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) else LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         editButton.visibility = if (known) View.VISIBLE else View.GONE
@@ -179,7 +392,10 @@ class BatterySetupPanel(
         setCapacityButton.isEnabled = available
         seriesValue.text = current?.seriesCells?.let { "${it}S" }
             ?: label("battery.setup.unavailable", "Not available")
-        form.visibility = if (editing && current?.canEdit == true) View.VISIBLE else View.GONE
+        form.visibility = if (editing && canEdit) View.VISIBLE else View.GONE
+        detailsHeader.visibility = if (canEdit) View.VISIBLE else View.GONE
+        chemistryRow.visibility = if (canEdit) View.VISIBLE else View.GONE
+        chemistrySpinner.isEnabled = token != null && canEdit && !estimatorBusy && !busy
         whEntry.visibility = if (inputMode == "wh") View.VISIBLE else View.GONE
         ahEntry.visibility = if (inputMode == "ah_voltage") View.VISIBLE else View.GONE
         variants.visibility = if (inputMode == "variant" && current?.candidates?.isNotEmpty() == true) View.VISIBLE else View.GONE
@@ -197,16 +413,18 @@ class BatterySetupPanel(
         saveButton.text = if (confirm) label("battery.setup.conflict.confirm_action", "Confirm battery")
             else label("battery.setup.save", "Save battery capacity")
         saveButton.isEnabled = available && (inputMode != "variant" || selectedVariant != null)
-        resetButton.visibility = if (current?.savedWh != null) View.VISIBLE else View.GONE
+        resetButton.visibility = if (canEdit && current?.savedWh != null) View.VISIBLE else View.GONE
         resetButton.isEnabled = available
         cancelButton.visibility = if (editing) View.VISIBLE else View.GONE
         status.text = when {
             !errorText.isNullOrBlank() -> errorText.orEmpty()
             token == null || current == null -> label("battery.setup.unavailable", "Unavailable")
-            !current.canEdit -> label("battery.setup.error.moving", "Stop the vehicle before changing battery capacity.")
+            moving -> context.getString(R.string.battery_estimator_moving_hint)
             else -> ""
         }
         status.visibility = if (status.text.isBlank()) View.GONE else View.VISIBLE
+
+        renderEstimator(current, known, canEdit)
 
         values.removeAllViews()
         val sourceLabel = when (current?.source?.name?.lowercase(Locale.ROOT)) {
@@ -248,6 +466,8 @@ class BatterySetupPanel(
         val current = setup ?: return
         val currentToken = token ?: return
         if (!current.canEdit || busy) return
+        val wasReplacing = replacingPack
+        val nextReplaceChemistry = draftReplaceChemistry
         errorText = null
         confirmConflict = current.needsReview
         busy = true
@@ -264,7 +484,28 @@ class BatterySetupPanel(
             if (token != currentToken) return@save
             busy = false
             result.fold(
-            onSuccess = { setup = it; selectedVariant = it.selectedVariantId; confirmConflict = false; editing = false; clearDraft() },
+                onSuccess = {
+                    setup = it
+                    selectedVariant = it.selectedVariantId
+                    confirmConflict = false
+                    editing = false
+                    userInitiatedEdit = false
+                    replacingPack = false
+                    draftReplaceChemistry = null
+                    clearDraft()
+                    if (wasReplacing) {
+                        val base = basePreferences()
+                        val shouldResetChemistry = base.chemistryOverride != nextReplaceChemistry &&
+                            (estimatorProjection?.eligibility?.showInSettings == true || estimatorPreferences?.chemistryOverride != null || nextReplaceChemistry != null)
+                        if (shouldResetChemistry) {
+                            persistEstimatorPreferences(
+                                currentToken,
+                                base.copy(chemistryOverride = nextReplaceChemistry),
+                                onFailureRevert = {},
+                            )
+                        }
+                    }
+                },
                 onFailure = { errorText = errorLabel(it) },
             )
             render()
@@ -282,7 +523,14 @@ class BatterySetupPanel(
             if (token != currentToken) return@reset
             busy = false
             result.fold(
-                onSuccess = { setup = it; editing = false; clearDraft() },
+                onSuccess = {
+                    setup = it
+                    editing = false
+                    userInitiatedEdit = false
+                    replacingPack = false
+                    draftReplaceChemistry = null
+                    clearDraft()
+                },
                 onFailure = { errorText = errorLabel(it) },
             )
             render()
@@ -364,6 +612,460 @@ class BatterySetupPanel(
         modeButtons[mode] = button
         modeRow.addView(button, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
+
+    private fun renderEstimator(current: MobileBatterySetupDto?, hasCapacity: Boolean, canEdit: Boolean) {
+        val displayedChemistry = if (replacingPack) draftReplaceChemistry else estimatorPreferences?.chemistryOverride
+        val targetChemistryIndex = chemistrySelectionIndex(displayedChemistry)
+        if (chemistrySpinner.selectedItemPosition != targetChemistryIndex || lastAppliedChemistryIndex != targetChemistryIndex) {
+            suppressChemistryListener = true
+            lastAppliedChemistryIndex = targetChemistryIndex
+            chemistrySpinner.setSelection(targetChemistryIndex, false)
+            suppressChemistryListener = false
+        }
+
+        val showError = canEdit && !estimatorErrorText.isNullOrBlank()
+        estimatorErrorView.text = if (showError) estimatorErrorText.orEmpty() else ""
+        estimatorErrorView.visibility = if (showError) View.VISIBLE else View.GONE
+
+        val chevron = if (howItWorksExpanded) "▾" else "▸"
+        howItWorksLabel.text = "$chevron ${context.getString(R.string.battery_estimator_how_it_works)}"
+        howItWorksBody.visibility = if (howItWorksExpanded) View.VISIBLE else View.GONE
+
+        val projection = estimatorProjection
+        if (projection == null || !projection.eligibility.showInSettings || userInitiatedEdit || !canEdit) {
+            estimatorToggle.isEnabled = false
+            estimatorContainer.visibility = View.GONE
+            return
+        }
+
+        estimatorContainer.visibility = View.VISIBLE
+        if (estimatorToggle.isChecked != projection.enabled) {
+            suppressToggleListener = true
+            estimatorToggle.isChecked = projection.enabled
+            suppressToggleListener = false
+        }
+        estimatorToggle.isEnabled = token != null && canEdit && !estimatorBusy && !busy
+
+        if (!projection.enabled) {
+            estimatorOffHint.visibility = View.VISIBLE
+            estimatorPausedBanner.visibility = View.GONE
+            estimatorActiveBody.visibility = View.GONE
+            return
+        }
+
+        estimatorOffHint.visibility = View.GONE
+        val pausedForReview = projection.needsPackReview
+        val pausedForStale = projection.esrStatus == MobileBatteryEstimatorSubsystemStatusDto.PAUSED
+        if (pausedForReview || pausedForStale) {
+            estimatorPausedBanner.text = context.getString(
+                if (pausedForReview) R.string.battery_estimator_paused_confirm_pack
+                else R.string.battery_estimator_paused_stale,
+            )
+            estimatorPausedBanner.visibility = View.VISIBLE
+            estimatorActiveBody.visibility = View.GONE
+            return
+        }
+
+        estimatorPausedBanner.visibility = View.GONE
+        estimatorActiveBody.visibility = View.VISIBLE
+
+        val hasSummaryValues = projection.reportedSocPercent != null || projection.selectedSocPercent != null
+        summaryCard.visibility = if (hasSummaryValues) View.VISIBLE else View.GONE
+        summaryReportedValue.text = formatPercent(projection.reportedSocPercent)
+        summaryEstimatedValue.text = formatPercent(projection.selectedSocPercent)
+
+        bindStatusView(esrStatusValue, projection.esrStatus)
+        bindStatusView(coulombStatusValue, projection.coulombStatus)
+        bindStatusView(ocvStatusValue, projection.ocvStatus)
+
+        if (projection.coulombStatus == MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CHEMISTRY) {
+            estimatorChemistryHint.text = context.getString(
+                if (hasCapacity) R.string.battery_estimator_hint_choose_chemistry
+                else R.string.battery_estimator_hint_choose_chemistry_and_wh,
+            )
+            estimatorChemistryHint.visibility = View.VISIBLE
+        } else {
+            estimatorChemistryHint.visibility = View.GONE
+        }
+
+        val voltageSocReady = !projection.eligibility.missingForVoltageSoc.chemistry &&
+            !projection.eligibility.missingForVoltageSoc.seriesCells
+        detailMeasuredVoltage.text = formatVoltageMv(projection.observedVoltageMv)
+        detailCorrectedVoltage.text = formatVoltageMv(projection.compensatedVoltageMv)
+        detailReportedCharge.text = formatPercent(projection.reportedSocPercent)
+        detailSagAdjustedCharge.text = projection.esrVoltageSocPercent?.let { "${it}%" }
+            ?: if (voltageSocReady && projection.esrStatus == MobileBatteryEstimatorSubsystemStatusDto.COLLECTING_DATA) {
+                context.getString(R.string.battery_estimator_status_collecting)
+            } else {
+                "—"
+            }
+        detailCountedCharge.text = formatPercent(projection.coulombSocPercent)
+        detailRemainingEnergy.text = formatEnergyMwh(projection.coulombWhRemainingMilliwattHours)
+        val showEstimatedOcv = projection.ocvStatus == MobileBatteryEstimatorSubsystemStatusDto.LEARNING ||
+            projection.ocvStatus == MobileBatteryEstimatorSubsystemStatusDto.ACTIVE
+        detailEstimatedOcvRow.visibility = if (showEstimatedOcv) View.VISIBLE else View.GONE
+        if (showEstimatedOcv) {
+            val coverage = "${ridePermillePercentLabel(projection.ocvCoveragePermille.toLong()).text}%"
+            detailEstimatedOcv.text = if (projection.ocvCurveActive) {
+                "${context.getString(R.string.battery_estimator_status_active)} · $coverage"
+            } else {
+                coverage
+            }
+        }
+    }
+
+    private fun buildEstimatorSection() {
+        val toggleRow = ui.row().apply {
+            tag = "battery.estimator.toggle-row"
+            minimumHeight = ui.dp(48)
+        }
+        toggleRow.addView(
+            ui.text(context.getString(R.string.battery_estimator_title), 16f, true),
+            LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        toggleRow.addView(
+            estimatorToggle,
+            LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorContainer.addView(
+            toggleRow,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorContainer.addView(ui.space(6))
+        estimatorContainer.addView(
+            estimatorOffHint,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorContainer.addView(
+            estimatorPausedBanner,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+
+        val reportedColumn = ui.column().apply {
+            addView(ui.text(context.getString(R.string.battery_estimator_summary_reported), 13f, color = ui.muted))
+            addView(ui.space(2))
+            addView(summaryReportedValue)
+        }
+        val estimatedColumn = ui.column().apply {
+            gravity = Gravity.END
+            addView(
+                ui.text(context.getString(R.string.battery_estimator_summary_estimated), 13f, color = ui.muted).apply {
+                    gravity = Gravity.END
+                },
+            )
+            addView(ui.space(2))
+            addView(summaryEstimatedValue)
+        }
+        summaryCard.addView(reportedColumn, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        summaryCard.addView(estimatedColumn, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        estimatorActiveBody.addView(
+            summaryCard,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorActiveBody.addView(ui.space(10))
+
+        estimatorActiveBody.addView(
+            statusRow(
+                context.getString(R.string.battery_estimator_phase_esr),
+                esrStatusValue,
+                "battery.estimator.phase.esr",
+            ),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorActiveBody.addView(
+            estimatorChemistryHint,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(4)
+                bottomMargin = ui.dp(4)
+            },
+        )
+        estimatorActiveBody.addView(
+            statusRow(
+                context.getString(R.string.battery_estimator_phase_coulomb),
+                coulombStatusValue,
+                "battery.estimator.phase.coulomb",
+            ),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorActiveBody.addView(
+            statusRow(
+                context.getString(R.string.battery_estimator_phase_ocv),
+                ocvStatusValue,
+                "battery.estimator.phase.ocv",
+            ),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorActiveBody.addView(ui.space(8))
+
+        howItWorksToggle.addView(
+            howItWorksLabel,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorActiveBody.addView(
+            howItWorksToggle,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+
+        howItWorksBody.addView(
+            ui.text(context.getString(R.string.battery_estimator_how_it_works_esr_coulomb), 13.5f, color = ui.muted),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        howItWorksBody.addView(ui.space(6))
+        howItWorksBody.addView(
+            detailPairRow(context.getString(R.string.battery_estimator_detail_measured_voltage), detailMeasuredVoltage),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        howItWorksBody.addView(
+            detailPairRow(context.getString(R.string.battery_estimator_detail_corrected_voltage), detailCorrectedVoltage),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        howItWorksBody.addView(
+            detailPairRow(context.getString(R.string.battery_estimator_detail_reported_charge), detailReportedCharge),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        howItWorksBody.addView(
+            detailPairRow(context.getString(R.string.battery_estimator_detail_sag_adjusted_charge), detailSagAdjustedCharge),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        howItWorksBody.addView(
+            detailPairRow(context.getString(R.string.battery_estimator_detail_counted_charge), detailCountedCharge),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        howItWorksBody.addView(
+            detailPairRow(context.getString(R.string.battery_estimator_detail_remaining_energy), detailRemainingEnergy),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        howItWorksBody.addView(ui.space(8))
+        howItWorksBody.addView(
+            ui.text(context.getString(R.string.battery_estimator_how_it_works_ocv), 13.5f, color = ui.muted),
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        howItWorksBody.addView(ui.space(4))
+        detailEstimatedOcvRow.addView(
+            ui.text(context.getString(R.string.battery_estimator_detail_estimated_ocv), 14f, color = ui.muted),
+            LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        detailEstimatedOcvRow.addView(
+            detailEstimatedOcv,
+            LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        detailEstimatedOcvRow.setPadding(0, ui.dp(4), 0, ui.dp(4))
+        howItWorksBody.addView(
+            detailEstimatedOcvRow,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+
+        estimatorActiveBody.addView(
+            howItWorksBody,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        estimatorContainer.addView(
+            estimatorActiveBody,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+    }
+
+    private fun statusRow(labelText: String, valueView: TextView, tagValue: String): LinearLayout = ui.row().apply {
+        tag = tagValue
+        setPadding(0, ui.dp(5), 0, ui.dp(5))
+        addView(ui.text(labelText, 14.5f, color = HorizonChromeColors.INK), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(valueView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun detailPairRow(labelText: String, valueView: TextView): LinearLayout = ui.row().apply {
+        setPadding(0, ui.dp(4), 0, ui.dp(4))
+        addView(ui.text(labelText, 14f, color = ui.muted), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(valueView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun wireEstimatorListeners() {
+        estimatorToggle.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressToggleListener) return@setOnCheckedChangeListener
+            val currentToken = token ?: run {
+                revertToggle(expected = false)
+                return@setOnCheckedChangeListener
+            }
+            val current = estimatorProjection
+            val canEdit = setup?.canEdit == true
+            if (current == null || !current.eligibility.showInSettings || !canEdit || estimatorBusy) {
+                revertToggle(expected = current?.enabled ?: false)
+                return@setOnCheckedChangeListener
+            }
+            if (isChecked == current.enabled) return@setOnCheckedChangeListener
+            persistEstimatorPreferences(
+                currentToken,
+                basePreferences().copy(enabled = isChecked),
+                onFailureRevert = { revertToggle(expected = !isChecked) },
+            )
+        }
+        howItWorksToggle.setOnClickListener {
+            howItWorksExpanded = !howItWorksExpanded
+            render()
+        }
+        chemistrySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (suppressChemistryListener || position == lastAppliedChemistryIndex) return
+                val chosen = chemistryChoices.getOrNull(position)?.first
+                if (replacingPack) {
+                    lastAppliedChemistryIndex = position
+                    draftReplaceChemistry = chosen
+                    return
+                }
+                val currentToken = token ?: return
+                if (estimatorBusy || busy || setup?.canEdit != true) {
+                    suppressChemistryListener = true
+                    chemistrySpinner.setSelection(lastAppliedChemistryIndex, false)
+                    suppressChemistryListener = false
+                    return
+                }
+                val previousIndex = lastAppliedChemistryIndex
+                lastAppliedChemistryIndex = position
+                persistEstimatorPreferences(
+                    currentToken,
+                    basePreferences().copy(chemistryOverride = chosen),
+                    onFailureRevert = {
+                        lastAppliedChemistryIndex = previousIndex
+                        suppressChemistryListener = true
+                        chemistrySpinner.setSelection(previousIndex, false)
+                        suppressChemistryListener = false
+                    },
+                )
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    private fun revertToggle(expected: Boolean) {
+        suppressToggleListener = true
+        estimatorToggle.isChecked = expected
+        suppressToggleListener = false
+    }
+
+    private fun basePreferences(): MobileBatteryEstimatorPreferencesDto {
+        val current = estimatorPreferences
+        if (current != null) {
+            return if (current.chemistryOverride == MobileBatteryEstimatorChemistryDto.UNKNOWN) {
+                current.copy(chemistryOverride = null)
+            } else {
+                current
+            }
+        }
+        return MobileBatteryEstimatorPreferencesDto(
+            enabled = estimatorProjection?.enabled ?: false,
+            mode = estimatorProjection?.activeMode ?: MobileBatteryEstimatorModeDto.ESR,
+            chemistryOverride = null,
+            esrOverrideMilliohms = null,
+            ocvLearningEnabled = true,
+            updatedAtMs = 0UL,
+        )
+    }
+
+    private fun persistEstimatorPreferences(
+        currentToken: MobileConnectionAttemptTokenDto,
+        updatedPreferences: MobileBatteryEstimatorPreferencesDto,
+        onFailureRevert: () -> Unit,
+    ) {
+        val normalized = if (updatedPreferences.chemistryOverride == MobileBatteryEstimatorChemistryDto.UNKNOWN) {
+            updatedPreferences.copy(chemistryOverride = null)
+        } else {
+            updatedPreferences
+        }
+        val generation = ++estimatorMutationGeneration
+        estimatorBusy = true
+        estimatorErrorText = null
+        render()
+        saveEstimatorPreferences(normalized) { result ->
+            if (token != currentToken || generation != estimatorMutationGeneration) return@saveEstimatorPreferences
+            estimatorBusy = false
+            result.fold(
+                onSuccess = { nextProjection ->
+                    estimatorPreferences = normalized
+                    estimatorProjection = nextProjection
+                    estimatorErrorText = null
+                },
+                onFailure = {
+                    estimatorErrorText = context.getString(R.string.battery_estimator_save_error)
+                    onFailureRevert()
+                },
+            )
+            render()
+        }
+    }
+
+    private fun bindStatusView(view: TextView, status: MobileBatteryEstimatorSubsystemStatusDto) {
+        view.text = statusLabel(status)
+        view.setTextColor(
+            when (status) {
+                MobileBatteryEstimatorSubsystemStatusDto.ACTIVE,
+                MobileBatteryEstimatorSubsystemStatusDto.LEARNING -> HorizonChromeColors.MINT
+                MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CHEMISTRY,
+                MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CAPACITY,
+                MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CELL_COUNT,
+                MobileBatteryEstimatorSubsystemStatusDto.NEEDS_PACK_PROFILE,
+                MobileBatteryEstimatorSubsystemStatusDto.PAUSED -> HorizonChromeColors.PEACH
+                MobileBatteryEstimatorSubsystemStatusDto.COLLECTING_DATA,
+                MobileBatteryEstimatorSubsystemStatusDto.INACTIVE,
+                MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED -> HorizonChromeColors.MUTED_INK
+            },
+        )
+    }
+
+    private fun statusLabel(status: MobileBatteryEstimatorSubsystemStatusDto): String = when (status) {
+        MobileBatteryEstimatorSubsystemStatusDto.ACTIVE -> context.getString(R.string.battery_estimator_status_active)
+        MobileBatteryEstimatorSubsystemStatusDto.COLLECTING_DATA -> context.getString(R.string.battery_estimator_status_collecting)
+        MobileBatteryEstimatorSubsystemStatusDto.LEARNING -> context.getString(R.string.battery_estimator_status_learning)
+        MobileBatteryEstimatorSubsystemStatusDto.INACTIVE -> context.getString(R.string.battery_estimator_status_inactive)
+        MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED -> label("battery.setup.unavailable", "Not available")
+        MobileBatteryEstimatorSubsystemStatusDto.PAUSED -> context.getString(R.string.battery_estimator_status_paused)
+        MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CELL_COUNT -> context.getString(R.string.battery_estimator_status_needs_cells)
+        MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CAPACITY -> context.getString(R.string.battery_estimator_status_needs_capacity)
+        MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CHEMISTRY -> context.getString(R.string.battery_estimator_status_needs_chemistry)
+        MobileBatteryEstimatorSubsystemStatusDto.NEEDS_PACK_PROFILE -> context.getString(R.string.battery_estimator_status_needs_profile)
+    }
+
+    private fun chemistrySelectionIndex(chemistry: MobileBatteryEstimatorChemistryDto?): Int = when (chemistry) {
+        null, MobileBatteryEstimatorChemistryDto.UNKNOWN -> 0
+        MobileBatteryEstimatorChemistryDto.LI_ION -> 1
+        MobileBatteryEstimatorChemistryDto.LI_PO -> 2
+        MobileBatteryEstimatorChemistryDto.LI_FE_PO4 -> 3
+        MobileBatteryEstimatorChemistryDto.LEAD_ACID -> 4
+    }
+
+    private fun chemistrySpinnerAdapter(): ArrayAdapter<String> {
+        val labels = chemistryChoices.map { (_, stringRes) -> context.getString(stringRes) }
+        return object : ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, labels) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                (super.getView(position, convertView, parent) as TextView).apply {
+                    setTextColor(HorizonChromeColors.INK)
+                    textSize = 15f
+                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                    setPadding(ui.dp(12), ui.dp(8), ui.dp(24), ui.dp(8))
+                }
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
+                (super.getDropDownView(position, convertView, parent) as TextView).apply {
+                    setTextColor(HorizonChromeColors.INK)
+                    setBackgroundColor(HorizonChromeColors.INPUT_FILL)
+                    textSize = 15f
+                    setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+                }
+        }.apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+    }
+
+    private fun formatPercent(value: UByte?): String = value?.let { "${it}%" } ?: "—"
+
+    private fun formatVoltageMv(millivolts: UInt?): String =
+        millivolts?.takeIf { it <= Int.MAX_VALUE.toUInt() }?.let { mv ->
+            rideVoltageDisplay(mv.toInt()).let { "${it.text} ${it.unitSymbol}" }
+        } ?: "—"
+
+    private fun formatEnergyMwh(milliwattHours: ULong?): String =
+        milliwattHours?.takeIf { it <= ULong.MAX_VALUE / 1_000UL }?.let { mwh ->
+            rideEnergyWhDisplay(mwh * 1_000UL).let { "${it.text} ${it.unitSymbol}" }
+        } ?: "—"
 
     private fun label(key: String, fallback: String): String {
         val value = ui.label(key)

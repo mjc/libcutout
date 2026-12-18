@@ -665,14 +665,7 @@ impl BatteryEstimatorEngine {
         if was_active && !self.is_active() {
             self.notify_disconnect();
         }
-        if !self.is_active() {
-            self.last_projection = BatteryEstimatorProjection::inactive(
-                &self.settings,
-                self.eligibility,
-                self.last_projection.observed_voltage_mv,
-                self.last_projection.reported_soc_percent,
-            );
-        }
+        self.refresh_projection_after_reconfigure(chemistry_changed);
     }
 
     /// Updates the pack context, resetting all learned state on a `pack_fingerprint` or core pack
@@ -719,10 +712,7 @@ impl BatteryEstimatorEngine {
             self.sync_ocv_learner_for_tier();
         }
 
-        if !self.is_active() {
-            self.last_projection =
-                BatteryEstimatorProjection::inactive(&self.settings, self.eligibility, None, None);
-        }
+        self.refresh_projection_after_reconfigure(pack_changed);
         Ok(())
     }
 
@@ -901,6 +891,44 @@ impl BatteryEstimatorEngine {
         self.display_voltage_volts = 0.0;
         self.raw_voltage_filt_volts = 0.0;
         self.last_esr_update_count = 0;
+    }
+
+    fn refresh_projection_after_reconfigure(&mut self, state_reset: bool) {
+        let observed_voltage_mv = if state_reset {
+            None
+        } else {
+            self.last_projection.observed_voltage_mv
+        };
+        let reported_soc_percent = if state_reset {
+            None
+        } else {
+            self.last_projection.reported_soc_percent
+        };
+        if !self.is_active() {
+            self.last_projection = BatteryEstimatorProjection::inactive(
+                &self.settings,
+                self.eligibility,
+                observed_voltage_mv,
+                reported_soc_percent,
+            );
+            return;
+        }
+        if state_reset || !self.last_projection.active {
+            let mut projection = BatteryEstimatorProjection::inactive(
+                &self.settings,
+                self.eligibility,
+                self.last_projection.observed_voltage_mv,
+                self.last_projection.reported_soc_percent,
+            );
+            projection.active = true;
+            projection.selected_soc_source = BatteryEstimatedSocSource::Unavailable;
+            self.last_projection = projection;
+        } else {
+            self.last_projection.enabled = self.settings.enabled;
+            self.last_projection.active = true;
+            self.last_projection.active_mode = self.settings.mode;
+            self.last_projection.eligibility = self.eligibility;
+        }
     }
 
     fn sync_ocv_learner_for_tier(&mut self) {

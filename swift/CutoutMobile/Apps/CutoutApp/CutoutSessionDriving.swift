@@ -72,6 +72,15 @@ protocol CutoutSessionDriving: AnyObject {
     @discardableResult
     func resetTripMeterForNewRide(token: ConnectionAttemptToken) -> Bool
 
+    func batteryEstimatorProjection(isStale: Bool) -> MobileBatteryEstimatorProjectionDto?
+    func batteryEstimatorPreferences() -> MobileBatteryEstimatorPreferencesDto?
+    func syncBatteryEstimator(deviceIdentity: String) throws -> MobileBatteryEstimatorProjectionDto?
+    func saveBatteryEstimatorPreferences(
+        deviceIdentity: String,
+        preferences: MobileBatteryEstimatorPreferencesDto
+    ) throws -> MobileBatteryEstimatorProjectionDto?
+    func persistBatteryEstimatorState(deviceIdentity: String, updatedAtMs: UInt64) throws
+
     func resetRideMapLocationAdmission()
     func startRideMapGpsOnly(atMs: UInt64, musicHistoryPolicy: MobileMusicHistoryPolicyDto) async throws
         -> MobileRideMapSnapshotDto
@@ -89,6 +98,35 @@ protocol CutoutSessionDriving: AnyObject {
 
 extension CutoutSessionCore: CutoutSessionDriving {
     var usesRustSessionCockpitTracking: Bool { true }
+
+    func batteryEstimatorProjection(isStale: Bool) -> MobileBatteryEstimatorProjectionDto? {
+        rideSessionStateHandle.deviceBatteryEstimatorProjection(isStale: isStale)
+    }
+
+    func batteryEstimatorPreferences() -> MobileBatteryEstimatorPreferencesDto? {
+        rideSessionStateHandle.deviceBatteryEstimatorPreferences()
+    }
+
+    func syncBatteryEstimator(deviceIdentity: String) throws -> MobileBatteryEstimatorProjectionDto? {
+        try rideSessionStateHandle.syncDeviceBatteryEstimatorFromDatabase(deviceIdentity: deviceIdentity)
+    }
+
+    func saveBatteryEstimatorPreferences(
+        deviceIdentity: String,
+        preferences: MobileBatteryEstimatorPreferencesDto
+    ) throws -> MobileBatteryEstimatorProjectionDto? {
+        try rideSessionStateHandle.saveDeviceBatteryEstimatorPreferences(
+            deviceIdentity: deviceIdentity,
+            preferences: preferences
+        )
+    }
+
+    func persistBatteryEstimatorState(deviceIdentity: String, updatedAtMs: UInt64) throws {
+        try rideSessionStateHandle.persistDeviceBatteryEstimatorState(
+            deviceIdentity: deviceIdentity,
+            updatedAtMs: updatedAtMs
+        )
+    }
 }
 
 extension CutoutSessionDriving {
@@ -178,6 +216,15 @@ extension CutoutSessionDriving {
 
     @discardableResult
     func resetTripMeterForNewRide(token: ConnectionAttemptToken) -> Bool { false }
+
+    func batteryEstimatorProjection(isStale: Bool) -> MobileBatteryEstimatorProjectionDto? { nil }
+    func batteryEstimatorPreferences() -> MobileBatteryEstimatorPreferencesDto? { nil }
+    func syncBatteryEstimator(deviceIdentity: String) throws -> MobileBatteryEstimatorProjectionDto? { nil }
+    func saveBatteryEstimatorPreferences(
+        deviceIdentity: String,
+        preferences: MobileBatteryEstimatorPreferencesDto
+    ) throws -> MobileBatteryEstimatorProjectionDto? { nil }
+    func persistBatteryEstimatorState(deviceIdentity: String, updatedAtMs: UInt64) throws {}
 
     var rideMapStorageError: String? {
         guard let state = rideMapStateHandle else { return "Rust ride database is unavailable" }
@@ -396,6 +443,24 @@ final class SessionDriverProxy: CutoutSessionDriving {
     @discardableResult
     func resetTripMeterForNewRide(token: ConnectionAttemptToken) -> Bool {
         current.resetTripMeterForNewRide(token: token)
+    }
+    func batteryEstimatorProjection(isStale: Bool) -> MobileBatteryEstimatorProjectionDto? {
+        current.batteryEstimatorProjection(isStale: isStale)
+    }
+    func batteryEstimatorPreferences() -> MobileBatteryEstimatorPreferencesDto? {
+        current.batteryEstimatorPreferences()
+    }
+    func syncBatteryEstimator(deviceIdentity: String) throws -> MobileBatteryEstimatorProjectionDto? {
+        try current.syncBatteryEstimator(deviceIdentity: deviceIdentity)
+    }
+    func saveBatteryEstimatorPreferences(
+        deviceIdentity: String,
+        preferences: MobileBatteryEstimatorPreferencesDto
+    ) throws -> MobileBatteryEstimatorProjectionDto? {
+        try current.saveBatteryEstimatorPreferences(deviceIdentity: deviceIdentity, preferences: preferences)
+    }
+    func persistBatteryEstimatorState(deviceIdentity: String, updatedAtMs: UInt64) throws {
+        try current.persistBatteryEstimatorState(deviceIdentity: deviceIdentity, updatedAtMs: updatedAtMs)
     }
     func resetRideMapLocationAdmission() { current.resetRideMapLocationAdmission() }
     func startRideMapGpsOnly(atMs: UInt64, musicHistoryPolicy: MobileMusicHistoryPolicyDto) async throws

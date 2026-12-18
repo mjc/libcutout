@@ -88,10 +88,9 @@ impl BatteryEstimatorSessionState {
         {
             self.observed_voltage = true;
         }
-        if telemetry
-            .battery_current
-            .is_some_and(|m| m.verification.is_trusted() && is_signed_battery_current(m.value))
-        {
+        if telemetry.battery_current.is_some_and(|m| {
+            m.verification.is_trusted() && is_nonzero_signed_battery_current(m.value)
+        }) {
             self.observed_signed_current = true;
         }
     }
@@ -129,12 +128,9 @@ impl ApplicationDeviceSession {
             projection.enabled = settings.enabled;
             projection.active_mode = settings.mode;
             projection.eligibility = eligibility;
-            if !self.is_battery_estimator_verified()
-                || !settings.enabled
-                || !eligibility.show_in_settings
-            {
-                projection.active = false;
-            }
+            projection.active = self.is_battery_estimator_verified()
+                && settings.enabled
+                && eligibility.show_in_settings;
             projection
         } else {
             BatteryEstimatorProjection {
@@ -164,6 +160,20 @@ impl ApplicationDeviceSession {
                 safety_resistance_provenance: cutout_core::ResistanceProvenance::Unavailable,
             }
         }
+    }
+
+    /// Returns `true` when the active verified connection's battery setup requires user review.
+    #[must_use]
+    pub fn battery_estimator_needs_pack_review(&self) -> bool {
+        let conn = self.session_state().connection.snapshot();
+        if conn.readiness != ConnectionReadiness::Verified {
+            return false;
+        }
+        let Some(token) = conn.token.as_ref() else {
+            return false;
+        };
+        self.battery_setup(token)
+            .is_some_and(|setup| setup.needs_review)
     }
 
     /// Returns the currently applied battery estimator settings for the active connection.
@@ -374,6 +384,13 @@ const fn is_signed_battery_current(current: BatteryCurrent) -> bool {
     match current {
         BatteryCurrent::Zero | BatteryCurrent::In(_) | BatteryCurrent::Out(_) => true,
         BatteryCurrent::Unknown(_) => false,
+    }
+}
+
+const fn is_nonzero_signed_battery_current(current: BatteryCurrent) -> bool {
+    match current {
+        BatteryCurrent::In(_) | BatteryCurrent::Out(_) => true,
+        BatteryCurrent::Zero | BatteryCurrent::Unknown(_) => false,
     }
 }
 
@@ -917,6 +934,7 @@ mod tests {
         );
         let setup = session.battery_setup(&token).expect("setup available");
         assert!(setup.needs_review);
+        assert!(session.battery_estimator_needs_pack_review());
 
         let mut settings = session.battery_estimator_settings();
         settings.enabled = true;
@@ -929,6 +947,69 @@ mod tests {
             BatteryEstimatorTier::EsrAndVoltageSoc
         );
         assert!(!session.anchor_battery_estimator_full_charge());
+    }
+
+    #[test]
+    fn non_vesc_zero_current_alone_does_not_establish_signed_current_eligibility() {
+        use cutout_core::{Measured, VerificationStatus, Voltage};
+
+        let mut zero_only = BatteryEstimatorSessionState::default();
+        let mut telemetry = TelemetrySnapshot {
+            voltage: Some(Measured::reported(Voltage::from_millivolts(84_000))),
+            battery_current: Some(Measured::reported(BatteryCurrent::Zero)),
+            ..TelemetrySnapshot::default()
+        };
+        zero_only.observe_evidence(&telemetry);
+        assert!(zero_only.observed_voltage);
+        assert!(!zero_only.observed_signed_current);
+        assert!(!derive_reports_signed_current(
+            ProtocolFamily::VeteranLeaperkimNosfet,
+            None,
+            zero_only.observed_signed_current,
+        ));
+        assert!(!derive_reports_signed_current(
+            ProtocolFamily::BegodeGotway,
+            None,
+            zero_only.observed_signed_current,
+        ));
+
+        telemetry.battery_current = Some(Measured::reported(BatteryCurrent::unknown(5_000)));
+        zero_only.observe_evidence(&telemetry);
+        assert!(!zero_only.observed_signed_current);
+
+        let mut untrusted = BatteryEstimatorSessionState::default();
+        let mut unverified_out = Measured::reported(BatteryCurrent::current_out(5_000));
+        unverified_out.verification = VerificationStatus::Unverified;
+        telemetry.battery_current = Some(unverified_out);
+        untrusted.observe_evidence(&telemetry);
+        assert!(!untrusted.observed_signed_current);
+
+        let mut with_out = BatteryEstimatorSessionState::default();
+        telemetry.battery_current = Some(Measured::reported(BatteryCurrent::current_out(5_000)));
+        with_out.observe_evidence(&telemetry);
+        assert!(with_out.observed_signed_current);
+        assert!(derive_reports_signed_current(
+            ProtocolFamily::VeteranLeaperkimNosfet,
+            None,
+            with_out.observed_signed_current,
+        ));
+
+        let mut with_in = BatteryEstimatorSessionState::default();
+        telemetry.battery_current = Some(Measured::reported(BatteryCurrent::current_in(2_000)));
+        with_in.observe_evidence(&telemetry);
+        assert!(with_in.observed_signed_current);
+        assert!(derive_reports_signed_current(
+            ProtocolFamily::BegodeGotway,
+            None,
+            with_in.observed_signed_current,
+        ));
+
+        let vesc_reports_current = vesc_profile(true, 20);
+        assert!(derive_reports_signed_current(
+            ProtocolFamily::Vesc,
+            Some(vesc_reports_current),
+            false,
+        ));
     }
 
     #[test]
@@ -945,6 +1026,16 @@ mod tests {
         assert!(is_signed_battery_current(BatteryCurrent::Zero));
         assert!(is_signed_battery_current(BatteryCurrent::current_out(500)));
         assert!(is_signed_battery_current(BatteryCurrent::current_in(500)));
+        assert!(!is_nonzero_signed_battery_current(BatteryCurrent::unknown(
+            500
+        )));
+        assert!(!is_nonzero_signed_battery_current(BatteryCurrent::Zero));
+        assert!(is_nonzero_signed_battery_current(
+            BatteryCurrent::current_out(500)
+        ));
+        assert!(is_nonzero_signed_battery_current(
+            BatteryCurrent::current_in(500)
+        ));
         assert_eq!(
             energy_wh_to_milliamp_hours(
                 Energy::from_watt_hours(740),

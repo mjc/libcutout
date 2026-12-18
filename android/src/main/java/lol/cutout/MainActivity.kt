@@ -234,6 +234,9 @@ class MainActivity : Activity() {
             resetBatterySetup = { token, revision, completed ->
                 client.resetBatterySetup(token, revision, completed)
             },
+            saveBatteryEstimatorPreferences = { preferences, completed ->
+                client.saveBatteryEstimatorPreferences(preferences, completed)
+            },
             submit = { token, id, value, refused ->
                 if (demoController.isActive) {
                     demoController.submitSetting(token, id, value, refused)

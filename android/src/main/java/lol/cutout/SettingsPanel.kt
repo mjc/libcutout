@@ -59,8 +59,10 @@ import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
-import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorPreferencesDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionDto
+import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
 import uniffi.cutout_mobile_ffi.mobileSettingFormatFixed
 import uniffi.cutout_mobile_ffi.mobileSettingParseFixed
 import uniffi.cutout_mobile_ffi.mobileSettingSliderMaximum
@@ -88,6 +90,7 @@ class SettingsPanel(
     private val onOpenGarage: (() -> Unit)? = null,
     private val saveBatterySetup: (MobileConnectionAttemptTokenDto, MobileBatteryDraftDto, (Result<MobileBatterySetupDto>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Battery storage unavailable"))) },
     private val resetBatterySetup: (MobileConnectionAttemptTokenDto, ULong, (Result<MobileBatterySetupDto>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Battery storage unavailable"))) },
+    private val saveBatteryEstimatorPreferences: (MobileBatteryEstimatorPreferencesDto, (Result<MobileBatteryEstimatorProjectionDto>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Battery estimator storage unavailable"))) },
     private val submit: (MobileConnectionAttemptTokenDto, MobileSettingIdDto, MobileSettingValueDto, () -> Unit) -> Unit,
 ) : ScrollView(context) {
     private sealed interface TuneRoute {
@@ -206,11 +209,19 @@ class SettingsPanel(
         tag = "settings.open-battery-setup.subtitle"
     }
     private val batterySetupRow = ui.column().apply { tag = "settings.open-battery-setup.container" }
-    private val batterySetupPanel = BatterySetupPanel(context, saveBatterySetup, resetBatterySetup) {
-        route = TuneRoute.Root
-        showCurrentRouteAndRestoreScroll()
-    }
+    private val batterySetupPanel = BatterySetupPanel(
+        context,
+        saveBatterySetup,
+        resetBatterySetup,
+        onClose = {
+            route = TuneRoute.Root
+            showCurrentRouteAndRestoreScroll()
+        },
+        saveEstimatorPreferences = saveBatteryEstimatorPreferences,
+    )
     private var currentBatteryToken: MobileConnectionAttemptTokenDto? = null
+    private var lastBatteryEstimatorProjection: MobileBatteryEstimatorProjectionDto? = null
+    private var lastBatteryEstimatorPreferences: MobileBatteryEstimatorPreferencesDto? = null
 
     private var route: TuneRoute = TuneRoute.Root
     private var searchQuery: String = ""
@@ -440,7 +451,14 @@ class SettingsPanel(
         }
         currentBatteryToken = verifiedToken
         lastBatterySetup = presentation.batterySetup.takeIf { verifiedToken != null }
-        batterySetupPanel.bind(verifiedToken, lastBatterySetup)
+        lastBatteryEstimatorProjection = presentation.batteryEstimatorProjection.takeIf { verifiedToken != null }
+        lastBatteryEstimatorPreferences = presentation.batteryEstimatorPreferences.takeIf { verifiedToken != null }
+        batterySetupPanel.bind(
+            verifiedToken,
+            lastBatterySetup,
+            lastBatteryEstimatorProjection,
+            lastBatteryEstimatorPreferences,
+        )
         batterySetupRow.visibility = if (verifiedToken != null) View.VISIBLE else View.GONE
         batterySetupSubtitle.text = batterySetupSummary(presentation.batterySetup)
         renderVehicleSetup(presentation)
@@ -956,14 +974,22 @@ class SettingsPanel(
             is TuneRoute.SettingEdit -> renderSettingEditSubpage(current)
             is TuneRoute.SettingReview -> renderSettingReviewSubpage(current)
             TuneRoute.BatterySetup -> {
-                batterySetupPanel.bind(currentBatteryToken, lastBatterySetup)
+                batterySetupPanel.bind(
+                    currentBatteryToken,
+                    lastBatterySetup,
+                    lastBatteryEstimatorProjection,
+                    lastBatteryEstimatorPreferences,
+                )
                 batterySetupPanel.openForCurrentVehicle()
                 (batterySetupPanel.parent as? ViewGroup)?.removeView(batterySetupPanel)
                 val wrapper = ui.column().apply {
                     setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
-                    addView(batterySetupPanel, LinearLayout.LayoutParams(-1, -2))
+                    addView(
+                        batterySetupPanel,
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                    )
                 }
-                subpageView.addView(wrapper, LayoutParams(-1, -2))
+                subpageView.addView(wrapper, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
         }
     }
