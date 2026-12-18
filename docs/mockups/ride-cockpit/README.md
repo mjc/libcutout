@@ -61,7 +61,7 @@ Change the season, time and units in the viewer. The scene respects reduced moti
 
 ## Horizon app walkthrough
 
-Open [the interactive app](horizon-app.html#app) or [download the offline walkthrough and 28 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
+Open [the interactive app](horizon-app.html#app) or [download the offline walkthrough and 29 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
 
 **Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-app.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. Use the screen menu for individual app and Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-app.html#app/screen-cameraOffline).
 
@@ -88,6 +88,14 @@ The [review](horizon-app.html#app/screen-reviewBug) shows a sample file that inc
 - On the [skateboard](horizon-app.html#app/screen-deck), open [Drivetrain](horizon-app.html#app/drivetrain) to review a local speed and distance profile. Change the vehicle type and check that the available controller settings still follow the same connection.
 - On [Onewheel](horizon-app.html#app/screen-board), search **All Refloat settings**. The [e-bike example](horizon-app.html#app/screen-ebike) shows a connection without controller settings.
 - [Phone alarms and Ride display](horizon-app.html#app/phone) belong to the current vehicle. Try changing the phone threshold, closing the preview and switching vehicles through Garage. The display marker and vehicle limits stay independent. **Record on connect** lives beside Connect on Devices.
+
+### Battery estimates
+
+Open [Battery estimator](horizon-app.html#app/estimator) or go to **Tune → On this phone → Battery**. Compare the default, an enabled example and a pack with missing details. The two menus above each phone simulate a vehicle and its readings. A voltage-only vehicle or unknown current polarity removes the switch entirely. Stale data pauses the estimate.
+
+Turn on **Battery estimator** to see which calculations are available. Open **How it works** to compare measured voltage, sag correction, estimated open-circuit voltage and charge sources. For an unidentified pack, choose its chemistry and enter the label rating in Wh or use Ah × nominal V. An ambiguous lithium type stays unknown until confirmed. Learning requires a supported Li-ion or LiPo profile, cell count and capacity. LiFePO4 can use charge counting without curve learning. Lead-acid uses voltage only.
+
+Try [Battery capacity](horizon-app.html#app/battery) for automatic capacity, replacement and pack review. The walkthrough simulates saved choices separately for each phone and vehicle using browser storage where available. It never writes to a controller. Native clients must use Rust for eligibility, readiness, measurements and persistence. Run `node docs/mockups/ride-cockpit/check-estimator.cjs` with Playwright and Chrome to exercise the flow.
 
 ### Where the controls come from
 
