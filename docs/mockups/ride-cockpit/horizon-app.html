@@ -3868,7 +3868,7 @@
                 "display",
               ].includes(s.id) && !s.offline
             ? "tune"
-            : ["devices", "ride", "remote", "scan", "permission"].includes(s.id)
+            : ["devices", "ride", "remote", "scan", "permission", "retryConnect", "demo"].includes(s.id)
               ? s.offline
                 ? "devices"
                 : "ride"
@@ -7407,7 +7407,7 @@
               `<div style="width:36cqw;margin:0 auto">${vehicle(j, c)}</div>` +
                 field("Nickname", vehicles[j]) +
                 pair("Type", s.profiles[j].kind) +
-                cta("ride", "Connect") +
+                btn("ride", "Connect", "cta", `data-vehicle="${j}"`) +
                 cta("rename", "Save nickname", true) +
                 row("remove", "x", "Remove from Garage") +
                 '<p role="status"></p>',
@@ -7579,7 +7579,7 @@
                   : "") +
                 note("The phone uses ride data. Vehicle warnings are configured separately.") +
                 row("access", "bell", "Notifications", "Alerts and sound allowed") +
-                (s.instrument.balance ? cta("ride", "Preview alarm") : ""),
+                (s.instrument.balance ? btn("ride", "Preview alarm", "cta", 'data-preview="alarm"') : ""),
             );
           case "pack":
             return page(
@@ -7828,7 +7828,7 @@
                   ? intro("Headroom indicator · <output>" + (s.profile.Indicator || 20) + "%</output>") +
                     `<input type="range" data-pref="Indicator" aria-label="Indicator threshold" min="5" max="50" value="20">`
                   : note("Power flow shows when you draw power, coast or regenerate.")) +
-                cta("ride", "Preview Ride"),
+                btn("ride", "Preview Ride", "cta", 'data-preview="display"'),
             );
           case "access":
             return page(
@@ -8170,11 +8170,12 @@
             svg.setAttribute("aria-label", readings.slice(0, -4).join(", "));
           }
         }
-        function open(target, top = 0, replace = false) {
+        function open(target, top = 0, replace = false, fromDock = false) {
           if (target === "remote") s.control = { ...s.savedControl };
-          if (target !== "ride" || s.id !== "remote") s.activeControl = false;
+          if (target !== "ride" || fromDock || s.id !== "remote") s.activeControl = false;
           if (target === "back") {
             s.preview = false;
+            s.alarm = false;
             const last = s.stack.pop();
             s.id =
               last?.id ||
@@ -8197,6 +8198,7 @@
             }
             if (target === "ride" && !s.preview && !s.demo) {
               if (
+                !fromDock &&
                 (s.offline || ["garage", "vehicle", "demo", "scan"].includes(s.id)) &&
                 s.recording === "Ready" &&
                 s.prefs["Record on connect"] !== false
@@ -8299,9 +8301,10 @@
             s.spot = Number(button.dataset.spot);
             for (const key of ["Name", "Connector", "Directions", "Outlets"]) delete s.prefs[key];
           }
-          if (button.closest(".dock")) s.stack = [];
+          const inDock = !!button.closest(".dock");
+          if (inDock) s.stack = [];
           if (to === "vehicle") s.managed = Number(button.dataset.vehicle);
-          if (to === "ride" && (button.dataset.vehicle || s.id === "vehicle")) {
+          if (to === "ride" && !inDock && (button.dataset.vehicle != null || s.id === "vehicle")) {
             const next = Number(button.dataset.vehicle ?? s.managed);
             s.vehicleIndex = next;
             s.parked = false;
@@ -8510,8 +8513,9 @@
             to = "receivedBug";
           }
           if (to === "ride") {
-            s.preview = ["alarms", "display"].includes(s.id);
-            s.alarm = s.id === "alarms";
+            const preview = !inDock ? button.dataset.preview : "";
+            s.preview = !!preview;
+            s.alarm = preview === "alarm";
           }
           if (to === "refresh" || to === "retry") {
             button.textContent = {
@@ -8520,7 +8524,7 @@
             }[to];
             return;
           }
-          open(to, 0, replace);
+          open(to, 0, replace, inDock);
         };
         phone.onchange = ({ target }) => {
           if (!target.matches("[data-estimate], [data-chemistry]")) return;
