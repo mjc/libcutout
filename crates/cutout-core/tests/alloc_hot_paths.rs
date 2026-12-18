@@ -7,14 +7,21 @@ mod allocation_counter;
 use allocation_counter::assert_no_allocations;
 
 use cutout_core::{
-    BatteryCurrent, BatteryLevel, BatteryLevelBasis, Capacity, CapacitySource, CaptureRecord,
+    BatteryCurrent, BatteryEsrEstimator, BatteryEsrFilterProfile, BatteryEstimatorChemistry,
+    BatteryEstimatorEngine, BatteryEstimatorMode, BatteryEstimatorPackContext,
+    BatteryEstimatorSample, BatteryEstimatorSettings, BatteryEstimatorTier, BatteryLevel,
+    BatteryLevelBasis, BatteryOcvCollectSample, BatteryOcvCollector, BatteryOcvLearner,
+    BatterySocEstimator, BatterySocSample, Capacity, CapacitySource, CaptureRecord,
     ChargeEstimateInput, ChargeEstimator, ChargeFlow, ChargeMode, ChargeProfileIdentity,
-    ChargeSessionIdentity, CommandKind, Duration, GattChannel, HostSession, LinkInfo,
+    ChargeSessionIdentity, CommandKind, CurveMonotonicity, CurvePoint, Duration,
+    EffectiveResistance, GattChannel, HostSession, LearnedResistanceTracker, LinkInfo,
     ManufacturerKey, Measured, ModelCatalog, ModelCatalogEntry, ModelKey, ModelRegistryEntry,
-    ModelRuntimeRegistration, MonotonicTimestamp, ParserKey, ProtocolFamily, ProtocolSession,
-    RequestKey, RequestPolicy, RequestQueue, RequestScheduler, RequestUrgency, SessionInput,
-    SessionKey, SessionOutput, TelemetryFreshness, TransportWriteLimit, UsablePackCapacity,
-    VerificationStatus, Voltage, VoltageSagEstimator, VoltageSagInput,
+    ModelRuntimeRegistration, MonotonicCurveRef, MonotonicTimestamp, PackSagInput, PackTopology,
+    ParserKey, ProtocolFamily, ProtocolSession, RequestKey, RequestPolicy, RequestQueue,
+    RequestScheduler, RequestUrgency, ResistanceEvidence, ResistanceObservation, ResistanceSlice,
+    ResistanceSurfaceRef, SeriesCount, SessionInput, SessionKey, SessionOutput, TelemetryFreshness,
+    Temperature, TransportWriteLimit, UsablePackCapacity, VerificationStatus, Voltage,
+    VoltageSagEstimator, VoltageSagInput, estimate_pack_sag,
 };
 
 const fn ms(value: u64) -> MonotonicTimestamp {
@@ -100,6 +107,11 @@ fn hot_paths_do_not_allocate_for_borrowed_or_bounded_inputs() {
     large_catalog_lookup_does_not_allocate_after_setup();
     charge_estimator_update_does_not_allocate();
     voltage_sag_estimator_update_does_not_allocate();
+    battery_esr_step_and_tracker_record_do_not_allocate();
+    battery_ocv_hot_paths_do_not_allocate();
+    battery_soc_step_does_not_allocate();
+    battery_estimator_engine_step_does_not_allocate();
+    battery_sag_math_hot_paths_do_not_allocate();
 }
 
 fn borrowed_or_bounded_inputs_do_not_allocate() {
@@ -276,6 +288,276 @@ fn voltage_sag_estimator_update_does_not_allocate() {
     assert_no_allocations("voltage sag estimator update", || {
         assert_eq!(update(&mut estimator, 0, 100_000, 0), None);
         assert!(update(&mut estimator, 1_000, 99_000, 10_000).is_some());
+    });
+}
+
+fn trained_ocv_learner() -> BatteryOcvLearner {
+    let mut learner =
+        BatteryOcvLearner::new(BatteryEstimatorChemistry::LiIon, 20, 10.0).expect("valid LiIon");
+    for _ in 0..15 {
+        assert!(learner.observe(4.15, 3.25, 7.8));
+    }
+    learner
+}
+
+fn battery_esr_step_and_tracker_record_do_not_allocate() {
+    let mut esr = BatteryEsrEstimator::high_rate_local();
+    let r_true = 0.08;
+    let dt = 0.01;
+    let v_ocv = 48.0;
+
+    let _ = esr.step(v_ocv, 0.0, dt);
+    for _ in 0..4 {
+        for _ in 0..150 {
+            let ib = 40.0;
+            let _ = esr.step(v_ocv - ib * r_true, ib, dt);
+        }
+        for _ in 0..150 {
+            let ib = -30.0;
+            let _ = esr.step(v_ocv - ib * r_true, ib, dt);
+        }
+    }
+    assert!(esr.is_est_valid() && esr.update_count() > 0);
+
+    let mut tracker = LearnedResistanceTracker::new(Some(EffectiveResistance::from_milliohms(75)));
+
+    assert_no_allocations("battery ESR step and tracker record", || {
+        let discharge = esr.step(v_ocv - 40.0 * r_true, 40.0, dt);
+        let regen = esr.step(v_ocv + 30.0 * r_true, -30.0, dt);
+        assert!(discharge.status_flags.is_meas_valid());
+        assert!(discharge.status_flags.is_est_valid());
+        assert!(regen.status_flags.is_meas_valid());
+        let resistance = discharge
+            .effective_resistance()
+            .expect("valid ESR resistance");
+        assert!(tracker.record(ResistanceObservation {
+            resistance,
+            r_sq_permille: 900,
+            soc: Some(BatteryLevel::from_percent(60)),
+            temperature: Some(Temperature::from_celsius(25)),
+            verification: VerificationStatus::HardwareVerified,
+            observed_at: Some(ms(12_010)),
+        }));
+    });
+}
+
+fn battery_ocv_hot_paths_do_not_allocate() {
+    let mut learner = trained_ocv_learner();
+    let (_, curve) = learner.export(true);
+    assert!(curve.valid);
+
+    let mut collector = BatteryOcvCollector::new();
+    let warmup_sample = BatteryOcvCollectSample {
+        v_in: 79.0,
+        v_comp: Some(80.0),
+        i_batt_tot: 10.0,
+        delta_ah_net: (10.0 * 0.1) / 3_600.0,
+        dt_s: 0.1,
+        meas_valid: true,
+        fault_active: false,
+    };
+    for _ in 0..205 {
+        let _ = collector.step(&mut learner, warmup_sample);
+    }
+
+    let steady_load_sample = BatteryOcvCollectSample {
+        v_in: 75.0,
+        v_comp: Some(76.0),
+        i_batt_tot: 10.0,
+        delta_ah_net: (10.0 * 0.1) / 3_600.0,
+        dt_s: 0.1,
+        meas_valid: true,
+        fault_active: false,
+    };
+
+    assert_no_allocations("battery OCV collector, learner, and curve", || {
+        let _ = collector.step(&mut learner, steady_load_sample);
+        assert!(learner.observe(4.10, 3.30, 7.0));
+        let eval_v = curve
+            .eval_v(BatteryEstimatorChemistry::LiIon, 20, 3.80)
+            .expect("valid eval_v");
+        assert!(eval_v.ah_soc > 0.0 && eval_v.wh_remaining > 0.0);
+        let eval_soc = curve
+            .eval_soc(BatteryEstimatorChemistry::LiIon, 20, 0.50, 4.25)
+            .expect("valid eval_soc");
+        assert!(eval_soc.wh_level > 0.0 && eval_soc.wh_remaining > 0.0);
+    });
+}
+
+fn battery_soc_step_does_not_allocate() {
+    let learner = trained_ocv_learner();
+    let (_, curve) = learner.export(true);
+    assert!(curve.valid);
+
+    let mut soc = BatterySocEstimator::new();
+    assert!(soc.anchor_full_charge_for_pack(
+        BatteryEstimatorChemistry::LiIon,
+        20,
+        10.0,
+        Some(&curve),
+    ));
+
+    let discharge_sample = BatterySocSample {
+        chemistry: BatteryEstimatorChemistry::LiIon,
+        cells: 20,
+        rated_ah: 10.0,
+        v_in: 76.0,
+        i_batt_tot: 10.0,
+        delta_ah_net: None,
+        dt_s: 0.1,
+    };
+    let idle_sample = BatterySocSample {
+        i_batt_tot: 0.0,
+        ..discharge_sample
+    };
+
+    assert_no_allocations("battery SoC estimator step", || {
+        let discharge = soc.step(discharge_sample, Some(&curve));
+        assert!(discharge.soc_fraction.is_some());
+        assert!(discharge.using_learned_ocv);
+        assert_eq!(discharge.unavailable_reason, None);
+        let idle = soc.step(idle_sample, Some(&curve));
+        assert!(idle.soc_fraction.is_some());
+        assert!(idle.using_learned_ocv);
+        assert_eq!(idle.unavailable_reason, None);
+    });
+}
+
+fn battery_estimator_engine_step_does_not_allocate() {
+    let context = BatteryEstimatorPackContext {
+        pack_fingerprint: 0xBEEF_1234,
+        device_reports_voltage: true,
+        device_reports_signed_battery_current: true,
+        chemistry: BatteryEstimatorChemistry::LiIon,
+        series_cells: Some(20),
+        parallel_cells: Some(4),
+        rated_capacity_milliamp_hours: Some(10_000),
+        baseline_pack_resistance_milliohms: Some(80),
+        filter_profile: BatteryEsrFilterProfile::HighRateLocal,
+    };
+    let settings = BatteryEstimatorSettings {
+        enabled: true,
+        mode: BatteryEstimatorMode::Coulomb,
+        chemistry_override: None,
+        esr_override_milliohms: None,
+        ocv_learning_enabled: true,
+    };
+    let mut engine = BatteryEstimatorEngine::new(context, settings).expect("valid engine config");
+    assert!(engine.is_active());
+    assert_eq!(
+        engine.eligibility().max_supported_tier,
+        BatteryEstimatorTier::FullHybridWithOcvLearning
+    );
+
+    let sample_at =
+        |monotonic_ms: u64, voltage_mv: u32, current: BatteryCurrent| BatteryEstimatorSample {
+            monotonic_ms,
+            pack_voltage_mv: Some(voltage_mv),
+            pack_current: Some(current),
+            reported_soc: None,
+            temperature: Some(Temperature::from_celsius(25)),
+            fault_active: false,
+            hardware_delta_ah: None,
+        };
+
+    let mut now_ms = 0_u64;
+    let _ = engine.step(sample_at(now_ms, 76_000, BatteryCurrent::Zero));
+    for _ in 0..4 {
+        for _ in 0..150 {
+            now_ms += 10;
+            let _ = engine.step(sample_at(
+                now_ms,
+                72_800,
+                BatteryCurrent::current_out(40_000),
+            ));
+        }
+        for _ in 0..150 {
+            now_ms += 10;
+            let _ = engine.step(sample_at(
+                now_ms,
+                78_400,
+                BatteryCurrent::current_in(30_000),
+            ));
+        }
+    }
+    let warmed = engine.last_projection();
+    assert!(warmed.active);
+    assert!(warmed.learned_esr_milliohms.is_some());
+    assert!(warmed.coulomb_soc_percent.is_some());
+
+    assert_no_allocations("battery estimator engine step", || {
+        let discharge = engine.step(sample_at(
+            now_ms + 10,
+            72_800,
+            BatteryCurrent::current_out(40_000),
+        ));
+        let regen = engine.step(sample_at(
+            now_ms + 20,
+            78_400,
+            BatteryCurrent::current_in(30_000),
+        ));
+        assert!(discharge.active);
+        assert!(discharge.learned_esr_milliohms.is_some());
+        assert!(discharge.coulomb_soc_percent.is_some());
+        assert!(discharge.selected_soc_percent.is_some());
+        assert!(regen.active);
+        assert!(regen.learned_esr_milliohms.is_some());
+        assert!(regen.coulomb_soc_percent.is_some());
+        assert!(regen.selected_soc_percent.is_some());
+    });
+}
+
+fn battery_sag_math_hot_paths_do_not_allocate() {
+    let ocv_points = [
+        CurvePoint::new(0.0, 3_200.0),
+        CurvePoint::new(50.0, 3_750.0),
+        CurvePoint::new(100.0, 4_200.0),
+    ];
+    let ocv_curve =
+        MonotonicCurveRef::new_with_monotonicity(&ocv_points, CurveMonotonicity::Increasing)
+            .expect("valid OCV curve");
+    let cold_r_points = [
+        CurvePoint::new(0.0, 60.0),
+        CurvePoint::new(50.0, 45.0),
+        CurvePoint::new(100.0, 40.0),
+    ];
+    let warm_r_points = [
+        CurvePoint::new(0.0, 35.0),
+        CurvePoint::new(50.0, 25.0),
+        CurvePoint::new(100.0, 22.0),
+    ];
+    let cold_r_curve = MonotonicCurveRef::new(&cold_r_points).expect("valid cold R curve");
+    let warm_r_curve = MonotonicCurveRef::new(&warm_r_points).expect("valid warm R curve");
+    let slices = [
+        ResistanceSlice::new(Temperature::from_millicelsius(0), cold_r_curve),
+        ResistanceSlice::new(Temperature::from_millicelsius(25_000), warm_r_curve),
+    ];
+    let surface = ResistanceSurfaceRef::new(&slices).expect("valid resistance surface");
+    let topology = PackTopology::new(SeriesCount::new(20), 4).expect("valid topology");
+    let input = PackSagInput {
+        topology,
+        soc_percent: Some(50.0),
+        temperature: Some(Temperature::from_millicelsius(12_500)),
+        pack_current: Some(BatteryCurrent::current_out(20_000)),
+        ocv_curve,
+        resistance: Some(ResistanceEvidence::Surface(surface)),
+    };
+
+    assert_no_allocations("battery sag math hot paths", || {
+        let ocv_mv = ocv_curve.lookup(50.0).expect("OCV lookup succeeds");
+        assert!((ocv_mv - 3_750.0).abs() < 1e-9);
+        let inv_soc = ocv_curve
+            .lookup_inverse(3_750.0)
+            .expect("inverse OCV lookup succeeds");
+        assert!((inv_soc - 50.0).abs() < 1e-9);
+        let cell_r = surface
+            .lookup_milliohms(Temperature::from_millicelsius(12_500), 50.0)
+            .expect("surface lookup succeeds");
+        assert!((cell_r - 35.0).abs() < 1e-9);
+        let sag = estimate_pack_sag(&input).expect("pack sag estimate succeeds");
+        assert_eq!(sag.cell_current_ma, 5_000);
+        assert_eq!(sag.cell_resistance_milliohms, 35);
+        assert_eq!(sag.cell_sag_mv.as_millivolts(), 175);
     });
 }
 

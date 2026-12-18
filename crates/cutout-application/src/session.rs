@@ -1,8 +1,10 @@
 //! Application-owned device session orchestration over the protocol state owner.
 
+mod battery_estimator;
 mod battery_setup;
 pub use battery_setup::*;
 
+use battery_estimator::BatteryEstimatorSessionState;
 #[cfg(feature = "test-support")]
 use cutout_core::SettingCompletionStrategy;
 use cutout_core::{
@@ -66,6 +68,7 @@ pub struct RideSessionRecovery {
 pub struct ApplicationDeviceSession {
     protocol: DeviceConnectionSession,
     battery: InstalledBattery,
+    battery_estimator: BatteryEstimatorSessionState,
     cockpit_attempt: Option<ConnectionAttemptToken>,
     cockpit_headroom_trace: HeadroomTraceBuffer,
     cockpit_session_peaks: RideSessionPeaksTracker,
@@ -218,6 +221,8 @@ impl ApplicationDeviceSession {
             .snapshot()
             .token
             .clone();
+        self.battery_estimator.reset_for_new_attempt();
+        self.refresh_battery_estimator_context();
     }
     /// Admits a Rust-approved retry and returns its new attempt identity.
     pub fn admit_retry(
@@ -229,6 +234,8 @@ impl ApplicationDeviceSession {
         self.battery = InstalledBattery::default();
         self.reset_cockpit();
         self.cockpit_attempt = Some(token.clone());
+        self.battery_estimator.reset_for_new_attempt();
+        self.refresh_battery_estimator_context();
         Some(token)
     }
     /// Invalidates the current connection and decoder.
@@ -236,19 +243,28 @@ impl ApplicationDeviceSession {
         self.battery = InstalledBattery::default();
         self.protocol.disconnect();
         self.retire_cockpit();
+        self.battery_estimator.notify_disconnect();
     }
     /// Records loss of the matching physical link.
     pub fn link_down(&mut self, token: &ConnectionAttemptToken) {
+        let was_current = self.protocol.session_state().connection.is_current(token);
         self.protocol.link_down(token);
         if self.cockpit_attempt.as_ref() == Some(token) {
             self.retire_cockpit();
         }
+        if was_current {
+            self.battery_estimator.notify_disconnect();
+        }
     }
     /// Records failure for the matching connection attempt.
     pub fn transport_failed(&mut self, token: &ConnectionAttemptToken) {
+        let was_current = self.protocol.session_state().connection.is_current(token);
         self.protocol.transport_failed(token);
         if self.cockpit_attempt.as_ref() == Some(token) {
             self.retire_cockpit();
+        }
+        if was_current {
+            self.battery_estimator.notify_disconnect();
         }
     }
     /// Resolves identification for the current attempt.
@@ -259,6 +275,7 @@ impl ApplicationDeviceSession {
         at: MonotonicTimestamp,
     ) {
         self.protocol.resolve(token, identification_complete, at);
+        self.refresh_battery_estimator_context();
     }
     /// Ingests one protocol input through the protocol owner.
     pub fn ingest(
@@ -268,21 +285,24 @@ impl ApplicationDeviceSession {
     ) -> Option<DeviceConnectionStep> {
         let mut step = self.protocol.ingest(token, input)?;
         let telemetry = TelemetrySnapshot::from(step.telemetry);
-        if self.protocol.session_state().connection.is_verified(token)
-            && telemetry != TelemetrySnapshot::default()
-        {
-            let observed_at = input_monotonic_timestamp(input);
+        let is_verified = self.protocol.session_state().connection.is_verified(token);
+        let observed_at = input_monotonic_timestamp(input);
+        if is_verified && telemetry != TelemetrySnapshot::default() {
             self.observe_cockpit_snapshot(token, &telemetry, observed_at);
         }
         if let cutout_core::SessionInputDto::LinkDown = input
             && self.cockpit_attempt.as_ref() == Some(token)
         {
             self.retire_cockpit();
+            self.battery_estimator.notify_disconnect();
         }
         self.battery.observe_motion(input, &step);
         if self.battery.has_selection() {
             self.evaluate_installed_battery(token);
             step.pack_energy = self.ride_pack_energy();
+        }
+        if is_verified && telemetry != TelemetrySnapshot::default() {
+            self.step_battery_estimator(token, &telemetry, observed_at);
         }
         Some(step)
     }
@@ -336,7 +356,12 @@ impl ApplicationDeviceSession {
         token: &ConnectionAttemptToken,
         profile: cutout_protocols::VescBoardProfile,
     ) -> bool {
-        self.protocol.configure_vesc_board_profile(token, profile)
+        let configured = self.protocol.configure_vesc_board_profile(token, profile);
+        if configured {
+            self.battery_estimator.set_vesc_board_profile(profile);
+            self.refresh_battery_estimator_context();
+        }
+        configured
     }
     /// Returns the profile-selected default charge information.
     #[must_use]
@@ -530,6 +555,7 @@ impl ApplicationDeviceSession {
             && !self.protocol.session_state().connection.is_verified(token)
         {
             self.retire_cockpit();
+            self.battery_estimator.notify_disconnect();
         }
     }
     /// Marks protocol detection complete or record-only for an attempt.

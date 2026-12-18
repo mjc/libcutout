@@ -1678,6 +1678,22 @@ mod tests {
         out
     }
 
+    fn run_100hz_const(
+        engine: &mut BatteryEstimatorEngine,
+        t_ms: &mut u64,
+        steps: usize,
+        v_ocv_cell: f64,
+        amps: f64,
+        r_true: f64,
+    ) -> BatteryEstimatorProjection {
+        let mut proj = *engine.last_projection();
+        let dah = (amps * 0.01) / 3_600.0;
+        for _ in 0..steps {
+            proj = step_100hz(engine, t_ms, 12.0 * v_ocv_cell, amps, r_true, dah);
+        }
+        proj
+    }
+
     #[test]
     fn vesc_100hz_end_to_end_reference_trace_replay() {
         let context = full_liion_context(0x3001, BatteryEsrFilterProfile::HighRateLocal);
@@ -1686,69 +1702,28 @@ mod tests {
                 .unwrap();
         let r_true = 0.080;
         let mut t_ms = 0_u64;
-        let mut proj = *engine.last_projection();
 
         // 1) Initial 3 s rest at 4.10 V/cell seeds BootOcv around 93%.
-        for _ in 0..300 {
-            proj = step_100hz(&mut engine, &mut t_ms, 12.0 * 4.10, 0.0, r_true, 0.0);
-        }
+        let mut proj = run_100hz_const(&mut engine, &mut t_ms, 300, 4.10, 0.0, r_true);
         assert_eq!(proj.coulomb_anchor, BatterySocAnchorSource::BootOcv);
         let boot_soc = proj.coulomb_soc_percent.unwrap();
         assert!((90..=96).contains(&boot_soc), "boot soc {boot_soc}%");
 
         // 2) Discharge/regen load pulses teach ESR (~80 mOhm) and keep safety floor >= 70.
         for _ in 0..4 {
-            for _ in 0..150 {
-                proj = step_100hz(
-                    &mut engine,
-                    &mut t_ms,
-                    12.0 * 4.10,
-                    30.0,
-                    r_true,
-                    (30.0 * 0.01) / 3_600.0,
-                );
-            }
-            for _ in 0..150 {
-                proj = step_100hz(
-                    &mut engine,
-                    &mut t_ms,
-                    12.0 * 4.10,
-                    -20.0,
-                    r_true,
-                    (-20.0 * 0.01) / 3_600.0,
-                );
-            }
+            let _ = run_100hz_const(&mut engine, &mut t_ms, 150, 4.10, 30.0, r_true);
+            proj = run_100hz_const(&mut engine, &mut t_ms, 150, 4.10, -20.0, r_true);
         }
         let learned = proj.learned_esr_milliohms.unwrap();
         assert!((72..=88).contains(&learned), "learned {learned} mOhm");
         assert!(proj.esr_r_squared_permille.unwrap() >= 950);
         assert!(proj.safety_effective_resistance_milliohms.unwrap() >= 70);
 
-        // 3) Mode switching: under steady 30 A sag, ESR mode reports >= Voltage mode SoC.
+        // 3) Mode switching: under steady 30 A sag, ESR mode reports > Voltage mode SoC.
         engine.update_settings(enabled_settings(BatteryEstimatorMode::Voltage));
-        let mut voltage_proj = *engine.last_projection();
-        for _ in 0..500 {
-            voltage_proj = step_100hz(
-                &mut engine,
-                &mut t_ms,
-                12.0 * 3.85,
-                30.0,
-                r_true,
-                (30.0 * 0.01) / 3_600.0,
-            );
-        }
+        let voltage_proj = run_100hz_const(&mut engine, &mut t_ms, 500, 3.85, 30.0, r_true);
         engine.update_settings(enabled_settings(BatteryEstimatorMode::Esr));
-        let mut esr_proj = *engine.last_projection();
-        for _ in 0..50 {
-            esr_proj = step_100hz(
-                &mut engine,
-                &mut t_ms,
-                12.0 * 3.85,
-                30.0,
-                r_true,
-                (30.0 * 0.01) / 3_600.0,
-            );
-        }
+        let esr_proj = run_100hz_const(&mut engine, &mut t_ms, 50, 3.85, 30.0, r_true);
         assert_eq!(
             voltage_proj.selected_soc_source,
             BatteryEstimatedSocSource::VoltageCurve
@@ -1763,9 +1738,7 @@ mod tests {
 
         // 4) Rest -> sustained discharge -> rest teaches at least one OCV segment update.
         engine.update_settings(enabled_settings(BatteryEstimatorMode::Coulomb));
-        for _ in 0..13_000 {
-            proj = step_100hz(&mut engine, &mut t_ms, 12.0 * 4.10, 0.0, r_true, 0.0);
-        }
+        let _ = run_100hz_const(&mut engine, &mut t_ms, 13_000, 4.10, 0.0, r_true);
         let mut discharged = 0.0;
         let q_usable = BatteryEstimatorChemistry::LiIon.usable_ah(10.0);
         let start_soc = BatteryEstimatorChemistry::LiIon
@@ -1779,11 +1752,9 @@ mod tests {
             v_end_cell = BatteryEstimatorChemistry::LiIon
                 .static_soc_to_v_cell(true_soc)
                 .unwrap();
-            proj = step_100hz(&mut engine, &mut t_ms, 12.0 * v_end_cell, 30.0, r_true, dah);
+            let _ = step_100hz(&mut engine, &mut t_ms, 12.0 * v_end_cell, 30.0, r_true, dah);
         }
-        for _ in 0..13_000 {
-            proj = step_100hz(&mut engine, &mut t_ms, 12.0 * v_end_cell, 0.0, r_true, 0.0);
-        }
+        proj = run_100hz_const(&mut engine, &mut t_ms, 13_000, v_end_cell, 0.0, r_true);
         assert!(proj.ocv_update_count >= 1, "expected OCV learner update");
         assert_eq!(
             proj.selected_soc_source,

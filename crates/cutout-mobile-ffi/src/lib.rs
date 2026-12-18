@@ -3,6 +3,8 @@
 //! Concrete `UniFFI` mobile binding surface for Cutout.
 
 mod android_tls;
+mod battery_estimator;
+pub use battery_estimator::*;
 mod battery_setup;
 pub use battery_setup::*;
 mod charge_estimate;

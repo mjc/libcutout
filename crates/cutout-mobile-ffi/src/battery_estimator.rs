@@ -1,0 +1,1374 @@
+#![warn(missing_docs)]
+
+//! `UniFFI` bindings for the `ESR` + Coulomb + `OCV` battery estimator engine and per-device
+//! opt-in persistence.
+//!
+//! No controller or BMS writes occur in this module. All subsystem statuses are derived in Rust
+//! via [`mobile_battery_estimator_subsystem_statuses`] so native UI layers do not duplicate
+//! eligibility or staleness logic.
+
+use std::sync::PoisonError;
+
+use cutout_core::{
+    BatteryEstimatedSocSource, BatteryEstimatorChemistry, BatteryEstimatorEligibility,
+    BatteryEstimatorMissingInputs, BatteryEstimatorMode, BatteryEstimatorPersistedState,
+    BatteryEstimatorProjection, BatteryEstimatorRestoreOutcome, BatteryEstimatorSettings,
+    BatteryEstimatorTier, BatterySocAnchorSource, BatterySocUnavailableReason,
+    ResistanceProvenance,
+};
+use libcutout_persistence::{
+    PersistedBatteryEstimatorMode, PersistedBatteryEstimatorPreferences,
+    PersistedBatteryEstimatorState,
+};
+
+use crate::{
+    CutoutSessionStateHandle, MobileRideDatabaseError, RideDatabaseHandle, map_ride_database_error,
+};
+
+/// Supported battery chemistry models exposed over `UniFFI` for `SoC` and `OCV` estimation.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
+pub enum MobileBatteryEstimatorChemistryDto {
+    /// Cylindrical NMC/NCA lithium-ion (`3.20–4.20 V/cell`).
+    LiIon,
+    /// Pouch lithium-polymer (`3.30–4.20 V/cell`).
+    LiPo,
+    /// Lithium iron phosphate (`2.60–3.60 V/cell`, knee-only hybrid correction).
+    LiFePO4,
+    /// Lead-acid (`2.10–2.36 V/cell`, voltage-only policy).
+    LeadAcid,
+    /// Unconfigured or unsupported chemistry.
+    #[default]
+    Unknown,
+}
+
+impl From<BatteryEstimatorChemistry> for MobileBatteryEstimatorChemistryDto {
+    fn from(value: BatteryEstimatorChemistry) -> Self {
+        match value {
+            BatteryEstimatorChemistry::LiIon => Self::LiIon,
+            BatteryEstimatorChemistry::LiPo => Self::LiPo,
+            BatteryEstimatorChemistry::LiFePO4 => Self::LiFePO4,
+            BatteryEstimatorChemistry::LeadAcid => Self::LeadAcid,
+            BatteryEstimatorChemistry::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<MobileBatteryEstimatorChemistryDto> for BatteryEstimatorChemistry {
+    fn from(value: MobileBatteryEstimatorChemistryDto) -> Self {
+        match value {
+            MobileBatteryEstimatorChemistryDto::LiIon => Self::LiIon,
+            MobileBatteryEstimatorChemistryDto::LiPo => Self::LiPo,
+            MobileBatteryEstimatorChemistryDto::LiFePO4 => Self::LiFePO4,
+            MobileBatteryEstimatorChemistryDto::LeadAcid => Self::LeadAcid,
+            MobileBatteryEstimatorChemistryDto::Unknown => Self::Unknown,
+        }
+    }
+}
+
+/// Output selection mode controlling which `SoC` estimate is surfaced as primary.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
+pub enum MobileBatteryEstimatorModeDto {
+    /// Raw filtered terminal voltage mapped through the active `OCV` curve.
+    Voltage,
+    /// `ESR`-compensated display voltage mapped through the active `OCV` curve.
+    #[default]
+    Esr,
+    /// Hybrid Coulomb integrator with rest/charger `OCV` fusion and graceful `ESR` fallback.
+    Coulomb,
+}
+
+impl From<BatteryEstimatorMode> for MobileBatteryEstimatorModeDto {
+    fn from(value: BatteryEstimatorMode) -> Self {
+        match value {
+            BatteryEstimatorMode::Voltage => Self::Voltage,
+            BatteryEstimatorMode::Esr => Self::Esr,
+            BatteryEstimatorMode::Coulomb => Self::Coulomb,
+        }
+    }
+}
+
+impl From<MobileBatteryEstimatorModeDto> for BatteryEstimatorMode {
+    fn from(value: MobileBatteryEstimatorModeDto) -> Self {
+        match value {
+            MobileBatteryEstimatorModeDto::Voltage => Self::Voltage,
+            MobileBatteryEstimatorModeDto::Esr => Self::Esr,
+            MobileBatteryEstimatorModeDto::Coulomb => Self::Coulomb,
+        }
+    }
+}
+
+impl From<PersistedBatteryEstimatorMode> for MobileBatteryEstimatorModeDto {
+    fn from(value: PersistedBatteryEstimatorMode) -> Self {
+        match value {
+            PersistedBatteryEstimatorMode::Voltage => Self::Voltage,
+            PersistedBatteryEstimatorMode::Esr => Self::Esr,
+            PersistedBatteryEstimatorMode::Coulomb => Self::Coulomb,
+        }
+    }
+}
+
+impl From<MobileBatteryEstimatorModeDto> for PersistedBatteryEstimatorMode {
+    fn from(value: MobileBatteryEstimatorModeDto) -> Self {
+        match value {
+            MobileBatteryEstimatorModeDto::Voltage => Self::Voltage,
+            MobileBatteryEstimatorModeDto::Esr => Self::Esr,
+            MobileBatteryEstimatorModeDto::Coulomb => Self::Coulomb,
+        }
+    }
+}
+
+/// Highest estimator capability tier unlocked by the current pack metadata and settings.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
+pub enum MobileBatteryEstimatorTierDto {
+    /// Missing verified pack voltage or verified signed pack current; settings toggle is hidden.
+    #[default]
+    Ineligible,
+    /// Verified voltage and signed current only; runs `ESR` without fabricating `SoC`.
+    EsrOnly,
+    /// Runs `ESR` and voltage `SoC`; Coulomb integration is unavailable.
+    EsrAndVoltageSoc,
+    /// Runs `ESR` plus hybrid Coulomb `SoC`/`Wh` without online `OCV` curve learning.
+    FullHybrid,
+    /// Runs full hybrid `ESR` + Coulomb `SoC`/`Wh` + online 20-bin `OCV` curve learning.
+    FullHybridWithOcvLearning,
+}
+
+impl From<BatteryEstimatorTier> for MobileBatteryEstimatorTierDto {
+    fn from(value: BatteryEstimatorTier) -> Self {
+        match value {
+            BatteryEstimatorTier::Ineligible => Self::Ineligible,
+            BatteryEstimatorTier::EsrOnly => Self::EsrOnly,
+            BatteryEstimatorTier::EsrAndVoltageSoc => Self::EsrAndVoltageSoc,
+            BatteryEstimatorTier::FullHybrid => Self::FullHybrid,
+            BatteryEstimatorTier::FullHybridWithOcvLearning => Self::FullHybridWithOcvLearning,
+        }
+    }
+}
+
+/// Provenance identifying how `selected_soc_percent` was produced.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, uniffi::Enum)]
+pub enum MobileBatteryEstimatedSocSourceDto {
+    /// Estimator is disabled or ineligible; no estimate was produced.
+    #[default]
+    Inactive,
+    /// Filtered terminal voltage evaluated on the active `OCV` curve.
+    VoltageCurve,
+    /// `ESR`-compensated voltage evaluated on the active `OCV` curve.
+    EsrCompensatedVoltage,
+    /// Hybrid Coulomb integrator using the static chemistry `OCV` curve.
+    CoulombWithStaticOcv,
+    /// Hybrid Coulomb integrator backed by an active learned 20-bin `OCV` curve.
+    CoulombWithLearnedOcv,
+    /// Estimator is active, but the current tier or sample lacks data to compute `SoC`.
+    Unavailable,
+}
+
+impl From<BatteryEstimatedSocSource> for MobileBatteryEstimatedSocSourceDto {
+    fn from(value: BatteryEstimatedSocSource) -> Self {
+        match value {
+            BatteryEstimatedSocSource::Inactive => Self::Inactive,
+            BatteryEstimatedSocSource::VoltageCurve => Self::VoltageCurve,
+            BatteryEstimatedSocSource::EsrCompensatedVoltage => Self::EsrCompensatedVoltage,
+            BatteryEstimatedSocSource::CoulombWithStaticOcv => Self::CoulombWithStaticOcv,
+            BatteryEstimatedSocSource::CoulombWithLearnedOcv => Self::CoulombWithLearnedOcv,
+            BatteryEstimatedSocSource::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+/// Provenance describing how the current Coulomb `SoC` anchor was established.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
+pub enum MobileBatterySocAnchorSourceDto {
+    /// No anchor has been established yet.
+    #[default]
+    Unanchored,
+    /// Seeded from initial boot voltage after settling or first active load.
+    BootOcv,
+    /// Corrected toward relaxed `OCV` after an idle rest dwell.
+    RestedOcv,
+    /// Blended upward after detecting an external charger voltage ramp.
+    ExternalCharge,
+    /// Explicitly anchored at `100%` after a verified full-charge event.
+    FullCharge,
+    /// Restored from a validated persisted snapshot.
+    Persisted,
+}
+
+impl From<BatterySocAnchorSource> for MobileBatterySocAnchorSourceDto {
+    fn from(value: BatterySocAnchorSource) -> Self {
+        match value {
+            BatterySocAnchorSource::Unanchored => Self::Unanchored,
+            BatterySocAnchorSource::BootOcv => Self::BootOcv,
+            BatterySocAnchorSource::RestedOcv => Self::RestedOcv,
+            BatterySocAnchorSource::ExternalCharge => Self::ExternalCharge,
+            BatterySocAnchorSource::FullCharge => Self::FullCharge,
+            BatterySocAnchorSource::Persisted => Self::Persisted,
+        }
+    }
+}
+
+/// Reason why Coulomb `SoC` could not produce a fresh estimate.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, uniffi::Enum)]
+pub enum MobileBatterySocUnavailableReasonDto {
+    /// The configured chemistry does not support Coulomb estimation.
+    UnsupportedChemistry,
+    /// Series cell count is absent or zero.
+    InvalidCells,
+    /// Rated pack capacity is missing, non-finite, or non-positive.
+    MissingCapacity,
+    /// Initial boot voltage settling window has not elapsed yet.
+    SettlingAtBoot,
+    /// Pack voltage is missing, non-finite, or non-positive.
+    InvalidVoltage,
+    /// Telemetry delta time is non-positive, non-finite, or exceeded the gap limit.
+    StaleOrGap,
+}
+
+impl From<BatterySocUnavailableReason> for MobileBatterySocUnavailableReasonDto {
+    fn from(value: BatterySocUnavailableReason) -> Self {
+        match value {
+            BatterySocUnavailableReason::UnsupportedChemistry => Self::UnsupportedChemistry,
+            BatterySocUnavailableReason::InvalidCells => Self::InvalidCells,
+            BatterySocUnavailableReason::MissingCapacity => Self::MissingCapacity,
+            BatterySocUnavailableReason::SettlingAtBoot => Self::SettlingAtBoot,
+            BatterySocUnavailableReason::InvalidVoltage => Self::InvalidVoltage,
+            BatterySocUnavailableReason::StaleOrGap => Self::StaleOrGap,
+        }
+    }
+}
+
+/// Selection provenance for `safety_effective_resistance_milliohms`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileResistanceProvenanceDto {
+    /// Configured baseline resistance was used directly.
+    Baseline,
+    /// Qualified learned resistance was selected directly.
+    Learned,
+    /// Baseline resistance was retained as a safety floor because learned resistance was lower.
+    ConservativeBaselineFloor,
+    /// Neither baseline nor qualified learned resistance was available.
+    Unavailable,
+}
+
+impl From<ResistanceProvenance> for MobileResistanceProvenanceDto {
+    fn from(value: ResistanceProvenance) -> Self {
+        match value {
+            ResistanceProvenance::Baseline => Self::Baseline,
+            ResistanceProvenance::Learned => Self::Learned,
+            ResistanceProvenance::ConservativeBaselineFloor => Self::ConservativeBaselineFloor,
+            ResistanceProvenance::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+/// Outcome returned when restoring persisted battery estimator state into a session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileBatteryEstimatorRestoreOutcomeDto {
+    /// Pack fingerprint matched and eligible sub-snapshots were checked and applied.
+    Applied {
+        /// `true` when the `ESR` snapshot passed validation and was restored.
+        esr_restored: bool,
+        /// `true` when the `OCV` learner snapshot passed validation and was restored.
+        ocv_restored: bool,
+        /// `true` when the Coulomb `SoC` snapshot passed validation and was restored.
+        soc_restored: bool,
+    },
+    /// Rejected because persisted state belongs to a different pack fingerprint.
+    PackFingerprintMismatch {
+        /// Active pack fingerprint owned by the session.
+        expected: u64,
+        /// Pack fingerprint carried by the persisted payload.
+        found: u64,
+    },
+    /// Rejected because the current pack lacks verified voltage and signed current telemetry.
+    IneligiblePack,
+}
+
+impl From<BatteryEstimatorRestoreOutcome> for MobileBatteryEstimatorRestoreOutcomeDto {
+    fn from(value: BatteryEstimatorRestoreOutcome) -> Self {
+        match value {
+            BatteryEstimatorRestoreOutcome::Applied {
+                esr_restored,
+                ocv_restored,
+                soc_restored,
+            } => Self::Applied {
+                esr_restored,
+                ocv_restored,
+                soc_restored,
+            },
+            BatteryEstimatorRestoreOutcome::PackFingerprintMismatch { expected, found } => {
+                Self::PackFingerprintMismatch { expected, found }
+            }
+            BatteryEstimatorRestoreOutcome::IneligiblePack => Self::IneligiblePack,
+        }
+    }
+}
+
+/// Rust-owned UI readiness status for each battery estimator subsystem (`ESR`, Coulomb, `OCV`).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
+pub enum MobileBatteryEstimatorSubsystemStatusDto {
+    /// Subsystem is off by user choice, disabled by policy (e.g., `LeadAcid` Coulomb or `LiFePO4`
+    /// `OCV`), or not yet enabled.
+    Inactive,
+    /// Connected device or telemetry contract does not provide verified voltage and signed current.
+    Unsupported,
+    /// Pack chemistry is unknown and must be chosen before this subsystem can run.
+    NeedsChemistry,
+    /// Rated pack capacity is missing and must be configured before this subsystem can run.
+    NeedsCapacity,
+    /// Series cell count is missing and must be configured before this subsystem can run.
+    NeedsCellCount,
+    /// Pack metadata is present but no compatible `OCV` prior profile is available.
+    NeedsPackProfile,
+    /// Subsystem is eligible and waiting for enough live samples or an initial anchor.
+    CollectingData,
+    /// Online 20-bin `OCV` learner is actively collecting data toward activation coverage.
+    Learning,
+    /// Subsystem has a valid live estimate or active learned curve.
+    Active,
+    /// Telemetry is stale or gapped; UI must not present previous values as live.
+    Paused,
+}
+
+/// Flags identifying which pack metadata inputs are still missing for a higher estimator tier.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, uniffi::Record)]
+pub struct MobileBatteryEstimatorMissingInputsDto {
+    /// Series cell count is absent or zero.
+    pub series_cells: bool,
+    /// Pack chemistry is [`MobileBatteryEstimatorChemistryDto::Unknown`].
+    pub chemistry: bool,
+    /// Certain rated pack capacity (`mAh`) is absent or zero.
+    pub rated_capacity: bool,
+}
+
+impl From<BatteryEstimatorMissingInputs> for MobileBatteryEstimatorMissingInputsDto {
+    fn from(value: BatteryEstimatorMissingInputs) -> Self {
+        Self {
+            series_cells: value.series_cells,
+            chemistry: value.chemistry,
+            rated_capacity: value.rated_capacity,
+        }
+    }
+}
+
+/// Rust-owned capability and settings-visibility projection for the battery estimator.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileBatteryEstimatorEligibilityDto {
+    /// `true` iff both verified pack voltage and verified signed battery current are available.
+    pub show_in_settings: bool,
+    /// Highest active estimator tier unlocked by the current pack context and settings.
+    pub max_supported_tier: MobileBatteryEstimatorTierDto,
+    /// Inputs missing before voltage-based `SoC` can run.
+    pub missing_for_voltage_soc: MobileBatteryEstimatorMissingInputsDto,
+    /// Inputs missing before Coulomb `SoC`/`Wh` integration can run.
+    pub missing_for_coulomb: MobileBatteryEstimatorMissingInputsDto,
+    /// Whether the pack chemistry, verified telemetry, and capacity support online `OCV` learning.
+    pub supports_ocv_learning: bool,
+}
+
+impl From<BatteryEstimatorEligibility> for MobileBatteryEstimatorEligibilityDto {
+    fn from(value: BatteryEstimatorEligibility) -> Self {
+        Self {
+            show_in_settings: value.show_in_settings,
+            max_supported_tier: value.max_supported_tier.into(),
+            missing_for_voltage_soc: value.missing_for_voltage_soc.into(),
+            missing_for_coulomb: value.missing_for_coulomb.into(),
+            supports_ocv_learning: value.supports_ocv_learning,
+        }
+    }
+}
+
+/// Per-device opt-in preferences for the battery estimator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileBatteryEstimatorPreferencesDto {
+    /// Master opt-in switch (defaults to `false`).
+    pub enabled: bool,
+    /// Selected output mode for `selected_soc_percent` (defaults to `Esr`).
+    pub mode: MobileBatteryEstimatorModeDto,
+    /// Optional explicit chemistry override; `Some(Unknown)` is rejected on persistence save.
+    pub chemistry_override: Option<MobileBatteryEstimatorChemistryDto>,
+    /// Optional manual pack `ESR` override in milliohms (`1..=50_000` when persisted).
+    pub esr_override_milliohms: Option<u32>,
+    /// Enables online 20-bin `OCV` curve learning when the pack supports it (defaults to `true`).
+    pub ocv_learning_enabled: bool,
+    /// Host wall-clock Unix epoch timestamp in milliseconds when preferences were last saved.
+    pub updated_at_ms: u64,
+}
+
+impl Default for MobileBatteryEstimatorPreferencesDto {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: MobileBatteryEstimatorModeDto::Esr,
+            chemistry_override: None,
+            esr_override_milliohms: None,
+            ocv_learning_enabled: true,
+            updated_at_ms: 0,
+        }
+    }
+}
+
+impl From<PersistedBatteryEstimatorPreferences> for MobileBatteryEstimatorPreferencesDto {
+    fn from(value: PersistedBatteryEstimatorPreferences) -> Self {
+        Self {
+            enabled: value.enabled,
+            mode: value.mode.into(),
+            chemistry_override: value.chemistry_override.map(Into::into),
+            esr_override_milliohms: value.esr_override_milliohms,
+            ocv_learning_enabled: value.ocv_learning_enabled,
+            updated_at_ms: value.updated_at_ms,
+        }
+    }
+}
+
+impl From<MobileBatteryEstimatorPreferencesDto> for PersistedBatteryEstimatorPreferences {
+    fn from(value: MobileBatteryEstimatorPreferencesDto) -> Self {
+        Self {
+            enabled: value.enabled,
+            mode: value.mode.into(),
+            chemistry_override: value.chemistry_override.map(Into::into),
+            esr_override_milliohms: value.esr_override_milliohms,
+            ocv_learning_enabled: value.ocv_learning_enabled,
+            updated_at_ms: value.updated_at_ms,
+        }
+    }
+}
+
+impl From<BatteryEstimatorSettings> for MobileBatteryEstimatorPreferencesDto {
+    fn from(value: BatteryEstimatorSettings) -> Self {
+        Self {
+            enabled: value.enabled,
+            mode: value.mode.into(),
+            chemistry_override: value.chemistry_override.map(Into::into),
+            esr_override_milliohms: value.esr_override_milliohms,
+            ocv_learning_enabled: value.ocv_learning_enabled,
+            updated_at_ms: 0,
+        }
+    }
+}
+
+impl From<MobileBatteryEstimatorPreferencesDto> for BatteryEstimatorSettings {
+    fn from(value: MobileBatteryEstimatorPreferencesDto) -> Self {
+        Self {
+            enabled: value.enabled,
+            mode: value.mode.into(),
+            chemistry_override: value.chemistry_override.map(Into::into),
+            esr_override_milliohms: value.esr_override_milliohms,
+            ocv_learning_enabled: value.ocv_learning_enabled,
+        }
+    }
+}
+
+/// Unified battery estimator output projection separating raw, `ESR`, voltage-`SoC`, and Coulomb
+/// signals alongside Rust-derived subsystem readiness statuses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileBatteryEstimatorProjectionDto {
+    /// Whether the user has opted into the estimator.
+    pub enabled: bool,
+    /// Whether the estimator is actively running (`enabled && eligibility.show_in_settings`).
+    pub active: bool,
+    /// Current capability and settings-visibility evaluation.
+    pub eligibility: MobileBatteryEstimatorEligibilityDto,
+    /// Currently configured output selection mode.
+    pub active_mode: MobileBatteryEstimatorModeDto,
+    /// Readiness status of the `ESR` sag-compensation subsystem.
+    pub esr_status: MobileBatteryEstimatorSubsystemStatusDto,
+    /// Readiness status of the hybrid Coulomb charge-counting subsystem.
+    pub coulomb_status: MobileBatteryEstimatorSubsystemStatusDto,
+    /// Readiness status of the online 20-bin `OCV` learning subsystem.
+    pub ocv_status: MobileBatteryEstimatorSubsystemStatusDto,
+    /// Observed terminal pack voltage in millivolts.
+    pub observed_voltage_mv: Option<u32>,
+    /// `IR`-compensated pack voltage in millivolts when `ESR` compensation was applied.
+    pub compensated_voltage_mv: Option<u32>,
+    /// Learned pack `ESR` in milliohms when a valid fit is held.
+    pub learned_esr_milliohms: Option<u32>,
+    /// Uncentered goodness-of-fit `R^2` in permille (`0..=1000`) when a valid fit is held.
+    pub esr_r_squared_permille: Option<u16>,
+    /// Elapsed time since the last accepted `ESR` fit in milliseconds when a valid fit is held.
+    pub esr_fit_age_ms: Option<u64>,
+    /// Raw `BatteryEsrStatusFlags` bitmask emitted by the `ESR` estimator.
+    pub esr_status_flags: u32,
+    /// Device-reported `SoC` percent retained distinctly from estimated values.
+    pub reported_soc_percent: Option<u8>,
+    /// `ESR`-compensated voltage `SoC` percent when the tier supports voltage `SoC`.
+    pub esr_voltage_soc_percent: Option<u8>,
+    /// Hybrid Coulomb `SoC` percent when the tier supports Coulomb integration and is anchored.
+    pub coulomb_soc_percent: Option<u8>,
+    /// Hybrid Coulomb remaining charge in milliamp-hours.
+    pub coulomb_ah_remaining_milliamp_hours: Option<u32>,
+    /// Hybrid Coulomb remaining energy in milliwatt-hours.
+    pub coulomb_wh_remaining_milliwatt_hours: Option<u64>,
+    /// Provenance of the active Coulomb anchor.
+    pub coulomb_anchor: MobileBatterySocAnchorSourceDto,
+    /// Reason why Coulomb `SoC` is unavailable or held stale, when applicable.
+    pub coulomb_unavailable: Option<MobileBatterySocUnavailableReasonDto>,
+    /// Online `OCV` curve bin confidence coverage in permille (`0..=1000`).
+    pub ocv_coverage_permille: u16,
+    /// Whether the learned `OCV` curve is sufficiently covered and actively used.
+    pub ocv_curve_active: bool,
+    /// Number of accepted Kalman updates in the `OCV` curve learner.
+    pub ocv_update_count: u16,
+    /// Primary `SoC` percent chosen according to `active_mode` with graceful fallback.
+    pub selected_soc_percent: Option<u8>,
+    /// Provenance describing how `selected_soc_percent` was produced.
+    pub selected_soc_source: MobileBatteryEstimatedSocSourceDto,
+    /// Conservative pack resistance in milliohms used for safety and sag warning projections.
+    pub safety_effective_resistance_milliohms: Option<u32>,
+    /// Selection provenance for `safety_effective_resistance_milliohms`.
+    pub safety_resistance_provenance: MobileResistanceProvenanceDto,
+}
+
+impl MobileBatteryEstimatorProjectionDto {
+    fn from_projection(projection: &BatteryEstimatorProjection, is_stale: bool) -> Self {
+        let (esr_status, coulomb_status, ocv_status) =
+            mobile_battery_estimator_subsystem_statuses(projection, is_stale);
+        Self {
+            enabled: projection.enabled,
+            active: projection.active,
+            eligibility: projection.eligibility.into(),
+            active_mode: projection.active_mode.into(),
+            esr_status,
+            coulomb_status,
+            ocv_status,
+            observed_voltage_mv: projection.observed_voltage_mv,
+            compensated_voltage_mv: projection.compensated_voltage_mv,
+            learned_esr_milliohms: projection.learned_esr_milliohms,
+            esr_r_squared_permille: projection.esr_r_squared_permille,
+            esr_fit_age_ms: projection.esr_fit_age_ms,
+            esr_status_flags: projection.esr_status_flags.bits(),
+            reported_soc_percent: projection.reported_soc_percent,
+            esr_voltage_soc_percent: projection.esr_voltage_soc_percent,
+            coulomb_soc_percent: projection.coulomb_soc_percent,
+            coulomb_ah_remaining_milliamp_hours: projection.coulomb_ah_remaining_milliamp_hours,
+            coulomb_wh_remaining_milliwatt_hours: projection.coulomb_wh_remaining_milliwatt_hours,
+            coulomb_anchor: projection.coulomb_anchor.into(),
+            coulomb_unavailable: projection.coulomb_unavailable.map(Into::into),
+            ocv_coverage_permille: projection.ocv_coverage_permille,
+            ocv_curve_active: projection.ocv_curve_active,
+            ocv_update_count: projection.ocv_update_count,
+            selected_soc_percent: projection.selected_soc_percent,
+            selected_soc_source: projection.selected_soc_source.into(),
+            safety_effective_resistance_milliohms: projection.safety_effective_resistance_milliohms,
+            safety_resistance_provenance: projection.safety_resistance_provenance.into(),
+        }
+    }
+}
+
+/// Derives `(esr_status, coulomb_status, ocv_status)` directly from a core estimator projection
+/// and telemetry freshness flag so Swift and Kotlin UI layers never duplicate readiness rules.
+#[must_use]
+pub const fn mobile_battery_estimator_subsystem_statuses(
+    projection: &BatteryEstimatorProjection,
+    is_stale: bool,
+) -> (
+    MobileBatteryEstimatorSubsystemStatusDto,
+    MobileBatteryEstimatorSubsystemStatusDto,
+    MobileBatteryEstimatorSubsystemStatusDto,
+) {
+    use MobileBatteryEstimatorSubsystemStatusDto as Status;
+
+    if !projection.eligibility.show_in_settings {
+        return (
+            Status::Unsupported,
+            Status::Unsupported,
+            Status::Unsupported,
+        );
+    }
+    if !projection.enabled || !projection.active {
+        return (Status::Inactive, Status::Inactive, Status::Inactive);
+    }
+    if is_stale {
+        return (Status::Paused, Status::Paused, Status::Paused);
+    }
+
+    let esr_status = if projection.learned_esr_milliohms.is_some()
+        || projection.esr_status_flags.is_est_valid()
+        || projection.esr_status_flags.is_override()
+    {
+        Status::Active
+    } else {
+        Status::CollectingData
+    };
+
+    let missing = projection.eligibility.missing_for_coulomb;
+    let tier = projection.eligibility.max_supported_tier;
+
+    let coulomb_status = if missing.chemistry {
+        Status::NeedsChemistry
+    } else if missing.series_cells {
+        Status::NeedsCellCount
+    } else if missing.rated_capacity {
+        Status::NeedsCapacity
+    } else if !tier.supports_coulomb() {
+        Status::Inactive
+    } else {
+        match projection.coulomb_unavailable {
+            Some(BatterySocUnavailableReason::UnsupportedChemistry) => Status::NeedsChemistry,
+            Some(BatterySocUnavailableReason::InvalidCells) => Status::NeedsCellCount,
+            Some(BatterySocUnavailableReason::MissingCapacity) => Status::NeedsCapacity,
+            Some(BatterySocUnavailableReason::StaleOrGap) => Status::Paused,
+            Some(
+                BatterySocUnavailableReason::SettlingAtBoot
+                | BatterySocUnavailableReason::InvalidVoltage,
+            ) => Status::CollectingData,
+            None => {
+                if projection.coulomb_soc_percent.is_some() {
+                    Status::Active
+                } else {
+                    Status::CollectingData
+                }
+            }
+        }
+    };
+
+    let ocv_status = if missing.chemistry {
+        Status::NeedsChemistry
+    } else if missing.series_cells {
+        Status::NeedsCellCount
+    } else if missing.rated_capacity {
+        Status::NeedsCapacity
+    } else if !projection.eligibility.supports_ocv_learning || !tier.supports_ocv_learning() {
+        Status::Inactive
+    } else if projection.ocv_curve_active {
+        Status::Active
+    } else {
+        Status::Learning
+    };
+
+    (esr_status, coulomb_status, ocv_status)
+}
+
+#[uniffi::export]
+impl RideDatabaseHandle {
+    /// Loads saved per-device battery estimator preferences, defaulting to disabled `ESR` mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MobileRideDatabaseError`] when the device identity is invalid, the database is
+    /// closed, or stored values cannot be decoded.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings"
+    )]
+    pub fn battery_estimator_preferences(
+        &self,
+        device_identity: String,
+    ) -> Result<MobileBatteryEstimatorPreferencesDto, MobileRideDatabaseError> {
+        self.inner
+            .battery_estimator_preferences(&device_identity)
+            .map(Into::into)
+            .map_err(map_ride_database_error)
+    }
+
+    /// Saves per-device battery estimator preferences atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MobileRideDatabaseError`] when the identity or override fields are invalid, the
+    /// database is closed, or `SQLite` cannot commit the row.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings and records"
+    )]
+    pub fn save_battery_estimator_preferences(
+        &self,
+        device_identity: String,
+        preferences: MobileBatteryEstimatorPreferencesDto,
+    ) -> Result<(), MobileRideDatabaseError> {
+        let persisted = PersistedBatteryEstimatorPreferences::from(preferences);
+        self.inner
+            .save_battery_estimator_preferences(&device_identity, &persisted)
+            .map_err(map_ride_database_error)
+    }
+
+    /// Deletes persisted battery estimator preferences for one device identity, returning `true`
+    /// when a row was removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MobileRideDatabaseError`] when the identity is invalid, the database is closed,
+    /// or `SQLite` cannot commit the deletion.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings"
+    )]
+    pub fn delete_battery_estimator_preferences(
+        &self,
+        device_identity: String,
+    ) -> Result<bool, MobileRideDatabaseError> {
+        self.inner
+            .delete_battery_estimator_preferences(&device_identity)
+            .map_err(map_ride_database_error)
+    }
+
+    /// Deletes persisted learned battery estimator state for one device identity, returning `true`
+    /// when a row was removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MobileRideDatabaseError`] when the identity is invalid, the database is closed,
+    /// or `SQLite` cannot commit the deletion.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings"
+    )]
+    pub fn clear_battery_estimator_state(
+        &self,
+        device_identity: String,
+    ) -> Result<bool, MobileRideDatabaseError> {
+        self.inner
+            .clear_battery_estimator_state(&device_identity)
+            .map_err(map_ride_database_error)
+    }
+}
+
+#[uniffi::export]
+impl CutoutSessionStateHandle {
+    /// Returns the current pack eligibility and settings-visibility evaluation.
+    #[must_use]
+    pub fn device_battery_estimator_eligibility(&self) -> MobileBatteryEstimatorEligibilityDto {
+        self.lock_inner().battery_estimator_eligibility().into()
+    }
+
+    /// Returns the latest battery estimator projection with Rust-derived subsystem statuses.
+    ///
+    /// Pass `is_stale = true` when live telemetry is stale or gapped so all active subsystems
+    /// report [`MobileBatteryEstimatorSubsystemStatusDto::Paused`].
+    #[must_use]
+    pub fn device_battery_estimator_projection(
+        &self,
+        is_stale: bool,
+    ) -> MobileBatteryEstimatorProjectionDto {
+        let projection = self.lock_inner().battery_estimator_projection();
+        MobileBatteryEstimatorProjectionDto::from_projection(&projection, is_stale)
+    }
+
+    /// Returns the battery estimator preferences currently applied to the in-memory session.
+    ///
+    /// `updated_at_ms` is always `0` because the in-memory engine does not store save timestamps.
+    #[must_use]
+    pub fn device_battery_estimator_preferences(&self) -> MobileBatteryEstimatorPreferencesDto {
+        self.lock_inner().battery_estimator_settings().into()
+    }
+
+    /// Applies updated battery estimator preferences to the in-memory session and returns the
+    /// resulting projection.
+    pub fn apply_device_battery_estimator_preferences(
+        &self,
+        preferences: MobileBatteryEstimatorPreferencesDto,
+    ) -> MobileBatteryEstimatorProjectionDto {
+        let projection = self
+            .lock_inner()
+            .set_battery_estimator_settings(preferences.into());
+        MobileBatteryEstimatorProjectionDto::from_projection(&projection, false)
+    }
+
+    /// Loads saved per-device estimator preferences from the attached database, applies them to
+    /// the session, and when enabled loads and restores pack-fingerprint-matched `ESR`, `OCV`, and
+    /// Coulomb `SoC` state.
+    ///
+    /// Call off native UI and callback threads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MobileRideDatabaseError::StorageFailure`] when no database is attached or
+    /// another [`MobileRideDatabaseError`] when the identity is invalid or `SQLite` fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings"
+    )]
+    pub fn sync_device_battery_estimator_from_database(
+        &self,
+        device_identity: String,
+    ) -> Result<MobileBatteryEstimatorProjectionDto, MobileRideDatabaseError> {
+        let _selection = self
+            .configuration_updates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let database = self
+            .diagnostic_database
+            .as_ref()
+            .ok_or(MobileRideDatabaseError::StorageFailure)?;
+        let saved_preferences = database
+            .battery_estimator_preferences(&device_identity)
+            .map_err(map_ride_database_error)?;
+        let settings = BatteryEstimatorSettings::from(MobileBatteryEstimatorPreferencesDto::from(
+            saved_preferences,
+        ));
+        let (mut projection, pack_fingerprint) = {
+            let mut session = self.lock_inner();
+            let projection = session.set_battery_estimator_settings(settings);
+            let pack_fingerprint = session.battery_estimator_pack_fingerprint();
+            (projection, pack_fingerprint)
+        };
+        if saved_preferences.enabled
+            && let Some(persisted_state) = database
+                .load_battery_estimator_state(&device_identity, pack_fingerprint)
+                .map_err(map_ride_database_error)?
+        {
+            let core_state = BatteryEstimatorPersistedState {
+                pack_fingerprint: persisted_state.pack_fingerprint,
+                esr: persisted_state.esr,
+                ocv: persisted_state.ocv,
+                soc: persisted_state.soc,
+            };
+            let mut session = self.lock_inner();
+            let _outcome = session.restore_battery_estimator_state(&core_state);
+            projection = session.battery_estimator_projection();
+        }
+        Ok(MobileBatteryEstimatorProjectionDto::from_projection(
+            &projection,
+            false,
+        ))
+    }
+
+    /// Exports learned `ESR`, `OCV`, and Coulomb `SoC` state from the session and persists it to
+    /// the attached database under `device_identity`.
+    ///
+    /// Call off native UI and callback threads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MobileRideDatabaseError::StorageFailure`] when no database is attached or
+    /// another [`MobileRideDatabaseError`] when the identity or snapshot fields are invalid or
+    /// `SQLite` fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings"
+    )]
+    pub fn persist_device_battery_estimator_state(
+        &self,
+        device_identity: String,
+        updated_at_ms: u64,
+    ) -> Result<(), MobileRideDatabaseError> {
+        let database = self
+            .diagnostic_database
+            .as_ref()
+            .ok_or(MobileRideDatabaseError::StorageFailure)?;
+        let exported = self
+            .lock_inner()
+            .export_battery_estimator_state(updated_at_ms);
+        let persisted = PersistedBatteryEstimatorState {
+            pack_fingerprint: exported.pack_fingerprint,
+            updated_at_ms,
+            esr: exported.esr,
+            ocv: exported.ocv,
+            soc: exported.soc,
+        };
+        database
+            .save_battery_estimator_state(&device_identity, &persisted)
+            .map_err(map_ride_database_error)
+    }
+
+    /// Clears learned `ESR`, `OCV`, and Coulomb state for the active pack in the session while
+    /// preserving any manual `ESR` override.
+    pub fn reset_device_battery_estimator(&self) {
+        self.lock_inner().reset_battery_estimator();
+    }
+
+    /// Explicitly anchors the session's hybrid Coulomb integrator at `100%` after a verified full
+    /// charge. Returns `false` when inactive or when the active pack tier does not support Coulomb
+    /// integration.
+    pub fn anchor_device_battery_estimator_full_charge(&self) -> bool {
+        self.lock_inner().anchor_battery_estimator_full_charge()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::PathBuf, sync::Arc};
+
+    use cutout_core::{
+        BatteryEsrFilterProfile, BatteryEsrSnapshot, BatteryEsrStatusFlags,
+        BatteryEstimatorPackContext, BatterySocSnapshot, evaluate_battery_estimator_eligibility,
+    };
+
+    struct TempDatabaseDir(PathBuf);
+
+    impl TempDatabaseDir {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "cutout-battery-estimator-{label}-{}",
+                uuid::Uuid::new_v4()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn db_path(&self) -> String {
+            self.0.join("rides.sqlite").to_string_lossy().into_owned()
+        }
+    }
+
+    impl Drop for TempDatabaseDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn base_context() -> BatteryEstimatorPackContext {
+        BatteryEstimatorPackContext {
+            pack_fingerprint: 42,
+            device_reports_voltage: true,
+            device_reports_signed_battery_current: true,
+            chemistry: BatteryEstimatorChemistry::LiIon,
+            series_cells: Some(20),
+            parallel_cells: Some(4),
+            rated_capacity_milliamp_hours: Some(15_000),
+            baseline_pack_resistance_milliohms: Some(180),
+            filter_profile: BatteryEsrFilterProfile::BleTelemetry,
+        }
+    }
+
+    fn projection_for(
+        context: &BatteryEstimatorPackContext,
+        settings: &BatteryEstimatorSettings,
+    ) -> BatteryEstimatorProjection {
+        let eligibility = evaluate_battery_estimator_eligibility(context, settings);
+        let active = settings.enabled && eligibility.show_in_settings;
+        BatteryEstimatorProjection {
+            enabled: settings.enabled,
+            active,
+            eligibility,
+            active_mode: settings.mode,
+            observed_voltage_mv: Some(76_800),
+            compensated_voltage_mv: None,
+            learned_esr_milliohms: None,
+            esr_r_squared_permille: None,
+            esr_fit_age_ms: None,
+            esr_status_flags: BatteryEsrStatusFlags::NONE,
+            reported_soc_percent: Some(68),
+            esr_voltage_soc_percent: None,
+            coulomb_soc_percent: None,
+            coulomb_ah_remaining_milliamp_hours: None,
+            coulomb_wh_remaining_milliwatt_hours: None,
+            coulomb_anchor: BatterySocAnchorSource::Unanchored,
+            coulomb_unavailable: None,
+            ocv_coverage_permille: 0,
+            ocv_curve_active: false,
+            ocv_update_count: 0,
+            selected_soc_percent: None,
+            selected_soc_source: BatteryEstimatedSocSource::Inactive,
+            safety_effective_resistance_milliohms: None,
+            safety_resistance_provenance: ResistanceProvenance::Unavailable,
+        }
+    }
+
+    #[test]
+    fn enum_and_preference_dto_round_trips() {
+        for chemistry in [
+            BatteryEstimatorChemistry::LiIon,
+            BatteryEstimatorChemistry::LiPo,
+            BatteryEstimatorChemistry::LiFePO4,
+            BatteryEstimatorChemistry::LeadAcid,
+            BatteryEstimatorChemistry::Unknown,
+        ] {
+            let dto = MobileBatteryEstimatorChemistryDto::from(chemistry);
+            assert_eq!(BatteryEstimatorChemistry::from(dto), chemistry);
+        }
+
+        for mode in [
+            BatteryEstimatorMode::Voltage,
+            BatteryEstimatorMode::Esr,
+            BatteryEstimatorMode::Coulomb,
+        ] {
+            let dto = MobileBatteryEstimatorModeDto::from(mode);
+            assert_eq!(BatteryEstimatorMode::from(dto), mode);
+            let persisted = PersistedBatteryEstimatorMode::from(dto);
+            assert_eq!(MobileBatteryEstimatorModeDto::from(persisted), dto);
+        }
+
+        assert_eq!(
+            MobileBatteryEstimatorTierDto::from(BatteryEstimatorTier::FullHybridWithOcvLearning),
+            MobileBatteryEstimatorTierDto::FullHybridWithOcvLearning
+        );
+        assert_eq!(
+            MobileBatteryEstimatedSocSourceDto::from(
+                BatteryEstimatedSocSource::CoulombWithLearnedOcv
+            ),
+            MobileBatteryEstimatedSocSourceDto::CoulombWithLearnedOcv
+        );
+        assert_eq!(
+            MobileBatterySocAnchorSourceDto::from(BatterySocAnchorSource::RestedOcv),
+            MobileBatterySocAnchorSourceDto::RestedOcv
+        );
+        assert_eq!(
+            MobileBatterySocUnavailableReasonDto::from(BatterySocUnavailableReason::StaleOrGap),
+            MobileBatterySocUnavailableReasonDto::StaleOrGap
+        );
+        assert_eq!(
+            MobileResistanceProvenanceDto::from(ResistanceProvenance::ConservativeBaselineFloor),
+            MobileResistanceProvenanceDto::ConservativeBaselineFloor
+        );
+        assert_eq!(
+            MobileBatteryEstimatorRestoreOutcomeDto::from(
+                BatteryEstimatorRestoreOutcome::Applied {
+                    esr_restored: true,
+                    ocv_restored: false,
+                    soc_restored: true,
+                }
+            ),
+            MobileBatteryEstimatorRestoreOutcomeDto::Applied {
+                esr_restored: true,
+                ocv_restored: false,
+                soc_restored: true,
+            }
+        );
+        assert_eq!(
+            MobileBatteryEstimatorRestoreOutcomeDto::from(
+                BatteryEstimatorRestoreOutcome::PackFingerprintMismatch {
+                    expected: 1,
+                    found: 2,
+                }
+            ),
+            MobileBatteryEstimatorRestoreOutcomeDto::PackFingerprintMismatch {
+                expected: 1,
+                found: 2,
+            }
+        );
+        assert_eq!(
+            MobileBatteryEstimatorRestoreOutcomeDto::from(
+                BatteryEstimatorRestoreOutcome::IneligiblePack
+            ),
+            MobileBatteryEstimatorRestoreOutcomeDto::IneligiblePack
+        );
+
+        let prefs = MobileBatteryEstimatorPreferencesDto {
+            enabled: true,
+            mode: MobileBatteryEstimatorModeDto::Coulomb,
+            chemistry_override: Some(MobileBatteryEstimatorChemistryDto::LiPo),
+            esr_override_milliohms: Some(145),
+            ocv_learning_enabled: false,
+            updated_at_ms: 1_700_000_123_456,
+        };
+        let persisted = PersistedBatteryEstimatorPreferences::from(prefs);
+        assert_eq!(MobileBatteryEstimatorPreferencesDto::from(persisted), prefs);
+
+        let settings = BatteryEstimatorSettings::from(prefs);
+        let mut expected_from_settings = prefs;
+        expected_from_settings.updated_at_ms = 0;
+        assert_eq!(
+            MobileBatteryEstimatorPreferencesDto::from(settings),
+            expected_from_settings
+        );
+    }
+
+    #[test]
+    fn subsystem_statuses_cover_eligibility_staleness_and_chemistries() {
+        use MobileBatteryEstimatorSubsystemStatusDto as Status;
+
+        let enabled_settings = BatteryEstimatorSettings {
+            enabled: true,
+            mode: BatteryEstimatorMode::Coulomb,
+            ..BatteryEstimatorSettings::default()
+        };
+
+        let mut ineligible = base_context();
+        ineligible.device_reports_signed_battery_current = false;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&ineligible, &enabled_settings),
+                false,
+            ),
+            (
+                Status::Unsupported,
+                Status::Unsupported,
+                Status::Unsupported
+            )
+        );
+
+        let disabled = BatteryEstimatorSettings::default();
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&base_context(), &disabled),
+                false,
+            ),
+            (Status::Inactive, Status::Inactive, Status::Inactive)
+        );
+
+        let active_proj = projection_for(&base_context(), &enabled_settings);
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&active_proj, true),
+            (Status::Paused, Status::Paused, Status::Paused)
+        );
+
+        let mut missing_chemistry = base_context();
+        missing_chemistry.chemistry = BatteryEstimatorChemistry::Unknown;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&missing_chemistry, &enabled_settings),
+                false,
+            ),
+            (
+                Status::CollectingData,
+                Status::NeedsChemistry,
+                Status::NeedsChemistry
+            )
+        );
+
+        let mut missing_cells = base_context();
+        missing_cells.series_cells = None;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&missing_cells, &enabled_settings),
+                false,
+            ),
+            (
+                Status::CollectingData,
+                Status::NeedsCellCount,
+                Status::NeedsCellCount
+            )
+        );
+
+        let mut missing_capacity = base_context();
+        missing_capacity.rated_capacity_milliamp_hours = None;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&missing_capacity, &enabled_settings),
+                false,
+            ),
+            (
+                Status::CollectingData,
+                Status::NeedsCapacity,
+                Status::NeedsCapacity
+            )
+        );
+    }
+
+    #[test]
+    fn subsystem_statuses_cover_chemistries_and_active_states() {
+        use MobileBatteryEstimatorSubsystemStatusDto as Status;
+
+        let enabled_settings = BatteryEstimatorSettings {
+            enabled: true,
+            ..BatteryEstimatorSettings::default()
+        };
+
+        let mut lifepo4 = base_context();
+        lifepo4.chemistry = BatteryEstimatorChemistry::LiFePO4;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&lifepo4, &enabled_settings),
+                false,
+            ),
+            (
+                Status::CollectingData,
+                Status::CollectingData,
+                Status::Inactive
+            )
+        );
+
+        let mut lead_acid = base_context();
+        lead_acid.chemistry = BatteryEstimatorChemistry::LeadAcid;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(
+                &projection_for(&lead_acid, &enabled_settings),
+                false,
+            ),
+            (Status::CollectingData, Status::Inactive, Status::Inactive)
+        );
+
+        let mut lipo = base_context();
+        lipo.chemistry = BatteryEstimatorChemistry::LiPo;
+        let mut lipo_proj = projection_for(&lipo, &enabled_settings);
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false),
+            (
+                Status::CollectingData,
+                Status::CollectingData,
+                Status::Learning
+            )
+        );
+
+        lipo_proj.learned_esr_milliohms = Some(165);
+        lipo_proj.esr_status_flags = BatteryEsrStatusFlags::EST_VALID;
+        lipo_proj.coulomb_soc_percent = Some(72);
+        lipo_proj.ocv_curve_active = true;
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false),
+            (Status::Active, Status::Active, Status::Active)
+        );
+
+        lipo_proj.coulomb_unavailable = Some(BatterySocUnavailableReason::StaleOrGap);
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&lipo_proj, false),
+            (Status::Active, Status::Paused, Status::Active)
+        );
+
+        let ocv_off = BatteryEstimatorSettings {
+            ocv_learning_enabled: false,
+            ..enabled_settings
+        };
+        assert_eq!(
+            mobile_battery_estimator_subsystem_statuses(&projection_for(&lipo, &ocv_off), false,),
+            (
+                Status::CollectingData,
+                Status::CollectingData,
+                Status::Inactive
+            )
+        );
+    }
+
+    #[test]
+    fn ride_database_handle_preferences_and_state_clear_round_trip() {
+        let dir = TempDatabaseDir::new("db-prefs");
+        let db = crate::open_ride_database(dir.db_path()).unwrap();
+        let device = "ble:wheel-alpha";
+
+        assert_eq!(
+            db.battery_estimator_preferences(device.to_owned()).unwrap(),
+            MobileBatteryEstimatorPreferencesDto::default()
+        );
+
+        let prefs = MobileBatteryEstimatorPreferencesDto {
+            enabled: true,
+            mode: MobileBatteryEstimatorModeDto::Coulomb,
+            chemistry_override: Some(MobileBatteryEstimatorChemistryDto::LiPo),
+            esr_override_milliohms: Some(210),
+            ocv_learning_enabled: true,
+            updated_at_ms: 1_700_000_000_000,
+        };
+        db.save_battery_estimator_preferences(device.to_owned(), prefs)
+            .unwrap();
+        assert_eq!(
+            db.battery_estimator_preferences(device.to_owned()).unwrap(),
+            prefs
+        );
+
+        let state = PersistedBatteryEstimatorState {
+            pack_fingerprint: 77,
+            updated_at_ms: 1_700_000_005_000,
+            esr: Some(BatteryEsrSnapshot {
+                r_ohm_milliohms: 185,
+                r_std_milliohms: 12,
+                r_sq_permille: 820,
+                update_count: 14,
+                fit_age_ms: 4_000,
+                valid: true,
+            }),
+            ocv: None,
+            soc: Some(BatterySocSnapshot {
+                chemistry: BatteryEstimatorChemistry::LiPo,
+                cells: 20,
+                rated_ah_milliamp_hours: 15_000,
+                soc_permille: 720,
+                ah_remaining_microamp_hours: 10_260_000,
+                anchor_source: BatterySocAnchorSource::RestedOcv,
+                observation_duration_ms: 60_000,
+                updated_at_ms: 1_700_000_005_000,
+            }),
+        };
+        db.inner
+            .save_battery_estimator_state(device, &state)
+            .unwrap();
+        assert!(db.clear_battery_estimator_state(device.to_owned()).unwrap());
+        assert!(!db.clear_battery_estimator_state(device.to_owned()).unwrap());
+        assert_eq!(
+            db.inner.load_battery_estimator_state(device, 77).unwrap(),
+            None
+        );
+
+        assert!(
+            db.delete_battery_estimator_preferences(device.to_owned())
+                .unwrap()
+        );
+        assert!(
+            !db.delete_battery_estimator_preferences(device.to_owned())
+                .unwrap()
+        );
+        assert_eq!(
+            db.battery_estimator_preferences(device.to_owned()).unwrap(),
+            MobileBatteryEstimatorPreferencesDto::default()
+        );
+
+        db.shutdown().unwrap();
+    }
+
+    #[test]
+    fn session_handle_sync_and_persist_round_trip() {
+        let dir = TempDatabaseDir::new("session-sync");
+        let db = crate::open_ride_database(dir.db_path()).unwrap();
+        let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));
+        let device = "ble:wheel-beta";
+
+        let prefs = MobileBatteryEstimatorPreferencesDto {
+            enabled: true,
+            mode: MobileBatteryEstimatorModeDto::Coulomb,
+            chemistry_override: Some(MobileBatteryEstimatorChemistryDto::LiIon),
+            esr_override_milliohms: Some(150),
+            ocv_learning_enabled: true,
+            updated_at_ms: 1_700_000_001_000,
+        };
+        db.save_battery_estimator_preferences(device.to_owned(), prefs)
+            .unwrap();
+
+        let fingerprint = session.lock_inner().battery_estimator_pack_fingerprint();
+        let seeded_state = PersistedBatteryEstimatorState {
+            pack_fingerprint: fingerprint,
+            updated_at_ms: 1_700_000_002_000,
+            esr: Some(BatteryEsrSnapshot {
+                r_ohm_milliohms: 150,
+                r_std_milliohms: 10,
+                r_sq_permille: 750,
+                update_count: 8,
+                fit_age_ms: 1_500,
+                valid: true,
+            }),
+            ocv: None,
+            soc: None,
+        };
+        db.inner
+            .save_battery_estimator_state(device, &seeded_state)
+            .unwrap();
+
+        let synced = session
+            .sync_device_battery_estimator_from_database(device.to_owned())
+            .unwrap();
+        assert!(synced.enabled);
+        assert_eq!(synced.active_mode, MobileBatteryEstimatorModeDto::Coulomb);
+        assert_eq!(
+            synced.eligibility,
+            session.device_battery_estimator_eligibility()
+        );
+        let applied = session.device_battery_estimator_preferences();
+        assert!(applied.enabled);
+        assert_eq!(applied.mode, MobileBatteryEstimatorModeDto::Coulomb);
+        assert_eq!(
+            applied.chemistry_override,
+            Some(MobileBatteryEstimatorChemistryDto::LiIon)
+        );
+        assert_eq!(applied.esr_override_milliohms, Some(150));
+        assert!(applied.ocv_learning_enabled);
+        assert_eq!(applied.updated_at_ms, 0);
+
+        session
+            .persist_device_battery_estimator_state(device.to_owned(), 1_700_000_010_000)
+            .unwrap();
+        let reloaded = db
+            .inner
+            .load_battery_estimator_state(device, fingerprint)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reloaded.pack_fingerprint, fingerprint);
+        assert_eq!(reloaded.updated_at_ms, 1_700_000_010_000);
+
+        let polled = session.device_battery_estimator_projection(true);
+        assert_eq!(polled.active_mode, MobileBatteryEstimatorModeDto::Coulomb);
+        assert!(!session.anchor_device_battery_estimator_full_charge());
+        session.reset_device_battery_estimator();
+
+        let detached = CutoutSessionStateHandle::new();
+        assert_eq!(
+            detached.sync_device_battery_estimator_from_database(device.to_owned()),
+            Err(MobileRideDatabaseError::StorageFailure)
+        );
+        assert_eq!(
+            detached.persist_device_battery_estimator_state(device.to_owned(), 1_700_000_020_000),
+            Err(MobileRideDatabaseError::StorageFailure)
+        );
+
+        db.shutdown().unwrap();
+    }
+}

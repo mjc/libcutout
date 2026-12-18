@@ -20,6 +20,10 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorChemistryDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorModeDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorPreferencesDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorSubsystemStatusDto
 import uniffi.cutout_mobile_ffi.MobileChargingCostDto
 import uniffi.cutout_mobile_ffi.MobileChargingInputDto
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
@@ -615,6 +619,79 @@ class MobileFfiTest {
             } finally {
                 database.shutdown()
             }
+        }
+    }
+
+    @Test
+    fun batteryEstimatorPreferencesDefaultOffRoundTripAndIsolation() = withStorage { storage ->
+        openRideDatabase(File(storage, "battery-estimator.sqlite").path).use { database ->
+            try {
+                val defaults = database.batteryEstimatorPreferences("vesc-a")
+                assertFalse(defaults.enabled)
+                assertEquals(MobileBatteryEstimatorModeDto.ESR, defaults.mode)
+                assertNull(defaults.chemistryOverride)
+                assertNull(defaults.esrOverrideMilliohms)
+                assertTrue(defaults.ocvLearningEnabled)
+
+                val saved = MobileBatteryEstimatorPreferencesDto(
+                    enabled = true,
+                    mode = MobileBatteryEstimatorModeDto.COULOMB,
+                    chemistryOverride = MobileBatteryEstimatorChemistryDto.LI_PO,
+                    esrOverrideMilliohms = 120U,
+                    ocvLearningEnabled = true,
+                    updatedAtMs = 1_700_000_000_000UL,
+                )
+                database.saveBatteryEstimatorPreferences("vesc-a", saved)
+
+                assertEquals(saved, database.batteryEstimatorPreferences("vesc-a"))
+                assertEquals(defaults, database.batteryEstimatorPreferences("vesc-b"))
+
+                assertTrue(database.deleteBatteryEstimatorPreferences("vesc-a"))
+                assertFalse(database.deleteBatteryEstimatorPreferences("vesc-a"))
+                assertEquals(defaults, database.batteryEstimatorPreferences("vesc-a"))
+
+                assertFalse(database.clearBatteryEstimatorState("vesc-a"))
+            } finally {
+                database.shutdown()
+            }
+        }
+    }
+
+    @Test
+    fun batteryEstimatorSessionEligibilityAndStalePause() {
+        CutoutSessionStateHandle().use { state ->
+            assertFalse(state.deviceBatteryEstimatorEligibility().showInSettings)
+
+            val freshProjection = state.deviceBatteryEstimatorProjection(isStale = false)
+            assertFalse(freshProjection.active)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, freshProjection.esrStatus)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, freshProjection.coulombStatus)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, freshProjection.ocvStatus)
+
+            val staleProjection = state.deviceBatteryEstimatorProjection(isStale = true)
+            assertFalse(staleProjection.active)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, staleProjection.esrStatus)
+
+            val preferences = MobileBatteryEstimatorPreferencesDto(
+                enabled = true,
+                mode = MobileBatteryEstimatorModeDto.COULOMB,
+                chemistryOverride = MobileBatteryEstimatorChemistryDto.LI_PO,
+                esrOverrideMilliohms = 120U,
+                ocvLearningEnabled = true,
+                updatedAtMs = 1_700_000_000_000UL,
+            )
+            val appliedProjection = state.applyDeviceBatteryEstimatorPreferences(preferences)
+            assertTrue(appliedProjection.enabled)
+            assertFalse(appliedProjection.active)
+            assertEquals(MobileBatteryEstimatorModeDto.COULOMB, appliedProjection.activeMode)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, appliedProjection.esrStatus)
+            assertEquals(
+                preferences.copy(updatedAtMs = 0UL),
+                state.deviceBatteryEstimatorPreferences(),
+            )
+
+            state.resetDeviceBatteryEstimator()
+            assertFalse(state.anchorDeviceBatteryEstimatorFullCharge())
         }
     }
 

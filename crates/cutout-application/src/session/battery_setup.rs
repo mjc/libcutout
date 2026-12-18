@@ -278,6 +278,7 @@ impl ApplicationDeviceSession {
         self.battery.saved = Some(saved);
         self.battery.review.reset();
         self.evaluate_installed_battery(token);
+        self.refresh_battery_estimator_context();
         self.battery_setup(token)
     }
 
