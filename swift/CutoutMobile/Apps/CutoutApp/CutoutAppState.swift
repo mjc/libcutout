@@ -173,6 +173,10 @@ enum ConnectionState: Equatable {
         if case .connected = self { true } else { false }
     }
 
+    var connectedSelection: ConnectionSelection? {
+        if case .connected(let selection) = self { selection } else { nil }
+    }
+
     func navigationIntent(isRecordOnlyCapture: Bool) -> PhaseNavigationIntent {
         guard !isRecordOnlyCapture else { return .openCapture }
 

@@ -47,6 +47,7 @@ import uniffi.cutout_mobile_ffi.MobileGarageSnapshotObservationDto
 import uniffi.cutout_mobile_ffi.MobileGarageSnapshotRecorder
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveCancelReasonDto
+import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
@@ -54,6 +55,7 @@ import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.musicPlaybackTitleKey
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import uniffi.cutout_mobile_ffi.userSelectableVehicleKinds
 import java.io.File
@@ -118,6 +120,8 @@ class MainActivity : Activity() {
     private var moreSearchQuery = ""
     private var moreScrollY = 0
     private var morePanelInitialized = false
+    private var moreHeader: HorizonScreenHeaderView? = null
+    private var moreMusicSubtitleView: TextView? = null
     private var moreSearchInput: EditText? = null
     private var moreSearchClear: View? = null
     private var moreResultsContainer: LinearLayout? = null
@@ -194,7 +198,6 @@ class MainActivity : Activity() {
             onConnect = {
                 if (demoController.isActive) demoController.stop()
                 client.connect(it)
-                showPage(R.string.ride)
             },
             onRenameGarageVehicle = ::renameGarageVehicle,
             onRemoveGarageVehicle = ::removeGarageVehicle,
@@ -313,6 +316,7 @@ class MainActivity : Activity() {
         }
         observations += app.music.observe { value ->
             compactPlayer.render(value); updateCompactPlayer(value)
+            updateMoreMusicSubtitle(value)
             if (resumed) maintainForegroundWork()
         }
         observations += app.soundCloudMusic.observe { if (resumed) maintainForegroundWork() }
@@ -516,18 +520,24 @@ class MainActivity : Activity() {
 
     private fun activePresentation(): BlePresentation = latestDemoState?.presentation ?: latest
 
+    private fun isVerifiedConnection(value: BlePresentation = latest): Boolean =
+        value.session?.connection?.let {
+            it.token != null && it.readiness == MobileConnectionReadinessDto.VERIFIED
+        } == true
+
     /** Also consumed by deterministic instrumentation using the real Rust capture replay. */
     internal fun render(value: BlePresentation) {
-        val hadConnection = latest.session?.connection?.token != null
+        val hadConnection = isVerifiedConnection(latest)
         latest = value
         val active = activePresentation()
         app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
-        val connected = value.session?.connection?.token != null
+        val connected = isVerifiedConnection(value)
         if (connected && demoController.isActive) {
             demoController.stop()
         }
         val demoActive = demoController.isActive
         if (!demoActive) {
+            if (!hadConnection && connected && page == R.string.devices) showPage(R.string.ride)
             if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack || page == R.string.vesc_debug)) showPage(R.string.devices)
             if (!connected && page == R.string.ride && value.phase == NativePhase.IDLE) showPage(R.string.devices)
             navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
@@ -562,13 +572,14 @@ class MainActivity : Activity() {
             navigation[R.string.configuration]?.visibility = View.VISIBLE
         }
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
+        moreHeader?.updateSubtitle(moreHeaderSubtitle(active))
         updateNestedToolbar()
         updateNavigation()
         if (resumed) maintainForegroundWork()
     }
 
     private fun activeVehicleNickname(value: BlePresentation = activePresentation()): String? {
-        if (demoController.isActive) return null
+        if (demoController.isActive || !isVerifiedConnection(value)) return null
         val id = value.session?.connection?.token?.platformIdentifier
             ?: value.selectedVehicleIdentifier
             ?: return null
@@ -610,6 +621,7 @@ class MainActivity : Activity() {
             }
             updateNestedToolbar()
             updateNavigation()
+            moreHeader?.updateSubtitle(moreHeaderSubtitle(state.presentation))
         } else {
             activeDemoAlarmToken = null
             activeDemoAlarmState = null
@@ -623,7 +635,7 @@ class MainActivity : Activity() {
             }
             loadedDisplayVehicle = null
             failedDisplayVehicle = null
-            val connected = latest.session?.connection?.token != null
+            val connected = isVerifiedConnection(latest)
             if (!connected && latest.selectedVehicleIdentifier == null) {
                 ride.resetDisplayPreferences()
             }
@@ -645,6 +657,7 @@ class MainActivity : Activity() {
         if (!demoController.isActive) {
             renderTuneContext(latest)
             ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
+            moreHeader?.updateSubtitle(moreHeaderSubtitle(latest))
         }
     }
 
@@ -1012,8 +1025,8 @@ class MainActivity : Activity() {
                     this,
                     app.music,
                     onOpenSettings = { showPage(R.string.music_settings) },
-                    onHidePlayer = { setMusicHidden(true); showPage(musicReturnPage) },
-                    onDone = { showPage(musicReturnPage) },
+                    onHidePlayer = { setMusicHidden(true); showPage(resolveSessionReturnPage(musicReturnPage)) },
+                    onDone = { showPage(resolveSessionReturnPage(musicReturnPage)) },
                     onRequestListenerAccess = { startActivity(app.music.notificationListenerSettingsIntent()) },
                     onChooseSoundCloud = { soundCloudReturnPage = R.string.music; showPage(R.string.music_soundcloud_brand) },
                     useInlineSettings = true,
@@ -1030,13 +1043,33 @@ class MainActivity : Activity() {
             R.string.music_soundcloud_brand -> {
                 val panel = AndroidSoundCloudPanel(this, app.soundCloudMusic)
                 soundCloud = panel
-                addPanel(id, ScrollView(this).apply {
+                val scroll = ScrollView(this).apply {
                     isFillViewport = true
                     addView(
                         panel,
                         FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                     )
-                })
+                }
+                val settingsBar = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(HorizonChromeColors.CANVAS)
+                    setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8))
+                    addView(
+                        HorizonScreenChrome.buildSecondaryButton(
+                            this@MainActivity,
+                            getString(R.string.music_settings),
+                            tag = "music.open-settings",
+                        ) { showPage(R.string.music_settings) },
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                    )
+                }
+                val container = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(HorizonChromeColors.CANVAS)
+                    addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                    addView(settingsBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                }
+                addPanel(id, container)
             }
             else -> return
         }
@@ -1076,8 +1109,17 @@ class MainActivity : Activity() {
             morePanelInitialized = true
             container.removeAllViews()
             container.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
-            val vehicle = activeVehicleNickname()?.takeIf(String::isNotBlank) ?: getString(R.string.devices)
-            container.addView(HorizonScreenChrome.buildHeader(this, getString(R.string.more), vehicle, HorizonHeaderStyle.ROOT),
+            val header = HorizonScreenChrome.buildHeader(
+                this,
+                getString(R.string.more),
+                moreHeaderSubtitle(),
+                HorizonHeaderStyle.ROOT,
+            ).apply {
+                tag = "more.header"
+                subtitleView.tag = "more.header.subtitle"
+            }
+            moreHeader = header
+            container.addView(header,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) })
             container.addView(ui.space(12))
 
@@ -1132,6 +1174,8 @@ class MainActivity : Activity() {
             container.addView(results, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             renderMoreResults()
         }
+        moreHeader?.updateSubtitle(moreHeaderSubtitle())
+        updateMoreMusicSubtitle(app.music.latestPresentation)
         val targetScrollY = moreScrollY
         if (targetScrollY > 0) {
             scroll.post { scroll.scrollTo(0, targetScrollY) }
@@ -1229,7 +1273,11 @@ class MainActivity : Activity() {
                 setPadding(ui.dp(12), 0, ui.dp(8), 0)
                 addView(ui.text(title, 16f, true))
                 if (subtitle != null) {
-                    addView(ui.text(subtitle, 13f, false, ui.muted), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
+                    val subtitleView = ui.text(subtitle, 13f, false, ui.muted).apply {
+                        if (spec.isMusic) tag = "more.music.subtitle"
+                    }
+                    if (spec.isMusic) moreMusicSubtitleView = subtitleView
+                    addView(subtitleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
                 }
             }
             addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1244,6 +1292,7 @@ class MainActivity : Activity() {
         results.removeAllViews()
         restoreMusicRow = null
         restoreMusicDivider = null
+        moreMusicSubtitleView = null
 
         val query = moreSearchQuery.trim()
         val quickTileSpecs = listOf(
@@ -1286,6 +1335,7 @@ class MainActivity : Activity() {
             results.addView(ui.space(18))
         }
 
+        val musicSubtitle = moreMusicSubtitle()
         val primaryRows = listOf(
             MoreListRowSpec(
                 tag = "more.garage",
@@ -1302,6 +1352,7 @@ class MainActivity : Activity() {
                 symbol = CutoutSymbol.MUSIC,
                 keywords = listOf("music", "player", "history", "spotify", "soundcloud", "apple", "audio", "listening"),
                 isMusic = true,
+                subtitleOverride = musicSubtitle,
                 onClick = {
                     setMusicHidden(false)
                     musicReturnPage = R.string.more
@@ -1365,7 +1416,7 @@ class MainActivity : Activity() {
         )
 
         val matchingPrimary = primaryRows.filter {
-            moreMatches(query, getString(it.titleRes), it.subtitleRes?.let(::getString), it.keywords)
+            moreMatches(query, it.titleOverride ?: getString(it.titleRes), it.subtitleOverride ?: it.subtitleRes?.let(::getString), it.keywords)
         }
         val matchingSecondary = secondaryRows.filter {
             moreMatches(query, it.titleOverride ?: getString(it.titleRes), it.subtitleOverride ?: it.subtitleRes?.let(::getString), it.keywords)
@@ -1444,15 +1495,15 @@ class MainActivity : Activity() {
                 return
             }
         }
-        val hasActiveSession = demoController.isActive || latest.session?.connection?.token != null
+        val hasActiveSession = demoController.isActive || isVerifiedConnection(latest)
         when (page) {
-            R.string.phone_alarm_title -> showPage(alarmReturnPage)
-            R.string.watches_title -> showPage(watchReturnPage)
+            R.string.phone_alarm_title -> showPage(resolveSessionReturnPage(alarmReturnPage))
+            R.string.watches_title -> showPage(resolveSessionReturnPage(watchReturnPage))
             R.string.music_soundcloud_brand -> {
                 if (soundCloudReturnPage == R.string.music) {
                     showPageInternal(R.string.music, allowSoundCloudRedirect = false)
                 } else {
-                    showPage(soundCloudReturnPage)
+                    showPage(resolveSessionReturnPage(soundCloudReturnPage))
                 }
             }
             R.string.music_settings -> showPage(R.string.music)
@@ -1465,7 +1516,7 @@ class MainActivity : Activity() {
                         showPage(R.string.music)
                     }
                 } else {
-                    showPage(musicReturnPage)
+                    showPage(resolveSessionReturnPage(musicReturnPage))
                 }
             }
             R.string.pack, R.string.vesc_debug -> showPage(R.string.configuration)
@@ -1479,9 +1530,66 @@ class MainActivity : Activity() {
     }
     internal fun backFromHorizonHeader() = navigateBack()
 
+    private fun resolveSessionReturnPage(target: Int): Int =
+        if (!demoController.isActive && !isVerifiedConnection(latest) &&
+            target in setOf(R.string.ride, R.string.configuration, R.string.pack, R.string.vesc_debug)
+        ) {
+            R.string.devices
+        } else {
+            target
+        }
+
+    private fun moreHeaderSubtitle(value: BlePresentation = activePresentation()): String {
+        if (demoController.isActive) {
+            val model = latestDemoState?.presentation?.session?.identity?.model?.trim()?.takeIf(String::isNotBlank)
+            if (model != null) return model
+            return when (demoController.activeProfile()) {
+                MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE -> getString(R.string.demo_profile_euc)
+                MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD -> getString(R.string.demo_profile_eskate)
+                MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD -> getString(R.string.demo_profile_vesc)
+                MobileDemoVehicleProfileDto.ELECTRIC_SCOOTER -> getString(R.string.demo_profile_scooter)
+                MobileDemoVehicleProfileDto.ELECTRIC_BIKE -> getString(R.string.demo_profile_ebike)
+                MobileDemoVehicleProfileDto.ELECTRIC_MOTORCYCLE -> getString(R.string.demo_profile_emoto)
+                null -> getString(R.string.tune_disconnected_subtitle)
+            }
+        }
+        if (!isVerifiedConnection(value)) return getString(R.string.tune_disconnected_subtitle)
+        val id = value.session?.connection?.token?.platformIdentifier
+        return activeVehicleNickname(value)
+            ?: value.session?.identity?.model?.trim()?.takeIf(String::isNotBlank)
+            ?: id?.let { target -> value.devices.firstOrNull { it.id == target }?.name?.trim()?.takeIf(String::isNotBlank) }
+            ?: id?.let { target -> garageVehiclesById[target]?.displayName?.trim()?.takeIf(String::isNotBlank) }
+            ?: if (value.session?.identity?.protocol == MobileProtocolFamilyDto.VESC) {
+                getString(R.string.ride_vesc_default_title)
+            } else {
+                getString(R.string.find_pev)
+            }
+    }
+
+    private fun moreMusicSubtitle(value: AndroidMusicPresentation = app.music.latestPresentation): String {
+        val snapshot = if (musicHidden) null else value.snapshot?.takeIf { it.provider == value.selectedProvider }
+        snapshot?.item?.title?.takeIf(String::isNotBlank)?.let { return it }
+        if (snapshot != null && snapshot.provider != MobileMusicProviderDto.SOUND_CLOUD &&
+            snapshot.state in setOf(
+                MobileMusicPlaybackStateDto.PLAYING,
+                MobileMusicPlaybackStateDto.PAUSED,
+                MobileMusicPlaybackStateDto.BUFFERING,
+                MobileMusicPlaybackStateDto.INTERRUPTED,
+            )
+        ) {
+            return ui.label(musicPlaybackTitleKey(snapshot.state))
+        }
+        return value.selectedProvider.providerTitle(this)
+    }
+
+    private fun updateMoreMusicSubtitle(value: AndroidMusicPresentation = app.music.latestPresentation) {
+        moreMusicSubtitleView?.text = moreMusicSubtitle(value)
+    }
+
     private fun setMusicHidden(hidden: Boolean) {
         musicHidden = hidden; preferences.edit().putBoolean("music.hidden", hidden).apply()
         updateCompactPlayer(app.music.latestPresentation)
+        updateMoreMusicSubtitle(app.music.latestPresentation)
         updateMusicRestoreAction()
     }
     private fun updateMusicRestoreAction() {
@@ -1490,7 +1598,7 @@ class MainActivity : Activity() {
         restoreMusicDivider?.visibility = visibility
     }
     private fun updateCompactPlayer(value: AndroidMusicPresentation) {
-        compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page in setOf(R.string.ride, R.string.map)) View.VISIBLE else View.GONE
+        compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page in COMPACT_PLAYER_PAGES) View.VISIBLE else View.GONE
     }
     private fun applyWindowPadding() {
         val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
@@ -1527,7 +1635,7 @@ class MainActivity : Activity() {
         navParams?.setMargins(0, 0, 0, 0)
         bottomNavigation.layoutParams = navParams
 
-        val connectedNavigation = demoController.isActive || latest.session?.connection?.token != null
+        val connectedNavigation = demoController.isActive || isVerifiedConnection(latest)
         val visibleIds = if (connectedNavigation) {
             listOf(R.string.ride, R.string.map, R.string.configuration, R.string.more)
         } else {
@@ -1577,7 +1685,7 @@ class MainActivity : Activity() {
         isClickable = true; isFocusable = true; contentDescription = getString(id)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         setOnClickListener {
-            if (id == R.string.ride && !demoController.isActive && latest.session?.connection?.token == null) showPage(R.string.devices)
+            if (id == R.string.ride && !demoController.isActive && !isVerifiedConnection(latest)) showPage(R.string.devices)
             else showPage(id)
         }
         accessibilityDelegate = object : View.AccessibilityDelegate() {
@@ -1627,6 +1735,9 @@ class MainActivity : Activity() {
         private const val LOCATION_PERMISSION = 2
         private const val NOTIFICATION_PERMISSION = 3
         private const val BACKGROUND_LOCATION_PERMISSION = 4
+        private val COMPACT_PLAYER_PAGES = setOf(
+            R.string.devices, R.string.ride, R.string.map, R.string.more,
+        )
         private val DEMO_SESSION_PAGES = setOf(
             R.string.ride, R.string.configuration, R.string.pack, R.string.vesc_debug, R.string.phone_alarm_title,
         )

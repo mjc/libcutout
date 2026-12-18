@@ -1571,6 +1571,33 @@ final class MusicIntegrationTests: XCTestCase {
                 clockUncertaintyMs: 5
             )?.historyTransition)
     }
+
+    @MainActor
+    func testMusicPlayerHostViewNavigationStackOwnershipDefaultsToTrueAndAcceptsFalse() {
+        let defaultHost = MusicPlayerHostView(
+            selectedProvider: .appleMusic,
+            nowPlaying: nil,
+            onCommand: { _ in },
+            soundCloudContent: { EmptyView() },
+            settingsContent: { _ in EmptyView() }
+        )
+        XCTAssertTrue(defaultHost.usesOwnNavigationStack)
+        XCTAssertNil(defaultHost.onDone)
+
+        var doneCalled = false
+        let pushedHost = MusicPlayerHostView(
+            selectedProvider: .appleMusic,
+            nowPlaying: nil,
+            usesOwnNavigationStack: false,
+            onCommand: { _ in },
+            onDone: { doneCalled = true },
+            soundCloudContent: { EmptyView() },
+            settingsContent: { _ in EmptyView() }
+        )
+        XCTAssertFalse(pushedHost.usesOwnNavigationStack)
+        pushedHost.onDone?()
+        XCTAssertTrue(doneCalled)
+    }
 }
 
 private func testArtwork(gray: CGFloat) -> MusicArtwork {

@@ -38,4 +38,5 @@
     <string name="battery_estimator_chemistry_lead_acid">Plomo-ácido</string>
     <string name="battery_estimator_details_header">Datos de la batería</string>
     <string name="battery_estimator_moving_hint">Detente para editar los ajustes de batería.</string>
+    <string name="tune_disconnected_subtitle">Ningún vehículo conectado</string>
 </resources>

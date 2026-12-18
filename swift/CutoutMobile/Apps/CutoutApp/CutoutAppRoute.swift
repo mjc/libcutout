@@ -296,7 +296,7 @@ enum CutoutAppRoute: Hashable {
         return primary + [
             PevScreenTab(
                 id: .more, title: localizedAppText("navigation.section.more"),
-                isSelected: self == .more || secondary.contains(where: \.isSelected),
+                isSelected: self == .more || isMoreDestination || secondary.contains(where: \.isSelected),
                 destinationTarget: .more
             )
         ]

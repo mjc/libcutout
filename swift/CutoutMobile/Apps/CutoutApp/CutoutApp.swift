@@ -117,8 +117,8 @@ struct CutoutApp: App {
                 CutoutNavigationCommands(
                     navigationTabs: navigationTabs,
                     currentRoute: currentRoute,
-                    connectionRoute: model.device.selectedConnectionRoute,
-                    protocolFamily: model.device.selectedProtocolFamily,
+                    connectionRoute: model.device.connectionState.connectedSelection?.route,
+                    protocolFamily: model.device.connectionState.connectedSelection?.protocolFamily,
                     navigationPath: $navigationPath,
                     canDisconnect: model.device.connectionState.isConnected,
                     disconnect: {
@@ -227,9 +227,10 @@ struct CutoutApp: App {
     }
 
     private var navigationTabs: [PevScreenTab] {
-        currentRoute.availableNavigationTabs(
-            for: model?.selectedConnectionRoute,
-            protocolFamily: model?.selectedProtocolFamily
+        let connected = model?.device.connectionState.connectedSelection
+        return currentRoute.availableNavigationTabs(
+            for: connected?.route,
+            protocolFamily: connected?.protocolFamily
         )
     }
 }

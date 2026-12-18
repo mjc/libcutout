@@ -63,6 +63,8 @@ extension View {
 struct AppMusicPlayerView: View {
     let model: CutoutAppModel
     var opensSettingsInitially: Bool = false
+    var usesOwnNavigationStack: Bool = true
+    var onDone: (() -> Void)? = nil
     var onOpenSettings: () -> Void = {}
     @State private var showsSoundCloud = false
 
@@ -70,17 +72,20 @@ struct AppMusicPlayerView: View {
         let music = model.music
         MusicPlayerHostView(
             selectedProvider: music.selectedProvider,
-            nowPlaying: music.selectedProvider == .soundCloud ? music.nowPlaying : music.settingsNowPlaying,
+            nowPlaying: music.selectedProvider == .soundCloud ? music.projectedNowPlaying() : music.settingsNowPlaying,
             timeline: music.timelineEvents,
             opensSettingsInitially: opensSettingsInitially,
+            usesOwnNavigationStack: usesOwnNavigationStack,
             onCommand: perform,
             onDismissPlayer: music.dismissPlayer,
+            onDone: onDone,
             soundCloudContent: {
                 SoundCloudPlayerView(player: music.nativeSoundCloud)
             },
             settingsContent: { openPlayer in
                 MusicSettingsView(
-                    nowPlaying: music.selectedProvider == .soundCloud ? music.nowPlaying : music.settingsNowPlaying,
+                    nowPlaying: music.selectedProvider == .soundCloud
+                        ? music.projectedNowPlaying() : music.settingsNowPlaying,
                     selectedProvider: Binding(
                         get: { music.selectedProvider },
                         set: music.selectProvider

@@ -532,6 +532,96 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertFalse(SessionConnectionPhase.scanning.opensRideScreen)
     }
 
+    func testOnlyConnectedSelectionExposesRideNavigationTabs() {
+        let selections = [
+            ConnectionSelection(
+                platformIdentifier: "euc-1",
+                title: "NOSFET Aero",
+                route: .electricUnicycle,
+                protocolFamily: .veteranLeaperkimNosfet
+            ),
+            ConnectionSelection(
+                platformIdentifier: "vesc-1",
+                title: "VESC",
+                route: nil,
+                protocolFamily: .vesc
+            ),
+        ]
+        for selection in selections {
+            let retry = SessionConnectionRetry(
+                platformIdentifier: selection.platformIdentifier,
+                attempt: 1,
+                deadline: MonotonicMilliseconds(0),
+                failure: .connectFailed("timed out")
+            )
+            let nonConnected: [ConnectionState] = [
+                .picker,
+                .identified(selection),
+                .connecting(selection, phase: .discoveringServices),
+                .retrying(selection, retry: retry),
+                .failed(selection, .connectFailed("timed out")),
+            ]
+            for state in nonConnected {
+                XCTAssertNil(state.connectedSelection)
+                for route in [
+                    CutoutAppRoute.devicePicker, .rideMap, .more, .camera, .lighting(.euc),
+                    .rideMapDetail(rideID: "r1"),
+                ] {
+                    let tabs = route.primaryNavigationTabs(
+                        for: state.connectedSelection?.route,
+                        protocolFamily: state.connectedSelection?.protocolFamily
+                    )
+                    XCTAssertEqual(tabs.map(\.id), [.devices, .map, .more])
+                }
+            }
+
+            let connected = ConnectionState.connected(selection).connectedSelection
+            XCTAssertEqual(connected, selection)
+            for route in [CutoutAppRoute.rideMap, .more, .camera, .lighting(.euc)] {
+                let tabs = route.primaryNavigationTabs(
+                    for: connected?.route,
+                    protocolFamily: connected?.protocolFamily
+                )
+                XCTAssertEqual(tabs.map(\.id), [.ride, .map, .tune, .more])
+            }
+        }
+
+        let lastRidePath = CutoutAppRoute.navigationPath(for: .rideMapDetail(rideID: "r1"))
+        let lastRideRoot = CutoutAppRoute.navigationRoot(for: lastRidePath)
+        XCTAssertEqual(lastRideRoot, .rideMap)
+        XCTAssertEqual(
+            lastRideRoot.primaryNavigationTabs(for: nil).filter(\.isSelected).map(\.id),
+            [.map]
+        )
+    }
+
+    func testMoreDestinationsSelectMoreTabAcrossConnectionStates() {
+        let moreDestinations: [CutoutAppRoute] = [
+            .music, .camera, .lighting(.euc), .garage, .watches, .captures, .permissions, .account, .help,
+        ]
+        for route in moreDestinations {
+            XCTAssertTrue(route.preservesNavigationOnConnectionLoss)
+            XCTAssertEqual(CutoutAppRoute.navigationRoot(for: CutoutAppRoute.navigationPath(for: route)), .more)
+
+            let disconnectedTabs = route.primaryNavigationTabs(for: nil)
+            XCTAssertEqual(
+                disconnectedTabs.map(\.id), [.devices, .map, .more], "Unexpected disconnected tabs for \(route)")
+            XCTAssertEqual(
+                disconnectedTabs.filter(\.isSelected).map(\.id), [.more],
+                "Expected More selected when disconnected for \(route)")
+
+            let eucTabs = route.primaryNavigationTabs(for: .electricUnicycle)
+            XCTAssertEqual(eucTabs.map(\.id), [.ride, .map, .tune, .more], "Unexpected EUC tabs for \(route)")
+            XCTAssertEqual(
+                eucTabs.filter(\.isSelected).map(\.id), [.more], "Expected More selected for EUC on \(route)")
+
+            let vescTabs = route.primaryNavigationTabs(for: nil, protocolFamily: .vesc)
+            XCTAssertEqual(vescTabs.map(\.id), [.ride, .map, .tune, .more], "Unexpected VESC tabs for \(route)")
+            XCTAssertEqual(
+                vescTabs.filter(\.isSelected).map(\.id), [.more], "Expected More selected for VESC on \(route)")
+        }
+    }
+
     func testPickerStatusNeverShowsScanningWhenBluetoothIsUnavailableOrScanStateIsMissing() {
         XCTAssertEqual(
             DevicePickerConnectionPresentation(
@@ -1712,6 +1802,67 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertEqual(fake.stateRequests, [state, state])
         XCTAssertNotEqual(reopened.confirmation, .confirmed)
         XCTAssertNil(reopened.confirmedState)
+    }
+
+    @MainActor
+    func testMusicRouteUsesNativeNavigationBar() {
+        XCTAssertTrue(ContentView.usesNativeNavigationBar(.music))
+        XCTAssertTrue(ContentView.usesNativeNavigationBar(.capture))
+        XCTAssertFalse(ContentView.usesNativeNavigationBar(.more))
+    }
+
+    @MainActor
+    func testMoreToolsVehicleSubtitleShowsOnlyConnectedVehicleOrNoVehicleConnected() {
+        let noVehicle = localizedAppText("more.vehicle.none")
+        XCTAssertEqual(noVehicle, "No vehicle connected")
+
+        let selection = ConnectionSelection(
+            platformIdentifier: "wheel-1",
+            title: "  Leaperkim Patton  ",
+            route: .electricUnicycle
+        )
+        let retry = SessionConnectionRetry(
+            platformIdentifier: selection.platformIdentifier,
+            attempt: 1,
+            deadline: MonotonicMilliseconds(0),
+            failure: .connectFailed("timed out")
+        )
+        let disconnectedStates: [ConnectionState] = [
+            .picker,
+            .identified(selection),
+            .connecting(selection, phase: .discoveringServices),
+            .retrying(selection, retry: retry),
+            .failed(selection, .connectFailed("timed out")),
+        ]
+        for state in disconnectedStates {
+            XCTAssertEqual(
+                MoreToolsView.vehicleSubtitle(connectionState: state, nickname: { _ in "My Wheel" }),
+                noVehicle
+            )
+        }
+
+        XCTAssertEqual(
+            MoreToolsView.vehicleSubtitle(connectionState: .connected(selection), nickname: { _ in "  My Wheel  " }),
+            "My Wheel"
+        )
+        XCTAssertEqual(
+            MoreToolsView.vehicleSubtitle(connectionState: .connected(selection), nickname: { _ in "   " }),
+            "Leaperkim Patton"
+        )
+        XCTAssertEqual(
+            MoreToolsView.vehicleSubtitle(connectionState: .connected(selection), nickname: { _ in nil }),
+            "Leaperkim Patton"
+        )
+
+        let blankSelection = ConnectionSelection(
+            platformIdentifier: "wheel-2",
+            title: "   ",
+            route: .electricUnicycle
+        )
+        XCTAssertEqual(
+            MoreToolsView.vehicleSubtitle(connectionState: .connected(blankSelection), nickname: { _ in nil }),
+            noVehicle
+        )
     }
 
 }

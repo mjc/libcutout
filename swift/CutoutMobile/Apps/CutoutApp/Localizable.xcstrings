@@ -22444,7 +22444,8 @@
           }
         }
       }
-    }
+    },
+    "more.vehicle.none": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"No vehicle connected"}},"es":{"stringUnit":{"state":"translated","value":"Ningún vehículo conectado"}}}}
   },
   "version": "1.0"
 }

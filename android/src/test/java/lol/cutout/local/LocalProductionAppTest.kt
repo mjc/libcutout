@@ -26,6 +26,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
@@ -73,6 +74,80 @@ class LocalProductionAppTest : ProductionAppTest() {
 
             assertTrue(checkNotNull(decor.findViewWithTag<View>("navigation.${R.string.devices}")).performClick())
             assertTrue(visibleText(activity, activity.getString(R.string.picker_title)))
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun unverifiedConnectionStatesKeepDevicesTabAndVerifiedOpensRide() {
+        val context = ApplicationProvider.getApplicationContext<CutoutApplication>()
+        val host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            val activity = host.get()
+            val client = context.bluetooth
+            client.observe(null)
+            client.stopScan()
+            shadowOf(activity.mainLooper).idle()
+            val decor = activity.window.decorView
+            val base = productionReplayPresentation()
+            val session = checkNotNull(base.session)
+            checkNotNull(session.connection.token)
+
+            for (readiness in listOf(
+                MobileConnectionReadinessDto.PENDING,
+                MobileConnectionReadinessDto.FAILED,
+                MobileConnectionReadinessDto.RECORD_ONLY,
+                MobileConnectionReadinessDto.CONFLICTED,
+                MobileConnectionReadinessDto.DISCONNECTED,
+            )) {
+                activity.render(
+                    base.copy(
+                        session = session.copy(
+                            connection = session.connection.copy(readiness = readiness),
+                        ),
+                    ),
+                )
+                shadowOf(activity.mainLooper).idle()
+                assertNotNull("Expected Devices tab for $readiness", decor.findViewWithTag<View>("navigation.${R.string.devices}"))
+                assertNull("Unexpected Ride tab for $readiness", decor.findViewWithTag<View>("navigation.${R.string.ride}"))
+                assertNull("Unexpected Tune tab for $readiness", decor.findViewWithTag<View>("navigation.${R.string.configuration}"))
+                assertTrue(checkNotNull(decor.findViewWithTag<View>(R.string.devices)).isShown)
+            }
+
+            // Even after navigating to More while FAILED, the bottom-left tab stays Devices.
+            clickDescription(activity, activity.getString(R.string.more))
+            shadowOf(activity.mainLooper).idle()
+            assertNotNull(decor.findViewWithTag<View>("navigation.${R.string.devices}"))
+            assertNull(decor.findViewWithTag<View>("navigation.${R.string.ride}"))
+            assertNull(decor.findViewWithTag<View>("navigation.${R.string.configuration}"))
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("navigation.${R.string.devices}")).performClick())
+            shadowOf(activity.mainLooper).idle()
+
+            activity.render(
+                base.copy(
+                    session = session.copy(
+                        connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
+                    ),
+                ),
+            )
+            shadowOf(activity.mainLooper).idle()
+            assertNull(decor.findViewWithTag<View>("navigation.${R.string.devices}"))
+            assertNotNull(decor.findViewWithTag<View>("navigation.${R.string.ride}"))
+            assertNotNull(decor.findViewWithTag<View>("navigation.${R.string.configuration}"))
+            assertTrue(checkNotNull(decor.findViewWithTag<View>(R.string.ride)).isShown)
+
+            activity.render(
+                base.copy(
+                    session = session.copy(
+                        connection = session.connection.copy(readiness = MobileConnectionReadinessDto.FAILED),
+                    ),
+                ),
+            )
+            shadowOf(activity.mainLooper).idle()
+            assertNotNull(decor.findViewWithTag<View>("navigation.${R.string.devices}"))
+            assertNull(decor.findViewWithTag<View>("navigation.${R.string.ride}"))
+            assertTrue(checkNotNull(decor.findViewWithTag<View>(R.string.devices)).isShown)
         } finally {
             host.pause().stop().destroy()
         }

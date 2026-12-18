@@ -4362,6 +4362,29 @@ final class CutoutAppModelTests: XCTestCase {
             !model.liveRide.displayPoints.isEmpty
         }
     }
+
+    @MainActor
+    func testAppMusicPlayerViewNavigationStackOwnershipDefaultsToTrueAndAcceptsFalse() throws {
+        let suiteName = "CutoutAppModelTests.musicNavStack.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver, selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults))
+
+        let sheetPlayer = AppMusicPlayerView(model: model)
+        XCTAssertTrue(sheetPlayer.usesOwnNavigationStack)
+        XCTAssertNil(sheetPlayer.onDone)
+
+        var doneCalled = false
+        let pushedPlayer = AppMusicPlayerView(
+            model: model,
+            usesOwnNavigationStack: false,
+            onDone: { doneCalled = true }
+        )
+        XCTAssertFalse(pushedPlayer.usesOwnNavigationStack)
+        pushedPlayer.onDone?()
+        XCTAssertTrue(doneCalled)
+    }
 }
 
 @MainActor

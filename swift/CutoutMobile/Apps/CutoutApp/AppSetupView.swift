@@ -248,7 +248,8 @@ struct AppSetupView: View {
                 case .music:
                     let music = model.music
                     MusicSettingsView(
-                        nowPlaying: music.selectedProvider == .soundCloud ? music.nowPlaying : music.settingsNowPlaying,
+                        nowPlaying: music.selectedProvider == .soundCloud
+                            ? music.projectedNowPlaying() : music.settingsNowPlaying,
                         selectedProvider: Binding(
                             get: { music.selectedProvider },
                             set: music.selectProvider

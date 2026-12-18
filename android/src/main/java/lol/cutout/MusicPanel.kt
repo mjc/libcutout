@@ -481,6 +481,7 @@ class MusicSettingsPanel(
         setBackgroundColor(HorizonChromeColors.CANVAS)
         tag = "music.settings.screen"
         addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        render(client.latestPresentation)
         client.refreshHistory()
     }
 
@@ -913,7 +914,7 @@ internal fun MobileMusicPlaybackStateDto.settingsStateLabel(): Int = when (this)
     MobileMusicPlaybackStateDto.STALE -> R.string.music_state_stale
 }
 
-private fun MobileMusicProviderDto.providerTitle(context: Context): String = when (this) {
+internal fun MobileMusicProviderDto.providerTitle(context: Context): String = when (this) {
     MobileMusicProviderDto.APPLE_MUSIC -> context.getString(R.string.music_apple_music)
     MobileMusicProviderDto.SPOTIFY -> context.getString(R.string.music_spotify)
     MobileMusicProviderDto.SOUND_CLOUD -> context.getString(R.string.music_soundcloud)

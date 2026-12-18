@@ -467,8 +467,9 @@ public struct MusicExpandedPlayer: View {
     }
 }
 
-/// Unified sheet container that hosts the active provider player, disconnected
-/// state, and Music Settings inside a single navigation stack.
+/// Unified container that hosts the active provider player, disconnected
+/// state, and Music Settings inside its own navigation stack when presented
+/// as a sheet, or inside the caller's navigation stack when pushed.
 public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View>: View {
     @Environment(\.dismiss) private var dismiss
     public let selectedProvider: MobileMusicProviderDto
@@ -476,7 +477,9 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
     public let timeline: [MobileMusicRideEventDto]
     public let onCommand: (MobileMusicCommandDto) -> Void
     public let onDismissPlayer: (() -> Void)?
+    public let onDone: (() -> Void)?
     public let opensSettingsInitially: Bool
+    public let usesOwnNavigationStack: Bool
     private let soundCloudContent: () -> SoundCloudContent
     private let settingsContent: (_ openPlayer: @escaping () -> Void) -> SettingsContent
 
@@ -487,8 +490,10 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
         nowPlaying: MusicNowPlaying?,
         timeline: [MobileMusicRideEventDto] = [],
         opensSettingsInitially: Bool = false,
+        usesOwnNavigationStack: Bool = true,
         onCommand: @escaping (MobileMusicCommandDto) -> Void,
         onDismissPlayer: (() -> Void)? = nil,
+        onDone: (() -> Void)? = nil,
         @ViewBuilder soundCloudContent: @escaping () -> SoundCloudContent,
         @ViewBuilder settingsContent: @escaping (_ openPlayer: @escaping () -> Void) -> SettingsContent
     ) {
@@ -496,146 +501,164 @@ public struct MusicPlayerHostView<SettingsContent: View, SoundCloudContent: View
         self.nowPlaying = nowPlaying
         self.timeline = timeline.listeningHistoryEvents
         self.opensSettingsInitially = opensSettingsInitially
+        self.usesOwnNavigationStack = usesOwnNavigationStack
         self.onCommand = onCommand
         self.onDismissPlayer = onDismissPlayer
+        self.onDone = onDone
         self.soundCloudContent = soundCloudContent
         self.settingsContent = settingsContent
         _showsSettings = State(initialValue: opensSettingsInitially)
     }
 
     public var body: some View {
-        NavigationStack {
-            Group {
-                if selectedProvider == .soundCloud {
-                    soundCloudContent()
-                        .safeAreaInset(edge: .bottom) {
-                            HorizonSecondaryButton(pevLocalizedText("music.settings.open")) {
-                                showsSettings = true
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(RideHorizonTheme.canvas)
-                            .accessibilityIdentifier("music.open-settings")
-                        }
-                } else if let nowPlaying {
-                    List {
-                        Section {
-                            MusicExpandedHero(nowPlaying: nowPlaying)
-                            if !nowPlaying.availableTransportCommands.isEmpty {
-                                MusicTransportControls(nowPlaying: nowPlaying, onCommand: onCommand)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            if let url = nowPlaying.spotifyContentURL {
-                                Link(destination: url) {
-                                    Label(
-                                        pevLocalizedText("music.spotify.content_link"),
-                                        systemImage: "arrow.up.forward.app"
-                                    )
-                                }
-                                .accessibilityIdentifier("music.spotify-content-link")
-                            } else if nowPlaying.isCommandAvailable(.openProvider) {
-                                Button(action: { onCommand(.openProvider) }) {
-                                    Label(
-                                        pevLocalizedText("music.open_named_provider", nowPlaying.providerName),
-                                        systemImage: "arrow.up.forward.app"
-                                    )
-                                }
-                                .accessibilityIdentifier("music.open-provider")
-                            } else {
-                                Text(nowPlaying.providerName)
-                                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                            }
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparatorTint(RideHorizonTheme.divider)
-                        Section {
-                            Button {
-                                showsSettings = true
-                            } label: {
-                                Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
-                            }
-                            .accessibilityIdentifier("music.open-settings")
-                            if let onDismissPlayer {
-                                Button {
-                                    onDismissPlayer()
-                                    dismiss()
-                                } label: {
-                                    Label(pevLocalizedText("music.hide"), systemImage: "eye.slash")
-                                }
-                                .accessibilityIdentifier("music.hide")
-                            }
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparatorTint(RideHorizonTheme.divider)
-                        if !timeline.isEmpty {
-                            Section(pevLocalizedText("music.timeline.title")) {
-                                MusicTimelineRows(events: timeline)
-                            }
-                            .listRowBackground(Color.clear)
-                            .listRowSeparatorTint(RideHorizonTheme.divider)
-                        }
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .background(RideHorizonTheme.canvas)
-                    .foregroundStyle(RideHorizonTheme.ink)
-                    .navigationTitle(pevLocalizedText("music.expand"))
-                } else {
-                    List {
-                        Section(selectedProvider.title) {
-                            Text(pevLocalizedText("music.state.not_connected"))
-                                .foregroundStyle(RideHorizonTheme.mutedInk)
-                                .accessibilityIdentifier("music.player.not-connected")
-                            if selectedProvider == .spotify {
-                                Button(pevLocalizedText("music.play")) { onCommand(.play) }
-                                    .accessibilityIdentifier("music.play")
-                            }
-                            Button(pevLocalizedText("music.open_named_provider", selectedProvider.title)) {
-                                onCommand(.openProvider)
-                            }
-                            .accessibilityIdentifier("music.open-provider")
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparatorTint(RideHorizonTheme.divider)
-                        Section {
-                            Button {
-                                showsSettings = true
-                            } label: {
-                                Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
-                            }
-                            .accessibilityIdentifier("music.open-settings")
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparatorTint(RideHorizonTheme.divider)
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .background(RideHorizonTheme.canvas)
-                    .foregroundStyle(RideHorizonTheme.ink)
-                    .navigationTitle(pevLocalizedText("music.settings.title"))
+        Group {
+            if usesOwnNavigationStack {
+                NavigationStack {
+                    hostContent
                 }
-            }
-            .navigationDestination(isPresented: $showsSettings) {
-                settingsContent { showsSettings = false }
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            doneButton
-                        }
-                    }
-            }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    doneButton
-                }
+            } else {
+                hostContent
             }
         }
         .tint(RideHorizonTheme.peach)
     }
 
-    private var doneButton: some View {
-        Button {
+    private var hostContent: some View {
+        Group {
+            if selectedProvider == .soundCloud {
+                soundCloudContent()
+                    .safeAreaInset(edge: .bottom) {
+                        HorizonSecondaryButton(pevLocalizedText("music.settings.open")) {
+                            showsSettings = true
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(RideHorizonTheme.canvas)
+                        .accessibilityIdentifier("music.open-settings")
+                    }
+            } else if let nowPlaying {
+                List {
+                    Section {
+                        MusicExpandedHero(nowPlaying: nowPlaying)
+                        if !nowPlaying.availableTransportCommands.isEmpty {
+                            MusicTransportControls(nowPlaying: nowPlaying, onCommand: onCommand)
+                                .frame(maxWidth: .infinity)
+                        }
+                        if let url = nowPlaying.spotifyContentURL {
+                            Link(destination: url) {
+                                Label(
+                                    pevLocalizedText("music.spotify.content_link"),
+                                    systemImage: "arrow.up.forward.app"
+                                )
+                            }
+                            .accessibilityIdentifier("music.spotify-content-link")
+                        } else if nowPlaying.isCommandAvailable(.openProvider) {
+                            Button(action: { onCommand(.openProvider) }) {
+                                Label(
+                                    pevLocalizedText("music.open_named_provider", nowPlaying.providerName),
+                                    systemImage: "arrow.up.forward.app"
+                                )
+                            }
+                            .accessibilityIdentifier("music.open-provider")
+                        } else {
+                            Text(nowPlaying.providerName)
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
+                    Section {
+                        Button {
+                            showsSettings = true
+                        } label: {
+                            Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
+                        }
+                        .accessibilityIdentifier("music.open-settings")
+                        if let onDismissPlayer {
+                            Button {
+                                onDismissPlayer()
+                                finish()
+                            } label: {
+                                Label(pevLocalizedText("music.hide"), systemImage: "eye.slash")
+                            }
+                            .accessibilityIdentifier("music.hide")
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
+                    if !timeline.isEmpty {
+                        Section(pevLocalizedText("music.timeline.title")) {
+                            MusicTimelineRows(events: timeline)
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparatorTint(RideHorizonTheme.divider)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(RideHorizonTheme.canvas)
+                .foregroundStyle(RideHorizonTheme.ink)
+                .navigationTitle(pevLocalizedText("music.expand"))
+            } else {
+                List {
+                    Section(selectedProvider.title) {
+                        Text(pevLocalizedText("music.state.not_connected"))
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                            .accessibilityIdentifier("music.player.not-connected")
+                        if selectedProvider == .spotify {
+                            Button(pevLocalizedText("music.play")) { onCommand(.play) }
+                                .accessibilityIdentifier("music.play")
+                        }
+                        Button(pevLocalizedText("music.open_named_provider", selectedProvider.title)) {
+                            onCommand(.openProvider)
+                        }
+                        .accessibilityIdentifier("music.open-provider")
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
+                    Section {
+                        Button {
+                            showsSettings = true
+                        } label: {
+                            Label(pevLocalizedText("music.settings.open"), systemImage: "gearshape")
+                        }
+                        .accessibilityIdentifier("music.open-settings")
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(RideHorizonTheme.divider)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(RideHorizonTheme.canvas)
+                .foregroundStyle(RideHorizonTheme.ink)
+                .navigationTitle(pevLocalizedText("music.expand"))
+            }
+        }
+        .navigationDestination(isPresented: $showsSettings) {
+            settingsContent { showsSettings = false }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        doneButton
+                    }
+                }
+        }
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                doneButton
+            }
+        }
+    }
+
+    private func finish() {
+        if let onDone {
+            onDone()
+        } else {
             dismiss()
-        } label: {
+        }
+    }
+
+    private var doneButton: some View {
+        Button(action: finish) {
             Text(pevLocalizedText("music.done"))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())

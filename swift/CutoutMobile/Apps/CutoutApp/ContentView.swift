@@ -304,11 +304,12 @@ struct ContentView: View {
     }
 
     private func selectTarget(_ target: PevNavigationTarget) {
+        let connected = model.device.connectionState.connectedSelection
         navigate(
             to: route.destination(
                 forNavigationTarget: target,
-                connectionRoute: model.device.selectedConnectionRoute,
-                protocolFamily: model.device.selectedProtocolFamily
+                connectionRoute: connected?.route,
+                protocolFamily: connected?.protocolFamily
             ))
     }
 
@@ -361,22 +362,23 @@ struct ContentView: View {
             contrast: colorSchemeContrast
         )
         let horizonTabActive = isHorizonRideTabActive
+        let connected = model.device.connectionState.connectedSelection
         let tabs = TabView(selection: tabSelection) {
             ForEach(availableTabs) { tab in
                 if let tabRoute = rootRoute.destination(
                     for: tab,
-                    connectionRoute: model.device.selectedConnectionRoute,
-                    protocolFamily: model.device.selectedProtocolFamily
+                    connectionRoute: connected?.route,
+                    protocolFamily: connected?.protocolFamily
                 ) {
                     Tab(value: tab.id) {
                         NavigationStack(path: stackNavigationPath(for: tabRoute)) {
                             destinationSurface(for: tabRoute)
                                 .navigationDestination(for: CutoutAppRoute.self) { destination in
                                     destinationContent(for: destination)
-                                        .navigationBarBackButtonHidden(!usesNativeNavigationBar(destination))
+                                        .navigationBarBackButtonHidden(!Self.usesNativeNavigationBar(destination))
                                         #if os(iOS)
                                             .toolbarVisibility(
-                                                usesNativeNavigationBar(destination) ? .visible : .hidden,
+                                                Self.usesNativeNavigationBar(destination) ? .visible : .hidden,
                                                 for: .navigationBar
                                             )
                                         #endif
@@ -503,19 +505,19 @@ struct ContentView: View {
         }
     #endif
 
-    private func usesNativeNavigationBar(_ destination: CutoutAppRoute) -> Bool {
+    static func usesNativeNavigationBar(_ destination: CutoutAppRoute) -> Bool {
         switch destination {
-        case .capture:
+        case .capture, .music:
             true
         case .devicePicker, .more, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug, .camera, .rideMap,
-            .rideMapDetail, .garage, .watches, .music, .captures, .permissions, .account, .help:
+            .rideMapDetail, .garage, .watches, .captures, .permissions, .account, .help:
             false
         }
     }
 
     @ViewBuilder
     private func destinationContent(for destination: CutoutAppRoute) -> some View {
-        if usesNativeNavigationBar(destination) {
+        if Self.usesNativeNavigationBar(destination) {
             routedContent(for: destination)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(RideHorizonTheme.canvas.ignoresSafeArea())
@@ -650,10 +652,11 @@ struct ContentView: View {
                     pushRoute(.music)
                 },
                 onOpenLighting: {
+                    let connected = model.device.connectionState.connectedSelection
                     let lightingDestination = destination.destination(
                         forNavigationTarget: .lighting,
-                        connectionRoute: model.device.selectedConnectionRoute,
-                        protocolFamily: model.device.selectedProtocolFamily
+                        connectionRoute: connected?.route,
+                        protocolFamily: connected?.protocolFamily
                     )
                     pushRoute(lightingDestination)
                 },
@@ -678,7 +681,8 @@ struct ContentView: View {
                     }
                 },
                 returnToRide: {
-                    let rideRoute = CutoutAppRoute.rideShell(for: model.device.selectedConnectionRoute)
+                    let rideRoute = CutoutAppRoute.rideShell(
+                        for: model.device.connectionState.connectedSelection?.route)
                     navigate(to: rideRoute)
                 }
             )
@@ -749,13 +753,17 @@ struct ContentView: View {
                 },
                 startDemo: { profile in
                     model.startDemoSession(profile: profile)
-                    navigate(to: CutoutAppRoute.rideShell(for: model.device.selectedConnectionRoute))
+                    navigate(to: CutoutAppRoute.rideShell(for: model.device.connectionState.connectedSelection?.route))
                 }
             )
         case .watches:
             WatchCompanionSettingsView(model: model)
         case .music:
-            AppMusicPlayerView(model: model)
+            AppMusicPlayerView(
+                model: model,
+                usesOwnNavigationStack: false,
+                onDone: { closeNestedDestination() }
+            )
         case .captures:
             BluetoothCapturesView(model: model)
         case .permissions:
@@ -788,7 +796,7 @@ struct ContentView: View {
                 },
                 startDemo: { profile in
                     model.startDemoSession(profile: profile)
-                    navigate(to: CutoutAppRoute.rideShell(for: model.device.selectedConnectionRoute))
+                    navigate(to: CutoutAppRoute.rideShell(for: model.device.connectionState.connectedSelection?.route))
                 },
                 lastSavedRide: model.lastSavedRide,
                 lastSavedRideThumbnails: model.lastSavedRide.flatMap {
@@ -811,7 +819,7 @@ struct ContentView: View {
                 },
                 onOpenGarage: { pushRoute(.garage) },
                 onOpenLastRide: { rideID in
-                    pushRoute(.rideMapDetail(rideID: rideID))
+                    navigate(to: .rideMapDetail(rideID: rideID))
                 },
                 onOpenPermissions: {
                     pushRoute(.permissions)
@@ -864,16 +872,17 @@ struct ContentView: View {
     }
 
     private var availableTabs: [PevScreenTab] {
-        rootRoute.primaryNavigationTabs(
-            for: model.device.selectedConnectionRoute,
-            protocolFamily: model.device.selectedProtocolFamily
+        let connected = model.device.connectionState.connectedSelection
+        return rootRoute.primaryNavigationTabs(
+            for: connected?.route,
+            protocolFamily: connected?.protocolFamily
         )
     }
 
     private var tabSelection: Binding<PevScreenTabID> {
         Binding(
             get: {
-                availableTabs.first(where: \.isSelected)?.id ?? .ride
+                availableTabs.first(where: \.isSelected)?.id ?? availableTabs.first?.id ?? .devices
             },
             set: { selectedID in
                 guard selectedID != availableTabs.first(where: \.isSelected)?.id else { return }
@@ -890,10 +899,11 @@ struct ContentView: View {
             let selectedTab = availableTabs.first(where: \.isSelected),
             selectedTab.id == .ride
         else { return false }
+        let connected = model.device.connectionState.connectedSelection
         let tabDestination = rootRoute.destination(
             for: selectedTab,
-            connectionRoute: model.device.selectedConnectionRoute,
-            protocolFamily: model.device.selectedProtocolFamily
+            connectionRoute: connected?.route,
+            protocolFamily: connected?.protocolFamily
         )
         switch tabDestination {
         case .eucRide:
@@ -945,7 +955,7 @@ extension PevScreenTabID {
     }
 }
 
-private struct MoreToolsView: View {
+struct MoreToolsView: View {
     let model: CutoutAppModel
     @Binding var searchText: String
     @Binding var scrollPosition: ScrollPosition
@@ -977,15 +987,27 @@ private struct MoreToolsView: View {
         var id: String { rawValue }
     }
 
-    private var vehicleSubtitle: String? {
-        if let title = model.selectedRideTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-            return title
+    static func vehicleSubtitle(
+        connectionState: ConnectionState,
+        nickname: (String) -> String?
+    ) -> String {
+        guard let connected = connectionState.connectedSelection else {
+            return localizedAppText("more.vehicle.none")
         }
-        if let first = model.garageVehicles.first {
-            let nickname = first.nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return (nickname?.isEmpty == false ? nickname : nil) ?? first.displayName
+        if let nickname = nickname(connected.platformIdentifier)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !nickname.isEmpty
+        {
+            return nickname
         }
-        return nil
+        let title = connected.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? localizedAppText("more.vehicle.none") : title
+    }
+
+    private var vehicleSubtitle: String {
+        Self.vehicleSubtitle(
+            connectionState: model.device.connectionState,
+            nickname: { model.garageNickname(for: $0) }
+        )
     }
 
     private var normalizedQuery: String {
@@ -1086,7 +1108,7 @@ private struct MoreToolsView: View {
                 HorizonScreenHeader(
                     style: .root(brandTitle: "Cutout"),
                     title: localizedAppText("navigation.section.more"),
-                    subtitle: vehicleSubtitle ?? ""
+                    subtitle: vehicleSubtitle
                 )
                 .id("more.header")
                 .accessibilityIdentifier("dashboard.top.navigation")
