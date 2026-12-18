@@ -32,6 +32,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
@@ -125,10 +126,19 @@ class MainActivity : Activity() {
     private var moreSearchInput: EditText? = null
     private var moreSearchClear: View? = null
     private var moreResultsContainer: LinearLayout? = null
+    private var moreRecordOnConnectSwitch: Switch? = null
+    private var bindingMoreRecordOnConnect = false
+    private var autoConnectEnabled = true
+    private var permitsAutoConnect = true
+    private var autoConnectAttemptedId: String? = null
+    private var wasScanning = false
+    private var recordOnConnectEnabled: Boolean? = null
+    private var recordOnConnectBusy = false
     private var loadedDisplayVehicle: ActiveDisplayVehicle? = null
     private var failedDisplayVehicle: ActiveDisplayVehicle? = null
     private var restoreMusicRow: View? = null
     private var restoreMusicDivider: View? = null
+    private var garageVehicles: List<MobileGarageVehicleDto> = emptyList()
     private var garageVehiclesById: Map<String, MobileGarageVehicleDto> = emptyMap()
     private var garageSnapshotRecorder: MobileGarageSnapshotRecorder? = null
     private var garageSessionMaybeActive = false
@@ -152,6 +162,7 @@ class MainActivity : Activity() {
         moreSearchQuery = savedInstanceState?.getString("more-search").orEmpty()
         moreScrollY = savedInstanceState?.getInt("more-scroll", 0) ?: 0
         musicHidden = preferences.getBoolean("music.hidden", false)
+        autoConnectEnabled = preferences.getBoolean(AUTO_CONNECT_KEY, true)
         rootContainer = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         horizonWashDrawable = HorizonWarningWashDrawable(this)
         horizonWarningEdgeView = HorizonWarningEdgeView(this)
@@ -181,6 +192,8 @@ class MainActivity : Activity() {
         content.isMotionEventSplittingEnabled = false
         rootContainer.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         ride = RideDashboardView(this, onDisconnect = {
+            permitsAutoConnect = false
+            autoConnectAttemptedId = null
             if (demoController.isActive) exitDemoMode() else client.disconnect()
         }, onChooseDevice = { showPage(R.string.devices) },
             onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind,
@@ -196,24 +209,29 @@ class MainActivity : Activity() {
         picker = DevicePickerPanel(this, onScan = ::scanOrRequestPermission,
             onOpenSettings = ::openAppSettings,
             onConnect = {
+                permitsAutoConnect = true
+                autoConnectAttemptedId = null
                 if (demoController.isActive) demoController.stop()
                 client.connect(it)
             },
             onRenameGarageVehicle = ::renameGarageVehicle,
             onRemoveGarageVehicle = ::removeGarageVehicle,
             onStartDemo = ::startDemoMode,
-            onToggleRecordOnConnect = { enabled, done ->
-                app.rides.withCore({ core ->
-                    core.setRideAutostartEnabled(enabled)
-                    core.rideAutostartEnabled()
-                }) { result ->
-                    if (!isFinishing && !isDestroyed) {
-                        picker.setRecordOnConnect(result.getOrNull())
-                    }
-                    done(result.map { })
+            onToggleAutoConnect = { enabled ->
+                autoConnectEnabled = enabled
+                preferences.edit().putBoolean(AUTO_CONNECT_KEY, enabled).apply()
+                if (enabled) {
+                    permitsAutoConnect = true
+                    autoConnectAttemptedId = null
+                    attemptStoredDeviceAutoConnect(latest)
                 }
             },
-            onOpenLastRide = ::openLastSavedRide)
+            onOpenLastRide = ::openLastSavedRide,
+            onFindAnother = {
+                permitsAutoConnect = false
+                autoConnectAttemptedId = null
+            })
+        picker.setAutoConnect(autoConnectEnabled)
         settings = SettingsPanel(this, client.settingsDraftOwnerId,
             onOpenPhoneAlarms = { alarmReturnPage = R.string.configuration; showPage(R.string.phone_alarm_title) },
             onChooseVehicleKind = ::chooseVehicleKind,
@@ -240,6 +258,7 @@ class MainActivity : Activity() {
             saveBatteryEstimatorPreferences = { preferences, completed ->
                 client.saveBatteryEstimatorPreferences(preferences, completed)
             },
+            onToggleRecordOnConnect = ::toggleRecordOnConnect,
             submit = { token, id, value, refused ->
                 if (demoController.isActive) {
                     demoController.submitSetting(token, id, value, refused)
@@ -528,6 +547,11 @@ class MainActivity : Activity() {
     /** Also consumed by deterministic instrumentation using the real Rust capture replay. */
     internal fun render(value: BlePresentation) {
         val hadConnection = isVerifiedConnection(latest)
+        val startedScan = !wasScanning && value.scanning
+        wasScanning = value.scanning
+        if (startedScan) {
+            autoConnectAttemptedId = null
+        }
         latest = value
         val active = activePresentation()
         app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
@@ -575,6 +599,7 @@ class MainActivity : Activity() {
         moreHeader?.updateSubtitle(moreHeaderSubtitle(active))
         updateNestedToolbar()
         updateNavigation()
+        attemptStoredDeviceAutoConnect(value)
         if (resumed) maintainForegroundWork()
     }
 
@@ -652,6 +677,7 @@ class MainActivity : Activity() {
     }
     private fun applyGarageVehicles(vehicles: List<MobileGarageVehicleDto>) {
         if (isFinishing || isDestroyed) return
+        garageVehicles = vehicles
         garageVehiclesById = vehicles.associateBy { it.platformIdentifier }
         picker.setGarageVehicles(vehicles)
         if (!demoController.isActive) {
@@ -659,6 +685,24 @@ class MainActivity : Activity() {
             ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
             moreHeader?.updateSubtitle(moreHeaderSubtitle(latest))
         }
+        attemptStoredDeviceAutoConnect(latest)
+    }
+
+    private fun attemptStoredDeviceAutoConnect(value: BlePresentation = latest) {
+        if (!autoConnectEnabled || !permitsAutoConnect) return
+        if (demoController.isActive) return
+        if (!client.hasPermissions() || !client.isEnabled()) return
+        val readiness = value.session?.connection?.readiness
+        val connected = readiness == MobileConnectionReadinessDto.VERIFIED
+        val connecting = readiness == MobileConnectionReadinessDto.PENDING ||
+            (readiness == null && value.phase != NativePhase.IDLE)
+        if (connected || connecting) return
+        val hero = garageVehicles.firstOrNull() ?: return
+        val heroId = hero.platformIdentifier
+        if (autoConnectAttemptedId?.equals(heroId, ignoreCase = true) == true) return
+        val matched = value.devices.firstOrNull { it.id.equals(heroId, ignoreCase = true) } ?: return
+        autoConnectAttemptedId = matched.id
+        client.connect(matched.id)
     }
 
     private fun hasLocationPermission(): Boolean =
@@ -677,11 +721,45 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun applyRecordOnConnectState(enabled: Boolean?, busy: Boolean = false) {
+        recordOnConnectEnabled = enabled
+        recordOnConnectBusy = busy
+        settings.bindRecordOnConnect(enabled, busy)
+        val switch = moreRecordOnConnectSwitch ?: return
+        bindingMoreRecordOnConnect = true
+        try {
+            switch.isChecked = enabled == true
+            switch.isEnabled = enabled != null && !busy
+        } finally {
+            bindingMoreRecordOnConnect = false
+        }
+    }
+
+    private fun toggleRecordOnConnect(enabled: Boolean, done: (Result<Unit>) -> Unit = {}) {
+        val previous = recordOnConnectEnabled
+        applyRecordOnConnectState(enabled, busy = true)
+        app.rides.withCore({ core ->
+            core.setRideAutostartEnabled(enabled)
+            core.rideAutostartEnabled()
+        }) { result ->
+            if (!isFinishing && !isDestroyed) {
+                result.fold(
+                    onSuccess = { persisted -> applyRecordOnConnectState(persisted, busy = false) },
+                    onFailure = {
+                        Log.w(TAG, "Failed to update ride autostart preference", it)
+                        applyRecordOnConnectState(previous, busy = false)
+                    },
+                )
+            }
+            done(result.map { })
+        }
+    }
+
     private fun loadRecordOnConnect() {
         app.rides.withCore({ it.rideAutostartEnabled() }) { result ->
             result.onFailure { Log.w(TAG, "Failed to load ride autostart preference", it) }
             if (isFinishing || isDestroyed) return@withCore
-            picker.setRecordOnConnect(result.getOrNull())
+            applyRecordOnConnectState(result.getOrNull(), busy = false)
         }
     }
 
@@ -1293,6 +1371,7 @@ class MainActivity : Activity() {
         restoreMusicRow = null
         restoreMusicDivider = null
         moreMusicSubtitleView = null
+        moreRecordOnConnectSwitch = null
 
         val query = moreSearchQuery.trim()
         val quickTileSpecs = listOf(
@@ -1441,6 +1520,60 @@ class MainActivity : Activity() {
             results.addView(primaryList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
+        val recordOnConnectTitle = getString(R.string.picker_record_on_connect)
+        val matchesRecordOnConnect = moreMatches(
+            query,
+            recordOnConnectTitle,
+            null,
+            listOf("record", "connect", "autostart", "ride"),
+        )
+        if (matchesRecordOnConnect) {
+            val onThisPhone = ui.column().apply { tag = "more.on_this_phone" }
+            onThisPhone.addView(
+                HorizonScreenChrome.buildSectionLabel(this, getString(R.string.tune_on_this_phone)).apply {
+                    isAccessibilityHeading = true
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(18)
+                },
+            )
+            val recordSwitch = Switch(this).apply {
+                tag = "settings_record_on_connect"
+                contentDescription = recordOnConnectTitle
+                isChecked = recordOnConnectEnabled == true
+                isEnabled = recordOnConnectEnabled != null && !recordOnConnectBusy
+                thumbTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(SWITCH_THUMB_CHECKED, HorizonChromeColors.INK),
+                )
+                trackTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(HorizonChromeColors.PEACH, SWITCH_TRACK_UNCHECKED),
+                )
+                setOnCheckedChangeListener { _, checked ->
+                    if (bindingMoreRecordOnConnect) return@setOnCheckedChangeListener
+                    toggleRecordOnConnect(checked)
+                }
+            }
+            moreRecordOnConnectSwitch = recordSwitch
+            val row = ui.row().apply {
+                tag = "more.record_on_connect_row"
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = ui.dp(56)
+                setPadding(0, ui.dp(13), 0, ui.dp(13))
+                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, resources.displayMetrics.density)
+                addView(ui.icon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH, 22))
+                val labels = ui.column().apply {
+                    setPadding(ui.dp(12), 0, ui.dp(8), 0)
+                    addView(ui.text(recordOnConnectTitle, 16f, true))
+                }
+                addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(recordSwitch)
+            }
+            onThisPhone.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            results.addView(onThisPhone, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
         if (matchingSecondary.isNotEmpty()) {
             val secondaryList = ui.column()
             matchingSecondary.forEach { spec ->
@@ -1449,7 +1582,7 @@ class MainActivity : Activity() {
             results.addView(secondaryList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
-        if (matchingTiles.isEmpty() && matchingPrimary.isEmpty() && matchingSecondary.isEmpty()) {
+        if (matchingTiles.isEmpty() && matchingPrimary.isEmpty() && !matchesRecordOnConnect && matchingSecondary.isEmpty()) {
             val emptyCard = ui.column().apply {
                 tag = "more.search.empty"
                 background = HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
@@ -1731,6 +1864,9 @@ class MainActivity : Activity() {
     companion object {
         private const val RIDE_MEDIA_PICKER_REQUEST = 7402
         private const val TAG = "CutoutMainActivity"
+        private const val AUTO_CONNECT_KEY = "auto_connect_enabled"
+        private const val SWITCH_TRACK_UNCHECKED = 0xFF50495C.toInt()
+        private const val SWITCH_THUMB_CHECKED = 0xFF221826.toInt()
         private const val BLUETOOTH_PERMISSION = 1
         private const val LOCATION_PERMISSION = 2
         private const val NOTIFICATION_PERMISSION = 3

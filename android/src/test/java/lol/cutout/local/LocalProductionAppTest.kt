@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import lol.cutout.CutoutApplication
@@ -51,12 +52,15 @@ class LocalProductionAppTest : ProductionAppTest() {
             }
             assertNull(decor.findViewWithTag<View>("navigation.${R.string.ride}"))
             assertNull(decor.findViewWithTag<View>("navigation.${R.string.configuration}"))
-            assertNotNull(decor.findViewWithTag<View>("picker_record_on_connect"))
+            assertNotNull(decor.findViewWithTag<View>("picker_auto_connect"))
+            assertNull(decor.findViewWithTag<View>("picker_record_on_connect"))
             assertNull(decor.findViewWithTag<View>("picker_setup"))
 
             clickDescription(activity, activity.getString(R.string.more))
             shadowOf(activity.mainLooper).idle()
             assertNotNull(decor.findViewWithTag<View>("more.search"))
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.lighting")).isShown)
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.camera")).isShown)
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.watches")).isShown)
@@ -183,6 +187,16 @@ class LocalProductionAppTest : ProductionAppTest() {
 
             assertEquals("pcap", checkNotNull(decor.findViewWithTag<EditText>("more.search")).text.toString())
             assertNotNull(decor.findViewWithTag<View>("more.captures"))
+
+            search.setText("autostart")
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
+            search.setText("record")
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
+            search.setText("connect")
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
+            search.setText("ride")
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
         } finally {
             host.pause().stop().destroy()
         }

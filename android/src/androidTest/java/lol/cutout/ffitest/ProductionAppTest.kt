@@ -17,9 +17,11 @@ open class ProductionAppTest {
     open fun launcherOpensDevicePickerAndGeneralSetupWithoutAConnectedPev() = withActivity { activity ->
         val context = activity
         check(visibleText(activity, context.getString(R.string.picker_title)))
-        check(activity.window.decorView.findViewWithTag<View>("picker_record_on_connect") != null)
+        check(activity.window.decorView.findViewWithTag<View>("picker_auto_connect") != null)
+        check(activity.window.decorView.findViewWithTag<View>("picker_record_on_connect") == null)
         clickDescription(activity, context.getString(R.string.more))
         check(activity.window.decorView.findViewWithTag<View>("more.search") != null)
+        check(activity.window.decorView.findViewWithTag<View>("more.on_this_phone")?.findViewWithTag<View>("settings_record_on_connect") != null)
         check(activity.window.decorView.findViewWithTag<View>("more.permissions")?.performClick() == true)
         check(visibleText(activity, context.getString(R.string.setup_location)))
         check(activity.window.decorView.findViewWithTag<View>("navigation.${R.string.ride}").performClick())

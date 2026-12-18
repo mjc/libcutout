@@ -65,7 +65,7 @@ Open [the interactive app](horizon-app.html#app) or [download the offline walkth
 
 **Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-app.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. Use the screen menu for individual app and Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-app.html#app/screen-cameraOffline).
 
-- On [Devices](horizon-app.html#app), **Connect** opens Ride. Turn off **Record on connect** first to try starting manually on Map. Tap the last ride to inspect it directly.
+- On [Devices](horizon-app.html#app), **Connect** opens Ride. Toggle **Auto-connect** to control automatic reconnection when your last vehicle is nearby. Tap the last ride to inspect it directly.
 - In [Garage](horizon-app.html#app/connect), tap a vehicle to connect or use the pencil to manage it. Use **Try a demo** to explore another vehicle type.
 - On [Map](horizon-app.html#app/map), pause or stop a ride, search History, then drag the time slider in a saved ride. On [Charging](horizon-app.html#app/charging), a pin and its list entry open the same spot.
 - Open [More](horizon-app.html#app/more) for accessories, permissions, your community account and support. Music preferences live inside the player. Try [camera controls](horizon-app.html#app/camera), [music and watches](horizon-app.html#app/media), [Bluetooth captures](horizon-app.html#app/captures) and [recovery states](horizon-app.html#app/recovery).
@@ -87,7 +87,7 @@ The [review](horizon-app.html#app/screen-reviewBug) shows a sample file that inc
 - On the EUC, open **Pedals**, enter a value for **Pedal hardness**, review it and discard the draft. Compare [another EUC](horizon-app.html#app/controls) with a pedal mode selector. [Pack](horizon-app.html#app/pack) shows cell readings for a vehicle reporting them.
 - On the [skateboard](horizon-app.html#app/screen-deck), open [Drivetrain](horizon-app.html#app/drivetrain) to review a local speed and distance profile. Change the vehicle type and check that the available controller settings still follow the same connection.
 - On [Onewheel](horizon-app.html#app/screen-board), search **All Refloat settings**. The [e-bike example](horizon-app.html#app/screen-ebike) shows a connection without controller settings.
-- [Phone alarms and Ride display](horizon-app.html#app/phone) belong to the current vehicle. Try changing the phone threshold, closing the preview and switching vehicles through Garage. The display marker and vehicle limits stay independent. **Record on connect** lives beside Connect on Devices.
+- [Phone alarms and Ride display](horizon-app.html#app/phone) belong to the current vehicle. Try changing the phone threshold, closing the preview and switching vehicles through Garage. The display marker and vehicle limits stay independent. **Record on connect** lives in **Tune → On this phone** and **More**.
 
 ### Battery estimates
 

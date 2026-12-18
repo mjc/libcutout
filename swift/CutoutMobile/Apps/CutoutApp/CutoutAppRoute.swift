@@ -42,6 +42,7 @@ enum EucPackScreen: Hashable {
 
 enum CutoutAppRoute: Hashable {
     case devicePicker
+    case nearbyScan
     case more
     case eucRide
     case lighting(LightingRideContext)
@@ -54,6 +55,7 @@ enum CutoutAppRoute: Hashable {
     case rideMap
     case rideMapDetail(rideID: String)
     case garage
+    case garageVehicle(platformIdentifier: String)
     case watches
     case music
     case captures
@@ -132,10 +134,14 @@ enum CutoutAppRoute: Hashable {
         switch route {
         case .devicePicker:
             []
+        case .nearbyScan:
+            [.nearbyScan]
         case .rideMapDetail(let rideID):
             [.rideMap, .rideMapDetail(rideID: rideID)]
         case .eucPack, .vescDebug:
             [.tune, route]
+        case .garageVehicle(let platformIdentifier):
+            [.more, .garage, .garageVehicle(platformIdentifier: platformIdentifier)]
         case .camera, .lighting, .garage, .watches, .music, .captures, .permissions, .account, .help:
             [.more, route]
         case .more, .eucRide, .tune, .vescRide, .capture, .rideMap:
@@ -148,8 +154,8 @@ enum CutoutAppRoute: Hashable {
         switch navigationPath.first {
         case .eucRide?, .vescRide?, .tune?, .rideMap?, .more?:
             navigationPath[0]
-        case .devicePicker?, .capture?, .lighting?, .eucPack?, .vescDebug?, .camera?, .rideMapDetail?,
-            .garage?, .watches?, .music?, .captures?, .permissions?, .account?, .help?, nil:
+        case .devicePicker?, .nearbyScan?, .capture?, .lighting?, .eucPack?, .vescDebug?, .camera?, .rideMapDetail?,
+            .garage?, .garageVehicle?, .watches?, .music?, .captures?, .permissions?, .account?, .help?, nil:
             .devicePicker
         }
     }
@@ -170,8 +176,8 @@ enum CutoutAppRoute: Hashable {
 
     var preservesNavigationOnConnectionLoss: Bool {
         switch self {
-        case .capture, .camera, .rideMap, .rideMapDetail, .lighting, .more,
-            .garage, .watches, .music, .captures, .permissions, .account, .help:
+        case .nearbyScan, .capture, .camera, .rideMap, .rideMapDetail, .lighting, .more,
+            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
             true
         case .devicePicker, .eucRide, .eucPack, .tune, .vescRide, .vescDebug:
             false
@@ -184,8 +190,8 @@ enum CutoutAppRoute: Hashable {
     ) -> [PevScreenTab] {
         let board = opensBoardRideShell(route: connectionRoute, protocolFamily: protocolFamily)
         switch self {
-        case .devicePicker, .capture, .camera, .rideMap, .rideMapDetail, .more,
-            .garage, .watches, .music, .captures, .permissions, .account, .help:
+        case .devicePicker, .nearbyScan, .capture, .camera, .rideMap, .rideMapDetail, .more,
+            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
             return []
         case .eucRide:
             return PevRideTabs.eucRideTabs(selected: .eucRide)
@@ -219,14 +225,14 @@ enum CutoutAppRoute: Hashable {
             isSelected: self == .camera, destinationTarget: .camera
         )
         let board = opensBoardRideShell(route: connectionRoute, protocolFamily: protocolFamily)
-        if self == .devicePicker
+        if self == .devicePicker || self == .nearbyScan
             || (!board && connectionRoute == nil
                 && (self == .camera || self == .more || self == .rideMap || isRideMapDetail || isMoreDestination))
         {
             return [
                 PevScreenTab(
                     id: .devices, title: localizedAppText("navigation.tab.devices"),
-                    isSelected: self == .devicePicker, destinationTarget: .devicePicker
+                    isSelected: self == .devicePicker || self == .nearbyScan, destinationTarget: .devicePicker
                 ),
                 PevScreenTab(
                     id: .map, title: pevLocalizedText("tab.map"),
@@ -242,7 +248,7 @@ enum CutoutAppRoute: Hashable {
         let tabs: [PevScreenTab]
         switch self {
         case .camera, .rideMap, .rideMapDetail, .more,
-            .garage, .watches, .music, .captures, .permissions, .account, .help:
+            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
             guard connectionRoute != nil || board else {
                 return [
                     PevScreenTab(
@@ -264,7 +270,7 @@ enum CutoutAppRoute: Hashable {
                     disabledReason: tab.disabledReason
                 )
             }
-        case .devicePicker, .capture, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug:
+        case .devicePicker, .nearbyScan, .capture, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug:
             tabs = routeTabs(for: connectionRoute, protocolFamily: protocolFamily)
         }
         guard !tabs.isEmpty else { return tabs }
@@ -314,9 +320,9 @@ enum CutoutAppRoute: Hashable {
 
     var isMoreDestination: Bool {
         switch self {
-        case .camera, .lighting, .garage, .watches, .music, .captures, .permissions, .account, .help:
+        case .camera, .lighting, .garage, .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
             true
-        case .devicePicker, .more, .eucRide, .eucPack, .tune, .vescRide, .vescDebug, .capture, .rideMap,
+        case .devicePicker, .nearbyScan, .more, .eucRide, .eucPack, .tune, .vescRide, .vescDebug, .capture, .rideMap,
             .rideMapDetail:
             false
         }
@@ -360,8 +366,8 @@ enum CutoutAppRoute: Hashable {
         switch self {
         case .eucRide, .eucPack, .lighting(.euc): .euc
         case .vescRide, .vescDebug, .lighting(.vesc): .vesc
-        case .devicePicker, .more, .tune, .capture, .camera, .rideMap, .rideMapDetail, .garage, .watches,
-            .music, .captures, .permissions, .account, .help:
+        case .devicePicker, .nearbyScan, .more, .tune, .capture, .camera, .rideMap, .rideMapDetail, .garage,
+            .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
             nil
         }
     }

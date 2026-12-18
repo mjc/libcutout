@@ -21,18 +21,15 @@ struct DevicePickerView: View {
     var lastSavedRide: MobileRideMapHistorySummaryDto? = nil
     var lastSavedRideThumbnails: [MobileRouteThumbnailPointDto]? = nil
     var lastSavedRideVehicleName: (String) -> String? = { _ in nil }
-    var rideAutostartEnabled: Bool? = nil
-    var rideAutostartBusy: Bool = false
-    var rideAutostartError: Bool = false
+    var autoConnectEnabled: Bool = true
     var onLoadDevicesData: () async -> Void = {}
-    var onSetRideAutostart: (Bool) -> Void = { _ in }
-    var onRetryRideAutostart: () -> Void = {}
+    var onSetAutoConnect: (Bool) -> Void = { _ in }
     var onOpenGarage: () -> Void = {}
+    var onFindAnotherVehicle: () -> Void = {}
     var onOpenLastRide: (String) -> Void = { _ in }
     var onOpenPermissions: () -> Void = {}
     var onOpenMap: () -> Void = {}
     @State private var lastAttemptedGaragePlatformID: String?
-    @State private var showsNearbyVehicles = false
 
     private var renderedScanState: DevicePickerScanState {
         scanState ?? DevicePickerScanState(status: .idle, rows: [])
@@ -96,14 +93,14 @@ struct DevicePickerView: View {
                         lastConnectedHeroCard(vehicle: primaryVehicle)
                     }
 
-                    if rideAutostartEnabled != nil || rideAutostartError || !garageVehicles.isEmpty {
-                        recordOnConnectCard
+                    if !garageVehicles.isEmpty {
+                        autoConnectCard
                     }
 
                     garageNavigationRow
-                    findAnotherVehicleToggle
+                    findAnotherVehicleRow
 
-                    if garageVehicles.isEmpty || showsNearbyVehicles {
+                    if garageVehicles.isEmpty {
                         nearbyScanSection
                     }
 
@@ -219,42 +216,16 @@ struct DevicePickerView: View {
         .accessibilityIdentifier("picker.last-vehicle.card")
     }
 
-    private var recordOnConnectCard: some View {
+    private var autoConnectCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let enabled = rideAutostartEnabled {
-                Toggle(
-                    localizedAppText("setup.record_on_connect"),
-                    isOn: Binding(get: { enabled }, set: { onSetRideAutostart($0) })
-                )
-                .font(.body.weight(.semibold)).tint(RideHorizonTheme.peach).disabled(rideAutostartBusy)
-                .accessibilityIdentifier("setup.ride-autostart").accessibilityHint(
-                    localizedAppText("setup.ride_autostart.hint"))
-            } else if !rideAutostartError {
-                HStack {
-                    Text(localizedAppText("setup.record_on_connect"))
-                        .font(.body.weight(.semibold))
-                    Spacer()
-                    ProgressView()
-                }
-            }
-            if rideAutostartError {
-                Text(
-                    localizedAppText(
-                        rideAutostartEnabled == nil
-                            ? "setup.ride_autostart.load_failed"
-                            : "setup.ride_autostart.save_failed"
-                    )
-                )
-                .font(.footnote)
-                .foregroundStyle(RideHorizonTheme.peach)
-                .accessibilityIdentifier("setup.ride-autostart.error")
-                if rideAutostartEnabled == nil {
-                    Button(localizedAppText("setup.ride_autostart.retry"), action: onRetryRideAutostart)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(RideHorizonTheme.peach)
-                        .disabled(rideAutostartBusy)
-                }
-            }
+            Toggle(
+                localizedAppText("picker.auto_connect"),
+                isOn: Binding(get: { autoConnectEnabled }, set: { onSetAutoConnect($0) })
+            )
+            .font(.body.weight(.semibold))
+            .tint(RideHorizonTheme.peach)
+            .accessibilityIdentifier("picker.auto-connect")
+            .accessibilityHint(localizedAppText("picker.auto_connect.hint"))
         }
         .padding(.vertical, 8)
         .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
@@ -275,15 +246,12 @@ struct DevicePickerView: View {
         .accessibilityIdentifier("picker.garage")
     }
 
-    private var findAnotherVehicleToggle: some View {
-        Button {
-            showsNearbyVehicles.toggle()
-        } label: {
+    private var findAnotherVehicleRow: some View {
+        Button(action: onFindAnotherVehicle) {
             HorizonFlatRow(title: localizedAppText("picker.find_another_vehicle")) {
                 Image(systemName: "antenna.radiowaves.left.and.right").foregroundStyle(RideHorizonTheme.peach)
             } trailing: {
-                Image(systemName: showsNearbyVehicles ? "chevron.down" : "chevron.right").foregroundStyle(
-                    RideHorizonTheme.mutedInk)
+                Image(systemName: "chevron.right").foregroundStyle(RideHorizonTheme.mutedInk)
             }
         }
         .buttonStyle(.plain)
@@ -453,13 +421,8 @@ struct GarageRouteView: View {
     let onRemove: (String) -> Void
     let onFindAnotherVehicle: () -> Void
     let startDemo: (MobileDemoVehicleProfileDto) -> Void
-    @State private var editingVehicleID: String?
+    var onEditVehicle: (String) -> Void = { _ in }
     @State private var lastAttemptedPlatformID: String?
-
-    private var editingVehicle: MobileGarageVehicleDto? {
-        guard let editingVehicleID else { return nil }
-        return vehicles.first { $0.platformIdentifier == editingVehicleID }
-    }
 
     private var subtitleText: String {
         if vehicles.count == 1 {
@@ -495,7 +458,7 @@ struct GarageRouteView: View {
                                 },
                                 onRename: { nickname in onRename(vehicle.platformIdentifier, nickname) },
                                 onRemove: { onRemove(vehicle.platformIdentifier) },
-                                onEdit: { editingVehicleID = vehicle.platformIdentifier }
+                                onEdit: { onEditVehicle(vehicle.platformIdentifier) }
                             )
                         }
                     }
@@ -517,37 +480,14 @@ struct GarageRouteView: View {
         .foregroundStyle(RideHorizonTheme.ink)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("garage.screen")
-        .navigationDestination(
-            isPresented: Binding(
-                get: { editingVehicle != nil },
-                set: { presented in
-                    if !presented { editingVehicleID = nil }
-                }
-            )
-        ) {
-            if let vehicle = editingVehicle {
-                GarageVehicleDetailView(
-                    vehicle: vehicle,
-                    actionState: actionState(for: vehicle),
-                    onBack: { editingVehicleID = nil },
-                    onConnect: {
-                        lastAttemptedPlatformID = vehicle.platformIdentifier
-                        editingVehicleID = nil
-                        onConnect(vehicle)
-                    },
-                    onSaveNickname: { nickname in
-                        onRename(vehicle.platformIdentifier, nickname)
-                    },
-                    onRemove: {
-                        editingVehicleID = nil
-                        onRemove(vehicle.platformIdentifier)
-                    }
-                )
-            }
-        }
     }
 
-    private func actionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
+    static func actionState(
+        for vehicle: MobileGarageVehicleDto,
+        connectionState: ConnectionState,
+        scanStatus: DevicePickerScanStatus,
+        lastAttemptedPlatformID: String? = nil
+    ) -> GarageVehicleConnectionActionState {
         if case .connected(let selected) = connectionState {
             return selected.platformIdentifier.caseInsensitiveCompare(vehicle.platformIdentifier) == .orderedSame
                 ? .connected : .saved
@@ -566,6 +506,15 @@ struct GarageRouteView: View {
             return .retry
         }
         return .connect
+    }
+
+    private func actionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
+        Self.actionState(
+            for: vehicle,
+            connectionState: connectionState,
+            scanStatus: scanStatus,
+            lastAttemptedPlatformID: lastAttemptedPlatformID
+        )
     }
 }
 
@@ -694,5 +643,214 @@ struct GarageVehicleDetailView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("garage.detail.screen")
+    }
+}
+
+struct NearbyVehicleScanView: View {
+    @Environment(\.rideCockpitPaletteTokens) private var environmentPalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let scanState: DevicePickerScanState?
+    var connectionPhase: SessionConnectionPhase? = nil
+    let pair: (DevicePickerRow) -> Void
+    var onStartScan: () -> Void = {}
+    var onBack: () -> Void = {}
+    var onOpenPermissions: () -> Void = {}
+
+    private var renderedScanState: DevicePickerScanState {
+        scanState ?? DevicePickerScanState(status: .idle, rows: [])
+    }
+
+    private var palette: RideCockpitPaletteTokens {
+        environmentPalette
+            ?? RideCockpitPaletteTokens.resolve(
+                palette: .systemAdaptive,
+                colorScheme: colorScheme,
+                contrast: colorSchemeContrast
+            )
+    }
+
+    private var isBluetoothBlocked: Bool {
+        switch connectionPhase {
+        case .bluetoothPermissionDenied, .bluetoothUnavailable:
+            true
+        case .starting, .scanning, .connecting, .discoveringServices, .subscribing, .live, .failed, nil:
+            false
+        }
+    }
+
+    private var connectionPresentation: DevicePickerConnectionPresentation {
+        DevicePickerConnectionPresentation(scanState: scanState, phase: connectionPhase)
+    }
+
+    private var scanSubtitle: String {
+        if connectionPhase == .bluetoothPermissionDenied {
+            return localizedAppText("picker.status.bluetooth_permission_denied")
+        }
+        if case .bluetoothUnavailable = connectionPhase {
+            return localizedAppText("picker.status.bluetooth_unavailable")
+        }
+        if renderedScanState.status == .scanning || connectionPhase == .scanning {
+            return localizedAppText("picker.nearby.scanning")
+        }
+        return connectionPresentation.title
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: onBack),
+                    title: localizedAppText("picker.nearby.title"),
+                    subtitle: scanSubtitle
+                )
+                .padding(.horizontal, -20)
+                .accessibilityIdentifier("dashboard.back")
+
+                if isBluetoothBlocked {
+                    bluetoothRecoveryCard
+                } else {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 10) {
+                            if connectionPresentation.showsActivity {
+                                ProgressView().tint(RideHorizonTheme.peach).accessibilityHidden(true)
+                            } else if let symbol = connectionPresentation.symbolName {
+                                Image(systemName: symbol).foregroundStyle(RideHorizonTheme.peach)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(connectionPresentation.title)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                        .id("device-picker.connection-status")
+                        .accessibilityIdentifier("device-picker.connection-status")
+
+                        ForEach(renderedScanState.rows) { row in
+                            let canConnect = row.isSupported || row.isProbeRecommended
+                            Button {
+                                pair(row)
+                            } label: {
+                                HorizonFlatRow(
+                                    title: row.title,
+                                    subtitle: canConnect
+                                        ? localizedAppText("picker.nearby.tap_to_connect")
+                                        : row.state.actionTitle
+                                ) {
+                                    DeviceGlyph(row: row).frame(width: 48, height: 48)
+                                } trailing: {
+                                    Image(systemName: "chevron.right")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(RideHorizonTheme.mutedInk)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canConnect)
+                            .accessibilityIdentifier("device-picker.use.\(row.id)")
+                        }
+                    }
+                }
+
+                HorizonSecondaryButton(localizedAppText("picker.nearby.stop_scan"), action: onBack)
+                    .accessibilityIdentifier("picker.nearby.stop-scan")
+
+                Button(action: onOpenPermissions) {
+                    HorizonFlatRow(title: localizedAppText("picker.nearby.cant_find")) {
+                        Image(systemName: "antenna.radiowaves.left.and.right").foregroundStyle(RideHorizonTheme.peach)
+                    } trailing: {
+                        Image(systemName: "chevron.right").foregroundStyle(RideHorizonTheme.mutedInk)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("picker.nearby.cant-find")
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
+        }
+        .horizonScreenCanvas()
+        .foregroundStyle(RideHorizonTheme.ink)
+        .buttonStyle(.plain)
+        .tint(RideHorizonTheme.peach)
+        .onAppear {
+            onStartScan()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("nearby-scan.screen")
+    }
+
+    private var bluetoothRecoveryCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HorizonSectionLabel("Bluetooth access")
+            HorizonInfoBox(
+                localizedAppText(
+                    connectionPhase == .bluetoothPermissionDenied
+                        ? "picker.announcement.bluetooth_permission_denied"
+                        : "picker.announcement.bluetooth_unavailable"
+                )
+            )
+            HorizonPrimaryButton(localizedAppText("ride_map.review_permissions"), action: onOpenPermissions)
+                .accessibilityIdentifier("picker.bluetooth.review-permissions")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct RecordOnConnectToggleRow: View {
+    let enabled: Bool?
+    let busy: Bool
+    let error: Bool
+    let onLoad: () async -> Void
+    let onSet: (Bool) -> Void
+    let onRetry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let enabled {
+                Toggle(
+                    localizedAppText("setup.record_on_connect"),
+                    isOn: Binding(get: { enabled }, set: onSet)
+                )
+                .font(.body.weight(.semibold))
+                .tint(RideHorizonTheme.peach)
+                .disabled(busy)
+                .accessibilityIdentifier("setup.ride-autostart")
+                .accessibilityHint(localizedAppText("setup.ride_autostart.hint"))
+            } else if !error {
+                HStack {
+                    Text(localizedAppText("setup.record_on_connect"))
+                        .font(.body.weight(.semibold))
+                    Spacer()
+                    ProgressView()
+                }
+            }
+            if error {
+                Text(
+                    localizedAppText(
+                        enabled == nil
+                            ? "setup.ride_autostart.load_failed"
+                            : "setup.ride_autostart.save_failed"
+                    )
+                )
+                .font(.footnote)
+                .foregroundStyle(RideHorizonTheme.peach)
+                .accessibilityIdentifier("setup.ride-autostart.error")
+                if enabled == nil {
+                    Button(localizedAppText("setup.ride_autostart.retry"), action: onRetry)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(RideHorizonTheme.peach)
+                        .disabled(busy)
+                }
+            }
+        }
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+        .task {
+            if enabled == nil && !busy && !error {
+                await onLoad()
+            }
+        }
     }
 }

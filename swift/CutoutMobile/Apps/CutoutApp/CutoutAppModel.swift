@@ -44,6 +44,7 @@ final class CutoutAppModel {
     let music: MusicFeatureModel
     private(set) var liveActivityError: LiveActivityRideLifecycleError?
     private(set) var rideMapCheckpointError: MobileRideMapError?
+    private(set) var autoConnectEnabled: Bool
     private(set) var rideAutostartEnabled: Bool?
     private(set) var rideAutostartSettingsBusy = false
     private(set) var rideAutostartSettingsError = false
@@ -229,14 +230,32 @@ final class CutoutAppModel {
     }
 
     func loadDevicesTabState() async {
-        if rideAutostartEnabled == nil && !rideAutostartSettingsBusy && core.rideMapStateHandle != nil {
-            await loadRideAutostartSetting()
-        }
         if rideHistory.rides.isEmpty && !rideHistory.isLoading && core.rideMapStateHandle != nil {
             rideHistory.reload()
         }
         if !rideHistory.rides.isEmpty {
             rideHistory.loadRouteThumbnailsIfNeeded()
+        }
+    }
+
+    func setAutoConnectEnabled(_ enabled: Bool) {
+        selectedDeviceStore.setAutoConnectEnabled(enabled)
+        autoConnectEnabled = enabled
+    }
+
+    func startScanningForNearbyVehicles() {
+        switch phase {
+        case .bluetoothPermissionDenied, .bluetoothUnavailable:
+            return
+        case .live, .connecting, .discoveringServices, .subscribing, .failed:
+            permitsStoredDeviceAutoPairing = false
+            device.connectionState = .picker
+            device.phase = .scanning
+            clearSettings()
+            core.disconnectAndScan()
+        case .starting, .scanning:
+            guard device.scanState?.status != .scanning else { return }
+            core.disconnectAndScan()
         }
     }
 
@@ -1694,6 +1713,7 @@ final class CutoutAppModel {
     private var lastLiveActivityUpdate: MonotonicMilliseconds?
     private var liveActivityRequestID: UInt64 = 0
     private var hasStarted = false
+    private let selectedDeviceStore: DevicePickerSelectionStore
     private var permitsStoredDeviceAutoPairing = true
     private var rideSessionRestorationState = RideSessionRestorationState.complete
     private var restorationMarkerAtLaunch: Data?
@@ -1902,6 +1922,8 @@ final class CutoutAppModel {
         activeCockpitVehicleKind = initialVehicleKind
         rideDisplayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind: initialVehicleKind)
         self.rideHistory = rideHistory
+        self.selectedDeviceStore = selectedDeviceStore
+        self.autoConnectEnabled = selectedDeviceStore.autoConnectEnabled
         self.permitsStoredDeviceAutoPairing = permitsStoredDeviceAutoPairing
         self.core = core
         self.websiteScreenshotRideFeed = websiteScreenshotRideFeed
@@ -2769,6 +2791,7 @@ final class CutoutAppModel {
         case .awaitingBluetooth, .recovering, .markerReadFailed:
             return
         }
+        guard autoConnectEnabled else { return }
         guard permitsStoredDeviceAutoPairing else { return }
         guard let platformIdentifier = device.savedPlatformIdentifier else { return }
         guard let row = device.scanState?.rows.first(where: { $0.id == platformIdentifier }) else { return }

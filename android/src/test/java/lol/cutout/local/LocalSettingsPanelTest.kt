@@ -4,6 +4,7 @@ import android.app.Activity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.Switch
 import android.widget.TextView
 import lol.cutout.BlePresentation
 import lol.cutout.CutoutUi
@@ -405,6 +406,59 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             panel.render(settings.copy(connection = settings.connection.copy(generation = nextToken.generation, token = nextToken)))
             assertFalse(panel.handleBack())
             assertEquals(1, submitted.size)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun recordOnConnectToggleAppearsInOnThisPhoneAndRevertsOnFailure() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val attempts = mutableListOf<Boolean>()
+            var failNext = false
+            val panel = SettingsPanel(
+                context = activity,
+                ownerLifetimeId = "record-on-connect-test",
+                onToggleRecordOnConnect = { enabled, done ->
+                    attempts += enabled
+                    if (failNext) {
+                        done(Result.failure(IllegalStateException("write failed")))
+                    } else {
+                        done(Result.success(Unit))
+                    }
+                },
+                submit = { _, _, _, _ -> },
+            )
+            activity.setContentView(panel)
+
+            val onThisPhone = checkNotNull(panel.findViewWithTag<View>("settings.on-this-phone"))
+            assertTrue(onThisPhone.isShown)
+            val toggle = checkNotNull(onThisPhone.findViewWithTag<Switch>("settings_record_on_connect"))
+            assertTrue(toggle.isShown)
+            assertFalse(toggle.isEnabled)
+
+            panel.bindRecordOnConnect(enabled = false, busy = false)
+            assertTrue(toggle.isEnabled)
+            assertFalse(toggle.isChecked)
+            assertTrue(attempts.isEmpty())
+
+            toggle.isChecked = true
+            assertEquals(listOf(true), attempts)
+            assertTrue(toggle.isEnabled)
+            assertTrue(toggle.isChecked)
+
+            panel.bindRecordOnConnect(enabled = true, busy = true)
+            assertFalse(toggle.isEnabled)
+            assertTrue(toggle.isChecked)
+
+            panel.bindRecordOnConnect(enabled = true, busy = false)
+            failNext = true
+            toggle.isChecked = false
+            assertEquals(listOf(true, false), attempts)
+            assertTrue(toggle.isEnabled)
+            assertTrue(toggle.isChecked)
         } finally {
             host.pause().stop().destroy()
         }

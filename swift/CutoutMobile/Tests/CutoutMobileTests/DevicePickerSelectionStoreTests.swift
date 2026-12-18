@@ -158,6 +158,23 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
         XCTAssertNil(store.platformIdentifier)
         XCTAssertNil(store.displayName(for: "ios-local-aero"))
     }
+
+    func testAutoConnectEnabledDefaultsTrueAndPersistsChanges() throws {
+        let suiteName = "DevicePickerSelectionStoreTests.autoConnect.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = DevicePickerSelectionStore(defaults: defaults)
+        XCTAssertTrue(store.autoConnectEnabled)
+
+        store.setAutoConnectEnabled(false)
+        let reloadedDisabled = DevicePickerSelectionStore(defaults: defaults)
+        XCTAssertFalse(reloadedDisabled.autoConnectEnabled)
+
+        reloadedDisabled.setAutoConnectEnabled(true)
+        let reloadedEnabled = DevicePickerSelectionStore(defaults: defaults)
+        XCTAssertTrue(reloadedEnabled.autoConnectEnabled)
+    }
 }
 
 private final class StubSelectionDatabase: DevicePickerSelectionDatabase {

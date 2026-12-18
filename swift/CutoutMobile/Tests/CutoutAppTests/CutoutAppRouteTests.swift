@@ -220,6 +220,7 @@ final class CutoutAppRouteTests: XCTestCase {
     func testRouteFocusIdentityDistinguishesEveryDestination() {
         let routes: Set<CutoutAppRoute> = [
             .devicePicker,
+            .nearbyScan,
             .eucRide,
             .tune,
             .eucPack(.bmsOverview),
@@ -232,9 +233,10 @@ final class CutoutAppRouteTests: XCTestCase {
             .vescDebug,
             .capture,
             .camera,
+            .garageVehicle(platformIdentifier: "wheel-a"),
         ]
 
-        XCTAssertEqual(routes.count, 13)
+        XCTAssertEqual(routes.count, 15)
     }
 
     func testBmsDetailRouteStaysSelectedOnlyWhileItsGroupExists() {
@@ -270,6 +272,62 @@ final class CutoutAppRouteTests: XCTestCase {
             CutoutAppRoute.navigationPath(for: .rideMapDetail(rideID: "ride-1")),
             [.rideMap, .rideMapDetail(rideID: "ride-1")]
         )
+    }
+
+    func testNearbyScanNestsUnderDevicePickerAndPopsBackCleanly() {
+        let path = CutoutAppRoute.navigationPath(for: .nearbyScan)
+        XCTAssertEqual(path, [.nearbyScan])
+        XCTAssertEqual(CutoutAppRoute.navigationRoot(for: path), .devicePicker)
+        XCTAssertEqual(CutoutAppRoute.stackNavigationPath(for: path, root: .devicePicker), [.nearbyScan])
+        XCTAssertTrue(CutoutAppRoute.nearbyScan.preservesNavigationOnConnectionLoss)
+        XCTAssertFalse(CutoutAppRoute.nearbyScan.isMoreDestination)
+        XCTAssertEqual(
+            CutoutAppRoute.nearbyScan.primaryNavigationTabs(for: nil).filter(\.isSelected).map(\.id),
+            [.devices]
+        )
+
+        var backFromDevices = path
+        backFromDevices.removeLast()
+        XCTAssertEqual(backFromDevices, [])
+        XCTAssertEqual(CutoutAppRoute.navigationRoot(for: backFromDevices), .devicePicker)
+
+        let fromGarage: [CutoutAppRoute] = [.more, .garage, .nearbyScan]
+        XCTAssertEqual(CutoutAppRoute.navigationRoot(for: fromGarage), .more)
+        XCTAssertEqual(CutoutAppRoute.stackNavigationPath(for: fromGarage, root: .more), [.garage, .nearbyScan])
+        var poppedFromGarage = fromGarage
+        poppedFromGarage.removeLast()
+        XCTAssertEqual(poppedFromGarage, [.more, .garage])
+    }
+
+    func testGaragePushingNearbyScanAndVehicleDetailKeepsTopAndPopsBack() {
+        var fromDevices: [CutoutAppRoute] = [.garage]
+        fromDevices.append(.nearbyScan)
+        XCTAssertEqual(fromDevices.last, .nearbyScan)
+        XCTAssertEqual(CutoutAppRoute.navigationRoot(for: fromDevices), .devicePicker)
+        XCTAssertEqual(
+            CutoutAppRoute.stackNavigationPath(for: fromDevices, root: .devicePicker), [.garage, .nearbyScan])
+        fromDevices.removeLast()
+        XCTAssertEqual(fromDevices, [.garage])
+
+        var fromMore: [CutoutAppRoute] = [.more, .garage]
+        fromMore.append(.nearbyScan)
+        XCTAssertEqual(fromMore.last, .nearbyScan)
+        XCTAssertEqual(CutoutAppRoute.navigationRoot(for: fromMore), .more)
+        XCTAssertEqual(CutoutAppRoute.stackNavigationPath(for: fromMore, root: .more), [.garage, .nearbyScan])
+        fromMore.removeLast()
+        XCTAssertEqual(fromMore, [.more, .garage])
+
+        let detail = CutoutAppRoute.garageVehicle(platformIdentifier: "wheel-a")
+        XCTAssertEqual(CutoutAppRoute.navigationPath(for: detail), [.more, .garage, detail])
+        XCTAssertEqual(CutoutAppRoute.navigationRoot(for: CutoutAppRoute.navigationPath(for: detail)), .more)
+        XCTAssertTrue(detail.preservesNavigationOnConnectionLoss)
+        XCTAssertTrue(detail.isMoreDestination)
+
+        var detailFromMore: [CutoutAppRoute] = [.more, .garage]
+        detailFromMore.append(detail)
+        XCTAssertEqual(detailFromMore.last, detail)
+        detailFromMore.removeLast()
+        XCTAssertEqual(detailFromMore, [.more, .garage])
     }
 
     func testCameraKeepsRideAndMapTabsWithMoreSelectedForBothDeviceFamilies() throws {

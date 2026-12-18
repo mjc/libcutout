@@ -22445,6 +22445,13 @@
         }
       }
     },
+    "picker.auto_connect": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Auto-connect"}},"es":{"stringUnit":{"state":"translated","value":"Conexión automática"}}}},
+    "picker.auto_connect.hint": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Automatically connect to your last vehicle when it’s nearby."}},"es":{"stringUnit":{"state":"translated","value":"Conectarse automáticamente a tu último vehículo cuando esté cerca."}}}},
+    "picker.nearby.title": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Nearby"}},"es":{"stringUnit":{"state":"translated","value":"Cercanos"}}}},
+    "picker.nearby.scanning": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Scanning for vehicles…"}},"es":{"stringUnit":{"state":"translated","value":"Buscando vehículos…"}}}},
+    "picker.nearby.stop_scan": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Stop scan"}},"es":{"stringUnit":{"state":"translated","value":"Detener búsqueda"}}}},
+    "picker.nearby.cant_find": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Can’t find a vehicle?"}},"es":{"stringUnit":{"state":"translated","value":"¿No encuentras un vehículo?"}}}},
+    "picker.nearby.tap_to_connect": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Tap to connect"}},"es":{"stringUnit":{"state":"translated","value":"Toca para conectar"}}}},
     "more.vehicle.none": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"No vehicle connected"}},"es":{"stringUnit":{"state":"translated","value":"Ningún vehículo conectado"}}}}
   },
   "version": "1.0"

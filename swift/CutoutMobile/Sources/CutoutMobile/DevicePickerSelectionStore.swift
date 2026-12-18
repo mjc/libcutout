@@ -46,6 +46,7 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
     private static let logger = Logger(subsystem: "io.cutout.mobile", category: "device-selection")
     private static let key = "io.cutout.devicePicker.selectedPlatformIdentifier"
     private static let deviceNameKeyPrefix = "io.cutout.devicePicker.deviceName."
+    private static let autoConnectEnabledKey = "io.cutout.devicePicker.autoConnectEnabled"
     private let defaults: UserDefaults
     private let database: (any DevicePickerSelectionDatabase)?
     private let injectedUserVehicleKindLoader: (@Sendable (String) throws -> MobileVehicleKindDto?)?
@@ -69,6 +70,20 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
     }
 
     public var requiresDatabaseLoad: Bool { database != nil }
+
+    /// Whether the app should automatically connect to the saved vehicle when discovered.
+    /// Defaults to `true` until explicitly disabled.
+    public var autoConnectEnabled: Bool {
+        guard defaults.object(forKey: Self.autoConnectEnabledKey) != nil else {
+            return true
+        }
+        return defaults.bool(forKey: Self.autoConnectEnabledKey)
+    }
+
+    /// Persists whether the app should automatically connect to the saved vehicle when discovered.
+    public func setAutoConnectEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Self.autoConnectEnabledKey)
+    }
 
     /// Injected preference-only stores can seed presentation without a database round trip.
     public var immediateSelection: DevicePickerSelectionSnapshot {

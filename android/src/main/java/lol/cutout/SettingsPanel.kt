@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
@@ -91,6 +92,7 @@ class SettingsPanel(
     private val saveBatterySetup: (MobileConnectionAttemptTokenDto, MobileBatteryDraftDto, (Result<MobileBatterySetupDto>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Battery storage unavailable"))) },
     private val resetBatterySetup: (MobileConnectionAttemptTokenDto, ULong, (Result<MobileBatterySetupDto>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Battery storage unavailable"))) },
     private val saveBatteryEstimatorPreferences: (MobileBatteryEstimatorPreferencesDto, (Result<MobileBatteryEstimatorProjectionDto>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Battery estimator storage unavailable"))) },
+    private val onToggleRecordOnConnect: ((Boolean, (Result<Unit>) -> Unit) -> Unit)? = null,
     private val submit: (MobileConnectionAttemptTokenDto, MobileSettingIdDto, MobileSettingValueDto, () -> Unit) -> Unit,
 ) : ScrollView(context) {
     private sealed interface TuneRoute {
@@ -209,6 +211,33 @@ class SettingsPanel(
         tag = "settings.open-battery-setup.subtitle"
     }
     private val batterySetupRow = ui.column().apply { tag = "settings.open-battery-setup.container" }
+    private var bindingRecordOnConnect = false
+    private val recordOnConnectSwitch = Switch(context).apply {
+        tag = "settings_record_on_connect"
+        contentDescription = context.getString(R.string.picker_record_on_connect)
+        isEnabled = false
+        thumbTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(SWITCH_THUMB_CHECKED, HorizonChromeColors.INK),
+        )
+        trackTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(HorizonChromeColors.PEACH, SWITCH_TRACK_UNCHECKED),
+        )
+        setOnCheckedChangeListener { _, checked ->
+            if (bindingRecordOnConnect) return@setOnCheckedChangeListener
+            val toggle = onToggleRecordOnConnect ?: return@setOnCheckedChangeListener
+            isEnabled = false
+            toggle(checked) { result ->
+                if (result.isFailure) {
+                    bindingRecordOnConnect = true
+                    isChecked = !checked
+                    bindingRecordOnConnect = false
+                }
+                isEnabled = true
+            }
+        }
+    }
     private val batterySetupPanel = BatterySetupPanel(
         context,
         saveBatterySetup,
@@ -398,7 +427,35 @@ class SettingsPanel(
             },
         ))
         list.addView(batterySetupRow)
-        onThisPhoneSection.addView(list, LinearLayout.LayoutParams(-1, -2))
+        list.addView(buildRecordOnConnectRow())
+        onThisPhoneSection.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun buildRecordOnConnectRow(): LinearLayout = ui.row().apply {
+        tag = "settings.record-on-connect"
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = ui.dp(56)
+        setPadding(0, ui.dp(12), 0, ui.dp(12))
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        addView(ui.icon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH, 22))
+        val textCol = ui.column().apply {
+            setPadding(ui.dp(12), 0, ui.dp(8), 0)
+            addView(ui.text(context.getString(R.string.picker_record_on_connect), 16f, true, HorizonChromeColors.INK))
+        }
+        addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(recordOnConnectSwitch)
+    }
+
+    /** Updates the persisted Record on connect toggle without triggering a save callback. */
+    fun bindRecordOnConnect(enabled: Boolean?, busy: Boolean = false) {
+        bindingRecordOnConnect = true
+        try {
+            recordOnConnectSwitch.isChecked = enabled == true
+            recordOnConnectSwitch.isEnabled = enabled != null && !busy
+        } finally {
+            bindingRecordOnConnect = false
+        }
     }
 
     /** Handles Android Back across Review -> Edit -> Group -> Root (and Drivetrain review). */
@@ -2387,5 +2444,10 @@ class SettingsPanel(
     private fun resolveString(context: Context, name: String, fallback: String): String {
         val id = context.resources.getIdentifier(name, "string", context.packageName)
         return if (id != 0) context.getString(id) else fallback
+    }
+
+    private companion object {
+        const val SWITCH_TRACK_UNCHECKED = 0xFF50495C.toInt()
+        const val SWITCH_THUMB_CHECKED = 0xFF221826.toInt()
     }
 }

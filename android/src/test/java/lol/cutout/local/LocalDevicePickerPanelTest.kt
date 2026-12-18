@@ -180,7 +180,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
     }
 
     @Test
-    fun recordOnConnectAndLastSavedRideWorkEvenWhenBluetoothIsDenied() {
+    fun autoConnectAndLastSavedRideWorkEvenWhenBluetoothIsDenied() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
         val toggles = mutableListOf<Boolean>()
@@ -191,10 +191,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
                 onScan = {},
                 onOpenSettings = {},
                 onConnect = {},
-                onToggleRecordOnConnect = { enabled, done ->
-                    toggles += enabled
-                    done(Result.success(Unit))
-                },
+                onToggleAutoConnect = { enabled -> toggles += enabled },
                 onOpenLastRide = { openedRides += it },
             )
             activity.setContentView(panel)
@@ -202,12 +199,16 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             val lastRideCard = checkNotNull(panel.findViewWithTag<View>("picker_last_ride_card"))
             assertEquals(View.GONE, lastRideCard.visibility)
 
-            panel.setRecordOnConnect(false)
-            val switch = checkNotNull(panel.findViewWithTag<Switch>("picker_record_on_connect"))
+            assertNull(panel.findViewWithTag<View>("picker_record_on_connect"))
+            panel.setAutoConnect(false)
+            val switch = checkNotNull(panel.findViewWithTag<Switch>("picker_auto_connect"))
             assertTrue(switch.isEnabled)
             assertFalse(switch.isChecked)
+            assertTrue(toggles.isEmpty())
             switch.isChecked = true
             assertEquals(listOf(true), toggles)
+            switch.isChecked = false
+            assertEquals(listOf(true, false), toggles)
 
             val ride = MobileRideRecordDto(
                 id = MobileRideIdDto(ByteArray(16) { (it + 1).toByte() }),
@@ -324,6 +325,65 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
             shadowOf(activity.mainLooper).idle()
             assertEquals(listOf(savedId), removed)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun findAnotherVehicleEntersScanModeAndStartsScanningWhenIdle() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        var scans = 0
+        var findAnotherCalls = 0
+        try {
+            val panel = DevicePickerPanel(
+                context = activity,
+                onScan = { scans++ },
+                onOpenSettings = {},
+                onConnect = {},
+                onFindAnother = { findAnotherCalls++ },
+            )
+            activity.setContentView(panel)
+            panel.setGarageVehicles(
+                listOf(
+                    MobileGarageVehicleDto(
+                        platformIdentifier = "AA:BB:CC:DD:EE:11",
+                        displayName = "Veteran Lynx",
+                        nickname = null,
+                        vehicleKind = MobileVehicleKindDto.ELECTRIC_UNICYCLE,
+                        lastConnectedAtMs = 1_800_000_000_000uL,
+                        lastBatteryPercent = 70u,
+                        lastVoltageMv = null,
+                        lastOdometerMm = null,
+                        batteryObservedAtMs = 1_800_000_000_000uL,
+                    ),
+                ),
+            )
+            panel.render(BlePresentation(scanning = false), permitted = true, enabled = true, hasScanned = false)
+            layoutAtPhoneSize(activity, panel)
+
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_scan_nav")).performClick())
+            assertEquals(View.VISIBLE, checkNotNull(panel.findViewWithTag<View>("picker_scan_footer")).visibility)
+            assertEquals(1, findAnotherCalls)
+            assertEquals(1, scans)
+
+            // Back to Devices, then Garage -> Find another vehicle when already scanning should not re-trigger onScan.
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("nested.back")).performClick())
+            panel.render(BlePresentation(scanning = true), permitted = true, enabled = true, hasScanned = false)
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_garage_nav")).performClick())
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_garage_find_another")).performClick())
+            assertEquals(View.VISIBLE, checkNotNull(panel.findViewWithTag<View>("picker_scan_footer")).visibility)
+            assertEquals(2, findAnotherCalls)
+            assertEquals(1, scans)
+
+            // When scanning stops, tapping Find another vehicle from Garage starts a fresh scan.
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("nested.back")).performClick())
+            panel.render(BlePresentation(scanning = false), permitted = true, enabled = true, hasScanned = true)
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_garage_nav")).performClick())
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_garage_find_another")).performClick())
+            assertEquals(3, findAnotherCalls)
+            assertEquals(2, scans)
         } finally {
             controller.pause().stop().destroy()
         }

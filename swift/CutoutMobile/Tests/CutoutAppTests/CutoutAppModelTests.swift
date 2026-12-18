@@ -1521,6 +1521,51 @@ final class CutoutAppModelTests: XCTestCase {
     }
 
     @MainActor
+    func testStoredDeviceAutoPairingRespectsAutoConnectPreference() {
+        let cases: [(enabled: Bool, expectedPairs: [String])] = [
+            (false, []),
+            (true, ["euc-auto-connect"]),
+        ]
+
+        for testCase in cases {
+            let suiteName = "CutoutAppModelTests.autoConnect.\(testCase.enabled).\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suiteName)!
+            defaults.removePersistentDomain(forName: suiteName)
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+
+            let store = DevicePickerSelectionStore(defaults: defaults)
+            store.save(platformIdentifier: "euc-auto-connect")
+            store.setAutoConnectEnabled(testCase.enabled)
+            let row = DevicePickerRow(
+                id: "euc-auto-connect",
+                title: "EUC",
+                subtitle: "Supported device",
+                detail: "Device auto",
+                state: DevicePickerRowState(action: .use),
+                symbolName: "circle.hexagongrid.circle",
+                connectionRoute: .electricUnicycle,
+                protocolFamily: nil
+            )
+            let driver = SessionDriverSpy(
+                rows: [row],
+                notifyBluetoothRestorationOnStart: false
+            )
+            let markerStore = RideSessionMarkerStore(defaults: defaults)
+            let model = CutoutAppModel(
+                core: driver,
+                selectedDeviceStore: store,
+                rideSessionMarkerStore: markerStore
+            )
+
+            XCTAssertEqual(model.autoConnectEnabled, testCase.enabled)
+            model.start()
+            driver.onBluetoothRestorationResolved?(nil)
+
+            XCTAssertEqual(driver.pairedPlatformIdentifiers, testCase.expectedPairs)
+        }
+    }
+
+    @MainActor
     func testStoredProbeEligibleDeviceAutoConnectsThroughProtocolDetection() {
         for alreadyDiscovered in [true, false] {
             let suiteName = "CutoutAppModelTests.autoProbe.\(UUID().uuidString)"

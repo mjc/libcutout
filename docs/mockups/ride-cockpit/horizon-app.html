@@ -4537,7 +4537,8 @@
               "screen",
               "Ride display",
               s.instrument.balance ? "Horizon · " + (s.profile.Indicator || 20) + "% marker" : "Horizon · Power flow",
-            ),
+            ) +
+            check("Record on connect", s.prefs["Record on connect"] !== false),
           round("garage", "garage", "Switch vehicle"),
           true,
         );
@@ -7333,7 +7334,7 @@
                 ? ""
                 : `<div class="inline vehicleLead"><div>${intro("Last connected")}<h2>${escapeText(s.nicknames[last])}</h2><div class="badge">Nearby</div></div><div style="width:29cqw">${vehicle(last, c)}</div></div>` +
                   btn("ride", "Connect", "cta", `data-vehicle="${last}"`) +
-                  check("Record on connect", true)) +
+                  check("Auto-connect", s.prefs["Auto-connect"] !== false)) +
                 row("garage", "garage", "Garage", "Manage saved vehicles") +
                 row("scan", "devices", "Find another vehicle") +
                 intro("Last ride") +
@@ -7740,7 +7741,9 @@
                   ["account", "bolt"],
                   ["bug", "edit"],
                   ["help", "more"],
-                ]),
+                ]) +
+                intro("On this phone") +
+                check("Record on connect", s.prefs["Record on connect"] !== false),
               "",
               true,
             );

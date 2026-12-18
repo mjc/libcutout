@@ -69,8 +69,9 @@ class DevicePickerPanel(
     private val onRemoveGarageVehicle: (String) -> Unit = {},
     private val onStartDemo: (MobileDemoVehicleProfileDto) -> Unit = {},
     private val nowWallClockMs: () -> Long = System::currentTimeMillis,
-    private val onToggleRecordOnConnect: ((Boolean, (Result<Unit>) -> Unit) -> Unit)? = null,
+    private val onToggleAutoConnect: (Boolean) -> Unit = {},
     private val onOpenLastRide: ((MobileRideRecordDto) -> Unit)? = null,
+    private val onFindAnother: () -> Unit = {},
 ) : ScrollView(context) {
     private val appContext = context
     private val ui = CutoutUi(appContext)
@@ -141,11 +142,12 @@ class DevicePickerPanel(
         visibility = View.GONE
     }
 
-    private var bindingRecordOnConnect = false
-    private val recordOnConnectSwitch = Switch(appContext).apply {
-        tag = "picker_record_on_connect"
-        contentDescription = appContext.getString(R.string.picker_record_on_connect)
-        isEnabled = false
+    private var bindingAutoConnect = false
+    private val autoConnectSwitch = Switch(appContext).apply {
+        tag = "picker_auto_connect"
+        contentDescription = appContext.getString(R.string.picker_auto_connect)
+        isChecked = true
+        isEnabled = true
         thumbTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(SWITCH_THUMB_CHECKED, HorizonChromeColors.INK),
@@ -155,17 +157,8 @@ class DevicePickerPanel(
             intArrayOf(HorizonChromeColors.PEACH, SWITCH_TRACK_UNCHECKED),
         )
         setOnCheckedChangeListener { _, checked ->
-            if (bindingRecordOnConnect) return@setOnCheckedChangeListener
-            val toggle = onToggleRecordOnConnect ?: return@setOnCheckedChangeListener
-            isEnabled = false
-            toggle(checked) { result ->
-                if (result.isFailure) {
-                    bindingRecordOnConnect = true
-                    isChecked = !checked
-                    bindingRecordOnConnect = false
-                }
-                isEnabled = true
-            }
+            if (bindingAutoConnect) return@setOnCheckedChangeListener
+            onToggleAutoConnect(checked)
         }
     }
 
@@ -264,20 +257,20 @@ class DevicePickerPanel(
             },
         )
     }
-    private val recordCard = ui.row().apply {
-        tag = "picker_record_on_connect_card"
+    private val autoConnectCard = ui.row().apply {
+        tag = "picker_auto_connect_card"
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = ui.dp(54)
         setPadding(0, ui.dp(10), 0, ui.dp(10))
         setBackgroundColor(HorizonChromeColors.CANVAS)
         foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         addView(
-            ui.text(appContext.getString(R.string.picker_record_on_connect), 16f, false, HorizonChromeColors.INK).apply {
+            ui.text(appContext.getString(R.string.picker_auto_connect), 16f, false, HorizonChromeColors.INK).apply {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(12) },
         )
-        addView(recordOnConnectSwitch)
+        addView(autoConnectSwitch)
     }
     private val demoSection = ui.column().apply {
         tag = "picker_demo_section"
@@ -432,7 +425,7 @@ class DevicePickerPanel(
         )
 
         content.addView(
-            recordCard,
+            autoConnectCard,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = ui.dp(6)
             },
@@ -648,14 +641,14 @@ class DevicePickerPanel(
         }
     }
 
-    /** Updates the persisted Record on connect toggle without triggering a save callback. */
-    fun setRecordOnConnect(enabled: Boolean?, busy: Boolean = false) {
-        bindingRecordOnConnect = true
+    /** Updates the persisted Auto-connect toggle without triggering a save callback. */
+    fun setAutoConnect(enabled: Boolean) {
+        bindingAutoConnect = true
         try {
-            recordOnConnectSwitch.isChecked = enabled == true
-            recordOnConnectSwitch.isEnabled = enabled != null && !busy
+            autoConnectSwitch.isChecked = enabled
+            autoConnectSwitch.isEnabled = true
         } finally {
-            bindingRecordOnConnect = false
+            bindingAutoConnect = false
         }
     }
 
@@ -782,10 +775,22 @@ class DevicePickerPanel(
     }
 
     private fun navigateTo(next: PageMode) {
-        if (pageMode == next) return
+        if (pageMode == next) {
+            if (next == PageMode.SCAN && !lastPresentation.scanning) {
+                onFindAnother()
+                onScan()
+            }
+            return
+        }
         pageMode = next
         scrollTo(0, 0)
         applyPageVisibility()
+        if (next == PageMode.SCAN) {
+            onFindAnother()
+            if (!lastPresentation.scanning) {
+                onScan()
+            }
+        }
     }
 
     private fun applyPageVisibility() {
@@ -810,7 +815,7 @@ class DevicePickerPanel(
         }
 
         lastVehicleCard.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
-        recordCard.visibility = if (isDevices) View.VISIBLE else View.GONE
+        autoConnectCard.visibility = if (isDevices) View.VISIBLE else View.GONE
         garageNavRow.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
         scanNavRow.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
         lastRideSectionLabel.visibility = if (isDevices && hasLastRide) View.VISIBLE else View.GONE

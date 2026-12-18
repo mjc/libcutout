@@ -129,14 +129,19 @@ public struct HorizonPrimaryButton: View {
     }
     public var body: some View {
         Button(action: action) {
-            Text(title).font(.headline.weight(.bold)).foregroundStyle(RideHorizonTheme.bannerInk).frame(
-                maxWidth: .infinity
-            ).frame(minHeight: 56)
+            Text(title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(RideHorizonTheme.bannerInk)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(
+                    RideHorizonTheme.peach.opacity(isEnabled ? 1 : 0.45),
+                    in: RoundedRectangle(cornerRadius: 14)
+                )
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).background(
-            RideHorizonTheme.peach.opacity(isEnabled ? 1 : 0.45), in: RoundedRectangle(cornerRadius: 14)
-        )
-        .disabled(!isEnabled).accessibilityLabel(title)
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .accessibilityLabel(title)
     }
 }
 
@@ -151,13 +156,19 @@ public struct HorizonSecondaryButton: View {
     }
     public var body: some View {
         Button(action: action) {
-            Text(title).font(.headline.weight(.bold)).foregroundStyle(RideHorizonTheme.ink).frame(maxWidth: .infinity)
-                .frame(minHeight: 54)
+            Text(title)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(RideHorizonTheme.ink)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(
+                    RideHorizonTheme.secondaryButtonFill.opacity(isEnabled ? 1 : 0.5),
+                    in: RoundedRectangle(cornerRadius: 14)
+                )
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).background(
-            RideHorizonTheme.secondaryButtonFill.opacity(isEnabled ? 1 : 0.5), in: RoundedRectangle(cornerRadius: 14)
-        )
-        .disabled(!isEnabled).accessibilityLabel(title)
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .accessibilityLabel(title)
     }
 }
 

@@ -205,13 +205,11 @@ struct DevicePickerRouteView: View {
     var lastSavedRide: MobileRideMapHistorySummaryDto? = nil
     var lastSavedRideThumbnails: [MobileRouteThumbnailPointDto]? = nil
     var lastSavedRideVehicleName: (String) -> String? = { _ in nil }
-    var rideAutostartEnabled: Bool? = nil
-    var rideAutostartBusy: Bool = false
-    var rideAutostartError: Bool = false
+    var autoConnectEnabled: Bool = true
     var onLoadDevicesData: () async -> Void = {}
-    var onSetRideAutostart: (Bool) -> Void = { _ in }
-    var onRetryRideAutostart: () -> Void = {}
+    var onSetAutoConnect: (Bool) -> Void = { _ in }
     var onOpenGarage: () -> Void = {}
+    var onFindAnotherVehicle: () -> Void = {}
     var onOpenLastRide: (String) -> Void = { _ in }
     var onOpenPermissions: () -> Void = {}
     var onOpenMap: () -> Void = {}
@@ -231,13 +229,11 @@ struct DevicePickerRouteView: View {
             lastSavedRide: lastSavedRide,
             lastSavedRideThumbnails: lastSavedRideThumbnails,
             lastSavedRideVehicleName: lastSavedRideVehicleName,
-            rideAutostartEnabled: rideAutostartEnabled,
-            rideAutostartBusy: rideAutostartBusy,
-            rideAutostartError: rideAutostartError,
+            autoConnectEnabled: autoConnectEnabled,
             onLoadDevicesData: onLoadDevicesData,
-            onSetRideAutostart: onSetRideAutostart,
-            onRetryRideAutostart: onRetryRideAutostart,
+            onSetAutoConnect: onSetAutoConnect,
             onOpenGarage: onOpenGarage,
+            onFindAnotherVehicle: onFindAnotherVehicle,
             onOpenLastRide: onOpenLastRide,
             onOpenPermissions: onOpenPermissions,
             onOpenMap: onOpenMap
@@ -818,6 +814,15 @@ struct DeviceTuneRouteView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("tune.open-ride-display")
+
+            RecordOnConnectToggleRow(
+                enabled: model.rideAutostartEnabled,
+                busy: model.rideAutostartSettingsBusy,
+                error: model.rideAutostartSettingsError,
+                onLoad: { await model.loadRideAutostartSetting() },
+                onSet: { enabled in Task { await model.setRideAutostartEnabled(enabled) } },
+                onRetry: { Task { await model.loadRideAutostartSetting() } }
+            )
         }
     }
 

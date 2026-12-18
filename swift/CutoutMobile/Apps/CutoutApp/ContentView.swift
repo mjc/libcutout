@@ -140,7 +140,9 @@ struct ContentView: View {
                     break
                 case .openRide(let connectionRoute):
                     let shell = CutoutAppRoute.rideShell(for: connectionRoute)
-                    if route == .devicePicker || ((route == .eucRide || route == .vescRide) && route != shell) {
+                    if route == .devicePicker || route == .nearbyScan
+                        || ((route == .eucRide || route == .vescRide) && route != shell)
+                    {
                         navigate(to: shell)
                     }
                 case .stay, .openCapture:
@@ -509,8 +511,8 @@ struct ContentView: View {
         switch destination {
         case .capture, .music:
             true
-        case .devicePicker, .more, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug, .camera, .rideMap,
-            .rideMapDetail, .garage, .watches, .captures, .permissions, .account, .help:
+        case .devicePicker, .nearbyScan, .more, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug, .camera,
+            .rideMap, .rideMapDetail, .garage, .garageVehicle, .watches, .captures, .permissions, .account, .help:
             false
         }
     }
@@ -534,8 +536,8 @@ struct ContentView: View {
 
     private func usesOwnHorizonHeader(_ destination: CutoutAppRoute) -> Bool {
         switch destination {
-        case .devicePicker, .more, .tune, .rideMap, .lighting, .camera, .eucPack, .vescDebug, .garage, .music,
-            .watches, .captures, .permissions, .account, .help, .capture:
+        case .devicePicker, .nearbyScan, .more, .tune, .rideMap, .lighting, .camera, .eucPack, .vescDebug, .garage,
+            .garageVehicle, .music, .watches, .captures, .permissions, .account, .help, .capture:
             true
         case .rideMapDetail:
             true
@@ -558,8 +560,9 @@ struct ContentView: View {
             case .root, .bmsOverview, .bmsUnknownTopology, .bmsNoData:
                 return true
             }
-        case .devicePicker, .more, .eucRide, .lighting, .tune, .vescRide, .rideMap, .rideMapDetail, .garage,
-            .watches, .music, .captures, .permissions, .account, .help, .capture:
+        case .devicePicker, .nearbyScan, .more, .eucRide, .lighting, .tune, .vescRide, .rideMap, .rideMapDetail,
+            .garage,
+            .garageVehicle, .watches, .music, .captures, .permissions, .account, .help, .capture:
             return false
         }
     }
@@ -749,13 +752,42 @@ struct ContentView: View {
                     model.removeGarageVehicle(platformIdentifier: id)
                 },
                 onFindAnotherVehicle: {
-                    navigate(to: .devicePicker)
+                    pushRoute(.nearbyScan)
                 },
                 startDemo: { profile in
                     model.startDemoSession(profile: profile)
                     navigate(to: CutoutAppRoute.rideShell(for: model.device.connectionState.connectedSelection?.route))
+                },
+                onEditVehicle: { id in
+                    pushRoute(.garageVehicle(platformIdentifier: id))
                 }
             )
+        case .garageVehicle(let platformIdentifier):
+            if let vehicle = model.garageVehicles.first(where: { $0.platformIdentifier == platformIdentifier }) {
+                GarageVehicleDetailView(
+                    vehicle: vehicle,
+                    actionState: GarageRouteView.actionState(
+                        for: vehicle,
+                        connectionState: model.device.connectionState,
+                        scanStatus: model.device.scanState?.status ?? .idle
+                    ),
+                    onBack: { closeNestedDestination() },
+                    onConnect: {
+                        connectGarageVehicle(vehicle)
+                        closeNestedDestination()
+                    },
+                    onSaveNickname: { nickname in
+                        model.renameGarageVehicle(platformIdentifier: platformIdentifier, nickname: nickname)
+                    },
+                    onRemove: {
+                        model.removeGarageVehicle(platformIdentifier: platformIdentifier)
+                        closeNestedDestination()
+                    }
+                )
+            } else {
+                RideHorizonTheme.canvas.ignoresSafeArea()
+                    .onAppear { closeNestedDestination() }
+            }
         case .watches:
             WatchCompanionSettingsView(model: model)
         case .music:
@@ -781,6 +813,16 @@ struct ContentView: View {
             )
         case .help:
             PrivacySupportView()
+        case .nearbyScan:
+            NearbyVehicleScanView(
+                scanState: model.device.scanState,
+                connectionPhase: model.device.phase,
+                pair: pair,
+                onStartScan: { model.startScanningForNearbyVehicles() },
+                onBack: { closeNestedDestination() },
+                onOpenPermissions: { pushRoute(.permissions) }
+            )
+            .accessibilityLabel(localizedAppText("picker.nearby.title"))
         case .devicePicker:
             DevicePickerRouteView(
                 device: model.device,
@@ -807,17 +849,13 @@ struct ContentView: View {
                         ?? model.rideHistory.vehicleNames[identity]
                         ?? model.device.rideMapVehicleName(for: identity)
                 },
-                rideAutostartEnabled: model.rideAutostartEnabled,
-                rideAutostartBusy: model.rideAutostartSettingsBusy,
-                rideAutostartError: model.rideAutostartSettingsError,
+                autoConnectEnabled: model.autoConnectEnabled,
                 onLoadDevicesData: { await model.loadDevicesTabState() },
-                onSetRideAutostart: { enabled in
-                    Task { await model.setRideAutostartEnabled(enabled) }
-                },
-                onRetryRideAutostart: {
-                    Task { await model.loadRideAutostartSetting() }
+                onSetAutoConnect: { enabled in
+                    model.setAutoConnectEnabled(enabled)
                 },
                 onOpenGarage: { pushRoute(.garage) },
+                onFindAnotherVehicle: { pushRoute(.nearbyScan) },
                 onOpenLastRide: { rideID in
                     navigate(to: .rideMapDetail(rideID: rideID))
                 },
@@ -852,7 +890,7 @@ struct ContentView: View {
             localizedAppText("navigation.section.camera")
         case .rideMap, .rideMapDetail:
             localizedAppText("navigation.section.map")
-        case .garage:
+        case .garage, .garageVehicle:
             pevLocalizedText("garage.section.title")
         case .watches:
             localizedAppText("more.watches.title")
@@ -866,6 +904,8 @@ struct ContentView: View {
             localizedAppText("setup.account.section")
         case .help:
             localizedAppText("more.help.title")
+        case .nearbyScan:
+            localizedAppText("picker.nearby.title")
         case .devicePicker:
             localizedAppText("picker.title")
         }
@@ -910,10 +950,10 @@ struct ContentView: View {
             return true
         case .vescRide:
             return model.vescRideSnapshot?.application != .absent
-        case nil, .some(.devicePicker), .some(.more), .some(.lighting), .some(.eucPack), .some(.tune),
-            .some(.vescDebug), .some(.capture), .some(.camera), .some(.rideMap), .some(.rideMapDetail),
-            .some(.garage), .some(.watches), .some(.music), .some(.captures), .some(.permissions), .some(.account),
-            .some(.help):
+        case nil, .some(.devicePicker), .some(.nearbyScan), .some(.more), .some(.lighting), .some(.eucPack),
+            .some(.tune), .some(.vescDebug), .some(.capture), .some(.camera), .some(.rideMap), .some(.rideMapDetail),
+            .some(.garage), .some(.garageVehicle), .some(.watches), .some(.music), .some(.captures),
+            .some(.permissions), .some(.account), .some(.help):
             return false
         }
     }
@@ -1102,6 +1142,14 @@ struct MoreToolsView: View {
         }
     }
 
+    private var showsRecordOnConnectRow: Bool {
+        matchesSearch(keywords: [
+            localizedAppText("setup.record_on_connect"),
+            localizedAppText("tune.section.on_this_phone"),
+            "record", "connect", "autostart", "ride",
+        ])
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -1117,7 +1165,7 @@ struct MoreToolsView: View {
                 searchBar
                     .id("more.search-bar")
 
-                if visibleShortcuts.isEmpty && visibleRows.isEmpty {
+                if visibleShortcuts.isEmpty && visibleRows.isEmpty && !showsRecordOnConnectRow {
                     noMatchesCard
                         .id("more.no-matches")
                 } else {
@@ -1135,6 +1183,21 @@ struct MoreToolsView: View {
                             ForEach(visibleRows) { row in listRow(for: row) }
                         }
                         .id("more.rows")
+                    }
+
+                    if showsRecordOnConnectRow {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HorizonSectionLabel(localizedAppText("tune.section.on_this_phone"))
+                            RecordOnConnectToggleRow(
+                                enabled: model.rideAutostartEnabled,
+                                busy: model.rideAutostartSettingsBusy,
+                                error: model.rideAutostartSettingsError,
+                                onLoad: { await model.loadRideAutostartSetting() },
+                                onSet: { enabled in Task { await model.setRideAutostartEnabled(enabled) } },
+                                onRetry: { Task { await model.loadRideAutostartSetting() } }
+                            )
+                        }
+                        .id("more.on-this-phone")
                     }
 
                     if model.music.isPlayerHidden {
