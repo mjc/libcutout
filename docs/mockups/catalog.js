@@ -26,6 +26,7 @@ const demoCatalog = {
       ["Charging","ride-cockpit/horizon-app.html#app/charging"],
       ["Tune","ride-cockpit/horizon-app.html#app/tune"],
       ["Skateboard settings","ride-cockpit/horizon-app.html#app/screen-remote"],
+      ["Battery estimator","ride-cockpit/horizon-app.html#app/estimator"],
       ["Battery capacity","ride-cockpit/horizon-app.html#app/battery"],
       ["Pack","ride-cockpit/horizon-app.html#app/pack"],
       ["Drivetrain","ride-cockpit/horizon-app.html#app/drivetrain"],

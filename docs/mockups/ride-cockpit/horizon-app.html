@@ -897,6 +897,44 @@
       overflow-wrap: anywhere;
       margin: 1.7cqw 0 3cqw;
     }
+    #app .packPreview:not([hidden]) {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    #app .packPreview select { width:100%; min-width:0; padding:6px; font-size:13px }
+    .phone .estimateToggle, .phone .estimateLine {
+      display:flex; align-items:center; justify-content:space-between; gap:2cqw;
+      min-height:10cqw; padding:1.5cqw 0;
+    }
+    .phone .estimateToggle { font-size:5cqw; font-weight:620; cursor:pointer; margin:1.5cqw 0; }
+    .phone .estimateLine { border-bottom:1px solid var(--hair); font-size:3.9cqw; }
+    .phone .estimateLine b { text-align:right; font-weight:530; font-size:3.6cqw; color:var(--dim); }
+    .phone .estimateLine .ready { color:var(--mint); }
+    .phone .estimateLine .ready::before {
+      content:""; display:inline-block; width:1.5cqw; height:1.5cqw; border-radius:50%;
+      background:currentColor; vertical-align:middle; margin-right:1.5cqw;
+    }
+    .phone .estimatePlot {
+      display:grid; grid-template-columns:1fr 1fr; margin:2cqw 0; padding:3.3cqw;
+      border-radius:4cqw; background:linear-gradient(135deg,#302333,#1b1a2a);
+    }
+    .phone .estimatePlot span { color:var(--dim); font-size:3.7cqw; }
+    .phone .estimatePlot b { display:block; color:#ffac76; font-size:7.4cqw; letter-spacing:-.3cqw; }
+    .phone .estimatePlot div + div { text-align:right; }
+    .phone .estimatePlot div + div b { color:var(--mint); }
+    .phone .estimatePlot .graphic,.phone .estimatePlot small { grid-column:1/-1; }
+    .phone .estimatePlot small { font-size:3.2cqw; margin-top:1cqw; }
+    .phone .estimateDetails summary { color:var(--accent); padding:3cqw 0; cursor:pointer; }
+    .phone .estimateDetails p { margin:2cqw 0; }
+    .phone .packNotice:empty { display:none; }
+    .phone .packNotice { margin:2cqw 0; color:var(--accent); }
+    #app .phone .chemistry select { width:auto; max-width:58%; min-height:10cqw; padding:1cqw 2cqw; margin:0; }
+    @media (prefers-reduced-motion:no-preference) {
+      .phone .estimatePlot path[stroke] { animation:estimate-in .35s ease-out; }
+      @keyframes estimate-in { from { opacity:0 } }
+    }
     .phone .reportError {
       color: #ffb19e;
     }
@@ -3608,6 +3646,7 @@
         Tune: ["tune", "deck", "board", "scooter", "ebike", "emoto"],
         Skateboard: ["driveOff", "driveButtons", "driveArea"],
         Battery: ["batterySetup", "batteryKnown", "batteryReview"],
+        Estimator: ["estimateOff", "estimateLive", "estimateLearn"],
         Pack: ["pack", "cells", "cell"],
         Drivetrain: ["drive", "kind", "review"],
         Controls: ["alternate", "catalog", "editSetting"],
@@ -3648,6 +3687,9 @@
         help: "Privacy and support",
         devices: "Devices",
         batterySetup: "Battery capacity",
+        estimateOff: "Estimator · default",
+        estimateLive: "Estimator · enabled",
+        estimateLearn: "Estimator · add pack details",
         batteryKnown: "Factory battery",
         batteryReview: "Battery changed",
         garage: "Garage",
@@ -3810,6 +3852,7 @@
           ? "map"
           : [
                 ...tunePages,
+                ...batteryPages,
                 "kind",
                 "drive",
                 "alarms",
@@ -4172,13 +4215,144 @@
         );
       }
       // Each preview owns a separate battery choice for each vehicle.
-      function packExample(id) {
-        return {
-          auto: id === "batteryKnown" ? 1110 : null,
-          saved: id === "batteryReview" ? 900 : null,
-          series: id === "batteryKnown" ? 20 : 24,
-          review: id === "batteryReview",
+      const batteryPages = ["batterySetup", "batteryKnown", "batteryReview", "estimateOff", "estimateLive", "estimateLearn"];
+      // These fixtures stand in for Rust projections. A vehicle category never grants a capability.
+      const packFixtures = [
+        { key: "road", label: "EUC · verified", series: 24, verified: true },
+        { key: "trail", label: "Onewheel · verified", series: 20, verified: true },
+        { key: "street", label: "Skateboard · verified", series: 12, verified: true },
+        { key: "city", label: "EUC · polarity unknown", series: 24 },
+        { key: "commute", label: "Scooter · voltage only", series: 13 },
+        { key: "cargo", label: "E-bike · unverified", series: 14 },
+        { key: "track", label: "E-moto · series unknown", series: null, verified: true },
+      ];
+      const chemistries = ["Li-ion", "LiPo", "LiFePO4", "Lead-acid"];
+      function packExample(id, s) {
+        const device = packFixtures[s.vehicleIndex];
+        const known = ["batteryKnown", "estimateOff", "estimateLive"].includes(id);
+        const key = `cutout.mock.pack.v1.${s.previewKey}.${device.key}`;
+        const b = {
+          key, auto: known ? 1110 : null, saved: id === "batteryReview" ? 900 : null,
+          series: known ? 20 : device.series, verified: device.verified,
+          chemistry: known ? "Li-ion" : "", detected: known, review: id === "batteryReview",
+          enabled: ["estimateLive", "estimateLearn"].includes(id), feed: "live",
           mode: "wh", wh: "", ah: "", volts: "", choice: null,
+        };
+        try {
+          const saved = JSON.parse(localStorage.getItem(key));
+          if (saved) {
+            b.enabled = saved.enabled === true;
+            if (saved.newPack) {
+              b.newPack = true;
+              b.auto = b.series = null;
+              b.detected = false;
+              b.chemistry = "";
+            }
+            if (!b.detected && chemistries.includes(saved.chemistry)) b.chemistry = saved.chemistry;
+            if (saved.changed) {
+              b.changed = true;
+              b.review = false;
+              b.saved = Number.isSafeInteger(saved.wh) && saved.wh > 0 ? saved.wh : null;
+            }
+          }
+        } catch { /* Sandboxed viewers can still use this phone's in-memory choices. */ }
+        return b;
+      }
+      function rememberPack(b) {
+        try {
+          localStorage.setItem(b.key, JSON.stringify({
+            enabled: b.enabled, chemistry: b.chemistry, changed: b.changed, wh: b.saved, newPack: b.newPack,
+          }));
+        } catch { /* The viewer keeps the current selection in memory. */ }
+      }
+      function estimatePanel(b, t) {
+        if (!b.verified || b.feed === "unsupported") return "";
+        const capacity = b.saved || b.auto;
+        const title = t("Battery estimator", "Estimador de batería");
+        const toggle = `<label class="estimateToggle">
+          <span>${title}</span><input type="checkbox" role="switch" data-estimate ${b.enabled ? "checked" : ""}>
+          </label>`;
+        if (!b.enabled) return toggle + `<p>${t("Adjust for voltage dips under load and track charge used. Only on this phone.", "Compensa las caídas de voltaje y calcula la carga consumida. Solo en este teléfono.")}</p>`;
+        if (b.review || b.feed === "stale") return toggle + note(b.review
+          ? t("Paused until you confirm this pack.", "En pausa hasta que confirmes esta batería.")
+          : t("Paused. Waiting for fresh voltage and current.", "En pausa. Esperando lecturas de voltaje y corriente."));
+        const lead = b.chemistry === "Lead-acid";
+        const sloped = ["Li-ion", "LiPo"].includes(b.chemistry);
+        const ready = !!b.series && !!b.chemistry;
+        const count = ready && !!capacity && !lead;
+        const learn = count && sloped && b.feed !== "noPrior";
+        // Only the pre-recorded 20S example has a complete observation and charge history.
+        const sample = b.auto && !b.changed;
+        const need = !b.chemistry ? t("Choose chemistry", "Elige la química") :
+          !b.series ? t("Needs cell count", "Falta el número de celdas") :
+          !capacity ? t("Enter capacity", "Indica la capacidad") : "";
+        const inactive = t("Not used", "No se usa");
+        const phase = (label, state, active) =>
+          `<div class="estimateLine"><span>${label}</span><b class="${active ? "ready" : ""}">${state}</b></div>`;
+        const waiting = t("Collecting data", "Recopilando datos");
+        const charge = count && sample ? "72%" : ready && sample ? "70%" : "—";
+        const summary = sample ? `<div class="estimatePlot">
+          <div><span>${t("Reported", "Indicada")}</span><b>68%</b></div>
+          <div><span>${t("Estimated", "Estimada")}</span><b>${charge}</b></div>
+          ${svg(310, 48, `<defs><linearGradient id="sag" x2="0" y2="1"><stop stop-color="#94e2d0" stop-opacity=".25"/><stop offset="1" stop-color="#94e2d0" stop-opacity="0"/></linearGradient></defs>
+            <path d="M1 8Q40 9 65 12T119 12L154 14 190 14 216 17 244 16 274 18 304 19V48H1Z" fill="url(#sag)"/>
+            <path d="M1 10L30 12 46 24 57 32 76 31 89 14 123 15 144 30 152 26 164 38 180 35 197 19 220 20 230 29 256 39 268 34 279 24 304 25" fill="none" stroke="#ffac76" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M1 8Q40 9 65 12T119 12L154 14 190 14 216 17 244 16 274 18 304 19" fill="none" stroke="#94e2d0" stroke-width="2.2"/>
+            <circle cx="304" cy="19" r="3" fill="#94e2d0"/><circle cx="304" cy="25" r="2.4" fill="#ffac76"/>`)}
+          <small>${t("Recent ride · battery level", "Último viaje · nivel de batería")}</small>
+        </div>` : "";
+        const on = t("Active", "Activo");
+        const voltage = t("Sag correction", "Compensación de caída");
+        const coulomb = t("Charge counting", "Conteo de carga");
+        const ocv = t("OCV learning", "Aprendizaje OCV");
+        const rows = phase(voltage, on, true) +
+          phase(coulomb, lead ? inactive : need || (sample ? on : waiting), count) +
+          phase(ocv, b.chemistry && !sloped ? inactive : need || (learn ? t("Learning", "Aprendiendo") : t("Needs pack profile", "Falta el perfil")), learn);
+        const detail = `<details class="estimateDetails"><summary>${t("How it works", "Cómo funciona")}</summary>
+          <p>${t("ESR corrects voltage dips when the motor draws power. Coulomb counting tracks charge in and out of the battery.", "La ESR corrige las caídas de voltaje bajo carga. El conteo de culombios mide la carga que entra y sale.")}</p>
+          ${pair(t("Measured voltage", "Voltaje medido"), sample ? "75.6 V" : "—")}
+          ${pair(t("Sag-corrected voltage", "Voltaje compensado"), sample ? "76.2 V" : "—")}
+          ${pair(t("Reported charge", "Carga indicada"), sample ? "68%" : "—")}
+          ${pair(t("Counted charge", "Carga calculada"), count && sample ? charge : "—")}
+          ${pair(t("Remaining energy", "Energía restante"), count && sample ? "799 Wh" : "—")}
+          <p>${t("Open-circuit voltage (OCV) learning uses resting readings from supported Li-ion and LiPo packs.", "El aprendizaje del voltaje en circuito abierto (OCV) usa lecturas en reposo de baterías Li-ion y LiPo compatibles.")}</p>
+          ${learn ? pair(t("Estimated OCV", "OCV estimado"), sample ? "76.4 V" : "—") : ""}
+        </details>`;
+        return toggle + summary + rows + detail;
+      }
+      function batteryPreview(slot, phone, getState, render) {
+        const panel = document.createElement("div");
+        panel.className = "packPreview";
+        panel.innerHTML = `<select aria-label="Preview vehicle">
+          ${packFixtures.map((p,i)=>`<option value="${i}">${p.label}</option>`).join("")}
+        </select><select aria-label="Preview readings">
+          <option value="live">Live</option><option value="stale">Stale</option>
+          <option value="unsupported">Unverified</option><option value="noPrior">No OCV profile</option>
+          <option value="moving">Moving</option><option value="error">Save error</option>
+        </select>`;
+        const [vehicle, feed] = panel.querySelectorAll("select");
+        phone.before(panel);
+        vehicle.onchange = () => {
+          const s = getState();
+          s.vehicleIndex = Number(vehicle.value);
+          s.stack = [];
+          s.id = "batterySetup";
+          render();
+        };
+        feed.onchange = () => {
+          const b = getState().profile.battery;
+          b.feed = feed.value;
+          b.fail = feed.value === "error";
+          b.moving = feed.value === "moving";
+          b.notice = "";
+          render();
+        };
+        return () => {
+          const s = getState();
+          panel.hidden = !batteryPages.includes(s.id);
+          if (panel.hidden) return;
+          vehicle.value = s.vehicleIndex;
+          feed.value = s.profile.battery.feed;
         };
       }
       function batteryEditor(s) {
@@ -4189,15 +4363,29 @@
         const source = b.saved ? t("Your selection", "Tu selección") : b.auto ? t("Factory specification", "De fábrica") : t("Unknown", "Desconocida");
         const input = (key, label) =>
           `<label>${label}<input inputmode="decimal" autocomplete="off" data-bat="${key}" value="${escapeText(b[key]).replaceAll('"', "&quot;")}"></label>`;
-        const title = t("Battery capacity", "Capacidad de la batería");
+        const title = t("Battery", "Batería");
         const controls = btn("bat-lang", b.es ? "EN" : "ES", "round", 'aria-label="English / Español"');
-        let body = pair(t("Capacity", "Capacidad"), summary) + pair(t("Source", "Origen"), source) +
-          pair(t("Reported by BMS", "Datos del BMS"), b.series + "S");
+        const summaryRow = pair(t("Capacity", "Capacidad"), summary);
+        const series = b.series ? b.series + "S" : t("Unknown", "Desconocido");
+        let body = "";
+        if (b.moving) return page(title, s.profile.kind, summaryRow +
+          note(t("Stop to edit battery settings.", "Detente para editar los ajustes de batería.")) +
+          cta("bat-move", t("Simulate stop", "Simular parada")), controls);
+        if (!b.edit) body += estimatePanel(b,t);
+        body += `<h3>${t("Battery details", "Datos de la batería")}</h3>`;
+        const chemistry = b.replacing ? b.draftChemistry : b.chemistry;
+        body += b.detected && !b.replacing ? pair(t("Chemistry", "Química"), chemistry) :
+          `<label class="pair chemistry"><span>${t("Chemistry", "Química")}</span>
+            <select data-chemistry><option value="">${t("Unknown", "Desconocida")}</option>
+            ${chemistries.map(c=>`<option value="${c}" ${c===chemistry?"selected":""}>${c==="Lead-acid"?t(c,"Plomo-ácido"):c}</option>`).join("")}</select>
+          </label>`;
+        if (!b.replacing) body += pair(t("Series cells", "Celdas en serie"), series);
         if (b.review) body += note(t("Your saved 900 Wh pack was 20S. The BMS now reports 24S. Check the label before confirming.", "Guardaste 900 Wh para una batería 20S. El BMS ahora indica 24S. Revisa la etiqueta antes de confirmar."));
-        if (b.moving) return page(title, s.profile.kind, body + note(t("Stop to edit battery capacity.", "Detente para editar la capacidad.")) + cta("bat-move", t("Simulate stop", "Simular parada")), controls);
+        if (capacity && !b.replacing && !b.review) body += `<div class="pair"><span>${t("Capacity", "Capacidad")}<small>${source}</small></span><strong>${summary}</strong></div>`;
+        body += `<p class="packNotice" role="status">${b.notice || ""}</p>`;
         if (b.edit || !capacity || b.review) {
           body += '<p>' + t("Use the rating on the battery label to estimate range. This only changes CutOut.", "Usa la etiqueta de la batería para estimar la autonomía. Este ajuste solo afecta a CutOut.") + '</p>';
-          if (!b.auto && !b.review) body += row("bat-variant", "pack", t("Standard pack", "Batería estándar"), "24S · 900 Wh" + (b.choice ? " ✓" : ""));
+          if (!b.auto && !b.review && b.series === 24 && !b.replacing) body += row("bat-variant", "pack", t("Standard pack", "Batería estándar"), "24S · 900 Wh" + (b.choice ? " ✓" : ""));
           body += segment([["bat-wh", "Wh"], ["bat-ah", "Ah × V"]], b.choice ? "" : "bat-" + b.mode);
           if (!b.choice) body += b.mode === "wh" ? input("wh", t("Rated capacity (Wh)", "Capacidad nominal (Wh)")) :
             input("ah", t("Capacity (Ah)", "Capacidad (Ah)")) + input("volts", t("Nominal voltage (V)", "Voltaje nominal (V)")) +
@@ -4209,10 +4397,7 @@
           body += cta("bat-edit", t("Edit capacity", "Editar capacidad")) +
             cta("bat-replace", t("Replace battery", "Cambiar batería"), true);
         }
-        if (b.saved) body += row("bat-reset", "back", t("Use automatic capacity", "Usar capacidad automática"));
-        body += '<p role="status">' + (b.notice || "") + '</p><hr><small>' + t("Preview controls", "Controles de prueba") + '</small>' +
-          row("bat-move", "play", t("Simulate motion", "Simular movimiento")) +
-          row("bat-fail", "x", t("Fail next save", "Simular error al guardar"), b.fail ? "✓" : "");
+        if (b.saved && !b.edit && !b.review) body += row("bat-reset", "back", t("Use automatic capacity", "Usar capacidad automática"));
         return page(title, s.profile.kind, body, controls);
       }
       function batteryAction(s, action, phone, open, render) {
@@ -4227,17 +4412,20 @@
         b.notice = "";
         switch (action) {
           case "lang": b.es = !b.es; break;
-          case "move": b.moving = !b.moving; break;
-          case "fail": b.fail = !b.fail; break;
+          case "move": b.moving = false; b.feed = "live"; break;
           case "variant": b.choice = 900; break;
           case "wh": case "ah": b.mode = action; b.choice = null; break;
           case "cancel":
-            b.edit = false;
+            const editing = b.edit;
+            b.edit = b.replacing = b.failed = false;
             b.wh = b.ah = b.volts = "";
             b.choice = null;
+            if (editing) return render();
             return open("back");
           case "edit": case "replace":
             b.edit = true;
+            b.replacing = action === "replace";
+            b.draftChemistry = "";
             b.choice = null;
             b.mode = "wh";
             b.wh = action === "edit" ? String(b.saved || b.auto) : "";
@@ -4245,7 +4433,9 @@
             break;
           case "reset":
             b.review = b.edit = false;
+            b.changed = true;
             b.saved = b.choice = null;
+            rememberPack(b);
             b.wh = b.ah = b.volts = "";
             b.notice = t("Using automatic lookup.", "Búsqueda automática activada.");
             break;
@@ -4254,11 +4444,20 @@
             if (!(wh > 0 && wh <= 4294967295)) return error(t("Enter a positive battery rating.", "Introduce un valor positivo."));
             if (b.fail) {
               b.fail = false;
+              b.feed = "live";
               b.failed = true;
               render();
               return error(t("Couldn’t save. Your entries are still here.", "No se pudo guardar. Tus datos siguen aquí."));
             }
+            if (b.replacing) {
+              b.auto = b.series = null;
+              b.detected = b.replacing = false;
+              b.chemistry = b.draftChemistry;
+              b.newPack = true;
+            }
             b.saved = wh;
+            b.changed = true;
+            rememberPack(b);
             b.review = b.failed = b.edit = false;
             b.notice = t("Saved on this phone.", "Guardado en este teléfono.");
             break;
@@ -4313,7 +4512,7 @@
               : "") +
             (s.board ? row("debug", "signal", "VESC debug") : "") +
             intro("On this phone") +
-            row("batterySetup", "pack", "Battery capacity", s.profile.battery?.review ? "Check battery" :
+            row("batterySetup", "pack", "Battery", s.profile.battery?.review ? "Check battery" :
               (s.profile.battery?.saved || s.profile.battery?.auto) ? (s.profile.battery.saved || s.profile.battery.auto) + " Wh" : "Set capacity") +
             row(
               "alarms",
@@ -7167,10 +7366,13 @@
               "Simulated vehicles",
               [0, 2, 1, 4, 5, 6].map((i) => vehicleRow(i, kinds[i], "ride")).join(""),
             );
+          case "estimateOff":
+          case "estimateLive":
+          case "estimateLearn":
           case "batterySetup":
           case "batteryKnown":
           case "batteryReview":
-            s.profile.battery ??= packExample(id);
+            s.profile.battery ??= packExample(id, s);
             return batteryEditor(s);
           case "garage": {
             const saved = [0, 1, 2].filter((i) => !s.removed.includes(i));
@@ -7795,6 +7997,9 @@
         cell: "cells",
         cells: "pack",
         vehicle: "garage",
+        estimateOff: "tune",
+        estimateLive: "tune",
+        estimateLearn: "tune",
         batterySetup: "tune",
         batteryKnown: "tune",
         batteryReview: "tune",
@@ -7820,12 +8025,12 @@
         permission: "devices",
         demo: "devices",
       };
-      function model(id) {
+      function model(id, slotIndex) {
         const mode = id === "driveButtons" ? "buttons" : id === "driveArea" ? "area" : "off";
         const parked = mode !== "off" || id === "driveOff";
         const index = parked || ["review", "drive", "kind", "remote"].includes(id)
           ? 2
-          : id === "debug"
+          : id === "debug" || id === "estimateLearn"
             ? 1
             : Math.max(0, tunePages.indexOf(id));
         const files = [
@@ -7834,6 +8039,7 @@
         ];
         const example = ["reviewBug", "pendingBug"].includes(id);
         return {
+          previewKey: id + "-" + slotIndex,
           id: parked ? "ride" : id,
           parked,
           // Only this fixture has a verified VESC skateboard connection without a balance app.
@@ -7908,7 +8114,8 @@
       function setupSlot(slot, index, id) {
         const chooser = slot.querySelector("select"),
           phone = slot.querySelector(".phone");
-        let s = model(id);
+        let s = model(id,index);
+        const updatePackPreview = batteryPreview(slot, phone, () => s, render);
         function render(restore = 0) {
           if (held && phone.contains(held.button)) releaseControl();
           const ride = s.id === "ride";
@@ -7923,6 +8130,7 @@
             "pane" + index + "-",
           );
           const scroll = phone.querySelector(".scroll");
+          updatePackPreview();
           if (scroll) scroll.scrollTop = restore;
           phone.querySelectorAll("[data-pref]").forEach((el) => {
             const key = el.dataset.pref;
@@ -8306,6 +8514,25 @@
           }
           open(to, 0, replace);
         };
+        phone.onchange = ({ target }) => {
+          if (!target.matches("[data-estimate], [data-chemistry]")) return;
+          const b = s.profile.battery;
+          const toggle = target.hasAttribute("data-estimate");
+          const top = phone.querySelector(".scroll").scrollTop;
+          b.notice = "";
+          if (b.replacing) b.draftChemistry = target.value;
+          else if (b.fail) {
+            b.fail = false;
+            b.feed = "live";
+            b.notice = b.es ? "No se pudo guardar. Inténtalo de nuevo." : "Couldn’t save. Try again.";
+          } else {
+            if (toggle) b.enabled = target.checked;
+            else b.chemistry = target.value;
+            rememberPack(b);
+          }
+          render(top);
+          phone.querySelector(toggle ? "[data-estimate]" : "[data-chemistry]")?.focus({preventScroll:true});
+        };
         phone.oninput = ({ target: el }) => {
           if (el.dataset.limit) {
             s.control[el.dataset.limit] = el.value;
@@ -8389,7 +8616,7 @@
           zoom.innerHTML = ic(large ? "x" : "expand");
         };
         chooser.onchange = () => {
-          s = model(chooser.value);
+          s = model(chooser.value,index);
           render();
         };
         render();
