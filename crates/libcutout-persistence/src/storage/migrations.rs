@@ -1,7 +1,7 @@
 use super::{MapPointId, SpatialRowId, StorageError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 69;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 70;
 const ARCHIVE_REPAIR_SCHEMA_VERSION: i64 = 61;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
@@ -92,6 +92,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         66 => migrate_v66_to_current(connection)?,
         67 => migrate_v67_to_current(connection)?,
         68 => migrate_v68_to_current(connection)?,
+        69 => migrate_v69_to_current(connection)?,
         CURRENT_SCHEMA_VERSION => {}
         _ => return Err(StorageError::InvalidDatabaseIdentity),
     }
@@ -105,6 +106,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     super::garage::ensure_schema(connection)?;
     super::ride_photos::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
+    super::battery_estimator::ensure_schema(connection)?;
     Ok(())
 }
 
@@ -295,6 +297,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
     super::ride_display::upgrade_schema_in_transaction(connection)?;
     super::garage::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
+    super::battery_estimator::ensure_schema(connection)?;
     connection.execute_batch(super::device_vehicle::SCHEMA)?;
     connection.execute_batch(super::device_drivetrain::SCHEMA)?;
     connection.execute_batch(RIDE_RECORDING_PREFERENCES_SCHEMA)?;
@@ -528,6 +531,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
     connection.execute_batch(super::ride_inactivity::SCHEMA)?;
     super::ride_photos::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
+    super::battery_estimator::ensure_schema(connection)?;
     Ok(())
 }
 
@@ -2086,6 +2090,7 @@ pub(super) fn verify_current_schema(connection: &Connection) -> Result<(), Stora
     super::phone_control::verify_schema(connection)?;
     super::phone_control::verify_evidence_schema(connection)?;
     super::ride_display::verify_schema(connection)?;
+    super::battery_estimator::verify_schema(connection)?;
     super::garage::verify_schema(connection)?;
     verify_last_recorded_point_duration_schema(connection)?;
     verify_ride_segment_schema(connection)?;
@@ -2108,6 +2113,8 @@ fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
         "phone_drive_evidence",
         "ride_display_preferences",
         "horizon_scene_preferences",
+        "battery_estimator_preferences",
+        "battery_estimator_state",
         "garage_vehicles",
         "ride_recording_preferences",
         "diagnostic_recording_preferences",
@@ -2547,6 +2554,15 @@ fn migrate_v67_to_current(connection: &mut Connection) -> Result<(), StorageErro
 fn migrate_v68_to_current(connection: &mut Connection) -> Result<(), StorageError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     super::ride_measurements::ensure_schema(&transaction)?;
+    transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_v69_to_current(connection: &mut Connection) -> Result<(), StorageError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::battery_estimator::ensure_schema(&transaction)?;
+    super::battery_estimator::verify_schema(&transaction)?;
     transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
     transaction.commit()?;
     Ok(())

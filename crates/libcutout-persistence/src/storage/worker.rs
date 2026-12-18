@@ -404,6 +404,9 @@ impl DatabaseWorker<'_> {
             Command::RideAnalytics(command) => {
                 super::ride_analytics::dispatch(connection, command);
             }
+            Command::BatteryEstimator(command) => {
+                super::battery_estimator::dispatch(connection, command);
+            }
             Command::RideDisplay(command) => {
                 super::ride_display::dispatch(connection, command);
             }

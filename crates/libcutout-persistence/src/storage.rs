@@ -82,6 +82,11 @@ mod ride_analytics;
 pub use ride_analytics::{
     ProjectedRideDetailTimeline, RideHistoryAnalyticsSnapshot, RideRouteThumbnail,
 };
+mod battery_estimator;
+pub use battery_estimator::{
+    PersistedBatteryEstimatorMode, PersistedBatteryEstimatorPreferences,
+    PersistedBatteryEstimatorState,
+};
 mod ride_display;
 mod ride_inactivity;
 mod ride_measurements;
@@ -3907,6 +3912,127 @@ impl RideDatabase {
         })
     }
 
+    /// Loads saved per-device battery estimator preferences, defaulting to disabled `ESR` mode.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the device identity is invalid, the database is closed, or
+    /// stored values cannot be decoded.
+    pub fn battery_estimator_preferences(
+        &self,
+        device_identity: &str,
+    ) -> Result<PersistedBatteryEstimatorPreferences, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::BatteryEstimator(battery_estimator::Command::LoadPreferences {
+                device_identity,
+                reply,
+            })
+        })
+    }
+
+    /// Atomically saves per-device battery estimator preferences.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity or override fields are invalid, the database is
+    /// closed, or `SQLite` cannot commit the row.
+    pub fn save_battery_estimator_preferences(
+        &self,
+        device_identity: &str,
+        prefs: &PersistedBatteryEstimatorPreferences,
+    ) -> Result<(), StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        let preferences = *prefs;
+        self.request(|reply| {
+            Command::BatteryEstimator(battery_estimator::Command::SavePreferences {
+                device_identity,
+                preferences,
+                reply,
+            })
+        })
+    }
+
+    /// Deletes persisted battery estimator preferences for one device identity, returning `true`
+    /// when a row was removed.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid, the database is closed, or `SQLite`
+    /// cannot commit the deletion.
+    pub fn delete_battery_estimator_preferences(
+        &self,
+        device_identity: &str,
+    ) -> Result<bool, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::BatteryEstimator(battery_estimator::Command::DeletePreferences {
+                device_identity,
+                reply,
+            })
+        })
+    }
+
+    /// Loads persisted battery estimator state for one device when its stored `pack_fingerprint`
+    /// matches `expected_pack_fingerprint`.
+    ///
+    /// Returns `Ok(None)` when absent or when the stored fingerprint belongs to a different pack.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid, the database is closed, or stored
+    /// columns are partial or corrupt.
+    pub fn load_battery_estimator_state(
+        &self,
+        device_identity: &str,
+        expected_pack_fingerprint: u64,
+    ) -> Result<Option<PersistedBatteryEstimatorState>, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::BatteryEstimator(battery_estimator::Command::LoadState {
+                device_identity,
+                expected_pack_fingerprint,
+                reply,
+            })
+        })
+    }
+
+    /// Atomically persists pack-scoped learned battery estimator state for one device identity.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity or snapshot fields are invalid, the database is
+    /// closed, or `SQLite` cannot commit the row.
+    pub fn save_battery_estimator_state(
+        &self,
+        device_identity: &str,
+        state: &PersistedBatteryEstimatorState,
+    ) -> Result<(), StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        let state = *state;
+        self.request(|reply| {
+            Command::BatteryEstimator(battery_estimator::Command::SaveState {
+                device_identity,
+                state,
+                reply,
+            })
+        })
+    }
+
+    /// Deletes persisted learned battery estimator state for one device identity, returning `true`
+    /// when a row was removed.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] when the identity is invalid, the database is closed, or `SQLite`
+    /// cannot commit the deletion.
+    pub fn clear_battery_estimator_state(
+        &self,
+        device_identity: &str,
+    ) -> Result<bool, StorageError> {
+        let device_identity = normalize_stored_text(device_identity, "device identity")?;
+        self.request(|reply| {
+            Command::BatteryEstimator(battery_estimator::Command::ClearState {
+                device_identity,
+                reply,
+            })
+        })
+    }
+
     /// Loads per-device ride display preferences, falling back to any saved `"default"`
     /// pre-connection profile and then to capability-appropriate vehicle-class defaults.
     ///
@@ -6137,6 +6263,7 @@ struct LiveCaptureEventWrite {
 enum Command {
     PhoneControl(phone_control::Command),
     RideAnalytics(ride_analytics::Command),
+    BatteryEstimator(battery_estimator::Command),
     RideDisplay(ride_display::Command),
     Garage(garage::Command),
     DeviceVehicle(device_vehicle::Command),
@@ -13411,6 +13538,9 @@ mod ride_session_marker_idempotence_tests {
         assert!(save_ride_session_marker(&connection, &[7]).is_err());
     }
 }
+
+#[cfg(test)]
+mod battery_estimator_tests;
 
 #[cfg(test)]
 mod stationary_motion_tests;
