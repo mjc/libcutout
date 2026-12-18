@@ -1,4 +1,4 @@
-use cutout_core::ModelRegistryEntry;
+use cutout_core::{BatteryEstimatorChemistry, ModelRegistryEntry};
 
 /// Basis used for a published battery voltage figure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,6 +83,34 @@ pub struct StockPackVariant {
     pub caveats: &'static [&'static str],
 }
 
+impl StockPackVariant {
+    /// Returns the verified estimator chemistry for this stock pack variant when its catalog
+    /// `cell_chemistry` string establishes a single unambiguous chemistry.
+    #[must_use]
+    pub fn estimator_chemistry(&self) -> Option<BatteryEstimatorChemistry> {
+        const LI_ION_MARKERS: [&str; 9] = [
+            "nmc", "inr21700", "ncr18650", "molicel", "50s", "50gb", "50e", "50g", "40t",
+        ];
+        let chemistry = self.cell_chemistry?.to_ascii_lowercase();
+        if chemistry.contains("not asserted") || chemistry.contains("unknown") {
+            return None;
+        }
+        if chemistry.contains("lifepo4") || chemistry.contains("lfp") {
+            return Some(BatteryEstimatorChemistry::LiFePO4);
+        }
+        if chemistry.contains("lipo") {
+            return Some(BatteryEstimatorChemistry::LiPo);
+        }
+        if LI_ION_MARKERS
+            .iter()
+            .any(|marker| chemistry.contains(marker))
+        {
+            return Some(BatteryEstimatorChemistry::LiIon);
+        }
+        None
+    }
+}
+
 include!(concat!(env!("OUT_DIR"), "/battery_specs.rs"));
 
 /// BMS-reported topology used to disambiguate or cross-check stock variants.
@@ -146,6 +174,36 @@ pub fn resolve_stock_pack(
     observed: BatteryTopologyEvidence,
 ) -> StockPackResolution {
     resolve_stock_pack_for_identity(model.manufacturer.as_str(), model.model.as_str(), observed)
+}
+
+/// Resolves a verified estimator chemistry when at least one compatible stock variant exists and
+/// every compatible stock variant resolves to the exact same chemistry.
+#[must_use]
+pub fn resolve_stock_pack_chemistry(
+    model: &ModelRegistryEntry,
+    observed: BatteryTopologyEvidence,
+) -> Option<BatteryEstimatorChemistry> {
+    let manufacturer = model.manufacturer.as_str();
+    let model_name = model.model.as_str();
+    let mut resolved = None;
+
+    for variant in STOCK_PACK_VARIANTS {
+        if variant.manufacturer != manufacturer
+            || variant.model != model_name
+            || !variant.stock
+            || !topology_matches(variant, observed)
+        {
+            continue;
+        }
+        let chemistry = variant.estimator_chemistry()?;
+        match resolved {
+            None => resolved = Some(chemistry),
+            Some(existing) if existing == chemistry => {}
+            Some(_) => return None,
+        }
+    }
+
+    resolved
 }
 
 fn resolve_stock_pack_for_identity(
@@ -449,5 +507,59 @@ mod tests {
         assert!(BATTERY_CELL_REFERENCES.iter().any(|cell| {
             cell.cell_model == "US18650VTC6" && cell.nominal_voltage_millivolts == Some(3600)
         }));
+    }
+
+    fn test_model_entry(manufacturer: &'static str, model: &'static str) -> ModelRegistryEntry {
+        ModelRegistryEntry {
+            manufacturer: cutout_core::ManufacturerKey::new(manufacturer),
+            model: cutout_core::ModelKey::new(model),
+            protocol_family: cutout_core::ProtocolFamily::VeteranLeaperkimNosfet,
+            advertised_name_hints: &[],
+            wire_model_id: None,
+            battery: None,
+            bms: None,
+            gatt: &[],
+            capabilities: cutout_core::Capabilities::from_supported_commands([]),
+            verification: cutout_core::VerificationStatus::Unverified,
+        }
+    }
+
+    #[test]
+    fn resolve_stock_pack_chemistry_returns_only_unambiguous_verified_matches() {
+        assert_eq!(
+            resolve_stock_pack_chemistry(
+                &NOSFET_AERO_REGISTRY_ENTRY,
+                BatteryTopologyEvidence::default(),
+            ),
+            Some(BatteryEstimatorChemistry::LiIon)
+        );
+        assert_eq!(
+            resolve_stock_pack_chemistry(
+                &BEGODE_FALCON_REGISTRY_ENTRY,
+                BatteryTopologyEvidence {
+                    series_cells: Some(24),
+                    parallel_strings: None,
+                },
+            ),
+            Some(BatteryEstimatorChemistry::LiIon)
+        );
+
+        let onewheel_original = test_model_entry("Future Motion", "Onewheel Original");
+        assert_eq!(
+            resolve_stock_pack_chemistry(&onewheel_original, BatteryTopologyEvidence::default()),
+            Some(BatteryEstimatorChemistry::LiFePO4)
+        );
+
+        let inmotion_v11 = test_model_entry("INMOTION", "V11");
+        assert_eq!(
+            resolve_stock_pack_chemistry(&inmotion_v11, BatteryTopologyEvidence::default()),
+            None
+        );
+
+        let unknown_model = test_model_entry("Unknown", "Unregistered Wheel");
+        assert_eq!(
+            resolve_stock_pack_chemistry(&unknown_model, BatteryTopologyEvidence::default()),
+            None
+        );
     }
 }

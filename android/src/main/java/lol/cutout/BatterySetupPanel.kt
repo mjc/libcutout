@@ -614,7 +614,11 @@ class BatterySetupPanel(
     }
 
     private fun renderEstimator(current: MobileBatterySetupDto?, hasCapacity: Boolean, canEdit: Boolean) {
-        val displayedChemistry = if (replacingPack) draftReplaceChemistry else estimatorPreferences?.chemistryOverride
+        val displayedChemistry = if (replacingPack) {
+            draftReplaceChemistry
+        } else {
+            estimatorPreferences?.chemistryOverride ?: estimatorProjection?.eligibility?.resolvedChemistry
+        }
         val targetChemistryIndex = chemistrySelectionIndex(displayedChemistry)
         if (chemistrySpinner.selectedItemPosition != targetChemistryIndex || lastAppliedChemistryIndex != targetChemistryIndex) {
             suppressChemistryListener = true

@@ -77,8 +77,8 @@ mod stock_pack_specs;
 pub use stock_pack_specs::{
     BATTERY_CELL_REFERENCES, BatteryCellReference, BatterySpecSource, BatteryTopologyEvidence,
     PackVoltage, STOCK_PACK_VARIANTS, StockPackResolution, StockPackVariant, VoltageBasis,
-    inmotion_v2_stock_pack_capacity_wh, resolve_stock_pack, stock_pack_capacity_wh,
-    stock_pack_capacity_wh_for_identity, stock_pack_variants_for_model,
+    inmotion_v2_stock_pack_capacity_wh, resolve_stock_pack, resolve_stock_pack_chemistry,
+    stock_pack_capacity_wh, stock_pack_capacity_wh_for_identity, stock_pack_variants_for_model,
     veteran_stock_pack_capacity_wh,
 };
 mod family;

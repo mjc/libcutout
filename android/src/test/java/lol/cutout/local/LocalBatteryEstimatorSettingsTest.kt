@@ -716,6 +716,38 @@ class LocalBatteryEstimatorSettingsTest {
         }
     }
 
+    @Test
+    fun displaysResolvedChemistryWhenPreferenceOverrideIsNull() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val token = requireNotNull(productionReplayPresentation().session?.connection?.token)
+            val panel = BatterySetupPanel(
+                context = activity,
+                save = { _, _, _ -> },
+                reset = { _, _, _ -> },
+                onClose = {},
+            )
+            activity.setContentView(panel)
+            panel.bind(
+                token,
+                baseSetup(),
+                projection(
+                    showInSettings = true,
+                    enabled = true,
+                    active = true,
+                    resolvedChemistry = MobileBatteryEstimatorChemistryDto.LI_ION,
+                ),
+                preferences(enabled = true, chemistryOverride = null),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(1, panel.findViewWithTag<Spinner>("battery.estimator.chemistry").selectedItemPosition)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
     private fun baseSetup(): MobileBatterySetupDto = MobileBatterySetupDto(
         revision = 1UL,
         source = MobileBatteryCapacitySourceDto.RIDER,
@@ -761,6 +793,7 @@ class LocalBatteryEstimatorSettingsTest {
         ocvCurveActive: Boolean = false,
         selectedSocPercent: UByte? = null,
         supportsOcvLearning: Boolean = false,
+        resolvedChemistry: MobileBatteryEstimatorChemistryDto = MobileBatteryEstimatorChemistryDto.UNKNOWN,
         missingCoulomb: MobileBatteryEstimatorMissingInputsDto = MobileBatteryEstimatorMissingInputsDto(
             seriesCells = false,
             chemistry = false,
@@ -783,6 +816,7 @@ class LocalBatteryEstimatorSettingsTest {
             ),
             missingForCoulomb = missingCoulomb,
             supportsOcvLearning = supportsOcvLearning,
+            resolvedChemistry = resolvedChemistry,
         ),
         activeMode = MobileBatteryEstimatorModeDto.ESR,
         needsPackReview = needsPackReview,

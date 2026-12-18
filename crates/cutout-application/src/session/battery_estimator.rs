@@ -14,7 +14,8 @@ use cutout_core::{
     TelemetrySnapshot, evaluate_battery_estimator_eligibility,
 };
 use cutout_protocols::{
-    DeviceSessionIdentity, VescBatteryType, VescBoardProfile, VescMotorConfiguration,
+    BatteryTopologyEvidence, DeviceSessionIdentity, VescBatteryType, VescBoardProfile,
+    VescMotorConfiguration, resolve_stock_pack_chemistry,
 };
 
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -336,7 +337,13 @@ impl ApplicationDeviceSession {
         let setup_revision = setup.as_ref().map_or(0, |s| s.revision);
         let needs_review = setup.as_ref().is_some_and(|s| s.needs_review);
 
-        let chemistry = derive_context_chemistry(identity.protocol, vesc_config);
+        let chemistry = derive_context_chemistry(
+            identity.protocol,
+            identity.model,
+            setup.as_ref(),
+            vesc_config,
+            needs_review,
+        );
         let resolved_chemistry = self
             .battery_estimator
             .settings
@@ -495,18 +502,45 @@ const fn derive_reports_signed_current(
 
 fn derive_context_chemistry(
     protocol: ProtocolFamily,
+    model: Option<&'static ModelRegistryEntry>,
+    setup: Option<&BatterySetup>,
     vesc_config: Option<VescMotorConfiguration>,
+    needs_review: bool,
 ) -> BatteryEstimatorChemistry {
-    if protocol != ProtocolFamily::Vesc {
-        // Non-VESC lithium protocols do not distinguish NMC/NCA/LiPo/LFP on the wire.
+    if protocol == ProtocolFamily::Vesc {
+        return match vesc_config.map(|config| config.battery_type) {
+            Some(VescBatteryType::LiIon) => BatteryEstimatorChemistry::LiIon,
+            Some(VescBatteryType::LiIron) => BatteryEstimatorChemistry::LiFePO4,
+            Some(VescBatteryType::LeadAcid) => BatteryEstimatorChemistry::LeadAcid,
+            Some(VescBatteryType::Other(_)) | None => BatteryEstimatorChemistry::Unknown,
+        };
+    }
+
+    if needs_review {
         return BatteryEstimatorChemistry::Unknown;
     }
-    match vesc_config.map(|config| config.battery_type) {
-        Some(VescBatteryType::LiIon) => BatteryEstimatorChemistry::LiIon,
-        Some(VescBatteryType::LiIron) => BatteryEstimatorChemistry::LiFePO4,
-        Some(VescBatteryType::LeadAcid) => BatteryEstimatorChemistry::LeadAcid,
-        Some(VescBatteryType::Other(_)) | None => BatteryEstimatorChemistry::Unknown,
+
+    let is_stock_or_unset = match setup.and_then(|s| s.saved.as_ref()) {
+        None => true,
+        Some(draft) => match draft.selection() {
+            BatteryPackSelection::StockVariant { .. } => true,
+            BatteryPackSelection::DirectWattHours { .. }
+            | BatteryPackSelection::AmpHoursAtNominalVoltage { .. } => false,
+        },
+    };
+    if !is_stock_or_unset {
+        return BatteryEstimatorChemistry::Unknown;
     }
+
+    let observed = BatteryTopologyEvidence {
+        series_cells: setup
+            .and_then(|s| s.reported_series)
+            .map(|series| u16::from(series.get())),
+        parallel_strings: None,
+    };
+    model
+        .and_then(|entry| resolve_stock_pack_chemistry(entry, observed))
+        .unwrap_or(BatteryEstimatorChemistry::Unknown)
 }
 
 fn derive_series_cells(
@@ -1044,13 +1078,91 @@ mod tests {
     }
 
     #[test]
-    fn vesc_chemistry_and_unknown_current_helpers_enforce_contracts() {
+    fn stock_catalog_chemistry_resolves_verified_models_and_guards_overrides() {
+        let custom_saved = BatterySetup::test_with_saved(
+            Some(
+                BatteryPackDraft::new(
+                    BatteryPackSelection::AmpHoursAtNominalVoltage {
+                        milli_amp_hours: 10_000,
+                        nominal_voltage_millivolts: 111_000,
+                    },
+                    Some(SeriesCount::new(30)),
+                    None,
+                )
+                .expect("valid custom pack draft"),
+            ),
+            Some(SeriesCount::new(30)),
+        );
+        let stock_saved = BatterySetup::test_with_saved(
+            Some(
+                BatteryPackDraft::new(
+                    BatteryPackSelection::StockVariant {
+                        variant_key: "nosfet-aero".to_owned(),
+                        advertised_wh: 1_110,
+                    },
+                    Some(SeriesCount::new(30)),
+                    None,
+                )
+                .expect("valid stock pack draft"),
+            ),
+            Some(SeriesCount::new(30)),
+        );
         assert_eq!(
-            derive_context_chemistry(ProtocolFamily::VeteranLeaperkimNosfet, None),
+            derive_context_chemistry(
+                ProtocolFamily::VeteranLeaperkimNosfet,
+                Some(&cutout_protocols::NOSFET_AERO_REGISTRY_ENTRY),
+                None,
+                None,
+                false,
+            ),
+            BatteryEstimatorChemistry::LiIon
+        );
+        assert_eq!(
+            derive_context_chemistry(
+                ProtocolFamily::VeteranLeaperkimNosfet,
+                Some(&cutout_protocols::NOSFET_AERO_REGISTRY_ENTRY),
+                Some(&stock_saved),
+                None,
+                false,
+            ),
+            BatteryEstimatorChemistry::LiIon
+        );
+        assert_eq!(
+            derive_context_chemistry(
+                ProtocolFamily::VeteranLeaperkimNosfet,
+                Some(&cutout_protocols::NOSFET_AERO_REGISTRY_ENTRY),
+                Some(&custom_saved),
+                None,
+                false,
+            ),
             BatteryEstimatorChemistry::Unknown
         );
         assert_eq!(
-            derive_context_chemistry(ProtocolFamily::BegodeGotway, None),
+            derive_context_chemistry(
+                ProtocolFamily::VeteranLeaperkimNosfet,
+                Some(&cutout_protocols::NOSFET_AERO_REGISTRY_ENTRY),
+                None,
+                None,
+                true,
+            ),
+            BatteryEstimatorChemistry::Unknown
+        );
+    }
+
+    #[test]
+    fn vesc_chemistry_and_unknown_current_helpers_enforce_contracts() {
+        assert_eq!(
+            derive_context_chemistry(
+                ProtocolFamily::VeteranLeaperkimNosfet,
+                None,
+                None,
+                None,
+                false,
+            ),
+            BatteryEstimatorChemistry::Unknown
+        );
+        assert_eq!(
+            derive_context_chemistry(ProtocolFamily::BegodeGotway, None, None, None, false,),
             BatteryEstimatorChemistry::Unknown
         );
         assert!(!is_signed_battery_current(BatteryCurrent::unknown(500)));

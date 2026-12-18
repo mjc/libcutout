@@ -358,6 +358,8 @@ pub struct MobileBatteryEstimatorEligibilityDto {
     pub show_in_settings: bool,
     /// Highest active estimator tier unlocked by the current pack context and settings.
     pub max_supported_tier: MobileBatteryEstimatorTierDto,
+    /// Effective pack chemistry after applying any rider override to the derived context chemistry.
+    pub resolved_chemistry: MobileBatteryEstimatorChemistryDto,
     /// Inputs missing before voltage-based `SoC` can run.
     pub missing_for_voltage_soc: MobileBatteryEstimatorMissingInputsDto,
     /// Inputs missing before Coulomb `SoC`/`Wh` integration can run.
@@ -371,6 +373,7 @@ impl From<BatteryEstimatorEligibility> for MobileBatteryEstimatorEligibilityDto 
         Self {
             show_in_settings: value.show_in_settings,
             max_supported_tier: value.max_supported_tier.into(),
+            resolved_chemistry: value.resolved_chemistry.into(),
             missing_for_voltage_soc: value.missing_for_voltage_soc.into(),
             missing_for_coulomb: value.missing_for_coulomb.into(),
             supports_ocv_learning: value.supports_ocv_learning,
@@ -1066,6 +1069,14 @@ mod tests {
         assert_eq!(
             MobileBatteryEstimatorTierDto::from(BatteryEstimatorTier::FullHybridWithOcvLearning),
             MobileBatteryEstimatorTierDto::FullHybridWithOcvLearning
+        );
+        let eligibility = evaluate_battery_estimator_eligibility(
+            &base_context(),
+            &BatteryEstimatorSettings::default(),
+        );
+        assert_eq!(
+            MobileBatteryEstimatorEligibilityDto::from(eligibility).resolved_chemistry,
+            MobileBatteryEstimatorChemistryDto::LiIon
         );
         assert_eq!(
             MobileBatteryEstimatedSocSourceDto::from(

@@ -197,7 +197,11 @@ struct BatteryCapacitySetupView: View {
     private var chemistryPickerRow: some View {
         let selection = Binding<ChemistryOption>(
             get: {
-                let source = isReplacing ? draftChemistry : model.batteryEstimatorPreferences?.chemistryOverride
+                let source =
+                    isReplacing
+                    ? draftChemistry
+                    : (model.batteryEstimatorPreferences?.chemistryOverride
+                        ?? model.batteryEstimatorProjection?.eligibility.resolvedChemistry)
                 return .from(source)
             },
             set: { newValue in

@@ -293,6 +293,8 @@ pub struct BatteryEstimatorEligibility {
     pub show_in_settings: bool,
     /// Highest active estimator tier unlocked by the current pack context and settings.
     pub max_supported_tier: BatteryEstimatorTier,
+    /// Effective pack chemistry after applying any rider override to the derived context chemistry.
+    pub resolved_chemistry: BatteryEstimatorChemistry,
     /// Inputs missing before voltage-based `SoC` can run.
     pub missing_for_voltage_soc: BatteryEstimatorMissingInputs,
     /// Inputs missing before Coulomb `SoC`/`Wh` integration can run.
@@ -346,6 +348,7 @@ pub fn evaluate_battery_estimator_eligibility(
     BatteryEstimatorEligibility {
         show_in_settings,
         max_supported_tier,
+        resolved_chemistry: chemistry,
         missing_for_voltage_soc,
         missing_for_coulomb,
         supports_ocv_learning: pack_can_learn_ocv,
@@ -1455,6 +1458,10 @@ mod tests {
             e_v_only.max_supported_tier,
             BatteryEstimatorTier::Ineligible
         );
+        assert_eq!(
+            e_v_only.resolved_chemistry,
+            BatteryEstimatorChemistry::LiIon
+        );
         assert!(!e_v_only.supports_ocv_learning);
 
         // Verified V + I without cells or chemistry -> EsrOnly.
@@ -1481,6 +1488,10 @@ mod tests {
         };
         let e_unknown = evaluate_battery_estimator_eligibility(&unknown_chem, &settings);
         assert_eq!(e_unknown.max_supported_tier, BatteryEstimatorTier::EsrOnly);
+        assert_eq!(
+            e_unknown.resolved_chemistry,
+            BatteryEstimatorChemistry::Unknown
+        );
         assert!(e_unknown.missing_for_voltage_soc.chemistry);
 
         // V + I + cells + LiIon without certain capacity -> EsrAndVoltageSoc.
@@ -1564,6 +1575,7 @@ mod tests {
             e_lipo.max_supported_tier,
             BatteryEstimatorTier::FullHybridWithOcvLearning
         );
+        assert_eq!(e_lipo.resolved_chemistry, BatteryEstimatorChemistry::LiPo);
         assert!(e_lipo.supports_ocv_learning);
     }
 

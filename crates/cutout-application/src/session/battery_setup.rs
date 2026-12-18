@@ -162,6 +162,26 @@ pub enum BatterySetupError {
 }
 
 impl BatterySetup {
+    #[cfg(test)]
+    pub(super) fn test_with_saved(
+        saved: Option<BatteryPackDraft>,
+        reported_series: Option<SeriesCount>,
+    ) -> Self {
+        Self {
+            revision: u64::from(saved.is_some()),
+            automatic: None,
+            controller: false,
+            effective: None,
+            saved,
+            reported_series,
+            candidates: Vec::new(),
+            needs_review: false,
+            can_edit: true,
+            controller_series: None,
+            configuration_key: None,
+        }
+    }
+
     /// # Errors
     /// Rejects a stale edit or a vehicle without stationary evidence.
     pub fn check_edit(&self, revision: u64) -> Result<(), BatterySetupError> {
