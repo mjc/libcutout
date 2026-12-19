@@ -10,8 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
+import java.lang.ref.WeakReference
 import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionStateDto
 import uniffi.cutout_mobile_ffi.MobileRideEventDto
 import uniffi.cutout_mobile_ffi.MobileSoundCloudCommand
@@ -28,10 +31,12 @@ class RideForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        activeInstance = WeakReference(this)
+        val notifications = getSystemService(NotificationManager::class.java)
+        notifications?.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.ride_notification_channel), NotificationManager.IMPORTANCE_LOW),
         )
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        notifications?.createNotificationChannel(
             NotificationChannel(MEDIA_CHANNEL, getString(R.string.music), NotificationManager.IMPORTANCE_LOW),
         )
         observers += app.bluetooth.addObserver { refresh() }
@@ -82,8 +87,8 @@ class RideForegroundService : Service() {
             startForeground(NOTIFICATION, media?.let(::mediaNotification) ?: notification(), types)
             val notifications = getSystemService(NotificationManager::class.java)
             if (media != null && app.latestRide.snapshot?.liveActivityStatistics != null) {
-                notifications.notify(RIDE_NOTIFICATION, notification())
-            } else notifications.cancel(RIDE_NOTIFICATION)
+                notifications?.notify(RIDE_NOTIFICATION, notification())
+            } else notifications?.cancel(RIDE_NOTIFICATION)
             if (!started) {
                 started = true
                 app.foregroundServiceChanged(true)
@@ -191,7 +196,8 @@ class RideForegroundService : Service() {
         lightingObservation?.close(); lightingObservation = null
         musicObservation?.close(); musicObservation = null
         mediaAdmissionObservation?.close(); mediaAdmissionObservation = null
-        getSystemService(NotificationManager::class.java).cancel(RIDE_NOTIFICATION)
+        getSystemService(NotificationManager::class.java)?.cancel(RIDE_NOTIFICATION)
+        if (activeInstance?.get() === this) activeInstance = null
         app.foregroundServiceChanged(false)
         super.onDestroy()
     }
@@ -200,6 +206,19 @@ class RideForegroundService : Service() {
 
     companion object {
         @Volatile var useMetricUnits: Boolean = false
+        @Volatile private var activeInstance: WeakReference<RideForegroundService>? = null
+
+        fun refreshActiveNotification() {
+            val service = activeInstance?.get() ?: return
+            val update = {
+                if (!service.closing && service.started) service.refresh()
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                update()
+            } else {
+                Handler(Looper.getMainLooper()).post(update)
+            }
+        }
         private const val CHANNEL = "cutout.ride"
         private const val MEDIA_CHANNEL = "cutout.music"
         private const val NOTIFICATION = 1

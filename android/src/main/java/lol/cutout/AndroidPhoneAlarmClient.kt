@@ -1,6 +1,7 @@
 package lol.cutout
 
 import android.Manifest
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -25,6 +26,7 @@ import uniffi.cutout_mobile_ffi.MobilePhoneAlarmEventDto
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
 import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
+import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -71,6 +73,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private var savedDeviceLabel: String? = null
     private var activatedThisAttempt = false
     private var pendingEnableIdentity: String? = null
+    @Volatile private var promptActivityRef: WeakReference<Activity>? = null
 
     init {
         ensureChannels()
@@ -144,12 +147,26 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         }
     }
 
+    /** Attaches the active host for API 33+ runtime rationale checks without retaining it. */
+    fun setPermissionPromptActivity(activity: Activity) {
+        promptActivityRef = WeakReference(activity)
+    }
+
+    fun clearPermissionPromptActivity(activity: Activity) {
+        if (promptActivityRef?.get() === activity) {
+            promptActivityRef = null
+        }
+    }
+
     fun notePermissionRequestStarted() {
         permissions.edit().putBoolean(KEY_PERMISSION_REQUESTED, true).apply()
     }
 
     /** Retain the explicit toggle intent only for the native permission round trip. */
     fun enableAfterAuthorization() = owner.post { pendingEnableIdentity = activeIdentity }
+
+    /** Clears queued toggle intent when a permission request does not launch or is denied. */
+    fun clearPendingEnable() = owner.post { pendingEnableIdentity = null }
 
     fun close() {
         thread.quitSafely()
@@ -415,9 +432,21 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         return AndroidPhoneAlarmAuthorization.ALERTS_AND_SOUND
     }
 
-    private fun canRequestRuntimePermission() = Build.VERSION.SDK_INT >= 33 &&
-        appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-        !permissions.getBoolean(KEY_PERMISSION_REQUESTED, false)
+    private fun canRequestRuntimePermission(): Boolean {
+        if (Build.VERSION.SDK_INT < 33 ||
+            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        if (!permissions.getBoolean(KEY_PERMISSION_REQUESTED, false)) return true
+        val activity = promptActivityRef?.get()?.takeUnless { it.isFinishing || it.isDestroyed } ?: return false
+        return try {
+            activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not inspect notification permission rationale", error)
+            false
+        }
+    }
 
     private fun ensureChannels() {
         if (Build.VERSION.SDK_INT < 26) return

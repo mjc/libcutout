@@ -18,6 +18,7 @@ class CutoutApp extends Application.AppBase {
         Application.Storage.setValue("connected", false);
         Application.Storage.setValue("fresh", false);
         Application.Storage.setValue("speed", null);
+        Application.Storage.setValue("speedUnit", "mph");
         Application.Storage.setValue("battery", null);
         Application.Storage.setValue("headroom", null);
         Application.Storage.setValue("alert", null);
@@ -42,10 +43,15 @@ class CutoutApp extends Application.AppBase {
             var alert = data.get("alert");
             var createdAtSeconds = data.get("createdAtEpochSeconds");
             var nowEpochSeconds = Time.now().value().toLong();
-            var ageSeconds = createdAtSeconds == null ? -1 : nowEpochSeconds - createdAtSeconds.toLong();
-            if (alert != null && ageSeconds >= 0 && ageSeconds <= 3) {
+            var ageSeconds = createdAtSeconds == null ? null : nowEpochSeconds - createdAtSeconds.toLong();
+            if (alert != null && ageSeconds != null && ageSeconds >= -5 && ageSeconds <= 5) {
+                var effectiveAge = ageSeconds < 0 ? 0 : ageSeconds;
+                var remainingAlertMs = 4000 - effectiveAge * 1000;
+                if (remainingAlertMs < 1000) {
+                    remainingAlertMs = 1000;
+                }
                 Application.Storage.setValue("alert", alert);
-                _alertExpiresAt = System.getTimer() + 4000 - ageSeconds * 1000;
+                _alertExpiresAt = System.getTimer() + remainingAlertMs;
                 Attention.vibrate([ new Attention.VibeProfile(60, 450) ]);
                 WatchUi.requestUpdate();
             }
@@ -57,13 +63,19 @@ class CutoutApp extends Application.AppBase {
         Application.Storage.setValue("connected", data.get("connected"));
         var publishedAtSeconds = data.get("publishedAtEpochSeconds");
         var nowEpochSeconds = Time.now().value().toLong();
-        var ageSeconds = publishedAtSeconds == null ? -1 : nowEpochSeconds - publishedAtSeconds.toLong();
-        // Both timestamps have one-second precision. Reserve a full second for
-        // truncation so delivery cannot renew a sample past its two-second TTL.
-        var fresh = data.get("fresh") == true && ageSeconds == 0;
+        var ageSeconds = publishedAtSeconds == null ? null : nowEpochSeconds - publishedAtSeconds.toLong();
+        // Both timestamps have one-second precision. Allow bounded clock skew and
+        // whole-second boundary rounding while keeping a short monotonic TTL.
+        var fresh = data.get("fresh") == true && ageSeconds != null && ageSeconds >= -2 && ageSeconds <= 2;
         var remainingMs = fresh ? 1000 : 0;
+        var rawSpeedUnit = data.get("speedUnit");
+        var speedUnit = "mph";
+        if (rawSpeedUnit instanceof Lang.String && rawSpeedUnit.length() > 0) {
+            speedUnit = rawSpeedUnit;
+        }
         Application.Storage.setValue("fresh", fresh);
         Application.Storage.setValue("speed", data.get("speed"));
+        Application.Storage.setValue("speedUnit", speedUnit);
         Application.Storage.setValue("battery", data.get("battery"));
         Application.Storage.setValue("duty", data.get("duty"));
         Application.Storage.setValue("headroom", data.get("headroom"));
@@ -96,6 +108,11 @@ class CutoutView extends WatchUi.View {
             rideExpiresAt.toLong() != 0 && now < rideExpiresAt.toLong();
         var status = live ? "LIVE RIDE" : (connected == true ? "STALE" : "DISCONNECTED");
         var speed = live ? Application.Storage.getValue("speed") : null;
+        var rawSpeedUnit = Application.Storage.getValue("speedUnit");
+        var speedUnit = "mph";
+        if (rawSpeedUnit instanceof Lang.String && rawSpeedUnit.length() > 0) {
+            speedUnit = rawSpeedUnit;
+        }
         var battery = live ? Application.Storage.getValue("battery") : null;
         var alert = Application.Storage.getValue("alert");
         var headroom = live ? Application.Storage.getValue("headroom") : null;
@@ -103,7 +120,7 @@ class CutoutView extends WatchUi.View {
         dc.clear();
         dc.drawText(dc.getWidth() / 2, 12, Graphics.FONT_SMALL, status, Graphics.TEXT_JUSTIFY_CENTER);
         dc.drawText(dc.getWidth() / 2, dc.getHeight() / 2 - 28, Graphics.FONT_LARGE,
-            speed == null ? "-- mph" : speed.toString() + " mph", Graphics.TEXT_JUSTIFY_CENTER);
+            speed == null ? "-- " + speedUnit : speed.toString() + " " + speedUnit, Graphics.TEXT_JUSTIFY_CENTER);
         dc.setColor(Graphics.COLOR_GREEN, Graphics.COLOR_BLACK);
         dc.drawText(dc.getWidth() / 2, dc.getHeight() / 2 + 16,
             Graphics.FONT_SMALL, battery == null ? "--% battery" : battery.toString() + "% battery", Graphics.TEXT_JUSTIFY_CENTER);

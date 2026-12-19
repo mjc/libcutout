@@ -21,6 +21,10 @@ class PhoneAlarmPanel(
 ) : LinearLayout(context), HorizonTopInsetTarget {
     /** Optional host hook to show the runtime prompt when eligible without opening Android Settings. */
     internal var onRequestNotificationPermissionIfEligible: (() -> Boolean)? = null
+    /** Optional host hook reporting whether explicit toggle recovery should open notification settings. */
+    internal var isNotificationSettingsRecoveryRequired: (() -> Boolean)? = null
+    /** Optional host hook to show a notification settings confirmation dialog on explicit toggle. */
+    internal var onShowNotificationSettingsDialog: (() -> Unit)? = null
 
     private val ui = CutoutUi(context)
     private val header: HorizonScreenHeaderView
@@ -101,7 +105,6 @@ class PhoneAlarmPanel(
         context.getString(R.string.phone_alarm_request_permission),
         primary = true,
     ) {
-        client.notePermissionRequestStarted()
         onRequestNotificationPermission()
     }.apply { tag = "phone-alarm.permission.request" }
     private val openSettings = horizonButton(
@@ -254,21 +257,29 @@ class PhoneAlarmPanel(
         enabled.setOnCheckedChangeListener { _, checked ->
             if (rendering) return@setOnCheckedChangeListener
             if (checked && !latest.canSchedule) {
-                client.enableAfterAuthorization()
                 val ifEligible = onRequestNotificationPermissionIfEligible
                 if (ifEligible != null) {
                     if (ifEligible()) {
+                        client.enableAfterAuthorization()
                         client.notePermissionRequestStarted()
                         render(latest)
                     } else {
+                        client.clearPendingEnable()
                         client.setEnabled(true)
+                        if (isNotificationSettingsRecoveryRequired?.invoke() == true) {
+                            onShowNotificationSettingsDialog?.invoke()
+                        }
                     }
                 } else if (latest.permissionRequestAvailable) {
-                    client.notePermissionRequestStarted()
+                    client.enableAfterAuthorization()
                     render(latest)
                     onRequestNotificationPermission()
                 } else {
+                    client.clearPendingEnable()
                     client.setEnabled(true)
+                    if (isNotificationSettingsRecoveryRequired?.invoke() == true) {
+                        onShowNotificationSettingsDialog?.invoke()
+                    }
                 }
             } else client.setEnabled(checked)
         }
@@ -365,7 +376,6 @@ class PhoneAlarmPanel(
 
     private fun recoverNotificationsPermission() {
         if (latest.permissionRequestAvailable) {
-            client.notePermissionRequestStarted()
             onRequestNotificationPermission()
         } else if (latest.authorization == AndroidPhoneAlarmAuthorization.DISABLED) {
             openNotificationSettings()
@@ -389,6 +399,8 @@ class PhoneAlarmPanel(
             context.startActivity(intent)
         } catch (error: ActivityNotFoundException) {
             Log.w(TAG, "Notification settings activity unavailable", error)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Security error opening notification settings", error)
         }
     }
 

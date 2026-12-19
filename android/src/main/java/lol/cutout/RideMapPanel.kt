@@ -291,6 +291,9 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     override var onCameraGesture: (() -> Unit)? = null
     private var pendingFollow = false
     private var pendingFit = false
+    private var failLoadingListener: MapView.OnDidFailLoadingMapListener? = null
+    private var mapClickListener: MapLibreMap.OnMapClickListener? = null
+    private var cameraIdleListener: MapLibreMap.OnCameraIdleListener? = null
     private val retry = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_map_retry), primary = false, tag = "ride_map_retry", minHeightDp = 48) { retryStyle() }.apply {
         visibility = View.GONE
         contentDescription = context.getString(R.string.ride_map_retry)
@@ -316,26 +319,26 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
             readyMap.setStyle(styleBuilderFor(layerMode)) {
                 applyLoadedStyle(readyMap, generation, fallbackCamera = null, isInitialLoad = true)
             }
-            mapView.addOnDidFailLoadingMapListener { _ ->
-                if (destroyed) return@addOnDidFailLoadingMapListener
+            failLoadingListener = MapView.OnDidFailLoadingMapListener { _ ->
+                if (destroyed) return@OnDidFailLoadingMapListener
                 failure.visibility = View.VISIBLE
                 retry.visibility = View.VISIBLE
-            }
-            readyMap.addOnMapClickListener { point ->
-                if (destroyed) return@addOnMapClickListener false
+            }.also { mapView.addOnDidFailLoadingMapListener(it) }
+            mapClickListener = MapLibreMap.OnMapClickListener { point ->
+                if (destroyed) return@OnMapClickListener false
                 val screenPoint = readyMap.projection.toScreenLocation(point)
                 val feature = readyMap.queryRenderedFeatures(screenPoint, CHARGING_LAYER).firstOrNull()
                 val id = feature?.getStringProperty("spotId")
                 if (id != null) onChargingSpotSelected?.invoke(id)
                 id != null
-            }
-            readyMap.addOnCameraIdleListener {
-                if (destroyed) return@addOnCameraIdleListener
+            }.also { readyMap.addOnMapClickListener(it) }
+            cameraIdleListener = MapLibreMap.OnCameraIdleListener {
+                if (destroyed) return@OnCameraIdleListener
                 val bounds = readyMap.projection.visibleRegion.latLngBounds
                 onViewportChanged?.invoke(MobileGeoBoundsDto(
                     bounds.getLatSouth(), bounds.getLatNorth(), bounds.getLonWest(), bounds.getLonEast(),
                 ))
-            }
+            }.also { readyMap.addOnCameraIdleListener(it) }
             readyMap.cameraPosition = CameraPosition.Builder().target(LatLng(0.0, 0.0)).zoom(1.0).build()
         }
         addView(retry, LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
@@ -370,7 +373,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(mobileMapRouteSingletonsGeojson(projection, backgroundGap = false))
         style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(mobileMapRouteSingletonsGeojson(projection, backgroundGap = true))
         updateRouteAccessibilityDescription(projection)
-        if (fitCamera) {
+        if (pendingFit) {
             pendingFit = false
             fit(projection.cameraRegion)
         }
@@ -413,7 +416,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         style.getSourceAs<GeoJsonSource>(SINGLETON_SOURCE)?.setGeoJson(mobileMapRouteSingletonsGeojson(projection, backgroundGap = false))
         style.getSourceAs<GeoJsonSource>(GAP_SINGLETON_SOURCE)?.setGeoJson(mobileMapRouteSingletonsGeojson(projection, backgroundGap = true))
         updateRouteAccessibilityDescription(projection)
-        if (fitCamera) {
+        if (pendingFit) {
             pendingFit = false
             fit(projection.cameraRegion)
         }
@@ -447,12 +450,14 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         val restoredCamera = pendingCameraPosition
         pendingCameraPosition = null
         val fit = restoredCamera == null && pendingFit
+        if (restoredCamera != null) {
+            pendingFit = false
+            pendingFollow = false
+        }
         renderActiveProjection(fitCamera = fit)
         if (fit) {
             pendingFit = false
         } else if (restoredCamera != null) {
-            pendingFit = false
-            pendingFollow = false
             activeMap.cameraPosition = restoredCamera
         } else if (pendingFollow) {
             followLatestPoint()
@@ -623,6 +628,18 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     override fun onHostDestroy() {
         onHostStop()
         showChargingPopup(null)
+        failLoadingListener?.let { mapView.removeOnDidFailLoadingMapListener(it) }
+        failLoadingListener = null
+        val currentMap = map
+        mapClickListener?.let { currentMap?.removeOnMapClickListener(it) }
+        mapClickListener = null
+        cameraIdleListener?.let { currentMap?.removeOnCameraIdleListener(it) }
+        cameraIdleListener = null
+        map = null
+        styleLoaded = false
+        onViewportChanged = null
+        onChargingSpotSelected = null
+        onCameraGesture = null
         if (!destroyed) { mapView.onDestroy(); destroyed = true }
     }
 
@@ -825,6 +842,7 @@ class RideMapPanel(
     private val onEnsureLocation: ((explicitRetry: Boolean, onGranted: () -> Unit) -> Unit)? = null,
     private val isLocationPermanentlyDenied: () -> Boolean = { false },
     mapSurfaceFactory: (Context) -> RideMapSurface = { RideRouteMapView(it) },
+    private val onOpenLocationSourceSettings: () -> Unit = onOpenLocationSettings,
 ) : LinearLayout(context) {
     private val ui = CutoutUi(context)
     private val mapView = mapSurfaceFactory(context)
@@ -893,7 +911,9 @@ class RideMapPanel(
             ?: lastPresentation.snapshot?.locationAcquisition?.availability
         val recovery = lastPresentation.locationAcquisition?.recoveryAction
             ?: lastPresentation.snapshot?.locationAcquisition?.recoveryAction
-        if (shouldOpenLocationSettings(availability, recovery)) {
+        if (availability == MobileRideMapAvailabilityDto.SERVICES_DISABLED) {
+            onOpenLocationSourceSettings()
+        } else if (shouldOpenLocationSettings(availability, recovery)) {
             onOpenLocationSettings()
         } else {
             onEnsureLocation?.invoke(true) { liveLocationClient.refresh() } ?: onRequestLocation()
@@ -984,6 +1004,7 @@ class RideMapPanel(
         onOpenLocationSettings = onOpenLocationSettings,
         onEnsureLocation = onEnsureLocation,
         isLocationPermanentlyDenied = isLocationPermanentlyDenied,
+        onOpenLocationSourceSettings = onOpenLocationSourceSettings,
     ).apply {
         id = chargingPageId
         tag = "ride_map_charging_page"
@@ -1086,7 +1107,7 @@ class RideMapPanel(
     fun setUseMetricUnits(enabled: Boolean) {
         val changed = useMetricUnits != enabled
         useMetricUnits = enabled
-        historyPage.setUseMetricUnits(enabled)
+        historyPage.setUseMetricUnits(enabled, renderNow = mode == Mode.HISTORY)
         chargingPage.setUseMetricUnits(enabled)
         if (changed && lastPresentation.snapshot != null) {
             render(lastPresentation)
@@ -1139,7 +1160,7 @@ class RideMapPanel(
         if (restored != null) {
             setMode(restored)
         }
-        historyPage.restoreUiState(saved.getBundle("history_ui"))
+        historyPage.restoreUiState(saved.getBundle("history_ui"), activateNow = mode == Mode.HISTORY)
         chargingPage.restoreUiState(saved.getBundle("charging_ui"))
     }
     fun setActive(value: Boolean) {
@@ -1197,6 +1218,7 @@ class RideMapPanel(
                 mapView.clearRoute()
                 historyLoaded = true
                 history.refresh(preserveSelection = true)
+                historyPage.applyPendingRestore()
             }
             Mode.CHARGING -> {
                 mapView.setLayerMode(RideMapLayerMode.STANDARD)

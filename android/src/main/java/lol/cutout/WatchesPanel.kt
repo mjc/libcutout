@@ -55,6 +55,8 @@ internal class WatchesPanel(
             )
         } catch (error: ActivityNotFoundException) {
             Log.w(TAG, "Unable to open notification settings", error)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Security error opening notification settings", error)
         }
     },
     private val openGarminConnect: () -> Unit = {
@@ -73,8 +75,11 @@ internal class WatchesPanel(
             }
         } catch (error: ActivityNotFoundException) {
             Log.w(TAG, "Unable to open Garmin Connect", error)
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Security error opening Garmin Connect", error)
         }
     },
+    private val onRequestNotifications: (() -> Unit)? = null,
 ) : HorizonPageView(
     context,
     title = context.getString(R.string.watches_title),
@@ -121,7 +126,7 @@ internal class WatchesPanel(
             actionLabelRes = R.string.watches_allow_notifications,
             actionIcon = CutoutSymbol.BELL,
             onRetry = ::refreshWearOnly,
-            onAction = openNotificationSettings,
+            onAction = onRequestNotifications ?: openNotificationSettings,
         )
         garminRow = addCompanionRow(
             prefix = "watches.garmin",

@@ -1,10 +1,12 @@
 package lol.cutout.wear
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
@@ -62,7 +64,10 @@ class WearRideDataService : WearableListenerService() {
         val requestId = data.getLong("requestId").toULong()
         val tag = "cutout-alarm-${messageEvent.sourceNodeId}-$session-$requestId"
         val now = System.currentTimeMillis()
-        val manager = getSystemService(NotificationManager::class.java)
+        val manager = getSystemService(NotificationManager::class.java) ?: run {
+            Log.w(TAG, "NotificationManager unavailable; dropping alarm message")
+            return
+        }
         when (data.getString("type")) {
             "cancel" -> {
                 // Node discovery can deliver cancellation before the matching alert.
@@ -80,21 +85,32 @@ class WearRideDataService : WearableListenerService() {
         if (remainingLifetime <= 0L) return
 
         val createdAt = data.getLong("createdAtEpochMs", expiresAt - ALARM_MAX_AGE_MS)
-        if (createdAt > now || expiresAt - createdAt !in 1L..ALARM_MAX_AGE_MS) return
+        if (createdAt - now > MAX_CLOCK_SKEW_MS || now - createdAt > ALARM_MAX_AGE_MS ||
+            expiresAt - createdAt !in 1L..ALARM_MAX_AGE_MS
+        ) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "POST_NOTIFICATIONS permission not granted; skipping ride alert notification")
+            return
+        }
         if (!rememberAlarm(tag, now)) return
         val title = data.getString("title") ?: "Ride alert"
         val body = data.getString("body") ?: "Check your ride"
-        manager.createNotificationChannel(NotificationChannel(ALARM_CHANNEL, "Ride alerts", NotificationManager.IMPORTANCE_HIGH))
+        val channel = NotificationChannel(ALARM_CHANNEL, "Ride alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+            enableVibration(false)
+        }
+        manager.createNotificationChannel(channel)
+        val timeoutMs = minOf(remainingLifetime, expiresAt - createdAt)
         val notification: Notification = NotificationCompat.Builder(this, ALARM_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentTitle(title).setContentText(body)
             .setCategory(Notification.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
-            .setDefaults(Notification.DEFAULT_VIBRATE).setAutoCancel(true)
-            .setWhen(createdAt).setShowWhen(true).setTimeoutAfter(remainingLifetime)
+            .setAutoCancel(true)
+            .setWhen(createdAt).setShowWhen(true).setTimeoutAfter(timeoutMs)
             .build()
         manager.notify(tag, ALARM_ID, notification)
-        val vibrator = getSystemService(VibratorManager::class.java).defaultVibrator
-        vibrator.vibrate(VibrationEffect.createOneShot(350L, VibrationEffect.DEFAULT_AMPLITUDE))
+        getSystemService(VibratorManager::class.java)?.defaultVibrator?.vibrate(
+            VibrationEffect.createOneShot(350L, VibrationEffect.DEFAULT_AMPLITUDE),
+        ) ?: Log.w(TAG, "VibratorManager unavailable; skipping ride alert haptic")
     }
 
     private fun rememberAlarm(key: String, now: Long): Boolean {
@@ -117,6 +133,8 @@ class WearRideDataService : WearableListenerService() {
         private const val ALARM_ID = 1104
         private const val ALARM_PREFERENCES = "wear_alarms"
         private const val SEEN_ALARM_KEYS = "seen_alarm_keys"
+        private const val TAG = "WearRideDataService"
         private const val ALARM_MAX_AGE_MS = 30_000L
+        private const val MAX_CLOCK_SKEW_MS = 10_000L
     }
 }

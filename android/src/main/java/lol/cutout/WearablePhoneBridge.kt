@@ -3,6 +3,7 @@ package lol.cutout
 import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.PutDataMapRequest
@@ -135,8 +136,8 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val speedDisplay = speed?.takeIf { hasSpeed }?.let {
             rideSpeedDisplayForUnits(it.value.value.toLong(), metric)
         }
-        val distanceDisplay = snapshot?.tripDistance?.let {
-            rideDistanceDisplayForUnits(it.value.value.toLong(), metric)
+        val distanceDisplay = snapshot?.tripDistance?.takeIf { connected }?.let {
+            rideDistanceDisplayForUnits(it.value.value.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), metric)
         }
         val data = DataMap().apply {
             putString("type", "ride")
@@ -169,6 +170,9 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val request = PutDataMapRequest.create(RIDE_PATH).apply { dataMap.putAll(data) }
             .asPutDataRequest().setUrgent()
         dataClient.putDataItem(request)
+            .addOnFailureListener { error ->
+                Log.w(TAG, "Could not publish ride telemetry to Wear OS", error)
+            }
         garmin.publish(presentation, headroom?.toInt(), metric)
     }
 
@@ -197,15 +201,25 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         if (closed) return
         message.putString("alarmSession", alarmSession)
         val bytes = message.toByteArray()
-        Wearable.getNodeClient(context).connectedNodes.addOnSuccessListener { nodes ->
-            if (closed) return@addOnSuccessListener
-            nodes.forEach { node ->
-                if (!closed) messageClient.sendMessage(node.id, ALARM_PATH, bytes)
+        Wearable.getNodeClient(context).connectedNodes
+            .addOnSuccessListener { nodes ->
+                if (closed) return@addOnSuccessListener
+                nodes.forEach { node ->
+                    if (!closed) {
+                        messageClient.sendMessage(node.id, ALARM_PATH, bytes)
+                            .addOnFailureListener { error ->
+                                Log.w(TAG, "Could not send alarm message to Wear OS node ${node.id}", error)
+                            }
+                    }
+                }
             }
-        }
+            .addOnFailureListener { error ->
+                Log.w(TAG, "Could not enumerate connected Wear OS nodes for alarm message", error)
+            }
     }
 
     companion object {
+        private const val TAG = "WearablePhoneBridge"
         const val RIDE_PATH = "/cutout/ride/v1"
         const val ALARM_PATH = "/cutout/alarm/v1"
         private const val MAX_TELEMETRY_AGE_MS = 2_000L

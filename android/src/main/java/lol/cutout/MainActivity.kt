@@ -3,6 +3,7 @@ package lol.cutout
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -82,6 +83,7 @@ class MainActivity : Activity() {
     private var scanStoppedByUser = false
     private var pendingBluetoothAction: (() -> Unit)? = null
     private var pendingLocationAction: (() -> Unit)? = null
+    private var pendingNotificationAction: (() -> Unit)? = null
     private var bluetoothDeniedThisSession = false
     private var bluetoothEnableDeclinedThisSession = false
     private var locationDeniedThisSession = false
@@ -175,6 +177,8 @@ class MainActivity : Activity() {
     private var activeDemoAlarmToken: MobileConnectionAttemptTokenDto? = null
     private var activeDemoAlarmState: CutoutSessionStateHandle? = null
     private var sideloadUpdateDialog: AlertDialog? = null
+    private val sideloadUpdateListener: (AndroidSideloadUpdateChecker.SideloadUpdateAvailable) -> Unit =
+        ::showSideloadUpdateDialog
     private val backCallback = OnBackInvokedCallback { navigateBack() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -407,6 +411,7 @@ class MainActivity : Activity() {
             if (resumed) maintainForegroundWork()
         }
         observations += app.soundCloudMusic.observe { if (resumed) maintainForegroundWork() }
+        app.phoneAlarms.setPermissionPromptActivity(this)
         observations += app.phoneAlarms.addObserver {
             if (!isFinishing && !isDestroyed) renderTuneContext(activePresentation())
         }
@@ -415,7 +420,7 @@ class MainActivity : Activity() {
         loadRecordOnConnect()
         loadLatestSavedRide()
         showPage(page)
-        AndroidSideloadUpdateChecker.checkOnceOnStart(this, onAvailable = ::showSideloadUpdateDialog)
+        AndroidSideloadUpdateChecker.checkOnceOnStart(this, onAvailable = sideloadUpdateListener)
     }
 
     override fun onStart() {
@@ -519,12 +524,21 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        AndroidSideloadUpdateChecker.clearListener(sideloadUpdateListener)
         sideloadUpdateDialog?.dismiss()
         sideloadUpdateDialog = null
         captureImageResult = null
         rideMediaResult = null
         pendingBluetoothAction = null
         pendingLocationAction = null
+        pendingNotificationAction = null
+        app.phoneAlarms.clearPermissionPromptActivity(this)
+        val wasDemoActive = ::demoController.isInitialized && demoController.isActive
+        val hadDemoAlarmState = activeDemoAlarmState != null || activeDemoAlarmToken != null
+        if (wasDemoActive || hadDemoAlarmState) {
+            clearDemoAlarmState()
+            restorePhoneAlarmsToRealSession(ignoreActivityState = true)
+        }
         if (::demoController.isInitialized) {
             phoneDrive.leave()
             demoController.close()
@@ -575,10 +589,16 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grants)
         if (requestCode == NOTIFICATION_PERMISSION) {
-            val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            val pending = pendingNotificationAction
+            pendingNotificationAction = null
+            val granted = hasNotificationPermission()
             notificationsDeniedThisSession = !granted
-            app.refreshPhoneAlarmAuthorization()
+            if (granted) {
+                app.refreshPhoneAlarmAuthorization()
+                pending?.invoke()
+            } else {
+                app.phoneAlarms.clearPendingEnable()
+            }
         }
         if (requestCode == BLUETOOTH_PERMISSION) {
             val pending = pendingBluetoothAction
@@ -687,6 +707,41 @@ class MainActivity : Activity() {
         "app settings",
         "Could not open Android settings.",
     )
+
+    private fun openNotificationSettings() = launchExternalIntent(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+        "notification settings",
+        "Could not open notification settings.",
+    )
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun areSystemNotificationsEnabled(): Boolean =
+        getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != false
+
+    private fun isNotificationPermissionPermanentlyDenied(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotificationPermission() &&
+            preferences.getBoolean(NOTIFICATIONS_ASKED_KEY, false) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+
+    private fun showNotificationSettingsDialog(
+        titleRes: Int = R.string.more_permission_notifications,
+        messageRes: Int = R.string.phone_alarm_notifications_required,
+    ) {
+        if (isFinishing || isDestroyed) return
+        HorizonScreenChrome.showStyledDialog(
+            this,
+            AlertDialog.Builder(this)
+                .setTitle(titleRes)
+                .setMessage(messageRes)
+                .setPositiveButton(R.string.picker_open_settings) { _, _ -> openNotificationSettings() }
+                .setNegativeButton(R.string.cancel, null),
+        )
+    }
 
     private fun isBluetoothPermissionPermanentlyDenied(): Boolean =
         preferences.getBoolean(BLUETOOTH_ASKED_KEY, false) &&
@@ -890,27 +945,43 @@ class MainActivity : Activity() {
         }
         app.locations.refreshEnvironment(); map?.refreshLocation(); maintainForegroundWork()
     }
-    private fun requestNotifications(explicitRetry: Boolean = false): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            notificationsDeniedThisSession = false
-            return false
-        }
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+    private fun ensureNotificationsReadyForAction(
+        explicitRetry: Boolean = false,
+        onPermanentlyDenied: () -> Unit = { showNotificationSettingsDialog() },
+        action: () -> Unit = {},
+    ): Boolean {
+        if (!hasNotificationPermission()) {
+            if (isNotificationPermissionPermanentlyDenied()) {
+                pendingNotificationAction = null
+                if (explicitRetry) onPermanentlyDenied()
+                return false
+            }
             if (!explicitRetry && notificationsDeniedThisSession) {
+                pendingNotificationAction = null
                 return false
             }
-            if (preferences.getBoolean(NOTIFICATIONS_ASKED_KEY, false) &&
-                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
-            ) {
-                return false
-            }
+            pendingNotificationAction = action
             preferences.edit().putBoolean(NOTIFICATIONS_ASKED_KEY, true).apply()
+            app.phoneAlarms.notePermissionRequestStarted()
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION)
             return true
         }
         notificationsDeniedThisSession = false
+        if (!areSystemNotificationsEnabled()) {
+            pendingNotificationAction = null
+            if (explicitRetry) onPermanentlyDenied()
+            return false
+        }
+        pendingNotificationAction = null
+        action()
         return false
     }
+
+    private fun requestNotifications(explicitRetry: Boolean = false): Boolean =
+        ensureNotificationsReadyForAction(
+            explicitRetry = explicitRetry,
+            onPermanentlyDenied = {},
+        )
     private fun maintainForegroundWork() {
         if (!resumed) return
         if (!app.rideServiceActive) RideForegroundService.startForCurrentWork(this)
@@ -1025,8 +1096,17 @@ class MainActivity : Activity() {
             val demoToken = state.presentation.session?.connection?.token
             if (demoToken != null) {
                 if (demoToken != activeDemoAlarmToken || activeDemoAlarmState == null) {
+                    val nextState = demoController.sessionState()
+                    val previousState = activeDemoAlarmState
                     activeDemoAlarmToken = demoToken
-                    activeDemoAlarmState = demoController.sessionState()
+                    activeDemoAlarmState = nextState
+                    if (previousState != null && previousState !== nextState) {
+                        try {
+                            previousState.close()
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Failed to close replaced demo phone alarm session state", error)
+                        }
+                    }
                 }
                 activeDemoAlarmState?.let { alarmState ->
                     app.phoneAlarms.onSessionObservation(state.presentation, alarmState)
@@ -1035,16 +1115,8 @@ class MainActivity : Activity() {
             updateNavigation()
             moreHeader?.updateSubtitle(moreHeaderSubtitle(state.presentation))
         } else {
-            activeDemoAlarmToken = null
-            activeDemoAlarmState = null
-            app.rides.withDatabase({ app.sessionStateForNativeOwner() }) { result ->
-                result.onFailure { Log.w(TAG, "Failed to refresh alarm session state after demo exit", it) }
-                result.getOrNull()?.let { realState ->
-                    if (!demoController.isActive && !isFinishing && !isDestroyed) {
-                        app.phoneAlarms.onSessionObservation(latest, realState)
-                    }
-                }
-            }
+            clearDemoAlarmState()
+            restorePhoneAlarmsToRealSession(ignoreActivityState = false)
             loadedDisplayVehicle = null
             failedDisplayVehicle = null
             val connected = isVerifiedConnection(latest)
@@ -1063,6 +1135,33 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun clearDemoAlarmState() {
+        activeDemoAlarmToken = null
+        val previous = activeDemoAlarmState
+        activeDemoAlarmState = null
+        if (previous != null) {
+            try {
+                previous.close()
+            } catch (error: Exception) {
+                Log.w(TAG, "Failed to close demo phone alarm session state", error)
+            }
+        }
+    }
+
+    private fun restorePhoneAlarmsToRealSession(ignoreActivityState: Boolean) {
+        val snapshot = latest
+        app.rides.withDatabase({ app.sessionStateForNativeOwner() }) { result ->
+            result.onFailure { Log.w(TAG, "Failed to refresh alarm session state after demo exit", it) }
+            result.getOrNull()?.let { realState ->
+                if (ignoreActivityState) {
+                    app.phoneAlarms.onSessionObservation(app.bluetooth.latestPresentation, realState)
+                } else if (!demoController.isActive && !isFinishing && !isDestroyed) {
+                    app.phoneAlarms.onSessionObservation(snapshot, realState)
+                }
+            }
+        }
+    }
+
     private fun applyGarageVehicles(vehicles: List<MobileGarageVehicleDto>) {
         if (isFinishing || isDestroyed) return
         garageVehicles = vehicles
@@ -1312,11 +1411,15 @@ class MainActivity : Activity() {
 
     private fun syncDisplayUnits() {
         val useMetricUnits = ride.currentDisplayPreferences().useMetricUnits
+        val unitsChanged = RideForegroundService.useMetricUnits != useMetricUnits
         picker.setUseMetricUnits(useMetricUnits)
         map?.setUseMetricUnits(useMetricUnits)
         (panels[R.string.watches_title] as? WatchesPanel)?.setUseMetricUnits(useMetricUnits)
         app.existingWearableBridge?.setUseMetricUnits(useMetricUnits)
         RideForegroundService.useMetricUnits = useMetricUnits
+        if (unitsChanged && app.rideServiceActive) {
+            RideForegroundService.refreshActiveNotification()
+        }
     }
 
     private fun phoneAlarmSupportsBalance(presentation: BlePresentation = activePresentation()): Boolean {
@@ -1460,6 +1563,13 @@ class MainActivity : Activity() {
                             ?: garageVehiclesById[identifier]?.let { it.nickname?.takeIf(String::isNotBlank) ?: it.displayName }
                     },
                     onOpenLocationSettings = ::openAppSettings,
+                    onOpenLocationSourceSettings = {
+                        launchExternalIntent(
+                            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+                            "location settings",
+                            "Could not open location settings.",
+                        )
+                    },
                     onEnsureLocation = { explicitRetry, onGranted ->
                         ensureLocationReadyForAction(explicitRetry = explicitRetry, action = onGranted)
                     },
@@ -1550,20 +1660,34 @@ class MainActivity : Activity() {
                 }
                 captures = panel; addPanel(id, panel)
             }
-            R.string.watches_title -> addPanel(id, WatchesPanel(this, app, openAlarms = {
-                alarmReturnPage = R.string.watches_title
-                showPage(R.string.phone_alarm_title)
-            }).apply { setUseMetricUnits(ride.currentDisplayPreferences().useMetricUnits) })
+            R.string.watches_title -> addPanel(id, WatchesPanel(
+                this,
+                app,
+                openAlarms = {
+                    alarmReturnPage = R.string.watches_title
+                    showPage(R.string.phone_alarm_title)
+                },
+                onRequestNotifications = {
+                    ensureNotificationsReadyForAction(explicitRetry = true) {
+                        (panels[R.string.watches_title] as? WatchesPanel)?.refresh()
+                    }
+                },
+            ).apply { setUseMetricUnits(ride.currentDisplayPreferences().useMetricUnits) })
             R.string.phone_alarm_title -> {
                 val panel = PhoneAlarmPanel(this, app.phoneAlarms) {
-                    if (!requestNotifications(explicitRetry = true)) {
-                        showPermissionSettingsDialog(
-                            R.string.more_permission_notifications,
-                            R.string.phone_alarm_notifications_required,
-                        )
-                    }
+                    ensureNotificationsReadyForAction(explicitRetry = true)
                 }
-                panel.onRequestNotificationPermissionIfEligible = { requestNotifications(explicitRetry = false) }
+                panel.onRequestNotificationPermissionIfEligible = {
+                    ensureNotificationsReadyForAction(
+                        explicitRetry = false,
+                        onPermanentlyDenied = {},
+                    )
+                }
+                panel.isNotificationSettingsRecoveryRequired = {
+                    isNotificationPermissionPermanentlyDenied() ||
+                        (hasNotificationPermission() && !areSystemNotificationsEnabled())
+                }
+                panel.onShowNotificationSettingsDialog = { showNotificationSettingsDialog() }
                 panel.setBalanceVehicleSupported(phoneAlarmSupportsBalance())
                 phoneAlarms = panel
                 addPanel(id, HorizonInsetScrollView(this, panel::setTopInset).apply {
@@ -1596,11 +1720,8 @@ class MainActivity : Activity() {
                     onBluetooth = { scanOrRequestPermission(explicitRetry = true) },
                     onLocation = { requestLocation(explicitRetry = true, allowBackgroundUpgrade = true) },
                     onNotifications = {
-                        if (!requestNotifications(explicitRetry = true)) {
-                            showPermissionSettingsDialog(
-                                R.string.more_permission_notifications,
-                                R.string.phone_alarm_notifications_required,
-                            )
+                        ensureNotificationsReadyForAction(explicitRetry = true) {
+                            permissionsPanel?.refresh()
                         }
                     },
                     onOpenAppSettings = ::openAppSettings,

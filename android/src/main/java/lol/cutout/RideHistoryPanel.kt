@@ -147,6 +147,8 @@ class RideHistoryPanel(
     private var savedListScrollY = 0
     private var pendingRestoreScrollY: Int? = null
     private var pendingFocusRideKey: String? = null
+    private var pendingRestoreSelectedRideKey: String? = null
+    private var pendingRestoreRender = false
     private var rideVideoDialog: AlertDialog? = null
     private var shareDialog: AlertDialog? = null
     private var forgetMusicDialog: AlertDialog? = null
@@ -265,6 +267,8 @@ class RideHistoryPanel(
     }
 
     private fun openRide(ride: MobileRideRecordDto) {
+        pendingRestoreSelectedRideKey = null
+        pendingRestoreRender = false
         if (controller.state.selected == null) {
             savedListScrollY = scrollY
         }
@@ -273,6 +277,8 @@ class RideHistoryPanel(
     }
 
     private fun openRideById(idKey: String) {
+        pendingRestoreSelectedRideKey = null
+        pendingRestoreRender = false
         if (controller.state.selected == null) {
             savedListScrollY = scrollY
         }
@@ -280,10 +286,10 @@ class RideHistoryPanel(
         controller.selectRideById(idKey)
     }
 
-    fun setUseMetricUnits(enabled: Boolean) {
+    fun setUseMetricUnits(enabled: Boolean, renderNow: Boolean = true) {
         if (useMetricUnits == enabled) return
         useMetricUnits = enabled
-        render()
+        if (renderNow) render()
     }
 
     fun openRideDetail(ride: MobileRideRecordDto) {
@@ -299,10 +305,12 @@ class RideHistoryPanel(
         controller.vehicleIdentity?.let { putString(STATE_VEHICLE_KEY, it) }
         putInt(STATE_SCROLL_Y_KEY, if (controller.state.selected == null) scrollY else savedListScrollY)
         (pendingFocusRideKey ?: lastSelectedRideKey)?.let { putString(STATE_FOCUSED_RIDE_KEY, it) }
-        controller.state.selected?.let { putString(STATE_SELECTED_RIDE_KEY, rideIdKey(it.id)) }
+        (controller.state.selected?.let { rideIdKey(it.id) } ?: pendingRestoreSelectedRideKey)?.let {
+            putString(STATE_SELECTED_RIDE_KEY, it)
+        }
     }
 
-    fun restoreUiState(saved: Bundle?) {
+    fun restoreUiState(saved: Bundle?, activateNow: Boolean = true) {
         if (saved == null || saved.getInt(STATE_VERSION_KEY, 0) != STATE_VERSION) return
         val restoredPeriod = saved.getString(STATE_PERIOD_KEY)?.let { name ->
             MobileRideHistoryPeriodDto.entries.firstOrNull { it.name == name }
@@ -335,9 +343,34 @@ class RideHistoryPanel(
         if (!selectedRideKey.isNullOrBlank()) {
             lastSelectedRideKey = selectedRideKey
             pendingFocusRideKey = selectedRideKey
+            if (activateNow) {
+                pendingRestoreSelectedRideKey = null
+                controller.selectRideById(selectedRideKey)
+            } else {
+                pendingRestoreSelectedRideKey = selectedRideKey
+            }
+        } else {
+            pendingRestoreSelectedRideKey = null
+        }
+        if (activateNow) {
+            pendingRestoreRender = false
+            render()
+        } else {
+            pendingRestoreRender = true
+        }
+    }
+
+    internal fun applyPendingRestore() {
+        val hadPendingRender = pendingRestoreRender
+        pendingRestoreRender = false
+        val selectedRideKey = pendingRestoreSelectedRideKey
+        pendingRestoreSelectedRideKey = null
+        if (!selectedRideKey.isNullOrBlank()) {
             controller.selectRideById(selectedRideKey)
         }
-        render()
+        if (hadPendingRender || !selectedRideKey.isNullOrBlank()) {
+            render()
+        }
     }
 
     private fun addRollupMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
@@ -445,6 +478,9 @@ class RideHistoryPanel(
             val returningFromDetail = activeDetailRideId != null
             activeDetailRideId = null
             if (returningFromDetail) {
+                exportError = null
+                fittedRouteRideIdentity = null
+                dismissDetailDialogs()
                 pendingRestoreScrollY = savedListScrollY
                 pendingFocusRideKey = lastSelectedRideKey
             }
@@ -463,11 +499,21 @@ class RideHistoryPanel(
         photoSection = null
     }
 
+    private fun dismissDetailDialogs() {
+        shareDialog?.dismiss()
+        shareDialog = null
+        forgetMusicDialog?.dismiss()
+        forgetMusicDialog = null
+    }
+
     /** Consume system Back only while a ride detail is open. */
     fun handleBack(): Boolean {
         if (controller.state.selected == null) return false
         clearRidePhotos()
         cancelRideVideoExport()
+        dismissDetailDialogs()
+        exportError = null
+        fittedRouteRideIdentity = null
         pendingRestoreScrollY = savedListScrollY
         pendingFocusRideKey = lastSelectedRideKey
         activeDetailRideId = null
@@ -482,10 +528,7 @@ class RideHistoryPanel(
         cancelRideVideoExport()
         rideVideoDialog?.dismiss()
         rideVideoDialog = null
-        shareDialog?.dismiss()
-        shareDialog = null
-        forgetMusicDialog?.dismiss()
-        forgetMusicDialog = null
+        dismissDetailDialogs()
         searchRunnable?.let(::removeCallbacks)
         searchRunnable = null
     }
@@ -759,7 +802,9 @@ class RideHistoryPanel(
     private fun renderDetail(ride: MobileRideRecordDto, state: RideHistoryState) {
         val isNewDetail = activeDetailRideId?.contentEquals(ride.id.bytes) != true
         if (isNewDetail) {
+            exportError = null
             musicForgetError = null
+            dismissDetailDialogs()
             clearRidePhotos()
             cancelRideVideoExport()
         }

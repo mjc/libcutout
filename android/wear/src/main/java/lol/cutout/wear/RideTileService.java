@@ -66,10 +66,13 @@ public final class RideTileService extends TileService {
         String status = state.getPublishedAtEpochMs() > 0L
                 ? "LAST OBSERVED " + android.text.format.DateFormat.format("HH:mm", state.getPublishedAtEpochMs())
                 : state.getConnected() ? "WAITING FOR DATA" : "DISCONNECTED";
+        String speedLabel = state.getSpeedDisplayText() == null
+                ? "--"
+                : state.speedText() + (state.speedUnit().isEmpty() ? "" : " " + state.speedUnit());
         LayoutElementBuilders.Column column = new LayoutElementBuilders.Column.Builder()
                 .addContent(text("CutOut", 14f, gold))
                 .addContent(text(status, 11f, gray))
-                .addContent(text(state.speedText() + " " + state.speedUnit(), 28f, white))
+                .addContent(text(speedLabel, 28f, white))
                 .addContent(text("Battery " + (state.getBatteryPercent() == null
                         ? "--" : state.getBatteryPercent() + "%"), 14f, green))
                 .addContent(text("Margin " + state.getMarginSeverity() + " "

@@ -66,6 +66,7 @@ class ChargingMapPanel(
     private val onOpenLocationSettings: () -> Unit = {},
     private val onEnsureLocation: ((explicitRetry: Boolean, onGranted: () -> Unit) -> Unit)? = null,
     private val isLocationPermanentlyDenied: () -> Boolean = { false },
+    private val onOpenLocationSourceSettings: () -> Unit = onOpenLocationSettings,
 ) : ScrollView(context) {
     private enum class Mode { MAP, LIST, DETAILS, EDITOR, REVIEW }
     private data class ListSignature(
@@ -104,11 +105,16 @@ class ChargingMapPanel(
     private var locationDeniedThisSession = false
     private var locationPermanentlyDenied = false
     private var locationUnavailable = false
+    private var locationServicesDisabled = false
+    private val geocoderExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "charging-geocoder").apply { isDaemon = true }
+    }
     private val locationClient = AndroidMapLocationClient(context, onFix = { fix ->
-        if (active) {
+        if (active && !disposed) {
             locationDeniedThisSession = false
             locationPermanentlyDenied = false
             locationUnavailable = false
+            locationServicesDisabled = false
             if (syncMessage == context.getString(R.string.charging_location_unavailable)) {
                 syncMessage = null
             }
@@ -120,9 +126,15 @@ class ChargingMapPanel(
             updateAddButtonEnabled()
             render()
         }
-    }, onUnavailable = {
+    }, onUnavailable = { reason ->
+        if (!active || disposed) return@AndroidMapLocationClient
         centerWhenFixArrives = false
         locationUnavailable = true
+        locationServicesDisabled = hasLocationPermission() && (
+            areLocationServicesDisabled() ||
+                reason.contains("provider", ignoreCase = true) ||
+                reason.contains("services", ignoreCase = true)
+            )
         syncMessage = context.getString(R.string.charging_location_unavailable)
         render()
     })
@@ -149,7 +161,7 @@ class ChargingMapPanel(
     private var mode = Mode.MAP
     private var directoryMode = Mode.MAP
     private var active = false
-    private var disposed = false
+    @Volatile private var disposed = false
     private var useMetricUnits: Boolean = false
     private var lastRecordingSnapshot: MobileRideMapCoreSnapshotDto? = null
     private var lastViewport: MobileGeoBoundsDto? = null
@@ -197,10 +209,20 @@ class ChargingMapPanel(
         primary = true,
         tag = "charging_location_recovery_primary",
     ) {
-        if (locationPermanentlyDenied || isLocationPermanentlyDenied()) {
-            onOpenLocationSettings()
-        } else {
-            onEnsureLocation?.invoke(true) { locationClient.refresh() } ?: onRequestLocation()
+        val permanentlyDenied = locationPermanentlyDenied || isLocationPermanentlyDenied()
+        val permissionGranted = hasLocationPermission()
+        when {
+            permanentlyDenied -> onOpenLocationSettings()
+            locationDeniedThisSession || !permissionGranted -> {
+                onEnsureLocation?.invoke(true) { locationClient.refresh() } ?: onRequestLocation()
+            }
+            locationServicesDisabled || areLocationServicesDisabled() -> onOpenLocationSourceSettings()
+            else -> {
+                locationUnavailable = false
+                locationServicesDisabled = false
+                locationClient.refresh()
+                render()
+            }
         }
     }
     private val locationRecoveryCard = HorizonScreenChrome.buildCard(
@@ -417,6 +439,7 @@ class ChargingMapPanel(
 
     fun dispose() {
         disposed = true
+        geocoderExecutor.shutdownNow()
         modalDialog?.dismiss()
         modalDialog = null
         secondaryDialog?.dismiss()
@@ -462,6 +485,7 @@ class ChargingMapPanel(
             centerWhenFixArrives = false
         } else {
             locationUnavailable = false
+            locationServicesDisabled = false
         }
         if (syncMessage == context.getString(R.string.charging_location_unavailable)) {
             syncMessage = null
@@ -646,12 +670,14 @@ class ChargingMapPanel(
         mapView.showChargingPopup(null)
         val reviewCount = maxOf(client.status.pendingCount.toInt(), controller.state.blockedOperations.size)
         val permanentlyDenied = locationPermanentlyDenied || isLocationPermanentlyDenied()
+        val permissionGranted = hasLocationPermission()
+        val openSettingsForUnavailable = locationUnavailable && !locationDeniedThisSession && !permanentlyDenied && permissionGranted
         val showLocationRecovery = locationDeniedThisSession || permanentlyDenied ||
             (locationUnavailable && locationClient.freshFix() == null)
         locationRecoveryCard.visibility = if (showLocationRecovery) View.VISIBLE else View.GONE
         if (showLocationRecovery) {
             locationRecoveryAction.text = context.getString(
-                if (permanentlyDenied) R.string.live_map_location_settings
+                if (permanentlyDenied || openSettingsForUnavailable) R.string.live_map_location_settings
                 else R.string.live_map_review_permissions,
             )
         }
@@ -1157,14 +1183,22 @@ class ChargingMapPanel(
             onCancel = { cancelActiveEditor() },
             onSave = { updated ->
                 controller.replaceBlocked(conflict, updated) { result ->
+                    if (disposed) return@replaceBlocked
                     result.fold(
                         onSuccess = {
                             cachedEditorDrafts.remove(key)
-                            releaseEditor()
-                            mode = Mode.REVIEW
+                            if (editor === panel) {
+                                releaseEditor()
+                                mode = Mode.REVIEW
+                            }
                             render()
                         },
-                        onFailure = { editorStatus = it.message ?: context.getString(R.string.charging_validation); render() },
+                        onFailure = {
+                            if (editor === panel) {
+                                editorStatus = it.message ?: context.getString(R.string.charging_validation)
+                            }
+                            render()
+                        },
                     )
                 }
             },
@@ -1526,6 +1560,8 @@ class ChargingMapPanel(
                     minHeightDp = 56,
                 ) {
                     controller.verifyAccess(spot) { result ->
+                        if (disposed) return@verifyAccess
+                        if (modalSpotID != spot.id && controller.state.selected?.id != spot.id) return@verifyAccess
                         result.fold(
                             onSuccess = {
                                 detailFeedback = context.getString(R.string.charging_verified)
@@ -1705,24 +1741,60 @@ class ChargingMapPanel(
             panel.setConnectorChoices(null)
             return
         }
+        if (disposed) return
         val origin = MobileMapCoordinateDto(fix.latitudeDegrees, fix.longitudeDegrees)
-        client.withDatabase({ database ->
-            val country = countryCodeAt(origin)
-            EditorPowerContext(country, database.chargingConnectorChoicesNear(origin, country))
-        }) { result ->
-            result.onSuccess { resolved ->
-                connectorChoices = resolved.choices
-                if (editor === panel) {
-                    panel.setCountryCode(resolved.country)
-                    panel.setConnectorChoices(resolved.choices)
+        try {
+            geocoderExecutor.execute {
+                if (disposed) return@execute
+                val country = countryCodeAt(origin)
+                if (disposed) return@execute
+                client.withDatabase({ database ->
+                    EditorPowerContext(country, database.chargingConnectorChoicesNear(origin, country))
+                }) { result ->
+                    if (disposed) return@withDatabase
+                    result.onSuccess { resolved ->
+                        connectorChoices = resolved.choices
+                        if (editor === panel) {
+                            panel.setCountryCode(resolved.country)
+                            panel.setConnectorChoices(resolved.choices)
+                        }
+                    }
+                    result.onFailure {
+                        if (editor === panel) {
+                            panel.setCountryCode(null)
+                            panel.setConnectorChoices(null)
+                        }
+                    }
                 }
             }
-            result.onFailure {
-                if (editor === panel) {
-                    panel.setCountryCode(null)
-                    panel.setConnectorChoices(null)
-                }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // Panel disposed concurrently.
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean {
+        val appContext = context.applicationContext
+        val fine = appContext.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val coarse = appContext.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    private fun areLocationServicesDisabled(): Boolean {
+        val appContext = context.applicationContext
+        val manager = appContext.getSystemService(android.location.LocationManager::class.java) ?: return true
+        val hasFine = appContext.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        return try {
+            manager.getProviders(true).none { provider ->
+                provider == android.location.LocationManager.NETWORK_PROVIDER ||
+                    (hasFine && provider == android.location.LocationManager.GPS_PROVIDER) ||
+                    (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                        provider == android.location.LocationManager.FUSED_PROVIDER)
             }
+        } catch (_: SecurityException) {
+            false
         }
     }
 

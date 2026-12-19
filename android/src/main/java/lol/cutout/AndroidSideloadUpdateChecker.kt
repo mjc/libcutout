@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,6 +23,9 @@ object AndroidSideloadUpdateChecker {
     const val PLAY_STORE_INSTALLER = "com.android.vending"
 
     private val checkedThisProcess = AtomicBoolean(false)
+    private val stateLock = Any()
+    private var pendingUpdate: SideloadUpdateAvailable? = null
+    private var activeListener: WeakReference<(SideloadUpdateAvailable) -> Unit>? = null
 
     data class RemoteApkMetadata(
         val lastModifiedMs: Long?,
@@ -127,20 +131,48 @@ object AndroidSideloadUpdateChecker {
         return checkNow(context, downloadUrl, fetchMetadata)
     }
 
+    fun consumePendingUpdate(): SideloadUpdateAvailable? = synchronized(stateLock) {
+        pendingUpdate.also { pendingUpdate = null }
+    }
+
+    fun clearListener(listener: (SideloadUpdateAvailable) -> Unit) = synchronized(stateLock) {
+        if (activeListener?.get() === listener) {
+            activeListener = null
+        }
+    }
+
     fun checkOnceOnStart(
         context: Context,
         downloadUrl: String = DEFAULT_APK_URL,
         fetchMetadata: (String) -> RemoteApkMetadata? = ::fetchHeadMetadata,
         onAvailable: (SideloadUpdateAvailable) -> Unit,
     ) {
+        synchronized(stateLock) {
+            activeListener = WeakReference(onAvailable)
+        }
+        consumePendingUpdate()?.let { pending ->
+            onAvailable(pending)
+            return
+        }
         if (!checkedThisProcess.compareAndSet(false, true)) return
         val appContext = context.applicationContext
-        if (shouldSkipForInstaller(appContext)) return
         val mainHandler = Handler(Looper.getMainLooper())
         Thread(
             {
                 val update = checkNow(appContext, downloadUrl, fetchMetadata) ?: return@Thread
-                mainHandler.post { onAvailable(update) }
+                mainHandler.post {
+                    val listener = synchronized(stateLock) {
+                        val current = activeListener?.get()
+                        if (current != null) {
+                            pendingUpdate = null
+                            current
+                        } else {
+                            pendingUpdate = update
+                            null
+                        }
+                    }
+                    listener?.invoke(update)
+                }
             },
             THREAD_NAME,
         ).apply {

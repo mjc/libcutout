@@ -23,7 +23,7 @@ data class WearRideState(
     val showsWarningRing: Boolean = false,
 ) {
     fun speedText() = speedDisplayText ?: "--"
-    fun speedUnit() = speedDisplayUnit ?: "mph"
+    fun speedUnit() = if (speedDisplayText == null) "" else speedDisplayUnit ?: "mph"
     fun remainingLifetimeMs(
         nowEpochMs: Long = 0L,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
@@ -52,9 +52,7 @@ data class WearRideState(
             val receivedAt = p.getLong("receivedAtElapsedMs", 0L)
             val storedDeadline = p.getLong("validUntilElapsedMs", 0L)
             val wallNow = System.currentTimeMillis()
-            val wallAge = wallNow - publishedAt
-            val remainingFromWall = minOf(validUntil - wallNow, MAX_AGE_MS - wallAge)
-                .takeIf { wallAge in 0L until MAX_AGE_MS && it > 0L } ?: 0L
+            val remainingFromWall = remainingFromWallMs(wallNow, publishedAt, validUntil)
             return WearRideState(
                 connected = p.getBoolean("connected", false),
                 stale = p.getBoolean("stale", true),
@@ -93,9 +91,7 @@ data class WearRideState(
             val wallNow = System.currentTimeMillis()
             val publishedAt = data.getLong("publishedAtEpochMs", 0L)
             val validUntil = data.getLong("validUntilEpochMs", 0L)
-            val wallAge = wallNow - publishedAt
-            val remainingFromWall = minOf(validUntil - wallNow, MAX_AGE_MS - wallAge)
-                .takeIf { hasObservation && wallAge in 0L until MAX_AGE_MS && it > 0L } ?: 0L
+            val remainingFromWall = if (hasObservation) remainingFromWallMs(wallNow, publishedAt, validUntil) else 0L
             val receivedAtElapsed = SystemClock.elapsedRealtime()
             preferences.edit().apply {
                 putBoolean("connected", data.getBoolean("connected", false))
@@ -122,13 +118,27 @@ data class WearRideState(
                         ?: remove("distanceDisplayText")
                     data.getString("distanceDisplayUnit")?.let { putString("distanceDisplayUnit", it) }
                         ?: remove("distanceDisplayUnit")
+                    putString("marginSeverity", data.getString("marginSeverity", SEVERITY_UNAVAILABLE))
+                    putBoolean("showsWarningRing", data.getBoolean("showsWarningRing", false))
                 }
-                putString("marginSeverity", data.getString("marginSeverity", SEVERITY_UNAVAILABLE))
-                putBoolean("showsWarningRing", data.getBoolean("showsWarningRing", false))
             }.apply()
         }
 
+        private fun remainingFromWallMs(
+            wallNow: Long,
+            publishedAt: Long,
+            validUntil: Long,
+        ): Long {
+            if (publishedAt <= 0L) return 0L
+            val wallAge = wallNow - publishedAt
+            if (wallAge < -MAX_CLOCK_SKEW_MS || wallAge >= MAX_AGE_MS) return 0L
+            val effectiveWallAge = wallAge.coerceAtLeast(0L)
+            val effectiveNow = publishedAt + effectiveWallAge
+            return minOf(validUntil - effectiveNow, MAX_AGE_MS - effectiveWallAge).coerceAtLeast(0L)
+        }
+
         private const val MAX_AGE_MS = 2_000L
+        private const val MAX_CLOCK_SKEW_MS = 10_000L
         private const val SEVERITY_UNAVAILABLE = "UNAVAILABLE"
     }
 }

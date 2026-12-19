@@ -19,9 +19,11 @@ import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 /** Routes the bounded, Rust-backed dashboard projection to the installed Connect IQ app. */
 class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     private val context = context.applicationContext
-    private val connectIq = ConnectIQ.getInstance(context, ConnectIQ.IQConnectType.WIRELESS)
+    @Volatile private var connectIq: ConnectIQ? = null
+    private val stateLock = Any()
     private val devices = linkedMapOf<Long, Pair<IQDevice, IQApp>>()
-    internal val hasConnectedApp: Boolean get() = ready && devices.isNotEmpty()
+    internal val hasConnectedApp: Boolean
+        get() = !closed && ready && synchronized(stateLock) { devices.isNotEmpty() }
     private val lookups = mutableMapOf<Long, Any>()
     private val registeredDeviceIds = mutableSetOf<Long>()
     private val unresolvedDeviceIds = mutableSetOf<Long>()
@@ -30,14 +32,22 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     private var retryScheduled = false
     private val discoveryRetry = Runnable {
         retryScheduled = false
+        if (closed || !ready) return@Runnable
         discoverDevices()
     }
     @Volatile private var latestTelemetry: Map<String, Any> = emptyMap()
     @Volatile private var ready = false
+    @Volatile private var closed = false
 
     fun start() {
+        if (closed) return
         try {
-            connectIq.initialize(context, false, this)
+            val instance = connectIq ?: ConnectIQ.getInstance(context, ConnectIQ.IQConnectType.WIRELESS).also {
+                if (closed) return
+                connectIq = it
+            }
+            if (closed) return
+            instance.initialize(context, false, this)
         } catch (error: Exception) {
             Log.i(TAG, "Connect IQ is unavailable until Garmin Connect Mobile is installed", error)
         }
@@ -45,6 +55,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
 
     override fun onSdkReady() {
         discoveryHandler.post {
+            if (closed) return@post
             ready = true
             clearDiscoveryRetry()
             discoverDevices()
@@ -52,26 +63,33 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     private fun discoverDevices() {
-        if (!ready) return
+        if (closed || !ready) return
+        val instance = connectIq ?: return
         val knownDevices = try {
-            connectIq.knownDevices.orEmpty()
+            instance.knownDevices.orEmpty()
         } catch (error: Exception) {
             Log.w(TAG, "Could not enumerate Connect IQ devices; retrying discovery", error)
             scheduleDiscoveryRetry()
             return
         }
+        if (closed || !ready) return
 
         var registrationFailed = false
         knownDevices.forEach { device ->
-            if (!register(device)) registrationFailed = true
+            if (closed || !ready) return
+            if (!register(instance, device)) registrationFailed = true
         }
-        unresolvedDeviceIds.retainAll(knownDevices.map { it.deviceIdentifier }.toSet())
-        if (registrationFailed || knownDevices.isEmpty() || unresolvedDeviceIds.isNotEmpty()) scheduleDiscoveryRetry()
+        val knownIds = knownDevices.map { it.deviceIdentifier }.toSet()
+        val hasUnresolved = synchronized(stateLock) {
+            unresolvedDeviceIds.retainAll(knownIds)
+            unresolvedDeviceIds.isNotEmpty()
+        }
+        if (registrationFailed || knownDevices.isEmpty() || hasUnresolved) scheduleDiscoveryRetry()
         else clearDiscoveryRetry()
     }
 
     private fun scheduleDiscoveryRetry() {
-        if (!ready || retryScheduled) return
+        if (closed || !ready || retryScheduled) return
         retryScheduled = true
         val delay = if (discoveryRetryCount < DISCOVERY_RETRY_DELAYS_MS.size) {
             DISCOVERY_RETRY_DELAYS_MS[discoveryRetryCount++]
@@ -90,14 +108,17 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     private fun clearRegisteredDevices() {
-        lookups.clear()
-        registeredDeviceIds.clear()
-        unresolvedDeviceIds.clear()
-        devices.clear()
+        synchronized(stateLock) {
+            lookups.clear()
+            registeredDeviceIds.clear()
+            unresolvedDeviceIds.clear()
+            devices.clear()
+        }
     }
 
     override fun onSdkShutDown() {
         discoveryHandler.post {
+            if (closed) return@post
             ready = false
             clearDiscoveryRetry()
             clearRegisteredDevices()
@@ -106,6 +127,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
 
     override fun onInitializeError(status: ConnectIQ.IQSdkErrorStatus) {
         discoveryHandler.post {
+            if (closed) return@post
             ready = false
             clearDiscoveryRetry()
             clearRegisteredDevices()
@@ -196,33 +218,54 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     fun close() {
+        if (closed) return
+        closed = true
         ready = false
-        clearDiscoveryRetry()
-        try {
-            connectIq.unregisterAllForEvents()
-            connectIq.shutdown(context)
-        } catch (error: Exception) {
-            Log.i(TAG, "Connect IQ shutdown skipped", error)
+        val shutdown = Runnable {
+            clearDiscoveryRetry()
+            val instance = connectIq
+            connectIq = null
+            try {
+                instance?.unregisterAllForEvents()
+                instance?.shutdown(context)
+            } catch (error: Exception) {
+                Log.i(TAG, "Connect IQ shutdown skipped", error)
+            }
+            clearRegisteredDevices()
         }
-        clearRegisteredDevices()
+        if (Looper.myLooper() == discoveryHandler.looper) {
+            shutdown.run()
+        } else {
+            discoveryHandler.removeCallbacks(discoveryRetry)
+            discoveryHandler.post(shutdown)
+        }
     }
 
-    private fun register(device: IQDevice): Boolean {
+    private fun register(instance: ConnectIQ, device: IQDevice): Boolean {
         val deviceId = device.deviceIdentifier
-        if (deviceId !in registeredDeviceIds) {
+        val alreadyRegistered = synchronized(stateLock) { deviceId in registeredDeviceIds }
+        if (!alreadyRegistered) {
             try {
-                connectIq.registerForDeviceEvents(device) { changed, status ->
+                instance.registerForDeviceEvents(device) { changed, status ->
                     discoveryHandler.post {
-                        if (!ready || changed.deviceIdentifier !in registeredDeviceIds) return@post
-                        unresolvedDeviceIds.remove(changed.deviceIdentifier)
-                        if (status == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(changed)
-                        else {
-                            lookups.remove(changed.deviceIdentifier)
-                            devices.remove(changed.deviceIdentifier)
+                        if (closed || !ready) return@post
+                        val isRegistered = synchronized(stateLock) {
+                            if (changed.deviceIdentifier !in registeredDeviceIds) {
+                                false
+                            } else {
+                                unresolvedDeviceIds.remove(changed.deviceIdentifier)
+                                if (status != IQDevice.IQDeviceStatus.CONNECTED) {
+                                    lookups.remove(changed.deviceIdentifier)
+                                    devices.remove(changed.deviceIdentifier)
+                                }
+                                true
+                            }
                         }
+                        if (!isRegistered) return@post
+                        if (status == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(instance, changed)
                     }
                 }
-                registeredDeviceIds.add(deviceId)
+                synchronized(stateLock) { registeredDeviceIds.add(deviceId) }
             } catch (error: InvalidStateException) {
                 Log.w(TAG, "Connect IQ is not ready to register device events", error)
                 return false
@@ -230,13 +273,16 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
                 Log.w(TAG, "Connect IQ service is unavailable while registering device events", error)
                 return false
             }
-        } else if (deviceId !in unresolvedDeviceIds) {
-            return true
+        } else {
+            val isUnresolved = synchronized(stateLock) { deviceId in unresolvedDeviceIds }
+            if (!isUnresolved) return true
         }
         // Retry status and app lookup without replacing a healthy event listener.
-        unresolvedDeviceIds.remove(deviceId)
+        synchronized(stateLock) { unresolvedDeviceIds.remove(deviceId) }
         try {
-            if (connectIq.getDeviceStatus(device) == IQDevice.IQDeviceStatus.CONNECTED) resolveApplication(device)
+            if (instance.getDeviceStatus(device) == IQDevice.IQDeviceStatus.CONNECTED) {
+                resolveApplication(instance, device)
+            }
         } catch (error: InvalidStateException) {
             removeApplication(device, "Connect IQ state changed while checking device status", error)
         } catch (error: ServiceUnavailableException) {
@@ -245,31 +291,45 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
         return true
     }
 
-    private fun resolveApplication(device: IQDevice) {
+    private fun resolveApplication(instance: ConnectIQ, device: IQDevice) {
+        if (closed || !ready) return
         val id = device.deviceIdentifier
         val lookup = Any()
-        lookups[id] = lookup
+        synchronized(stateLock) { lookups[id] = lookup }
         try {
-            connectIq.getApplicationInfo(APP_ID, device, object : ConnectIQ.IQApplicationInfoListener {
+            instance.getApplicationInfo(APP_ID, device, object : ConnectIQ.IQApplicationInfoListener {
                 override fun onApplicationInfoReceived(application: IQApp) {
                     discoveryHandler.post {
-                        if (!ready || lookups[id] !== lookup) return@post
-                        lookups.remove(id)
-                        if (application.status == IQApp.IQAppStatus.INSTALLED) {
-                            devices[id] = device to application
-                            sendLatestTelemetry()
-                        } else {
-                            devices.remove(id)
-                            unresolvedDeviceIds.add(id)
-                            scheduleDiscoveryRetry()
+                        if (closed || !ready) return@post
+                        var installed = false
+                        val current = synchronized(stateLock) {
+                            if (lookups[id] !== lookup) return@synchronized false
+                            lookups.remove(id)
+                            if (application.status == IQApp.IQAppStatus.INSTALLED) {
+                                devices[id] = device to application
+                                installed = true
+                            } else {
+                                devices.remove(id)
+                                unresolvedDeviceIds.add(id)
+                            }
+                            true
                         }
+                        if (!current) return@post
+                        if (installed) sendLatestTelemetry()
+                        else scheduleDiscoveryRetry()
                     }
                 }
                 override fun onApplicationNotInstalled(applicationId: String) {
                     discoveryHandler.post {
-                        if (lookups[id] !== lookup) return@post
-                        lookups.remove(id)
-                        devices.remove(id)
+                        if (closed || !ready) return@post
+                        val current = synchronized(stateLock) {
+                            if (lookups[id] !== lookup) return@synchronized false
+                            lookups.remove(id)
+                            devices.remove(id)
+                            unresolvedDeviceIds.add(id)
+                            true
+                        }
+                        if (current) scheduleDiscoveryRetry()
                     }
                 }
             })
@@ -282,18 +342,23 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
 
     /** Drop the app handle but keep its device listener so a later reconnect can recover. */
     private fun removeApplication(device: IQDevice, reason: String, error: Exception) {
-        devices.remove(device.deviceIdentifier)
-        lookups.remove(device.deviceIdentifier)
-        unresolvedDeviceIds.add(device.deviceIdentifier)
+        synchronized(stateLock) {
+            devices.remove(device.deviceIdentifier)
+            lookups.remove(device.deviceIdentifier)
+            unresolvedDeviceIds.add(device.deviceIdentifier)
+        }
         scheduleDiscoveryRetry()
         Log.w(TAG, "$reason; retrying with the existing device listener", error)
     }
 
     private fun send(data: Map<String, Any>) {
-        if (!ready) return
-        devices.values.forEach { (device, iqApp) ->
+        if (closed || !ready) return
+        val instance = connectIq ?: return
+        val targets = synchronized(stateLock) { devices.values.toList() }
+        targets.forEach { (device, iqApp) ->
+            if (closed || !ready) return
             try {
-                connectIq.sendMessage(device, iqApp, data, null)
+                instance.sendMessage(device, iqApp, data, null)
             } catch (error: Exception) {
                 Log.d(TAG, "Connect IQ watch did not accept the latest snapshot", error)
             }
@@ -301,16 +366,19 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     private fun sendLatestTelemetry() {
-        val publishedAt = latestTelemetry["publishedAtEpochMs"] as? Long ?: return
-        val age = System.currentTimeMillis() - publishedAt
-        val fresh = age in 0L until MAX_TELEMETRY_AGE_MS && latestTelemetry["connected"] == true && latestTelemetry["fresh"] == true
-        if (fresh) send(latestTelemetry)
+        if (closed || !ready) return
+        val snapshot = latestTelemetry
+        val publishedAt = snapshot["publishedAtEpochMs"] as? Long ?: return
+        val now = System.currentTimeMillis()
+        val age = now - publishedAt
+        val fresh = age in 0L until MAX_TELEMETRY_AGE_MS && snapshot["connected"] == true && snapshot["fresh"] == true
+        if (fresh) send(snapshot)
         else send(hashMapOf(
             "type" to "ride",
-            "connected" to false,
+            "connected" to (snapshot["connected"] == true),
             "fresh" to false,
-            "publishedAtEpochMs" to System.currentTimeMillis(),
-            "publishedAtEpochSeconds" to System.currentTimeMillis() / 1_000L,
+            "publishedAtEpochMs" to now,
+            "publishedAtEpochSeconds" to (now / 1_000L),
         ))
     }
 
