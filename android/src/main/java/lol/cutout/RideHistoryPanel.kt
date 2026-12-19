@@ -764,6 +764,7 @@ class RideHistoryPanel(
     private fun renderDetail(ride: MobileRideRecordDto, state: RideHistoryState) {
         val isNewDetail = activeDetailRideId?.contentEquals(ride.id.bytes) != true
         if (isNewDetail) {
+            musicForgetError = null
             clearRidePhotos()
             cancelRideVideoExport()
         }
@@ -1572,9 +1573,12 @@ class RideHistoryPanel(
                     .setNegativeButton(R.string.charging_cancel, null)
                     .setPositiveButton(R.string.ride_map_music_forget) { _, _ ->
                         musicForgetError = null
+                        val targetRideBytes = ride.id.bytes.copyOf()
                         controller.forgetMusicHistory(ride) { result ->
-                            result.onFailure { musicForgetError = it.message }
-                            render()
+                            if (controller.state.selected?.id?.bytes?.contentEquals(targetRideBytes) == true) {
+                                result.onFailure { musicForgetError = it.message }
+                                render()
+                            }
                         }
                     },
                 positiveColor = HorizonTokens.CORAL,

@@ -487,15 +487,23 @@ internal class RideVideoExport(private val context: Context) {
             canvas.drawText(value, 82f, y + 164f, paint)
             y += 260f
         }
-        if (gauges.route) {
-            val routeBottom = (y + ROUTE_MARKER_RADIUS + ROUTE_SIZE)
+        val routeBottom = if (gauges.route) {
+            (y + ROUTE_MARKER_RADIUS + ROUTE_SIZE)
                 .coerceAtMost(HEIGHT - ROUTE_BOTTOM_MARGIN - ROUTE_MARKER_RADIUS)
-            drawRoute(canvas, paint, route, cursor, routeBottom)
+                .also { drawRoute(canvas, paint, route, cursor, it) }
+        } else {
+            null
         }
         if (cursor.inGap) {
             paint.color = 0xFFFFD166.toInt()
             paint.textSize = 28f
-            canvas.drawText(context.getString(R.string.ride_video_gap).uppercase(), 54f, 1180f, paint)
+            val gapY = if (routeBottom != null) {
+                maxOf(GAP_LABEL_DEFAULT_Y, routeBottom + GAP_LABEL_ROUTE_CLEARANCE)
+                    .coerceAtMost(HEIGHT - GAP_LABEL_BOTTOM_MARGIN)
+            } else {
+                GAP_LABEL_DEFAULT_Y
+            }
+            canvas.drawText(context.getString(R.string.ride_video_gap).uppercase(), 54f, gapY, paint)
         }
     }
 
@@ -594,5 +602,8 @@ internal class RideVideoExport(private val context: Context) {
         private const val ROUTE_SIZE = 150f
         private const val ROUTE_MARKER_RADIUS = 13f
         private const val ROUTE_BOTTOM_MARGIN = 48f
+        private const val GAP_LABEL_DEFAULT_Y = 1180f
+        private const val GAP_LABEL_ROUTE_CLEARANCE = 60f
+        private const val GAP_LABEL_BOTTOM_MARGIN = 32f
     }
 }

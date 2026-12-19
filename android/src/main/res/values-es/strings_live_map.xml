@@ -1,0 +1,34 @@
+<resources>
+    <string name="live_map_distance">Distancia</string>
+    <string name="live_map_elapsed">Transcurrido</string>
+    <string name="live_map_moving">En movimiento</string>
+    <string name="live_map_recording">Grabando recorrido</string>
+    <string name="live_map_paused">Recorrido en pausa</string>
+    <string name="live_map_stopped">Recorrido detenido</string>
+    <string name="live_map_saved">Recorrido guardado</string>
+    <string name="live_map_interrupted">Recorrido interrumpido</string>
+    <string name="live_map_imported">Recorrido importado</string>
+    <string name="live_map_associated_vehicle">Recorrido PEV</string>
+    <string name="live_map_receiving_vehicle">Recibiendo datos de la rueda</string>
+    <string name="live_map_waiting_vehicle">Esperando datos de la rueda</string>
+    <string name="live_map_vehicle_unavailable">Datos de la rueda no disponibles</string>
+    <string name="live_map_show_full_ride">Mostrar recorrido completo</string>
+    <string name="live_map_location_settings">Ajustes de ubicación</string>
+    <string name="live_map_route_interrupted">La ruta tiene tramos donde la ubicación no estuvo disponible.</string>
+    <string name="live_map_discard_confirm">¿Descartar este recorrido?</string>
+    <string name="live_map_finish_title">¿Finalizar recorrido?</string>
+    <string name="live_map_finish_action">Finalizar recorrido</string>
+    <string name="live_map_back_to_map">Volver al mapa</string>
+    <string name="live_map_climb">Desnivel</string>
+    <string name="live_map_discard_message">Esto elimina la ruta y las lecturas de este recorrido de tu teléfono.</string>
+    <string name="live_map_keep_ride">Conservar recorrido</string>
+    <string name="live_map_discard_confirm_action">Descartar este recorrido</string>
+    <string name="live_map_save_failed_title">Recorrido no guardado</string>
+    <string name="live_map_save_failed_fallback">No se pudo guardar este recorrido. Libera espacio en tu teléfono e inténtalo de nuevo.</string>
+    <string name="live_map_retry_save">Reintentar guardado</string>
+    <string name="live_map_keep_ride_open">Mantener recorrido abierto</string>
+    <string name="live_map_location_off_title">Ubicación desactivada</string>
+    <string name="live_map_location_off_body">Permite el acceso a la ubicación para dibujar tu ruta. Aún puedes explorar los recorridos guardados.</string>
+    <string name="live_map_review_permissions">Revisar permisos</string>
+    <string name="live_map_open_history">Historial de recorridos</string>
+</resources>

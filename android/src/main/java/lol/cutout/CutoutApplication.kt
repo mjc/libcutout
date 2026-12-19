@@ -58,6 +58,7 @@ open class CutoutApplication : Application() {
     private val phoneAlarmOwner = lazy { AndroidPhoneAlarmClient(this) }
     val phoneAlarms: AndroidPhoneAlarmClient get() = phoneAlarmOwner.value
     private val wearableBridgeOwner = lazy { WearablePhoneBridge(this, this) }
+    val existingWearableBridge: WearablePhoneBridge? get() = if (wearableBridgeOwner.isInitialized()) wearableBridgeOwner.value else null
     internal val garminConnected: Boolean
         get() = wearableBridgeOwner.isInitialized() && wearableBridgeOwner.value.garminConnected
     fun refreshPhoneAlarmAuthorization() {

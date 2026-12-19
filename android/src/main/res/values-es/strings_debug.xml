@@ -1,0 +1,4 @@
+<resources>
+    <string name="vesc_debug">Diagnóstico VESC</string>
+    <string name="captures">Capturas Bluetooth</string>
+</resources>

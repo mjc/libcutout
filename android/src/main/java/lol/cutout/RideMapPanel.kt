@@ -1066,6 +1066,10 @@ class RideMapPanel(
 
     fun onHostStart() = mapView.onHostStart()
 
+    fun setUseMetricUnits(enabled: Boolean) {
+        historyPage.setUseMetricUnits(enabled)
+    }
+
     fun openSavedRideDetail(ride: MobileRideRecordDto) {
         setMode(Mode.HISTORY)
         historyPage.openRideDetail(ride)

@@ -1,0 +1,25 @@
+<resources>
+    <string name="camera_unsupported">Los controles no están disponibles para esta cámara.</string>
+    <string name="camera_read_failed">No se pudo conectar con la cámara. Comprueba que esté encendida y que estés conectado a su Wi-Fi e inténtalo de nuevo.</string>
+    <string name="camera_command_unavailable">El comando de la cámara no está disponible. Actualiza los datos de la cámara e inténtalo de nuevo.</string>
+    <string name="camera_wifi_required">Conéctate al Wi-Fi de la cámara para continuar.</string>
+    <string name="camera_preview_failed">No se pudo abrir la vista previa de la cámara.</string>
+    <string name="camera_media_unavailable">Este archivo de la cámara ya no está disponible. Actualiza la lista de archivos.</string>
+    <string name="camera_media_download_failed">No se pudo descargar el archivo de la cámara.</string>
+    <string name="camera_thumbnail_unavailable">No hay una imagen de vista previa disponible para este archivo.</string>
+    <string name="camera_thumbnail_failed">No se pudo cargar la miniatura de la cámara.</string>
+    <string name="camera_worker_busy">La cámara está ocupada. Inténtalo de nuevo en un momento.</string>
+    <string name="camera_connection_lost">Conexión perdida</string>
+    <string name="camera_offline_preview_stopped">La vista previa se detuvo. Comprueba la grabación en la cámara mientras se reconecta.</string>
+    <string name="camera_reconnect">Reconectar cámara</string>
+    <string name="camera_truth_phone_downloads">Descargas del teléfono</string>
+    <string name="camera_phone_downloads_count">%1$d guardados en el teléfono</string>
+    <string name="camera_phone_downloads_none">Ninguno en el teléfono</string>
+    <string name="camera_media_title">Multimedia de la cámara</string>
+    <string name="camera_media_clips_count">%1$d clips en la cámara</string>
+    <string name="camera_media_last_known">Últimos clips conocidos</string>
+    <string name="camera_media_on_camera">En la cámara</string>
+    <string name="camera_media_downloading">Descargando al teléfono…</string>
+    <string name="camera_media_download_paused">Descarga en pausa</string>
+    <string name="camera_media_saved_phone">Guardado en este teléfono</string>
+</resources>

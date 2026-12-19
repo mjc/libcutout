@@ -1079,6 +1079,8 @@ class MainActivity : Activity() {
     private fun syncDisplayUnits() {
         val useMetricUnits = ride.currentDisplayPreferences().useMetricUnits
         picker.setUseMetricUnits(useMetricUnits)
+        map?.setUseMetricUnits(useMetricUnits)
+        app.existingWearableBridge?.setUseMetricUnits(useMetricUnits)
         RideForegroundService.useMetricUnits = useMetricUnits
     }
 
@@ -1208,6 +1210,7 @@ class MainActivity : Activity() {
                             ?: garageVehiclesById[identifier]?.let { it.nickname?.takeIf(String::isNotBlank) ?: it.displayName }
                     }, onOpenLocationSettings = ::openAppSettings, mapSurfaceFactory = app::createRideMapSurface)
                 map = panel; addPanel(id, panel)
+                panel.setUseMetricUnits(ride.currentDisplayPreferences().useMetricUnits)
                 panel.restoreUiState(restoredMapUiState)
                 restoredMapUiState = null
                 if (hostStarted) panel.onHostStart()
