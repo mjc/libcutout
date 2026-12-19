@@ -86,6 +86,7 @@ class DevicePickerPanel(
 
     internal var onDetailBack: (() -> Unit)? = null
     internal var onScanFromFindAnother: (() -> Unit)? = null
+    internal var onOpenMap: (() -> Unit)? = null
     private var pageMode = PageMode.DEVICES
     private var demoReturnMode = PageMode.DEVICES
     private var lastTopInset = 0
@@ -257,6 +258,14 @@ class DevicePickerPanel(
         showChevron = true,
         showBottomDivider = true,
     ) { navigateTo(PageMode.DEMO) }.apply { visibility = View.GONE }
+    private val openMapRow = HorizonScreenChrome.buildFlatRow(
+        appContext,
+        appContext.getString(R.string.picker_open_map),
+        leadingIcon = CutoutIcon(CutoutSymbol.MAP, HorizonChromeColors.PEACH),
+        tag = "picker_open_map",
+        showChevron = true,
+        showBottomDivider = true,
+    ) { onOpenMap?.invoke() }.apply { visibility = View.GONE }
     private val emptyGarageNote = buildHorizonNote("Find your first vehicle or try the demo.").apply {
         tag = "picker_garage_empty_note"
         visibility = View.GONE
@@ -612,6 +621,10 @@ class DevicePickerPanel(
                 topMargin = ui.dp(4)
             },
         )
+        bodyContent.addView(
+            openMapRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
 
         demoProfileButtons.forEachIndexed { index, spec ->
             val label = appContext.getString(spec.labelRes)
@@ -932,6 +945,8 @@ class DevicePickerPanel(
         emptyGarageNote.visibility = if (isGarage && !hasGarage) View.VISIBLE else View.GONE
         garageFindAnotherButton.visibility = if (isGarage) View.VISIBLE else View.GONE
         demoNavRow.visibility = if (isDevices || isGarage) View.VISIBLE else View.GONE
+        val bluetoothBlocked = !lastPermitted || !lastEnabled
+        openMapRow.visibility = if (isDevices && bluetoothBlocked && onOpenMap != null) View.VISIBLE else View.GONE
 
         nearbyHeader.visibility = View.GONE
         val showScanStream = isScan || showInlineScanOnDevices
@@ -945,7 +960,6 @@ class DevicePickerPanel(
             View.GONE
         }
         rows.visibility = if (showScanStream) View.VISIBLE else View.GONE
-        val bluetoothBlocked = !lastPermitted || !lastEnabled
         recoveryPanel.visibility = if ((isScan && lastRecoveryVisible) || (isDevices && bluetoothBlocked)) {
             View.VISIBLE
         } else {

@@ -302,6 +302,7 @@ class MainActivity : Activity() {
             }
         }
         picker.onDetailBack = ::navigateBack
+        picker.onOpenMap = { showPage(R.string.map) }
         picker.setAutoConnect(autoConnectEnabled)
         picker.restoreUiState(restoredPickerUiState)
         restoredPickerUiState = null

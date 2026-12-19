@@ -19,6 +19,7 @@
     <string name="picker_problem_detail">Comprueba Bluetooth e intenta buscar de nuevo.</string>
     <string name="picker_empty_detail">Acércate a tu dispositivo y vuelve a buscar.</string>
     <string name="picker_open_settings">Abrir ajustes de la aplicación</string>
+    <string name="picker_open_map">Abrir mapa</string>
     <string name="picker_allow_nearby">Permitir dispositivos cercanos</string>
     <string name="picker_enable_bluetooth">Activar Bluetooth</string>
     <string name="picker_try_again">Inténtalo de nuevo</string>

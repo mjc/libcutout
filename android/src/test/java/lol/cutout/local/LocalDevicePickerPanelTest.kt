@@ -53,8 +53,10 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
         val activity = controller.get()
         var scans = 0
         var settings = 0
+        var mapOpens = 0
         try {
             val panel = DevicePickerPanel(activity, onScan = { scans++ }, onOpenSettings = { settings++ }, onConnect = {})
+            panel.onOpenMap = { mapOpens++ }
             panel.render(BlePresentation(), permitted = false, enabled = false, hasScanned = false)
 
             assertNull(panel.findViewWithTag<View>("picker_setup"))
@@ -65,13 +67,19 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             assertEquals(View.VISIBLE, checkNotNull(panel.findViewWithTag<View>("picker_recovery_settings")).visibility)
             assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_recovery_settings")).performClick())
             assertEquals(1, settings)
+            val openMap = checkNotNull(panel.findViewWithTag<View>("picker_open_map"))
+            assertEquals(View.VISIBLE, openMap.visibility)
+            assertTrue(openMap.performClick())
+            assertEquals(1, mapOpens)
 
             panel.render(BlePresentation(), permitted = true, enabled = false, hasScanned = false)
             assertEquals(View.VISIBLE, checkNotNull(panel.findViewWithTag<View>("picker_recovery")).visibility)
             assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_recovery_settings")).visibility)
+            assertEquals(View.VISIBLE, openMap.visibility)
 
             panel.render(BlePresentation(), permitted = true, enabled = true, hasScanned = false)
             assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_recovery")).visibility)
+            assertEquals(View.GONE, openMap.visibility)
         } finally {
             controller.pause().stop().destroy()
         }
