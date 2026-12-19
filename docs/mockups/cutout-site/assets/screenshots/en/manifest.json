@@ -22,14 +22,14 @@
       "file": "../../screens/onewheel.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
-      "sha256": "a1b11812a5d044414aacd7a6481cbfbc522650989d57dd69b1e913d9d365e135"
+      "sha256": "af0f55a857b66a99fe58c181f2581c636cec20535ea246986a6b3b95cae49f1f"
     },
     {
       "scene": "eskate",
       "file": "../../screens/eskate.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
-      "sha256": "738ff8e99a2a690c56e24bab39d89b71a99f42a4f379bb105dc1066d272be119"
+      "sha256": "37d79728c7a0e5044b1d44d2db9d7f84cc0c84717a1478091f40f85f4f5ec073"
     },
     {
       "scene": "scooter",
@@ -50,7 +50,7 @@
       "file": "../../screens/emoto.jpg",
       "sourceFile": "horizon-drive.html#vehicles",
       "method": "rendered-html-mockup",
-      "sha256": "06b57a5e0ce416db31810e48472b52ec6c98845ebbc0285f17e1e533e006e646"
+      "sha256": "9310838024769ac882c8674957af7d300534173dff266da7a4fc0b557d543d48"
     },
     {
       "scene": "map",
@@ -106,14 +106,14 @@
       "file": "../../screens/lighting.jpg",
       "sourceFile": "horizon-app.html#app/lighting",
       "method": "rendered-html-mockup",
-      "sha256": "7e8efc9f142489f70967031a874de811e7af13d0b2544ebb2f008d52180497cc"
+      "sha256": "ec4fd84a4ffa22309c8b5efcc628aa85e95631ae14d5de7a87013b85bbd4968a"
     },
     {
       "scene": "lighting",
       "file": "rgb.jpg",
       "sourceFile": "horizon-app.html#app/lighting",
       "method": "rendered-html-mockup",
-      "sha256": "7e8efc9f142489f70967031a874de811e7af13d0b2544ebb2f008d52180497cc"
+      "sha256": "ec4fd84a4ffa22309c8b5efcc628aa85e95631ae14d5de7a87013b85bbd4968a"
     },
     {
       "scene": "camera",

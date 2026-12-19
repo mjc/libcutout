@@ -400,7 +400,7 @@
         "title": "Which Bluetooth RGB lights work?",
         "body": "The Bluetooth RGB controller in the Beidou NOSFET Aero LED Lighting Kit is tested with CutOut and pairs per vehicle. You can control power, solid RGB color, brightness, supported patterns, speed, controller-microphone modes, and timers, and save named presets. Exact pattern rendering depends on the controller and firmware. Other Bluetooth RGB controllers are not confirmed.",
         "productLink": {
-          "label": "View the Beidou NOSFET Aero LED Lighting Kit",
+        "label": "Beidou NOSFET Aero LED Lighting Kit",
           "url": "https://nextgenmobility.org/products/beidou-nosfet-aero-led-lighting-kit"
         }
       },

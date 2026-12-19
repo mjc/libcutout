@@ -1,4 +1,4 @@
-import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261219-public-11';
+import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261219-public-12';
 
 const assetVersion = new URL(import.meta.url).search;
 const dictionaries = await Promise.all(['en', 'es'].map(async language => {
@@ -36,6 +36,11 @@ let removalMessage = '';
 let removalMessageKind = 'error';
 const app = document.querySelector('#app');
 const escape = value => String(value).replace(/[&<>"']/g, character => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[character]));
+function linkedProductText(text, productLink) {
+  if (!productLink || !text.includes(productLink.label)) return escape(text);
+  const index = text.indexOf(productLink.label);
+  return `${escape(text.slice(0,index))}<a class="inline-product-link" href="${escape(productLink.url)}" target="_blank" rel="noopener noreferrer">${escape(productLink.label)}</a>${escape(text.slice(index + productLink.label.length))}`;
+}
 const icons = {
   arrow:'M5 12h14m-6-6 6 6-6 6',
   ride:'M4 16a8 8 0 1 1 16 0M12 13l5-5M4 16h16M7 20h10',
@@ -215,8 +220,7 @@ function features(t) {
             ${escape(title)}${icon('plus')}
           </button></h3>
           <div class="feature-body" id="feature-${index}" ${selectedFeature===index?'':'hidden'}>
-            <p>${escape(body)}</p>
-            ${productLink ? `<p><a class="text-link" href="${escape(productLink.url)}" target="_blank" rel="noopener noreferrer">${escape(productLink.label)} ${icon('arrow')}</a></p>` : ''}
+            <p>${linkedProductText(body, productLink)}</p>
             ${points ? '<ul>'+points.map(point=>`<li>${escape(point)}</li>`).join('')+'</ul>' : ''}
             ${screen(image,title)}
           </div>`).join('')}
@@ -298,7 +302,7 @@ function provisionalModels(t, question) {
   return `<ul>${rows.map(([name, models]) => `<li><strong>${escape(name)}</strong><br>${escape(models)}</li>`).join('')}</ul>`;
 }
 function support(t) {
-  return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.support)}</p><h1>${escape(t.support.title)}</h1><p class="lead">${escape(t.support.body)}</p></div></section><div class="wrap support-layout"><section><label class="search">${icon('search')}<input type="search" id="faq-search" placeholder="${escape(t.support.search)}" aria-label="${escape(t.support.search)}"></label><h2 class="faq-heading">${escape(t.support.faq)}</h2><div class="faq">${t.support.questions.map((question,index)=>`<details data-faq="${index}"><summary>${escape(question.title)}${icon('plus')}</summary><p>${escape(question.body)}</p>${question.provisional ? provisionalModels(t,question) : ''}${question.productLink ? `<p><a href="${escape(question.productLink.url)}" target="_blank" rel="noopener noreferrer">${escape(question.productLink.label)}</a></p>` : ''}${question.items ? `<ul>${question.items.map(item => `<li><strong>${escape(item.title)}</strong><br>${escape(item.body)} <a href="${escape(item.url)}">${escape(item.link)}</a></li>`).join('')}</ul>` : ''}</details>`).join('')}</div><p class="no-results" hidden>${escape(t.support.empty)}</p></section><aside class="support-aside">${icon('help')}<h2>${escape(t.support.contactTitle)}</h2><p>${escape(t.support.contactBody)}</p><a class="button" href="https://github.com/mjc/libcutout/issues/new?title=CutOut%20support%20request">${escape(t.support.contactLink)}${icon('arrow')}</a><p class="small">${escape(t.support.publicNote)}</p><hr style="border:0;border-top:1px solid #cbd1bf;margin:24px 0"><p class="small">${escape(t.support.reportNote)}</p></aside></div>`;
+  return `<section class="page-intro"><div class="wrap"><p class="eyebrow">${escape(t.nav.support)}</p><h1>${escape(t.support.title)}</h1><p class="lead">${escape(t.support.body)}</p></div></section><div class="wrap support-layout"><section><label class="search">${icon('search')}<input type="search" id="faq-search" placeholder="${escape(t.support.search)}" aria-label="${escape(t.support.search)}"></label><h2 class="faq-heading">${escape(t.support.faq)}</h2><div class="faq">${t.support.questions.map((question,index)=>`<details data-faq="${index}"><summary>${escape(question.title)}${icon('plus')}</summary><p>${linkedProductText(question.body,question.productLink)}</p>${question.provisional ? provisionalModels(t,question) : ''}${question.items ? `<ul>${question.items.map(item => `<li><strong>${escape(item.title)}</strong><br>${escape(item.body)} <a href="${escape(item.url)}">${escape(item.link)}</a></li>`).join('')}</ul>` : ''}</details>`).join('')}</div><p class="no-results" hidden>${escape(t.support.empty)}</p></section><aside class="support-aside">${icon('help')}<h2>${escape(t.support.contactTitle)}</h2><p>${escape(t.support.contactBody)}</p><a class="button" href="https://github.com/mjc/libcutout/issues/new?title=CutOut%20support%20request">${escape(t.support.contactLink)}${icon('arrow')}</a><p class="small">${escape(t.support.publicNote)}</p><hr style="border:0;border-top:1px solid #cbd1bf;margin:24px 0"><p class="small">${escape(t.support.reportNote)}</p></aside></div>`;
 }
 function signup(t) {
   if (signupReceived) {

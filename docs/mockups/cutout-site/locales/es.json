@@ -203,7 +203,7 @@
       "title": "Controla la iluminación RGB externa.",
       "body": "Vincula por vehículo el controlador Bluetooth RGB del kit de iluminación LED Beidou NOSFET Aero. Ajusta colores fijos, brillo, patrones compatibles, velocidad, temporizadores, modos con el micrófono del controlador y preajustes con nombre. Los efectos exactos dependen del firmware del controlador.",
       "productLink": {
-        "label": "Beidou NOSFET Aero LED Lighting Kit",
+        "label": "kit de iluminación LED Beidou NOSFET Aero",
         "url": "https://nextgenmobility.org/products/beidou-nosfet-aero-led-lighting-kit"
       },
       "preview": "Iluminación RGB externa y preajustes",
@@ -400,7 +400,7 @@
         "title": "¿Qué luces RGB por Bluetooth son compatibles?",
         "body": "El controlador Bluetooth RGB del kit de iluminación LED Beidou NOSFET Aero está probado con CutOut y se empareja por vehículo. Puedes controlar encendido, color RGB fijo, brillo, patrones compatibles, velocidad, modos con micrófono del controlador y temporizadores, además de guardar preajustes con nombre. El aspecto exacto de cada patrón depende del controlador y su firmware. Otros controladores RGB no están confirmados.",
         "productLink": {
-          "label": "Ver el kit Beidou NOSFET Aero LED Lighting Kit",
+        "label": "kit de iluminación LED Beidou NOSFET Aero",
           "url": "https://nextgenmobility.org/products/beidou-nosfet-aero-led-lighting-kit"
         }
       },

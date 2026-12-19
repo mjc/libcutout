@@ -89,6 +89,8 @@ p { text-wrap:pretty; }
 .feature-tab:hover,.feature-tab[aria-expanded=true] { color:var(--accent); }
 .feature-tab[aria-expanded=true] .icon { transform:rotate(45deg); }
 .feature-body { color:var(--muted); padding:0 14px 26px 0; line-height:1.65; font-size:17px; }
+.inline-product-link { color:inherit; text-decoration:underline; text-decoration-color:var(--accent); text-underline-offset:.16em; }
+.inline-product-link:hover { color:var(--ink); }
 .feature-body .product-screen { display:none; }
 .band { background:var(--panel); }
 .vehicle-list { list-style:none; padding:0; margin:36px 0 0; display:grid; grid-template-columns:repeat(2,1fr); column-gap:7%; }
