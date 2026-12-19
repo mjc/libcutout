@@ -12,11 +12,11 @@
     "about": "Sobre CutOut"
   },
   "hero": {
-    "eyebrow": "App para PEV · Alfa",
-    "title": "Sabe qué te",
-    "accent": "queda de verdad.",
-    "fullTitle": "Sabe qué te queda de verdad",
-    "body": "CutOut estabiliza el voltaje y el porcentaje de batería con compensación opcional de caída de tensión y seguimiento de carga, calcula Wh/km o Wh/mi solo con tramos en movimiento sin huecos y estima la autonomía si se conoce la capacidad, según tu vehículo y química. Reúne PEV compatibles, ajustes, historial y equipo. Grabar rutas y ver el historial funciona sin conexión y sin cuenta; el mapa de carga es en línea.",
+    "eyebrow": "App para seis tipos de PEV · Alfa",
+    "title": "Una app para",
+    "accent": "tus PEV.",
+    "fullTitle": "Una app para tus PEV",
+    "body": "Cambia entre EUC, skate, Onewheel, scooter, bici eléctrica y moto eléctrica compatibles desde una sola app. CutOut reúne datos de Ride, ajustes Tune, herramientas Pack, historial, un mapa de carga en línea y accesorios compatibles. Las funciones y los cálculos de batería dependen de los datos que envíe cada vehículo.",
     "note": "Ride · Pack · Map · Tune · More · Seis tipos de PEV · Alfa en iPhone TestFlight y Android",
     "stampTitle": "Creado por un rider.",
     "stampBody": "Con la comunidad de vehículos eléctricos."

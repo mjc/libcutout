@@ -12,11 +12,11 @@
     "about": "About CutOut"
   },
   "hero": {
-    "eyebrow": "PEV ride app · Alpha",
-    "title": "Know what’s",
-    "accent": "really left.",
-    "fullTitle": "Know what’s really left",
-    "body": "CutOut steadies battery voltage and percentage with opt-in sag compensation and charge tracking, calculates rolling Wh/mi or Wh/km from moving data with gaps excluded, and estimates remaining range when pack capacity is known—depending on your vehicle and chemistry. Keep supported PEVs, setup, history, and gear together. Recording and history work offline with no account; the charging map is online.",
+    "eyebrow": "Ride app for six PEV types · Alpha",
+    "title": "One app for",
+    "accent": "your PEV lineup.",
+    "fullTitle": "One app for your PEV lineup",
+    "body": "Switch between supported EUCs, skateboards, Onewheels, scooters, e-bikes, and e-motos in one ride app. CutOut brings live Ride data, supported Tune settings, Pack battery tools, ride history, an online charging map, and compatible gear together. Battery and range estimates depend on the data each vehicle provides.",
     "note": "Ride · Pack · Map · Tune · More · Six PEV types · iPhone TestFlight alpha & Android",
     "stampTitle": "Made by a rider.",
     "stampBody": "Built with the PEV community."
