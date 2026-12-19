@@ -172,12 +172,12 @@
       {
         "title": "iPhone (alfa en TestFlight)",
         "status": "Solicitudes de invitación abiertas",
-        "body": "Ride, Pack, Map, carga, Tune, Garaje, indicadores en pantalla bloqueada y Dynamic Island, controles de música, luces MELK y herramientas para cámaras Wi-Fi FreedConn, todo guardado en tu teléfono."
+        "body": "Ride, Pack, Map, carga, Tune, Garaje, indicadores en pantalla bloqueada y Dynamic Island, controles de música, iluminación RGB Bluetooth y herramientas para cámaras Wi-Fi FreedConn, todo guardado en tu teléfono."
       },
       {
         "title": "Android (ARM64, Android 13+)",
         "status": "Alfa en desarrollo activo",
-        "body": "Las mismas funciones de Ride, Pack, Map, carga, Tune, Garaje, alertas en el teléfono, controles de música (multimedia de Android, Spotify, SoundCloud), luces MELK y cámaras FreedConn. iPhone encabeza la ronda actual de TestFlight; las compilaciones de Android están disponibles en GitHub."
+        "body": "Las mismas funciones de Ride, Pack, Map, carga, Tune, Garaje, alertas en el teléfono, controles de música (multimedia de Android, Spotify, SoundCloud), iluminación RGB Bluetooth y cámaras FreedConn. iPhone encabeza la ronda actual de TestFlight; las compilaciones de Android están disponibles en GitHub."
       },
       {
         "title": "Apple Watch, Wear OS y Garmin",
@@ -324,7 +324,7 @@
         "points": [
           "Probado en monociclos eléctricos LeaperKim (NOSFET) y Begode (Gotway), además de Onewheels con VESC y Refloat, para lecturas en directo y ajustes compatibles en Tune. Otros modelos con soporte provisional de solo lectura aún necesitan pruebas en vehículos reales.",
           "Consulta los voltajes por celda y las temperaturas en Pack cuando el BMS inteligente del vehículo los reporta.",
-          "Revisa los ajustes disponibles en Tune, fija tu alarma de margen PWM y conecta luces RGB MELK o una cámara Wi-Fi FreedConn R3 Pro en More.",
+          "Revisa los ajustes disponibles en Tune, fija tu alarma de margen PWM y conecta luces RGB Bluetooth o una cámara Wi-Fi FreedConn R3 Pro en More.",
           "¿Sin vehículo a mano? Inicia un recorrido solo con GPS directamente desde Map."
         ],
         "preview": "Selección del dispositivo"
@@ -378,7 +378,7 @@
       },
       {
         "title": "¿Qué funciona en la alfa y qué forma parte de la hoja de ruta?",
-        "body": "Disponible hoy en la alfa: pantalla Ride personalizable, mapas de celdas BMS en Pack, compensación opcional de caída de tensión (en baterías con voltaje y corriente con signo verificados), consumo rodante Wh/km o Wh/mi (solo tramos en movimiento, excluyendo huecos mayores de 5 s), autonomía estimada cuando se conoce la capacidad en Wh, grabación local de rutas con GPS y telemetría, gráficas sincronizadas en el historial, mapa comunitario de carga en línea (solo se usa una cuenta ligera de comunidad para enviar o votar puntos), ajustes en Tune para vehículos LeaperKim (NOSFET), Begode (Gotway) y VESC/Refloat compatibles, Garaje, alarmas en el teléfono por PWM y fallos, Actividades en directo en iOS, controles de Apple Music / Spotify / SoundCloud con historial musical local opcional, luces RGB Bluetooth MELK, cámaras Wi-Fi FreedConn R3 Pro y capturas Bluetooth de diagnóstico manuales (PEVCAP). En la hoja de ruta (todavía no en la alfa): importación/exportación GPX y navegación giro a giro, repetición animada del recorrido y vídeos con telemetría, tendencias de autonomía entre salidas, registros de carga con avisos de objetivo, emparejamiento de BMS independientes y monitores de enchufes/cargadores en solo lectura, revisión de configuración VESC e intercambio de tunes, bloqueos táctiles y alarmas escalonadas, periféricos (radar trasero, HUD, botones), modo de solo lectura persistente por vehículo y funciones opcionales de Comunidad (muro, rutas en grupo, clubes, exploración privada de senderos y competiciones)."
+        "body": "Disponible hoy en la alfa: pantalla Ride personalizable, mapas de celdas BMS en Pack, compensación opcional de caída de tensión (en baterías con voltaje y corriente con signo verificados), consumo rodante Wh/km o Wh/mi (solo tramos en movimiento, excluyendo huecos mayores de 5 s), autonomía estimada cuando se conoce la capacidad en Wh, grabación local de rutas con GPS y telemetría, gráficas sincronizadas en el historial, mapa comunitario de carga en línea (solo se usa una cuenta ligera de comunidad para enviar o votar puntos), ajustes en Tune para vehículos LeaperKim (NOSFET), Begode (Gotway) y VESC/Refloat compatibles, Garaje, alarmas en el teléfono por PWM y fallos, Actividades en directo en iOS, controles de Apple Music / Spotify / SoundCloud con historial musical local opcional, iluminación RGB Bluetooth, cámaras Wi-Fi FreedConn R3 Pro y capturas Bluetooth de diagnóstico manuales (PEVCAP). En la hoja de ruta (todavía no en la alfa): importación/exportación GPX y navegación giro a giro, repetición animada del recorrido y vídeos con telemetría, tendencias de autonomía entre salidas, registros de carga con avisos de objetivo, emparejamiento de BMS independientes y monitores de enchufes/cargadores en solo lectura, revisión de configuración VESC e intercambio de tunes, bloqueos táctiles y alarmas escalonadas, periféricos (radar trasero, HUD, botones), modo de solo lectura persistente por vehículo y funciones opcionales de Comunidad (muro, rutas en grupo, clubes, exploración privada de senderos y competiciones)."
       },
       {
         "title": "¿Qué teléfonos y relojes son compatibles?",
@@ -398,7 +398,11 @@
       },
       {
         "title": "¿Qué luces RGB por Bluetooth son compatibles?",
-        "body": "El controlador Bluetooth RGB del kit de iluminación LED Beidou NOSFET Aero está probado con CutOut y se empareja por vehículo. Puedes controlar encendido, color RGB fijo, brillo, patrones compatibles, velocidad, modos con micrófono del controlador y temporizadores, además de guardar preajustes con nombre. El aspecto exacto de cada patrón depende del controlador y su firmware. Otros controladores RGB no están confirmados."
+        "body": "El controlador Bluetooth RGB del kit de iluminación LED Beidou NOSFET Aero está probado con CutOut y se empareja por vehículo. Puedes controlar encendido, color RGB fijo, brillo, patrones compatibles, velocidad, modos con micrófono del controlador y temporizadores, además de guardar preajustes con nombre. El aspecto exacto de cada patrón depende del controlador y su firmware. Otros controladores RGB no están confirmados.",
+        "productLink": {
+          "label": "Ver el kit Beidou NOSFET Aero LED Lighting Kit",
+          "url": "https://nextgenmobility.org/products/beidou-nosfet-aero-led-lighting-kit"
+        }
       },
       {
         "title": "¿Qué cámaras Wi-Fi funcionan con CutOut?",
@@ -567,7 +571,7 @@
     "benefits": [
       "Consulta cuánto esfuerzo hace el motor y recibe un aviso cuando toque aflojar",
       "Grabación local de recorridos, gráficas sincronizadas y puntos de carga de la comunidad",
-      "Controles Tune compatibles, luces RGB MELK y cámaras Wi-Fi FreedConn",
+      "Controles Tune compatibles, iluminación RGB Bluetooth y cámaras Wi-Fi FreedConn",
       "Controles de música en directo con historial musical local opcional"
     ],
     "formTitle": "Cuéntanos qué conduces.",

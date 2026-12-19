@@ -172,12 +172,12 @@
       {
         "title": "iPhone (TestFlight alpha)",
         "status": "Alpha invite requests open",
-        "body": "Ride, Pack, Map, Charging, Tune, Garage, Lock Screen and Dynamic Island gauges, music controls, MELK lights, and FreedConn Wi-Fi camera tools—all stored on your phone."
+        "body": "Ride, Pack, Map, Charging, Tune, Garage, Lock Screen and Dynamic Island gauges, music controls, Bluetooth RGB lighting, and FreedConn Wi-Fi camera tools—all stored on your phone."
       },
       {
         "title": "Android (ARM64, Android 13+)",
         "status": "Alpha in active development",
-        "body": "The same Ride, Pack, Map, Charging, Tune, Garage, phone alerts, music controls (Android media, Spotify, SoundCloud), MELK lights, and FreedConn camera tools. iPhone leads the current TestFlight round; Android builds are available on GitHub."
+        "body": "The same Ride, Pack, Map, Charging, Tune, Garage, phone alerts, music controls (Android media, Spotify, SoundCloud), Bluetooth RGB lighting, and FreedConn camera tools. iPhone leads the current TestFlight round; Android builds are available on GitHub."
       },
       {
         "title": "Apple Watch, Wear OS & Garmin",
@@ -324,7 +324,7 @@
         "points": [
           "Tested on LeaperKim (NOSFET) and Begode (Gotway) EUCs, plus VESC Onewheels running Refloat, for live readings and supported Tune settings. Other models with provisional read-only support still need on-device testing.",
           "Inspect battery cell voltages and temperatures in Pack when your vehicle’s smart BMS reports them.",
-          "Check supported settings in Tune, set your PWM headroom phone alarm, and connect MELK RGB lights or a FreedConn R3 Pro Wi-Fi camera under More.",
+          "Check supported settings in Tune, set your PWM headroom phone alarm, and connect Bluetooth RGB lights or a FreedConn R3 Pro Wi-Fi camera under More.",
           "No vehicle handy? Start a GPS-only ride directly from Map."
         ],
         "preview": "Device selection"
@@ -378,7 +378,7 @@
       },
       {
         "title": "What works in the alpha versus what is on the roadmap?",
-        "body": "Working in the alpha today: customizable Ride dashboard, Pack smart-BMS cell maps, opt-in voltage-sag compensation (on packs with verified voltage and signed current), rolling Wh/mi or Wh/km efficiency (moving intervals only, gaps over 5 s excluded), capacity-based range estimates when pack Wh is known, local GPS and telemetry ride recording, synced ride-history charts, online community charging map (a lightweight community account is used only when submitting or voting on spots), Tune settings for supported LeaperKim (NOSFET), Begode (Gotway), and VESC/Refloat vehicles, Garage, phone PWM and controller alarms, iOS Live Activities, Apple Music / Spotify / SoundCloud playback controls with opt-in local listening history, MELK Bluetooth RGB lighting, FreedConn R3 Pro Wi-Fi cameras, and manual Bluetooth diagnostic captures (PEVCAP). On the roadmap (not in the alpha yet): GPX import/export and turn-by-turn routing, animated ride replay and telemetry video overlays, multi-ride range trends, charging-session logs with target alerts, standalone smart BMS pairing and read-only smart-plug/charger monitoring, VESC configuration reviews and tune sharing, glove/pocket locks and staged alarms, rear radar/HUD/button peripherals, persistent read-only vehicle mode, and optional Community features (crew feed, group rides, clubs, private trail exploration, and competitions)."
+        "body": "Working in the alpha today: customizable Ride dashboard, Pack smart-BMS cell maps, opt-in voltage-sag compensation (on packs with verified voltage and signed current), rolling Wh/mi or Wh/km efficiency (moving intervals only, gaps over 5 s excluded), capacity-based range estimates when pack Wh is known, local GPS and telemetry ride recording, synced ride-history charts, online community charging map (a lightweight community account is used only when submitting or voting on spots), Tune settings for supported LeaperKim (NOSFET), Begode (Gotway), and VESC/Refloat vehicles, Garage, phone PWM and controller alarms, iOS Live Activities, Apple Music / Spotify / SoundCloud playback controls with opt-in local listening history, Bluetooth RGB lighting, FreedConn R3 Pro Wi-Fi cameras, and manual Bluetooth diagnostic captures (PEVCAP). On the roadmap (not in the alpha yet): GPX import/export and turn-by-turn routing, animated ride replay and telemetry video overlays, multi-ride range trends, charging-session logs with target alerts, standalone smart BMS pairing and read-only smart-plug/charger monitoring, VESC configuration reviews and tune sharing, glove/pocket locks and staged alarms, rear radar/HUD/button peripherals, persistent read-only vehicle mode, and optional Community features (crew feed, group rides, clubs, private trail exploration, and competitions)."
       },
       {
         "title": "Which phones and smartwatches are supported?",
@@ -398,7 +398,11 @@
       },
       {
         "title": "Which Bluetooth RGB lights work?",
-        "body": "The Bluetooth RGB controller in the Beidou NOSFET Aero LED Lighting Kit is tested with CutOut and pairs per vehicle. You can control power, solid RGB color, brightness, supported patterns, speed, controller-microphone modes, and timers, and save named presets. Exact pattern rendering depends on the controller and firmware. Other Bluetooth RGB controllers are not confirmed."
+        "body": "The Bluetooth RGB controller in the Beidou NOSFET Aero LED Lighting Kit is tested with CutOut and pairs per vehicle. You can control power, solid RGB color, brightness, supported patterns, speed, controller-microphone modes, and timers, and save named presets. Exact pattern rendering depends on the controller and firmware. Other Bluetooth RGB controllers are not confirmed.",
+        "productLink": {
+          "label": "View the Beidou NOSFET Aero LED Lighting Kit",
+          "url": "https://nextgenmobility.org/products/beidou-nosfet-aero-led-lighting-kit"
+        }
       },
       {
         "title": "Which Wi-Fi cameras work with CutOut?",
@@ -567,7 +571,7 @@
     "benefits": [
       "See how hard your vehicle is working and hear when to ease off",
       "Local ride recording, synced charts, and community charging spots",
-      "Supported vehicle Tune controls, MELK RGB lights, and FreedConn Wi-Fi cameras",
+      "Supported vehicle Tune controls, Bluetooth RGB lighting, and FreedConn Wi-Fi cameras",
       "Live music controls with optional on-device listening history"
     ],
     "formTitle": "Tell us what you ride.",
