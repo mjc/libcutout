@@ -1,5 +1,11 @@
 # CutOut website
 
+## Unlisted mobile downloads
+
+`downloads/index.html` is the source for the standalone `/downloads/` page. It is not part of the public website router and must not be added to the homepage or site navigation. The Nginx host serves `/var/lib/cutout-downloads/` directly; stage this page there as `index.html` alongside `cutout-alpha.apk`. The page includes `noindex, nofollow` metadata and English/Spanish copy.
+
+The Android link expects the ARM64 alpha APK at `cutout-alpha.apk` in that directory. The iOS button opens the current TestFlight invitation. Keep the install warnings and FarDriver/Bluetooth Captures instructions aligned with the APK being shared.
+
 ## Password-protected demo library
 
 `cutout-server` serves [the demo library](https://cutout.lol/demo) on the website host. Anyone with the shared password can browse the interactive examples. Visitors do not need a rider account. **Copy link** shares the selected example without the password. **Open** runs it in its own tab.

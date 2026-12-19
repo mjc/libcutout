@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#15111c">
+  <title>CutOut alpha downloads</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #15111c; color: #fff3e8; --muted: #c0afc5; --peach: #ffad82; --mint: #76e2c0; --panel: #211a2a; --line: #493c50; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 50% -15%, #50354f 0, #15111c 56rem); }
+    main { width: min(100% - 32px, 760px); margin: 0 auto; padding: 24px 0 56px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 56px; }
+    .brand { display: flex; gap: 12px; align-items: center; font-size: 1.1rem; font-weight: 700; }
+    .mark { color: var(--peach); font-size: 1.8rem; line-height: 1; }
+    .language { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; }
+    button, a { font: inherit; }
+    .language button { border: 0; border-radius: 999px; color: var(--muted); background: transparent; padding: 8px 12px; cursor: pointer; }
+    .language button[aria-pressed="true"] { color: #21130d; background: var(--peach); font-weight: 700; }
+    .eyebrow { color: var(--mint); font-size: .78rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+    h1 { max-width: 650px; margin: 12px 0; font-size: clamp(2.4rem, 8vw, 4.5rem); line-height: 1.02; letter-spacing: -.045em; }
+    .intro { max-width: 620px; margin: 0; color: var(--muted); font-size: 1.12rem; line-height: 1.6; }
+    .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 36px; }
+    article { display: flex; flex-direction: column; padding: 24px; border: 1px solid var(--line); border-radius: 24px; background: color-mix(in srgb, var(--panel) 94%, transparent); }
+    .platform { margin: 0 0 10px; color: var(--muted); font-size: .78rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    h2 { margin: 0; font-size: 1.55rem; }
+    .detail { min-height: 6.5em; margin: 12px 0 20px; color: var(--muted); line-height: 1.55; }
+    .button { display: inline-flex; min-height: 52px; align-items: center; justify-content: center; gap: 9px; padding: 12px 18px; border-radius: 15px; background: var(--peach); color: #24150f; font-weight: 800; text-decoration: none; }
+    .button:hover { background: #ffc19f; }
+    .button:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid var(--mint); outline-offset: 3px; }
+    .note { margin-top: 20px; padding: 16px; border-radius: 16px; background: #2d2435; color: var(--muted); font-size: .92rem; line-height: 1.55; }
+    .note strong { color: #fff3e8; }
+    .install-guide { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+    .install-guide h3 { margin: 0 0 10px; font-size: 1rem; }
+    .install-guide ol { padding-left: 1.25rem; font-size: .92rem; }
+    .install-guide a { color: var(--mint); }
+    .steps { margin-top: 40px; }
+    .steps h2 { margin-bottom: 14px; }
+    ol { margin: 0; padding-left: 1.35rem; color: var(--muted); line-height: 1.7; }
+    li + li { margin-top: 7px; }
+    footer { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; line-height: 1.55; }
+    @media (max-width: 620px) { header { margin-bottom: 44px; } .options { grid-template-columns: 1fr; } .detail { min-height: 0; } article { padding: 20px; } }
+    @media (prefers-reduced-motion: no-preference) { .button { transition: background-color .16s ease; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">◢</span><span>CutOut</span></div>
+    <div class="language" role="group" aria-label="Language">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" data-lang="es" aria-pressed="false">ES</button>
+    </div>
+  </header>
+  <section aria-labelledby="title">
+    <p class="eyebrow" data-copy="eyebrow">Early access</p>
+    <h1 id="title" data-copy="title">Get the CutOut alpha</h1>
+    <p class="intro" data-copy="intro">Choose the version for your phone. This preview is for riders testing CutOut before its public release.</p>
+    <div class="options">
+      <article>
+        <p class="platform">Android</p>
+        <h2 data-copy="androidTitle">Android alpha</h2>
+        <p class="detail" data-copy="androidDetail">For ARM64 phones running Android 13 or later. The APK is signed for testing and is not distributed through Google Play.</p>
+        <a class="button" href="cutout-alpha.apk" download data-copy="androidButton">Download APK <span aria-hidden="true">↓</span></a>
+        <div class="note"><strong data-copy="androidNoteTitle">Only install this alpha if you trust who shared it with you.</strong><br><span data-copy="androidNote">This test APK is debug-signed and may show Android security warnings.</span></div>
+        <section class="install-guide" aria-labelledby="android-install-title">
+          <h3 id="android-install-title" data-copy="installTitle">Allow and install the APK</h3>
+          <ol>
+            <li data-copy="installStep1">Tap Download APK. When it finishes, open the download from your browser’s Downloads list or your Files app.</li>
+            <li data-copy="installStep2">If Android says your browser can’t install unknown apps, tap Settings and turn on Allow from this source for that browser. Return to the installer.</li>
+            <li data-copy="installStep3">Check that the app is CutOut, then tap Install. You can turn off Allow from this source in Settings after installing.</li>
+            <li data-copy="installStep4">If Play Protect warns you, check that the APK came from the person who invited you. Continue only if you trust that source; otherwise cancel.</li>
+            <li data-copy="installStep5">If Android says the developer is unverified, follow Settings → System → Developer options → Allow apps from unverified developers. Some devices require a 24-hour security delay before you can continue.</li>
+          </ol>
+          <p><a href="https://support.google.com/android/answer/9457058?hl=en" target="_blank" rel="noopener noreferrer" data-copy="androidHelp">Android install help</a> · <a href="https://support.google.com/android/answer/17588095?hl=en" target="_blank" rel="noopener noreferrer" data-copy="verificationHelp">Unverified developer help</a></p>
+        </section>
+      </article>
+      <article>
+        <p class="platform">iPhone</p>
+        <h2 data-copy="iosTitle">iOS alpha</h2>
+        <p class="detail" data-copy="iosDetail">Install CutOut 1.0 (2026.12.18) through Apple TestFlight.</p>
+        <a class="button" href="https://testflight.apple.com/join/3v277hcf" target="_blank" rel="noopener noreferrer"><span data-copy="iosButton">Join in TestFlight</span><span aria-hidden="true">↗</span></a>
+      </article>
+    </div>
+  </section>
+  <section class="steps" aria-labelledby="testing-title">
+    <h2 id="testing-title" data-copy="testingTitle">Testing a vehicle connection</h2>
+    <ol>
+      <li data-copy="step1">Close the official FarDriver app before connecting to a FarDriver controller.</li>
+      <li data-copy="step2">If live telemetry does not appear, open More → Bluetooth captures and save a capture for the CutOut team.</li>
+      <li data-copy="step3">Report which phone, Android or iOS version, and vehicle you used when you send feedback.</li>
+    </ol>
+  </section>
+  <footer data-copy="footer">CutOut alpha software is for testing. Compatibility and features vary by vehicle and firmware. Please share problems with the person who invited you.</footer>
+</main>
+<script>
+  const copy = {
+    en: {
+      eyebrow: "Early access", title: "Get the CutOut alpha", intro: "Choose the version for your phone. This preview is for riders testing CutOut before its public release.",
+      androidTitle: "Android alpha", androidDetail: "For ARM64 phones running Android 13 or later. The APK is signed for testing and is not distributed through Google Play.", androidButton: "Download APK", androidNoteTitle: "Only install this alpha if you trust who shared it with you.", androidNote: "This test APK is debug-signed and may show Android security warnings.", installTitle: "Allow and install the APK", installStep1: "Tap Download APK. When it finishes, open the download from your browser’s Downloads list or your Files app.", installStep2: "If Android says your browser can’t install unknown apps, tap Settings and turn on Allow from this source for that browser. Return to the installer.", installStep3: "Check that the app is CutOut, then tap Install. You can turn off Allow from this source in Settings after installing.", installStep4: "If Play Protect warns you, check that the APK came from the person who invited you. Continue only if you trust that source; otherwise cancel.", installStep5: "If Android says the developer is unverified, follow Settings → System → Developer options → Allow apps from unverified developers. Some devices require a 24-hour security delay before you can continue.", androidHelp: "Android install help", verificationHelp: "Unverified developer help",
+      iosTitle: "iOS alpha", iosDetail: "Install CutOut 1.0 (2026.12.18) through Apple TestFlight.", iosButton: "Join in TestFlight", testingTitle: "Testing a vehicle connection", step1: "Close the official FarDriver app before connecting to a FarDriver controller.", step2: "If live telemetry does not appear, open More → Bluetooth captures and save a capture for the CutOut team.", step3: "Report which phone, Android or iOS version, and vehicle you used when you send feedback.", footer: "CutOut alpha software is for testing. Compatibility and features vary by vehicle and firmware. Please share problems with the person who invited you."
+    },
+    es: {
+      eyebrow: "Acceso anticipado", title: "Descarga la versión alfa de CutOut", intro: "Elige la versión para tu teléfono. Esta vista previa es para quienes prueban CutOut antes de su lanzamiento público.",
+      androidTitle: "Versión alfa para Android", androidDetail: "Para teléfonos ARM64 con Android 13 o posterior. El APK está firmado para pruebas y no se distribuye por Google Play.", androidButton: "Descargar APK", androidNoteTitle: "Antes de instalar", androidNote: "Android puede pedirte que permitas a tu navegador instalar aplicaciones desconocidas. Play Protect también podría mostrar una advertencia porque esta versión alfa está firmada para depuración. Continúa solo si confías en quien compartió esta versión de prueba.",
+      iosTitle: "Versión alfa para iOS", iosDetail: "Instala CutOut 1.0 (2026.12.18) con Apple TestFlight.", iosButton: "Abrir en TestFlight", testingTitle: "Prueba la conexión con tu vehículo", step1: "Cierra la aplicación oficial de FarDriver antes de conectar un controlador FarDriver.", step2: "Si no aparece la telemetría, abre Más → Capturas Bluetooth y guarda una captura para el equipo de CutOut.", step3: "Al enviar comentarios, indica el teléfono, la versión de Android o iOS y el vehículo que usaste.", installTitle: "Permite la instalación e instala el APK", installStep1: "Pulsa Descargar APK. Cuando termine, abre la descarga desde la lista de descargas de tu navegador o desde la aplicación Archivos.", installStep2: "Si Android indica que tu navegador no puede instalar aplicaciones desconocidas, pulsa Configuración y activa Permitir desde esta fuente para ese navegador. Vuelve al instalador.", installStep3: "Comprueba que la aplicación sea CutOut y pulsa Instalar. Después de instalarla, puedes desactivar Permitir desde esta fuente en Configuración.", installStep4: "Si Play Protect muestra una advertencia, confirma que el APK te lo compartió la persona que te invitó. Continúa solo si confías en esa fuente; de lo contrario, cancela.", installStep5: "Si Android indica que el desarrollador no está verificado, ve a Configuración → Sistema → Opciones para desarrolladores → Permitir aplicaciones de desarrolladores no verificados. Algunos dispositivos requieren una espera de seguridad de 24 horas.", androidHelp: "Ayuda de Android para instalar aplicaciones", verificationHelp: "Ayuda sobre desarrolladores no verificados", footer: "La versión alfa de CutOut es para pruebas. La compatibilidad y las funciones varían según el vehículo y el firmware. Comparte los problemas con quien te invitó."
+    }
+  };
+  function setLanguage(lang) {
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-copy]").forEach((element) => { element.textContent = copy[lang][element.dataset.copy]; });
+    document.querySelectorAll("[data-lang]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.lang === lang)));
+    try { localStorage.setItem("cutout-downloads-language", lang); } catch {}
+  }
+  document.querySelectorAll("[data-lang]").forEach((button) => button.addEventListener("click", () => setLanguage(button.dataset.lang)));
+  let initial = "en";
+  try { if (localStorage.getItem("cutout-downloads-language") === "es") initial = "es"; } catch {}
+  setLanguage(initial);
+</script>
+</body>
+</html>
