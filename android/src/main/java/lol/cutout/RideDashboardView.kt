@@ -934,6 +934,30 @@ class RideDashboardView(
                 add(RideDetailReading(ui.label("vesc.metric.trip"), recordingTripText()))
                 add(RideDetailReading(ui.label("vesc.metric.ride_time"), recordingDurationText()))
             }
+            if (identity?.protocol == MobileProtocolFamilyDto.CATALOG && liveSnapshot != null) {
+                liveSnapshot.batteryCurrent?.value?.let { current ->
+                    add(
+                        RideDetailReading(
+                            context.getString(R.string.ride_tile_battery_current),
+                            TelemetryValueFormatting.current(context, current),
+                        ),
+                    )
+                }
+                if (liveSnapshot.motorCurrent?.value != null) {
+                    add(RideDetailReading(context.getString(R.string.ride_tile_motor_current), motorCurrentText))
+                }
+                if (liveSnapshot.controllerTemperature?.value != null) {
+                    add(RideDetailReading(context.getString(R.string.ride_tile_controller_temperature), vescTemperatureText))
+                }
+                liveSnapshot.motorTemperature?.value?.value?.let { temp ->
+                    add(
+                        RideDetailReading(
+                            context.getString(R.string.ride_tile_motor_temperature),
+                            rideTemperatureDisplay(temp).let { d -> "${d.text} ${d.unitSymbol}" },
+                        ),
+                    )
+                }
+            }
             vescMotorConfiguration?.seriesCells?.let { cells ->
                 add(RideDetailReading(ui.label("vesc.configuration.mc.si_battery_cells"), "${cells}S"))
             }

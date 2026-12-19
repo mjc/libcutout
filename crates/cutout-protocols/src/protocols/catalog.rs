@@ -5,8 +5,9 @@
 //! honest [`VerificationStatus::SourceVerified`] provenance, and both bare
 //! [`ProtocolSession`] and `HostSession`-backed [`crate::protocols::CatalogProtocolSession`]
 //! constructors without central enum fan-out. Active request-response protocols with
-//! undocumented or non-passive startup (`mahle-ebikemotion`, `fardriver`) require explicit
-//! selection or active host queries before live telemetry streams arrive.
+//! undocumented or non-passive startup (`mahle-ebikemotion`) require explicit selection or active
+//! host queries before live telemetry streams arrive; `fardriver` binds the live
+//! `(0xFFE0, 0xFFEC)` stream while alternate dongle UUID variants remain capture-gated.
 
 use cutout_core::{Capabilities, GattChannel, ProtocolSession, VehicleKind, VerificationStatus};
 
@@ -34,7 +35,7 @@ use crate::protocols::{
         ROBOGOTCHI_SERVICE_CHANNEL, RobogotchiCodec,
     },
     cowboy::{COWBOY_NOTIFY_CHANNEL, COWBOY_SERVICE_CHANNEL, CowboyCodec},
-    fardriver::FarDriverCodec,
+    fardriver::{FARDRIVER_DATA_CHANNEL, FARDRIVER_SERVICE_CHANNEL, FarDriverCodec},
     fiido::{
         FIIDO_ADULT_NOTIFY_CHANNEL, FIIDO_ADULT_SERVICE_CHANNEL, FIIDO_ADULT_WRITE_CHANNEL,
         FIIDO_AIR_NOTIFY_CHANNEL, FIIDO_AIR_SERVICE_CHANNEL, FIIDO_AIR_WRITE_CHANNEL, FiidoCodec,
@@ -477,9 +478,9 @@ pub const PROTOCOL_DESCRIPTORS: &[ProtocolDescriptor] = &[
         "FarDriver / Nanjing Controller",
         ProtocolEndpointRole::Controller,
         None,
-        &[],
-        &[],
-        &[],
+        &[FARDRIVER_SERVICE_CHANNEL],
+        &[FARDRIVER_DATA_CHANNEL],
+        &[FARDRIVER_DATA_CHANNEL],
     ),
 ];
 
@@ -643,9 +644,16 @@ mod tests {
         assert!(ffe0_ids.contains(&"kingsong"));
         assert!(ffe0_ids.contains(&"jikong-bms"));
         assert!(ffe0_ids.contains(&"ant-bms"));
+        assert!(ffe0_ids.contains(&"fardriver"));
         assert!(
             !ffe0_ids.contains(&"fiido-ebike"),
             "Fiido uses a vendor 128-bit UUID, never Bluetooth-base FFE0"
+        );
+        let fardriver = find_protocol_descriptor("fardriver").expect("fardriver descriptor");
+        assert!(fardriver.allows_notify_pair(FARDRIVER_SERVICE_CHANNEL, FARDRIVER_DATA_CHANNEL));
+        assert!(
+            !fardriver
+                .allows_notify_pair(SHARED_FFE0_SERVICE_CHANNEL, crate::SHARED_FFE1_DATA_CHANNEL)
         );
 
         let nus_ids: Vec<&str> = protocols_for_service(NORDIC_UART_SERVICE_CHANNEL)

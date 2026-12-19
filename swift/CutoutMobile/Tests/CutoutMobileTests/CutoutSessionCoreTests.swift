@@ -5375,6 +5375,97 @@ final class CutoutSessionCoreTests: XCTestCase {
         )
     }
 
+    func testFarDriverFfecDetectionPublishesIdentityCandidateAndPromotesCatalogSession() throws {
+        // Reflected CRC-16/FarDriver (poly 0xA001, init 0x7F3C, xorout 0x0000), LE at [14, 15].
+        func fardriverRecord(header: UInt8, data: [UInt8]) -> Data {
+            precondition(data.count == 12)
+            var frame = [UInt8](repeating: 0, count: 16)
+            frame[0] = 0xAA
+            frame[1] = header
+            frame.replaceSubrange(2..<14, with: data)
+            var crc: UInt16 = 0x7F3C
+            for byte in frame[0..<14] {
+                crc ^= UInt16(byte)
+                for _ in 0..<8 {
+                    if (crc & 1) != 0 {
+                        crc = (crc >> 1) ^ 0xA001
+                    } else {
+                        crc >>= 1
+                    }
+                }
+            }
+            frame[14] = UInt8(crc & 0xFF)
+            frame[15] = UInt8(crc >> 8)
+            return Data(frame)
+        }
+
+        let core = CutoutSessionCore()
+        let identifier = "ios-local-fardriver-ffec"
+        let service = BluetoothUuid.bluetooth16(0xFFE0)
+        let channel = BluetoothUuid.bluetooth16(0xFFEC)
+        core.observeAdvertisement(
+            CoreBluetoothAdvertisement(
+                peripheralIdentifier: CoreBluetoothPeripheralIdentifier(identifier),
+                localName: "FarDriver Controller",
+                advertisedServiceUuids: [service]
+            )
+        )
+        let state = core.rideSessionStateHandle
+        let token = try XCTUnwrap(
+            state.beginConnectionAttempt(platformIdentifier: identifier, nowMs: 0).token
+        )
+        _ = state.connectionLinkEstablished(token: token)
+        _ = state.observeConnectionGatt(
+            token: token,
+            fingerprints: [
+                MobileGattFingerprintDto(
+                    service: service.bytes,
+                    characteristic: channel.bytes,
+                    roles: [.notify, .writeWithoutResponse, .write],
+                    verification: .sourceVerified
+                )
+            ]
+        )
+
+        var observedCandidates: [DevicePickerDiscoveryCandidate?] = []
+        core.onProtocolIdentityCandidateChange = { observedCandidates.append($0) }
+
+        var electrical = [UInt8](repeating: 0, count: 12)
+        // 72.4 V -> 724 (0.1 V/LSB), +40.0 A -> 160 (0.25 A/LSB), +120.0 A phase -> 480 (0.25 A/LSB).
+        electrical[0] = 0xD4
+        electrical[1] = 0x02
+        electrical[2] = 0xA0
+        electrical[3] = 0x00
+        electrical[4] = 0xE0
+        electrical[5] = 0x01
+        // Header 0x81 and 0x88 both carry flags == 2 (bits 7..6 == 0b10).
+        let frame1 = fardriverRecord(header: 0x81, data: electrical)
+        let frame2 = fardriverRecord(header: 0x88, data: [UInt8](repeating: 0, count: 12))
+
+        let first = core.observeDetectionNotification(
+            channel: channel, service: service.bytes, bytes: frame1, token: token
+        )
+        XCTAssertFalse(first.protocolConflict)
+        XCTAssertNil(first.protocolFamily)
+
+        let second = core.observeDetectionNotification(
+            channel: channel, service: service.bytes, bytes: frame2, token: token
+        )
+        XCTAssertEqual(second.protocolFamily, .catalog)
+        XCTAssertEqual(second.catalogProtocolID, "fardriver")
+        XCTAssertFalse(second.protocolConflict)
+        XCTAssertEqual(core.protocolIdentityCandidate?.platformIdentifier, identifier)
+        XCTAssertEqual(core.protocolIdentityCandidate?.protocolFamily, .catalog)
+        XCTAssertEqual(observedCandidates.compactMap { $0?.protocolFamily }, [.catalog])
+
+        let resolved = state.resolveDeviceSession(
+            token: token, identificationComplete: true, nowMs: 10
+        )
+        XCTAssertEqual(resolved.connection.readiness, .verified)
+        XCTAssertEqual(resolved.identity?.protocol, .catalog)
+        XCTAssertTrue(core.records.contains { $0.hasPrefix("protocol_identity=") })
+    }
+
     func testMalformedBegodeProbeResponseIsLabeledFromDetectionSession() {
         let core = CutoutSessionCore()
         let channel = BluetoothUuid.bluetooth16(0xffe1)

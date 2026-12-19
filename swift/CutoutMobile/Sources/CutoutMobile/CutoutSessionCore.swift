@@ -4430,25 +4430,24 @@ extension CutoutSessionCore {
         } else {
             return previous
         }
-        guard channel.bluetooth16Value == 0xffe1 else {
-            return current
-        }
-        advanceIdentificationQueries()
-        scheduleBegodeProbeExpiry()
-        if current.modelBanner != nil, current.modelBanner != previous.modelBanner {
-            annotateDetection("begode_probe_response=model")
-        }
-        if current.firmwareBanner != nil, current.firmwareBanner != previous.firmwareBanner {
-            annotateDetection("begode_probe_response=firmware")
-        }
-        if current.imuBanner != nil, current.imuBanner != previous.imuBanner {
-            annotateDetection("begode_probe_response=imu")
+        if channel.bluetooth16Value == 0xffe1 {
+            advanceIdentificationQueries()
+            scheduleBegodeProbeExpiry()
+            if current.modelBanner != nil, current.modelBanner != previous.modelBanner {
+                annotateDetection("begode_probe_response=model")
+            }
+            if current.firmwareBanner != nil, current.firmwareBanner != previous.firmwareBanner {
+                annotateDetection("begode_probe_response=firmware")
+            }
+            if current.imuBanner != nil, current.imuBanner != previous.imuBanner {
+                annotateDetection("begode_probe_response=imu")
+            }
         }
         publishDetectionIdentityCandidate(current)
-        guard current.malformedProbeResponse != previous.malformedProbeResponse else {
-            return current
-        }
-        guard let malformedProbeResponse = current.malformedProbeResponse else {
+        guard channel.bluetooth16Value == 0xffe1,
+            current.malformedProbeResponse != previous.malformedProbeResponse,
+            let malformedProbeResponse = current.malformedProbeResponse
+        else {
             return current
         }
         switch malformedProbeResponse {

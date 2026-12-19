@@ -60,6 +60,12 @@ pub const BEGODE_SERVICE_CHANNEL: GattChannel = SHARED_FFE0_SERVICE_CHANNEL;
 /// Source-backed FFE1 data characteristic UUID for Begode/Gotway-family sessions.
 pub const BEGODE_DATA_CHANNEL: GattChannel = SHARED_FFE1_DATA_CHANNEL;
 
+/// Live BLE `FFE0` service UUID for `FarDriver` / `Nanjing` controller sessions.
+pub const FARDRIVER_SERVICE_CHANNEL: GattChannel = SHARED_FFE0_SERVICE_CHANNEL;
+
+/// Live BLE `FFEC` data characteristic UUID for `FarDriver` / `Nanjing` controller sessions.
+pub const FARDRIVER_DATA_CHANNEL: GattChannel = bluetooth_base_uuid(0xffec);
+
 /// Common Nordic UART write characteristic used by generic VESC BLE UART adapters.
 pub const VESC_WRITE_CHANNEL: GattChannel = NORDIC_UART_WRITE_CHANNEL;
 
@@ -90,6 +96,15 @@ mod tests {
         assert_eq!(BEGODE_DATA_CHANNEL, VETERAN_DATA_CHANNEL);
         assert_eq!(VETERAN_SERVICE_CHANNEL, SHARED_FFE0_SERVICE_CHANNEL);
         assert_eq!(VETERAN_DATA_CHANNEL, SHARED_FFE1_DATA_CHANNEL);
+        assert_eq!(
+            FARDRIVER_DATA_CHANNEL.as_bytes(),
+            [
+                0x00, 0x00, 0xff, 0xec, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b,
+                0x34, 0xfb,
+            ]
+        );
+        assert_eq!(FARDRIVER_SERVICE_CHANNEL, SHARED_FFE0_SERVICE_CHANNEL);
+        assert_ne!(FARDRIVER_DATA_CHANNEL, SHARED_FFE1_DATA_CHANNEL);
         assert_ne!(SHARED_FFE0_SERVICE_CHANNEL, SHARED_FFE1_DATA_CHANNEL);
         assert_ne!(VESC_WRITE_CHANNEL, VESC_NOTIFY_CHANNEL);
     }

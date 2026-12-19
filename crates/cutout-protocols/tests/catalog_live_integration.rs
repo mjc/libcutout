@@ -844,3 +844,209 @@ fn vesc_float_before_vesc_promotes_without_conflict() {
     );
     assert_eq!(promoted.protocol, ProtocolFamilyState::Vesc);
 }
+
+struct FarDriverTestFrames {
+    e8_discharge: [u8; 16],
+    e8_regen: [u8; 16],
+    ee_phase: [u8; 16],
+    d6_temp: [u8; 16],
+    f4_motor_soc: [u8; 16],
+    write_echo: [u8; 16],
+    syscmd: [u8; 16],
+}
+
+fn fardriver_test_frames() -> FarDriverTestFrames {
+    use cutout_protocols::protocols::fardriver::{FARDRIVER_RX_FLAGS, FarDriverRecord};
+
+    let mut discharge_data = [0_u8; 12];
+    discharge_data[0..2].copy_from_slice(&724_u16.to_le_bytes()); // 72.4 V
+    discharge_data[2..4].copy_from_slice(&999_i16.to_le_bytes()); // ignored per_mille
+    discharge_data[4..6].copy_from_slice(&160_i16.to_le_bytes()); // +40.0 A discharge
+    let e8_discharge = FarDriverRecord::encode(FARDRIVER_RX_FLAGS | 1, discharge_data); // 0x81
+
+    let mut regen_data = [0_u8; 12];
+    regen_data[0..2].copy_from_slice(&720_u16.to_le_bytes()); // 72.0 V
+    regen_data[4..6].copy_from_slice(&(-80_i16).to_le_bytes()); // -20.0 A regen
+    let e8_regen = FarDriverRecord::encode(FARDRIVER_RX_FLAGS | 8, regen_data); // 0x88 (repeat 0xE8)
+
+    let mut ee_data = [0_u8; 12];
+    ee_data[4..7].copy_from_slice(&[0x00, 0x01, 0x00]); // phase A: 31.25 A
+    ee_data[7..10].copy_from_slice(&[0x00, 0x06, 0x40]); // phase C: 78.125 A
+    let ee_phase = FarDriverRecord::encode(FARDRIVER_RX_FLAGS | 2, ee_data); // 0x82
+
+    let mut d6_data = [0_u8; 12];
+    d6_data[10..12].copy_from_slice(&47_i16.to_le_bytes()); // 47 C MOSFET
+    let d6_temp = FarDriverRecord::encode(0xb3, d6_data); // ID 51 (0x33)
+
+    let mut f4_data = [0_u8; 12];
+    f4_data[0..2].copy_from_slice(&68_i16.to_le_bytes()); // 68 C motor
+    f4_data[3] = 84; // 84% SOC
+    let f4_motor_soc = FarDriverRecord::encode(0xb5, f4_data); // ID 53 (0x35)
+
+    // Non-RX headers (host write echo 0x41, SysCmd 0xC1) must not corroborate or resolve.
+    let write_echo = FarDriverRecord::encode(0x41, discharge_data);
+    let syscmd = FarDriverRecord::encode(0xc1, discharge_data);
+
+    FarDriverTestFrames {
+        e8_discharge,
+        e8_regen,
+        ee_phase,
+        d6_temp,
+        f4_motor_soc,
+        write_echo,
+        syscmd,
+    }
+}
+
+#[test]
+fn fardriver_ffe0_ffec_resolves_without_conflicts() {
+    use cutout_protocols::protocols::fardriver::{
+        FARDRIVER_DATA_CHANNEL, FARDRIVER_SERVICE_CHANNEL,
+    };
+
+    let frames = fardriver_test_frames();
+
+    let mut state = CutoutSessionState::default();
+    let mut detector = DeviceDetectionSession::new();
+    let gatt = [notify_fp(FARDRIVER_SERVICE_CHANNEL, FARDRIVER_DATA_CHANNEL)];
+    let _ = detector.observe(&mut state, DeviceDetectionEvent::Gatt { gatt: &gatt });
+
+    for non_rx in [frames.write_echo, frames.syscmd] {
+        let res = detector.observe(
+            &mut state,
+            DeviceDetectionEvent::NotificationOnChannel {
+                channel: FARDRIVER_DATA_CHANNEL,
+                service: Some(FARDRIVER_SERVICE_CHANNEL),
+                bytes: &non_rx,
+            },
+        );
+        assert_eq!(res.protocol, ProtocolFamilyState::Unknown);
+    }
+
+    let first_rx = detector.observe(
+        &mut state,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: FARDRIVER_DATA_CHANNEL,
+            service: Some(FARDRIVER_SERVICE_CHANNEL),
+            bytes: &frames.e8_discharge,
+        },
+    );
+    assert_eq!(first_rx.protocol, ProtocolFamilyState::Unknown);
+
+    let second_rx = detector.observe(
+        &mut state,
+        DeviceDetectionEvent::NotificationOnChannel {
+            channel: FARDRIVER_DATA_CHANNEL,
+            service: Some(FARDRIVER_SERVICE_CHANNEL),
+            bytes: &frames.e8_regen,
+        },
+    );
+    assert_eq!(
+        second_rx.protocol,
+        ProtocolFamilyState::Catalog(ProtocolId::FARDRIVER)
+    );
+
+    for frame in [frames.ee_phase, frames.d6_temp, frames.f4_motor_soc] {
+        let res = detector.observe(
+            &mut state,
+            DeviceDetectionEvent::NotificationOnChannel {
+                channel: FARDRIVER_DATA_CHANNEL,
+                service: Some(FARDRIVER_SERVICE_CHANNEL),
+                bytes: &frame,
+            },
+        );
+        assert_eq!(
+            res.protocol,
+            ProtocolFamilyState::Catalog(ProtocolId::FARDRIVER)
+        );
+    }
+
+    let detected_session = DeviceSession::from_detection(&second_rx).expect("fardriver session");
+    assert_eq!(
+        detected_session.identity().protocol,
+        ProtocolFamily::Catalog(ProtocolId::FARDRIVER)
+    );
+    assert_eq!(
+        detected_session.identity().vehicle_kind(),
+        VehicleKind::Unknown
+    );
+}
+
+#[test]
+fn fardriver_catalog_session_decodes_read_only_telemetry_and_refuses_writes() {
+    use cutout_core::{
+        BatteryCurrentDto, ControlRefusalReason, DeviceCommandDto, DeviceEvent, LightStateDto,
+        SessionOutput, ValueSourceDto,
+    };
+    use cutout_protocols::protocols::fardriver::{
+        FARDRIVER_DATA_CHANNEL, FARDRIVER_SERVICE_CHANNEL,
+    };
+
+    let frames = fardriver_test_frames();
+
+    let mut session =
+        CatalogProtocolSession::by_id("fardriver").expect("fardriver catalog session");
+    let _ = session.ingest_checked(&SessionInputDto::Notification {
+        channel: FARDRIVER_DATA_CHANNEL.as_bytes(),
+        service: Some(FARDRIVER_SERVICE_CHANNEL.as_bytes()),
+        bytes: frames.e8_discharge.to_vec(),
+        monotonic_ms: MonotonicMillisDto { milliseconds: 10 },
+    });
+    let discharge_snap = session.current_snapshot();
+    assert_eq!(discharge_snap.voltage.map(|v| v.value), Some(72_400));
+    assert_eq!(
+        discharge_snap.battery_current.map(|c| c.value),
+        Some(BatteryCurrentDto::Out { milliamps: 40_000 })
+    );
+    assert_eq!(discharge_snap.power.map(|p| p.value), Some(2_896_000));
+    assert_eq!(
+        discharge_snap.power.map(|p| p.source),
+        Some(ValueSourceDto::Calculated)
+    );
+
+    let _ = session.ingest_checked(&SessionInputDto::Notification {
+        channel: FARDRIVER_DATA_CHANNEL.as_bytes(),
+        service: Some(FARDRIVER_SERVICE_CHANNEL.as_bytes()),
+        bytes: frames.e8_regen.to_vec(),
+        monotonic_ms: MonotonicMillisDto { milliseconds: 20 },
+    });
+    let regen_snap = session.current_snapshot();
+    assert_eq!(regen_snap.voltage.map(|v| v.value), Some(72_000));
+    assert_eq!(
+        regen_snap.battery_current.map(|c| c.value),
+        Some(BatteryCurrentDto::In { milliamps: 20_000 })
+    );
+    assert_eq!(regen_snap.power.map(|p| p.value), Some(-1_440_000));
+
+    for (ms, frame) in [
+        (30, frames.ee_phase),
+        (40, frames.d6_temp),
+        (50, frames.f4_motor_soc),
+    ] {
+        let _ = session.ingest_checked(&SessionInputDto::Notification {
+            channel: FARDRIVER_DATA_CHANNEL.as_bytes(),
+            service: Some(FARDRIVER_SERVICE_CHANNEL.as_bytes()),
+            bytes: frame.to_vec(),
+            monotonic_ms: MonotonicMillisDto { milliseconds: ms },
+        });
+    }
+    let full_snap = session.current_snapshot();
+    assert_eq!(full_snap.motor_current.map(|c| c.value), Some(78_125));
+    assert_eq!(
+        full_snap.controller_temperature.map(|t| t.value),
+        Some(47_000)
+    );
+    assert_eq!(full_snap.motor_temperature.map(|t| t.value), Some(68_000));
+    assert_eq!(full_snap.battery_level_reported.map(|b| b.value), Some(84));
+
+    let cmd_step = session.ingest_typed(&SessionInputDto::Command(DeviceCommandDto::SetLights(
+        LightStateDto::On,
+    )));
+    assert!(cmd_step.error.is_some());
+    assert!(cmd_step.outputs.iter().any(|item| match item {
+        SessionOutput::Event(DeviceEvent::ControlRefusal(refusal)) => {
+            refusal.reason == ControlRefusalReason::UnsupportedCommand
+        }
+        _ => false,
+    }));
+}

@@ -869,7 +869,9 @@ fn expanded_fiido_and_protobuf_ebike_codecs_do_not_allocate() {
 #[test]
 fn expanded_emoto_and_controller_codecs_do_not_allocate() {
     use cutout_protocols::protocols::{
-        fardriver::{FARDRIVER_STREAM_CHANNEL, FarDriverCodec, FarDriverRecord},
+        fardriver::{
+            FARDRIVER_DATA_CHANNEL, FARDRIVER_SERVICE_CHANNEL, FarDriverCodec, FarDriverRecord,
+        },
         stark_varg::{STARK_DRIVE_SERVICE, STARK_SPEED_RPM_CHANNEL, StarkVargCodec},
         zero_gen3::{
             ZERO_GEN3_DATA_NOTIFY_CHANNEL, ZERO_GEN3_SERVICE_CHANNEL, ZERO_PACKET_LIVE_DATA,
@@ -904,17 +906,102 @@ fn expanded_emoto_and_controller_codecs_do_not_allocate() {
         true,
     );
 
-    // FarDriver 16-byte electrical record.
-    let mut fd_data = [0_u8; 12];
-    fd_data[0..2].copy_from_slice(&724_u16.to_le_bytes());
-    fd_data[2..4].copy_from_slice(&160_i16.to_le_bytes());
-    let fardriver = FarDriverRecord::encode(0x41, fd_data);
+    // FarDriver 16-byte RX records (flags == 2, header & 0xC0 == 0x80) on (0xFFE0, 0xFFEC).
+    let mut motion_data = [0_u8; 12];
+    motion_data[0] = 0b0010_0101;
+    motion_data[6..8].copy_from_slice(&1234_u16.to_le_bytes());
+    let motion_frame = FarDriverRecord::encode(0x80, motion_data);
+    let (mut motion_session, mut motion_output) = linked_generic_session(FarDriverCodec::default());
+    assert_no_allocations("FarDriver 0xE2 motion record", || {
+        motion_session.handle(
+            SessionInput::Notification {
+                service: Some(FARDRIVER_SERVICE_CHANNEL),
+                channel: FARDRIVER_DATA_CHANNEL,
+                bytes: &motion_frame[..8],
+                monotonic_ms: ms(2),
+            },
+            &mut motion_output,
+        );
+        motion_session.handle(
+            SessionInput::Notification {
+                service: Some(FARDRIVER_SERVICE_CHANNEL),
+                channel: FARDRIVER_DATA_CHANNEL,
+                bytes: &motion_frame[8..],
+                monotonic_ms: ms(3),
+            },
+            &mut motion_output,
+        );
+        assert_eq!(motion_output, []);
+        assert_eq!(motion_session.codec().last_measure_speed(), Some(1234));
+        for i in 0..8_u64 {
+            motion_session.handle(
+                SessionInput::Notification {
+                    service: Some(FARDRIVER_SERVICE_CHANNEL),
+                    channel: FARDRIVER_DATA_CHANNEL,
+                    bytes: &motion_frame,
+                    monotonic_ms: ms(10 + i),
+                },
+                &mut motion_output,
+            );
+            assert_eq!(motion_output, []);
+        }
+    });
+}
+
+#[test]
+fn fardriver_telemetry_blocks_do_not_allocate() {
+    use cutout_protocols::protocols::fardriver::{
+        FARDRIVER_DATA_CHANNEL, FARDRIVER_SERVICE_CHANNEL, FarDriverCodec, FarDriverRecord,
+    };
+
+    let mut electrical_data = [0_u8; 12];
+    electrical_data[0..2].copy_from_slice(&724_u16.to_le_bytes());
+    electrical_data[4..6].copy_from_slice(&160_i16.to_le_bytes());
+    let electrical_frame = FarDriverRecord::encode(0x81, electrical_data);
     assert_generic_session_zero_alloc(
-        "FarDriver electrical record",
+        "FarDriver 0xE8 electrical record",
         FarDriverCodec::default(),
-        FARDRIVER_STREAM_CHANNEL,
-        None,
-        &fardriver,
+        FARDRIVER_DATA_CHANNEL,
+        Some(FARDRIVER_SERVICE_CHANNEL),
+        &electrical_frame,
+        true,
+    );
+
+    let mut phase_data = [0_u8; 12];
+    phase_data[4..7].copy_from_slice(&[0x00, 0x01, 0x00]);
+    phase_data[7..10].copy_from_slice(&[0x00, 0x06, 0x40]);
+    let phase_frame = FarDriverRecord::encode(0x82, phase_data);
+    assert_generic_session_zero_alloc(
+        "FarDriver 0xEE phase current record",
+        FarDriverCodec::default(),
+        FARDRIVER_DATA_CHANNEL,
+        Some(FARDRIVER_SERVICE_CHANNEL),
+        &phase_frame,
+        true,
+    );
+
+    let mut mos_temp_data = [0_u8; 12];
+    mos_temp_data[10..12].copy_from_slice(&47_i16.to_le_bytes());
+    let mos_temp_frame = FarDriverRecord::encode(0xb3, mos_temp_data);
+    assert_generic_session_zero_alloc(
+        "FarDriver 0xD6 MOSFET temperature record",
+        FarDriverCodec::default(),
+        FARDRIVER_DATA_CHANNEL,
+        Some(FARDRIVER_SERVICE_CHANNEL),
+        &mos_temp_frame,
+        true,
+    );
+
+    let mut motor_soc_data = [0_u8; 12];
+    motor_soc_data[0..2].copy_from_slice(&68_i16.to_le_bytes());
+    motor_soc_data[3] = 84;
+    let motor_soc_frame = FarDriverRecord::encode(0xb5, motor_soc_data);
+    assert_generic_session_zero_alloc(
+        "FarDriver 0xF4 motor temp and SOC record",
+        FarDriverCodec::default(),
+        FARDRIVER_DATA_CHANNEL,
+        Some(FARDRIVER_SERVICE_CHANNEL),
+        &motor_soc_frame,
         true,
     );
 }
