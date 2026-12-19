@@ -2,6 +2,7 @@ package lol.cutout
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -20,6 +21,7 @@ import android.provider.Settings
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.format.Formatter
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -60,6 +62,8 @@ import uniffi.cutout_mobile_ffi.musicPlaybackTitleKey
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import uniffi.cutout_mobile_ffi.userSelectableVehicleKinds
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 /** Native navigation and OS effects. All pages share the application's Rust owners. */
@@ -152,6 +156,7 @@ class MainActivity : Activity() {
     private var latestDemoState: DemoDashboardState? = null
     private var activeDemoAlarmToken: MobileConnectionAttemptTokenDto? = null
     private var activeDemoAlarmState: CutoutSessionStateHandle? = null
+    private var sideloadUpdateDialog: AlertDialog? = null
     private val backCallback = OnBackInvokedCallback { navigateBack() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -377,6 +382,7 @@ class MainActivity : Activity() {
         loadRecordOnConnect()
         loadLatestSavedRide()
         showPage(page)
+        AndroidSideloadUpdateChecker.checkOnceOnStart(this, onAvailable = ::showSideloadUpdateDialog)
     }
 
     override fun onStart() {
@@ -461,6 +467,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        sideloadUpdateDialog?.dismiss()
+        sideloadUpdateDialog = null
         captureImageResult = null
         rideMediaResult = null
         if (::demoController.isInitialized) {
@@ -551,6 +559,40 @@ class MainActivity : Activity() {
             Toast.makeText(this, failureMessage, Toast.LENGTH_LONG).show()
             onFailure()
         }
+    }
+
+    private fun showSideloadUpdateDialog(update: AndroidSideloadUpdateChecker.SideloadUpdateAvailable) {
+        if (isFinishing || isDestroyed) return
+        sideloadUpdateDialog?.dismiss()
+        val uploadedAt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+            .format(Date(update.lastModifiedMs))
+        val message = update.contentLengthBytes?.let { bytes ->
+            getString(
+                R.string.sideload_update_message,
+                uploadedAt,
+                Formatter.formatShortFileSize(this, bytes),
+            )
+        } ?: getString(R.string.sideload_update_message_no_size, uploadedAt)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.sideload_update_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.sideload_update_download) { _, _ ->
+                launchExternalIntent(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)),
+                    "sideload update download",
+                    getString(R.string.sideload_update_open_failed),
+                )
+            }
+            .setNegativeButton(R.string.sideload_update_skip) { _, _ ->
+                AndroidSideloadUpdateChecker.dismiss(this, update.versionToken)
+            }
+            .setCancelable(true)
+            .create()
+        dialog.setOnDismissListener {
+            if (sideloadUpdateDialog === dialog) sideloadUpdateDialog = null
+        }
+        sideloadUpdateDialog = dialog
+        dialog.show()
     }
 
     private fun openAppSettings() = launchExternalIntent(

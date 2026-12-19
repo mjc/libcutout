@@ -56,4 +56,10 @@
     <string name="more_permission_open_settings">Open Android settings</string>
     <string name="more_garage_subtitle">Saved vehicles and nicknames</string>
     <string name="more_captures_subtitle">Bluetooth logs and observations</string>
+    <string name="sideload_update_title">Update available</string>
+    <string name="sideload_update_message">A newer CutOut APK was uploaded %1$s (%2$s).</string>
+    <string name="sideload_update_message_no_size">A newer CutOut APK was uploaded %1$s.</string>
+    <string name="sideload_update_download">Download</string>
+    <string name="sideload_update_skip">Skip this version</string>
+    <string name="sideload_update_open_failed">Could not open a browser to download the update.</string>
 </resources>
