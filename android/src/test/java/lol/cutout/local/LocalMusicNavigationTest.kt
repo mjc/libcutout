@@ -165,6 +165,9 @@ class LocalMusicNavigationTest {
         ).setup().visible()
         try {
             val activity = host.get()
+            context.bluetooth.observe(null)
+            context.bluetooth.stopScan()
+            Shadows.shadowOf(activity.mainLooper).idle()
             val decor = activity.window.decorView
             val base = productionReplayPresentation()
             val session = checkNotNull(base.session)

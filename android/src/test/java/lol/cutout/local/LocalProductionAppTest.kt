@@ -60,7 +60,7 @@ class LocalProductionAppTest : ProductionAppTest() {
             shadowOf(activity.mainLooper).idle()
             assertNotNull(decor.findViewWithTag<View>("more.search"))
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
+            assertNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<View>("settings_record_on_connect"))
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.lighting")).isShown)
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.camera")).isShown)
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.watches")).isShown)
@@ -70,6 +70,15 @@ class LocalProductionAppTest : ProductionAppTest() {
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.permissions")).isShown)
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.account")).isShown)
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.privacy_support")).isShown)
+
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).performClick())
+            shadowOf(activity.mainLooper).idle()
+            assertTrue(checkNotNull(decor.findViewWithTag<Switch>("phone.preferences.record_on_connect")).isShown)
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("phone.preferences.alarms")).isShown)
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("phone.preferences.ride_display")).isShown)
+            assertTrue(children(decor).first { it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back) }.performClick())
+            shadowOf(activity.mainLooper).idle()
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
 
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.permissions")).performClick())
             assertTrue(checkNotNull(decor.findViewWithTag<View>("permissions.screen")).isShown)
@@ -188,15 +197,16 @@ class LocalProductionAppTest : ProductionAppTest() {
             assertEquals("pcap", checkNotNull(decor.findViewWithTag<EditText>("more.search")).text.toString())
             assertNotNull(decor.findViewWithTag<View>("more.captures"))
 
-            search.setText("autostart")
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
-            search.setText("record")
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
-            search.setText("connect")
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
-            search.setText("ride")
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<Switch>("settings_record_on_connect")).isShown)
+            for (term in listOf("autostart", "record", "connect", "ride")) {
+                search.setText(term)
+                assertTrue(
+                    "Expected more.on_this_phone for query '$term'",
+                    checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown,
+                )
+            }
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).performClick())
+            shadowOf(activity.mainLooper).idle()
+            assertTrue(checkNotNull(decor.findViewWithTag<Switch>("phone.preferences.record_on_connect")).isShown)
         } finally {
             host.pause().stop().destroy()
         }
