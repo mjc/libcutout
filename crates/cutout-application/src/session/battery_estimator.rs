@@ -93,7 +93,7 @@ impl BatteryEstimatorSessionState {
             self.observed_voltage = true;
             self.last_observed_voltage_mv = Some(mv);
         }
-        if let Some(soc) = trusted_reported_soc(telemetry) {
+        if let Some(soc) = baseline_reported_soc(telemetry) {
             self.last_reported_soc_percent = Some(soc.as_percent());
         }
         if telemetry.battery_current.is_some_and(|m| {
@@ -427,15 +427,15 @@ fn trusted_pack_voltage_mv(telemetry: &TelemetrySnapshot) -> Option<u32> {
         .filter(|&mv| mv > 0)
 }
 
-fn trusted_reported_soc(telemetry: &TelemetrySnapshot) -> Option<BatteryLevel> {
+/// Resolves the baseline wheel/controller battery percentage shown as `Reported` alongside the
+/// estimator's output. Prefers trusted hardware-reported `SoC` and falls back to the protocol's
+/// `battery_level_estimated` (`Measured::estimated(...)` on Veteran/NOSFET and Begode) to match
+/// the Ride cockpit.
+fn baseline_reported_soc(telemetry: &TelemetrySnapshot) -> Option<BatteryLevel> {
     telemetry
         .battery_level_reported
         .filter(|m| m.verification.is_trusted())
-        .or_else(|| {
-            telemetry
-                .battery_level_estimated
-                .filter(|m| m.verification.is_trusted())
-        })
+        .or(telemetry.battery_level_estimated)
         .map(|m| m.value)
 }
 
@@ -448,7 +448,7 @@ fn sample_from_telemetry(
         .battery_current
         .filter(|m| m.verification.is_trusted() && is_signed_battery_current(m.value))
         .map(|m| m.value);
-    let reported_soc = trusted_reported_soc(telemetry);
+    let reported_soc = baseline_reported_soc(telemetry);
     let temperature = telemetry
         .battery_temperature
         .or(telemetry.controller_temperature)
@@ -1316,11 +1316,12 @@ mod tests {
         let mut session = ApplicationDeviceSession::default();
         let token = connect_vesc(&mut session, "aero-soc", Some(vesc_profile(true, 30)), 1);
 
-        let mut untrusted_est = Measured::reported(BatteryLevel::from_percent(12));
-        untrusted_est.verification = VerificationStatus::Unverified;
+        let mut untrusted_reported = Measured::reported(BatteryLevel::from_percent(12));
+        untrusted_reported.verification = VerificationStatus::Unverified;
         let untrusted_snapshot = TelemetrySnapshot {
             voltage: Some(Measured::reported(Voltage::from_millivolts(113_400))),
-            battery_level_estimated: Some(untrusted_est),
+            battery_level_reported: Some(untrusted_reported),
+            battery_level_estimated: None,
             ..TelemetrySnapshot::default()
         };
         assert_eq!(
@@ -1331,7 +1332,7 @@ mod tests {
         let parked_snapshot = TelemetrySnapshot {
             voltage: Some(Measured::reported(Voltage::from_millivolts(113_400))),
             battery_level_reported: None,
-            battery_level_estimated: Some(Measured::reported(BatteryLevel::from_percent(77))),
+            battery_level_estimated: Some(Measured::estimated(BatteryLevel::from_percent(77))),
             battery_current: Some(Measured::reported(BatteryCurrent::Zero)),
             ..TelemetrySnapshot::default()
         };

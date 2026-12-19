@@ -15363,6 +15363,22 @@
         }
       }
     },
+    "controls.discard": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descartar"
+          }
+        }
+      }
+    },
     "controls.apply.accessibility": {
       "comment": "Apply a draft setting. The argument is the setting name.",
       "localizations": {

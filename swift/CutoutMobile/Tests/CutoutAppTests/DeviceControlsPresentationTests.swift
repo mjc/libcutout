@@ -385,6 +385,25 @@ final class DeviceControlsPresentationTests: XCTestCase {
         XCTAssertFalse(draft.canApply(state))
     }
 
+    func testDraftDiscardRestoresCleanStateAndClearsSubmissionError() {
+        var state = makeState()
+        state.current = .number(value: 30)
+        var draft = DeviceSettingDraft()
+        draft.edit(.number(value: 80))
+        draft.send(.number(value: 80)) { _ in throw CutoutSessionError.commandRefused(.missingArm) }
+        XCTAssertEqual(draft.value, .number(value: 80))
+        XCTAssertNotNil(draft.submissionError)
+        XCTAssertTrue(draft.canApply(state))
+
+        draft.edit(nil)
+        XCTAssertNil(draft.value)
+        XCTAssertNil(draft.submittedValue)
+        XCTAssertNil(draft.submissionError)
+        XCTAssertFalse(draft.canApply(state))
+        XCTAssertNil(
+            DeviceControlPresentation.feedback(state, submissionError: draft.submissionError, draft: draft.value))
+    }
+
     func testConfirmedDraftSettlesAndDirectBooleanFailureClearsOnMatchingReadback() {
         var state = makeState()
         var draft = DeviceSettingDraft()

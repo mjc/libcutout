@@ -19,6 +19,9 @@ pub const BATTERY_SOC_REST_DVDT_THRESH_V_CELL_S: f64 = 0.000_5;
 /// Continuous idle dwell before blending drifted `SoC` toward rested OCV (s).
 pub const BATTERY_SOC_REST_DWELL_S: f64 = 12.0;
 
+/// Continuous idle dwell before snapping `SoC` directly to rested OCV (s).
+pub const BATTERY_SOC_REST_SNAP_DWELL_S: f64 = 60.0;
+
 /// First-order cell-voltage low-pass time constant used for rest/charger detection (s).
 pub const BATTERY_SOC_REST_VFILT_TAU_S: f64 = 2.0;
 
@@ -788,9 +791,13 @@ impl BatterySocEstimator {
 
         if self.dv_cell_dt.abs() < BATTERY_SOC_REST_DVDT_THRESH_V_CELL_S {
             self.rest_time_s += sample.dt_s;
-            if self.rest_time_s >= BATTERY_SOC_REST_DWELL_S && !in_lfp_plateau {
-                let alpha = lp_alpha(BATTERY_SOC_REST_BLEND_TAU_S, sample.dt_s);
-                self.blend_soc_toward(ocv_soc, alpha, BatterySocAnchorSource::RestedOcv);
+            if !in_lfp_plateau {
+                if self.rest_time_s >= BATTERY_SOC_REST_SNAP_DWELL_S {
+                    self.blend_soc_toward(ocv_soc, 1.0, BatterySocAnchorSource::RestedOcv);
+                } else if self.rest_time_s >= BATTERY_SOC_REST_DWELL_S {
+                    let alpha = lp_alpha(BATTERY_SOC_REST_BLEND_TAU_S, sample.dt_s);
+                    self.blend_soc_toward(ocv_soc, alpha, BatterySocAnchorSource::RestedOcv);
+                }
             }
         } else {
             self.rest_time_s = 0.0;
@@ -1517,5 +1524,69 @@ mod tests {
             after.ah_remaining.unwrap(),
             1e-5,
         );
+    }
+
+    #[test]
+    fn rested_ocv_snaps_directly_after_60s_parked_and_respects_lfp_plateau() {
+        let mut rest = BatterySocEstimator::new();
+        let pack_v = 3.90 * 20.0;
+        let expected_soc = BatteryEstimatorChemistry::LiIon
+            .static_ocv_to_soc(3.90)
+            .unwrap();
+        settle_pack(
+            &mut rest,
+            BatteryEstimatorChemistry::LiIon,
+            20,
+            10.0,
+            3.90,
+            0.1,
+        );
+        assert!(rest.set_soc(0.25, BatterySocAnchorSource::BootOcv));
+        let mut proj = rest.projection(None);
+        for _ in 0..65 {
+            proj = rest.step(
+                BatterySocSample {
+                    chemistry: BatteryEstimatorChemistry::LiIon,
+                    cells: 20,
+                    rated_ah: 10.0,
+                    v_in: pack_v,
+                    i_batt_tot: 0.0,
+                    delta_ah_net: Some(0.0),
+                    dt_s: 1.0,
+                },
+                None,
+            );
+        }
+        assert_eq!(proj.anchor_source, BatterySocAnchorSource::RestedOcv);
+        assert_near(proj.soc_fraction.unwrap(), expected_soc, 1e-4);
+
+        let mut lfp = BatterySocEstimator::new();
+        let lfp_v = 3.30 * 16.0;
+        settle_pack(
+            &mut lfp,
+            BatteryEstimatorChemistry::LiFePO4,
+            16,
+            10.0,
+            3.30,
+            0.1,
+        );
+        assert!(lfp.set_soc(0.25, BatterySocAnchorSource::BootOcv));
+        let mut lfp_proj = lfp.projection(None);
+        for _ in 0..75 {
+            lfp_proj = lfp.step(
+                BatterySocSample {
+                    chemistry: BatteryEstimatorChemistry::LiFePO4,
+                    cells: 16,
+                    rated_ah: 10.0,
+                    v_in: lfp_v,
+                    i_batt_tot: 0.0,
+                    delta_ah_net: Some(0.0),
+                    dt_s: 1.0,
+                },
+                None,
+            );
+        }
+        assert_eq!(lfp_proj.anchor_source, BatterySocAnchorSource::BootOcv);
+        assert_near(lfp_proj.soc_fraction.unwrap(), 0.25, 1e-6);
     }
 }

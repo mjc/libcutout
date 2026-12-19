@@ -395,6 +395,17 @@ final class CutoutAppModelTests: XCTestCase {
     }
 
     @MainActor
+    func testDeviceTuneRouteDefaultsToDirectApply() {
+        let model = CutoutAppModel(core: SessionDriverSpy(rows: []))
+        let tune = DeviceTuneRouteView(
+            model: model,
+            submitSetting: model.submitDeviceSetting,
+            submitAction: model.submitDeviceAction
+        )
+        XCTAssertFalse(tune.reviewBeforeSubmit)
+    }
+
+    @MainActor
     func testVescNotificationReachesRideAndDebugThroughTheAppRunner() async throws {
         let fixture = CutoutUITestSessionFixture.vesc
         let replay = try loadSharedVescReplayFixture()

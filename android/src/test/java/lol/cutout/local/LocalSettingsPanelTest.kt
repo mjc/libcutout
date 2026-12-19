@@ -13,6 +13,7 @@ import lol.cutout.ffitest.SettingsPanelTest
 import lol.cutout.ffitest.productionReplayPresentation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,7 +31,10 @@ import uniffi.cutout_mobile_ffi.MobileSettingAccessDto
 import uniffi.cutout_mobile_ffi.MobileSettingControlDto
 import uniffi.cutout_mobile_ffi.MobileSettingGroupDto
 import uniffi.cutout_mobile_ffi.MobileSettingIdDto
+import uniffi.cutout_mobile_ffi.MobileSettingSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileSettingStatusDto
 import uniffi.cutout_mobile_ffi.MobileSettingValueDto
+import uniffi.cutout_mobile_ffi.MobileSettingValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationProvenanceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
@@ -337,7 +341,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
     }
 
     @Test
-    fun searchFiltersByLabelAndClearSearchRestoresAllAndDrillDownReviewValidatesAttempt() {
+    fun searchFiltersByLabelAndClearSearchRestoresAllAndDetailAppliesOrDiscardsInline() {
         val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = host.get()
         try {
@@ -347,7 +351,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
                 val value: MobileSettingValueDto,
             )
             val submitted = mutableListOf<SubmittedSetting>()
-            val panel = SettingsPanel(activity, "horizon-search-review") { token, id, value, _ ->
+            val panel = SettingsPanel(activity, "horizon-inline-edit") { token, id, value, _ ->
                 submitted += SubmittedSetting(token, id, value)
             }
             activity.setContentView(panel)
@@ -360,7 +364,12 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             }
             val numericLabel = CutoutUi(activity).label(numericDescriptor.labelKey)
             val shape = numericDescriptor.control as MobileSettingControlDto.Number
-            val targetValue = if (shape.minimum + shape.step <= shape.maximum) shape.minimum + shape.step else shape.minimum
+            val currentValue = (settings.settings.firstOrNull { it.id == numericDescriptor.id }?.current as? MobileSettingValueDto.Number)?.value
+            val targetValue = when {
+                currentValue != shape.minimum -> shape.minimum
+                shape.minimum + shape.step <= shape.maximum -> shape.minimum + shape.step
+                else -> shape.minimum
+            }
             val targetText = BigDecimal.valueOf(targetValue.toLong(), shape.precision.toInt()).toPlainString()
 
             panel.render(settings)
@@ -378,27 +387,36 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             val openDetail = panel.findViewWithTag<View>("settings.open-detail.${numericDescriptor.id}")
             assertTrue(openDetail.performClick())
             val detailEditor = panel.findViewWithTag<EditText>("settings.detail.editor")
-            detailEditor.setText(targetText)
-            assertTrue(panel.findViewWithTag<View>("settings.detail.review").performClick())
-            assertTrue(panel.findViewWithTag<View>("settings.review.proposed-value").isShown)
+            val initialText = detailEditor.text.toString()
+            assertNull(panel.findViewWithTag<View>("settings.detail.review"))
+            assertNull(panel.findViewWithTag<View>("settings.review.proposed-value"))
+            assertFalse(panel.findViewWithTag<View>("settings.detail.discard").isEnabled)
 
-            // Pressing Back from Review -> Edit -> Root preserves the search query.
-            assertTrue(panel.handleBack())
+            // Edit value -> Discard clears unsent draft back to reported value without submitting or leaving Edit.
+            detailEditor.setText(targetText)
+            assertTrue(panel.findViewWithTag<View>("settings.detail.discard").isEnabled)
+            assertTrue(panel.findViewWithTag<View>("settings.detail.discard").performClick())
+            assertTrue(submitted.isEmpty())
+            assertTrue(panel.findViewWithTag<View>("settings.detail.editor").isShown)
+            assertEquals(initialText, panel.findViewWithTag<EditText>("settings.detail.editor").text.toString())
+            assertFalse(panel.findViewWithTag<View>("settings.detail.discard").isEnabled)
+
+            // Pressing Back from Edit -> Root preserves the search query.
             assertTrue(panel.handleBack())
             assertEquals(numericLabel, search.text.toString())
 
-            // Re-enter Edit -> Review -> Send change.
+            // Re-enter Edit -> Apply submits immediately with no review detour.
             assertTrue(panel.findViewWithTag<View>("settings.open-detail.${numericDescriptor.id}").performClick())
             panel.findViewWithTag<EditText>("settings.detail.editor").setText(targetText)
-            assertTrue(panel.findViewWithTag<View>("settings.detail.review").performClick())
-            assertTrue(panel.findViewWithTag<View>("settings.review.confirm").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.detail.apply").performClick())
             assertEquals(1, submitted.size)
             assertEquals(numericDescriptor.id, submitted.single().id)
+            assertEquals(MobileSettingValueDto.Number(targetValue), submitted.single().value)
+            assertFalse(panel.handleBack())
 
-            // Switching vehicles invalidates an open Review screen without sending.
+            // Switching vehicles invalidates an open Edit screen without sending.
             assertTrue(panel.findViewWithTag<View>("settings.open-detail.${numericDescriptor.id}").performClick())
             panel.findViewWithTag<EditText>("settings.detail.editor").setText(targetText)
-            assertTrue(panel.findViewWithTag<View>("settings.detail.review").performClick())
             val nextToken = requireNotNull(settings.connection.token).copy(
                 generation = settings.connection.generation + 1UL,
                 platformIdentifier = "other-vehicle",
@@ -406,6 +424,88 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             panel.render(settings.copy(connection = settings.connection.copy(generation = nextToken.generation, token = nextToken)))
             assertFalse(panel.handleBack())
             assertEquals(1, submitted.size)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun booleanSettingDetailSupportsInlineApplyAndDiscard() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            data class SubmittedSetting(
+                val token: MobileConnectionAttemptTokenDto,
+                val id: MobileSettingIdDto,
+                val value: MobileSettingValueDto,
+            )
+            val submitted = mutableListOf<SubmittedSetting>()
+            val panel = SettingsPanel(activity, "horizon-boolean-inline-edit") { token, id, value, _ ->
+                submitted += SubmittedSetting(token, id, value)
+            }
+            activity.setContentView(panel)
+            val replay = productionReplayPresentation()
+            val settings = requireNotNull(replay.settings)
+            val boolDescriptor = settings.settingDescriptors.first {
+                it.access == MobileSettingAccessDto.WRITABLE &&
+                    it.control is MobileSettingControlDto.Boolean &&
+                    it.group != MobileSettingGroupDto.DIAGNOSTICS
+            }
+            val booleanState = settings.settings.firstOrNull { it.id == boolDescriptor.id }
+                ?: MobileSettingSnapshotDto(
+                    id = boolDescriptor.id,
+                    current = null,
+                    currentSource = null,
+                    evidence = null,
+                    requested = null,
+                    requestId = null,
+                    status = MobileSettingStatusDto.IDLE,
+                    transport = null,
+                    ageMs = null,
+                    refusal = null,
+                )
+            val seededSettings = settings.copy(
+                settings = settings.settings.filterNot { it.id == boolDescriptor.id } + booleanState.copy(
+                    current = MobileSettingValueDto.Boolean(true),
+                    currentSource = MobileSettingValueSourceDto.LIVE_READBACK,
+                    requested = MobileSettingValueDto.Boolean(true),
+                    status = MobileSettingStatusDto.CONFIRMED,
+                    transport = null,
+                ),
+            )
+            panel.render(seededSettings)
+            panel.renderVehicleSetup(replay.copy(settings = seededSettings))
+
+            val allSettingsShortcut = descendants(panel).first {
+                it.tag?.toString()?.startsWith("settings.shortcut.") == true &&
+                    it.contentDescription == "All wheel settings"
+            }
+            assertTrue(allSettingsShortcut.performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.group.item.${boolDescriptor.id}").performClick())
+
+            assertNull(panel.findViewWithTag<View>("settings.detail.review"))
+            assertTrue(panel.findViewWithTag<View>("settings.detail.boolean.true").isSelected)
+            assertFalse(panel.findViewWithTag<View>("settings.detail.boolean.false").isSelected)
+            assertFalse(panel.findViewWithTag<View>("settings.detail.discard").isEnabled)
+
+            // Select Off -> Discard restores On without calling submit or leaving Edit.
+            assertTrue(panel.findViewWithTag<View>("settings.detail.boolean.false").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.detail.boolean.false").isSelected)
+            assertTrue(panel.findViewWithTag<View>("settings.detail.discard").isEnabled)
+            assertTrue(submitted.isEmpty())
+
+            assertTrue(panel.findViewWithTag<View>("settings.detail.discard").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.detail.boolean.true").isSelected)
+            assertFalse(panel.findViewWithTag<View>("settings.detail.boolean.false").isSelected)
+            assertFalse(panel.findViewWithTag<View>("settings.detail.discard").isEnabled)
+            assertTrue(submitted.isEmpty())
+
+            // Select Off -> Apply submits immediately without a review detour.
+            assertTrue(panel.findViewWithTag<View>("settings.detail.boolean.false").performClick())
+            assertTrue(panel.findViewWithTag<View>("settings.detail.apply").performClick())
+            assertEquals(1, submitted.size)
+            assertEquals(boolDescriptor.id, submitted.single().id)
+            assertEquals(MobileSettingValueDto.Boolean(false), submitted.single().value)
         } finally {
             host.pause().stop().destroy()
         }

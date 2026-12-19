@@ -39,4 +39,5 @@
     <string name="battery_estimator_details_header">Datos de la batería</string>
     <string name="battery_estimator_moving_hint">Detente para editar los ajustes de batería.</string>
     <string name="tune_disconnected_subtitle">Ningún vehículo conectado</string>
+    <string name="tune_discard">Descartar</string>
 </resources>

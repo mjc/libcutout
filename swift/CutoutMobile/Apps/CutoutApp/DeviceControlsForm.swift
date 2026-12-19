@@ -17,7 +17,6 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
     @ViewBuilder let additionalContent: () -> AdditionalContent
 
     @State private var searchQuery = ""
-    @State private var scrollPosition = ScrollPosition(idType: String.self)
     @State private var pendingReview: PendingSettingReview?
     @FocusState private var searchFocused: Bool
 
@@ -71,7 +70,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 if showsHeaderTitle {
                     VStack(alignment: .leading, spacing: 0) {
                         HorizonScreenHeader(
@@ -88,44 +87,42 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
                         .id("search")
                 }
 
-                VStack(alignment: .leading, spacing: 20) {
-                    if !hasOrdinarySettings
-                        && !snapshot.actionDescriptors.contains(where: { $0.access == .available })
-                    {
-                        emptyControllerCard
-                            .id("empty-controller")
-                    } else if hasOrdinarySettings
-                        && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        && filteredGroupEntries.isEmpty
-                        && visibleActions.isEmpty
-                    {
-                        noSearchMatchCard
-                            .id("no-match")
-                    } else {
-                        ForEach(filteredGroupEntries, id: \.group) { entry in
-                            controlsCard(title: DeviceControlPresentation.groupTitle(entry.group)) {
-                                settingRows(entry.descriptors)
-                            }
-                            .id("group.\(entry.group)")
+                if !hasOrdinarySettings
+                    && !snapshot.actionDescriptors.contains(where: { $0.access == .available })
+                {
+                    emptyControllerCard
+                        .id("\(snapshot.connection.generation).empty-controller")
+                } else if hasOrdinarySettings
+                    && !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && filteredGroupEntries.isEmpty
+                    && visibleActions.isEmpty
+                {
+                    noSearchMatchCard
+                        .id("\(snapshot.connection.generation).no-match")
+                } else {
+                    ForEach(filteredGroupEntries, id: \.group) { entry in
+                        controlsCard(title: DeviceControlPresentation.groupTitle(entry.group)) {
+                            settingRows(entry.descriptors)
                         }
-                    }
-
-                    additionalContent()
-                        .id("additional-content")
-
-                    if !visibleActions.isEmpty {
-                        controlsCard(title: localizedAppText("controls.actions")) {
-                            actionRows(visibleActions)
-                        }
-                        .id("actions")
+                        .id("\(snapshot.connection.generation).group.\(entry.group)")
                     }
                 }
-                .id(snapshot.connection.generation)
+
+                additionalContent()
+                    .id("additional-content")
+
+                if !visibleActions.isEmpty {
+                    controlsCard(title: localizedAppText("controls.actions")) {
+                        actionRows(visibleActions)
+                    }
+                    .id("\(snapshot.connection.generation).actions")
+                }
             }
-            .scrollTargetLayout()
             .padding(24)
         }
-        .scrollPosition($scrollPosition)
+        #if os(iOS)
+            .scrollDismissesKeyboard(.interactively)
+        #endif
         .background(RideHorizonTheme.canvas.ignoresSafeArea())
         .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
@@ -217,9 +214,9 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
     }
 
     private func controlsCard(title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             HorizonSectionLabel(title).padding(.vertical, 10)
-            VStack(alignment: .leading, spacing: 0, content: content)
+            content()
         }
     }
 
@@ -255,6 +252,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
                 }
                 .padding(.vertical, 12)
             }
+            .id("\(snapshot.connection.generation).setting.\(descriptor.id)")
         }
     }
 
@@ -274,6 +272,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
                 }
                 .padding(.vertical, 12)
             }
+            .id("\(snapshot.connection.generation).action.\(descriptor.id)")
         }
     }
 }
@@ -440,29 +439,30 @@ private struct DeviceSettingRow: View {
             } else {
                 switch descriptor.control {
                 case .boolean:
-                    ViewThatFits(in: .horizontal) {
-                        if !dynamicTypeSize.isAccessibilitySize {
-                            HStack(spacing: 12) {
-                                titleAndValue.fixedSize(horizontal: true, vertical: false)
-                                Spacer(minLength: 0)
-                                booleanButtons
-                            }
-                        }
+                    if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 8) {
                             titleAndValue
                             booleanButtons
                         }
+                    } else {
+                        HStack(spacing: 12) {
+                            titleAndValue
+                            Spacer(minLength: 0)
+                            booleanButtons
+                        }
                     }
                 case .choices:
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            title.fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 8)
-                            choicePicker
-                        }
-                        VStack(alignment: .leading) {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 8) {
                             title
                             choicePicker
+                        }
+                    } else {
+                        HStack(spacing: 12) {
+                            title
+                            Spacer(minLength: 8)
+                            choicePicker
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                     applyButton
@@ -710,20 +710,53 @@ private struct DeviceSettingRow: View {
     }
 
     @ViewBuilder private var applyButton: some View {
-        if editing.canApply(state) {
-            HorizonPrimaryButton(
-                reviewHandler == nil
-                    ? localizedAppText("controls.apply")
-                    : controlsLocalizedFallback("controls.review.cta", fallback: "Review change")
-            ) {
-                guard let draft else { return }
-                send(draft)
+        let showApply = editing.canApply(state)
+        let showDiscard = draft != nil
+        if showApply || showDiscard {
+            HStack(spacing: 10) {
+                if showApply {
+                    Button {
+                        guard let draft else { return }
+                        send(draft)
+                    } label: {
+                        Text(
+                            reviewHandler == nil
+                                ? localizedAppText("controls.apply")
+                                : controlsLocalizedFallback("controls.review.cta", fallback: "Review change")
+                        )
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(RideHorizonTheme.bannerInk)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(RideHorizonTheme.peach, in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        localizedAppText("controls.apply.accessibility", localizedAppText(descriptor.labelKey))
+                    )
+                    .accessibilityValue(displayedValue)
+                    .accessibilityIdentifier("settings.apply.\(descriptor.id)")
+                }
+                if showDiscard {
+                    Button {
+                        editing.edit(nil)
+                    } label: {
+                        Text(controlsLocalizedFallback("controls.discard", fallback: "Discard"))
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(RideHorizonTheme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(
+                                RideHorizonTheme.secondaryButtonFill,
+                                in: RoundedRectangle(cornerRadius: 12)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(controlsLocalizedFallback("controls.discard", fallback: "Discard"))
+                    .accessibilityValue(displayedValue)
+                    .accessibilityIdentifier("settings.discard.\(descriptor.id)")
+                }
             }
-            .accessibilityLabel(
-                localizedAppText("controls.apply.accessibility", localizedAppText(descriptor.labelKey))
-            )
-            .accessibilityValue(displayedValue)
-            .accessibilityIdentifier("settings.apply.\(descriptor.id)")
         }
     }
 

@@ -73,7 +73,7 @@ import uniffi.cutout_mobile_ffi.mobileSettingStepNumber
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import java.util.Locale
 
-/** Android presentation of the Rust-owned Tune & settings catalog with Horizon search and review flow. */
+/** Android presentation of the Rust-owned Tune & settings catalog with Horizon search and inline edit flow. */
 class SettingsPanel(
     context: Context,
     private val ownerLifetimeId: String,
@@ -99,12 +99,6 @@ class SettingsPanel(
         data object Root : TuneRoute
         data class Group(val title: String, val filterGroups: Set<MobileSettingGroupDto>) : TuneRoute
         data class SettingEdit(val id: MobileSettingIdDto, val returnRoute: TuneRoute) : TuneRoute
-        data class SettingReview(
-            val id: MobileSettingIdDto,
-            val draft: MobileSettingValueDto,
-            val attempt: MobileConnectionAttemptTokenDto?,
-            val returnRoute: TuneRoute,
-        ) : TuneRoute
         data object BatterySetup : TuneRoute
     }
 
@@ -458,14 +452,9 @@ class SettingsPanel(
         }
     }
 
-    /** Handles Android Back across Review -> Edit -> Group -> Root (and Drivetrain review). */
+    /** Handles Android Back across Edit -> Group -> Root (and Drivetrain review). */
     fun handleBack(): Boolean {
         when (val current = route) {
-            is TuneRoute.SettingReview -> {
-                route = TuneRoute.SettingEdit(current.id, current.returnRoute)
-                renderSubpage()
-                return true
-            }
             is TuneRoute.SettingEdit -> {
                 route = current.returnRoute
                 showCurrentRouteAndRestoreScroll()
@@ -595,7 +584,7 @@ class SettingsPanel(
         val attemptChanged = renderedGeneration != snapshot.connection.generation || renderedToken != token
 
         if (attemptChanged) {
-            // Switching or replacing vehicles invalidates any in-flight drill-down or review step.
+            // Switching or replacing vehicles invalidates any in-flight drill-down or edit step.
             route = TuneRoute.Root
         }
 
@@ -907,7 +896,6 @@ class SettingsPanel(
             TuneRoute.Root -> savedRootScrollY = scrollY
             is TuneRoute.Group -> savedGroupScrollY = scrollY
             is TuneRoute.SettingEdit,
-            is TuneRoute.SettingReview,
             TuneRoute.BatterySetup,
             -> Unit
         }
@@ -931,7 +919,6 @@ class SettingsPanel(
             TuneRoute.Root -> savedRootScrollY
             is TuneRoute.Group -> savedGroupScrollY
             is TuneRoute.SettingEdit,
-            is TuneRoute.SettingReview,
             TuneRoute.BatterySetup,
             -> 0
         }
@@ -1029,7 +1016,6 @@ class SettingsPanel(
             TuneRoute.Root -> Unit
             is TuneRoute.Group -> renderGroupSubpage(current)
             is TuneRoute.SettingEdit -> renderSettingEditSubpage(current)
-            is TuneRoute.SettingReview -> renderSettingReviewSubpage(current)
             TuneRoute.BatterySetup -> {
                 batterySetupPanel.bind(
                     currentBatteryToken,
@@ -1063,6 +1049,16 @@ class SettingsPanel(
                 resolveString(context, "tune_waiting_for_data", "Waiting for data")
             }
             valueView.setTextColor(HorizonChromeColors.PEACH)
+            val canEdit = row.isInteractableNow() && row.descriptor.access == MobileSettingAccessDto.WRITABLE
+            val hasUnsentDraft = row.hasUnsentDraft()
+            subpageView.findViewWithTag<View>("settings.detail.apply")?.let { apply ->
+                apply.isEnabled = canEdit
+                apply.alpha = if (canEdit) 1f else 0.5f
+            }
+            subpageView.findViewWithTag<View>("settings.detail.discard")?.let { discard ->
+                discard.isEnabled = hasUnsentDraft
+                discard.alpha = if (hasUnsentDraft) 1f else 0.5f
+            }
         }
     }
 
@@ -1237,19 +1233,79 @@ class SettingsPanel(
         content.addView(ui.space(16))
 
         val canEdit = row.isInteractableNow() && descriptor.access == MobileSettingAccessDto.WRITABLE
+        val editable = descriptor.access == MobileSettingAccessDto.WRITABLE &&
+            descriptor.control !is MobileSettingControlDto.ReadOnly
+        val errorView = ui.text("", 14f, color = ui.red).apply {
+            tag = "settings.detail.error"
+            visibility = View.GONE
+        }
+        val applyButton = if (editable) {
+            HorizonScreenChrome.buildPrimaryButton(
+                context,
+                context.getString(R.string.apply),
+                "settings.detail.apply",
+            ) {
+                val attempt = renderedToken
+                if (attempt == null || !row.isInteractableNow()) {
+                    errorView.text = context.getString(R.string.settings_stale_attempt)
+                    errorView.visibility = View.VISIBLE
+                    return@buildPrimaryButton
+                }
+                val draft = row.currentDraft()
+                    ?: row.currentSnapshot()?.current?.takeIf { !row.hasInvalidNumericInput() }
+                if (row.hasInvalidNumericInput() || draft == null) {
+                    errorView.text = context.getString(R.string.invalid_number)
+                    errorView.visibility = View.VISIBLE
+                    return@buildPrimaryButton
+                }
+                if (!row.submitFromDetail(attempt, draft)) {
+                    val message = row.currentFailure()
+                    if (message != null) {
+                        errorView.text = message
+                        errorView.visibility = View.VISIBLE
+                    }
+                    return@buildPrimaryButton
+                }
+                route = editRoute.returnRoute
+                showCurrentRouteAndRestoreScroll()
+            }
+        } else {
+            null
+        }
+        val discardButton = if (editable) {
+            HorizonScreenChrome.buildSecondaryButton(
+                context,
+                context.getString(R.string.tune_discard),
+                "settings.detail.discard",
+            ) {
+                row.discardDraftFromDetail()
+                renderSubpage()
+            }
+        } else {
+            null
+        }
+        fun syncDetailActions() {
+            val hasUnsentDraft = row.hasUnsentDraft()
+            applyButton?.isEnabled = canEdit
+            applyButton?.alpha = if (canEdit) 1f else 0.5f
+            discardButton?.isEnabled = hasUnsentDraft
+            discardButton?.alpha = if (hasUnsentDraft) 1f else 0.5f
+            errorView.visibility = View.GONE
+        }
+
         when (val shape = descriptor.control) {
             is MobileSettingControlDto.ReadOnly -> {
                 content.addView(ui.row().apply {
                     minimumHeight = ui.dp(50)
                     setPadding(0, ui.dp(12), 0, ui.dp(12))
                     foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-                    addView(ui.text("Access", 15.5f, color = HorizonChromeColors.INK), LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(ui.text("Access", 15.5f, color = HorizonChromeColors.INK), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                     addView(ui.text(context.getString(R.string.read_only), 15.5f, true, HorizonChromeColors.PEACH))
-                }, LinearLayout.LayoutParams(-1, -2))
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 content.addView(ui.space(12))
                 content.addView(
                     HorizonScreenChrome.buildInfoBox(context, "This field is read only for this configuration."),
-                    LinearLayout.LayoutParams(-1, -2),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
             }
             is MobileSettingControlDto.Number -> {
@@ -1285,11 +1341,12 @@ class SettingsPanel(
                             } else {
                                 row.setDraftFromDetail(null, invalid = true)
                             }
+                            syncDetailActions()
                         }
                         override fun afterTextChanged(s: Editable?) = Unit
                     })
                 }
-                content.addView(editBox, LinearLayout.LayoutParams(-1, -2).apply { minimumHeight = ui.dp(48) })
+                content.addView(editBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { minimumHeight = ui.dp(48) })
                 content.addView(ui.space(6))
                 content.addView(ui.text(
                     "${formatQuantity(shape.minimum, shape)} – ${formatQuantity(shape.maximum, shape)}",
@@ -1311,9 +1368,10 @@ class SettingsPanel(
                         foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
                         isClickable = canEdit
                         isEnabled = canEdit
+                        isSelected = picked
                         addView(
                             ui.text(choiceLabel(choice), 16f, picked, if (picked) HorizonChromeColors.PEACH else HorizonChromeColors.INK),
-                            LinearLayout.LayoutParams(0, -2, 1f),
+                            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                         )
                         if (picked) addView(ui.icon(CutoutSymbol.CHECK, HorizonChromeColors.PEACH, 18))
                         setOnClickListener {
@@ -1323,25 +1381,27 @@ class SettingsPanel(
                     }
                     list.addView(item)
                 }
-                content.addView(list, LinearLayout.LayoutParams(-1, -2))
+                content.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
             is MobileSettingControlDto.Boolean -> {
                 val activeVal = ((row.currentDraft() ?: row.currentSnapshot()?.current) as? MobileSettingValueDto.Boolean)?.value
                 val buttons = ui.row()
                 listOf(false to "settings.choice.off", true to "controls.on").forEachIndexed { index, (value, key) ->
-                    val btn = horizonButton(ui.label(key), primary = activeVal == value, minHeightDp = 48) {
+                    val selected = activeVal == value
+                    val btn = horizonButton(ui.label(key), primary = selected, minHeightDp = 48) {
                         row.setDraftFromDetail(MobileSettingValueDto.Boolean(value), invalid = false)
                         renderSubpage()
                     }.apply {
                         tag = "settings.detail.boolean.$value"
                         isEnabled = canEdit
+                        isSelected = selected
                     }
                     buttons.addView(
                         btn,
-                        LinearLayout.LayoutParams(0, -2, 1f).apply { if (index == 0) marginEnd = ui.dp(8) },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (index == 0) marginEnd = ui.dp(8) },
                     )
                 }
-                content.addView(buttons, LinearLayout.LayoutParams(-1, -2))
+                content.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
         }
 
@@ -1354,141 +1414,27 @@ class SettingsPanel(
             content.addView(ui.space(12))
             content.addView(
                 HorizonScreenChrome.buildInfoBox(context, notes.joinToString("\n\n")),
-                LinearLayout.LayoutParams(-1, -2),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
 
-        val errorView = ui.text("", 14f, color = ui.red).apply {
-            tag = "settings.detail.error"
-            visibility = View.GONE
-        }
-        content.addView(errorView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        content.addView(errorView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
         content.addView(ui.space(16))
 
-        if (descriptor.access == MobileSettingAccessDto.WRITABLE && descriptor.control !is MobileSettingControlDto.ReadOnly) {
-            content.addView(
-                HorizonScreenChrome.buildPrimaryButton(
-                    context,
-                    resolveString(context, "tune_review_change", "Review change"),
-                    "settings.detail.review",
-                ) {
-                    val draft = row.currentDraft()
-                        ?: row.currentSnapshot()?.current?.takeIf { !row.hasInvalidNumericInput() }
-                    if (row.hasInvalidNumericInput() || draft == null) {
-                        errorView.text = context.getString(R.string.invalid_number)
-                        errorView.visibility = View.VISIBLE
-                        return@buildPrimaryButton
-                    }
-                    route = TuneRoute.SettingReview(descriptor.id, draft, renderedToken, editRoute.returnRoute)
-                    renderSubpage()
-                }.apply {
-                    isEnabled = canEdit
-                },
-                LinearLayout.LayoutParams(-1, -2),
-            )
+        if (applyButton != null && discardButton != null) {
+            syncDetailActions()
+            content.addView(applyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             content.addView(ui.space(8))
+            content.addView(discardButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        } else {
+            content.addView(
+                HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), "settings.detail.cancel") {
+                    route = editRoute.returnRoute
+                    showCurrentRouteAndRestoreScroll()
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
         }
-        content.addView(
-            HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), "settings.detail.cancel") {
-                row.discardDraftFromDetail()
-                route = editRoute.returnRoute
-                showCurrentRouteAndRestoreScroll()
-            },
-            LinearLayout.LayoutParams(-1, -2),
-        )
-    }
-
-    private fun renderSettingReviewSubpage(reviewRoute: TuneRoute.SettingReview) {
-        val row = rows[reviewRoute.id]
-        val descriptor = row?.descriptor
-        if (row == null || descriptor == null) {
-            route = reviewRoute.returnRoute
-            showCurrentRoute()
-            return
-        }
-        val vehiclePart = vehicleKindLabel(lastIdentity)
-        val groupPart = ui.label(groupKey(descriptor.group))
-        subpageView.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                resolveString(context, "tune_review_change", "Review change"),
-                listOfNotNull(vehiclePart, groupPart).joinToString(" · "),
-                HorizonHeaderStyle.DETAIL,
-                onBack = { handleBack() },
-            ),
-        )
-        val content = ui.column().apply {
-            setPadding(ui.dp(20), ui.dp(10), ui.dp(20), 0)
-        }
-        subpageView.addView(content, LinearLayout.LayoutParams(-1, -2))
-
-        val summaryRow = ui.row().apply {
-            minimumHeight = ui.dp(54)
-            setPadding(0, ui.dp(12), 0, ui.dp(12))
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-            addView(ui.text(ui.label(descriptor.labelKey), 16f, true, HorizonChromeColors.INK), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ui.text(row.formatValue(reviewRoute.draft), 16f, true, HorizonChromeColors.PEACH).apply {
-                tag = "settings.review.proposed-value"
-            })
-        }
-        content.addView(summaryRow, LinearLayout.LayoutParams(-1, -2))
-        content.addView(ui.space(14))
-
-        val reviewNotes = listOfNotNull(
-            resolveString(context, "tune_review_preview_note", "Preview only. No command has been sent."),
-            effectLabel(descriptor.applyEffect),
-        ).joinToString("\n\n")
-        content.addView(HorizonScreenChrome.buildInfoBox(context, reviewNotes), LinearLayout.LayoutParams(-1, -2))
-
-        val errorView = ui.text("", 14f, color = ui.red).apply {
-            tag = "settings.review.error"
-            visibility = View.GONE
-        }
-        content.addView(errorView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
-        content.addView(ui.space(16))
-
-        content.addView(
-            HorizonScreenChrome.buildPrimaryButton(
-                context,
-                resolveString(context, "tune_send_change", "Send change"),
-                "settings.review.confirm",
-            ) {
-                if (reviewRoute.attempt == null || reviewRoute.attempt != renderedToken || !row.isInteractableNow()) {
-                    errorView.text = context.getString(R.string.settings_stale_attempt)
-                    errorView.visibility = View.VISIBLE
-                    return@buildPrimaryButton
-                }
-                row.submitFromReview(reviewRoute.attempt, reviewRoute.draft)
-                route = reviewRoute.returnRoute
-                showCurrentRouteAndRestoreScroll()
-            },
-            LinearLayout.LayoutParams(-1, -2),
-        )
-        content.addView(ui.space(8))
-        content.addView(
-            HorizonScreenChrome.buildSecondaryButton(
-                context,
-                resolveString(context, "tune_edit_value", "Edit value"),
-                "settings.review.edit",
-            ) {
-                route = TuneRoute.SettingEdit(reviewRoute.id, reviewRoute.returnRoute)
-                renderSubpage()
-            },
-            LinearLayout.LayoutParams(-1, -2),
-        )
-        content.addView(ui.space(8))
-        content.addView(
-            HorizonScreenChrome.buildSecondaryButton(
-                context,
-                resolveString(context, "tune_discard_draft", "Discard draft"),
-                "settings.review.discard",
-            ) {
-                row.discardDraftFromDetail()
-                route = reviewRoute.returnRoute
-                showCurrentRouteAndRestoreScroll()
-            },
-            LinearLayout.LayoutParams(-1, -2),
-        )
     }
 
     private fun horizonButton(title: String, primary: Boolean, minHeightDp: Int = 44, onClick: () -> Unit): Button =
@@ -1703,7 +1649,7 @@ class SettingsPanel(
         private var choiceButton: TextView? = null
         private val booleanButtons = mutableListOf<Button>()
         private var applyButton: Button? = null
-        private var reviewButton: Button? = null
+        private var editButton: Button? = null
         private var decrementButton: TextView? = null
         private var incrementButton: TextView? = null
         private var choicePopup: PopupMenu? = null
@@ -1744,7 +1690,9 @@ class SettingsPanel(
 
         fun currentSnapshot(): MobileSettingSnapshotDto? = state
         fun currentDraft(): MobileSettingValueDto? = draft
+        fun currentFailure(): String? = failure
         fun hasInvalidNumericInput(): Boolean = invalidNumericInput
+        fun hasUnsentDraft(): Boolean = invalidNumericInput || (draft != null && draft != state?.current)
         fun isInteractableNow(): Boolean = interactable
         fun formatValue(value: MobileSettingValueDto?): String = valueText(value)
         fun currentSummaryText(): String = valueText(state?.current)
@@ -1778,15 +1726,15 @@ class SettingsPanel(
             updateFeedback()
         }
 
-        fun submitFromReview(attempt: MobileConnectionAttemptTokenDto, value: MobileSettingValueDto) {
-            if (attempt != boundAttempt || attempt != renderedToken || !interactable) {
+        fun submitFromDetail(attempt: MobileConnectionAttemptTokenDto?, value: MobileSettingValueDto): Boolean {
+            if (attempt == null || attempt != boundAttempt || attempt != renderedToken || !interactable) {
                 failure = context.getString(R.string.settings_stale_attempt)
                 updateFeedback()
-                return
+                return false
             }
             invalidNumericInput = false
             draft = value
-            send(value)
+            return send(value)
         }
 
         fun render(next: MobileSettingSnapshotDto?, attempt: MobileConnectionAttemptTokenDto?, enabled: Boolean) {
@@ -1833,13 +1781,13 @@ class SettingsPanel(
                         gravity = Gravity.END
                         setPadding(0, ui.dp(8), 0, 0)
                     }
-                    val review = horizonButton(resolveString(context, "tune_review_change", "Review change"), primary = false, minHeightDp = 42) {
+                    val edit = horizonButton(context.getString(R.string.tune_edit_value), primary = false, minHeightDp = 42) {
                         openSettingEdit(descriptor.id)
                     }.apply {
                         tag = "settings.open-detail.${descriptor.id}"
                     }
-                    reviewButton = review
-                    buttons.addView(review, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
+                    editButton = edit
+                    buttons.addView(edit, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
                     val apply = horizonButton(ui.label("controls.apply"), primary = true, minHeightDp = 42) {
                         draft?.let { send(it) }
                     }.apply {
@@ -2021,13 +1969,13 @@ class SettingsPanel(
                     contentDescription = formatLabel("controls.disable.accessibility", ui.label(descriptor.labelKey))
                 }, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
             }
-            val review = horizonButton(resolveString(context, "tune_review_change", "Review change"), primary = false, minHeightDp = 42) {
+            val edit = horizonButton(context.getString(R.string.tune_edit_value), primary = false, minHeightDp = 42) {
                 openSettingEdit(descriptor.id)
             }.apply {
                 tag = "settings.open-detail.${descriptor.id}"
             }
-            reviewButton = review
-            buttons.addView(review, LayoutParams(-2, -2).apply { marginEnd = ui.dp(8) })
+            editButton = edit
+            buttons.addView(edit, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
             val apply = horizonButton(ui.label("controls.apply"), primary = true, minHeightDp = 42) {
                 draft?.let { send(it) }
             }.apply {
@@ -2113,19 +2061,20 @@ class SettingsPanel(
             updateFeedback()
         }
 
-        private fun send(value: MobileSettingValueDto) {
+        private fun send(value: MobileSettingValueDto): Boolean {
             val original = boundAttempt
             if (original == null || !interactable || original != renderedToken || original != stateAttempt()) {
                 failure = context.getString(R.string.settings_stale_attempt)
                 updateFeedback()
-                return
+                return false
             }
-            if (pendingLocalSubmission && submitted == value) return
+            if (pendingLocalSubmission && submitted == value) return false
             if (invalidNumericInput) {
                 failure = context.getString(R.string.invalid_number)
                 updateFeedback()
-                return
+                return false
             }
+            var accepted = false
             try {
                 var refused = false
                 val requestIdBeforeSubmit = state?.requestId
@@ -2144,6 +2093,7 @@ class SettingsPanel(
                     pendingLocalSubmission = !alreadyObserved
                     priorRequestId = requestIdBeforeSubmit
                     failure = null
+                    accepted = true
                 }
             } catch (_: Exception) {
                 submitted = null
@@ -2152,6 +2102,7 @@ class SettingsPanel(
             }
             updateSummary()
             updateFeedback()
+            return accepted
         }
 
         fun saveUiState(): Bundle? {
@@ -2340,7 +2291,7 @@ class SettingsPanel(
                 state?.transport == MobileSettingTransportStatusDto.REJECTED
             applyButton?.visibility = if (changed) View.VISIBLE else View.GONE
             applyButton?.isEnabled = interactable && changed && !pendingLocalSubmission && (draft != submitted || retryable)
-            reviewButton?.isEnabled = interactable
+            editButton?.isEnabled = interactable
         }
 
         private fun updateFeedback() {

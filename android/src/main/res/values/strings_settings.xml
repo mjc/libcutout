@@ -43,11 +43,8 @@
     <string name="tune_waiting_for_data">Waiting for data</string>
     <string name="tune_new_value">New value</string>
     <string name="tune_new_value_unit">New value (%1$s)</string>
-    <string name="tune_review_change">Review change</string>
-    <string name="tune_review_preview_note">Preview only. No command has been sent.</string>
-    <string name="tune_send_change">Send change</string>
     <string name="tune_edit_value">Edit value</string>
-    <string name="tune_discard_draft">Discard draft</string>
+    <string name="tune_discard">Discard</string>
     <string name="vesc_drivetrain_local_profile">Local profile</string>
     <string name="vesc_drivetrain_phone_impact">These values affect speed and distance on this phone.</string>
     <string name="vesc_drivetrain_review_changes">Review changes</string>

@@ -74,7 +74,9 @@ public struct HorizonScreenHeader<Trailing: View>: View {
         .background {
             GeometryReader { proxy in
                 ZStack {
-                    RideHorizonBackdrop().opacity(isRoot ? 1 : 0.78)
+                    RideHorizonBackdrop()
+                        .opacity(isRoot ? 1 : 0.78)
+                        .drawingGroup()
                     LinearGradient(
                         colors: [
                             .clear,

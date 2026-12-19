@@ -494,6 +494,7 @@ struct DeviceTuneRouteView: View {
     let submitSetting: (ConnectionAttemptToken, DeviceSettingID, DeviceSettingValue) throws -> Void
     let submitAction: (ConnectionAttemptToken, DeviceActionID) throws -> Void
     var onOpenGarage: (() -> Void)? = nil
+    var reviewBeforeSubmit: Bool = false
     @State private var drivetrainEditor: VescDrivetrainEditor?
     @State private var vehicleKindChoice: VehicleKindChoice?
     @State private var showsDisplaySettings = false
@@ -509,58 +510,6 @@ struct DeviceTuneRouteView: View {
             guard current?.id == id else { return }
             current = nil
         }
-    }
-
-    private var isBoardVehicle: Bool {
-        opensBoardRideShell(
-            route: model.device.selectedConnectionRoute,
-            protocolFamily: model.device.selectedProtocolFamily
-        )
-    }
-
-    private var showsBatteryPackRow: Bool {
-        !isBoardVehicle || model.bmsSnapshot != nil
-    }
-
-    private var showsVescDebugRow: Bool {
-        isBoardVehicle
-    }
-
-    private var batteryPackSummary: String {
-        guard let snapshot = model.bmsSnapshot else {
-            return localizedAppText("bms.pack.waiting.title")
-        }
-        var parts = [String]()
-        if let energy = snapshot.energyPercent {
-            parts.append("\(energy.value)%")
-        }
-        if !snapshot.groups.isEmpty {
-            parts.append(localizedAppText("tune.pack.group_voltages"))
-        } else if let voltage = snapshot.voltage {
-            parts.append(
-                "\(RideUnits.voltageText(millivolts: voltage.value, fractionDigits: 1)) \(RideUnits.voltageUnit)")
-        }
-        return parts.isEmpty ? localizedAppText("bms.pack.waiting.title") : parts.joined(separator: " · ")
-    }
-
-    private var phoneAlarmSummary: String {
-        guard let settings = model.phoneAlarmSettings else {
-            return localizedAppText("phone_alarm.summary_unavailable")
-        }
-        guard settings.enabled else {
-            return localizedAppText("watch.off")
-        }
-        return localizedAppText(
-            "phone_alarm.summary_duty_headroom",
-            Int64(settings.pwmDutyPercent),
-            Int64(settings.pwmHeadroomPercent)
-        )
-    }
-
-    private var rideDisplaySummary: String {
-        let style = RideDisplayPreferencesCatalog.title(for: model.rideDisplayPreferences.faceStyle)
-        let thresholdPercent = max(5, min(50, Int(model.rideDisplayPreferences.alarmHeadroomPermille / 10)))
-        return localizedAppText("tune.ride_display.summary", style, Int64(thresholdPercent))
     }
 
     private var vehicleSubtitle: String? {
@@ -607,10 +556,10 @@ struct DeviceTuneRouteView: View {
                     vehicleName: model.selectedRideTitle,
                     vehicleKind: model.currentCockpitVehicleKind,
                     showsHeaderTitle: false,
-                    reviewBeforeSubmit: true,
+                    reviewBeforeSubmit: reviewBeforeSubmit,
                     submitSetting: submitSetting,
                     submitAction: submitAction
-                ) { additionalControls }
+                ) { additionalControlsView }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -622,7 +571,7 @@ struct DeviceTuneRouteView: View {
                         }
                         HorizonInfoBox(localizedAppText("controls.empty.explanation"))
                             .accessibilityIdentifier("settings.empty")
-                        additionalControls
+                        additionalControlsView
                     }
                     .padding(24)
                 }
@@ -696,78 +645,151 @@ struct DeviceTuneRouteView: View {
         }
     }
 
-    @ViewBuilder
-    private var additionalControls: some View {
-        if showsBatteryPackRow {
-            NavigationLink(value: CutoutAppRoute.eucPack(.root)) {
-                tuneNavigationRow(
-                    title: localizedAppText("bms.pack.screen_title"),
-                    subtitle: batteryPackSummary,
-                    systemImage: "battery.100percent"
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("tune.open-pack")
-        }
+    private var additionalControlsView: some View {
+        TuneAdditionalControlsView(
+            model: model,
+            onOpenDrivetrainEditor: { drivetrainEditor = $0 },
+            onOpenVehicleKindChoice: { vehicleKindChoice = $0 },
+            onOpenBatterySetup: { batterySetupToken = $0 },
+            onOpenDisplaySettings: { showsDisplaySettings = true },
+            onOpenPhoneDriveSettings: { showsPhoneDriveSettings = true }
+        )
+    }
+}
 
-        if model.phase == .live, let editor = model.makeVescDrivetrainEditor() {
-            Button {
-                drivetrainEditor = editor
-            } label: {
-                tuneNavigationRow(
-                    title: localizedAppText("vesc.drivetrain.title"),
-                    subtitle: nil,
-                    systemImage: "gearshape"
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("vesc.drivetrain.open")
-        }
+private struct TuneAdditionalControlsView: View {
+    let model: CutoutAppModel
+    let onOpenDrivetrainEditor: (VescDrivetrainEditor) -> Void
+    let onOpenVehicleKindChoice: (DeviceTuneRouteView.VehicleKindChoice) -> Void
+    let onOpenBatterySetup: (ConnectionAttemptToken) -> Void
+    let onOpenDisplaySettings: () -> Void
+    let onOpenPhoneDriveSettings: () -> Void
 
-        if let token = model.device.editableVehicleKindToken,
-            let kind = model.device.deviceSessionSnapshot?.identity?.vehicleKind
-        {
-            Button {
-                vehicleKindChoice = VehicleKindChoice(token: token, kind: kind)
-            } label: {
-                tuneNavigationRow(
-                    title: localizedAppText("device.type.edit"),
-                    subtitle: vescVehicleKindText(kind),
-                    systemImage: "tag")
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("device.type.edit")
-        }
+    private var isBoardVehicle: Bool {
+        opensBoardRideShell(
+            route: model.device.selectedConnectionRoute,
+            protocolFamily: model.device.selectedProtocolFamily
+        )
+    }
 
-        if model.phoneDrive.canPresentSettings {
-            Button {
-                if model.phoneDrive.presentSettings() {
-                    showsPhoneDriveSettings = true
+    private var showsBatteryPackRow: Bool {
+        !isBoardVehicle || model.bmsSnapshot != nil
+    }
+
+    private var showsVescDebugRow: Bool {
+        isBoardVehicle
+    }
+
+    private var batteryPackSummary: String {
+        guard let snapshot = model.bmsSnapshot else {
+            return localizedAppText("bms.pack.waiting.title")
+        }
+        var parts = [String]()
+        if let energy = snapshot.energyPercent {
+            parts.append("\(energy.value)%")
+        }
+        if !snapshot.groups.isEmpty {
+            parts.append(localizedAppText("tune.pack.group_voltages"))
+        } else if let voltage = snapshot.voltage {
+            parts.append(
+                "\(RideUnits.voltageText(millivolts: voltage.value, fractionDigits: 1)) \(RideUnits.voltageUnit)")
+        }
+        return parts.isEmpty ? localizedAppText("bms.pack.waiting.title") : parts.joined(separator: " · ")
+    }
+
+    private var phoneAlarmSummary: String {
+        guard let settings = model.phoneAlarmSettings else {
+            return localizedAppText("phone_alarm.summary_unavailable")
+        }
+        guard settings.enabled else {
+            return localizedAppText("watch.off")
+        }
+        return localizedAppText(
+            "phone_alarm.summary_duty_headroom",
+            Int64(settings.pwmDutyPercent),
+            Int64(settings.pwmHeadroomPercent)
+        )
+    }
+
+    private var rideDisplaySummary: String {
+        let style = RideDisplayPreferencesCatalog.title(for: model.rideDisplayPreferences.faceStyle)
+        let thresholdPercent = max(5, min(50, Int(model.rideDisplayPreferences.alarmHeadroomPermille / 10)))
+        return localizedAppText("tune.ride_display.summary", style, Int64(thresholdPercent))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if showsBatteryPackRow {
+                NavigationLink(value: CutoutAppRoute.eucPack(.root)) {
+                    tuneNavigationRow(
+                        title: localizedAppText("bms.pack.screen_title"),
+                        subtitle: batteryPackSummary,
+                        systemImage: "battery.100percent"
+                    )
                 }
-            } label: {
-                tuneNavigationRow(
-                    title: localizedAppText("phone_control.title"),
-                    subtitle: nil,
-                    systemImage: "iphone"
-                )
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tune.open-pack")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("tune.open-phone-control")
-        }
 
-        if showsVescDebugRow {
-            NavigationLink(value: CutoutAppRoute.vescDebug) {
-                tuneNavigationRow(
-                    title: localizedAppText("vesc.debug.title"),
-                    subtitle: nil,
-                    systemImage: "waveform.path.ecg"
-                )
+            if model.phase == .live, let editor = model.makeVescDrivetrainEditor() {
+                Button {
+                    onOpenDrivetrainEditor(editor)
+                } label: {
+                    tuneNavigationRow(
+                        title: localizedAppText("vesc.drivetrain.title"),
+                        subtitle: nil,
+                        systemImage: "gearshape"
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("vesc.drivetrain.open")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("tune.open-vesc-debug")
-        }
 
-        onThisPhoneSection
+            if let token = model.device.editableVehicleKindToken,
+                let kind = model.device.deviceSessionSnapshot?.identity?.vehicleKind
+            {
+                Button {
+                    onOpenVehicleKindChoice(DeviceTuneRouteView.VehicleKindChoice(token: token, kind: kind))
+                } label: {
+                    tuneNavigationRow(
+                        title: localizedAppText("device.type.edit"),
+                        subtitle: vescVehicleKindText(kind),
+                        systemImage: "tag")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("device.type.edit")
+            }
+
+            if model.phoneDrive.canPresentSettings {
+                Button {
+                    if model.phoneDrive.presentSettings() {
+                        onOpenPhoneDriveSettings()
+                    }
+                } label: {
+                    tuneNavigationRow(
+                        title: localizedAppText("phone_control.title"),
+                        subtitle: nil,
+                        systemImage: "iphone"
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tune.open-phone-control")
+            }
+
+            if showsVescDebugRow {
+                NavigationLink(value: CutoutAppRoute.vescDebug) {
+                    tuneNavigationRow(
+                        title: localizedAppText("vesc.debug.title"),
+                        subtitle: nil,
+                        systemImage: "waveform.path.ecg"
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tune.open-vesc-debug")
+            }
+
+            onThisPhoneSection
+        }
     }
 
     private var onThisPhoneSection: some View {
@@ -779,7 +801,7 @@ struct DeviceTuneRouteView: View {
                 model.device.deviceSessionSnapshot?.identity != nil
             {
                 Button {
-                    batterySetupToken = token
+                    onOpenBatterySetup(token)
                 } label: {
                     tuneNavigationRow(
                         title: localizedAppText("battery.setup.title"),
@@ -804,7 +826,7 @@ struct DeviceTuneRouteView: View {
             .accessibilityIdentifier("settings.open-alarms")
 
             Button {
-                showsDisplaySettings = true
+                onOpenDisplaySettings()
             } label: {
                 tuneNavigationRow(
                     title: pevLocalizedText("ride.display.title"),
