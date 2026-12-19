@@ -93,6 +93,11 @@ android {
         ndk { abiFilters += nativeAbi }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    buildTypes {
+        release {
+            resValue("string", "app_name", "CutOut PEV")
+        }
+    }
     sourceSets["main"].apply {
         kotlin.directories += repository.resolve("target/uniffi-smoke/kotlin").path
         jniLibs.directories += repository.resolve("target/android-tests/jniLibs").path
