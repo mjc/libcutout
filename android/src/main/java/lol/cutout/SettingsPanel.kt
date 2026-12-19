@@ -267,6 +267,8 @@ class SettingsPanel(
     private var descriptorKey: List<String> = emptyList()
     private var actionDescriptorKey: List<String> = emptyList()
     private var pendingUiState: Bundle? = null
+    private var pendingBatterySetupRoute = false
+    private var pendingBatterySetupToken: MobileConnectionAttemptTokenDto? = null
     private val rows = linkedMapOf<MobileSettingIdDto, SettingRow>()
     private val actionRows = linkedMapOf<MobileDeviceActionIdDto, ActionRow>()
 
@@ -505,6 +507,15 @@ class SettingsPanel(
             lastBatteryEstimatorProjection,
             lastBatteryEstimatorPreferences,
         )
+        if (pendingBatterySetupRoute && verifiedToken != null) {
+            val matchesPending = pendingBatterySetupToken == verifiedToken
+            pendingBatterySetupRoute = false
+            pendingBatterySetupToken = null
+            if (matchesPending) {
+                route = TuneRoute.BatterySetup
+                showCurrentRoute()
+            }
+        }
         batterySetupRow.visibility = if (verifiedToken != null) View.VISIBLE else View.GONE
         batterySetupSubtitle.text = batterySetupSummary(presentation.batterySetup)
         renderVehicleSetup(presentation)
@@ -561,8 +572,11 @@ class SettingsPanel(
     fun render(snapshot: MobileSettingsDto?) {
         lastSnapshot = snapshot
         if (snapshot == null) {
-            if (renderedGeneration != null) {
+            if (renderedGeneration != null || renderedToken != null) {
                 route = TuneRoute.Root
+                pendingBatterySetupRoute = false
+                pendingBatterySetupToken = null
+                clearSearchQuery()
                 rebuild(emptyList(), emptyList(), null)
             }
             emptyMessage.text = ui.label("settings.readback.unavailable")
@@ -582,10 +596,16 @@ class SettingsPanel(
         val token = snapshot.connection.token
         val stableToken = token != null && token.generation == snapshot.connection.generation
         val attemptChanged = renderedGeneration != snapshot.connection.generation || renderedToken != token
+        val hadPreviousConnection = renderedGeneration != null || renderedToken != null
 
         if (attemptChanged) {
             // Switching or replacing vehicles invalidates any in-flight drill-down or edit step.
             route = TuneRoute.Root
+            pendingBatterySetupRoute = false
+            pendingBatterySetupToken = null
+            if (hadPreviousConnection) {
+                clearSearchQuery()
+            }
         }
 
         if (attemptChanged || key != descriptorKey || actionKey != actionDescriptorKey) {
@@ -622,8 +642,27 @@ class SettingsPanel(
         putString("attempt.generation", token.generation.toString())
         putString("attempt.platform", token.platformIdentifier)
         putString("attempt.owner", ownerLifetimeId)
+        when (val current = route) {
+            TuneRoute.Root -> putString("route.kind", "root")
+            is TuneRoute.Group -> {
+                putString("route.kind", "group")
+                putString("route.group.title", current.title)
+                putStringArrayList("route.group.filters", ArrayList(current.filterGroups.map { it.name }))
+            }
+            TuneRoute.BatterySetup -> putString("route.kind", "battery_setup")
+            is TuneRoute.SettingEdit -> when (val ret = current.returnRoute) {
+                is TuneRoute.Group -> {
+                    putString("route.kind", "group")
+                    putString("route.group.title", ret.title)
+                    putStringArrayList("route.group.filters", ArrayList(ret.filterGroups.map { it.name }))
+                }
+                TuneRoute.BatterySetup -> putString("route.kind", "battery_setup")
+                TuneRoute.Root, is TuneRoute.SettingEdit -> putString("route.kind", "root")
+            }
+        }
         rows.forEach { (id, row) -> row.saveUiState()?.let { putBundle("row.${id.name}", it) } }
         drivetrain.saveUiState(token)?.let { putBundle("drivetrain", it) }
+        batterySetupPanel.saveUiState()?.let { putBundle("battery.setup", it) }
     }
 
     /** Restore local drafts only after the matching attempt snapshot has arrived. */
@@ -662,6 +701,35 @@ class SettingsPanel(
         if (matches) {
             rows.forEach { (id, row) -> row.restoreUiState(saved.getBundle("row.${id.name}")) }
             drivetrain.restoreUiState(token, saved.getBundle("drivetrain"))
+            batterySetupPanel.restoreUiState(saved.getBundle("battery.setup"))
+            when (saved.getString("route.kind")) {
+                "group" -> {
+                    val title = saved.getString("route.group.title")
+                    val filters = saved.getStringArrayList("route.group.filters")
+                        ?.mapNotNull { name -> runCatching { MobileSettingGroupDto.valueOf(name) }.getOrNull() }
+                        ?.toSet()
+                        .orEmpty()
+                    if (!title.isNullOrBlank() && filters.isNotEmpty()) {
+                        route = TuneRoute.Group(title, filters)
+                        showCurrentRoute()
+                    }
+                }
+                "battery_setup" -> {
+                    if (currentBatteryToken == token) {
+                        route = TuneRoute.BatterySetup
+                        showCurrentRoute()
+                    } else {
+                        pendingBatterySetupRoute = true
+                        pendingBatterySetupToken = token
+                    }
+                }
+            }
+        } else {
+            pendingBatterySetupRoute = false
+            pendingBatterySetupToken = null
+            if (searchQuery.isNotEmpty()) {
+                clearSearchQuery()
+            }
         }
     }
 
@@ -1025,14 +1093,10 @@ class SettingsPanel(
                 )
                 batterySetupPanel.openForCurrentVehicle()
                 (batterySetupPanel.parent as? ViewGroup)?.removeView(batterySetupPanel)
-                val wrapper = ui.column().apply {
-                    setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
-                    addView(
-                        batterySetupPanel,
-                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-                    )
-                }
-                subpageView.addView(wrapper, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                subpageView.addView(
+                    batterySetupPanel,
+                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
             }
         }
     }
@@ -1051,6 +1115,20 @@ class SettingsPanel(
             valueView.setTextColor(HorizonChromeColors.PEACH)
             val canEdit = row.isInteractableNow() && row.descriptor.access == MobileSettingAccessDto.WRITABLE
             val hasUnsentDraft = row.hasUnsentDraft()
+            subpageView.findViewWithTag<EditText>("settings.detail.editor")?.let { editor ->
+                editor.isEnabled = canEdit
+                editor.isFocusable = canEdit
+                editor.isFocusableInTouchMode = canEdit
+                if (!canEdit) editor.clearFocus()
+            }
+            subpageView.findViewWithTag<View>("settings.detail.boolean.false")?.isEnabled = canEdit
+            subpageView.findViewWithTag<View>("settings.detail.boolean.true")?.isEnabled = canEdit
+            (row.descriptor.control as? MobileSettingControlDto.Choices)?.choices?.forEach { choice ->
+                subpageView.findViewWithTag<View>("settings.detail.choice.${choice.id}")?.let { choiceView ->
+                    choiceView.isEnabled = canEdit
+                    choiceView.isClickable = canEdit
+                }
+            }
             subpageView.findViewWithTag<View>("settings.detail.apply")?.let { apply ->
                 apply.isEnabled = canEdit
                 apply.alpha = if (canEdit) 1f else 0.5f
@@ -1285,9 +1363,10 @@ class SettingsPanel(
             null
         }
         fun syncDetailActions() {
+            val canEditNow = row.isInteractableNow() && descriptor.access == MobileSettingAccessDto.WRITABLE
             val hasUnsentDraft = row.hasUnsentDraft()
-            applyButton?.isEnabled = canEdit
-            applyButton?.alpha = if (canEdit) 1f else 0.5f
+            applyButton?.isEnabled = canEditNow
+            applyButton?.alpha = if (canEditNow) 1f else 0.5f
             discardButton?.isEnabled = hasUnsentDraft
             discardButton?.alpha = if (hasUnsentDraft) 1f else 0.5f
             errorView.visibility = View.GONE
@@ -1485,12 +1564,23 @@ class SettingsPanel(
         addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16))
         isClickable = true
         isFocusable = true
-        contentDescription = title
+        fun syncContentDescription() {
+            val sub = subtitleView?.text?.toString()?.trim().orEmpty()
+            contentDescription = if (sub.isNotEmpty()) "$title, $sub" else title
+        }
+        syncContentDescription()
+        subtitleView?.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = syncContentDescription()
+        })
         setOnClickListener { onClick() }
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 info.className = Button::class.java.name
+                syncContentDescription()
+                info.contentDescription = contentDescription
             }
         }
     }
@@ -1550,13 +1640,16 @@ class SettingsPanel(
 
         private fun invoke() {
             val attempt = token ?: return
-            if (!interactable || !actionAvailable(descriptor, state)) return
+            if (!interactable || renderedToken != attempt || !actionAvailable(descriptor, state)) return
             submissionFailed = false
             val send = {
-                submitAction(attempt, descriptor.id) {
-                    post {
-                        submissionFailed = true
-                        render(state, token, interactable)
+                if (renderedToken == attempt && token == attempt && interactable && actionAvailable(descriptor, state)) {
+                    submitAction(attempt, descriptor.id) {
+                        post {
+                            if (renderedToken != attempt || token != attempt) return@post
+                            submissionFailed = true
+                            render(state, token, interactable)
+                        }
                     }
                 }
             }
@@ -1834,7 +1927,7 @@ class SettingsPanel(
         }
 
         private fun booleanButton(value: Boolean, into: LinearLayout) {
-            val button = horizonButton(ui.label(if (value) "controls.on" else "settings.choice.off"), primary = false, minHeightDp = 34) {
+            val button = horizonButton(ui.label(if (value) "controls.on" else "settings.choice.off"), primary = false, minHeightDp = 48) {
                 send(MobileSettingValueDto.Boolean(value))
             }.apply {
                 tag = value
@@ -1842,12 +1935,12 @@ class SettingsPanel(
                     "controls.boolean.action", ui.label(descriptor.labelKey),
                     ui.label(if (value) "controls.on" else "settings.choice.off"),
                 )
-                minimumHeight = ui.dp(34)
-                minHeight = ui.dp(34)
+                minimumHeight = ui.dp(48)
+                minHeight = ui.dp(48)
                 setPadding(ui.dp(14), 0, ui.dp(14), 0)
                 background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, 12f)
             }
-            button.layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(34)).apply {
+            button.layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, ui.dp(48)).apply {
                 marginStart = ui.dp(4)
             }
             booleanButtons += button

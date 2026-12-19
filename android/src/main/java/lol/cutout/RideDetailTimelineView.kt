@@ -736,6 +736,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
 
             drawSpeedFill(canvas, geometry.speedSegments, plotBottom)
             drawSeries(canvas, geometry.speedSegments, speedPaint)
+            drawSeries(canvas, geometry.headroomSegments, headroomPaint)
+            drawSeries(canvas, geometry.batterySegments, batteryPaint)
 
             val activeCursor = cursor ?: return
             if (timeline.points.isEmpty() && effectiveDuration == 0uL) return

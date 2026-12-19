@@ -82,6 +82,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     }
 
     private fun publish(presentation: BlePresentation) {
+        if (closed) return
         val snapshot = presentation.telemetry
         val now = SystemClock.elapsedRealtime().toULong()
         val connected = presentation.session?.connection?.let {
@@ -154,6 +155,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             putString("marginSeverity", margin.severity.wireValue())
             putBoolean("showsWarningRing", margin.showsWarningRing)
         }
+        if (closed) return
         val request = PutDataMapRequest.create(RIDE_PATH).apply { dataMap.putAll(data) }
             .asPutDataRequest().setUrgent()
         dataClient.putDataItem(request)
@@ -182,10 +184,14 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     }
 
     private fun sendAlarmMessage(message: DataMap) {
+        if (closed) return
         message.putString("alarmSession", alarmSession)
         val bytes = message.toByteArray()
         Wearable.getNodeClient(context).connectedNodes.addOnSuccessListener { nodes ->
-            nodes.forEach { node -> messageClient.sendMessage(node.id, ALARM_PATH, bytes) }
+            if (closed) return@addOnSuccessListener
+            nodes.forEach { node ->
+                if (!closed) messageClient.sendMessage(node.id, ALARM_PATH, bytes)
+            }
         }
     }
 

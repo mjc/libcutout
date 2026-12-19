@@ -552,7 +552,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
                 val bucket = items.getOrNull(i)
                 val selected = bucket != null && activeWeekIndex == bucket.weekIndex
                 barPaint.color = when {
-                    i == 7 -> 0xFFFFAD83.toInt()
+                    selected || (activeWeekIndex == null && i == 7) -> 0xFFFFAD83.toInt()
                     else -> 0xFF4E3F52.toInt()
                 }
                 canvas.drawRoundRect(rect, radius, radius, barPaint)

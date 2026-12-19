@@ -216,6 +216,9 @@ class RideDashboardView(
     private var horizonSeason = MobileHorizonSeasonDto.SUMMER
     private var horizonSkyTime = MobileHorizonSkyTimeDto.SUNSET
     private var sceneIdentity: String? = null
+    private var lastSceneInk: Int? = null
+    private var lastSceneLogoColor: Int? = null
+    private var lastDemoBannerStyled = false
     private var horizonDisclosureRow: View? = null
     private var horizonDisclosureChevron: TextView? = null
     private var horizonMoreReadingsContainer: LinearLayout? = null
@@ -382,6 +385,13 @@ class RideDashboardView(
         updateHorizonSceneInk()
     }
 
+    private fun resetScenePreferences() {
+        horizonSeason = MobileHorizonSeasonDto.SUMMER
+        horizonSkyTime = MobileHorizonSkyTimeDto.SUNSET
+        horizonBackdropDrawable?.setScene(horizonSeason, horizonSkyTime)
+        updateHorizonSceneInk()
+    }
+
     /** Resets dashboard display preferences to defaults for [vehicleKind] without clearing saved DB state. */
     fun resetDisplayPreferences(vehicleKind: MobileVehicleKindDto = MobileVehicleKindDto.ELECTRIC_UNICYCLE) {
         loadingPreferencesTarget = null
@@ -428,7 +438,11 @@ class RideDashboardView(
                 onLoadFailed?.invoke()
             }
         }
+        val sceneTargetChanged = sceneIdentity != deviceIdentity
         sceneIdentity = deviceIdentity
+        if (sceneTargetChanged) {
+            resetScenePreferences()
+        }
         app.rides.withDatabase({ it.horizonScenePreferences(deviceIdentity) }) { result ->
             if (detachedAfterAttach || sceneIdentity != deviceIdentity) return@withDatabase
             result.onSuccess { applyScenePreferences(it, deviceIdentity) }
@@ -521,6 +535,8 @@ class RideDashboardView(
                     customPreferencesLoaded = false
                     lastDefaultVehicleKind = null
                     lastKnownHorizonTripMm = null
+                    sceneIdentity = token.platformIdentifier
+                    resetScenePreferences()
                 }
             }
             activeTracker
@@ -725,9 +741,8 @@ class RideDashboardView(
             readiness == MobileConnectionReadinessDto.VERIFIED && isStaleTelemetry ->
                 context.getString(R.string.ride_cockpit_telemetry_lost)
             readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null -> when (displayKind) {
-                DisplayKind.EUC, DisplayKind.STANDARD_VESC -> eucStatus(liveSnapshot.operatingState)
+                DisplayKind.EUC, DisplayKind.STANDARD_VESC, DisplayKind.UNKNOWN -> eucStatus(liveSnapshot.operatingState)
                 DisplayKind.VESC -> vescStatus(liveSnapshot)
-                DisplayKind.UNKNOWN -> context.getString(R.string.connected)
             }
             readiness == MobileConnectionReadinessDto.VERIFIED -> ui.label("euc.status.connected")
             readiness == MobileConnectionReadinessDto.RECORD_ONLY -> context.getString(R.string.record_only)
@@ -1026,7 +1041,8 @@ class RideDashboardView(
         val showInstruments = when (classificationRequirement) {
             MobileVehicleClassificationRequirementDto.PENDING,
             MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED -> false
-            MobileVehicleClassificationRequirementDto.RESOLVED, null -> snapshot != null || displayKind != DisplayKind.UNKNOWN
+            MobileVehicleClassificationRequirementDto.RESOLVED, null ->
+                readiness == MobileConnectionReadinessDto.VERIFIED || snapshot != null || displayKind != DisplayKind.UNKNOWN
         }
         val palette = effectivePalette(showInstruments)
         setBackgroundColor(palette.canvas)
@@ -1190,6 +1206,16 @@ class RideDashboardView(
                 }
             }
         }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncHorizonAnimator()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncHorizonAnimator()
     }
 
     override fun onDetachedFromWindow() {
@@ -1389,6 +1415,9 @@ class RideDashboardView(
         demoDropoutButton = null
         demoExitButton = null
         demoParkedButton = null
+        lastSceneInk = null
+        lastSceneLogoColor = null
+        lastDemoBannerStyled = false
 
         val palette = HorizonTokens.PALETTE
         val isDemo = demoState != null
@@ -1588,13 +1617,25 @@ class RideDashboardView(
     }
 
     private fun styleDemoBanner(palette: RideCockpitPalette) {
+        if (demoBannerView == null) return
+        val parkedLabel = context.getString(if (demoState?.parked == true) R.string.demo_parked else R.string.demo_riding)
+        demoParkedButton?.apply {
+            if (text.toString() != parkedLabel) {
+                text = parkedLabel
+            }
+            val expectedDescription = "Vehicle state: $parkedLabel. Tap to change."
+            if (contentDescription?.toString() != expectedDescription) {
+                contentDescription = expectedDescription
+            }
+        }
+        if (lastDemoBannerStyled) return
+        lastDemoBannerStyled = true
         demoBannerView?.background = null
         demoBannerBadgeView?.apply {
             background = cockpitCardDrawable(context, HorizonChromeColors.PEACH, HorizonChromeColors.PEACH, radiusDp = 14f, strokeDp = 0f)
             setTextColor(HorizonChromeColors.BANNER_INK)
         }
         demoParkedButton?.apply {
-            text = context.getString(if (demoState?.parked == true) R.string.demo_parked else R.string.demo_riding)
             setTextColor(HorizonChromeColors.INK)
             background = cockpitCardDrawable(
                 context,
@@ -1603,7 +1644,6 @@ class RideDashboardView(
                 radiusDp = 17f,
                 strokeDp = 1f,
             )
-            contentDescription = "Vehicle state: $text. Tap to change."
         }
         demoDropoutButton?.apply {
             setTextColor(HorizonChromeColors.INK)
@@ -1845,7 +1885,7 @@ class RideDashboardView(
             }.also { speedView = it }
             addView(
                 speed,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = -ui.dp(10)
                 },
             )
@@ -1907,21 +1947,34 @@ class RideDashboardView(
     }
 
     private fun updateHorizonSceneInk() {
-        val backdrop = horizonBackdropDrawable ?: return
-        val ink = backdrop.sceneInk()
-        headingView?.setTextColor(ink)
-        speedView?.setTextColor(ink)
-        horizonUnitView?.setTextColor(ink)
-        horizonStateLabelView?.setTextColor(ink)
-        horizonChargingArcView?.setSceneInk(ink, ink == 0xFF102238.toInt())
-        headingLogoView?.setImageDrawable(HorizonLogoDrawable(if (ink == 0xFF102238.toInt()) ink else backdrop.sceneAccent()))
-        customizeView?.setImageDrawable(HorizonHeaderIconDrawable(HorizonHeaderIconKind.SLIDERS, ink, ui.dp(24)))
-        closeView?.apply {
-            setTextColor(Color.TRANSPARENT)
-            background = LayerDrawable(arrayOf(
-                RippleDrawable(ColorStateList.valueOf(cockpitColorWithAlpha(ink, .13f)), null, null),
-                HorizonHeaderIconDrawable(HorizonHeaderIconKind.CLOSE, ink, ui.dp(24)),
-            ))
+        val backdrop = horizonBackdropDrawable
+        val ink = backdrop?.sceneInk() ?: HorizonTokens.INK
+        val isDay = ink == 0xFF102238.toInt()
+        val logoColor = if (isDay) ink else (backdrop?.sceneAccent() ?: HorizonTokens.PEACH)
+        if (lastSceneInk != ink) {
+            lastSceneInk = ink
+            headingView?.setTextColor(ink)
+            speedView?.setTextColor(ink)
+            horizonUnitView?.setTextColor(ink)
+            horizonStateLabelView?.setTextColor(ink)
+            horizonChargingArcView?.setSceneInk(ink, isDay)
+            val ripple = ColorStateList.valueOf(cockpitColorWithAlpha(ink, .13f))
+            customizeView?.apply {
+                setImageDrawable(HorizonHeaderIconDrawable(HorizonHeaderIconKind.SLIDERS, ink, ui.dp(24)))
+                background = RippleDrawable(ripple, null, null)
+                setPadding(0, 0, 0, 0)
+            }
+            closeView?.apply {
+                setTextColor(Color.TRANSPARENT)
+                background = LayerDrawable(arrayOf(
+                    RippleDrawable(ripple, null, null),
+                    HorizonHeaderIconDrawable(HorizonHeaderIconKind.CLOSE, ink, ui.dp(24)),
+                ))
+            }
+        }
+        if (lastSceneLogoColor != logoColor) {
+            lastSceneLogoColor = logoColor
+            headingLogoView?.setImageDrawable(HorizonLogoDrawable(logoColor))
         }
     }
 
@@ -2220,31 +2273,16 @@ class RideDashboardView(
         headingPillView?.setPadding(0, 0, 0, 0)
         headingLogoView?.visibility = VISIBLE
         headingView?.text = identityTitle
-        headingView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
         headingView?.contentDescription = "$identityTitle, $statusText"
         emptyStatusView?.text = statusText
         emptyStatusView?.setTextColor(HorizonTokens.INK)
-        customizeView?.apply {
-            setImageDrawable(HorizonHeaderIconDrawable(HorizonHeaderIconKind.SLIDERS, horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK, ui.dp(24)))
-            background = RippleDrawable(ColorStateList.valueOf(0x22FFF5E8), null, null)
-            setPadding(0, 0, 0, 0)
-        }
-        closeView?.apply {
-            setTextColor(Color.TRANSPARENT)
-            background = LayerDrawable(
-                arrayOf(
-                    RippleDrawable(ColorStateList.valueOf(0x22FFF5E8), null, null),
-                    HorizonHeaderIconDrawable(HorizonHeaderIconKind.CLOSE, HorizonTokens.INK, ui.dp(24)),
-                ),
-            )
-            contentDescription = context.getString(
-                when {
-                    demoState != null -> R.string.demo_exit_button
-                    active -> R.string.disconnect
-                    else -> R.string.choose_device
-                },
-            )
-        }
+        closeView?.contentDescription = context.getString(
+            when {
+                demoState != null -> R.string.demo_exit_button
+                active -> R.string.disconnect
+                else -> R.string.choose_device
+            },
+        )
         styleDemoBanner(HorizonTokens.PALETTE)
 
         val liveHeadroomPermille = if (headroomFresh) {
@@ -2314,10 +2352,10 @@ class RideDashboardView(
                 identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT,
             hasFootpad = snapshot?.footpad != null,
         )
-        val projectedPowerMw = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
+        val projectedPowerMetric = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
             ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
-            ?.firstOrNull()?.power?.value
-            ?: snapshot?.power?.value?.value
+            ?.firstOrNull()
+        val projectedPowerMw = projectedPowerMetric?.power?.value ?: snapshot?.power?.value?.value
         val opInput = MobileHorizonOperatingInputDto(
             condition = condition,
             vehicleKind = resolvedVehicleKind,
@@ -2374,10 +2412,6 @@ class RideDashboardView(
         horizonUnitView?.visibility = if (effectiveMissing) GONE else VISIBLE
         horizonStateLabelView?.text = if (effectiveMissing) opProjection.displayText else "  ·  ${opProjection.displayText}"
         speedView?.text = speed
-        speedView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
-        horizonUnitView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
-        horizonStateLabelView?.setTextColor(horizonBackdropDrawable?.sceneInk() ?: HorizonTokens.INK)
-        headingLogoView?.setImageDrawable(HorizonLogoDrawable(if (horizonBackdropDrawable?.sceneInk() == 0xFF102238.toInt()) 0xFF102238.toInt() else horizonBackdropDrawable?.sceneAccent() ?: HorizonTokens.PEACH))
         val updateNowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val controllerTemperature = snapshot?.controllerTemperature?.takeIf {
             snapshot?.controllerTemperatureObservedAtMs?.milliseconds?.let { observed -> telemetrySampleIsFresh(observed, updateNowMs) } != false
@@ -2458,9 +2492,23 @@ class RideDashboardView(
         horizonTempValueView?.visibility = if (horizonDriveMode) GONE else VISIBLE
 
         if (horizonDriveMode) {
-            val powerFresh = snapshot?.power?.let {
-                snapshot?.powerObservedAtMs?.milliseconds?.let { observed -> telemetrySampleIsFresh(observed, updateNowMs) } ?: true
-            } ?: true
+            val powerFresh = if (projectedPowerMw == null || snapshot == null) {
+                true
+            } else {
+                val powerTimes = efficiencyInputTimestamps(snapshot, projectedPowerMetric?.source)
+                if (powerTimes != null) {
+                    powerTimes.all { telemetrySampleIsFresh(it, updateNowMs) }
+                } else when (projectedPowerMetric?.source) {
+                    MobileRiderPowerSourceDto.CALCULATED_PACK_CURRENT ->
+                        snapshot.batteryCurrentObservedAtMs?.milliseconds?.let { telemetrySampleIsFresh(it, updateNowMs) } != false &&
+                            snapshot.voltageObservedAtMs?.milliseconds?.let { telemetrySampleIsFresh(it, updateNowMs) } != false
+                    MobileRiderPowerSourceDto.REPORTED,
+                    MobileRiderPowerSourceDto.ESTIMATED,
+                    MobileRiderPowerSourceDto.CALCULATED,
+                    null,
+                    -> snapshot.powerObservedAtMs?.milliseconds?.let { telemetrySampleIsFresh(it, updateNowMs) } != false
+                }
+            }
             val speedFresh = snapshot?.speed?.let {
                 snapshot?.speedObservedAtMs?.milliseconds?.let { observed -> telemetrySampleIsFresh(observed, updateNowMs) } ?: true
             } ?: true
@@ -2552,7 +2600,8 @@ class RideDashboardView(
     }
 
     private fun syncHorizonAnimator() {
-        val canAnimate = isAttachedToWindow && horizonBackdropDrawable != null && !horizonAnimationStale &&
+        val canAnimate = isAttachedToWindow && isShown && windowVisibility == View.VISIBLE &&
+            horizonBackdropDrawable != null && !horizonAnimationStale &&
             android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && ValueAnimator.areAnimatorsEnabled()
         if (!canAnimate) {
             horizonAnimator?.takeIf { it.isStarted && !it.isPaused }?.pause()

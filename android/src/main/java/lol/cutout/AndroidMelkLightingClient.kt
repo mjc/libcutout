@@ -50,7 +50,10 @@ import uniffi.cutout_mobile_ffi.mobileMelkLightingCapabilitiesFingerprint
 import uniffi.cutout_mobile_ffi.mobileMelkCommandStatus
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 data class LightingPresentation(
     val snapshot: MobileMelkLightingSessionSnapshotDto,
@@ -275,15 +278,45 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     fun stopMusic() = applyPlayback(MobileLightingPlaybackDto.Solid)
     fun setSchedule(schedule: MobileMelkScheduleDto, clock: MobileMelkClockDto): Boolean {
         if (closed.get()) return false
-        val accepted = core.setSchedule(schedule, clock)
-        if (accepted) {
-            postOnOwner {
+        val runOnOwner = {
+            val accepted = core.setSchedule(schedule, clock)
+            if (accepted) {
                 core.flushWrites(activeGatt != null)
                 execute(core.drainActions())
                 publish()
             }
+            accepted
         }
-        return accepted
+        if (Looper.myLooper() == thread.looper) return runOnOwner()
+        val latch = CountDownLatch(1)
+        val outcome = AtomicReference<Result<Boolean>>()
+        val posted = owner.post {
+            if (closed.get()) {
+                outcome.set(Result.success(false))
+                latch.countDown()
+                return@post
+            }
+            outcome.set(
+                try {
+                    Result.success(runOnOwner())
+                } catch (error: Exception) {
+                    Result.failure(error)
+                },
+            )
+            latch.countDown()
+        }
+        if (!posted) return false
+        val completed = try {
+            latch.await(SCHEDULE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+        }
+        if (!completed) {
+            Log.w(TAG, "Timed out waiting for lighting schedule command")
+            return false
+        }
+        return outcome.get()?.getOrThrow() ?: false
     }
     fun savePreset(name: String) {
         postOnOwner {
@@ -402,6 +435,14 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     }
     private fun hasPermissions() = context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
         context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    private fun safeDeviceName(device: BluetoothDevice?): String? {
+        if (device == null || !hasPermissions()) return null
+        return try {
+            device.name
+        } catch (_: SecurityException) {
+            null
+        }
+    }
     private fun adapterEnabled() = hasPermissions() && runCatching { manager.adapter?.isEnabled == true }.getOrDefault(false)
 
     private fun handle(event: MobileMelkLightingSessionEventDto) {
@@ -462,7 +503,7 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
                                 characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0,
                                 characteristic.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0)
                         }
-                        handle(MobileMelkLightingSessionEventDto.CharacteristicsDiscovered(activeGatt?.device?.name, action.service, evidence, null))
+                        handle(MobileMelkLightingSessionEventDto.CharacteristicsDiscovered(safeDeviceName(activeGatt?.device), action.service, evidence, null))
                     }
                 }
                 is MobileMelkLightingSessionActionDto.Subscribe -> subscribe(action.platformIdentifier, action.characteristic)
@@ -482,7 +523,7 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
             override fun onScanResult(type: Int, result: ScanResult) = accept(result)
             override fun onBatchScanResults(results: MutableList<ScanResult>) = results.forEach(::accept)
             private fun accept(result: ScanResult) {
-                val dev = result.device; val id = dev.address; val name = result.scanRecord?.deviceName ?: dev.name
+                val dev = result.device; val id = dev.address; val name = result.scanRecord?.deviceName ?: safeDeviceName(dev)
                 postOnOwner {
                     if (scanCallback !== this || !hasPermissions()) return@postOnOwner
                     candidates[id] = dev to MobileMelkLightingSessionCandidateDto(id, name, result.rssi)
@@ -500,8 +541,9 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         if (!hasPermissions()) { handle(MobileMelkLightingSessionEventDto.RestoreUnavailable); return }
         val device = resolveDevice(identifier)
         if (device == null) { handle(MobileMelkLightingSessionEventDto.RestoreUnavailable); return }
-        candidates[identifier] = device to MobileMelkLightingSessionCandidateDto(identifier, device.name, Int.MIN_VALUE)
-        handle(MobileMelkLightingSessionEventDto.Restored(device.name, identifier, false, false))
+        val deviceName = safeDeviceName(device)
+        candidates[identifier] = device to MobileMelkLightingSessionCandidateDto(identifier, deviceName, Int.MIN_VALUE)
+        handle(MobileMelkLightingSessionEventDto.Restored(deviceName, identifier, false, false))
     }
     private fun connect(identifier: String) {
         if (!hasPermissions()) { handle(MobileMelkLightingSessionEventDto.ConnectFailed("Bluetooth permission is unavailable")); return }
@@ -529,7 +571,7 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
                     }
                 }
             } else if (newState == BluetoothProfile.STATE_CONNECTED) deliver(gatt,
-                MobileMelkLightingSessionEventDto.Connected(gatt.device.name, identifier))
+                MobileMelkLightingSessionEventDto.Connected(safeDeviceName(gatt.device), identifier))
         }
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             val services = if (status == BluetoothGatt.GATT_SUCCESS) gatt.services.map { it.uuid.toDto() } else emptyList()
@@ -639,7 +681,10 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         publish(error = error?.message?.takeIf { it.isNotBlank() } ?: message)
     }
 
-    companion object { private const val TAG = "CutoutLighting" }
+    companion object {
+        private const val TAG = "CutoutLighting"
+        private const val SCHEDULE_TIMEOUT_SECONDS = 5L
+    }
 }
 
 private fun UUID.toDto() = MobileBluetoothUuid(mostSignificantBits.toULong(), leastSignificantBits.toULong())

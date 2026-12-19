@@ -2,6 +2,7 @@ package lol.cutout
 
 import android.content.Context
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -17,6 +18,7 @@ import uniffi.cutout_mobile_ffi.rideAngleDisplay
 import uniffi.cutout_mobile_ffi.rideCurrentDisplay
 import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
 import uniffi.cutout_mobile_ffi.rideVoltageDisplay
+import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
 /** Read-only VESC diagnostics rendered from the same admitted Rust snapshot as Ride. */
 class VescDebugPanel(context: Context) : ScrollView(context) {
@@ -31,7 +33,7 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
     }
     private val unavailableInfo = HorizonScreenChrome.buildInfoBox(
         context,
-        "Connect to a VESC controller to view live diagnostics.",
+        UNAVAILABLE_MESSAGE,
         "vesc.debug.unavailable",
     )
     private val metricValues = linkedMapOf<String, TextView>()
@@ -144,14 +146,39 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
             presentation.phase == NativePhase.IDENTIFYING -> R.string.identifying
             else -> R.string.disconnected
         })
+        val stale = snapshot != null && !telemetrySampleIsFresh(
+            snapshot.atMs?.milliseconds,
+            SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong(),
+        )
+        val staleLabel = context.getString(R.string.ride_cockpit_telemetry_lost)
+        val showLive = snapshot != null && !stale
         title.text = session?.identity?.model?.takeIf(String::isNotBlank) ?: ui.label("vesc.debug.title")
-        subtitle.text = phase
-        metrics.visibility = if (snapshot == null) View.GONE else View.VISIBLE
-        controllerHeading.visibility = if (snapshot == null) View.GONE else View.VISIBLE
-        unavailableInfo.visibility = if (snapshot == null) View.VISIBLE else View.GONE
-        rows.forEach { (key, row) -> row.first.visibility = if (key == "session" || snapshot != null) View.VISIBLE else View.GONE }
+        subtitle.text = if (stale) "$phase · $staleLabel" else phase
+        metrics.visibility = if (showLive) View.VISIBLE else View.GONE
+        controllerHeading.visibility = if (showLive) View.VISIBLE else View.GONE
+        unavailableInfo.text = if (stale) staleLabel else UNAVAILABLE_MESSAGE
+        unavailableInfo.setTextColor(if (stale) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK)
+        unavailableInfo.visibility = if (showLive) View.GONE else View.VISIBLE
+        rows.forEach { (key, row) ->
+            row.first.visibility = if (
+                key == "session" ||
+                (snapshot != null && (key == "protocol" || key == "notifications")) ||
+                showLive
+            ) View.VISIBLE else View.GONE
+        }
         row("session", phase)
-        if (snapshot == null) return
+        if (stale) {
+            row("protocol", "VESC")
+            row("notifications", presentation.notificationCount.toString())
+            metricValues.keys.forEach { key -> metric(key, null, "") }
+            listOf("state", "pack_voltage", "battery_current", "motor_current", "footpad").forEach { key -> row(key, null) }
+            return
+        }
+        if (snapshot == null) {
+            metricValues.keys.forEach { key -> metric(key, null, "") }
+            listOf("protocol", "state", "notifications", "pack_voltage", "battery_current", "motor_current", "footpad").forEach { key -> row(key, null) }
+            return
+        }
         metric("duty", snapshot.pwm?.permille?.let { number(it.toDouble() / 10, 1) + " %" }, ui.label("vesc.debug.detail.motor_duty"))
         val headroom = mobileRiderDashboardProjection(snapshot).safetyMetrics.filterIsInstance<MobileRiderSafetyMetricDescriptorDto.PwmHeadroom>().firstOrNull()?.value as? MobileRiderHeadroomValueDto.Available
         metric("headroom", headroom?.let { number(it.permille.toDouble() / 10, 1) + " %" }, ui.label("vesc.debug.detail.remaining_duty"))
@@ -170,4 +197,8 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
     private fun row(key: String, value: String?) { rows[key]?.second?.text = value ?: "—" }
     private fun number(value: Double, digits: Int) = String.format(Locale.getDefault(), "%.${digits}f", value)
     private fun detail(key: String, value: String) = String.format(Locale.getDefault(), ui.label(key).replace("%1\$@", "%1\$s").replace("%@", "%s"), value)
+
+    private companion object {
+        const val UNAVAILABLE_MESSAGE = "Connect to a VESC controller to view live diagnostics."
+    }
 }

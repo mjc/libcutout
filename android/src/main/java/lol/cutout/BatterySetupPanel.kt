@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -60,6 +61,8 @@ class BatterySetupPanel(
     private var suppressToggleListener = false
     private var suppressChemistryListener = false
     private var lastAppliedChemistryIndex = 0
+    private var lastRenderedVariantsKey: String? = null
+    private var pendingUiState: Bundle? = null
 
     private val chemistryChoices: List<Pair<MobileBatteryEstimatorChemistryDto?, Int>> = listOf(
         null to R.string.battery_estimator_chemistry_unknown,
@@ -232,39 +235,51 @@ class BatterySetupPanel(
     init {
         orientation = VERTICAL
         tag = "battery.setup.editor"
-        addView(ui.action("‹ ${context.getString(R.string.back)}") { cancelDraftAndClose() }.apply {
+        val header = HorizonScreenChrome.buildHeader(
+            context,
+            label("battery.setup.title", "Battery capacity"),
+            "",
+            HorizonHeaderStyle.DETAIL,
+            onBack = ::cancelDraftAndClose,
+        )
+        header.findViewWithTag<View>("nested.back")?.apply {
             tag = "battery.setup.back"
             contentDescription = context.getString(R.string.back)
-        })
-        addView(HorizonScreenChrome.buildHeader(context, label("battery.setup.title", "Battery capacity"), "", HorizonHeaderStyle.DETAIL))
+        }
+        addView(header)
+
+        val content = ui.column().apply {
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
+        }
         buildEstimatorSection()
-        addView(estimatorContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(estimatorErrorView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(ui.space(10))
-        addView(detailsHeader, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(ui.space(8))
+        content.addView(estimatorContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(estimatorErrorView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(ui.space(10))
+        content.addView(detailsHeader, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(ui.space(8))
         chemistryRow.addView(
             ui.text(context.getString(R.string.battery_estimator_chemistry_label), 15f, color = HorizonChromeColors.MUTED_INK),
             LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         chemistryRow.addView(chemistrySpinner, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(chemistryRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(ui.space(10))
-        addView(currentCapacityHeader)
-        addView(currentSourceHeader)
-        addView(values)
+        content.addView(chemistryRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(ui.space(10))
+        content.addView(currentCapacityHeader)
+        content.addView(currentSourceHeader)
+        content.addView(values)
         actions.addView(editButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actions.addView(replaceButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actions.addView(setCapacityButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(actions, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(resetButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(ui.space(14))
-        addView(seriesHeader)
-        addView(seriesValue)
-        addView(ui.space(14))
-        addView(form)
+        content.addView(actions, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(resetButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(ui.space(14))
+        content.addView(seriesHeader)
+        content.addView(seriesValue)
+        content.addView(ui.space(14))
+        content.addView(form)
         buildForm()
-        addView(status)
+        content.addView(status)
+        addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         wireEstimatorListeners()
     }
 
@@ -319,6 +334,69 @@ class BatterySetupPanel(
             }
             render()
         }
+        if (nextToken != null && nextSetup != null) {
+            applyPendingUiState(nextToken)
+        }
+    }
+
+    /** Persist edit/replace mode and unsent draft fields for same-attempt recreation. */
+    fun saveUiState(): Bundle? {
+        val currentToken = token ?: return null
+        val hasLocalState = editing ||
+            replacingPack ||
+            draftReplaceChemistry != null ||
+            selectedVariant != setup?.selectedVariantId ||
+            wattHours.text.isNotEmpty() ||
+            ampHours.text.isNotEmpty() ||
+            nominalVolts.text.isNotEmpty() ||
+            howItWorksExpanded
+        if (!hasLocalState) return null
+        return Bundle().apply {
+            putString("attempt.generation", currentToken.generation.toString())
+            putString("attempt.platform", currentToken.platformIdentifier)
+            putBoolean("editing", editing)
+            putBoolean("userInitiatedEdit", userInitiatedEdit)
+            putBoolean("replacingPack", replacingPack)
+            putString("inputMode", inputMode)
+            putString("selectedVariant", selectedVariant)
+            putString("wattHours", wattHours.text.toString())
+            putString("ampHours", ampHours.text.toString())
+            putString("nominalVolts", nominalVolts.text.toString())
+            putString("draftReplaceChemistry", draftReplaceChemistry?.name)
+            putBoolean("howItWorksExpanded", howItWorksExpanded)
+        }
+    }
+
+    /** Restore edit/replace mode and draft fields only when the matching attempt is bound. */
+    fun restoreUiState(saved: Bundle?) {
+        if (saved == null) return
+        pendingUiState = saved
+        val currentToken = token ?: return
+        if (setup != null) {
+            applyPendingUiState(currentToken)
+        }
+    }
+
+    private fun applyPendingUiState(currentToken: MobileConnectionAttemptTokenDto) {
+        val saved = pendingUiState ?: return
+        val matches = saved.getString("attempt.generation") == currentToken.generation.toString() &&
+            saved.getString("attempt.platform") == currentToken.platformIdentifier
+        pendingUiState = null
+        if (!matches) return
+        editing = saved.getBoolean("editing", editing)
+        userInitiatedEdit = saved.getBoolean("userInitiatedEdit", userInitiatedEdit)
+        replacingPack = saved.getBoolean("replacingPack", replacingPack)
+        saved.getString("inputMode")?.takeIf { it in setOf("variant", "wh", "ah_voltage") }?.let { inputMode = it }
+        selectedVariant = saved.getString("selectedVariant")
+        wattHours.setText(saved.getString("wattHours").orEmpty())
+        ampHours.setText(saved.getString("ampHours").orEmpty())
+        nominalVolts.setText(saved.getString("nominalVolts").orEmpty())
+        draftReplaceChemistry = saved.getString("draftReplaceChemistry")?.let { name ->
+            runCatching { MobileBatteryEstimatorChemistryDto.valueOf(name) }.getOrNull()
+        }
+        howItWorksExpanded = saved.getBoolean("howItWorksExpanded", howItWorksExpanded)
+        if (setup?.candidates.isNullOrEmpty() && inputMode == "variant") inputMode = "wh"
+        render()
     }
 
     fun openForCurrentVehicle() {
@@ -422,6 +500,13 @@ class BatterySetupPanel(
             moving -> context.getString(R.string.battery_estimator_moving_hint)
             else -> ""
         }
+        status.setTextColor(
+            when {
+                !errorText.isNullOrBlank() -> ui.red
+                moving || token == null || current == null -> HorizonChromeColors.MUTED_INK
+                else -> ui.red
+            },
+        )
         status.visibility = if (status.text.isBlank()) View.GONE else View.VISIBLE
 
         renderEstimator(current, known, canEdit)
@@ -446,19 +531,38 @@ class BatterySetupPanel(
             findViewWithTag<TextView>("battery.setup.conflict-explanation")?.visibility = View.GONE
         }
 
-        variants.removeAllViews()
         val options = if (inputMode == "variant") current?.candidates.orEmpty() else emptyList()
-        options.forEach { candidate ->
-            val chosen = candidate.id == selectedVariant ||
-                (selectedVariant == null && candidate.id == current?.selectedVariantId)
-            variants.addView(HorizonScreenChrome.buildSecondaryButton(
-                context,
-                "${candidate.label} · ${candidate.wattHours} Wh" + (candidate.seriesCells?.let { " · ${it}S" } ?: ""),
-                "battery.setup.variant.${candidate.id}",
-            ) {
-                selectedVariant = candidate.id
-                render()
-            }.apply { isEnabled = available; alpha = if (chosen) 1f else 0.85f })
+        val effectiveSelectedVariant = selectedVariant ?: current?.selectedVariantId
+        val variantsKey = buildString {
+            append(available)
+            append('|')
+            append(effectiveSelectedVariant.orEmpty())
+            options.forEach { candidate ->
+                append('|')
+                append(candidate.id)
+                append(':')
+                append(candidate.label)
+                append(':')
+                append(candidate.wattHours)
+                append(':')
+                append(candidate.seriesCells?.toString().orEmpty())
+            }
+        }
+        if (variantsKey != lastRenderedVariantsKey) {
+            lastRenderedVariantsKey = variantsKey
+            variants.removeAllViews()
+            options.forEach { candidate ->
+                val chosen = candidate.id == selectedVariant ||
+                    (selectedVariant == null && candidate.id == current?.selectedVariantId)
+                variants.addView(HorizonScreenChrome.buildSecondaryButton(
+                    context,
+                    "${candidate.label} · ${candidate.wattHours} Wh" + (candidate.seriesCells?.let { " · ${it}S" } ?: ""),
+                    "battery.setup.variant.${candidate.id}",
+                ) {
+                    selectedVariant = candidate.id
+                    render()
+                }.apply { isEnabled = available; alpha = if (chosen) 1f else 0.85f })
+            }
         }
     }
 
@@ -490,20 +594,27 @@ class BatterySetupPanel(
                     confirmConflict = false
                     editing = false
                     userInitiatedEdit = false
-                    replacingPack = false
-                    draftReplaceChemistry = null
                     clearDraft()
-                    if (wasReplacing) {
-                        val base = basePreferences()
-                        val shouldResetChemistry = base.chemistryOverride != nextReplaceChemistry &&
-                            (estimatorProjection?.eligibility?.showInSettings == true || estimatorPreferences?.chemistryOverride != null || nextReplaceChemistry != null)
-                        if (shouldResetChemistry) {
-                            persistEstimatorPreferences(
-                                currentToken,
-                                base.copy(chemistryOverride = nextReplaceChemistry),
-                                onFailureRevert = {},
-                            )
-                        }
+                    val base = basePreferences()
+                    val shouldResetChemistry = wasReplacing &&
+                        base.chemistryOverride != nextReplaceChemistry &&
+                        (estimatorProjection?.eligibility?.showInSettings == true || estimatorPreferences?.chemistryOverride != null || nextReplaceChemistry != null)
+                    if (shouldResetChemistry) {
+                        persistEstimatorPreferences(
+                            currentToken,
+                            base.copy(chemistryOverride = nextReplaceChemistry),
+                            onFailureRevert = {
+                                replacingPack = false
+                                draftReplaceChemistry = null
+                            },
+                            onSuccess = {
+                                replacingPack = false
+                                draftReplaceChemistry = null
+                            },
+                        )
+                    } else {
+                        replacingPack = false
+                        draftReplaceChemistry = null
                     }
                 },
                 onFailure = { errorText = errorLabel(it) },
@@ -547,7 +658,7 @@ class BatterySetupPanel(
 
     private fun edit(name: String) = EditText(context).apply {
         tag = "battery.setup.input.$name"
-        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         setSingleLine(true)
         textSize = 16f
         setTextColor(ui.foreground)
@@ -911,6 +1022,12 @@ class BatterySetupPanel(
                 if (suppressChemistryListener || position == lastAppliedChemistryIndex) return
                 val chosen = chemistryChoices.getOrNull(position)?.first
                 if (replacingPack) {
+                    if (estimatorBusy || busy || setup?.canEdit != true) {
+                        suppressChemistryListener = true
+                        chemistrySpinner.setSelection(lastAppliedChemistryIndex, false)
+                        suppressChemistryListener = false
+                        return
+                    }
                     lastAppliedChemistryIndex = position
                     draftReplaceChemistry = chosen
                     return
@@ -969,6 +1086,7 @@ class BatterySetupPanel(
         currentToken: MobileConnectionAttemptTokenDto,
         updatedPreferences: MobileBatteryEstimatorPreferencesDto,
         onFailureRevert: () -> Unit,
+        onSuccess: () -> Unit = {},
     ) {
         val normalized = if (updatedPreferences.chemistryOverride == MobileBatteryEstimatorChemistryDto.UNKNOWN) {
             updatedPreferences.copy(chemistryOverride = null)
@@ -987,6 +1105,7 @@ class BatterySetupPanel(
                     estimatorPreferences = normalized
                     estimatorProjection = nextProjection
                     estimatorErrorText = null
+                    onSuccess()
                 },
                 onFailure = {
                     estimatorErrorText = context.getString(R.string.battery_estimator_save_error)

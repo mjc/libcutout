@@ -64,6 +64,14 @@ class RideForegroundService : Service() {
         }
         val types = foregroundTypes(app)
         if (types == 0) {
+            if (!started) {
+                try {
+                    startForeground(NOTIFICATION, transientNotification())
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } catch (error: RuntimeException) {
+                    Log.w("CutoutRide", "Could not satisfy transient foreground start", error)
+                }
+            }
             stopSelf()
             return
         }
@@ -123,6 +131,14 @@ class RideForegroundService : Service() {
         return builder.setStyle(Notification.MediaStyle().setMediaSession(player.mediaSessionToken)
             .setShowActionsInCompactView(*IntArray(actions) { it })).build()
     }
+
+    private fun transientNotification(): Notification =
+        Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_cutout)
+            .setContentTitle(getString(R.string.app_name))
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setOnlyAlertOnce(true)
+            .build()
 
     private fun notification(): Notification {
         val open = PendingIntent.getActivity(this, 0,

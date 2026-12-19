@@ -408,7 +408,7 @@ class ChargingSpotEditorPanel(
                 addPowerRow(confirmed, confirmed.snapshot().selection)
             }
             .create()
-        dialog.setOnCancelListener {
+        dialog.setOnDismissListener {
             if (!consumed) {
                 consumed = true
                 base.close()

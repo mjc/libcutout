@@ -340,6 +340,7 @@ class LocalLightingPanelTest {
                 val config = Configuration(activity.resources.configuration).apply { this.fontScale = fontScale }
                 val context = activity.createConfigurationContext(config)
                 val panel = LightingPanel(context, client, onRequestBluetooth = {})
+                activity.setContentView(panel)
                 panel.render(
                     LightingPresentation(
                         MobileMelkLightingSessionSnapshotDto(
@@ -355,7 +356,6 @@ class LocalLightingPanelTest {
                         emptyList(),
                     ),
                 )
-                activity.setContentView(panel)
                 val width = (393 * context.resources.displayMetrics.density).toInt()
                 val heightLimit = (1600 * context.resources.displayMetrics.density).toInt()
                 panel.measure(

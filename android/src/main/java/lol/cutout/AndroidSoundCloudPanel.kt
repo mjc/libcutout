@@ -122,10 +122,19 @@ class AndroidSoundCloudPanel(
     private val resultsHeader = ui.text(context.getString(R.string.music_soundcloud_search), 15f, true, HorizonChromeColors.MUTED_INK).apply {
         visibility = View.GONE
     }
+    private val resultsDivider = ui.divider().apply { visibility = View.GONE }
     private val results = ui.column()
+    private val resultsEmpty = ui.text("No tracks found. Try another search.", 14f, color = HorizonChromeColors.MUTED_INK).apply {
+        tag = "music.soundcloud.empty-results"
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12))
+        visibility = View.GONE
+    }
     private var resultsSignature: List<String> = emptyList()
     private var currentPermalink: String? = null
     private var searching = false
+    private var awaitingSearchResult = false
+    private var hasCompletedSearch = false
     private var observation: java.io.Closeable? = player.observe(::render)
 
     init {
@@ -133,7 +142,10 @@ class AndroidSoundCloudPanel(
         addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.music_soundcloud_brand), "", HorizonHeaderStyle.DETAIL), LayoutParams(-1, -2))
         tag = "music.soundcloud.player"
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(20))
+        val body = ui.column().apply {
+            setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(20))
+        }
+        addView(body, LayoutParams(-1, -2))
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(value: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(value: CharSequence?, start: Int, before: Int, count: Int) = updateSearchButton()
@@ -161,9 +173,9 @@ class AndroidSoundCloudPanel(
         searchRow.addView(searchButton, LayoutParams(0, -2, 1f))
         searchRow.addView(searchProgress, LayoutParams(-2, -2))
         searchSection.addView(searchRow, LayoutParams(-1, -2))
-        addView(searchSection, LayoutParams(-1, -2))
+        body.addView(searchSection, LayoutParams(-1, -2))
 
-        addView(error.apply { setPadding(ui.dp(4), ui.dp(8), ui.dp(4), ui.dp(4)) }, LayoutParams(-1, -2))
+        body.addView(error.apply { setPadding(ui.dp(4), ui.dp(8), ui.dp(4), ui.dp(4)) }, LayoutParams(-1, -2))
 
         currentSection.addView(currentTitle, LayoutParams(-1, -2))
         currentSection.addView(currentUploader, LayoutParams(-1, -2))
@@ -179,12 +191,13 @@ class AndroidSoundCloudPanel(
             marginStart = ui.dp(8)
         })
         currentSection.addView(controls, LayoutParams(-1, -2))
-        addView(currentSection, LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
+        body.addView(currentSection, LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
 
         resultsSection.addView(resultsHeader, LayoutParams(-1, -2))
-        resultsSection.addView(ui.divider(), LayoutParams(-1, ui.dp(1)))
+        resultsSection.addView(resultsDivider, LayoutParams(-1, ui.dp(1)))
         resultsSection.addView(results, LayoutParams(-1, -2))
-        addView(resultsSection, LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
+        resultsSection.addView(resultsEmpty, LayoutParams(-1, -2))
+        body.addView(resultsSection, LayoutParams(-1, -2).apply { topMargin = ui.dp(20) })
 
         render(player.latest)
     }
@@ -204,6 +217,13 @@ class AndroidSoundCloudPanel(
     }
 
     fun render(value: AndroidSoundCloudPresentation) {
+        if (value.isSearching) {
+            awaitingSearchResult = true
+            hasCompletedSearch = false
+        } else if (awaitingSearchResult) {
+            awaitingSearchResult = false
+            hasCompletedSearch = value.error.isNullOrBlank()
+        }
         searching = value.isSearching
         searchProgress.visibility = if (value.isSearching) View.VISIBLE else View.GONE
         searchSpinner.visibility = if (value.isSearching) View.VISIBLE else View.GONE
@@ -249,8 +269,12 @@ class AndroidSoundCloudPanel(
                 results.addView(resultRow(resultTrack), LayoutParams(-1, -2))
             }
         }
-        resultsSection.visibility = if (value.tracks.isEmpty()) View.GONE else View.VISIBLE
-        resultsHeader.visibility = if (value.tracks.isEmpty()) View.GONE else View.VISIBLE
+        val hasTracks = value.tracks.isNotEmpty()
+        val showEmpty = !value.isSearching && hasCompletedSearch && !hasTracks && value.error.isNullOrBlank()
+        resultsDivider.visibility = if (hasTracks) View.VISIBLE else View.GONE
+        resultsHeader.visibility = if (hasTracks) View.VISIBLE else View.GONE
+        resultsEmpty.visibility = if (showEmpty) View.VISIBLE else View.GONE
+        resultsSection.visibility = if (hasTracks || showEmpty) View.VISIBLE else View.GONE
     }
 
     private fun resultRow(track: uniffi.cutout_mobile_ffi.MobileSoundCloudTrack): View = ui.row().apply {

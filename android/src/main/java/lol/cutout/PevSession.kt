@@ -170,7 +170,7 @@ class PevSession(
         chunks.forEachIndexed { index, chunk ->
             queue.enqueue(GattOperationQueue.Operation(key, {
                 if (drive != null && !state.phoneDriveTransportIsCurrent(token, drive, now())) NativeStart.CANCELLED
-                else if (!writeIsCurrent(operationId)) NativeStart.REJECTED
+                else if (!writeIsCurrent(operationId)) NativeStart.CANCELLED
                 else if (applicationQuery != null && !state.applicationQueryTransportIsCurrent(
                         token, applicationQuery.queryId, now())) NativeStart.CANCELLED
                 else start(chunk)

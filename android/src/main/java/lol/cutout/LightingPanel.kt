@@ -81,6 +81,33 @@ class LightingPanel(
     )
     private val headerRow = ui.row()
     private val controls = ui.column()
+    private val mainControls = ui.column()
+    private val presetsCard = card().apply { visibility = View.GONE }
+    private val presetsList = ui.column()
+    private val presetsFooter = ui.column()
+    private val presetNameInput = EditText(context).apply {
+        hint = ui.label("lighting.preset.name")
+        setTextColor(HorizonChromeColors.INK)
+        setHintTextColor(HorizonChromeColors.MUTED_INK)
+        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+        minimumHeight = ui.dp(48)
+        background = HorizonScreenChrome.roundedDrawable(
+            context,
+            HorizonChromeColors.INPUT_FILL,
+            HorizonChromeColors.INPUT_BORDER,
+            radiusDp = 12f,
+            strokeDp = 1f,
+        )
+        setSingleLine(true)
+        contentDescription = ui.label("lighting.preset.name")
+    }
+    private var observation: AutoCloseable? = null
+    private var observationGeneration = 0L
+    private var activeDragCount = 0
+    private var deferredRender: LightingPresentation? = null
+    private var lastPairingKey: PairingRenderKey? = null
+    private var lastReadyMainKey: ReadyMainRenderKey? = null
+    private var lastPresetsKey: PresetsRenderKey? = null
     private var active = false
     private var current: LightingPresentation? = null
     private var selectedMode: LightingMode? = null
@@ -110,6 +137,35 @@ class LightingPanel(
         val enabled: Boolean = true,
     )
 
+    private data class PairingRenderKey(
+        val permissionMissing: Boolean,
+        val error: String?,
+        val pairedIdentifier: String?,
+        val candidates: List<uniffi.cutout_mobile_ffi.MobileMelkLightingSessionCandidateDto>,
+        val state: MobileMelkLightingSessionStateDto,
+    )
+
+    private data class ReadyMainRenderKey(
+        val requested: MobileMelkLightingRestoreStateDto?,
+        val confirmed: MobileMelkLightingRestoreStateDto?,
+        val commandStatus: MobileMelkLightingCommandStatusDto,
+        val error: String?,
+        val selectedMode: LightingMode?,
+        val showCustomColorWheel: Boolean,
+        val showScheduleEditor: Boolean,
+        val scheduleDraft: ScheduleDraft,
+        val pendingSchedule: MobileMelkScheduleDto?,
+        val confirmedSchedule: MobileMelkScheduleDto?,
+        val scheduleError: String?,
+    )
+
+    private data class PresetsRenderKey(
+        val presets: List<MobileRgbLightingPresetDto>,
+        val platformIdentifier: String?,
+        val restoreEnabled: Boolean,
+        val associatedVehicle: String?,
+    )
+
     private enum class LightingMode(val labelKey: String) {
         COLOR("lighting.page.color"),
         EFFECTS("lighting.page.effects"),
@@ -135,9 +191,80 @@ class LightingPanel(
         headerSubtitle.visibility = View.GONE
         root.addView(headerRow)
         root.addView(ui.space(8))
+        presetsCard.addView(ui.text(ui.label("lighting.preset.scenes"), 17f, true))
+        presetsCard.addView(ui.space(8))
+        presetsCard.addView(presetsList)
+        presetsCard.addView(
+            ui.row().apply {
+                setPadding(0, ui.dp(12), 0, 0)
+                addView(
+                    presetNameInput,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = ui.dp(10)
+                    },
+                )
+                addView(
+                    ui.action(ui.label("lighting.save"), primary = true) {
+                        client.savePreset(presetNameInput.text.toString())
+                        presetNameInput.text.clear()
+                    }.apply { tag = "lighting.preset.save" },
+                )
+            },
+        )
+        presetsCard.addView(presetsFooter)
+        controls.addView(mainControls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        controls.addView(
+            presetsCard,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(14)
+            },
+        )
         root.addView(controls)
         render(client.currentPresentation())
-        client.observe { render(it) }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (observation == null) {
+            val token = ++observationGeneration
+            observation = client.addObserver { value ->
+                if (observationGeneration != token) return@addObserver
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    if (isAttachedToWindow) render(value)
+                } else {
+                    post {
+                        if (isAttachedToWindow && observationGeneration == token) render(value)
+                    }
+                }
+            }
+        }
+        render(client.currentPresentation())
+    }
+
+    override fun onDetachedFromWindow() {
+        dispose()
+        super.onDetachedFromWindow()
+    }
+
+    fun dispose() {
+        observationGeneration++
+        observation?.close()
+        observation = null
+        activeDragCount = 0
+        deferredRender = null
+    }
+
+    private fun beginControlDrag() {
+        activeDragCount++
+    }
+
+    private fun endControlDrag() {
+        activeDragCount = (activeDragCount - 1).coerceAtLeast(0)
+        if (activeDragCount == 0) {
+            val pending = deferredRender
+            deferredRender = null
+            if (pending != null) render(pending)
+        }
     }
 
     /** Called by the host when this route becomes visible. A paired accessory remains connected when hidden. */
@@ -148,6 +275,10 @@ class LightingPanel(
     }
 
     fun render(value: LightingPresentation) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            post { render(value) }
+            return
+        }
         val nextPlayback = value.requested?.playback ?: value.confirmed?.playback
         if (hasRenderedPlayback && nextPlayback != lastRenderedPlayback) {
             selectedMode = null
@@ -155,10 +286,6 @@ class LightingPanel(
         lastRenderedPlayback = nextPlayback
         hasRenderedPlayback = true
         current = value
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            post { render(value) }
-            return
-        }
         val snapshot = value.snapshot
         val commandStatus = mobileMelkCommandStatus(snapshot.commandStatus)
         if (commandStatus != lastObservedCommandStatus) {
@@ -169,6 +296,7 @@ class LightingPanel(
                     scheduleError = null
                 }
                 MobileMelkLightingCommandStatusDto.UNCONFIRMED -> if (pendingSchedule != null) {
+                    pendingSchedule = null
                     scheduleError = ui.label("lighting.error.schedule_failed")
                 }
                 MobileMelkLightingCommandStatusDto.IDLE,
@@ -197,11 +325,59 @@ class LightingPanel(
             },
         )
 
-        controls.removeAllViews()
         if (!ready) {
-            renderPairingOrReconnecting(value)
+            presetsCard.visibility = View.GONE
+            lastReadyMainKey = null
+            lastPresetsKey = null
+            activeDragCount = 0
+            deferredRender = null
+            val pairingKey = PairingRenderKey(
+                permissionMissing = value.permissionMissing,
+                error = value.error,
+                pairedIdentifier = value.pairedIdentifier,
+                candidates = value.candidates,
+                state = snapshot.state,
+            )
+            if (pairingKey != lastPairingKey) {
+                lastPairingKey = pairingKey
+                mainControls.removeAllViews()
+                renderPairingOrReconnecting(value)
+            }
             return
         }
+
+        lastPairingKey = null
+        presetsCard.visibility = View.VISIBLE
+        val presetsKey = PresetsRenderKey(
+            presets = value.presets,
+            platformIdentifier = snapshot.platformIdentifier,
+            restoreEnabled = value.restoreEnabled,
+            associatedVehicle = value.associatedVehicle,
+        )
+        if (presetsKey != lastPresetsKey) {
+            lastPresetsKey = presetsKey
+            renderPresets(value)
+        }
+        val mainKey = ReadyMainRenderKey(
+            requested = value.requested,
+            confirmed = value.confirmed,
+            commandStatus = commandStatus,
+            error = value.error,
+            selectedMode = selectedMode,
+            showCustomColorWheel = showCustomColorWheel,
+            showScheduleEditor = showScheduleEditor,
+            scheduleDraft = scheduleDraft,
+            pendingSchedule = pendingSchedule,
+            confirmedSchedule = confirmedSchedule,
+            scheduleError = scheduleError,
+        )
+        if (mainKey == lastReadyMainKey) return
+        if (activeDragCount > 0) {
+            deferredRender = value
+            return
+        }
+        lastReadyMainKey = mainKey
+        mainControls.removeAllViews()
         renderReadyControls(value)
     }
 
@@ -247,11 +423,11 @@ class LightingPanel(
                 tag = "lighting.error"
             })
         }
-        controls.addView(guidanceCard)
-        controls.addView(ui.space(14))
+        mainControls.addView(guidanceCard)
+        mainControls.addView(ui.space(14))
 
         if (value.permissionMissing) {
-            controls.addView(
+            mainControls.addView(
                 ui.action(context.getString(R.string.lighting_enable_bluetooth), primary = true, onClick = onRequestBluetooth)
                     .apply { tag = "lighting.enable_bluetooth" },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -261,14 +437,14 @@ class LightingPanel(
 
         val rememberedId = value.pairedIdentifier
         if (rememberedId != null) {
-            controls.addView(
+            mainControls.addView(
                 ui.action(context.getString(R.string.lighting_reconnect), primary = true) {
                     client.resume(rememberedId)
                 }.apply { tag = "lighting.reconnect" },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
-            controls.addView(ui.space(10))
-            controls.addView(
+            mainControls.addView(ui.space(10))
+            mainControls.addView(
                 ui.action(ui.label("lighting.choose_accessory")) { showPairing() }
                     .apply { tag = "lighting.choose_accessory" },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -288,10 +464,10 @@ class LightingPanel(
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                     )
                 }
-                controls.addView(foundCard)
-                controls.addView(ui.space(12))
+                mainControls.addView(foundCard)
+                mainControls.addView(ui.space(12))
             }
-            controls.addView(
+            mainControls.addView(
                 ui.action(context.getString(R.string.lighting_find_led_strip), primary = true) {
                     if (value.snapshot.state == MobileMelkLightingSessionStateDto.Scanning && value.candidates.isNotEmpty()) {
                         showPairing()
@@ -302,8 +478,8 @@ class LightingPanel(
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
-        controls.addView(ui.space(10))
-        controls.addView(
+        mainControls.addView(ui.space(10))
+        mainControls.addView(
             ui.action(context.getString(R.string.cancel)) { onCancel() }
                 .apply { tag = "lighting.cancel" },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -397,9 +573,17 @@ class LightingPanel(
                         Color.RGBToHSV(state.red.toInt(), state.green.toInt(), state.blue.toInt(), it)
                     }
                     mainCard.addView(
-                        LightingColorWheelView(context, hsv[0], hsv[1]) { red, green, blue, final ->
-                            client.setSolidColor(red, green, blue, preview = !final)
-                        }.apply {
+                        LightingColorWheelView(
+                            context = context,
+                            initialHue = hsv[0],
+                            initialSaturation = hsv[1],
+                            onDragStateChanged = { dragging ->
+                                if (dragging) beginControlDrag() else endControlDrag()
+                            },
+                            onColor = { red, green, blue, final ->
+                                client.setSolidColor(red, green, blue, preview = !final)
+                            },
+                        ).apply {
                             tag = "lighting.color_wheel"
                             contentDescription = ui.label("lighting.color_wheel")
                             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(220))
@@ -444,9 +628,7 @@ class LightingPanel(
             mainCard.addView(ui.space(8))
             mainCard.addView(ui.text(err, 13f, color = HorizonChromeColors.PEACH).apply { tag = "lighting.control_error" })
         }
-        controls.addView(mainCard)
-        controls.addView(ui.space(14))
-        renderPresets(value)
+        mainControls.addView(mainCard)
     }
 
     private fun modeFor(playback: MobileLightingPlaybackDto?): LightingMode = when (playback) {
@@ -566,9 +748,10 @@ class LightingPanel(
                 contentDescription = ui.label("lighting.effect.speed")
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) = beginControlDrag()
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {
                         seekBar?.let { client.setEffectSpeed(255 - it.progress) }
+                        endControlDrag()
                     }
                 })
             })
@@ -652,11 +835,12 @@ class LightingPanel(
                 contentDescription = ui.label("lighting.microphone_sensitivity")
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) = beginControlDrag()
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {
                         seekBar?.let {
                             client.applyPlayback(MobileLightingPlaybackDto.Music(playback.effect, it.progress.toUByte()))
                         }
+                        endControlDrag()
                     }
                 })
             })
@@ -727,11 +911,13 @@ class LightingPanel(
         )
     }
 
-    private fun swatchRow(state: MobileMelkLightingRestoreStateDto): View = ui.row().apply {
+    private fun swatchRow(state: MobileMelkLightingRestoreStateDto): View = BalancedSwatchLayout(
+        context = context,
+        itemSizePx = ui.dp(48),
+        minGapPx = ui.dp(6),
+    ).apply {
         tag = "lighting.swatches"
-        gravity = Gravity.CENTER_VERTICAL
-        SWATCHES.forEachIndexed { index, swatch ->
-            if (index > 0) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        SWATCHES.forEach { swatch ->
             val selected = (state.playback == null || state.playback == MobileLightingPlaybackDto.Solid) &&
                 state.red.toInt() == swatch.red &&
                 state.green.toInt() == swatch.green &&
@@ -749,7 +935,7 @@ class LightingPanel(
                 accessibilityDelegate = buttonRole(selected)
                 setOnClickListener { client.setSolidColor(swatch.red, swatch.green, swatch.blue) }
             }
-            addView(circle, LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)))
+            addView(circle)
         }
     }
 
@@ -781,10 +967,11 @@ class LightingPanel(
                     if (fromUser) percentLabel.text = context.getString(R.string.lighting_percent, progress)
                 }
 
-                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = beginControlDrag()
 
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
                     seekBar?.let { client.setBrightness(it.progress) }
+                    endControlDrag()
                 }
             })
         }
@@ -889,7 +1076,7 @@ class LightingPanel(
                     val chip = ui.text(context.getString(labelRes), 12f, bold = selected).apply {
                         tag = "lighting.schedule.day.$bit"
                         gravity = Gravity.CENTER
-                        minHeight = ui.dp(40)
+                        minHeight = ui.dp(48)
                         background = HorizonScreenChrome.roundedDrawable(context, if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 8f)
                         setTextColor(if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
                         isClickable = true
@@ -899,7 +1086,7 @@ class LightingPanel(
                             current?.let(::render)
                         }
                     }
-                    addView(chip, LinearLayout.LayoutParams(0, ui.dp(40), 1f).apply {
+                    addView(chip, LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply {
                         if (index > 0) marginStart = ui.dp(4)
                     })
                 }
@@ -978,9 +1165,7 @@ class LightingPanel(
     }
 
     private fun renderPresets(value: LightingPresentation) {
-        val card = card()
-        card.addView(ui.text(ui.label("lighting.preset.scenes"), 17f, true))
-        card.addView(ui.space(8))
+        presetsList.removeAllViews()
         value.presets.forEach { preset ->
             val summary = presetSummary(preset.requested)
             val row = ui.row().apply {
@@ -1011,47 +1196,15 @@ class LightingPanel(
                 }
                 accessibilityDelegate = buttonRole(false)
             }
-            card.addView(
+            presetsList.addView(
                 row,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
-            card.addView(HorizonScreenChrome.buildDivider(context))
+            presetsList.addView(HorizonScreenChrome.buildDivider(context))
         }
-        val name = EditText(context).apply {
-            hint = ui.label("lighting.preset.name")
-            setTextColor(HorizonChromeColors.INK)
-            setHintTextColor(HorizonChromeColors.MUTED_INK)
-            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-            minimumHeight = ui.dp(48)
-            background = HorizonScreenChrome.roundedDrawable(
-                context,
-                HorizonChromeColors.INPUT_FILL,
-                HorizonChromeColors.INPUT_BORDER,
-                radiusDp = 12f,
-                strokeDp = 1f,
-            )
-            setSingleLine(true)
-            contentDescription = ui.label("lighting.preset.name")
-        }
-        card.addView(
-            ui.row().apply {
-                setPadding(0, ui.dp(12), 0, 0)
-                addView(
-                    name,
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        marginEnd = ui.dp(10)
-                    },
-                )
-                addView(
-                    ui.action(ui.label("lighting.save"), primary = true) {
-                        client.savePreset(name.text.toString())
-                        name.text.clear()
-                    }.apply { tag = "lighting.preset.save" },
-                )
-            },
-        )
+        presetsFooter.removeAllViews()
         if (value.snapshot.platformIdentifier != null) {
-            card.addView(
+            presetsFooter.addView(
                 Switch(context).apply {
                     text = ui.label("lighting.restore.toggle")
                     isChecked = value.restoreEnabled
@@ -1061,9 +1214,8 @@ class LightingPanel(
             )
         }
         value.associatedVehicle?.let {
-            card.addView(ui.text(context.getString(R.string.lighting_associated_vehicle, it), 13f, color = ui.muted))
+            presetsFooter.addView(ui.text(context.getString(R.string.lighting_associated_vehicle, it), 13f, color = ui.muted))
         }
-        controls.addView(card)
     }
 
     private fun card(): LinearLayout = ui.column().apply {
@@ -1368,15 +1520,81 @@ private class ColorStripSampleView(
     }
 }
 
+/** Wraps circular color swatches across balanced rows so 48dp touch targets fit 320dp widths without clipping. */
+private class BalancedSwatchLayout(
+    context: Context,
+    private val itemSizePx: Int,
+    private val minGapPx: Int,
+) : ViewGroup(context) {
+    private var rowCount = 1
+    private var itemsPerRow = 0
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val count = childCount
+        if (count == 0) {
+            setMeasuredDimension(resolveSize(0, widthMeasureSpec), resolveSize(0, heightMeasureSpec))
+            return
+        }
+        val availableWidth = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+            Int.MAX_VALUE
+        } else {
+            (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(itemSizePx)
+        }
+        val maxPerRow = if (availableWidth == Int.MAX_VALUE) {
+            count
+        } else {
+            ((availableWidth + minGapPx) / (itemSizePx + minGapPx)).coerceIn(1, count)
+        }
+        rowCount = (count + maxPerRow - 1) / maxPerRow
+        itemsPerRow = (count + rowCount - 1) / rowCount
+        val childSpec = MeasureSpec.makeMeasureSpec(itemSizePx, MeasureSpec.EXACTLY)
+        for (index in 0 until count) {
+            getChildAt(index).measure(childSpec, childSpec)
+        }
+        val totalHeight = paddingTop + paddingBottom + rowCount * itemSizePx + (rowCount - 1) * minGapPx
+        val desiredWidth = if (availableWidth == Int.MAX_VALUE) {
+            paddingLeft + paddingRight + itemsPerRow * itemSizePx + (itemsPerRow - 1) * minGapPx
+        } else {
+            MeasureSpec.getSize(widthMeasureSpec)
+        }
+        setMeasuredDimension(resolveSize(desiredWidth, widthMeasureSpec), resolveSize(totalHeight, heightMeasureSpec))
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val count = childCount
+        if (count == 0 || itemsPerRow <= 0) return
+        val availableWidth = (right - left - paddingLeft - paddingRight).coerceAtLeast(0)
+        val uniformGap = if (itemsPerRow > 1) {
+            ((availableWidth - itemsPerRow * itemSizePx) / (itemsPerRow - 1)).coerceAtLeast(minGapPx)
+        } else {
+            0
+        }
+        var index = 0
+        for (row in 0 until rowCount) {
+            val countInRow = minOf(itemsPerRow, count - index)
+            val actualRowWidth = countInRow * itemSizePx + (countInRow - 1).coerceAtLeast(0) * uniformGap
+            var x = paddingLeft + ((availableWidth - actualRowWidth) / 2).coerceAtLeast(0)
+            val y = paddingTop + row * (itemSizePx + minGapPx)
+            repeat(countInRow) {
+                val child = getChildAt(index++)
+                child.layout(x, y, x + itemSizePx, y + itemSizePx)
+                x += itemSizePx + uniformGap
+            }
+        }
+    }
+}
+
 /** HSV color wheel with a movable hue/saturation marker and coalesced Rust-owned preview writes. */
 private class LightingColorWheelView(
     context: Context,
     initialHue: Float,
     initialSaturation: Float,
+    private val onDragStateChanged: (Boolean) -> Unit,
     private val onColor: (Int, Int, Int, Boolean) -> Unit,
 ) : View(context) {
     private var bitmapSize = 240
-    private var bitmap: Bitmap = createWheelBitmap(bitmapSize)
+    private var bitmap: Bitmap? = createWheelBitmap(bitmapSize)
+    private var dragging = false
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -1396,7 +1614,7 @@ private class LightingColorWheelView(
                 val dx = (x - center) / radius
                 val dy = (y - center) / radius
                 val distance = sqrt(dx * dx + dy * dy)
-                pixels[y * bitmapSize + x] = if (distance <= 1f) {
+                pixels[y * size + x] = if (distance <= 1f) {
                     val hue = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 360.0) % 360.0).toFloat()
                     Color.HSVToColor(floatArrayOf(hue, distance, 1f))
                 } else {
@@ -1411,19 +1629,29 @@ private class LightingColorWheelView(
         super.onSizeChanged(width, height, oldWidth, oldHeight)
         if (width <= 0 || height <= 0) return
         val requestedSize = minOf(width, height).coerceAtMost(480).coerceAtLeast(1)
-        if (requestedSize == bitmapSize) return
+        val existing = bitmap
+        if (requestedSize == bitmapSize && existing != null && !existing.isRecycled) return
+        val shouldCreate = isAttachedToWindow || existing != null
         bitmapSize = requestedSize
-        if (!bitmap.isRecycled) bitmap.recycle()
-        if (isAttachedToWindow) bitmap = createWheelBitmap(bitmapSize)
+        existing?.takeIf { !it.isRecycled }?.recycle()
+        bitmap = if (shouldCreate) createWheelBitmap(bitmapSize) else null
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (bitmap.isRecycled) bitmap = createWheelBitmap(bitmapSize)
+        val existing = bitmap
+        if (existing == null || existing.isRecycled) {
+            bitmap = createWheelBitmap(bitmapSize)
+        }
     }
 
     override fun onDetachedFromWindow() {
-        if (!bitmap.isRecycled) bitmap.recycle()
+        if (dragging) {
+            dragging = false
+            onDragStateChanged(false)
+        }
+        bitmap?.takeIf { !it.isRecycled }?.recycle()
+        bitmap = null
         super.onDetachedFromWindow()
     }
 
@@ -1431,10 +1659,11 @@ private class LightingColorWheelView(
         super.onDraw(canvas)
         val diameter = minOf(width, height).toFloat()
         if (diameter <= 0f) return
+        val wheelBitmap = bitmap?.takeIf { !it.isRecycled } ?: return
         val left = (width - diameter) / 2f
         val top = (height - diameter) / 2f
         wheelRect.set(left, top, left + diameter, top + diameter)
-        canvas.drawBitmap(bitmap, null, wheelRect, paint)
+        canvas.drawBitmap(wheelBitmap, null, wheelRect, paint)
         val angle = Math.toRadians(hue.toDouble())
         val radius = diameter * 0.47f * saturation
         val x = wheelRect.centerX() + cos(angle).toFloat() * radius
@@ -1446,8 +1675,18 @@ private class LightingColorWheelView(
         if (!isEnabled) return false
         when (event.action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                if (event.action == MotionEvent.ACTION_DOWN && !dragging) {
+                    dragging = true
+                    onDragStateChanged(true)
+                }
                 val diameter = minOf(width, height).toFloat()
-                if (diameter <= 0f) return false
+                if (diameter <= 0f) {
+                    if (event.action == MotionEvent.ACTION_UP && dragging) {
+                        dragging = false
+                        onDragStateChanged(false)
+                    }
+                    return false
+                }
                 val cx = width / 2f
                 val cy = height / 2f
                 val dx = event.x - cx
@@ -1458,10 +1697,28 @@ private class LightingColorWheelView(
                 invalidate()
                 val rgb = Color.HSVToColor(floatArrayOf(hue, saturation, 1f))
                 onColor(Color.red(rgb), Color.green(rgb), Color.blue(rgb), event.action == MotionEvent.ACTION_UP)
+                if (event.action == MotionEvent.ACTION_UP) {
+                    if (dragging) {
+                        dragging = false
+                        onDragStateChanged(false)
+                    }
+                    performClick()
+                }
                 return true
             }
-            MotionEvent.ACTION_CANCEL -> return true
+            MotionEvent.ACTION_CANCEL -> {
+                if (dragging) {
+                    dragging = false
+                    onDragStateChanged(false)
+                }
+                return true
+            }
         }
         return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
 }

@@ -3,6 +3,7 @@ package lol.cutout
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -68,6 +69,11 @@ class MainActivity : Activity() {
     private val ui by lazy { CutoutUi(this) }
     private var page = R.string.devices
     private var restoredMapUiState: Bundle? = null
+    private var restoredPickerUiState: Bundle? = null
+    private var restoredPackUiState: Bundle? = null
+    private var devicesReturnPage: Int? = null
+    private var scanStoppedByUser = false
+    private var imeVisible = false
     private var watchReturnPage = R.string.more
     private var alarmReturnPage = R.string.configuration
     private var musicReturnPage = R.string.more
@@ -152,6 +158,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         page = savedInstanceState?.getInt("page") ?: intent.getIntExtra("page", R.string.devices)
         restoredMapUiState = savedInstanceState?.getBundle("map-ui")
+        restoredPickerUiState = savedInstanceState?.getBundle("picker-ui")
+        restoredPackUiState = savedInstanceState?.getBundle("pack-ui")
+        devicesReturnPage = savedInstanceState?.getInt("devices-return", 0)?.takeIf { it != 0 }
+        scanStoppedByUser = savedInstanceState?.getBoolean("scan-stopped", false) ?: false
         watchReturnPage = savedInstanceState?.getInt("watch-return", R.string.more) ?: R.string.more
         alarmReturnPage = savedInstanceState?.getInt("alarm-return", R.string.configuration) ?: R.string.configuration
         musicReturnPage = savedInstanceState?.getInt("music-return", R.string.more) ?: R.string.more
@@ -172,7 +182,10 @@ class MainActivity : Activity() {
             windowRightInset = bars.right
             windowBottomInset = maxOf(bars.bottom, keyboard)
             applyWindowPadding()
-            bottomNavigation.visibility = if (insets.isVisible(WindowInsets.Type.ime())) View.GONE else View.VISIBLE
+            imeVisible = insets.isVisible(WindowInsets.Type.ime())
+            bottomNavigation.visibility = if (imeVisible) View.GONE else View.VISIBLE
+            bottomNavigationDivider.visibility = if (imeVisible) View.GONE else View.VISIBLE
+            updateCompactPlayer(app.music.latestPresentation)
             insets
         }
         nestedToolbar = ui.row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(ui.dp(16), 0, ui.dp(16), 0) }
@@ -193,7 +206,10 @@ class MainActivity : Activity() {
             permitsAutoConnect = false
             autoConnectAttemptedId = null
             if (demoController.isActive) exitDemoMode() else client.disconnect()
-        }, onChooseDevice = { showPage(R.string.devices) },
+        }, onChooseDevice = {
+            devicesReturnPage = null
+            showPage(R.string.devices)
+        },
             onOpenTune = { showPage(R.string.configuration) }, onChooseVehicleKind = ::chooseVehicleKind).apply {
             hostOwnsWarningChrome = true
             onHorizonChromeChanged = { updateNavigation() }
@@ -203,8 +219,16 @@ class MainActivity : Activity() {
             onUpdate = ::onDemoStateChanged,
         )
         observations += app.locations.observePhoneSpeed(ride::renderPhoneSpeed)
-        picker = DevicePickerPanel(this, onScan = ::scanOrRequestPermission,
-            onStopScan = { client.stopScan(); scanned = false },
+        picker = DevicePickerPanel(this,
+            onScan = {
+                scanStoppedByUser = false
+                scanOrRequestPermission()
+            },
+            onStopScan = {
+                scanStoppedByUser = true
+                client.stopScan()
+                scanned = false
+            },
             onOpenSettings = ::openAppSettings,
             onConnect = {
                 permitsAutoConnect = true
@@ -226,10 +250,14 @@ class MainActivity : Activity() {
             },
             onOpenLastRide = ::openLastSavedRide,
             onFindAnother = {
+                scanStoppedByUser = false
                 permitsAutoConnect = false
                 autoConnectAttemptedId = null
             })
+        picker.onDetailBack = ::navigateBack
         picker.setAutoConnect(autoConnectEnabled)
+        picker.restoreUiState(restoredPickerUiState)
+        restoredPickerUiState = null
         settings = SettingsPanel(this, client.settingsDraftOwnerId,
             onOpenPhoneAlarms = { alarmReturnPage = R.string.configuration; showPage(R.string.phone_alarm_title) },
             onChooseVehicleKind = ::chooseVehicleKind,
@@ -274,7 +302,11 @@ class MainActivity : Activity() {
             onOpenPack = { showPage(R.string.pack) },
             onOpenRideDisplay = ::openRideDisplaySettings,
             onOpenVescDebug = { showPage(R.string.vesc_debug) },
-            onOpenGarage = { showPage(R.string.devices) })
+            onOpenGarage = {
+                devicesReturnPage = R.string.configuration
+                picker.openMode(DevicePickerPanel.PageMode.GARAGE)
+                showPage(R.string.devices)
+            })
         settings.restoreUiState(savedInstanceState?.getBundle("settings-ui"))
         addPanel(R.string.ride, phoneDrive)
         addPanel(R.string.devices, picker)
@@ -405,6 +437,8 @@ class MainActivity : Activity() {
             val images = data?.clipData?.let { clips -> (0 until clips.itemCount).map { clips.getItemAt(it).uri } }
                 ?: listOfNotNull(data?.data)
             callback?.invoke(images)
+        } else {
+            callback?.invoke(emptyList())
         }
     }
 
@@ -435,11 +469,11 @@ class MainActivity : Activity() {
         }
         observations.forEach { it.close() }; observations.clear()
         map?.onHostDestroy()
-        if (lighting != null) app.lighting.observe(null)
         panels.values.filterIsInstance<MusicPanel>().forEach { it.dispose() }
         panels.values.filterIsInstance<MusicSettingsPanel>().forEach { it.dispose() }
         phoneAlarms?.dispose()
         captures?.dispose()
+        communityAccountPanel?.dispose()
         soundCloud?.dispose()
         pendingGarageCommands.clear()
         val recorder = garageSnapshotRecorder
@@ -456,6 +490,10 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("page", page)
         (map?.saveUiState() ?: restoredMapUiState)?.let { outState.putBundle("map-ui", it) }
+        outState.putBundle("picker-ui", picker.saveUiState())
+        (pack?.saveUiState() ?: restoredPackUiState)?.let { outState.putBundle("pack-ui", it) }
+        devicesReturnPage?.let { outState.putInt("devices-return", it) }
+        outState.putBoolean("scan-stopped", scanStoppedByUser)
         outState.putInt("watch-return", watchReturnPage)
         outState.putInt("alarm-return", alarmReturnPage)
         outState.putInt("music-return", musicReturnPage)
@@ -471,7 +509,13 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grants)
         if (requestCode == NOTIFICATION_PERMISSION) app.refreshPhoneAlarmAuthorization()
         if (requestCode == BLUETOOTH_PERMISSION && client.hasPermissions() && client.isEnabled()) {
-            if (page == R.string.lighting) app.lighting.resume() else { scanned = true; client.scan() }
+            if (page == R.string.lighting) {
+                app.lighting.resume()
+            } else if (page == R.string.devices && picker.isScanningPage()) {
+                scanStoppedByUser = false
+                scanned = true
+                client.scan()
+            }
         }
         if (requestCode == LOCATION_PERMISSION) {
             val granted = grants.any { it == PackageManager.PERMISSION_GRANTED } || hasLocationPermission()
@@ -490,14 +534,59 @@ class MainActivity : Activity() {
         render(latest); maintainForegroundWork()
     }
 
-    private fun openAppSettings() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    private fun launchExternalIntent(
+        intent: Intent,
+        logContext: String,
+        failureMessage: String,
+        onFailure: () -> Unit = {},
+    ) {
+        try {
+            startActivity(intent)
+        } catch (error: ActivityNotFoundException) {
+            Log.w(TAG, "No activity found for $logContext", error)
+            Toast.makeText(this, failureMessage, Toast.LENGTH_LONG).show()
+            onFailure()
+        } catch (error: SecurityException) {
+            Log.w(TAG, "Security error launching $logContext", error)
+            Toast.makeText(this, failureMessage, Toast.LENGTH_LONG).show()
+            onFailure()
+        }
+    }
+
+    private fun openAppSettings() = launchExternalIntent(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
+        "app settings",
+        "Could not open Android settings.",
+    )
+
     private fun scanOrRequestPermission() {
         when {
-            !client.hasPermissions() -> requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT), BLUETOOTH_PERMISSION)
-            !client.isEnabled() -> startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            !client.hasPermissions() -> {
+                if (preferences.getBoolean(BLUETOOTH_ASKED_KEY, false) &&
+                    !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_SCAN) &&
+                    !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
+                ) {
+                    openAppSettings()
+                    return
+                }
+                preferences.edit().putBoolean(BLUETOOTH_ASKED_KEY, true).apply()
+                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT), BLUETOOTH_PERMISSION)
+            }
+            !client.isEnabled() -> launchExternalIntent(
+                Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),
+                "Bluetooth enable prompt",
+                "Could not open Bluetooth settings.",
+            )
             page == R.string.lighting -> app.lighting.resume()
-            latest.scanning -> client.stopScan()
-            else -> { scanned = true; client.scan() }
+            latest.scanning -> {
+                scanStoppedByUser = true
+                client.stopScan()
+            }
+            else -> {
+                scanStoppedByUser = false
+                scanned = true
+                client.scan()
+            }
         }
     }
     private fun requestLocation() {
@@ -527,8 +616,20 @@ class MainActivity : Activity() {
         app.locations.refreshEnvironment(); map?.refreshLocation(); maintainForegroundWork()
     }
     private fun requestNotifications() {
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            openAppSettings()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (preferences.getBoolean(NOTIFICATIONS_ASKED_KEY, false) &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            ) {
+                openAppSettings()
+                return
+            }
+            preferences.edit().putBoolean(NOTIFICATIONS_ASKED_KEY, true).apply()
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION)
+        }
     }
     private fun maintainForegroundWork() {
         if (!resumed) return
@@ -560,8 +661,14 @@ class MainActivity : Activity() {
         val demoActive = demoController.isActive
         if (!demoActive) {
             if (!hadConnection && connected && page == R.string.devices) showPage(R.string.ride)
-            if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack || page == R.string.vesc_debug)) showPage(R.string.devices)
-            if (!connected && page == R.string.ride && value.phase == NativePhase.IDLE) showPage(R.string.devices)
+            if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack || page == R.string.vesc_debug)) {
+                devicesReturnPage = null
+                showPage(R.string.devices)
+            }
+            if (!connected && page == R.string.ride && value.phase == NativePhase.IDLE) {
+                devicesReturnPage = null
+                showPage(R.string.devices)
+            }
             navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
             navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
             navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
@@ -667,6 +774,7 @@ class MainActivity : Activity() {
             navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
             render(latest)
             if (!connected && page in DEMO_SESSION_PAGES) {
+                devicesReturnPage = null
                 showPage(R.string.devices)
             } else {
                 updateNavigation()
@@ -801,7 +909,12 @@ class MainActivity : Activity() {
         app.rides.withDatabase({ it.listGarageVehicles() }) { result ->
             result.fold(
                 onSuccess = ::applyGarageVehicles,
-                onFailure = { Log.w(TAG, "Failed to load garage vehicles", it) },
+                onFailure = { error ->
+                    Log.w(TAG, "Failed to load garage vehicles", error)
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "Could not load saved vehicles.", Toast.LENGTH_LONG).show()
+                    }
+                },
             )
         }
     }
@@ -813,7 +926,12 @@ class MainActivity : Activity() {
         }) { result ->
             result.fold(
                 onSuccess = ::applyGarageVehicles,
-                onFailure = { Log.w(TAG, "Failed to rename garage vehicle $platformIdentifier", it) },
+                onFailure = { error ->
+                    Log.w(TAG, "Failed to rename garage vehicle $platformIdentifier", error)
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "Could not rename this vehicle.", Toast.LENGTH_LONG).show()
+                    }
+                },
             )
         }
     }
@@ -825,7 +943,12 @@ class MainActivity : Activity() {
         }) { result ->
             result.fold(
                 onSuccess = ::applyGarageVehicles,
-                onFailure = { Log.w(TAG, "Failed to remove garage vehicle $platformIdentifier", it) },
+                onFailure = { error ->
+                    Log.w(TAG, "Failed to remove garage vehicle $platformIdentifier", error)
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "Could not remove this vehicle.", Toast.LENGTH_LONG).show()
+                    }
+                },
             )
         }
     }
@@ -1006,7 +1129,11 @@ class MainActivity : Activity() {
             pendingLastRideTag = null
             if (page == R.string.map) rideDetailReturnPage = null
         }
-        if (page == R.string.devices && id != page) { client.stopScan(); scanned = false }
+        if (page == R.string.devices && id != page) {
+            client.stopScan()
+            scanned = false
+            devicesReturnPage = null
+        }
         if (!panels.containsKey(id)) when (id) {
             R.string.map -> {
                 val panel = RideMapPanel(this, app.rides, app.charging, ::requestLocation, ::shareRide, app.music::historyPolicyForNewRide,
@@ -1044,17 +1171,33 @@ class MainActivity : Activity() {
             }
             R.string.pack -> {
                 val panel = PackPanel(this, onReturnToRide = { showPage(R.string.ride) })
-                pack = panel; panel.render(activePresentation()); addPanel(id, panel)
+                pack = panel
+                panel.render(activePresentation())
+                panel.restoreUiState(restoredPackUiState)
+                restoredPackUiState = null
+                addPanel(id, panel)
             }
             R.string.vesc_debug -> { val panel = VescDebugPanel(this); debug = panel; panel.render(activePresentation()); addPanel(id, panel) }
             R.string.captures -> {
                 val panel = DiagnosticCapturePanel(this, client, ::shareCapture, ::scanOrRequestPermission,
                     charging = app.charging, pickScreenshots = { callback ->
                         captureImageResult = callback
-                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                            type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
-                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                        }, 7401)
+                        try {
+                            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE)
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }, 7401)
+                        } catch (error: ActivityNotFoundException) {
+                            Log.w(TAG, "No document picker available for screenshots", error)
+                            captureImageResult = null
+                            Toast.makeText(this, "Could not open the file picker.", Toast.LENGTH_LONG).show()
+                            callback(emptyList())
+                        } catch (error: SecurityException) {
+                            Log.w(TAG, "Security error opening screenshot picker", error)
+                            captureImageResult = null
+                            Toast.makeText(this, "Could not open the file picker.", Toast.LENGTH_LONG).show()
+                            callback(emptyList())
+                        }
                     },
                     onRecordSettingsObservation = client.diagnostics::recordSettingsObservation)
                 captures = panel; addPanel(id, panel)
@@ -1105,7 +1248,7 @@ class MainActivity : Activity() {
                 communityAccountPanel = panel; addPanel(id, panel)
             }
             R.string.more_privacy_support -> addPanel(id, PrivacySupportPanel(this, ::navigateBack) { url ->
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                launchExternalIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "external link", "Could not open link.")
             })
             R.string.ride_share_privacy -> addPanel(id, RideRoutePrivacyPanel(this, ::navigateBack))
             R.string.music -> {
@@ -1115,7 +1258,13 @@ class MainActivity : Activity() {
                     onOpenSettings = { showPage(R.string.music_settings) },
                     onHidePlayer = { setMusicHidden(true); showPage(resolveSessionReturnPage(musicReturnPage)) },
                     onDone = { showPage(resolveSessionReturnPage(musicReturnPage)) },
-                    onRequestListenerAccess = { startActivity(app.music.notificationListenerSettingsIntent()) },
+                    onRequestListenerAccess = {
+                        launchExternalIntent(
+                            app.music.notificationListenerSettingsIntent(),
+                            "notification listener settings",
+                            "Could not open notification access settings.",
+                        )
+                    },
                     onChooseSoundCloud = { soundCloudReturnPage = R.string.music; showPage(R.string.music_soundcloud_brand) },
                     useInlineSettings = true,
                 )
@@ -1126,7 +1275,13 @@ class MainActivity : Activity() {
                 addPanel(id, panel)
             }
             R.string.music_settings -> addPanel(id, MusicSettingsPanel(this, app.music,
-                onRequestListenerAccess = { startActivity(app.music.notificationListenerSettingsIntent()) },
+                onRequestListenerAccess = {
+                    launchExternalIntent(
+                        app.music.notificationListenerSettingsIntent(),
+                        "notification listener settings",
+                        "Could not open notification access settings.",
+                    )
+                },
                 onChooseSoundCloud = { soundCloudReturnPage = R.string.music_settings; showPage(R.string.music_soundcloud_brand) }))
             R.string.music_soundcloud_brand -> {
                 val panel = AndroidSoundCloudPanel(this, app.soundCloudMusic)
@@ -1431,7 +1586,11 @@ class MainActivity : Activity() {
                 subtitleRes = R.string.more_garage_subtitle,
                 symbol = CutoutSymbol.DEVICES,
                 keywords = listOf("garage", "vehicle", "vehicles", "devices", "wheel", "board"),
-                onClick = { showPage(R.string.devices) },
+                onClick = {
+                    devicesReturnPage = R.string.more
+                    picker.openMode(DevicePickerPanel.PageMode.GARAGE)
+                    showPage(R.string.devices)
+                },
             ),
             MoreListRowSpec(
                 tag = "more.music",
@@ -1537,7 +1696,12 @@ class MainActivity : Activity() {
             keywords = listOf("phone", "record", "connect", "alarms", "notifications", "ride display", "autostart"),
             onClick = { showPage(R.string.phone_preferences_title) },
         )
-        val matchesPhonePreferences = moreMatches(query, getString(phonePreferencesSpec.titleRes), getString(phonePreferencesSpec.subtitleRes!!), phonePreferencesSpec.keywords)
+        val matchesPhonePreferences = moreMatches(
+            query,
+            getString(phonePreferencesSpec.titleRes),
+            phonePreferencesSpec.subtitleRes?.let(::getString),
+            phonePreferencesSpec.keywords,
+        )
         if (matchesPhonePreferences) {
             results.addView(ui.column().apply {
                 tag = "more.on_this_phone.section"
@@ -1579,18 +1743,31 @@ class MainActivity : Activity() {
 
     private fun navigateBack() {
         if (page == R.string.map) {
+            val wasShowingRideDetail = map?.findViewWithTag<View>("ride_detail_back_button")?.isShown == true
             val handled = map?.handleBack() == true
             val returnPage = rideDetailReturnPage
+            if (returnPage != null && wasShowingRideDetail && handled) {
+                rideDetailReturnPage = null
+                showPage(resolveSessionReturnPage(returnPage))
+                return
+            }
+            if (handled) return
             if (returnPage != null) {
                 rideDetailReturnPage = null
-                if (handled) {
-                    showPage(returnPage)
-                    return
-                }
+            }
+        }
+        if (page == R.string.devices) {
+            val handled = picker.handleBack()
+            val returnPage = devicesReturnPage
+            if (returnPage != null) {
+                devicesReturnPage = null
+                showPage(resolveSessionReturnPage(returnPage))
+                return
             }
             if (handled) return
         }
         if (page == R.string.pack && pack?.handleBack() == true) return
+        if (page == R.string.captures && captures?.handleBack() == true) return
         if (page == R.string.configuration && settings.handleBack()) return
         if (demoController.isActive) {
             if (page == R.string.ride) {
@@ -1706,7 +1883,7 @@ class MainActivity : Activity() {
         restoreMusicDivider?.visibility = visibility
     }
     private fun updateCompactPlayer(value: AndroidMusicPresentation) {
-        compactPlayer.visibility = if (!musicHidden && value.showsCompactPlayer() && page in COMPACT_PLAYER_PAGES) View.VISIBLE else View.GONE
+        compactPlayer.visibility = if (!imeVisible && !musicHidden && value.showsCompactPlayer() && page in COMPACT_PLAYER_PAGES) View.VISIBLE else View.GONE
     }
     private fun applyWindowPadding() {
         val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
@@ -1735,7 +1912,7 @@ class MainActivity : Activity() {
         } else {
             rootContainer.setBackgroundColor(HorizonChromeColors.CANVAS)
         }
-        bottomNavigationDivider.visibility = View.VISIBLE
+        bottomNavigationDivider.visibility = if (imeVisible) View.GONE else View.VISIBLE
         bottomNavigationDivider.setBackgroundColor(0xFF241D2D.toInt())
         val navParams = bottomNavigation.layoutParams as? LinearLayout.LayoutParams
         bottomNavigation.setBackgroundColor(0xFF121019.toInt())
@@ -1793,8 +1970,12 @@ class MainActivity : Activity() {
         isClickable = true; isFocusable = true; contentDescription = getString(id)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         setOnClickListener {
-            if (id == R.string.ride && !demoController.isActive && !isVerifiedConnection(latest)) showPage(R.string.devices)
-            else showPage(id)
+            if (id == R.string.devices || (id == R.string.ride && !demoController.isActive && !isVerifiedConnection(latest))) {
+                devicesReturnPage = null
+                showPage(R.string.devices)
+            } else {
+                showPage(id)
+            }
         }
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
@@ -1805,7 +1986,12 @@ class MainActivity : Activity() {
         for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private fun scanIfNeeded() {
-        if (resumed && page == R.string.devices && !scanned && client.isEnabled()) { scanned = true; client.scan() }
+        if (resumed && page == R.string.devices && picker.isScanningPage() &&
+            !scanStoppedByUser && !scanned && client.isEnabled()
+        ) {
+            scanned = true
+            client.scan()
+        }
     }
     private fun shareRide(path: String) {
         try {
@@ -1840,6 +2026,8 @@ class MainActivity : Activity() {
         private const val RIDE_MEDIA_PICKER_REQUEST = 7402
         private const val TAG = "CutoutMainActivity"
         private const val AUTO_CONNECT_KEY = "auto_connect_enabled"
+        private const val BLUETOOTH_ASKED_KEY = "bluetooth.asked"
+        private const val NOTIFICATIONS_ASKED_KEY = "notifications.asked"
         private const val SWITCH_TRACK_UNCHECKED = 0xFF50495C.toInt()
         private const val SWITCH_THUMB_CHECKED = 0xFF221826.toInt()
         private const val BLUETOOTH_PERMISSION = 1
@@ -1850,8 +2038,7 @@ class MainActivity : Activity() {
             R.string.devices, R.string.ride, R.string.map, R.string.more,
         )
         private val DEMO_SESSION_PAGES = setOf(
-            R.string.ride, R.string.configuration, R.string.pack, R.string.vesc_debug, R.string.phone_alarm_title,
-            R.string.phone_preferences_title,
+            R.string.ride, R.string.configuration, R.string.pack, R.string.vesc_debug,
         )
         private val nestedPages = setOf(
             R.string.watches_title, R.string.phone_alarm_title, R.string.phone_preferences_title, R.string.camera, R.string.lighting,

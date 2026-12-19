@@ -25,6 +25,7 @@ import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.DeviceConnectionIntentDto
 import uniffi.cutout_mobile_ffi.DiscoveryCandidate
@@ -168,6 +169,8 @@ class AndroidBleClient(
     private var scanCandidateCount = 0
     private var publishTimer: (() -> Unit)? = null
     private var view = BlePresentation()
+    private val listenerGeneration = AtomicLong()
+    private var publishedListenerGeneration = 0L
     @Volatile private var listener: ((BlePresentation) -> Unit)? = null
     private val additionalObservers = CopyOnWriteArrayList<(BlePresentation) -> Unit>()
     @Volatile var latestPresentation: BlePresentation = view
@@ -213,9 +216,14 @@ class AndroidBleClient(
         catch (_: SecurityException) { false }
 
     fun observe(callback: ((BlePresentation) -> Unit)?) {
+        val generation = listenerGeneration.incrementAndGet()
         listener = callback
         postOnOwner {
             if (closing) return@postOnOwner
+            if (callback == null || generation != publishedListenerGeneration) {
+                publishTimer?.invoke()
+                publishTimer = null
+            }
             if (!hasPermissions()) connection?.fail("Bluetooth permission was revoked")
             else if (callback != null && pendingRetry != null && isEnabled()) {
                 pendingRetryDevice?.let { armRetryTimer(it, checkNotNull(pendingRetry)) }
@@ -223,7 +231,7 @@ class AndroidBleClient(
                 loadSavedSelectionOnOwner()
                 tryRestoreSelectedDeviceOnOwner()
             }
-            publish()
+            if (callback != null) publish()
         }
     }
 
@@ -328,7 +336,12 @@ class AndroidBleClient(
     fun connect(id: String) = postOnOwner {
         if (closing) return@postOnOwner
         val canResolveSavedAddress = found[id] != null || BluetoothAdapter.checkBluetoothAddress(id)
-        if (!canResolveSavedAddress) return@postOnOwner
+        if (!canResolveSavedAddress) {
+            view = if (connection == null) view.copy(phase = NativePhase.IDLE, problem = true)
+                else view.copy(problem = true)
+            publish()
+            return@postOnOwner
+        }
         cancelPendingRetryOnOwner()
         restoreSuppressed = false
         selectedDeviceId = id
@@ -357,11 +370,20 @@ class AndroidBleClient(
         pendingConnectId = null
         val selected = found[id]
         val device = selected?.first ?: run {
-            if (!BluetoothAdapter.checkBluetoothAddress(id)) return
-            manager.adapter?.getRemoteDevice(id) ?: return
+            if (!BluetoothAdapter.checkBluetoothAddress(id)) {
+                view = view.copy(phase = NativePhase.IDLE, problem = true)
+                publish()
+                return
+            }
+            manager.adapter?.getRemoteDevice(id) ?: run {
+                view = view.copy(phase = NativePhase.IDLE, problem = true)
+                publish()
+                return
+            }
         }
         if (!isEnabled()) { view = view.copy(problem = true); publish(); return }
         stopScanOnOwner()
+        state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
         state.selectDiscoveredPlatform(id)
         val token = checkNotNull(state.beginConnectionAttempt(id, now()).token)
         selected?.second?.advertisedName?.encodeToByteArray()?.let {
@@ -390,6 +412,7 @@ class AndroidBleClient(
         pendingConnectId = null
         restoreSuppressed = true
         cancelPendingRetryOnOwner()
+        state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
         val existing = connection
         if (existing != null) existing.finishTransport(failed = false)
         else {
@@ -458,6 +481,7 @@ class AndroidBleClient(
         state.selectDiscoveredPlatform(platformId)
         val token = state.beginConnectionAttempt(platformId, now()).token
         if (token == null) {
+            state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
             main.post { completed(false) }
             return@postOnOwner
         }
@@ -475,10 +499,10 @@ class AndroidBleClient(
         )
         if (generation == null) {
             state.disconnectConnectionAttempt()
+            state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
             main.post { completed(false) }
             return@postOnOwner
         }
-        selectedDeviceId = platformId
         restoreSuppressed = true
         startConnection(selected.first, token, recordOnly = true)
         main.post { completed(true) }
@@ -566,6 +590,7 @@ class AndroidBleClient(
             val device = adapter.getRemoteDevice(id)
             restoreAttemptedId = id
             stopScanOnOwner()
+            state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
             state.selectDiscoveredPlatform(id)
             val token = checkNotNull(state.beginConnectionAttempt(id, now()).token)
             startConnection(device, token)
@@ -907,8 +932,14 @@ class AndroidBleClient(
 
     private fun publish() {
         if (closing || closed || publishTimer != null) return
+        val scheduledListenerGeneration = listenerGeneration.get()
+        publishedListenerGeneration = scheduledListenerGeneration
         publishTimer = timers.after(100) {
             publishTimer = null
+            if (closing || closed) return@after
+            if (listener == null && scheduledListenerGeneration != listenerGeneration.get() && additionalObservers.isEmpty()) {
+                return@after
+            }
             val activeToken = view.session?.connection?.takeIf {
                 it.readiness == MobileConnectionReadinessDto.VERIFIED
             }?.token
@@ -932,7 +963,10 @@ class AndroidBleClient(
             latestPresentation = owned
             if (stateOwner.isInitialized()) onSessionObservation(owned, state)
             main.post {
-                listener?.invoke(owned)
+                if (closed) return@post
+                if (scheduledListenerGeneration == listenerGeneration.get()) {
+                    listener?.invoke(owned)
+                }
                 additionalObservers.forEach { it(owned) }
             }
         }
@@ -959,7 +993,7 @@ class AndroidBleClient(
         private var cancelDetectionSilence: (() -> Unit)? = null
         private var protocolSilenceArmed = false
         private val characteristics = mutableListOf<BluetoothGattCharacteristic>()
-        private val subscribed = mutableSetOf<UUID>()
+        private val subscribed = mutableSetOf<Pair<UUID, UUID>>()
         val session = PevSession(state, token, ::now, ::effect,
             onRideTelemetry = { attempt, receivedAtMs, speed ->
                 (context.applicationContext as CutoutApplication).rides.observeRideTelemetry(
@@ -1101,7 +1135,9 @@ class AndroidBleClient(
                 publish()
             }
             override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = callback(gatt) {
-                if (status == BluetoothGatt.GATT_SUCCESS) subscribed += descriptor.characteristic.uuid
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    subscribed += descriptor.characteristic.service.uuid to descriptor.characteristic.uuid
+                }
                 queue.complete(key("subscribe", descriptor.characteristic), status == BluetoothGatt.GATT_SUCCESS)
                 probe()
                 if (descriptor.characteristic.uuid == VESC_NOTIFY) requestVescIdentification()
@@ -1163,7 +1199,7 @@ class AndroidBleClient(
         private fun subscribe(channel: ByteArray) {
             val characteristic = characteristic(channel) ?: run { fail("Missing or ambiguous Bluetooth channel"); return }
             queue.enqueue(GattOperationQueue.Operation(key("subscribe", characteristic), {
-                if (characteristic.uuid in subscribed) NativeStart.COMPLETE else {
+                if ((characteristic.service.uuid to characteristic.uuid) in subscribed) NativeStart.COMPLETE else {
                     val native = checkNotNull(gatt)
                     val descriptor = characteristic.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
                     val notifies = characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0
@@ -1250,7 +1286,7 @@ class AndroidBleClient(
         private fun requestVescIdentification() {
             if (vescIdentificationRequested || !current()) return
             if (state.connectionAttemptSnapshot().readiness != MobileConnectionReadinessDto.PENDING) return
-            if (VESC_NOTIFY !in subscribed) return
+            if (subscribed.none { it.second == VESC_NOTIFY }) return
             vescIdentificationRequested = true
             vescIdentificationRequests(
                 MobileMonotonicMillisDto(now()),
@@ -1488,7 +1524,8 @@ class AndroidBleClient(
             if (retired || connection !== this) return
             draining = false
             val wasVerified = state.deviceSessionSnapshot().connection.readiness == MobileConnectionReadinessDto.VERIFIED
-            if (failed && wasVerified && !restoreSuppressed) {
+            val replaced = pendingConnectId != null || restoreSuppressed
+            if (failed && wasVerified && !replaced) {
                 state.connectionLinkDown(token)
                 retire(invalidate = false)
                 connection = null
@@ -1498,14 +1535,14 @@ class AndroidBleClient(
                     settings = null, bms = null, problem = true)
                 scheduleRustRetry(device, token)
             } else {
-                if (failed) restoreAttemptedId = device.address
-                if (failed) state.connectionTransportFailed(token) else state.disconnectConnectionAttempt()
+                if (failed && !replaced) restoreAttemptedId = device.address
+                if (failed && !replaced) state.connectionTransportFailed(token) else state.disconnectConnectionAttempt()
                 retire(invalidate = false)
                 connection = null
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorProjection = null, batteryEstimatorPreferences = null,
-                    settings = null, bms = null, problem = failed)
+                    settings = null, bms = null, problem = failed && !replaced)
             }
             publish()
             connectPendingOnOwner()

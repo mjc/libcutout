@@ -122,7 +122,9 @@ object RideDisplaySettingsDialog {
         private var dismissed = false
         private var saving = false
         private var readyToEdit = initialPreferences != null
-        private var loadFailed = false
+        private var prefsLoadFailed = false
+        private var sceneLoadFailed = false
+        private val loadFailed: Boolean get() = prefsLoadFailed || sceneLoadFailed
         private var loadGeneration = 0
         private var binding = false
         private var sceneReady = false
@@ -336,7 +338,7 @@ object RideDisplaySettingsDialog {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
 
-            retryButton = horizonSecondaryButton(context.getString(R.string.garage_retry), "ride.display.retry", ::startLoad).apply {
+            retryButton = horizonSecondaryButton(context.getString(R.string.garage_retry), "ride.display.retry", ::retryLoad).apply {
                 visibility = View.GONE
             }
             body.addView(
@@ -545,6 +547,21 @@ object RideDisplaySettingsDialog {
             return dialog
         }
 
+        private fun retryLoad() {
+            if (saving) return
+            if (initialPreferences == null && !readyToEdit) {
+                startLoad()
+            }
+            if (!sceneReady) {
+                sceneLoadFailed = false
+                if (!prefsLoadFailed) {
+                    statusMessage.visibility = View.GONE
+                }
+                refreshUi()
+                startLoadScene()
+            }
+        }
+
         private fun startLoadScene() {
             app.rides.withDatabase({ db -> db.horizonScenePreferences(normalizedIdentity) }) { result ->
                 if (dismissed) return@withDatabase
@@ -554,9 +571,16 @@ object RideDisplaySettingsDialog {
                     previewSwatch?.setScene(loaded.season, loaded.skyTime)
                     previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
                     sceneReady = true
+                    sceneLoadFailed = false
+                    if (!prefsLoadFailed) {
+                        statusMessage.visibility = View.GONE
+                    }
                     refreshUi()
                 }.onFailure {
-                    sceneReady = true
+                    sceneReady = false
+                    sceneLoadFailed = true
+                    statusMessage.text = context.getString(R.string.ride_display_load_failed)
+                    statusMessage.visibility = View.VISIBLE
                     refreshUi()
                 }
             }
@@ -566,8 +590,10 @@ object RideDisplaySettingsDialog {
             if (saving) return
             loadGeneration += 1
             readyToEdit = true
-            loadFailed = false
-            statusMessage.visibility = View.GONE
+            prefsLoadFailed = false
+            if (!sceneLoadFailed) {
+                statusMessage.visibility = View.GONE
+            }
             draft = mobileDefaultRideDisplayPreferences(vehicleKind)
             refreshUi()
         }
@@ -576,8 +602,10 @@ object RideDisplaySettingsDialog {
             loadGeneration += 1
             val currentGen = loadGeneration
             readyToEdit = false
-            loadFailed = false
-            statusMessage.visibility = View.GONE
+            prefsLoadFailed = false
+            if (!sceneLoadFailed) {
+                statusMessage.visibility = View.GONE
+            }
             refreshUi()
             app.rides.withDatabase({ db ->
                 db.rideDisplayPreferences(normalizedIdentity, vehicleKind)
@@ -586,12 +614,14 @@ object RideDisplaySettingsDialog {
                 result.onSuccess { loaded ->
                     draft = loaded
                     readyToEdit = true
-                    loadFailed = false
-                    statusMessage.visibility = View.GONE
+                    prefsLoadFailed = false
+                    if (!sceneLoadFailed) {
+                        statusMessage.visibility = View.GONE
+                    }
                     refreshUi()
                 }.onFailure {
                     readyToEdit = false
-                    loadFailed = true
+                    prefsLoadFailed = true
                     statusMessage.text = context.getString(R.string.ride_display_load_failed)
                     statusMessage.visibility = View.VISIBLE
                     refreshUi()
@@ -600,7 +630,7 @@ object RideDisplaySettingsDialog {
         }
 
         private fun save(dialog: AlertDialog) {
-            if (saving || !readyToEdit || !sceneReady) return
+            if (dismissed || saving || !readyToEdit || !sceneReady) return
             saving = true
             statusMessage.visibility = View.GONE
             val toSave = mobileNormalizeRideDisplayPreferences(draft)
@@ -608,19 +638,25 @@ object RideDisplaySettingsDialog {
                 saving = false
                 onPreferencesSaved(toSave)
                 onScenePreferencesSaved(sceneDraft)
-                if (!dismissed) {
-                    dialog.dismiss()
-                }
+                dialog.dismiss()
                 return
             }
             refreshUi()
             app.rides.withDatabase({ db ->
                 db.saveRideDisplayPreferences(normalizedIdentity, toSave)
             }) { result ->
+                if (dismissed) {
+                    saving = false
+                    return@withDatabase
+                }
                 result.onSuccess { saved ->
                     if (sceneDraft == originalScenePreferences) {
                         completeSave(dialog, saved, sceneDraft)
                     } else app.rides.withDatabase({ db -> db.saveHorizonScenePreferences(normalizedIdentity, sceneDraft) }) { sceneResult ->
+                        if (dismissed) {
+                            saving = false
+                            return@withDatabase
+                        }
                         sceneResult.onSuccess { sceneSaved -> completeSave(dialog, saved, sceneSaved) }
                             .onFailure { failSave() }
                     }
@@ -632,10 +668,11 @@ object RideDisplaySettingsDialog {
 
         private fun completeSave(dialog: AlertDialog, saved: MobileRideDisplayPreferencesDto, sceneSaved: MobileHorizonScenePreferencesDto) {
             saving = false
+            if (dismissed) return
             onPreferencesSaved(saved)
             onScenePreferencesSaved(sceneSaved)
             refreshUi()
-            if (!dismissed) dialog.dismiss()
+            dialog.dismiss()
         }
 
         private fun failSave() {
@@ -720,6 +757,7 @@ object RideDisplaySettingsDialog {
 
         private fun rebuildTileRows() {
             tilesContainer.removeAllViews()
+            val interactive = readyToEdit && sceneReady && !saving
             val allTiles = mobileAllRideTelemetryTiles()
             val orderedTiles = draft.tiles + allTiles.filterNot { it in draft.tiles }
             val checkTint = ColorStateList(
@@ -742,10 +780,10 @@ object RideDisplaySettingsDialog {
                     setTextColor(HorizonChromeColors.INK)
                     buttonTintList = checkTint
                     isChecked = enabled
-                    isEnabled = readyToEdit && !saving
+                    isEnabled = interactive
                     tag = "ride.display.tile.${tile.name.lowercase()}"
                     setOnCheckedChangeListener { _, checked ->
-                        if (binding || !readyToEdit || saving) return@setOnCheckedChangeListener
+                        if (binding || !readyToEdit || !sceneReady || saving) return@setOnCheckedChangeListener
                         val next = if (checked) {
                             (draft.tiles + tile).distinct()
                         } else {
@@ -758,7 +796,7 @@ object RideDisplaySettingsDialog {
                 row.addView(check, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 if (enabled) {
                     val up = smallOrderButton(ui, "↑", context.getString(R.string.ride_display_tile_move_up, label)) {
-                        if (readyToEdit && !saving && activeIndex > 0) {
+                        if (readyToEdit && sceneReady && !saving && activeIndex > 0) {
                             val mutable = draft.tiles.toMutableList()
                             mutable.removeAt(activeIndex)
                             mutable.add(activeIndex - 1, tile)
@@ -766,11 +804,11 @@ object RideDisplaySettingsDialog {
                             refreshUi()
                         }
                     }.apply {
-                        isEnabled = readyToEdit && !saving && activeIndex > 0
+                        isEnabled = interactive && activeIndex > 0
                         alpha = if (isEnabled) 1f else 0.35f
                     }
                     val down = smallOrderButton(ui, "↓", context.getString(R.string.ride_display_tile_move_down, label)) {
-                        if (readyToEdit && !saving && activeIndex in 0 until draft.tiles.lastIndex) {
+                        if (readyToEdit && sceneReady && !saving && activeIndex in 0 until draft.tiles.lastIndex) {
                             val mutable = draft.tiles.toMutableList()
                             mutable.removeAt(activeIndex)
                             mutable.add(activeIndex + 1, tile)
@@ -778,7 +816,7 @@ object RideDisplaySettingsDialog {
                             refreshUi()
                         }
                     }.apply {
-                        isEnabled = readyToEdit && !saving && activeIndex in 0 until draft.tiles.lastIndex
+                        isEnabled = interactive && activeIndex in 0 until draft.tiles.lastIndex
                         alpha = if (isEnabled) 1f else 0.35f
                     }
                     row.addView(up, LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)).apply { marginEnd = ui.dp(6) })

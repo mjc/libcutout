@@ -308,6 +308,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         addView(failure, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         mapView.onCreate(null)
         mapView.getMapAsync { readyMap ->
+            if (destroyed) return@getMapAsync
             map = readyMap
             readyMap.uiSettings.isAttributionEnabled = true
             readyMap.uiSettings.isCompassEnabled = true
@@ -316,10 +317,12 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
                 applyLoadedStyle(readyMap, generation, fallbackCamera = null, isInitialLoad = true)
             }
             mapView.addOnDidFailLoadingMapListener { _ ->
+                if (destroyed) return@addOnDidFailLoadingMapListener
                 failure.visibility = View.VISIBLE
                 retry.visibility = View.VISIBLE
             }
             readyMap.addOnMapClickListener { point ->
+                if (destroyed) return@addOnMapClickListener false
                 val screenPoint = readyMap.projection.toScreenLocation(point)
                 val feature = readyMap.queryRenderedFeatures(screenPoint, CHARGING_LAYER).firstOrNull()
                 val id = feature?.getStringProperty("spotId")
@@ -327,6 +330,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
                 id != null
             }
             readyMap.addOnCameraIdleListener {
+                if (destroyed) return@addOnCameraIdleListener
                 val bounds = readyMap.projection.visibleRegion.latLngBounds
                 onViewportChanged?.invoke(MobileGeoBoundsDto(
                     bounds.getLatSouth(), bounds.getLatNorth(), bounds.getLonWest(), bounds.getLonEast(),
@@ -622,7 +626,9 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
         if (!destroyed) { mapView.onDestroy(); destroyed = true }
     }
 
-    override fun onHostLowMemory() = mapView.onLowMemory()
+    override fun onHostLowMemory() {
+        if (!destroyed) mapView.onLowMemory()
+    }
 
     private fun updateLifecycle() {
         val shouldStart = hostStarted && active && !destroyed
@@ -914,6 +920,8 @@ class RideMapPanel(
     private val saveFailedMessageView = ui.text("", 14f, false, HorizonChromeColors.INK)
     private var saveFailureMessage: String? = null
     private var finishReviewCollapsed = false
+    private var destroyed = false
+    private var discardDialog: AlertDialog? = null
     private var hasLiveRouteWarnings = false
     private var stoppedRideElevationGainMm: ULong? = null
     private var stoppedRideElevationId: String? = null
@@ -1066,6 +1074,9 @@ class RideMapPanel(
     fun onHostPause() = mapView.onHostPause()
     fun onHostStop() = mapView.onHostStop()
     fun onHostDestroy() {
+        destroyed = true
+        discardDialog?.dismiss()
+        discardDialog = null
         closeObserver.close()
         history.onChanged = null
         liveLocationClient.close()
@@ -1109,7 +1120,7 @@ class RideMapPanel(
         mapView.setActive(value)
         if (value && mode == Mode.CHARGING) {
             liveLocationClient.cancel()
-            chargingPage.refreshLocation()
+            chargingPage.activate()
         } else if (value && mode == Mode.LIVE) {
             liveLocationClient.refresh()
         } else if (!value) {
@@ -1606,7 +1617,7 @@ class RideMapPanel(
                     null, budget, uniffi.cutout_mobile_ffi.MobileRideMapRoutePrivacyPolicyDto.Precise,
                 ))
             }) { result ->
-                if (liveRideId == requestedRideId && lastProjectionRevision == revision && mode == Mode.LIVE) {
+                if (!destroyed && liveRideId == requestedRideId && lastProjectionRevision == revision && mode == Mode.LIVE) {
                     result.onSuccess { projection ->
                         val it = projection ?: return@onSuccess
                         latestLiveProjection = it
@@ -1653,8 +1664,6 @@ class RideMapPanel(
             MobileRideMapCoreTelemetryStateDto.ASSOCIATED_NO_TELEMETRY, MobileRideMapCoreTelemetryStateDto.ASSOCIATED_STALE -> HorizonChromeColors.PEACH
             MobileRideMapCoreTelemetryStateDto.GPS_ONLY, MobileRideMapCoreTelemetryStateDto.UNKNOWN -> HorizonChromeColors.MUTED_INK
         })
-        liveMetricLabels[2].text = context.getString(R.string.live_map_climb)
-        liveMetricValues[2].text = context.getString(R.string.unavailable)
         val telemetryDescription = when (snapshot.telemetryState) {
             MobileRideMapCoreTelemetryStateDto.ASSOCIATED_FRESH -> context.getString(R.string.live_map_receiving_vehicle)
             MobileRideMapCoreTelemetryStateDto.ASSOCIATED_NO_TELEMETRY -> context.getString(R.string.live_map_waiting_vehicle)
@@ -1751,6 +1760,7 @@ class RideMapPanel(
         runtime.withDatabase({ db ->
             db.projectRideDetailTimeline(MobileRideIdDto(bytes), 200u).aggregates.elevationGainMm
         }) { result ->
+            if (destroyed) return@withDatabase
             result.onSuccess { gainMm ->
                 if (stoppedRideElevationId == rideId) {
                     stoppedRideElevationGainMm = gainMm
@@ -1764,6 +1774,7 @@ class RideMapPanel(
 
     private fun performSave() {
         runtime.save { result ->
+            if (destroyed) return@save
             result.fold(
                 onSuccess = {
                     saveFailureMessage = null
@@ -1816,16 +1827,20 @@ class RideMapPanel(
             addView(ui.text(context.getString(R.string.live_map_discard_message), 14f, false, HorizonChromeColors.INK))
         }
         body.addView(note, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
+        discardDialog?.dismiss()
         val dialog = AlertDialog.Builder(context)
             .setView(body)
             .setNegativeButton(R.string.live_map_keep_ride, null)
             .setPositiveButton(R.string.live_map_discard_confirm_action) { _, _ ->
                 saveFailureMessage = null
                 runtime.discard { result ->
+                    if (destroyed) return@discard
                     result.onFailure { liveStatus.text = it.message ?: context.getString(R.string.ride_map_error_title) }
                 }
             }
             .create()
+        discardDialog = dialog
+        dialog.setOnDismissListener { if (discardDialog === dialog) discardDialog = null }
         dialog.setOnShowListener {
             HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {

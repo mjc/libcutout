@@ -3,12 +3,17 @@ package lol.cutout
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Outline
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
+import android.util.LruCache
 import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -26,6 +31,10 @@ import uniffi.cutout_mobile_ffi.MobileNovatekMediaEntryDto
 import uniffi.cutout_mobile_ffi.MobileNovatekReadOnlySnapshotDto
 import uniffi.cutout_mobile_ffi.mobileNovatekMediaThumbnailsSupported
 import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** Native camera route. The Rust session owns camera identity, read evidence, and command authorization. */
 class CameraPanel(
@@ -65,7 +74,6 @@ class CameraPanel(
     }
     private val captureTitle = ui.text(ui.label("camera.truth.title"), 13f, true, HorizonChromeColors.PEACH)
     private val truthRows = ui.column()
-    private val mockupMetrics = ui.row()
     private val recordOnCamera = ui.action("Record on camera", primary = true) {
         val recording = currentState.preview?.onboardRecording == MobileCameraOnboardRecordingStateDto.RECORDING
         client.requestRecording(!recording)
@@ -74,7 +82,14 @@ class CameraPanel(
         minHeight = ui.dp(52)
         minimumHeight = ui.dp(52)
     }
-    private val recordingControls = ui.row()
+    private val recordingControls = ui.row().apply { visibility = View.GONE }
+    private val recordStartButton = ui.action(ui.label("camera.recording.request_start"), true) {
+        client.requestRecording(true)
+    }.apply { tag = "camera.recording.request-start" }
+    private val recordStopButton = ui.action(ui.label("camera.recording.request_stop")) {
+        client.requestRecording(false)
+    }.apply { tag = "camera.recording.request-stop" }
+    private val recordingUnavailableLabel = ui.text(ui.label("camera.recording.unavailable"), 14f, color = ui.muted)
     private val recordingStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
     private val stillButton = ui.action(ui.label("camera.still.request")) { client.requestStillCapture() }
     private val stillStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
@@ -131,6 +146,9 @@ class CameraPanel(
         (currentState.evidence ?: retainedLastEvidence)?.let(::renderMedia)
     }
     private val filesCard = ui.column()
+    private val cameraMediaChevron = ui.text("›", 24f, color = HorizonChromeColors.MUTED_INK).apply {
+        setPadding(ui.dp(10), 0, 0, 0)
+    }
     private val cameraMediaRow = ui.row().apply {
         tag = "camera.media.open"
         gravity = Gravity.CENTER_VERTICAL
@@ -138,12 +156,46 @@ class CameraPanel(
         setPadding(0, ui.dp(12), 0, ui.dp(12))
         background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
         foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-        isClickable = true
-        isFocusable = true
-        setOnClickListener { client.loadMedia() }
+        isClickable = false
+        isFocusable = false
+        isEnabled = false
+        setOnClickListener {
+            if (currentState.connection == CameraConnectionState.CONNECTED && currentState.evidence != null) {
+                client.loadMedia()
+            }
+        }
+    }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var thumbnailExecutor: ThreadPoolExecutor? = null
+    private var thumbnailGeneration = 0L
+    private val inFlightThumbnails = mutableSetOf<String>()
+    private val failedThumbnails = mutableMapOf<String, ByteArray>()
+    private val activeThumbnailViews = mutableMapOf<String, ImageView>()
+    private val thumbnailCache = object : LruCache<String, DecodedThumbnail>(MAX_THUMBNAIL_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: DecodedThumbnail): Int =
+            value.bitmap.allocationByteCount.coerceAtLeast(1)
+
+        override fun entryRemoved(
+            evicted: Boolean,
+            key: String,
+            oldValue: DecodedThumbnail,
+            newValue: DecodedThumbnail?,
+        ) {
+            if (oldValue.bitmap === newValue?.bitmap) return
+            val boundView = activeThumbnailViews[key]
+            if (boundView != null && (boundView.drawable as? BitmapDrawable)?.bitmap === oldValue.bitmap) {
+                boundView.setImageDrawable(null)
+                boundView.visibility = View.GONE
+            }
+            if (!oldValue.bitmap.isRecycled) {
+                oldValue.bitmap.recycle()
+            }
+        }
     }
     private var active = false
     private var observation: AutoCloseable? = null
+    private var downloadDrainObservation: AutoCloseable? = null
+    private var deactivateWhenDownloadEnds = false
     private var previewRequested = false
     private var saveRequested = false
     private var previewStartIssued = false
@@ -223,18 +275,6 @@ class CameraPanel(
                 topMargin = ui.dp(12)
             },
         )
-        mockupMetrics.apply {
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-            addView(cameraMetric("Mode", "Video", peach = true, endAligned = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(cameraMetric("Resolution", "4K", peach = false, endAligned = false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(cameraMetric("Frame rate", "30 fps", peach = false, endAligned = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        captureCard.addView(
-            mockupMetrics,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(6)
-            },
-        )
         captureCard.addView(
             recordOnCamera,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -242,6 +282,15 @@ class CameraPanel(
                 bottomMargin = ui.dp(8)
             },
         )
+        recordingControls.addView(
+            recordStartButton,
+            LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply { marginEnd = ui.dp(8) },
+        )
+        recordingControls.addView(
+            recordStopButton,
+            LinearLayout.LayoutParams(0, ui.dp(48), 1f),
+        )
+        recordingControls.addView(recordingUnavailableLabel)
         captureCard.addView(recordingControls)
         captureCard.addView(recordingStatus)
         captureCard.addView(
@@ -284,11 +333,7 @@ class CameraPanel(
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
-        cameraMediaRow.addView(
-            ui.text("›", 24f, color = HorizonChromeColors.MUTED_INK).apply {
-                setPadding(ui.dp(10), 0, 0, 0)
-            },
-        )
+        cameraMediaRow.addView(cameraMediaChevron)
         filesCard.addView(cameraMediaRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         filesCard.addView(
             loadMedia,
@@ -304,12 +349,18 @@ class CameraPanel(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        clearDownloadDrainObserver()
         if (observation == null) observation = client.observe { render(it) }
     }
 
     override fun onDetachedFromWindow() {
         observation?.close()
         observation = null
+        clearThumbnailCache()
+        shutdownThumbnailExecutor()
+        if (deactivateWhenDownloadEnds) {
+            watchDownloadForDeactivation()
+        }
         super.onDetachedFromWindow()
     }
 
@@ -322,14 +373,42 @@ class CameraPanel(
                 previewStartIssued = false
                 client.stopPreview()
             }
-            // Keep client active while a phone download is in progress so navigating away does not abort the transfer.
+            // Keep client active while a phone download is in progress so navigating away does not abort the transfer,
+            // then deactivate once that transfer ends.
             if (currentState.downloadingPath == null && retainedDownloadingPath == null) {
+                deactivateWhenDownloadEnds = false
+                clearDownloadDrainObserver()
                 client.setActive(false)
+            } else {
+                deactivateWhenDownloadEnds = true
+                if (!isAttachedToWindow) {
+                    watchDownloadForDeactivation()
+                }
             }
         } else {
+            deactivateWhenDownloadEnds = false
+            clearDownloadDrainObserver()
             client.setActive(true)
             render(client.current())
         }
+    }
+
+    private fun watchDownloadForDeactivation() {
+        if (downloadDrainObservation != null) return
+        downloadDrainObservation = client.observe { observed ->
+            if (active || !deactivateWhenDownloadEnds) {
+                clearDownloadDrainObserver()
+            } else if (observed.downloadingPath == null) {
+                deactivateWhenDownloadEnds = false
+                clearDownloadDrainObserver()
+                client.setActive(false)
+            }
+        }
+    }
+
+    private fun clearDownloadDrainObserver() {
+        downloadDrainObservation?.close()
+        downloadDrainObservation = null
     }
 
     private fun handleReconnectAction() {
@@ -343,6 +422,14 @@ class CameraPanel(
 
     fun render(state: CameraPanelState) {
         currentState = state
+        val previousEvidence = retainedLastEvidence
+        val cameraChanged = state.evidence != null && previousEvidence != null && (
+            previousEvidence.movieRtspUri != state.evidence.movieRtspUri ||
+                previousEvidence.firmwareVersion != state.evidence.firmwareVersion
+            )
+        if (cameraChanged || state.connection == CameraConnectionState.UNSUPPORTED) {
+            clearRetainedCaches()
+        }
         if (state.evidence != null) {
             retainedLastEvidence = if (state.evidence.media != null || retainedLastEvidence?.media == null) {
                 state.evidence
@@ -352,7 +439,7 @@ class CameraPanel(
             hadSessionBefore = true
         }
         if (state.downloaded.isNotEmpty()) retainedDownloaded.putAll(state.downloaded)
-        if (state.thumbnails.isNotEmpty()) retainedThumbnails.putAll(state.thumbnails)
+        if (state.thumbnails.isNotEmpty()) retainThumbnails(state.thumbnails)
         if (state.downloadingPath != null) {
             retainedDownloadingPath = state.downloadingPath
             if (pausedDownloadPath == state.downloadingPath) pausedDownloadPath = null
@@ -363,8 +450,17 @@ class CameraPanel(
                 pausedDownloadPath = previous
             }
         }
+        if (deactivateWhenDownloadEnds && !active && state.downloadingPath == null && retainedDownloadingPath == null) {
+            deactivateWhenDownloadEnds = false
+            clearDownloadDrainObserver()
+            client.setActive(false)
+        }
 
         val isConnected = state.connection == CameraConnectionState.CONNECTED && state.evidence != null
+        if (!isConnected) {
+            retainedThumbnails.clear()
+            clearThumbnailCache()
+        }
         val isLostOrFailed = !isConnected && (
             hadSessionBefore ||
                 state.error != null ||
@@ -399,8 +495,9 @@ class CameraPanel(
             View.GONE
         }
 
-        error.text = state.error.orEmpty()
-        error.visibility = if (state.error == null) View.GONE else View.VISIBLE
+        val displayedError = state.error ?: state.operationError
+        error.text = displayedError.orEmpty()
+        error.visibility = if (displayedError == null) View.GONE else View.VISIBLE
 
         connect.text = when {
             state.isReading -> ui.label("camera.origin.reading")
@@ -412,11 +509,17 @@ class CameraPanel(
         connect.visibility = if (isConnected) View.GONE else View.VISIBLE
         statusTitle.visibility = if (isConnected || offlineNotice.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         statusDetail.visibility = if (isConnected || offlineNotice.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        statusCard.visibility = if (isConnected && state.error == null && state.operationError == null) {
+        statusCard.visibility = if (isConnected && displayedError == null) {
             View.GONE
         } else {
             View.VISIBLE
         }
+
+        cameraMediaRow.isEnabled = isConnected
+        cameraMediaRow.isClickable = isConnected
+        cameraMediaRow.isFocusable = isConnected
+        cameraMediaRow.alpha = if (isConnected) 1f else 0.7f
+        cameraMediaChevron.visibility = if (isConnected) View.VISIBLE else View.GONE
 
         captureCard.visibility = if (isConnected) View.VISIBLE else View.GONE
         val displayEvidence = state.evidence ?: retainedLastEvidence
@@ -461,36 +564,27 @@ class CameraPanel(
         val commandInFlight = state.recordingRequest == CameraRequestState.IN_FLIGHT ||
             state.stillRequest == CameraRequestState.IN_FLIGHT
         recordOnCamera.isEnabled = !commandInFlight
+        // Kept hidden behind the unified recordOnCamera toggle; persistent tagged buttons avoid per-render rebuilds.
         recordingControls.visibility = View.GONE
-        recordingControls.removeAllViews()
         if (supportsRecording) {
-            recordingControls.addView(
-                ui.action(
-                    ui.label(
-                        if (state.recordingRequest == CameraRequestState.IN_FLIGHT) {
-                            "camera.recording.requesting"
-                        } else {
-                            "camera.recording.request_start"
-                        },
-                    ),
-                    true,
-                ) { client.requestRecording(true) }.apply {
-                    tag = "camera.recording.request-start"
-                    isEnabled = !commandInFlight
+            recordStartButton.visibility = View.VISIBLE
+            recordStartButton.text = ui.label(
+                if (state.recordingRequest == CameraRequestState.IN_FLIGHT) {
+                    "camera.recording.requesting"
+                } else {
+                    "camera.recording.request_start"
                 },
-                LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply { marginEnd = ui.dp(8) },
             )
-            recordingControls.addView(
-                ui.action(ui.label("camera.recording.request_stop")) { client.requestRecording(false) }.apply {
-                    tag = "camera.recording.request-stop"
-                    isEnabled = !commandInFlight
-                },
-                LinearLayout.LayoutParams(0, ui.dp(48), 1f),
-            )
+            recordStartButton.isEnabled = !commandInFlight
+            recordStopButton.visibility = View.VISIBLE
+            recordStopButton.isEnabled = !commandInFlight
+            recordingUnavailableLabel.visibility = View.GONE
             recordingStatus.text = requestLabel(state.recordingRequest, "camera.recording.request_start_sent")
             recordingStatus.visibility = if (state.recordingRequest == null) View.GONE else View.VISIBLE
         } else {
-            recordingControls.addView(ui.text(ui.label("camera.recording.unavailable"), 14f, color = ui.muted))
+            recordStartButton.visibility = View.GONE
+            recordStopButton.visibility = View.GONE
+            recordingUnavailableLabel.visibility = View.VISIBLE
             recordingStatus.visibility = View.GONE
         }
 
@@ -510,7 +604,7 @@ class CameraPanel(
             MobileCameraPreviewStateDto.INTERRUPTED,
             MobileCameraPreviewStateDto.UNAVAILABLE,
             MobileCameraPreviewStateDto.STALE,
-        ) || state.operationError != null
+        ) || state.operationError == context.getString(R.string.camera_preview_failed)
         previewLostBanner.visibility = if (previewLost) View.VISIBLE else View.GONE
         if (preview !in setOf(MobileCameraPreviewStateDto.STOPPED, MobileCameraPreviewStateDto.UNAVAILABLE)) {
             previewSurface.visibility = View.VISIBLE
@@ -521,6 +615,7 @@ class CameraPanel(
         val previewStarted = preview !in setOf(
             MobileCameraPreviewStateDto.STOPPED,
             MobileCameraPreviewStateDto.INTERRUPTED,
+            MobileCameraPreviewStateDto.UNAVAILABLE,
         )
         if (previewStarted) {
             previewControls.addView(
@@ -563,11 +658,6 @@ class CameraPanel(
                 },
             )
         }
-        state.operationError?.let {
-            error.text = it
-            error.visibility = View.VISIBLE
-            statusCard.visibility = View.VISIBLE
-        }
     }
 
     private fun phoneDownloadsSummary(): String {
@@ -583,6 +673,7 @@ class CameraPanel(
 
     private fun renderMedia(evidence: MobileNovatekReadOnlySnapshotDto, offline: Boolean = false) {
         val media = evidence.media.orEmpty()
+        activeThumbnailViews.clear()
         mediaRows.removeAllViews()
         mediaPage = mediaPage.coerceAtLeast(1)
         loadMedia.visibility = if (!offline && evidence.media == null) View.VISIBLE else View.GONE
@@ -654,15 +745,20 @@ class CameraPanel(
         row.addView(top)
 
         stateThumb(entry.path)?.let { bytes ->
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bitmap ->
-                row.addView(
-                    ImageView(context).apply {
-                        setImageBitmap(bitmap)
-                        adjustViewBounds = true
-                        maxHeight = ui.dp(110)
-                    },
-                )
+            val thumbnailView = ImageView(context).apply {
+                adjustViewBounds = true
+                maxHeight = ui.dp(THUMBNAIL_MAX_HEIGHT_DP)
             }
+            activeThumbnailViews[entry.path] = thumbnailView
+            val cached = thumbnailCache.get(entry.path)
+            if (cached != null && sameBytes(cached.bytes, bytes) && !cached.bitmap.isRecycled) {
+                thumbnailView.setImageBitmap(cached.bitmap)
+                thumbnailView.visibility = View.VISIBLE
+            } else {
+                thumbnailView.visibility = View.GONE
+                requestThumbnailDecode(entry.path, bytes)
+            }
+            row.addView(thumbnailView)
         }
         val buttons = ui.row()
         stateDownloaded(entry.path)?.let { file ->
@@ -701,21 +797,110 @@ class CameraPanel(
     private fun stateThumb(path: String): ByteArray? =
         currentState.thumbnails[path] ?: retainedThumbnails[path]
 
+    private fun retainThumbnails(incoming: Map<String, ByteArray>) {
+        incoming.forEach { (path, bytes) ->
+            retainedThumbnails.remove(path)
+            retainedThumbnails[path] = bytes
+        }
+        var totalBytes = retainedThumbnails.values.sumOf { it.size.toLong() }
+        val iterator = retainedThumbnails.entries.iterator()
+        while (totalBytes > MAX_THUMBNAIL_CACHE_BYTES && iterator.hasNext()) {
+            totalBytes -= iterator.next().value.size.toLong()
+            iterator.remove()
+        }
+    }
+
+    private fun clearRetainedCaches() {
+        retainedLastEvidence = null
+        retainedDownloaded.clear()
+        retainedThumbnails.clear()
+        retainedDownloadingPath = null
+        pausedDownloadPath = null
+        hadSessionBefore = false
+        mediaPage = 1
+        clearThumbnailCache()
+    }
+
+    private fun clearThumbnailCache() {
+        thumbnailGeneration++
+        inFlightThumbnails.clear()
+        failedThumbnails.clear()
+        activeThumbnailViews.values.forEach { imageView ->
+            imageView.setImageDrawable(null)
+            imageView.visibility = View.GONE
+        }
+        activeThumbnailViews.clear()
+        thumbnailCache.evictAll()
+    }
+
+    private fun ensureThumbnailExecutor(): ThreadPoolExecutor {
+        thumbnailExecutor?.let { if (!it.isShutdown) return it }
+        return ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(MAX_THUMBNAIL_QUEUE_SIZE),
+            { runnable -> Thread(runnable, "CutoutCameraThumb").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        ).also { thumbnailExecutor = it }
+    }
+
+    private fun shutdownThumbnailExecutor() {
+        thumbnailExecutor?.shutdownNow()
+        thumbnailExecutor = null
+    }
+
+    private fun requestThumbnailDecode(path: String, bytes: ByteArray) {
+        if (path in inFlightThumbnails) return
+        val failed = failedThumbnails[path]
+        if (failed != null && sameBytes(failed, bytes)) return
+        val token = thumbnailGeneration
+        val maxWidthPx = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val maxHeightPx = ui.dp(THUMBNAIL_MAX_HEIGHT_DP).coerceAtLeast(1)
+        inFlightThumbnails += path
+        try {
+            ensureThumbnailExecutor().execute {
+                val decoded = decodeSampledBitmap(bytes, maxWidthPx, maxHeightPx)
+                mainHandler.post {
+                    if (token != thumbnailGeneration) {
+                        if (decoded != null && !decoded.isRecycled) decoded.recycle()
+                        return@post
+                    }
+                    inFlightThumbnails.remove(path)
+                    if (decoded == null) {
+                        failedThumbnails[path] = bytes
+                        return@post
+                    }
+                    failedThumbnails.remove(path)
+                    val currentBytes = stateThumb(path)
+                    if (currentBytes == null || !sameBytes(currentBytes, bytes) ||
+                        decoded.allocationByteCount > MAX_THUMBNAIL_CACHE_BYTES
+                    ) {
+                        if (!decoded.isRecycled) decoded.recycle()
+                        return@post
+                    }
+                    thumbnailCache.put(path, DecodedThumbnail(bytes, decoded))
+                    val cached = thumbnailCache.get(path)
+                    val target = activeThumbnailViews[path]
+                    if (target != null && cached != null && cached.bitmap === decoded && !decoded.isRecycled) {
+                        target.setImageBitmap(decoded)
+                        target.visibility = View.VISIBLE
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            inFlightThumbnails.remove(path)
+        }
+    }
+
+    private fun sameBytes(left: ByteArray, right: ByteArray): Boolean =
+        left === right || left.contentEquals(right)
+
     private fun launchPreviewIfReady() {
         if (!active || !previewRequested || previewStartIssued || !previewSurface.holder.surface.isValid) return
         previewStartIssued = true
         client.startPreview(saveRequested)
-    }
-
-    private fun cameraMetric(label: String, value: String, peach: Boolean = false, endAligned: Boolean = false): View = ui.column().apply {
-        gravity = if (endAligned) Gravity.END else Gravity.START
-        setPadding(0, ui.dp(14), 0, ui.dp(14))
-        addView(ui.text(label, 12f, color = HorizonChromeColors.MUTED_INK))
-        addView(
-            ui.text(value, 20f, true, if (peach) HorizonChromeColors.PEACH else HorizonChromeColors.INK).apply {
-                setPadding(0, ui.dp(4), 0, 0)
-            },
-        )
     }
 
     private fun truthRow(title: String, value: String): View = ui.row().apply {
@@ -780,9 +965,18 @@ class CameraPanel(
             )
         } catch (error: Exception) {
             Log.w(TAG, "Unable to export camera media", error)
-            currentState = currentState.copy(operationError = error.localizedMessage)
+            render(
+                currentState.copy(
+                    operationError = error.localizedMessage ?: error.message ?: error.javaClass.simpleName,
+                ),
+            )
         }
     }
+
+    private data class DecodedThumbnail(
+        val bytes: ByteArray,
+        val bitmap: Bitmap,
+    )
 
     private class AspectRatioFrameLayout(context: Context, private val aspectRatio: Float) : FrameLayout(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -802,5 +996,26 @@ class CameraPanel(
     private companion object {
         const val TAG = "CutoutCameraPanel"
         const val PREVIEW_ASPECT_RATIO = 16f / 9f
+        const val THUMBNAIL_MAX_HEIGHT_DP = 110
+        const val MAX_THUMBNAIL_CACHE_BYTES = 4 * 1024 * 1024
+        const val MAX_THUMBNAIL_QUEUE_SIZE = 32
+
+        fun decodeSampledBitmap(bytes: ByteArray, maxWidth: Int, maxHeight: Int): Bitmap? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight)
+            }
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        }
+
+        fun computeSampleSize(width: Int, height: Int, maxWidth: Int, maxHeight: Int): Int {
+            var sample = 1
+            while (width / (sample * 2) >= maxWidth || height / (sample * 2) >= maxHeight) {
+                sample *= 2
+            }
+            return sample
+        }
     }
 }

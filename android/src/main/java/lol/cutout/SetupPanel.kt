@@ -1,14 +1,18 @@
 package lol.cutout
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -26,22 +30,53 @@ private class CommunityAccountController(
 ) {
     private var accountState = MobileChargingSyncCredentialState.MISSING
     private var accountBusy = false
+    private var attached = true
+    private var disposed = false
+    private var confirmDialog: AlertDialog? = null
 
     init {
         reloadButton.setOnClickListener { refreshAccount() }
         deleteButton.setOnClickListener {
+            if (isHostGone()) return@setOnClickListener
+            confirmDialog?.dismiss()
             val dialog = AlertDialog.Builder(context)
                 .setTitle(R.string.setup_account_confirm_title)
                 .setMessage(R.string.setup_account_confirm_message)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.setup_account_confirm_delete) { _, _ -> deleteAccount() }
-                .show()
+                .create()
+            confirmDialog = dialog
+            dialog.setOnDismissListener {
+                if (confirmDialog === dialog) confirmDialog = null
+            }
+            dialog.show()
             HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
         }
     }
 
+    fun setAttached(value: Boolean) {
+        attached = value
+        if (!value) {
+            confirmDialog?.dismiss()
+            confirmDialog = null
+        }
+    }
+
+    fun dispose() {
+        disposed = true
+        attached = false
+        confirmDialog?.dismiss()
+        confirmDialog = null
+    }
+
+    private fun isHostGone(): Boolean {
+        if (disposed || !attached) return true
+        val activity = context.findActivity()
+        return activity != null && (activity.isFinishing || activity.isDestroyed)
+    }
+
     fun refreshAccount() {
-        if (accountBusy) return
+        if (accountBusy || isHostGone()) return
         accountBusy = true
         errorView.visibility = View.GONE
         reloadButton.isEnabled = false
@@ -49,6 +84,7 @@ private class CommunityAccountController(
         statusView.text = context.getString(R.string.setup_account_loading)
         app.charging.refreshAccountCredentialState { result ->
             accountBusy = false
+            if (isHostGone()) return@refreshAccountCredentialState
             result.onSuccess { state ->
                 accountState = state
                 statusView.text = context.getString(state.accountStatusLabel())
@@ -69,11 +105,13 @@ private class CommunityAccountController(
     }
 
     private fun deleteAccount() {
+        if (accountBusy || isHostGone()) return
         accountBusy = true
         statusView.text = context.getString(R.string.setup_account_deleting)
         deleteButton.isEnabled = false
         app.charging.deleteAccount { result ->
             accountBusy = false
+            if (isHostGone()) return@deleteAccount
             result.onSuccess {
                 accountState = app.charging.status.credentialState
                 statusView.text = context.getString(R.string.setup_account_deleted)
@@ -93,6 +131,15 @@ private class CommunityAccountController(
     }
 }
 
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
+
 /** Standalone Permissions subpage reached directly from More. */
 class PermissionsPanel(
     context: Context,
@@ -105,6 +152,9 @@ class PermissionsPanel(
     private val bluetoothStatus = ui.text("", 14f, true)
     private val locationStatus = ui.text("", 14f, true)
     private val notificationsStatus = ui.text("", 14f, true)
+    private val bluetoothRow: LinearLayout
+    private val locationRow: LinearLayout
+    private val notificationsRow: LinearLayout
 
     init {
         tag = "permissions.screen"
@@ -119,15 +169,18 @@ class PermissionsPanel(
             rightMargin = -ui.dp(20)
         })
 
-        page.addView(permissionRow("permissions.bluetooth", R.string.more_permission_bluetooth, bluetoothStatus) {
+        bluetoothRow = permissionRow("permissions.bluetooth", R.string.more_permission_bluetooth, bluetoothStatus) {
             if (hasBluetoothPermission()) onOpenAppSettings() else onBluetooth()
-        })
-        page.addView(permissionRow("permissions.location", R.string.more_permission_location, locationStatus) {
+        }
+        page.addView(bluetoothRow)
+        locationRow = permissionRow("permissions.location", R.string.more_permission_location, locationStatus) {
             if (hasLocationPermission() && hasBackgroundLocationPermission()) onOpenAppSettings() else onLocation()
-        })
-        page.addView(permissionRow("permissions.notifications", R.string.more_permission_notifications, notificationsStatus) {
+        }
+        page.addView(locationRow)
+        notificationsRow = permissionRow("permissions.notifications", R.string.more_permission_notifications, notificationsStatus) {
             if (hasNotificationPermission()) onOpenAppSettings() else onNotifications()
-        })
+        }
+        page.addView(notificationsRow)
         page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_permissions_summary)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(20) })
         page.addView(HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.more_permission_open_settings), "permissions.open_settings") { onOpenAppSettings() }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
         refresh()
@@ -135,8 +188,11 @@ class PermissionsPanel(
 
     fun refresh() {
         bindStatus(bluetoothStatus, hasBluetoothPermission())
+        bluetoothRow.contentDescription = "${context.getString(R.string.more_permission_bluetooth)}, ${bluetoothStatus.text}"
         bindLocationStatus(locationStatus)
+        locationRow.contentDescription = "${context.getString(R.string.more_permission_location)}, ${locationStatus.text}"
         bindStatus(notificationsStatus, hasNotificationPermission())
+        notificationsRow.contentDescription = "${context.getString(R.string.more_permission_notifications)}, ${notificationsStatus.text}"
     }
 
     private fun permissionRow(
@@ -151,6 +207,13 @@ class PermissionsPanel(
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
         isFocusable = true
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
+        }
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         setOnClickListener { onClick() }
         val title = context.getString(titleRes)
         contentDescription = title
@@ -158,6 +221,7 @@ class PermissionsPanel(
         addView(ui.text(title, 16f, false), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(12) })
         addView(statusView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) })
         addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
+        for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
     }
 
@@ -238,6 +302,18 @@ class CommunityAccountPanel(
     }
 
     fun refresh() = controller.refreshAccount()
+
+    fun dispose() = controller.dispose()
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        controller.setAttached(true)
+    }
+
+    override fun onDetachedFromWindow() {
+        controller.setAttached(false)
+        super.onDetachedFromWindow()
+    }
 }
 
 /** Standalone Privacy policy and Support subpage reached directly from More. */

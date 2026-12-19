@@ -59,6 +59,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
@@ -142,7 +143,7 @@ class AndroidMusicClient(
         historyPolicy = defaultHistoryPolicy,
     )
         private set
-    private var closed = false
+    @Volatile private var closed = false
     @Volatile private var acceptingObservations = true
     @Volatile private var observationLifecycleReady = false
 
@@ -177,6 +178,9 @@ class AndroidMusicClient(
         preferences.edit().putString(PROVIDER_KEY, musicProviderProfile(provider).storageKey).apply()
         if (previousProvider == MobileMusicProviderDto.SOUND_CLOUD && provider != MobileMusicProviderDto.SOUND_CLOUD) {
             soundCloudStop?.invoke()
+        }
+        if (previousProvider == MobileMusicProviderDto.SPOTIFY && provider != MobileMusicProviderDto.SPOTIFY) {
+            acceptingObservations = true
         }
         retireProvider()
         publish(latestPresentation.copy(selectedProvider = provider, snapshot = null, artwork = null, error = null,
@@ -240,8 +244,8 @@ class AndroidMusicClient(
                     spotifyDisconnectPending = true,
                     spotifyDisconnectError = null,
                 ))
+                acceptingObservations = false
             }
-            acceptingObservations = false
             drainObservations { drained ->
                 if (drained.isFailure) {
                     finishSpotifyDisconnect(drained, completed)
@@ -473,6 +477,7 @@ class AndroidMusicClient(
         if (!observationLifecycleReady) return
         val hasAccess = hasNotificationListenerAccess()
         if (!hasAccess) {
+            stopMonitoring()
             detachSession()
             publish(newPresentation(null, false, appContext.getString(R.string.music_access_required)))
             return
@@ -727,13 +732,23 @@ class AndroidMusicClient(
     }
 
     private fun pollMusicCommand(command: MobileRideMapMusicCommand): MobileMusicTimelineRecordResultDto {
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(CORE_CALLBACK_TIMEOUT_SECONDS)
         try {
-            while (true) {
+            while (!closed) {
                 when (val result = command.poll()) {
-                    MobileRideMapMusicPollDto.Pending -> Thread.sleep(OBSERVATION_POLL_INTERVAL_MS)
+                    MobileRideMapMusicPollDto.Pending -> {
+                        if (System.nanoTime() >= deadlineNanos) {
+                            throw TimeoutException("Music command did not complete before timeout")
+                        }
+                        Thread.sleep(OBSERVATION_POLL_INTERVAL_MS)
+                    }
                     is MobileRideMapMusicPollDto.Completed -> return result.result
                 }
             }
+            throw IllegalStateException("Music client is closed")
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw error
         } finally {
             command.close()
         }
@@ -743,45 +758,79 @@ class AndroidMusicClient(
         try {
             historyWorker.execute {
                 try {
+                    val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(CORE_CALLBACK_TIMEOUT_SECONDS)
                     var history: MobileMusicHistoryDto? = null
-                    while (true) {
+                    while (!closed) {
                         when (val state = command.poll()) {
-                            MobileRideMapMusicHistoryPollDto.Pending -> Thread.sleep(OBSERVATION_POLL_INTERVAL_MS)
+                            MobileRideMapMusicHistoryPollDto.Pending -> {
+                                if (System.nanoTime() >= deadlineNanos) {
+                                    throw TimeoutException("Music history read did not complete before timeout")
+                                }
+                                Thread.sleep(OBSERVATION_POLL_INTERVAL_MS)
+                            }
                             is MobileRideMapMusicHistoryPollDto.Completed -> {
                                 history = state.history
                                 break
                             }
                         }
                     }
+                    if (closed) return@execute
                     main.post {
-                        if (revision == spotifyHistoryReadbackRevision) publish(latestPresentation.copy(
+                        if (!closed && revision == spotifyHistoryReadbackRevision) publish(latestPresentation.copy(
                             historyPolicy = policy, history = history, historyError = null,
                         ))
                     }
+                } catch (error: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    main.post {
+                        if (!closed && revision == spotifyHistoryReadbackRevision) {
+                            publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
+                        }
+                    }
                 } catch (error: Exception) {
-                    main.post { publish(latestPresentation.copy(historyError = error.message ?: error.toString())) }
+                    main.post {
+                        if (!closed && revision == spotifyHistoryReadbackRevision) {
+                            publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
+                        }
+                    }
                 } finally {
                     command.close()
                 }
             }
         } catch (error: RuntimeException) {
             command.close()
-            publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
+            if (!closed && revision == spotifyHistoryReadbackRevision) {
+                publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
+            }
         }
     }
 
     private fun pollWrite(command: MobileRideMapMusicWriteCommand, completed: (Result<Unit>) -> Unit) {
         try {
             historyWorker.execute {
-                val result = runCatching {
-                    while (true) {
+                val result = try {
+                    val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(CORE_CALLBACK_TIMEOUT_SECONDS)
+                    while (!closed) {
                         when (command.poll()) {
-                            MobileRideMapMusicWritePollDto.PENDING -> Thread.sleep(OBSERVATION_POLL_INTERVAL_MS)
-                            MobileRideMapMusicWritePollDto.COMPLETED -> return@runCatching Unit
+                            MobileRideMapMusicWritePollDto.PENDING -> {
+                                if (System.nanoTime() >= deadlineNanos) {
+                                    throw TimeoutException("Music history write did not complete before timeout")
+                                }
+                                Thread.sleep(OBSERVATION_POLL_INTERVAL_MS)
+                            }
+                            MobileRideMapMusicWritePollDto.COMPLETED -> break
                         }
                     }
+                    if (closed) Result.failure(IllegalStateException("Music client is closed"))
+                    else Result.success(Unit)
+                } catch (error: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    Result.failure(error)
+                } catch (error: Exception) {
+                    Result.failure(error)
+                } finally {
+                    command.close()
                 }
-                command.close()
                 main.post { completed(result) }
             }
         } catch (error: RuntimeException) {

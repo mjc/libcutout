@@ -107,13 +107,14 @@ class AndroidCameraClient(
     private var active = false
     private var readingGeneration = 0L
     private var commandInFlight = false
-    @Volatile private var previewJob: Job? = null
-    @Volatile private var previewSession: MobileCameraPreviewSession? = null
-    @Volatile private var previewSink: MobileCameraPreviewFileSink? = null
+    private val previewLock = Any()
+    private var previewJob: Job? = null
+    private var previewGuard: PreviewSessionGuard? = null
     @Volatile private var previewSurface: Surface? = null
     private var codec: MediaCodec? = null
     private var codecConfiguration: MobileCameraVideoConfigurationDto? = null
     private var previewFileDestination: File? = null
+    private val stateLock = Any()
     @Volatile private var view = CameraPanelState()
     private val previewGeneration = AtomicLong()
     private val activeHttp = AtomicReference<HttpURLConnection?>(null)
@@ -144,8 +145,13 @@ class AndroidCameraClient(
         val sessionToken = state.cameraSessionToken()
         val discoveryToken = state.cameraDiscoveryToken()
         val preserveConnection = includeMedia && view.evidence != null
-        update(view.copy(isReading = true, error = null,
-            connection = if (preserveConnection) CameraConnectionState.CONNECTED else CameraConnectionState.DISCOVERING))
+        updateState {
+            it.copy(
+                isReading = true,
+                error = null,
+                connection = if (preserveConnection) CameraConnectionState.CONNECTED else CameraConnectionState.DISCOVERING,
+            )
+        }
         try {
             val origin = mobileNovatekR3ProOrigin()
             val bodyLimit = cameraCommandBodyLimitBytes().toInt()
@@ -164,19 +170,42 @@ class AndroidCameraClient(
             if (!mobileNovatekFirmwareIsR3Pro(evidence.firmwareVersion)) {
                 state.invalidateCameraLifecycle()
                 state.clearNovatekSession()
-                update(view.copy(isReading = false, connection = CameraConnectionState.UNSUPPORTED,
-                    evidence = null, preview = state.cameraSnapshot(), error = context.getString(R.string.camera_unsupported)))
+                val snapshot = state.cameraSnapshot()
+                val unsupported = context.getString(R.string.camera_unsupported)
+                updateState {
+                    it.copy(
+                        isReading = false,
+                        connection = CameraConnectionState.UNSUPPORTED,
+                        evidence = null,
+                        preview = snapshot,
+                        error = unsupported,
+                    )
+                }
                 return@enqueue
             }
-            update(view.copy(isReading = false, connection = CameraConnectionState.CONNECTED,
-                evidence = evidence, preview = state.cameraSnapshot(), error = null, operationError = null))
+            val snapshot = state.cameraSnapshot()
+            updateState {
+                it.copy(
+                    isReading = false,
+                    connection = CameraConnectionState.CONNECTED,
+                    evidence = evidence,
+                    preview = snapshot,
+                    error = null,
+                    operationError = null,
+                )
+            }
         } catch (error: Exception) {
             if (generation == readingGeneration) {
                 Log.w(TAG, "Camera evidence request failed", error)
-                update(view.copy(isReading = false,
-                    connection = if (preserveConnection) CameraConnectionState.CONNECTED else if (view.wifiReady) CameraConnectionState.NOT_CONFIGURED else CameraConnectionState.WIFI_REQUIRED,
-                    evidence = if (preserveConnection) view.evidence else null,
-                    error = context.getString(R.string.camera_read_failed)))
+                val readFailed = context.getString(R.string.camera_read_failed)
+                updateState {
+                    it.copy(
+                        isReading = false,
+                        connection = if (preserveConnection) CameraConnectionState.CONNECTED else if (it.wifiReady) CameraConnectionState.NOT_CONFIGURED else CameraConnectionState.WIFI_REQUIRED,
+                        evidence = if (preserveConnection) it.evidence else null,
+                        error = readFailed,
+                    )
+                }
             }
         }
     }
@@ -186,7 +215,8 @@ class AndroidCameraClient(
 
     private fun command(command: MobileNovatekCommandDto, recording: Boolean) = enqueue {
         if (!active || !view.wifiReady || view.evidence == null || commandInFlight) {
-            update(view.copy(operationError = context.getString(R.string.camera_command_unavailable)))
+            val unavailable = context.getString(R.string.camera_command_unavailable)
+            updateState { it.copy(operationError = unavailable) }
             return@enqueue
         }
         commandInFlight = true
@@ -195,16 +225,20 @@ class AndroidCameraClient(
         val token = state.cameraSessionToken()
         if (origin == null) {
             commandInFlight = false
-            update(view.copy(operationError = context.getString(R.string.camera_command_unavailable)))
+            val unavailable = context.getString(R.string.camera_command_unavailable)
+            updateState { it.copy(operationError = unavailable) }
             return@enqueue
         }
         val request = try { state.authorizeNovatekCommand(origin, command) } catch (_: Exception) {
             commandInFlight = false
-            update(view.copy(operationError = context.getString(R.string.camera_command_unavailable)))
+            val unavailable = context.getString(R.string.camera_command_unavailable)
+            updateState { it.copy(operationError = unavailable) }
             return@enqueue
         }
-        update(if (recording) view.copy(recordingRequest = CameraRequestState.IN_FLIGHT, operationError = null)
-            else view.copy(stillRequest = CameraRequestState.IN_FLIGHT, operationError = null))
+        updateState {
+            if (recording) it.copy(recordingRequest = CameraRequestState.IN_FLIGHT, operationError = null)
+            else it.copy(stillRequest = CameraRequestState.IN_FLIGHT, operationError = null)
+        }
         try {
             val body = fetch(origin, request.target, cameraCommandBodyLimitBytes().toInt())
             if (!state.cameraSessionTokenIsCurrent(token)) throw StaleCameraWork()
@@ -214,24 +248,31 @@ class AndroidCameraClient(
                 MobileNovatekCommandOutcomeDto.REFUSED -> CameraRequestState.REFUSED
                 MobileNovatekCommandOutcomeDto.UNKNOWN -> CameraRequestState.UNKNOWN
             }
-            update(if (recording) view.copy(recordingRequest = result, operationError = null)
-                else view.copy(stillRequest = result, operationError = null))
+            updateState {
+                if (recording) it.copy(recordingRequest = result, operationError = null)
+                else it.copy(stillRequest = result, operationError = null)
+            }
         } catch (error: SocketTimeoutException) {
-            update(if (recording) view.copy(recordingRequest = CameraRequestState.TIMED_OUT)
-                else view.copy(stillRequest = CameraRequestState.TIMED_OUT))
+            updateState {
+                if (recording) it.copy(recordingRequest = CameraRequestState.TIMED_OUT)
+                else it.copy(stillRequest = CameraRequestState.TIMED_OUT)
+            }
         } catch (_: StaleCameraWork) {
-            update(view.copy(operationError = context.getString(R.string.camera_wifi_required)))
+            val wifiRequired = context.getString(R.string.camera_wifi_required)
+            updateState { it.copy(operationError = wifiRequired) }
         } catch (error: Exception) {
             Log.w(TAG, "Camera command failed", error)
-            update(if (recording) view.copy(recordingRequest = CameraRequestState.FAILED)
-                else view.copy(stillRequest = CameraRequestState.FAILED))
+            updateState {
+                if (recording) it.copy(recordingRequest = CameraRequestState.FAILED)
+                else it.copy(stillRequest = CameraRequestState.FAILED)
+            }
         } finally { commandInFlight = false }
     }
 
     fun setPreviewSurface(surface: Surface?) = enqueue {
         val previous = previewSurface
         if (previous === surface) return@enqueue
-        val wasPreviewing = previewJob?.isActive == true
+        val wasPreviewing = synchronized(previewLock) { previewJob?.isActive == true }
         val shouldSave = previewFileDestination != null
         previewSurface = surface
         if (wasPreviewing) {
@@ -241,6 +282,7 @@ class AndroidCameraClient(
     }
 
     fun startPreview(save: Boolean = false) = enqueue {
+        if (closed.get()) return@enqueue
         val evidence = view.evidence ?: return@enqueue
         if (!active || !view.wifiReady || connectedNetwork == null ||
             connectedNetwork != networkManager.activeNetwork || previewSurface?.isValid != true) return@enqueue
@@ -249,48 +291,93 @@ class AndroidCameraClient(
         val state = sessionState()
         state.advanceCameraPreviewGeneration()
         val token = state.cameraPreviewToken()
-        update(view.copy(preview = state.cameraSnapshot(), operationError = null, savedPreviewFile = if (save) null else view.savedPreviewFile))
+        val initialSnapshot = state.cameraSnapshot()
+        updateState {
+            it.copy(
+                preview = initialSnapshot,
+                operationError = null,
+                savedPreviewFile = if (save) null else it.savedPreviewFile,
+            )
+        }
         val destination = if (save) cameraDirectory().resolve("camera-preview-${System.currentTimeMillis()}.h264") else null
         previewFileDestination = destination
-        previewJob = scope.launch {
-            var session: MobileCameraPreviewSession? = null
-            var sink: MobileCameraPreviewFileSink? = null
+        val job = scope.launch {
+            var guard: PreviewSessionGuard? = null
+            var unattachedSink: MobileCameraPreviewFileSink? = null
             try {
-                session = mobileCameraPreviewConnectForOrigin(evidence.movieRtspUri, mobileNovatekR3ProOrigin().address)
-                if (closed.get() || generation != previewGeneration.get() || !state.cameraPreviewTokenIsCurrent(token) || previewSurface?.isValid != true) {
+                val session = mobileCameraPreviewConnectForOrigin(evidence.movieRtspUri, mobileNovatekR3ProOrigin().address)
+                val createdGuard = PreviewSessionGuard(session)
+                guard = createdGuard
+                val registered = synchronized(previewLock) {
+                    if (closed.get() || generation != previewGeneration.get() ||
+                        !state.cameraPreviewTokenIsCurrent(token) || previewSurface?.isValid != true
+                    ) {
+                        false
+                    } else {
+                        previewGuard = createdGuard
+                        true
+                    }
+                }
+                if (!registered) {
                     return@launch
                 }
-                val configuration = session.videoConfiguration()
+                val configuration = createdGuard.videoConfiguration()
+                if (createdGuard.isStopRequested() || closed.get() || generation != previewGeneration.get()) {
+                    return@launch
+                }
                 if (configuration != null) configureCodec(configuration)
-                sink = destination?.let { MobileCameraPreviewFileSink.create(it.absolutePath) }
-                previewSession = session
-                previewSink = sink
+                if (createdGuard.isStopRequested() || closed.get() || generation != previewGeneration.get()) {
+                    return@launch
+                }
+                val sink = destination?.let { MobileCameraPreviewFileSink.create(it.absolutePath) }
+                if (sink != null && !createdGuard.attachSink(sink)) {
+                    unattachedSink = sink
+                    return@launch
+                }
                 state.reduceCameraPreview(MobileCameraPreviewEventDto.STARTED)
                 publishSnapshot(state)
-                while (!closed.get() && generation == previewGeneration.get()) {
-                    val frame = session.nextVideoFrame() ?: break
-                    if (closed.get() || generation != previewGeneration.get() || !state.cameraPreviewTokenIsCurrent(token)) break
-                    sink?.writeFrame(frame)
+                while (!closed.get() && !createdGuard.isStopRequested() && generation == previewGeneration.get()) {
+                    val frame = createdGuard.nextVideoFrame() ?: break
+                    if (closed.get() || createdGuard.isStopRequested() || generation != previewGeneration.get() ||
+                        !state.cameraPreviewTokenIsCurrent(token)
+                    ) {
+                        break
+                    }
+                    createdGuard.writeFrame(frame)
                     val accepted = renderFrame(frame)
                     if (accepted) {
                         state.reduceCameraPreview(MobileCameraPreviewEventDto.FRAME_RECEIVED)
                         publishSnapshot(state)
-                        if (destination != null && destination.length() > 0L) update(view.copy(savedPreviewFile = destination))
+                        if (destination != null && destination.length() > 0L) {
+                            updateState { it.copy(savedPreviewFile = destination) }
+                        }
                     }
                 }
-                if (!closed.get() && generation == previewGeneration.get()) state.reduceCameraPreview(MobileCameraPreviewEventDto.INTERRUPTED)
+                if (!closed.get() && !createdGuard.isStopRequested() && generation == previewGeneration.get()) {
+                    state.reduceCameraPreview(MobileCameraPreviewEventDto.INTERRUPTED)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 Log.w(TAG, "Camera preview failed", error)
                 if (!closed.get() && generation == previewGeneration.get()) {
                     state.reduceCameraPreview(MobileCameraPreviewEventDto.INTERRUPTED)
-                    update(view.copy(operationError = context.getString(R.string.camera_preview_failed)))
+                    val previewFailed = context.getString(R.string.camera_preview_failed)
+                    updateState { it.copy(operationError = previewFailed) }
                 }
             } finally {
-                if (previewSink === sink) previewSink = null
-                if (previewSession === session) previewSession = null
-                closePreviewResources(sink, session)
+                synchronized(previewLock) {
+                    if (previewGuard === guard) previewGuard = null
+                }
+                closeSinkSafely(unattachedSink)
+                guard?.requestClose()
+            }
+        }
+        synchronized(previewLock) {
+            if (closed.get() || generation != previewGeneration.get()) {
+                job.cancel()
+            } else {
+                previewJob = job
             }
         }
     }
@@ -301,19 +388,16 @@ class AndroidCameraClient(
         previewGeneration.incrementAndGet()
         val state = sessionState()
         state.advanceCameraPreviewGeneration()
-        val jobToCancel = previewJob
-        val sessionToStop = previewSession
-        previewJob = null
-        previewSession = null
-        previewSink = null
-        jobToCancel?.cancel()
-        if (sessionToStop != null) {
-            try {
-                sessionToStop.stop()
-            } catch (error: Exception) {
-                Log.w(TAG, "Camera preview session stop failed", error)
-            }
+        val jobToCancel: Job?
+        val guardToStop: PreviewSessionGuard?
+        synchronized(previewLock) {
+            jobToCancel = previewJob
+            guardToStop = previewGuard
+            previewJob = null
+            previewGuard = null
         }
+        jobToCancel?.cancel()
+        guardToStop?.requestClose()
         stopCodec()
         if (closed.get()) {
             try {
@@ -328,38 +412,159 @@ class AndroidCameraClient(
         }
     }
 
+    private fun closeSinkSafely(sink: MobileCameraPreviewFileSink?) {
+        if (sink == null) return
+        try {
+            sink.finish()
+        } catch (error: Exception) {
+            Log.w(TAG, "Camera preview sink finish failed", error)
+        } finally {
+            try {
+                sink.close()
+            } catch (error: Exception) {
+                Log.w(TAG, "Camera preview sink close failed", error)
+            }
+        }
+    }
+
     private fun closePreviewResources(
         sink: MobileCameraPreviewFileSink?,
         session: MobileCameraPreviewSession?,
     ) {
         try {
-            if (sink != null) {
-                try {
-                    sink.finish()
-                } catch (error: Exception) {
-                    Log.w(TAG, "Camera preview sink finish failed", error)
-                } finally {
-                    try {
-                        sink.close()
-                    } catch (error: Exception) {
-                        Log.w(TAG, "Camera preview sink close failed", error)
-                    }
-                }
-            }
+            closeSinkSafely(sink)
         } finally {
             if (session != null) {
                 try {
-                    session.stop()
+                    session.close()
                 } catch (error: Exception) {
-                    Log.w(TAG, "Camera preview session stop failed", error)
-                } finally {
-                    try {
-                        session.close()
-                    } catch (error: Exception) {
-                        Log.w(TAG, "Camera preview session close failed", error)
-                    }
+                    Log.w(TAG, "Camera preview session close failed", error)
                 }
             }
+        }
+    }
+
+    private inner class PreviewSessionGuard(
+        private val session: MobileCameraPreviewSession,
+    ) {
+        private val lock = Any()
+        private val stopRequested = AtomicBoolean(false)
+        private var activeCalls = 0
+        private var closeRequested = false
+        private var closed = false
+        private var sink: MobileCameraPreviewFileSink? = null
+
+        fun attachSink(fileSink: MobileCameraPreviewFileSink): Boolean = synchronized(lock) {
+            if (stopRequested.get() || closeRequested || closed) return false
+            sink = fileSink
+            true
+        }
+
+        fun isStopRequested(): Boolean = stopRequested.get()
+
+        fun requestStop() {
+            val target = synchronized(lock) {
+                if (closed || !stopRequested.compareAndSet(false, true)) {
+                    null
+                } else {
+                    activeCalls++
+                    session
+                }
+            } ?: return
+            try {
+                target.stop()
+            } catch (error: Exception) {
+                Log.w(TAG, "Camera preview session stop failed", error)
+            } finally {
+                releaseCall()
+            }
+        }
+
+        fun videoConfiguration(): MobileCameraVideoConfigurationDto? {
+            val acquired = synchronized(lock) {
+                if (stopRequested.get() || closeRequested || closed) {
+                    false
+                } else {
+                    activeCalls++
+                    true
+                }
+            }
+            if (!acquired) return null
+            return try {
+                session.videoConfiguration()
+            } finally {
+                releaseCall()
+            }
+        }
+
+        suspend fun nextVideoFrame(): MobileCameraVideoFrameDto? {
+            val acquired = synchronized(lock) {
+                if (stopRequested.get() || closeRequested || closed) {
+                    false
+                } else {
+                    activeCalls++
+                    true
+                }
+            }
+            if (!acquired) return null
+            return try {
+                session.nextVideoFrame()
+            } finally {
+                releaseCall()
+            }
+        }
+
+        fun writeFrame(frame: MobileCameraVideoFrameDto) {
+            val target = synchronized(lock) {
+                val current = sink
+                if (current == null || stopRequested.get() || closeRequested || closed) {
+                    null
+                } else {
+                    activeCalls++
+                    current
+                }
+            } ?: return
+            try {
+                target.writeFrame(frame)
+            } finally {
+                releaseCall()
+            }
+        }
+
+        fun requestClose() {
+            requestStop()
+            val closeNow = synchronized(lock) {
+                if (closed || closeRequested) {
+                    false
+                } else {
+                    closeRequested = true
+                    activeCalls == 0
+                }
+            }
+            if (closeNow) {
+                performClose()
+            }
+        }
+
+        private fun releaseCall() {
+            val closeNow = synchronized(lock) {
+                activeCalls--
+                activeCalls == 0 && closeRequested && !closed
+            }
+            if (closeNow) {
+                performClose()
+            }
+        }
+
+        private fun performClose() {
+            val sinkToClose = synchronized(lock) {
+                if (closed) return
+                closed = true
+                val current = sink
+                sink = null
+                current
+            }
+            closePreviewResources(sinkToClose, session)
         }
     }
 
@@ -367,20 +572,25 @@ class AndroidCameraClient(
 
     fun download(media: MobileNovatekMediaEntryDto) = enqueue {
         if (!active || !view.wifiReady || view.evidence?.media?.none { it.path == media.path && it.sizeBytes == media.sizeBytes } != false) {
-            update(view.copy(operationError = context.getString(R.string.camera_media_unavailable))); return@enqueue
+            val unavailable = context.getString(R.string.camera_media_unavailable)
+            updateState { it.copy(operationError = unavailable) }
+            return@enqueue
         }
         val state = sessionState()
         val token = state.cameraSessionToken()
         val origin = state.novatekSessionOrigin() ?: return@enqueue
         val request = try { state.authorizeNovatekMediaDownload(media.path) } catch (_: Exception) {
-            update(view.copy(operationError = context.getString(R.string.camera_media_unavailable))); return@enqueue
+            val unavailable = context.getString(R.string.camera_media_unavailable)
+            updateState { it.copy(operationError = unavailable) }
+            return@enqueue
         }
         val capture = currentCaptureIdentity?.invoke()
         val capturedAtMonotonic = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val capturedAtWallClock = System.currentTimeMillis().coerceAtLeast(0L).toULong()
-        val destination = cameraDirectory().resolve("camera-media-${System.currentTimeMillis()}-${safeName(media.name)}")
-        val temporary = File(context.cacheDir, "camera-download-${request.operationId}.tmp")
-        update(view.copy(downloadingPath = media.path, operationError = null))
+        val directory = cameraDirectory()
+        val destination = directory.resolve("camera-media-${System.currentTimeMillis()}-${safeName(media.name)}")
+        val temporary = File(directory, "camera-download-${request.operationId}.tmp")
+        updateState { it.copy(downloadingPath = media.path, operationError = null) }
         try {
             val actualSize = download(origin, request.target, request.sizeBytes.toLong(), temporary)
             if (!state.cameraSessionTokenIsCurrent(token)) throw StaleCameraWork()
@@ -393,12 +603,18 @@ class AndroidCameraClient(
                     MobileCameraClockUncertaintyDto.Unknown)
             }
             val result = state.completeNovatekMediaDownload(MobileNovatekMediaDownloadCompletionInput(request.operationId, boundedSize, association))
-            val downloaded = view.downloaded.toMutableMap().apply { put(media.path, destination) }
-            val provenance = view.downloadProvenance.toMutableMap().apply {
-                result.provenance?.let { put(media.path, it) } ?: remove(media.path)
+            updateState {
+                val downloaded = it.downloaded.toMutableMap().apply { put(media.path, destination) }
+                val provenance = it.downloadProvenance.toMutableMap().apply {
+                    result.provenance?.let { prov -> put(media.path, prov) } ?: remove(media.path)
+                }
+                it.copy(
+                    downloadingPath = null,
+                    downloaded = downloaded,
+                    downloadProvenance = provenance,
+                    operationError = null,
+                )
             }
-            update(view.copy(downloadingPath = null, downloaded = downloaded,
-                downloadProvenance = provenance, operationError = null))
             result.provenance?.let { provenance ->
                 if (capture != null) onMediaReference?.invoke(capture, provenance, destination)
             }
@@ -406,13 +622,14 @@ class AndroidCameraClient(
             temporary.delete(); destination.delete()
             runCatching { state.cancelNovatekMediaDownload(request.operationId) }
             Log.w(TAG, "Camera media download failed", error)
-            update(view.copy(downloadingPath = null, operationError = context.getString(R.string.camera_media_download_failed)))
+            val downloadFailed = context.getString(R.string.camera_media_download_failed)
+            updateState { it.copy(downloadingPath = null, operationError = downloadFailed) }
         }
     }
 
     fun cancelDownload() {
         activeHttp.getAndSet(null)?.disconnect()
-        enqueue { update(view.copy(downloadingPath = null)) }
+        enqueue { updateState { it.copy(downloadingPath = null) } }
     }
 
     fun loadThumbnail(media: MobileNovatekMediaEntryDto) = enqueue {
@@ -420,16 +637,21 @@ class AndroidCameraClient(
         val token = state.cameraSessionToken()
         val origin = state.novatekSessionOrigin() ?: return@enqueue
         val target = try { state.novatekMediaThumbnailTarget(media.path, media.sizeBytes) } catch (_: Exception) {
-            update(view.copy(operationError = context.getString(R.string.camera_thumbnail_unavailable))); return@enqueue
+            val unavailable = context.getString(R.string.camera_thumbnail_unavailable)
+            updateState { it.copy(operationError = unavailable) }
+            return@enqueue
         }
-        update(view.copy(thumbnailPath = media.path, operationError = null))
+        updateState { it.copy(thumbnailPath = media.path, operationError = null) }
         try {
             val bytes = fetch(origin, target, MAX_THUMBNAIL_BYTES)
             if (!state.cameraSessionTokenIsCurrent(token)) throw StaleCameraWork()
-            val images = view.thumbnails.toMutableMap().apply { put(media.path, bytes) }
-            update(view.copy(thumbnailPath = null, thumbnails = images))
+            updateState {
+                val images = it.thumbnails.toMutableMap().apply { put(media.path, bytes) }
+                it.copy(thumbnailPath = null, thumbnails = images)
+            }
         } catch (error: Exception) {
-            update(view.copy(thumbnailPath = null, operationError = context.getString(R.string.camera_thumbnail_failed)))
+            val thumbnailFailed = context.getString(R.string.camera_thumbnail_failed)
+            updateState { it.copy(thumbnailPath = null, operationError = thumbnailFailed) }
         }
     }
 
@@ -446,7 +668,10 @@ class AndroidCameraClient(
         }
         networkCallback = callback
         try { networkManager.registerDefaultNetworkCallback(callback) }
-        catch (error: Exception) { update(view.copy(error = context.getString(R.string.camera_wifi_required))) }
+        catch (error: Exception) {
+            val wifiRequired = context.getString(R.string.camera_wifi_required)
+            updateState { it.copy(error = wifiRequired) }
+        }
         refreshNetwork(networkManager.activeNetwork)
     }
 
@@ -470,9 +695,17 @@ class AndroidCameraClient(
         }
         connectedNetwork = network.takeIf { wifi }
         wifiNetwork = connectedNetwork
-        update(view.copy(wifiReady = wifi, connection = if (wifi) CameraConnectionState.NOT_CONFIGURED else CameraConnectionState.WIFI_REQUIRED,
-            evidence = if (changed) null else view.evidence, preview = sessionState().cameraSnapshot(),
-            isReading = false, error = null))
+        val snapshot = sessionState().cameraSnapshot()
+        updateState {
+            it.copy(
+                wifiReady = wifi,
+                connection = if (wifi) CameraConnectionState.NOT_CONFIGURED else CameraConnectionState.WIFI_REQUIRED,
+                evidence = if (changed) null else it.evidence,
+                preview = snapshot,
+                isReading = false,
+                error = null,
+            )
+        }
     }
 
     private fun stopOnWorker() {
@@ -624,16 +857,17 @@ class AndroidCameraClient(
         if (!closed.compareAndSet(false, true)) return
         previewGeneration.incrementAndGet()
         activeHttp.getAndSet(null)?.disconnect()
-        val activeSession = previewSession
-        previewJob?.cancel()
-        scope.cancel()
-        if (activeSession != null) {
-            try {
-                activeSession.stop()
-            } catch (error: Exception) {
-                Log.w(TAG, "Camera preview session stop failed", error)
-            }
+        val jobToCancel: Job?
+        val guardToStop: PreviewSessionGuard?
+        synchronized(previewLock) {
+            jobToCancel = previewJob
+            guardToStop = previewGuard
+            previewJob = null
+            previewGuard = null
         }
+        jobToCancel?.cancel()
+        scope.cancel()
+        guardToStop?.requestClose()
         try {
             worker.execute {
                 stopOnWorker()
@@ -652,16 +886,28 @@ class AndroidCameraClient(
         try {
             worker.execute { action() }
         } catch (_: RejectedExecutionException) {
-            update(view.copy(isReading = false, operationError = context.getString(R.string.camera_worker_busy)))
+            if (closed.get()) return
+            val busy = context.getString(R.string.camera_worker_busy)
+            updateState { it.copy(isReading = false, operationError = busy) }
         }
     }
 
-    private fun update(next: CameraPanelState) {
-        view = next
-        main.post { callbacks.forEach { it(next) } }
+    private fun update(next: CameraPanelState) = updateState { next }
+
+    private fun updateState(transform: (CameraPanelState) -> CameraPanelState) {
+        synchronized(stateLock) {
+            view = transform(view)
+        }
+        main.post {
+            val latest = synchronized(stateLock) { view }
+            callbacks.forEach { it(latest) }
+        }
     }
 
-    private fun publishSnapshot(state: CutoutSessionStateHandle) = update(view.copy(preview = state.cameraSnapshot()))
+    private fun publishSnapshot(state: CutoutSessionStateHandle) {
+        val snapshot = state.cameraSnapshot()
+        updateState { it.copy(preview = snapshot) }
+    }
 
     private fun safeName(value: String): String = value.map { if (it.isLetterOrDigit() || it in "-_.") it else '_' }.joinToString("").take(120).ifBlank { "media" }
     private fun cameraDirectory(): File = File(context.filesDir, "camera").apply { mkdirs() }

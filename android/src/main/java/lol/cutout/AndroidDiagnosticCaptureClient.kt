@@ -117,6 +117,10 @@ class AndroidDiagnosticCaptureClient internal constructor(
     private var closeBarrierQueued = false
     private var closeComplete = false
     private val closeWaiters = mutableListOf<() -> Unit>()
+    private var historyRequestGeneration = 0L // Owner-only.
+    private var inFlightHistoryRequest = false // Owner-only.
+    private var inFlightHistoryCursor: MobileLiveCaptureHistoryCursorDto? = null // Owner-only.
+    private var pendingSavedLifecyclePublish = false // Owner-only.
     @Volatile private var presentation = DiagnosticCapturePresentation()
 
     fun current(): DiagnosticCapturePresentation = presentation
@@ -146,26 +150,66 @@ class AndroidDiagnosticCaptureClient internal constructor(
 
     fun refreshHistory(cursor: MobileLiveCaptureHistoryCursorDto? = null) {
         postOwner {
+            if (cursor != null && inFlightHistoryRequest &&
+                (inFlightHistoryCursor == cursor || inFlightHistoryCursor == null)
+            ) {
+                return@postOwner
+            }
+            val requestGeneration = ++historyRequestGeneration
+            inFlightHistoryRequest = true
+            inFlightHistoryCursor = cursor
             publish(presentation.copy(loading = true))
             try {
                 enqueueIo {
                     val result = runCatching { database().listLiveCaptureHistory(cursor, 50u) }
                     postOwner {
+                        if (requestGeneration != historyRequestGeneration) return@postOwner
+                        inFlightHistoryRequest = false
+                        inFlightHistoryCursor = null
+                        val nextLifecycle = if (pendingSavedLifecyclePublish) {
+                            pendingSavedLifecyclePublish = false
+                            state().captureLifecycleSnapshot()
+                        } else {
+                            presentation.lifecycle
+                        }
                         result.onSuccess { page ->
-                            val existing = if (cursor == null) emptyList() else presentation.captures
+                            val merged = if (cursor == null) {
+                                page.captures.distinctBy { it.liveCaptureId }
+                            } else {
+                                val existing = presentation.captures
+                                val seen = existing.mapTo(HashSet()) { it.liveCaptureId }
+                                existing + page.captures.filter { seen.add(it.liveCaptureId) }
+                            }
                             publish(presentation.copy(
-                                captures = existing + page.captures,
+                                lifecycle = nextLifecycle,
+                                captures = merged,
                                 nextCursor = page.nextCursor,
                                 loading = false,
                                 historyError = null,
                             ))
                         }.onFailure { error ->
-                            publish(presentation.copy(loading = false, historyError = error.message ?: error.toString()))
+                            publish(presentation.copy(
+                                lifecycle = nextLifecycle,
+                                loading = false,
+                                historyError = error.message ?: error.toString(),
+                            ))
                         }
                     }
                 }
             } catch (error: java.util.concurrent.RejectedExecutionException) {
-                publish(presentation.copy(loading = false, historyError = error.message ?: context.getString(R.string.capture_error)))
+                inFlightHistoryRequest = false
+                inFlightHistoryCursor = null
+                val nextLifecycle = if (pendingSavedLifecyclePublish) {
+                    pendingSavedLifecyclePublish = false
+                    state().captureLifecycleSnapshot()
+                } else {
+                    presentation.lifecycle
+                }
+                publish(presentation.copy(
+                    lifecycle = nextLifecycle,
+                    loading = false,
+                    historyError = error.message ?: context.getString(R.string.capture_error),
+                ))
             }
         }
     }
@@ -531,6 +575,11 @@ class AndroidDiagnosticCaptureClient internal constructor(
             advertisedName = active.advertisedName,
             publishedAtUnixMs = MobileWallClockUnixMillisDto(System.currentTimeMillis().coerceAtLeast(0).toULong()),
         )
+        submitFinish(active, publication)
+    }
+
+    private fun submitFinish(active: Writer, publication: MobileCaptureHistoryPublicationDto) {
+        if (writer !== active) return
         try {
             enqueueIo(finalization = true) {
                 val completion = try { active.builder.finishWriterAndPublishCapture(publication) }
@@ -541,13 +590,12 @@ class AndroidDiagnosticCaptureClient internal constructor(
                 postOwner { completeFinishOnOwner(active, completion) }
             }
         } catch (error: java.util.concurrent.RejectedExecutionException) {
-            // The queue reserves a slot for this operation; rejection means another task won
-            // a race for that slot. Keep every completion waiter and retry after queue pressure.
-            active.finalizationStarted = false
+            // The writer is already retired in Rust; keep finalizationStarted true so no further
+            // writes or duplicate retire calls occur while retrying queue submission.
             Log.w(TAG, "Diagnostic capture finalization queue is unavailable", error)
             update(error = context.getString(R.string.capture_save_failed))
             if (!io.isShutdown) main.postDelayed({
-                postOwner { if (writer === active && !active.finalizationStarted) finish(active) }
+                postOwner { if (writer === active) submitFinish(active, publication) }
             }, 100L)
         }
     }
@@ -584,9 +632,38 @@ class AndroidDiagnosticCaptureClient internal constructor(
                 context.getString(R.string.capture_save_failed) else null
             MobileCaptureCompletionDecisionDto.Rejected -> context.getString(R.string.capture_stale_completion)
         }
-        update(lifecycle = state().captureLifecycleSnapshot(), writerStatus = null, fileName = null,
-            notificationCount = 0UL, deviceName = null, note = null, error = error,
-            sessionArtifacts = if (sessionArtifact == null) presentation.sessionArtifacts else presentation.sessionArtifacts + sessionArtifact)
+        val nextLifecycle = state().captureLifecycleSnapshot()
+        val nextArtifacts = if (sessionArtifact == null) {
+            presentation.sessionArtifacts
+        } else {
+            presentation.sessionArtifacts + sessionArtifact
+        }
+        if (nextLifecycle.attempt?.stage == MobileCaptureStageDto.SAVED) {
+            // Delay publishing SAVED until refreshHistory() completes so observers see the saved row.
+            // Clearing fileName immediately keeps activeCameraCaptureIdentity() null.
+            pendingSavedLifecyclePublish = true
+            update(
+                lifecycle = presentation.lifecycle,
+                writerStatus = null,
+                fileName = null,
+                notificationCount = 0UL,
+                deviceName = null,
+                note = null,
+                error = error,
+                sessionArtifacts = nextArtifacts,
+            )
+        } else {
+            update(
+                lifecycle = nextLifecycle,
+                writerStatus = null,
+                fileName = null,
+                notificationCount = 0UL,
+                deviceName = null,
+                note = null,
+                error = error,
+                sessionArtifacts = nextArtifacts,
+            )
+        }
         refreshHistory()
         active.finishWaiters.toList().forEach { it() }
         active.finishWaiters.clear()

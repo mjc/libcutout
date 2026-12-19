@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -34,12 +35,15 @@ class PackPanel(
     private val ui = CutoutUi(context)
     private val page = ui.column()
     private val bindings = mutableListOf<() -> Unit>()
+    private val groupListBindings = mutableListOf<() -> Unit>()
+    private var groupListHolder: LinearLayout? = null
     private var latest = BlePresentation()
     private var selectedGroup: UShort? = null
     private var showCells = false
     private var readingQuery = ""
     private var savedOverviewScrollY = 0
     private var savedCellsScrollY = 0
+    private var pendingRestoreScrollY: Int? = null
     private var renderedStructure: List<Any?>? = null
     private val verified get() = latest.session?.connection?.readiness == MobileConnectionReadinessDto.VERIFIED
     private val bms get() = latest.bms.takeIf { verified }
@@ -74,7 +78,50 @@ class PackPanel(
 
     fun render(value: BlePresentation) {
         latest = value
-        if (renderedStructure != structure()) rebuild() else bindings.forEach { it() }
+        if (renderedStructure != structure()) {
+            rebuild()
+        } else {
+            bindings.forEach { it() }
+            groupListBindings.forEach { it() }
+        }
+        val restoreY = pendingRestoreScrollY
+        if (restoreY != null && bms != null) {
+            pendingRestoreScrollY = null
+            post { scrollTo(0, restoreY) }
+        }
+    }
+
+    /** Persist local view state only; Rust remains the owner of pack/BMS telemetry. */
+    fun saveUiState(): Bundle = Bundle().apply {
+        putInt(STATE_VERSION_KEY, STATE_VERSION)
+        putBoolean(STATE_SHOW_CELLS_KEY, showCells)
+        selectedGroup?.let { putInt(STATE_SELECTED_GROUP_KEY, it.toInt()) }
+        putString(STATE_READING_QUERY_KEY, readingQuery)
+        putInt(STATE_SCROLL_Y_KEY, scrollY)
+        putInt(STATE_SAVED_OVERVIEW_SCROLL_Y_KEY, savedOverviewScrollY)
+        putInt(STATE_SAVED_CELLS_SCROLL_Y_KEY, savedCellsScrollY)
+    }
+
+    /** Restore local view navigation, filter query, and scroll position. */
+    fun restoreUiState(saved: Bundle?) {
+        if (saved == null || saved.getInt(STATE_VERSION_KEY, 0) != STATE_VERSION) return
+        showCells = saved.getBoolean(STATE_SHOW_CELLS_KEY, false)
+        selectedGroup = if (saved.containsKey(STATE_SELECTED_GROUP_KEY)) {
+            saved.getInt(STATE_SELECTED_GROUP_KEY).takeIf { it in 0..UShort.MAX_VALUE.toInt() }?.toUShort()
+        } else {
+            null
+        }
+        readingQuery = saved.getString(STATE_READING_QUERY_KEY).orEmpty()
+        savedOverviewScrollY = saved.getInt(STATE_SAVED_OVERVIEW_SCROLL_Y_KEY, 0).coerceAtLeast(0)
+        savedCellsScrollY = saved.getInt(STATE_SAVED_CELLS_SCROLL_Y_KEY, 0).coerceAtLeast(0)
+        val targetScrollY = saved.getInt(STATE_SCROLL_Y_KEY, 0).coerceAtLeast(0)
+        rebuild()
+        if (bms != null) {
+            pendingRestoreScrollY = null
+            post { scrollTo(0, targetScrollY) }
+        } else {
+            pendingRestoreScrollY = targetScrollY
+        }
     }
 
     fun handleBack(): Boolean {
@@ -98,6 +145,7 @@ class PackPanel(
         val snapshot = bms
         val groups = snapshot?.groups.orEmpty()
         val selected = selectedGroup?.let(::group)
+        val inCellMap = showCells && selectedGroup == null
         return listOf(
             verified,
             snapshot?.availability,
@@ -106,27 +154,31 @@ class PackPanel(
             snapshot?.topology?.parallelCount,
             snapshot?.groups?.isEmpty(),
             snapshot?.let(::isUnknownTopology),
-            snapshot?.lowestGroupIndex,
-            snapshot?.highestGroupIndex,
-            snapshot?.cellDelta != null,
-            snapshot?.energyPercent != null || controllerBatteryPercent() != null,
-            snapshot?.voltage != null || telemetry?.voltage != null,
-            snapshot?.let {
+            if (inCellMap) null else snapshot?.lowestGroupIndex,
+            if (inCellMap) null else snapshot?.highestGroupIndex,
+            if (inCellMap) null else snapshot?.cellDelta != null,
+            if (inCellMap) null else snapshot?.energyPercent != null || controllerBatteryPercent() != null,
+            if (inCellMap) null else snapshot?.voltage != null || telemetry?.voltage != null,
+            if (inCellMap) null else snapshot?.let {
                 displayedPackCurrents(it.bmsPackCurrent0?.value, it.bmsPackCurrent1?.value, it.current?.value)
                     .map { reading -> reading.packIndex }
             },
-            snapshot?.balancingSummary != null,
-            snapshot?.faultSummary != null,
-            groups.map { g ->
-                listOf(
-                    g.index, g.packNumber, g.label, g.voltage != null, g.alertLevel,
-                    g.temperature != null, g.resistance != null, g.detail != null,
-                    g.recentVoltages.size, g.latestVoltage != null, g.isBalancing != null,
-                )
+            if (inCellMap) null else snapshot?.balancingSummary != null,
+            if (inCellMap) null else snapshot?.faultSummary != null,
+            if (inCellMap) {
+                groups.map { g -> listOf(g.index, g.packNumber, g.label) }
+            } else {
+                groups.map { g ->
+                    listOf(
+                        g.index, g.packNumber, g.label, g.voltage != null, g.alertLevel,
+                        g.temperature != null, g.resistance != null, g.detail != null,
+                        g.recentVoltages.size, g.latestVoltage != null, g.isBalancing != null,
+                    )
+                }
             },
-            snapshot?.temperatures?.size,
-            snapshot?.highestTemperature != null,
-            snapshot?.faults?.map { it.label to it.alertLevel },
+            if (inCellMap) null else snapshot?.temperatures?.size,
+            if (inCellMap) null else snapshot?.highestTemperature != null,
+            if (inCellMap) null else snapshot?.faults?.map { it.label to it.alertLevel },
             selectedGroup,
             selected != null,
             selected?.let { g ->
@@ -170,6 +222,8 @@ class PackPanel(
     private fun rebuild() {
         renderedStructure = structure()
         bindings.clear()
+        groupListBindings.clear()
+        groupListHolder = null
         page.removeAllViews()
         val currentBms = bms
         val packSubtitle = when {
@@ -505,6 +559,9 @@ class PackPanel(
             page.addView(search)
             page.addView(ui.space(8))
         }
+        val holder = ui.column().apply { tag = "pack.group-list-holder" }
+        groupListHolder = holder
+        page.addView(holder, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
         renderGroupList()
         page.addView(ui.space(12))
         val footer = card()
@@ -519,36 +576,58 @@ class PackPanel(
     }
 
     private fun renderGroupList() {
+        val holder = groupListHolder ?: return
+        groupListBindings.clear()
+        holder.removeAllViews()
         val snapshot = bms ?: return
-        page.findViewWithTag<View>("pack.group-list")?.let(page::removeView)
         val container = ui.column().apply { tag = "pack.group-list" }
         val slots = cellSlots(snapshot)
-        val grouped = slots.groupBy { it.packNumber }
-        val usePacks = grouped.keys.any { it != null } && grouped.values.sumOf { it.size } == slots.size
-        if (usePacks) {
-            grouped.entries.sortedBy { it.key?.toInt() ?: Int.MAX_VALUE }.forEach { (packNumber, packSlots) ->
-                if (packNumber != null) {
-                    container.addView(ui.text(context.getString(R.string.pack_number, packNumber.toInt()), 15f, true, ui.muted))
-                }
-                slotGrid(container, packSlots)
-            }
+        if (slots.isEmpty() && readingQuery.isNotBlank()) {
+            container.addView(
+                ui.text(
+                    resolveString(context, "pack_search_empty", "No groups match \u201C%1\$s\u201D.").let { pattern ->
+                        if (pattern.contains("%1\$s")) String.format(Locale.getDefault(), pattern, readingQuery)
+                        else "No groups match \u201C$readingQuery\u201D."
+                    },
+                    14f,
+                    color = ui.muted,
+                ).apply {
+                    tag = "pack.search.empty"
+                    setPadding(0, ui.dp(8), 0, ui.dp(8))
+                },
+            )
         } else {
-            slotGrid(container, slots)
+            val grouped = slots.groupBy { it.packNumber }
+            val usePacks = grouped.keys.any { it != null } && grouped.values.sumOf { it.size } == slots.size
+            if (usePacks) {
+                grouped.entries.sortedBy { it.key?.toInt() ?: Int.MAX_VALUE }.forEach { (packNumber, packSlots) ->
+                    if (packNumber != null) {
+                        container.addView(ui.text(context.getString(R.string.pack_number, packNumber.toInt()), 15f, true, ui.muted))
+                    }
+                    slotGrid(container, packSlots, groupListBindings)
+                }
+            } else {
+                slotGrid(container, slots, groupListBindings)
+            }
         }
-        val footerIndex = page.childCount
-        page.addView(container, footerIndex)
+        holder.addView(container, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun renderGroups(groups: List<MobileBmsGroupSnapshotDto>) =
         slotGrid(page, groups.map(CellSlot::Reported))
 
-    private fun slotGrid(parent: LinearLayout, slots: List<CellSlot>) {
+    private fun slotGrid(
+        parent: LinearLayout,
+        slots: List<CellSlot>,
+        targetBindings: MutableList<() -> Unit> = bindings,
+    ) {
         val grid = GridLayout(context).apply { columnCount = 5 }
         slots.forEach { slot ->
             val index = slot.index
             val button = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
+                minimumHeight = ui.dp(43)
                 setPadding(ui.dp(2), ui.dp(3), ui.dp(2), 0)
                 isClickable = true
                 isFocusable = true
@@ -557,29 +636,47 @@ class PackPanel(
                 isEnabled = slot is CellSlot.Reported
                 background = HorizonScreenChrome.clickableBackground(context, 0xFF1F1A2B.toInt(), 10f)
             }
-            bind {
+            val indexView = ui.text(index.toString(), 13f, true, HorizonChromeColors.INK).apply {
+                gravity = Gravity.CENTER
+            }
+            val voltageView = ui.text("—", 11f, color = HorizonChromeColors.MUTED_INK).apply {
+                gravity = Gravity.CENTER
+            }
+            val statusView = View(context)
+            val borderDrawable = android.graphics.drawable.GradientDrawable().apply {
+                setColor(android.graphics.Color.TRANSPARENT)
+                setStroke(ui.dp(1), 0xFF2F273B.toInt())
+                cornerRadius = ui.dp(10).toFloat()
+            }
+            button.addView(indexView)
+            button.addView(voltageView)
+            button.addView(
+                statusView,
+                LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(3)).apply { topMargin = ui.dp(2) },
+            )
+            button.foreground = borderDrawable
+            bindTo(targetBindings) {
                 val currentSnapshot = bms
                 val current = group(index)
                 val mv = current?.voltage?.value?.value
                 val isLowest = currentSnapshot?.lowestGroupIndex == index && mv != null
                 val isHighest = currentSnapshot?.highestGroupIndex == index && mv != null
-                button.removeAllViews()
-                button.addView(ui.text(index.toString(), 13f, true, HorizonChromeColors.INK).apply { gravity = Gravity.CENTER })
-                button.addView(ui.text(current?.let(::groupVoltage)?.removeSuffix(" V") ?: "—", 11f, color = HorizonChromeColors.MUTED_INK).apply { gravity = Gravity.CENTER })
-                val status = View(context).apply {
-                    setBackgroundColor(when {
-                        current?.alertLevel == MobileBmsAlertLevelDto.CRITICAL -> ui.red
-                        current?.alertLevel == MobileBmsAlertLevelDto.WARNING || isLowest || isHighest -> HorizonChromeColors.PEACH
-                        current == null || mv == null -> HorizonChromeColors.DIVIDER
-                        else -> HorizonChromeColors.MINT
-                    })
-                }
-                button.addView(status, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(3)).apply { topMargin = ui.dp(2) })
-                button.foreground = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(android.graphics.Color.TRANSPARENT)
-                    setStroke(ui.dp(1), 0xFF2F273B.toInt())
-                    cornerRadius = ui.dp(10).toFloat()
-                }
+                indexView.text = index.toString()
+                voltageView.text = current?.let(::groupVoltage)?.removeSuffix(" V") ?: "—"
+                statusView.setBackgroundColor(when {
+                    current?.alertLevel == MobileBmsAlertLevelDto.CRITICAL -> ui.red
+                    current?.alertLevel == MobileBmsAlertLevelDto.WARNING || isLowest || isHighest -> HorizonChromeColors.PEACH
+                    current == null || mv == null -> HorizonChromeColors.DIVIDER
+                    else -> HorizonChromeColors.MINT
+                })
+                borderDrawable.setStroke(
+                    ui.dp(1),
+                    when (current?.alertLevel) {
+                        MobileBmsAlertLevelDto.CRITICAL -> ui.red
+                        MobileBmsAlertLevelDto.WARNING -> HorizonChromeColors.PEACH
+                        else -> 0xFF2F273B.toInt()
+                    },
+                )
                 val a11yMarker = when { isLowest -> ", lowest"; isHighest -> ", highest"; else -> "" }
                 button.contentDescription = context.getString(
                     R.string.pack_group_accessibility,
@@ -589,7 +686,7 @@ class PackPanel(
             }
             grid.addView(button, GridLayout.LayoutParams().apply {
                 width = 0
-                height = ui.dp(43)
+                height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
                 columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                 setMargins(0, 0, ui.dp(4), ui.dp(4))
             })
@@ -865,8 +962,10 @@ class PackPanel(
         parent.addView(HorizonScreenChrome.buildDivider(context))
     }
 
-    private fun bind(update: () -> Unit) {
-        bindings += update
+    private fun bind(update: () -> Unit) = bindTo(bindings, update)
+
+    private fun bindTo(target: MutableList<() -> Unit>, update: () -> Unit) {
+        target += update
         update()
     }
 
@@ -900,6 +999,17 @@ class PackPanel(
     private fun resolveString(context: Context, name: String, fallback: String): String {
         val id = context.resources.getIdentifier(name, "string", context.packageName)
         return if (id != 0) context.getString(id) else fallback
+    }
+
+    private companion object {
+        const val STATE_VERSION_KEY = "version"
+        const val STATE_VERSION = 1
+        const val STATE_SHOW_CELLS_KEY = "show_cells"
+        const val STATE_SELECTED_GROUP_KEY = "selected_group"
+        const val STATE_READING_QUERY_KEY = "reading_query"
+        const val STATE_SCROLL_Y_KEY = "scroll_y"
+        const val STATE_SAVED_OVERVIEW_SCROLL_Y_KEY = "saved_overview_scroll_y"
+        const val STATE_SAVED_CELLS_SCROLL_Y_KEY = "saved_cells_scroll_y"
     }
 }
 
@@ -940,10 +1050,10 @@ private class SegmentedPackBarView(context: Context) : View(context) {
     }
 }
 
-/** Swift-equivalent cell overview bars with labeled voltage ticks and group indices. */
+/** Swift-equivalent cell overview bars with labeled voltage ticks and cached geometry. */
 internal class PackVoltageBarChart(context: Context, private var groups: List<Pair<Int, Double>>) : View(context) {
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = CutoutUi(context).muted
+        color = HorizonChromeColors.DIVIDER
         strokeWidth = resources.displayMetrics.density
         style = Paint.Style.STROKE
     }
@@ -951,66 +1061,108 @@ internal class PackVoltageBarChart(context: Context, private var groups: List<Pa
         color = HorizonChromeColors.MINT
         style = Paint.Style.FILL
     }
-    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = CutoutUi(context).muted
-        textSize = 10f * resources.displayMetrics.density * resources.configuration.fontScale
-    }
     private val axisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = CutoutUi(context).muted
-        textSize = 11f * resources.displayMetrics.density * resources.configuration.fontScale
+        color = HorizonChromeColors.MUTED_INK
+        val density = resources.displayMetrics.density
+        textSize = (10f * density * resources.configuration.fontScale).coerceAtMost(13f * density)
         textAlign = Paint.Align.RIGHT
     }
+    private val axisFontMetrics = Paint.FontMetrics()
+    private var cachedWidth = -1
+    private var cachedHeight = -1
+    private var geometryDirty = true
+    private var cachedGeometry: List<RectF> = emptyList()
+    private var cachedMinIndex = -1
+    private var cachedLowLabel = ""
+    private var cachedHighLabel = ""
 
     fun updateValues(next: List<Pair<Int, Double>>) {
+        if (groups == next) return
         groups = next
+        geometryDirty = true
         invalidate()
     }
 
     /** Geometry is calculated from only the Rust-projected group observations. */
     internal fun barGeometry(width: Int, height: Int): List<RectF> {
-        if (groups.isEmpty()) return emptyList()
+        if (!geometryDirty && width == cachedWidth && height == cachedHeight) {
+            return cachedGeometry
+        }
+        cachedWidth = width
+        cachedHeight = height
+        geometryDirty = false
+        if (groups.isEmpty()) {
+            cachedGeometry = emptyList()
+            cachedMinIndex = -1
+            cachedLowLabel = ""
+            cachedHighLabel = ""
+            return cachedGeometry
+        }
         val density = resources.displayMetrics.density
         val left = 48f * density
         val right = width - 8f * density
         val top = 6f * density
         val bottom = height - 4f * density
-        if (right <= left || bottom <= top) return emptyList()
-        val low = (groups.minOf { it.second } - 0.005).coerceAtLeast(0.0)
-        val high = groups.maxOf { it.second } + 0.005
+        if (right <= left || bottom <= top) {
+            cachedGeometry = emptyList()
+            cachedMinIndex = -1
+            cachedLowLabel = ""
+            cachedHighLabel = ""
+            return cachedGeometry
+        }
+        var minVal = Double.POSITIVE_INFINITY
+        var maxVal = Double.NEGATIVE_INFINITY
+        var minIdx = 0
+        var firstIndex = Int.MAX_VALUE
+        var lastIndex = Int.MIN_VALUE
+        for (i in groups.indices) {
+            val (idx, v) = groups[i]
+            if (v < minVal) {
+                minVal = v
+                minIdx = i
+            }
+            if (v > maxVal) maxVal = v
+            if (idx < firstIndex) firstIndex = idx
+            if (idx > lastIndex) lastIndex = idx
+        }
+        val low = (minVal - 0.005).coerceAtLeast(0.0)
+        val high = maxVal + 0.005
         val span = (high - low).coerceAtLeast(0.001)
-        val firstIndex = groups.minOf { it.first }
-        val slotCount = groups.maxOf { it.first } - firstIndex + 1
+        val slotCount = lastIndex - firstIndex + 1
         val slot = (right - left) / slotCount
         val barWidth = (slot * 0.58f).coerceAtMost(22f * density)
         val baseline = bottom
-        return groups.map { group ->
-            val center = left + slot * (group.first - firstIndex + 0.5f)
-            val valueY = bottom - ((group.second - low) / span * (bottom - top)).toFloat()
+        cachedMinIndex = minIdx
+        cachedLowLabel = String.format(Locale.getDefault(), "%.3f", low)
+        cachedHighLabel = String.format(Locale.getDefault(), "%.3f", high)
+        cachedGeometry = List(groups.size) { i ->
+            val (idx, v) = groups[i]
+            val center = left + slot * (idx - firstIndex + 0.5f)
+            val valueY = bottom - ((v - low) / span * (bottom - top)).toFloat()
             RectF(center - barWidth / 2f, valueY, center + barWidth / 2f, baseline)
         }
+        return cachedGeometry
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (groups.isEmpty()) return
+        val geometry = barGeometry(width, height)
+        if (geometry.isEmpty()) return
         val density = resources.displayMetrics.density
         val left = 48f * density
         val right = width - 8f * density
         val top = 6f * density
         val bottom = height - 4f * density
-        if (right <= left || bottom <= top) return
-        val low = (groups.minOf { it.second } - 0.005).coerceAtLeast(0.0)
-        val high = groups.maxOf { it.second } + 0.005
-        val span = (high - low).coerceAtLeast(0.001)
-        val firstIndex = groups.minOf { it.first }
-        val slotCount = groups.maxOf { it.first } - firstIndex + 1
-        val slot = (right - left) / slotCount
-        val geometry = barGeometry(width, height)
-        val minIndex = groups.indices.minByOrNull { groups[it].second }
-        val maxIndex = groups.indices.maxByOrNull { groups[it].second }
-        geometry.forEachIndexed { index, rect ->
-            barPaint.color = if (index == minIndex) HorizonChromeColors.PEACH else HorizonChromeColors.MINT
-            canvas.drawRoundRect(rect, 2f * density, 2f * density, barPaint)
+        val labelX = left - 6f * density
+        axisPaint.getFontMetrics(axisFontMetrics)
+        canvas.drawText(cachedHighLabel, labelX, top - axisFontMetrics.ascent, axisPaint)
+        canvas.drawText(cachedLowLabel, labelX, bottom - axisFontMetrics.descent, axisPaint)
+        canvas.drawLine(left, top, right, top, gridPaint)
+        canvas.drawLine(left, bottom, right, bottom, gridPaint)
+        val radius = 2f * density
+        for (index in geometry.indices) {
+            barPaint.color = if (index == cachedMinIndex) HorizonChromeColors.PEACH else HorizonChromeColors.MINT
+            canvas.drawRoundRect(geometry[index], radius, radius, barPaint)
         }
     }
 }

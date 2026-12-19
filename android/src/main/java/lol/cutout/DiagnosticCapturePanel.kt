@@ -38,6 +38,7 @@ import uniffi.cutout_mobile_ffi.MobileCaptureBatchEffect
 import uniffi.cutout_mobile_ffi.MobileCaptureBatchRowDto
 import uniffi.cutout_mobile_ffi.MobileCaptureBatchSession
 import uniffi.cutout_mobile_ffi.MobileCaptureDisclosureCategory
+import uniffi.cutout_mobile_ffi.MobileCaptureGenerationDto
 import uniffi.cutout_mobile_ffi.MobileCaptureHistoryBadge
 import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
 import uniffi.cutout_mobile_ffi.MobileCaptureLifecycleSnapshotDto
@@ -129,18 +130,38 @@ class DiagnosticCapturePanel(
         val source: MobileCaptureObservationSourceDto,
     )
 
+    private data class RenderStructureKey(
+        val mode: ScreenMode,
+        val reportSupport: Boolean,
+        val reportAttachedCaptureId: String?,
+        val reportCaptureError: String?,
+        val draftDeviceId: String?,
+        val stagedObservationCount: Int,
+        val worksheetError: String?,
+        val startingCapture: Boolean,
+        val settingsProfileIndex: Int,
+        val settingsError: String?,
+        val savingSettingsObservation: Boolean,
+    )
+
     private val ui = CutoutUi(context)
     private val content = ui.column()
     private val renderHandler = Handler(Looper.getMainLooper())
-    private val queuedRender = Runnable { render() }
+    private val queuedRender = Runnable { render(fromObserver = true) }
     private var captureState = bluetooth.diagnostics.current()
     private var bleState = bluetooth.latestPresentation
     private var disposed = false
     private var batchReview: CaptureSubmissionBatchDialog? = null
+    private var lastRenderStructure: RenderStructureKey? = null
 
     private var screenMode = ScreenMode.HOME
     private var reportSupport = false
     private var reportCaptureRequested = false
+    private var reportCaptureBaselineIds: Set<String> = emptySet()
+    private var reportCaptureTargetGeneration: MobileCaptureGenerationDto? = null
+    private var reportSavedObservationSnapshot: Int? = null
+    private var reportCaptureAwaitingHistory = false
+    private var reportCaptureStopping = false
     private var reportDescription = ""
     private var reportExpected = ""
     private var reportAttachedCapture: MobileLiveCaptureHistoryEntryDto? = null
@@ -154,7 +175,12 @@ class DiagnosticCapturePanel(
     private var draftNote = ""
     private var worksheetError: String? = null
     private var startingCapture = false
-    private var activeStartedElapsedMs: Long? = null
+    private var activeStartedElapsedMs: Long? =
+        if (captureState.lifecycle.attempt?.stage == MobileCaptureStageDto.RECORDING) {
+            SystemClock.elapsedRealtime()
+        } else {
+            null
+        }
     private val elapsedTicker = object : Runnable {
         override fun run() {
             if (disposed || screenMode !in setOf(ScreenMode.HOME, ScreenMode.REPORT_CAPTURE)) return
@@ -186,14 +212,40 @@ class DiagnosticCapturePanel(
     private val captureObserver = bluetooth.diagnostics.observe { next ->
         if (!disposed) {
             val previousStage = captureState.lifecycle.attempt?.stage
+            val previousGeneration = captureState.lifecycle.attempt?.generation
             val nextStage = next.lifecycle.attempt?.stage
-            if (nextStage == MobileCaptureStageDto.RECORDING && previousStage != MobileCaptureStageDto.RECORDING) {
+            val nextGeneration = next.lifecycle.attempt?.generation
+            if (nextStage == MobileCaptureStageDto.RECORDING &&
+                (previousStage != MobileCaptureStageDto.RECORDING || activeStartedElapsedMs == null)
+            ) {
                 activeStartedElapsedMs = SystemClock.elapsedRealtime()
                 spectrumBuckets.fill(0L)
                 lastSpectrumNotifications = next.notificationCount
+                if (reportCaptureRequested && reportCaptureTargetGeneration == null) {
+                    reportCaptureTargetGeneration = nextGeneration
+                    reportCaptureBaselineIds = next.captures.mapTo(HashSet()) { it.liveCaptureId }
+                }
             } else if (nextStage == null || nextStage in setOf(MobileCaptureStageDto.SAVED, MobileCaptureStageDto.FAILED)) {
+                val savedObservations = activeObservations.size
+                val matchesTarget = reportCaptureTargetGeneration == null || reportCaptureTargetGeneration == nextGeneration
+                val transitionedToSaved = nextStage == MobileCaptureStageDto.SAVED &&
+                    (previousStage != MobileCaptureStageDto.SAVED ||
+                        previousGeneration != nextGeneration ||
+                        reportCaptureStopping ||
+                        (reportCaptureTargetGeneration != null && reportCaptureTargetGeneration == nextGeneration))
+                if (reportCaptureRequested && matchesTarget && transitionedToSaved) {
+                    if (reportSavedObservationSnapshot == null) {
+                        reportSavedObservationSnapshot = savedObservations
+                    }
+                    reportCaptureAwaitingHistory = true
+                }
                 activeStartedElapsedMs = null
                 activeObservations.clear()
+                if (nextStage == MobileCaptureStageDto.FAILED && reportCaptureRequested && matchesTarget) {
+                    reportCaptureRequiredMessage = next.error ?: context.getString(R.string.capture_save_failed)
+                    clearReportCaptureRequest()
+                    screenMode = ScreenMode.REPORT_FORM
+                }
             }
             val newNotifications = next.notificationCount
             if (newNotifications >= lastSpectrumNotifications) {
@@ -201,11 +253,18 @@ class DiagnosticCapturePanel(
             }
             lastSpectrumNotifications = newNotifications
             captureState = next
-            if (nextStage == MobileCaptureStageDto.SAVED && reportCaptureRequested) {
-                reportAttachedCapture = next.captures.firstOrNull()
-                reportObservationCount = activeObservations.size
-                screenMode = ScreenMode.REPORT_FORM
-                reportCaptureRequested = false
+            if (reportCaptureRequested && reportCaptureAwaitingHistory && !next.loading) {
+                val newlySaved = next.captures.firstOrNull { it.liveCaptureId !in reportCaptureBaselineIds }
+                if (newlySaved != null) {
+                    reportAttachedCapture = newlySaved
+                    reportObservationCount = reportSavedObservationSnapshot ?: 0
+                    clearReportCaptureRequest()
+                    screenMode = ScreenMode.REPORT_FORM
+                } else if (next.historyError != null || next.error != null) {
+                    reportCaptureRequiredMessage = next.historyError ?: next.error
+                    clearReportCaptureRequest()
+                    screenMode = ScreenMode.REPORT_FORM
+                }
             }
             scheduleRender()
         }
@@ -248,8 +307,78 @@ class DiagnosticCapturePanel(
         renderHandler.postDelayed(queuedRender, 150L)
     }
 
-    private fun render() {
+    private fun isFormScreen(mode: ScreenMode): Boolean =
+        mode == ScreenMode.REPORT_FORM ||
+            mode == ScreenMode.NEW_CAPTURE_WORKSHEET ||
+            mode == ScreenMode.RECORD_SETTINGS_WORKSHEET
+
+    private fun currentRenderStructure(): RenderStructureKey = RenderStructureKey(
+        mode = screenMode,
+        reportSupport = reportSupport,
+        reportAttachedCaptureId = reportAttachedCapture?.liveCaptureId,
+        reportCaptureError = reportCaptureRequiredMessage,
+        draftDeviceId = draftDevice?.id,
+        stagedObservationCount = stagedObservations.size,
+        worksheetError = worksheetError,
+        startingCapture = startingCapture,
+        settingsProfileIndex = settingsProfileIndex,
+        settingsError = settingsError,
+        savingSettingsObservation = savingSettingsObservation,
+    )
+
+    private fun clearReportCaptureRequest() {
+        reportCaptureRequested = false
+        reportCaptureAwaitingHistory = false
+        reportCaptureStopping = false
+        reportCaptureTargetGeneration = null
+        reportCaptureBaselineIds = emptySet()
+        reportSavedObservationSnapshot = null
+    }
+
+    fun handleBack(): Boolean {
+        return when (screenMode) {
+            ScreenMode.HOME -> false
+            ScreenMode.NEW_CAPTURE_WORKSHEET -> {
+                worksheetError = null
+                val returnToReport = reportCaptureRequested
+                clearReportCaptureRequest()
+                screenMode = if (returnToReport) ScreenMode.REPORT_FORM else ScreenMode.HOME
+                render()
+                true
+            }
+            ScreenMode.RECORD_SETTINGS_WORKSHEET -> {
+                settingsError = null
+                screenMode = settingsReturnMode
+                render()
+                true
+            }
+            ScreenMode.REPORT_REVIEW, ScreenMode.REPORT_SAVED_CAPTURES -> {
+                screenMode = ScreenMode.REPORT_FORM
+                render()
+                true
+            }
+            ScreenMode.REPORT_CAPTURE -> {
+                clearReportCaptureRequest()
+                screenMode = ScreenMode.REPORT_FORM
+                render()
+                true
+            }
+            ScreenMode.REPORT_FORM -> {
+                clearReportCaptureRequest()
+                reportCaptureRequiredMessage = null
+                screenMode = ScreenMode.HOME
+                render()
+                true
+            }
+        }
+    }
+
+    private fun render(fromObserver: Boolean = false) {
         if (disposed) return
+        val nextStructure = currentRenderStructure()
+        if (fromObserver && isFormScreen(screenMode) && nextStructure == lastRenderStructure && content.childCount > 0) {
+            return
+        }
         renderHandler.removeCallbacks(elapsedTicker)
         activeTimeLabel = null
         activeSpectrumView = null
@@ -265,11 +394,12 @@ class DiagnosticCapturePanel(
             ScreenMode.REPORT_SAVED_CAPTURES -> renderReportSavedCaptures()
             ScreenMode.REPORT_REVIEW -> renderReportReview()
         }
+        lastRenderStructure = currentRenderStructure()
     }
 
     fun openReport() {
         reportSupport = false
-        reportCaptureRequested = false
+        clearReportCaptureRequest()
         reportCaptureRequiredMessage = null
         screenMode = ScreenMode.REPORT_FORM
         render()
@@ -277,7 +407,15 @@ class DiagnosticCapturePanel(
 
     private fun renderReportForm() {
         content.tag = "reports.form"
-        content.addView(HorizonScreenChrome.buildHeader(context, if (reportSupport) "Add device support" else "Report a bug", "Private report to Cutout", HorizonHeaderStyle.DETAIL))
+        content.addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                if (reportSupport) "Add device support" else "Report a bug",
+                "Private report to Cutout",
+                HorizonHeaderStyle.DETAIL,
+                onBack = { handleBack() },
+            ),
+        )
         val body = paddedBody()
         val segments = ui.row().apply {
             tag = "reports.type"
@@ -308,7 +446,7 @@ class DiagnosticCapturePanel(
                 "${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}",
                 leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
                 trailingText = "Remove", showBottomDivider = true, tag = "reports.capture.remove") {
-                reportAttachedCapture = null; render()
+                reportAttachedCapture = null; reportObservationCount = 0; render()
             }.apply { setPadding(0, ui.dp(11), 0, ui.dp(11)) })
         } ?: run {
             body.addView(HorizonScreenChrome.buildFlatRow(context, "Record a Bluetooth capture", "Works with unknown devices",
@@ -358,6 +496,7 @@ class DiagnosticCapturePanel(
             minLines = if (multiLine) 3 else 1
             maxLines = if (multiLine) 5 else 2
             setText(value)
+            setSelection(text.length)
         }
         column.addView(input)
         input.addTextChangedListener(reportWatcher(onChanged))
@@ -372,13 +511,19 @@ class DiagnosticCapturePanel(
 
     private fun beginReportCapture() {
         reportCaptureRequiredMessage = null
+        reportCaptureBaselineIds = captureState.captures.mapTo(HashSet()) { it.liveCaptureId }
+        reportSavedObservationSnapshot = null
+        reportCaptureAwaitingHistory = false
+        reportCaptureStopping = false
         val active = captureState.lifecycle.attempt
         if (active?.stage == MobileCaptureStageDto.RECORDING) {
+            reportCaptureTargetGeneration = active.generation
             reportCaptureRequested = true
             screenMode = ScreenMode.REPORT_CAPTURE
             render()
             return
         }
+        reportCaptureTargetGeneration = null
         reportCaptureRequested = true
         if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) onRequestBluetooth() else chooseDevice(captureState.lifecycle)
     }
@@ -386,7 +531,15 @@ class DiagnosticCapturePanel(
     private fun renderReportCapture() {
         content.tag = "reports.recording"
         val device = captureState.deviceName?.takeIf(String::isNotBlank) ?: "Unknown device"
-        content.addView(HorizonScreenChrome.buildHeader(context, "Recording Bluetooth", "$device · Read only", HorizonHeaderStyle.DETAIL))
+        content.addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                "Recording Bluetooth",
+                "$device · Read only",
+                HorizonHeaderStyle.DETAIL,
+                onBack = { handleBack() },
+            ),
+        )
         val body = paddedBody()
         val card = ui.column().apply {
             tag = "reports.recording.card"
@@ -428,25 +581,70 @@ class DiagnosticCapturePanel(
         body.addView(ui.space(12))
         body.addView(HorizonScreenChrome.buildInfoBox(context, "Stop when you’ve captured the behavior. You can review the file before attaching it."))
         body.addView(ui.space(16))
-        body.addView(HorizonScreenChrome.buildPrimaryButton(context, "Stop and save", tag = "reports.recording.stop") {
-            bluetooth.finishManualCapture { saved ->
-                if (!saved) {
-                    Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
-                } else {
-                    screenMode = ScreenMode.REPORT_FORM
+        val isSaving = reportCaptureStopping ||
+            captureState.lifecycle.attempt?.stage in setOf(MobileCaptureStageDto.SAVING, MobileCaptureStageDto.FINALIZING)
+        body.addView(
+            HorizonScreenChrome.buildPrimaryButton(
+                context,
+                if (isSaving) context.getString(R.string.capture_saving) else "Stop and save",
+                tag = "reports.recording.stop",
+            ) {
+                if (reportCaptureStopping) return@buildPrimaryButton
+                reportCaptureStopping = true
+                if (reportSavedObservationSnapshot == null) {
+                    reportSavedObservationSnapshot = activeObservations.size
                 }
-                refresh()
                 render()
-            }
-        })
+                bluetooth.finishManualCapture { saved ->
+                    if (disposed) return@finishManualCapture
+                    if (!saved) {
+                        reportCaptureStopping = false
+                        reportSavedObservationSnapshot = null
+                        Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
+                        refresh()
+                    }
+                    render()
+                }
+            }.apply { isEnabled = !isSaving },
+        )
         content.addView(body)
         renderHandler.postDelayed(elapsedTicker, 1000L)
     }
 
     private fun renderReportSavedCaptures() {
         content.tag = "reports.saved_captures"
-        content.addView(HorizonScreenChrome.buildHeader(context, "Saved captures", "Select one PEVCAP to review", HorizonHeaderStyle.DETAIL, onBack = { screenMode = ScreenMode.REPORT_FORM; render() }))
+        content.addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                "Saved captures",
+                "Select one PEVCAP to review",
+                HorizonHeaderStyle.DETAIL,
+                onBack = { handleBack() },
+            ),
+        )
         val body = paddedBody()
+        if (captureState.loading) {
+            body.addView(ProgressBar(context).apply {
+                isIndeterminate = true
+                tag = "reports.saved_captures.loading"
+            })
+        }
+        captureState.historyError?.let { error ->
+            body.addView(ui.text(error, 14f, color = HorizonTokens.CORAL).apply {
+                tag = "reports.saved_captures.error"
+            })
+            body.addView(ui.space(8))
+            body.addView(
+                HorizonScreenChrome.buildSecondaryButton(context, "Retry", tag = "reports.saved_captures.retry") {
+                    bluetooth.diagnostics.refreshHistory()
+                },
+            )
+        }
+        if (captureState.captures.isEmpty() && !captureState.loading && captureState.historyError == null) {
+            body.addView(ui.text(context.getString(R.string.capture_empty), 15f, color = HorizonChromeColors.MUTED_INK).apply {
+                tag = "reports.saved_captures.empty"
+            })
+        }
         captureState.captures.forEach { entry ->
             body.addView(HorizonScreenChrome.buildFlatRow(
                 context,
@@ -455,16 +653,37 @@ class DiagnosticCapturePanel(
                 leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
                 showChevron = true,
                 tag = "reports.saved_capture.${entry.liveCaptureId}",
-            ) { reportAttachedCapture = entry; screenMode = ScreenMode.REPORT_FORM; render() }.apply {
+            ) {
+                reportAttachedCapture = entry
+                reportObservationCount = 0
+                screenMode = ScreenMode.REPORT_FORM
+                render()
+            }.apply {
                 setPadding(0, ui.dp(11), 0, ui.dp(11))
             })
+        }
+        captureState.nextCursor?.let { cursor ->
+            body.addView(ui.space(10))
+            body.addView(
+                ui.action(context.getString(R.string.capture_load_more)) {
+                    bluetooth.diagnostics.refreshHistory(cursor)
+                }.apply { isEnabled = !captureState.loading },
+            )
         }
         content.addView(body)
     }
 
     private fun renderReportReview() {
         content.tag = "reports.review"
-        content.addView(HorizonScreenChrome.buildHeader(context, "Review report", if (reportSupport) "Device support · Private" else "App bug · Private", HorizonHeaderStyle.DETAIL))
+        content.addView(
+            HorizonScreenChrome.buildHeader(
+                context,
+                "Review report",
+                if (reportSupport) "Device support · Private" else "App bug · Private",
+                HorizonHeaderStyle.DETAIL,
+                onBack = { handleBack() },
+            ),
+        )
         val body = paddedBody()
         body.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Device notes" else "What happened"))
         body.addView(ui.text(reportDescription, 15f, color = HorizonChromeColors.INK).apply { tag = "reports.review.description" })
@@ -493,7 +712,36 @@ class DiagnosticCapturePanel(
         body.addView(ui.space(16))
         val sendLabel = if (reportAttachedCapture == null) "Send report" else "Send report and capture"
         body.addView(HorizonScreenChrome.buildPrimaryButton(context, sendLabel, tag = "reports.submit") {
-            reportStatus?.text = "Report submission is unavailable on this build. Your draft remains on this screen."
+            val entry = reportAttachedCapture
+            if (entry != null) {
+                val community = charging
+                if (community != null) {
+                    CaptureEvidenceDialog(
+                        context,
+                        community,
+                        entry.submission.source,
+                        pickScreenshots,
+                        onReceiptConfirmed = {
+                            bluetooth.diagnostics.deduplicateManagedCaptureFiles()
+                            reportStatus?.text = context.getString(R.string.capture_sent_privately)
+                        },
+                        onStatusChanged = {
+                            bluetooth.diagnostics.refreshHistory()
+                        },
+                    ).show()
+                } else {
+                    bluetooth.diagnostics.export(entry.liveCaptureId) { result ->
+                        result.onSuccess { file ->
+                            reportStatus?.text = ""
+                            onShare(file)
+                        }.onFailure { error ->
+                            reportStatus?.text = error.message ?: context.getString(R.string.capture_error)
+                        }
+                    }
+                }
+            } else {
+                reportStatus?.text = "Report submission is unavailable on this build. Your draft remains on this screen."
+            }
         })
         body.addView(ui.text("Edit report", 14f, true, HorizonChromeColors.PEACH).apply {
             tag = "reports.edit"
@@ -701,8 +949,10 @@ class DiagnosticCapturePanel(
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             if (!lifecycle.canStart) {
+                val statusText = attempt?.stage?.let(::stageLabel)
+                    ?: context.getString(R.string.capture_not_admitted)
                 body.addView(ui.space(6))
-                body.addView(ui.text(stageLabel(attempt?.stage), 14f, color = HorizonChromeColors.MUTED_INK))
+                body.addView(ui.text(statusText, 14f, color = HorizonChromeColors.MUTED_INK))
             }
         }
 
@@ -836,7 +1086,9 @@ class DiagnosticCapturePanel(
             HorizonHeaderStyle.DETAIL,
             onBack = {
                 worksheetError = null
-                screenMode = if (reportCaptureRequested) ScreenMode.REPORT_FORM else ScreenMode.HOME
+                val returnToReport = reportCaptureRequested
+                clearReportCaptureRequest()
+                screenMode = if (returnToReport) ScreenMode.REPORT_FORM else ScreenMode.HOME
                 render()
             },
         )
@@ -937,7 +1189,9 @@ class DiagnosticCapturePanel(
         body.addView(
             HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.cancel), tag = "captures.worksheet.cancel") {
                 worksheetError = null
-                screenMode = if (reportCaptureRequested) ScreenMode.REPORT_FORM else ScreenMode.HOME
+                val returnToReport = reportCaptureRequested
+                clearReportCaptureRequest()
+                screenMode = if (returnToReport) ScreenMode.REPORT_FORM else ScreenMode.HOME
                 render()
             },
         )
@@ -1170,7 +1424,16 @@ class DiagnosticCapturePanel(
                 draftDevice = null
                 draftNote = ""
                 worksheetError = null
-                screenMode = if (reportCaptureRequested) ScreenMode.REPORT_CAPTURE else ScreenMode.HOME
+                if (reportCaptureRequested) {
+                    reportCaptureBaselineIds = captureState.captures.mapTo(HashSet()) { it.liveCaptureId }
+                    reportCaptureTargetGeneration = captureState.lifecycle.attempt?.generation
+                    reportSavedObservationSnapshot = null
+                    reportCaptureAwaitingHistory = false
+                    reportCaptureStopping = false
+                    screenMode = ScreenMode.REPORT_CAPTURE
+                } else {
+                    screenMode = ScreenMode.HOME
+                }
                 render()
             }
             refresh()
@@ -1195,6 +1458,7 @@ class DiagnosticCapturePanel(
             source = settingsSource,
         )
 
+        val targetGeneration = captureState.lifecycle.attempt?.generation
         val recordingActive = captureState.lifecycle.attempt?.stage == MobileCaptureStageDto.RECORDING
         val recorder = onRecordSettingsObservation
         if (recordingActive && recorder != null && catalog != null && field != null) {
@@ -1222,13 +1486,26 @@ class DiagnosticCapturePanel(
             settingsError = null
             render()
             recorder(draft) { result ->
+                if (disposed) return@recorder
                 savingSettingsObservation = false
                 result.onSuccess {
-                    activeObservations += entry
+                    val currentAttempt = captureState.lifecycle.attempt
+                    val sameActiveCapture =
+                        currentAttempt?.stage == MobileCaptureStageDto.RECORDING &&
+                            currentAttempt.generation == targetGeneration
+                    if (sameActiveCapture) {
+                        activeObservations += entry
+                    }
                     settingsObservedValue = ""
                     settingsNotes = ""
                     settingsError = null
-                    screenMode = settingsReturnMode
+                    if (screenMode == ScreenMode.RECORD_SETTINGS_WORKSHEET) {
+                        screenMode = if (settingsReturnMode == ScreenMode.REPORT_CAPTURE && !sameActiveCapture) {
+                            ScreenMode.REPORT_FORM
+                        } else {
+                            settingsReturnMode
+                        }
+                    }
                     render()
                 }.onFailure { err ->
                     settingsError = err.message ?: context.getString(R.string.capture_error)
@@ -1293,8 +1570,8 @@ class DiagnosticCapturePanel(
         container.addView(block)
     }
 
-    private fun stageLabel(stage: MobileCaptureStageDto?): String = when (stage) {
-        null, MobileCaptureStageDto.STARTING -> context.getString(R.string.capture_starting)
+    private fun stageLabel(stage: MobileCaptureStageDto): String = when (stage) {
+        MobileCaptureStageDto.STARTING -> context.getString(R.string.capture_starting)
         MobileCaptureStageDto.RECORDING -> context.getString(R.string.capture_recording)
         MobileCaptureStageDto.SAVING, MobileCaptureStageDto.FINALIZING -> context.getString(R.string.capture_saving)
         MobileCaptureStageDto.SAVE_FAILED, MobileCaptureStageDto.FAILED -> context.getString(R.string.capture_failed)
@@ -2019,8 +2296,25 @@ private class RustCaptureSubmissionBatchOperations(
         val credential: MobileChargingIdentityDto,
     )
 
+    private val handleLock = Any()
     @Volatile private var client: CaptureSubmissionClientHandle? = null
     @Volatile private var plan: CaptureSubmissionBatchPlanHandle? = null
+
+    private fun replaceClient(next: CaptureSubmissionClientHandle) {
+        synchronized(handleLock) {
+            val previous = client
+            client = next
+            if (previous !== next) previous?.close()
+        }
+    }
+
+    private fun replacePlan(next: CaptureSubmissionBatchPlanHandle?) {
+        synchronized(handleLock) {
+            val previous = plan
+            plan = next
+            if (previous !== next) previous?.close()
+        }
+    }
 
     override fun review(completed: (Result<List<CaptureBatchCandidate>>) -> Unit) {
         reviewIncremental({}, completed)
@@ -2031,19 +2325,20 @@ private class RustCaptureSubmissionBatchOperations(
         completed: (Result<List<CaptureBatchCandidate>>) -> Unit,
     ) {
         charging.runCaptureReview({ database ->
-            val client = CaptureSubmissionClientHandle(database)
-            this.client = client
+            replacePlan(null)
+            val nextClient = CaptureSubmissionClientHandle(database)
+            replaceClient(nextClient)
             val listener = object : MobileCaptureSubmissionBatchReviewListener {
                 override fun onCandidate(candidate: MobileCaptureSubmissionBatchCandidateDto) {
                     onCandidate(projectCandidate(candidate))
                 }
             }
-            val plan = client.reviewAll(
+            val nextPlan = nextClient.reviewAll(
                 managedCaptureDirectories = directories.map { it.absolutePath },
                 listener = listener,
             )
-            this.plan = plan
-            plan.candidates().map(::projectCandidate)
+            replacePlan(nextPlan)
+            nextPlan.candidates().map(::projectCandidate)
         }, completed)
     }
 
@@ -2053,10 +2348,13 @@ private class RustCaptureSubmissionBatchOperations(
         completed: (Result<CaptureBatchSummary>) -> Unit,
     ) {
         charging.withDatabase({ database ->
-            val reviewedPlan = checkNotNull(plan) { "Review the captures before sending." }
-            val client = this.client ?: CaptureSubmissionClientHandle(database)
+            val reviewedPlan = synchronized(handleLock) {
+                checkNotNull(plan) { "Review the captures before sending." }
+            }
+            val activeClient = synchronized(handleLock) { client }
+                ?: CaptureSubmissionClientHandle(database).also(::replaceClient)
             val credential = charging.captureCredential()
-            PreparedSend(client, reviewedPlan, credential)
+            PreparedSend(activeClient, reviewedPlan, credential)
         }) { prepared ->
             prepared.onFailure { completed(Result.failure(it)) }
             prepared.onSuccess { (client, reviewedPlan, credential) ->
@@ -2123,8 +2421,10 @@ private class RustCaptureSubmissionBatchOperations(
     }
 
     override fun requestCancel() {
-        client?.cancelReview()
-        plan?.requestCancel()
+        synchronized(handleLock) {
+            client?.cancelReview()
+            plan?.requestCancel()
+        }
     }
 
     private fun projectCandidate(value: MobileCaptureSubmissionBatchCandidateDto): CaptureBatchCandidate =

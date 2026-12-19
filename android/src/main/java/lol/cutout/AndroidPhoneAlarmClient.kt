@@ -130,11 +130,17 @@ class AndroidPhoneAlarmClient(private val context: Context) {
             updateCapability(state)
             val requestedIdentity = pendingEnableIdentity
             pendingEnableIdentity = null
-            if (requestedIdentity != null && requestedIdentity == activeIdentity && capability().canSchedule) {
-                execute(state.setPhoneAlarmEnabled(requestedIdentity, true), state)
+            val authGranted = capability().canSchedule
+            var enableSucceeded = false
+            if (requestedIdentity != null && requestedIdentity == activeIdentity && authGranted) {
+                enableSucceeded = execute(state.setPhoneAlarmEnabled(requestedIdentity, true), state)
             }
-            drain(state)
-            refreshPresentation(state)
+            val drainSucceeded = drain(state)
+            val clearError = drainSucceeded && (
+                enableSucceeded ||
+                    (authGranted && presentation.error == appContext.getString(R.string.phone_alarm_notifications_required))
+                )
+            refreshPresentation(state, clearError = clearError)
         }
     }
 
@@ -163,9 +169,8 @@ class AndroidPhoneAlarmClient(private val context: Context) {
             return@post
         }
         try {
-            execute(state.setPhoneAlarmEnabled(identity, enabled), state)
-            refreshPresentation(state)
-            publish(presentation.copy(error = null))
+            val deliverySucceeded = execute(state.setPhoneAlarmEnabled(identity, enabled), state)
+            refreshPresentation(state, clearError = deliverySucceeded)
         } catch (error: Exception) { fail(error) }
     }
 
@@ -294,7 +299,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         catch (error: Exception) { Log.w(TAG, "Could not update phone alarm delivery capability", error) }
     }
 
-    private fun execute(actions: MobilePhoneAlarmActionsDto, state: CutoutSessionStateHandle) {
+    private fun execute(actions: MobilePhoneAlarmActionsDto, state: CutoutSessionStateHandle): Boolean {
         actions.cancelRequestIds.forEach { id ->
             cancel(id)
             main.post { alarmCancellationObservers.forEach { observer ->
@@ -303,14 +308,15 @@ class AndroidPhoneAlarmClient(private val context: Context) {
                 }
             } }
         }
-        actions.schedule.forEach { deliver(it, state) }
+        var hadFailure = false
+        actions.schedule.forEach { if (!deliver(it, state)) hadFailure = true }
+        return !hadFailure
     }
 
-    private fun drain(state: CutoutSessionStateHandle) {
+    private fun drain(state: CutoutSessionStateHandle): Boolean =
         execute(state.drainPhoneAlarmActions(), state)
-    }
 
-    private fun deliver(request: MobilePhoneAlarmDeliveryRequestDto, state: CutoutSessionStateHandle) {
+    private fun deliver(request: MobilePhoneAlarmDeliveryRequestDto, state: CutoutSessionStateHandle): Boolean {
         var posted = false
         try {
             val (title, body) = request.event.notificationText(appContext)
@@ -353,6 +359,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
             } }
             publish(presentation.copy(error = null))
         }
+        return posted && accepted
     }
 
     private fun cancel(id: ULong) {
@@ -365,6 +372,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         session: MobileDeviceSessionSnapshotDto? = null,
         fallbackLabel: String? = null,
         connected: Boolean = activeSessionLive,
+        clearError: Boolean = false,
     ) {
         val error = try { state.phoneAlarmActivationError()?.let(::errorText) }
         catch (failure: Exception) { errorText(failure) }
@@ -374,7 +382,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
             preferences = settings,
             deviceLabel = session?.let(::deviceLabel) ?: fallbackLabel ?: presentation.deviceLabel,
             authorization = authorization(),
-            error = error ?: presentation.error,
+            error = error ?: if (clearError) null else presentation.error,
             permissionRequestAvailable = canRequestRuntimePermission(),
             connected = connected,
         ))

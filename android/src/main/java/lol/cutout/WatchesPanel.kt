@@ -96,7 +96,8 @@ internal class WatchesPanel(
     private var garminChecking = false
     private var wearErrorMessage: String? = null
     private var garminErrorMessage: String? = null
-    private var generation = 0L
+    private var wearGeneration = 0L
+    private var garminGeneration = 0L
 
     init {
         tag = "watches.screen"
@@ -235,17 +236,16 @@ internal class WatchesPanel(
     }
 
     fun refresh() {
-        val request = ++generation
-        refreshWear(request)
-        refreshGarmin(request)
+        refreshWear(++wearGeneration)
+        refreshGarmin(++garminGeneration)
     }
 
     private fun refreshWearOnly() {
-        refreshWear(++generation)
+        refreshWear(++wearGeneration)
     }
 
     private fun refreshGarminOnly() {
-        refreshGarmin(++generation)
+        refreshGarmin(++garminGeneration)
     }
 
     private fun refreshWear(request: Long) {
@@ -253,7 +253,7 @@ internal class WatchesPanel(
         wearErrorMessage = null
         renderRows()
         checkWearOs { result ->
-            if (request != generation) return@checkWearOs
+            if (request != wearGeneration) return@checkWearOs
             wearChecking = false
             result.onSuccess { connected ->
                 wearState = if (connected) WatchState.CONNECTED else WatchState.NOT_CONNECTED
@@ -272,7 +272,7 @@ internal class WatchesPanel(
         garminErrorMessage = null
         renderRows()
         checkGarmin { result ->
-            if (request != generation) return@checkGarmin
+            if (request != garminGeneration) return@checkGarmin
             garminChecking = false
             result.onSuccess { connected ->
                 garminState = if (connected) WatchState.CONNECTED else WatchState.NOT_CONNECTED
@@ -331,7 +331,11 @@ internal class WatchesPanel(
     }
 
     override fun onDetachedFromWindow() {
-        generation++
+        wearGeneration++
+        garminGeneration++
+        wearChecking = false
+        garminChecking = false
+        renderRows()
         super.onDetachedFromWindow()
     }
 

@@ -1,6 +1,7 @@
 package lol.cutout
 
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.ClipData
@@ -146,6 +147,8 @@ class RideHistoryPanel(
     private var pendingRestoreScrollY: Int? = null
     private var pendingFocusRideKey: String? = null
     private var rideVideoDialog: AlertDialog? = null
+    private var shareDialog: AlertDialog? = null
+    private var forgetMusicDialog: AlertDialog? = null
     private var rideVideoExportCancellation: AtomicBoolean? = null
     private var lastListKey: ListRenderKey? = null
     private val rideRowsByKey = mutableMapOf<String, View>()
@@ -443,6 +446,7 @@ class RideHistoryPanel(
             }
             detailContainer.visibility = View.GONE
             detailContainer.removeAllViews()
+            clearRidePhotos()
             listContainer.visibility = View.VISIBLE
             renderRollup(state)
             renderPersonalRecords(state)
@@ -473,6 +477,11 @@ class RideHistoryPanel(
         clearRidePhotos()
         cancelRideVideoExport()
         rideVideoDialog?.dismiss()
+        rideVideoDialog = null
+        shareDialog?.dismiss()
+        shareDialog = null
+        forgetMusicDialog?.dismiss()
+        forgetMusicDialog = null
         searchRunnable?.let(::removeCallbacks)
         searchRunnable = null
     }
@@ -715,16 +724,20 @@ class RideHistoryPanel(
             else -> null
         }
 
+        val chevron = android.widget.ImageView(context).apply {
+            setImageDrawable(CutoutIcon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         if (resources.configuration.fontScale >= 1.3f || resources.configuration.screenWidthDp < 340) {
+            val topStrip = ui.row()
             if (thumbnailView != null) {
-                val topStrip = ui.row()
                 topStrip.addView(thumbnailView, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)).apply { marginEnd = ui.dp(10) })
-                topStrip.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
-                card.addView(topStrip)
-            } else {
-                card.addView(identity)
             }
-            card.addView(measurements, LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = ui.dp(10) })
+            topStrip.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
+            topStrip.addView(chevron, LinearLayout.LayoutParams(ui.dp(16), ui.dp(20)).apply { marginStart = ui.dp(10) })
+            card.addView(topStrip)
+            for (index in 0 until measurements.childCount) (measurements.getChildAt(index) as TextView).gravity = Gravity.START
+            card.addView(measurements, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         } else {
             card.orientation = LinearLayout.HORIZONTAL
             card.gravity = Gravity.CENTER_VERTICAL
@@ -734,11 +747,8 @@ class RideHistoryPanel(
             card.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
             for (index in 0 until measurements.childCount) (measurements.getChildAt(index) as TextView).gravity = Gravity.END
             card.addView(measurements, LinearLayout.LayoutParams(-2, -2).apply { marginStart = ui.dp(10) })
+            card.addView(chevron, LinearLayout.LayoutParams(ui.dp(16), ui.dp(20)).apply { marginStart = ui.dp(10) })
         }
-        card.addView(android.widget.ImageView(context).apply {
-            setImageDrawable(CutoutIcon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(ui.dp(16), ui.dp(20)).apply { marginStart = ui.dp(10) })
         return card
     }
 
@@ -1379,11 +1389,14 @@ class RideHistoryPanel(
         }
         body.addView(warningBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
 
+        shareDialog?.dismiss()
         val dialog = AlertDialog.Builder(context)
             .setView(ScrollView(context).apply { addView(body) })
             .setPositiveButton(R.string.ride_map_share) { _, _ -> shareSummary(ride, aggregates) }
             .setNegativeButton(R.string.ride_detail_share_return, null)
             .create()
+        shareDialog = dialog
+        dialog.setOnDismissListener { if (shareDialog === dialog) shareDialog = null }
         dialog.setOnShowListener {
             HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
@@ -1420,10 +1433,18 @@ class RideHistoryPanel(
         val summary = context.getString(R.string.ride_map_detail) + "\n" + distance(ride) + " · " +
             context.getString(R.string.ride_map_elapsed_time, elapsed(ride)) + " · " +
             context.getString(R.string.ride_map_moving_time, moving(ride)) + climbPart
-        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, summary)
-        }, context.getString(R.string.ride_map_share)))
+        try {
+            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, summary)
+            }, context.getString(R.string.ride_map_share)))
+        } catch (error: ActivityNotFoundException) {
+            logRideHistoryFailure("share ride summary", error)
+            android.widget.Toast.makeText(context, R.string.ride_share_route_failed, android.widget.Toast.LENGTH_LONG).show()
+        } catch (error: SecurityException) {
+            logRideHistoryFailure("share ride summary", error)
+            android.widget.Toast.makeText(context, R.string.ride_share_route_failed, android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun shareTrimmedRoute(
@@ -1502,7 +1523,7 @@ class RideHistoryPanel(
                     tag = "ride_map_music_event_label_$index"
                 }
                 val contentLink = if (event.provider == MobileMusicProviderDto.SPOTIFY)
-                    event.itemIdentifier?.let(::spotifyContentUrl) else null
+                    event.itemIdentifier?.let(::validatedSpotifyContentUrl) else null
                 val eventRow = ui.row().apply {
                     tag = "ride_map_music_event_$index"
                     isClickable = true
@@ -1517,7 +1538,7 @@ class RideHistoryPanel(
                 eventRow.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 if (contentLink != null) {
                     eventRow.addView(ui.action(context.getString(R.string.ride_map_open_spotify), false) {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(contentLink)))
+                        openValidatedSpotifyLink(contentLink)
                     }.apply {
                         textSize = 13f
                         setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
@@ -1530,7 +1551,8 @@ class RideHistoryPanel(
         }
         musicForgetError?.let { detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_forget_failed), 14f, false, ui.red), spaced()) }
         if (canForget) detailContainer.addView(ui.action(context.getString(R.string.ride_map_music_forget)) {
-            HorizonScreenChrome.showStyledDialog(
+            forgetMusicDialog?.dismiss()
+            forgetMusicDialog = HorizonScreenChrome.showStyledDialog(
                 context,
                 AlertDialog.Builder(context).setMessage(R.string.ride_map_music_forget_confirm)
                     .setNegativeButton(R.string.charging_cancel, null)
@@ -1542,9 +1564,37 @@ class RideHistoryPanel(
                         }
                     },
                 positiveColor = HorizonTokens.CORAL,
-            )
+            ).also { dialog ->
+                dialog.setOnDismissListener { if (forgetMusicDialog === dialog) forgetMusicDialog = null }
+            }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
         return detailEvents
+    }
+
+    private fun validatedSpotifyContentUrl(identifier: String): String? {
+        val url = try {
+            spotifyContentUrl(identifier)
+        } catch (_: Exception) {
+            return null
+        } ?: return null
+        val parsed = try {
+            Uri.parse(url)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        return url.takeIf { parsed.scheme == "https" && parsed.host == "open.spotify.com" }
+    }
+
+    private fun openValidatedSpotifyLink(value: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (error: ActivityNotFoundException) {
+            logRideHistoryFailure("open spotify link", error)
+            android.widget.Toast.makeText(context, R.string.music_provider_unavailable, android.widget.Toast.LENGTH_LONG).show()
+        } catch (error: SecurityException) {
+            logRideHistoryFailure("open spotify link", error)
+            android.widget.Toast.makeText(context, R.string.music_provider_unavailable, android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun highlightListeningEvent(activeIndex: Int?) {

@@ -141,6 +141,7 @@ class ChargingMapPanel(
     private var editorMeta: EditorSessionMeta? = null
     private val cachedEditorDrafts = linkedMapOf<String, Bundle>()
     private var modalDialog: Dialog? = null
+    private var secondaryDialog: AlertDialog? = null
     private var modalBodyContainer: FrameLayout? = null
     private var modalFeedback: TextView? = null
     private var modalMode: Mode? = null
@@ -363,6 +364,8 @@ class ChargingMapPanel(
         disposed = true
         modalDialog?.dismiss()
         modalDialog = null
+        secondaryDialog?.dismiss()
+        secondaryDialog = null
         releaseEditor()
         mapView.showChargingPopup(null)
         locationClient.close()
@@ -1060,7 +1063,8 @@ class ChargingMapPanel(
         editorReturnMode = Mode.REVIEW
         releaseEditor()
         val key = draftKey(null, conflict.operationId)
-        val panel = ChargingSpotEditorPanel(context, null, input.coordinate,
+        lateinit var panel: ChargingSpotEditorPanel
+        panel = ChargingSpotEditorPanel(context, null, input.coordinate,
             onCancel = { cancelActiveEditor() },
             onSave = { updated ->
                 controller.replaceBlocked(conflict, updated) { result ->
@@ -1091,13 +1095,15 @@ class ChargingMapPanel(
     private fun confirmResolve(conflict: MobileChargingSyncConflictDto, resolution: MobileChargingResolutionDto) {
         val label = if (resolution == MobileChargingResolutionDto.RETRY) R.string.charging_review_retry
             else if (conflict.remoteStatus == null) R.string.charging_review_discard else R.string.charging_review_use_server
-        HorizonScreenChrome.showStyledDialog(
-            context,
-            AlertDialog.Builder(context)
-                .setMessage(if (resolution == MobileChargingResolutionDto.RETRY) R.string.charging_review_retry_confirm
-                    else R.string.charging_review_discard_confirm)
-                .setNegativeButton(R.string.charging_cancel, null)
-                .setPositiveButton(label) { _, _ -> resolveBlocked(conflict, resolution) },
+        trackSecondaryDialog(
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context)
+                    .setMessage(if (resolution == MobileChargingResolutionDto.RETRY) R.string.charging_review_retry_confirm
+                        else R.string.charging_review_discard_confirm)
+                    .setNegativeButton(R.string.charging_cancel, null)
+                    .setPositiveButton(label) { _, _ -> resolveBlocked(conflict, resolution) },
+            ),
         )
     }
 
@@ -1543,30 +1549,36 @@ class ChargingMapPanel(
         editorReturnMode = overrideReturnMode ?: if (spot == null) directoryMode else Mode.DETAILS
         releaseEditor()
         val key = draftKey(spot?.id, null)
-        val panel = ChargingSpotEditorPanel(
+        lateinit var panel: ChargingSpotEditorPanel
+        panel = ChargingSpotEditorPanel(
             context = context,
             spot = spot,
             initialCoordinate = actual,
             onCancel = { cancelActiveEditor() },
             onSave = { input ->
                 controller.save(spot, input) { result ->
+                    if (disposed) return@save
                     result.fold(
                         onSuccess = { saved ->
                             cachedEditorDrafts.remove(key)
-                            releaseEditor()
-                            if (saved == null) {
-                                mode = editorReturnMode
-                                syncMessage = context.getString(R.string.charging_saved_queued)
-                            } else {
-                                lastSelectedSpotId = saved.id
-                                mode = Mode.DETAILS
-                                controller.select(saved.id)
+                            if (editor === panel) {
+                                releaseEditor()
+                                if (saved == null) {
+                                    mode = editorReturnMode
+                                    syncMessage = context.getString(R.string.charging_saved_queued)
+                                } else {
+                                    lastSelectedSpotId = saved.id
+                                    mode = Mode.DETAILS
+                                    controller.select(saved.id)
+                                }
                             }
                             render()
                         },
                         onFailure = { error ->
-                            if (error is MobileChargingException.Conflict) showConflict(spot)
-                            else editorStatus = error.message ?: context.getString(R.string.charging_validation)
+                            if (editor === panel) {
+                                if (error is MobileChargingException.Conflict) showConflict(spot)
+                                else editorStatus = error.message ?: context.getString(R.string.charging_validation)
+                            }
                             render()
                         },
                     )
@@ -1635,36 +1647,45 @@ class ChargingMapPanel(
     }
 
     private fun showConflict(spot: MobileChargingSpotDto?) {
-        if (spot == null) return
-        HorizonScreenChrome.showStyledDialog(
-            context,
-            AlertDialog.Builder(context)
-                .setMessage(R.string.charging_conflict)
-                .setNegativeButton(R.string.charging_cancel, null)
-                .setPositiveButton(R.string.charging_reload) { _, _ ->
-                    controller.reloadSpot(spot.id) { result -> result.onSuccess { fresh -> if (fresh != null) openEditor(fresh) } }
-                },
+        if (spot == null || disposed) return
+        trackSecondaryDialog(
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context)
+                    .setMessage(R.string.charging_conflict)
+                    .setNegativeButton(R.string.charging_cancel, null)
+                    .setPositiveButton(R.string.charging_reload) { _, _ ->
+                        controller.reloadSpot(spot.id) { result ->
+                            if (disposed) return@reloadSpot
+                            result.onSuccess { fresh -> if (fresh != null) openEditor(fresh) }
+                        }
+                    },
+            ),
         )
     }
 
     private fun confirmDelete(spot: MobileChargingSpotDto) {
-        HorizonScreenChrome.showStyledDialog(
-            context,
-            AlertDialog.Builder(context).setMessage(R.string.charging_delete_confirm)
-                .setNegativeButton(R.string.charging_cancel, null)
-                .setPositiveButton(R.string.charging_delete) { _, _ ->
-                    controller.withdraw(spot) { result ->
-                        result.onSuccess {
-                            mode = directoryMode
-                            clearSheet()
-                            controller.select(null)
-                            lastSelectedSpotId = null
-                            render()
+        if (disposed) return
+        trackSecondaryDialog(
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context).setMessage(R.string.charging_delete_confirm)
+                    .setNegativeButton(R.string.charging_cancel, null)
+                    .setPositiveButton(R.string.charging_delete) { _, _ ->
+                        controller.withdraw(spot) { result ->
+                            if (disposed) return@withdraw
+                            result.onSuccess {
+                                mode = directoryMode
+                                clearSheet()
+                                controller.select(null)
+                                lastSelectedSpotId = null
+                                render()
+                            }
+                            result.onFailure { syncMessage = it.message; render() }
                         }
-                        result.onFailure { syncMessage = it.message; render() }
-                    }
-                },
-            positiveColor = HorizonTokens.CORAL,
+                    },
+                positiveColor = HorizonTokens.CORAL,
+            ),
         )
     }
 
@@ -1722,6 +1743,7 @@ class ChargingMapPanel(
                 submit.isEnabled = false
                 state.text = context.getString(R.string.charging_report_sending)
                 client.submitReport(remoteId, message.text.toString()) { result ->
+                    if (disposed) return@submitReport
                     submitting = false
                     result.fold(
                         onSuccess = { receipt ->
@@ -1735,6 +1757,7 @@ class ChargingMapPanel(
                         },
                         onFailure = { error ->
                             state.text = error.message ?: context.getString(R.string.charging_report_auth)
+                            message.isEnabled = client.pendingReportMessage(remoteId) == null
                             submit.text = context.getString(R.string.charging_report_retry)
                             submit.isEnabled = true
                             cancel.isEnabled = true
@@ -1746,10 +1769,12 @@ class ChargingMapPanel(
             }
         }
         dialog.setCancelable(true)
+        trackSecondaryDialog(dialog)
         dialog.show()
     }
 
     private fun refreshDirectory() = client.refreshDirectory { result ->
+        if (disposed) return@refreshDirectory
         result.fold(
             onSuccess = { summary ->
                 val outcome = summary.outcome
@@ -1764,6 +1789,7 @@ class ChargingMapPanel(
     }
 
     private fun synchronize(explicitRetry: Boolean) = client.synchronize(explicitRetry) { result ->
+        if (disposed) return@synchronize
         result.fold(
             onSuccess = { value ->
                 syncMessage = value.message ?: when {
@@ -1780,18 +1806,21 @@ class ChargingMapPanel(
     }
 
     private fun showFilters() {
-        HorizonScreenChrome.showStyledDialog(
-            context,
-            AlertDialog.Builder(context).setTitle(R.string.charging_filter)
-                .setItems(arrayOf(context.getString(R.string.charging_cost), context.getString(R.string.charging_venue),
-                    context.getString(R.string.charging_connector), context.getString(R.string.charging_voltage))) { _, selected ->
-                    when (selected) {
-                        0 -> selectCostFilter()
-                        1 -> selectVenueFilter()
-                        2 -> selectConnectorFilter()
-                        3 -> selectVoltageFilter()
-                    }
-                },
+        if (disposed) return
+        trackSecondaryDialog(
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context).setTitle(R.string.charging_filter)
+                    .setItems(arrayOf(context.getString(R.string.charging_cost), context.getString(R.string.charging_venue),
+                        context.getString(R.string.charging_connector), context.getString(R.string.charging_voltage))) { _, selected ->
+                        when (selected) {
+                            0 -> selectCostFilter()
+                            1 -> selectVenueFilter()
+                            2 -> selectConnectorFilter()
+                            3 -> selectVoltageFilter()
+                        }
+                    },
+            ),
         )
     }
 
@@ -1812,35 +1841,57 @@ class ChargingMapPanel(
     )[index])) }
 
     private fun selectConnectorFilter() {
+        if (disposed) return
         val choices = connectorChoices
         val labels = listOf(context.getString(R.string.charging_all)) + choices.map(::connectorText)
         val selectedIndex = controller.filter.connector?.let { selected -> choices.indexOf(selected) + 1 } ?: 0
-        HorizonScreenChrome.showStyledDialog(
-            context,
-            AlertDialog.Builder(context).setTitle(R.string.charging_connector)
-                .setSingleChoiceItems(labels.toTypedArray(), selectedIndex) { dialog, index ->
-                    controller.setFilter(controller.filter.copy(connector = choices.getOrNull(index - 1)))
-                    dialog.dismiss()
-                }.setNegativeButton(R.string.charging_cancel, null),
+        trackSecondaryDialog(
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context).setTitle(R.string.charging_connector)
+                    .setSingleChoiceItems(labels.toTypedArray(), selectedIndex) { dialog, index ->
+                        controller.setFilter(controller.filter.copy(connector = choices.getOrNull(index - 1)))
+                        dialog.dismiss()
+                    }.setNegativeButton(R.string.charging_cancel, null),
+            ),
         )
     }
 
     private fun selectVoltageFilter() {
+        if (disposed) return
         val choices = controller.state.spots.flatMap { it.input?.supplies.orEmpty() }.mapNotNull { it.voltageVolts }.distinct().sorted()
         val labels = listOf(context.getString(R.string.charging_all)) + choices.map { "$it V" }
-        HorizonScreenChrome.showStyledDialog(
-            context,
-            AlertDialog.Builder(context).setItems(labels.toTypedArray()) { _, index ->
-                controller.setFilter(controller.filter.copy(voltageVolts = choices.getOrNull(index - 1)))
-            },
+        trackSecondaryDialog(
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context).setItems(labels.toTypedArray()) { _, index ->
+                    controller.setFilter(controller.filter.copy(voltageVolts = choices.getOrNull(index - 1)))
+                },
+            ),
         )
     }
 
     private fun choose(labels: List<Int>, picked: (Int) -> Unit) {
-        HorizonScreenChrome.showStyledDialog(
-            context,
-            AlertDialog.Builder(context).setItems(labels.map(context::getString).toTypedArray()) { _, index -> picked(index) },
+        if (disposed) return
+        trackSecondaryDialog(
+            HorizonScreenChrome.showStyledDialog(
+                context,
+                AlertDialog.Builder(context).setItems(labels.map(context::getString).toTypedArray()) { _, index -> picked(index) },
+            ),
         )
+    }
+
+    private fun trackSecondaryDialog(dialog: AlertDialog): AlertDialog {
+        val previous = secondaryDialog
+        if (previous != null && previous !== dialog) {
+            previous.setOnDismissListener(null)
+            previous.dismiss()
+        }
+        secondaryDialog = dialog
+        dialog.setOnDismissListener {
+            if (secondaryDialog === dialog) secondaryDialog = null
+        }
+        return dialog
     }
 
     private fun currentBounds(): MobileGeoBoundsDto? = controller.currentBounds() ?: lastViewport
@@ -1863,6 +1914,8 @@ class ChargingMapPanel(
         addButton.isEnabled = enabled
         drawerAddButton.isEnabled = enabled
         drawerAddButton.alpha = if (enabled) 1f else 0.55f
+        emptyAction.isEnabled = enabled
+        emptyAction.alpha = if (enabled) 1f else 0.55f
     }
 
     private fun supplySummary(input: MobileChargingInputDto?): String {

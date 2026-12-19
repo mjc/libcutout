@@ -98,9 +98,14 @@ internal class RidePhotoSection(
     private var previewDialog: AlertDialog? = null
     private var removeDialog: AlertDialog? = null
     private var previewBitmap: Bitmap? = null
+    private var previewFallbackBitmap: Bitmap? = null
+    private val deferredPreviewBitmaps = mutableSetOf<Bitmap>()
     private var previewJob: Job? = null
     private var previewImage: ImageView? = null
     private var previewMessage: TextView? = null
+    private val detachDisposeRunnable = Runnable {
+        if (!isAttachedToWindow) dispose()
+    }
 
     init {
         orientation = VERTICAL
@@ -139,15 +144,16 @@ internal class RidePhotoSection(
         setBusy(true)
         status.text = context.getString(R.string.ride_photo_loading)
         readJob = workerScope.launch {
+            val decoded = ArrayList<PhotoThumbnail>()
+            var posted = false
             try {
                 val limits = mobileRidePhotoLimits()
                 val photos = database().ridePhotos(rideId)
-                val decoded = ArrayList<PhotoThumbnail>(photos.size)
                 for (photo in photos) {
                     currentCoroutineContext().ensureActive()
                     decoded.add(PhotoThumbnail(photo, decodeThumbnail(photo.jpeg)))
                 }
-                mainHandler.post {
+                posted = mainHandler.post {
                     if (!isCurrentRead(lifeToken, token)) {
                         recycle(decoded.mapNotNull(PhotoThumbnail::bitmap))
                         return@post
@@ -177,8 +183,22 @@ internal class RidePhotoSection(
                     status.text = context.getString(R.string.ride_photo_load_failed)
                     updateCount()
                 }
+            } finally {
+                if (!posted && decoded.isNotEmpty()) {
+                    recycle(decoded.mapNotNull(PhotoThumbnail::bitmap))
+                }
             }
         }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        mainHandler.removeCallbacks(detachDisposeRunnable)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        mainHandler.post(detachDisposeRunnable)
     }
 
     /** Cancels background work and retires callbacks and dialogs owned by this section. */
@@ -196,13 +216,17 @@ internal class RidePhotoSection(
         operationJob?.cancel()
         previewJob?.cancel()
         workerScope.cancel()
-        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacks(detachDisposeRunnable)
+        previewImage?.setImageDrawable(null)
         previewDialog?.dismiss()
         removeDialog?.dismiss()
         previewDialog = null
         removeDialog = null
-        previewBitmap?.recycle()
+        previewBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
         previewBitmap = null
+        previewFallbackBitmap = null
+        recycle(deferredPreviewBitmaps.toList())
+        deferredPreviewBitmaps.clear()
         previewImage = null
         previewMessage = null
         releaseThumbnails()
@@ -270,6 +294,7 @@ internal class RidePhotoSection(
     private fun showPreview(item: PhotoThumbnail, index: Int) {
         if (disposed) return
         val token = lifetimeGeneration
+        previewFallbackBitmap = item.bitmap
         val dialog = AlertDialog.Builder(context)
             .setTitle(context.getString(R.string.ride_photo_preview_title, index + 1))
             .setView(previewContent(item))
@@ -283,12 +308,22 @@ internal class RidePhotoSection(
             }
         }
         dialog.setOnDismissListener {
-            if (previewDialog === dialog) previewDialog = null
-            previewJob?.cancel()
-            previewImage = null
-            previewMessage = null
-            previewBitmap?.recycle()
-            previewBitmap = null
+            if (previewDialog === dialog) {
+                previewDialog = null
+                previewJob?.cancel()
+                previewImage?.setImageDrawable(null)
+                previewImage = null
+                previewMessage = null
+                val thumbnailBitmaps = thumbnails.mapNotNull(PhotoThumbnail::bitmap).toSet()
+                val toRecycle = buildList {
+                    previewBitmap?.let { if (it !in thumbnailBitmaps) add(it) }
+                    deferredPreviewBitmaps.forEach { if (it !in thumbnailBitmaps) add(it) }
+                }
+                previewBitmap = null
+                previewFallbackBitmap = null
+                deferredPreviewBitmaps.clear()
+                recycle(toRecycle)
+            }
         }
         dialog.show()
         HorizonScreenChrome.styleDialog(context, dialog, positiveColor = HorizonTokens.CORAL)
@@ -339,9 +374,17 @@ internal class RidePhotoSection(
                     return@post
                 }
                 previewMessage?.visibility = View.GONE
-                previewBitmap?.takeIf { it !== item.bitmap }?.recycle()
-                previewBitmap = bitmap
+                val previous = previewBitmap
                 previewImage?.setImageBitmap(bitmap)
+                previewBitmap = bitmap
+                previewFallbackBitmap = null
+                val thumbnailBitmaps = thumbnails.mapNotNull(PhotoThumbnail::bitmap).toSet()
+                val toRecycle = buildList {
+                    if (previous != null && previous !== bitmap && previous !in thumbnailBitmaps) add(previous)
+                    deferredPreviewBitmaps.forEach { if (it !== bitmap && it !in thumbnailBitmaps) add(it) }
+                }
+                deferredPreviewBitmaps.clear()
+                recycle(toRecycle)
             }
         }
     }
@@ -387,6 +430,8 @@ internal class RidePhotoSection(
                 Log.w(TAG, "Could not remove ride photo attachment", failure)
                 mainHandler.post {
                     if (!isCurrentLifetime(token)) return@post
+                    previewDialog?.dismiss()
+                    removeDialog?.dismiss()
                     setBusy(false)
                     status.text = context.getString(R.string.ride_photo_remove_failed)
                 }
@@ -439,9 +484,11 @@ internal class RidePhotoSection(
             card.addView(
                 ui.action(context.getString(R.string.ride_photo_preview), false) { showPreview(item, index) }.apply {
                     textSize = 13f
+                    minHeight = ui.dp(48)
+                    minimumHeight = ui.dp(48)
                     contentDescription = context.getString(R.string.ride_photo_preview_title, index + 1)
                 },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(42)),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)),
             )
             thumbnailRow.addView(
                 card,
@@ -473,7 +520,17 @@ internal class RidePhotoSection(
     }
 
     private fun releaseThumbnails() {
-        recycle(thumbnails.mapNotNull(PhotoThumbnail::bitmap))
+        val activeFallback = previewFallbackBitmap?.takeIf { previewDialog != null }
+        val toRecycle = ArrayList<Bitmap>(thumbnails.size)
+        for (item in thumbnails) {
+            val bm = item.bitmap ?: continue
+            if (bm === activeFallback) {
+                deferredPreviewBitmaps.add(bm)
+            } else {
+                toRecycle.add(bm)
+            }
+        }
+        recycle(toRecycle)
         thumbnails = emptyList()
     }
 

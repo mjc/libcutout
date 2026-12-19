@@ -19,6 +19,8 @@ import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.CheckedTextView
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -26,6 +28,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import java.util.Locale
 
 internal object HorizonChromeColors {
     const val CANVAS = HorizonTokens.CANVAS
@@ -75,7 +78,11 @@ internal class HorizonScreenHeaderView(
         val top = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34))
+            minimumHeight = dp(if (style == HorizonHeaderStyle.DETAIL) 48 else 34)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                if (style == HorizonHeaderStyle.DETAIL) ViewGroup.LayoutParams.WRAP_CONTENT else dp(34),
+            )
         }
         if (style == HorizonHeaderStyle.ROOT) {
             top.addView(ImageView(context).apply {
@@ -99,13 +106,13 @@ internal class HorizonScreenHeaderView(
                 textSize = 32f
                 gravity = Gravity.CENTER
                 setTextColor(HorizonChromeColors.MUTED_INK)
-                contentDescription = "Back"
+                contentDescription = context.getString(R.string.back)
                 tag = "nested.back"
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { backAction?.invoke() }
                 background = ripple(context, HorizonScreenChrome.roundedDrawable(context, Color.TRANSPARENT, Color.TRANSPARENT, 24f, 0f))
-                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = -dp(7) }
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             })
         }
         content.addView(top)
@@ -208,7 +215,7 @@ internal object HorizonScreenChrome {
     fun buildSecondaryButton(context: Context, label: String, tag: String? = null, minHeightDp: Int = 52, onClick: () -> Unit): TextView = button(context, label, tag, minHeightDp, HorizonChromeColors.SECONDARY_BUTTON_FILL, HorizonChromeColors.INK, onClick)
 
     fun buildSectionLabel(context: Context, text: String): TextView = TextView(context).apply {
-        this.text = text.uppercase()
+        this.text = text.uppercase(Locale.getDefault())
         setTextColor(HorizonChromeColors.PEACH)
         textSize = 13f
         typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
@@ -228,15 +235,35 @@ internal object HorizonScreenChrome {
             minimumHeight = context.dp(52).toInt()
             setBackgroundColor(HorizonChromeColors.CANVAS)
             this.tag = tag
-            if (onClick != null) { isClickable = true; isFocusable = true; setOnClickListener { onClick() }; background = ripple(context, roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)) }
+            if (onClick != null) {
+                isClickable = true
+                isFocusable = true
+                accessibilityDelegate = buttonRoleDelegate
+                setOnClickListener { onClick() }
+                background = ripple(context, roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f))
+            }
         }
-        if (leadingIcon != null) row.addView(ImageView(context).apply { setImageDrawable(leadingIcon); layoutParams = LinearLayout.LayoutParams(context.dp(24).toInt(), context.dp(24).toInt()).apply { rightMargin = context.dp(14).toInt() } })
+        if (leadingIcon != null) {
+            row.addView(ImageView(context).apply {
+                setImageDrawable(leadingIcon)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams = LinearLayout.LayoutParams(context.dp(24).toInt(), context.dp(24).toInt()).apply { rightMargin = context.dp(14).toInt() }
+            })
+        }
         val labels = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         labels.addView(TextView(context).apply { text = title; textSize = 16f; setTextColor(HorizonChromeColors.INK) })
         if (!subtitle.isNullOrEmpty()) labels.addView(TextView(context).apply { text = subtitle; textSize = 13f; setTextColor(HorizonChromeColors.MUTED_INK); setPadding(0, context.dp(3).toInt(), 0, 0) })
         row.addView(labels)
         trailingText?.let { row.addView(TextView(context).apply { text = it; textSize = 14f; setTextColor(trailingColor) }) }
-        if (showChevron) row.addView(TextView(context).apply { text = "›"; textSize = 24f; setTextColor(HorizonChromeColors.MUTED_INK); setPadding(context.dp(10).toInt(), 0, 0, 0) })
+        if (showChevron) {
+            row.addView(TextView(context).apply {
+                text = "›"
+                textSize = 24f
+                setTextColor(HorizonChromeColors.MUTED_INK)
+                setPadding(context.dp(10).toInt(), 0, 0, 0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+        }
         if (showBottomDivider) row.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, context.dp(1f))
         return row
     }
@@ -259,6 +286,7 @@ internal object HorizonScreenChrome {
         items.forEachIndexed { index, label ->
             val item = TextView(context).apply {
                 text = label; gravity = Gravity.CENTER; textSize = 14f; setTextColor(HorizonChromeColors.INK)
+                minimumHeight = context.dp(44).toInt()
                 setPadding(context.dp(12).toInt(), context.dp(10).toInt(), context.dp(12).toInt(), context.dp(10).toInt())
                 if (index == selectedIndex) background = roundedDrawable(context, HorizonChromeColors.SEGMENTED_ACTIVE, radiusDp = 20f)
                 isClickable = true; isFocusable = true; setOnClickListener { onSelect(index) }
@@ -370,11 +398,18 @@ internal object HorizonScreenChrome {
         })
     }
 
+    private val buttonRoleDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = Button::class.java.name
+        }
+    }
+
     private fun button(context: Context, label: String, tag: String?, minHeight: Int, fill: Int, ink: Int, onClick: () -> Unit) = TextView(context).apply {
         text = label; this.tag = tag; gravity = Gravity.CENTER; textSize = 16f
         typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
         setTextColor(ink); minimumHeight = context.dp(minHeight).toInt(); setPadding(context.dp(18).toInt(), 0, context.dp(18).toInt(), 0)
-        background = ripple(context, roundedDrawable(context, fill, radiusDp = 14f)); isClickable = true; isFocusable = true; setOnClickListener { onClick() }
+        background = ripple(context, roundedDrawable(context, fill, radiusDp = 14f)); isClickable = true; isFocusable = true; accessibilityDelegate = buttonRoleDelegate; setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 }

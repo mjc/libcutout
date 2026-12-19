@@ -151,11 +151,17 @@ class PhoneAlarmPanel(
         "phone-alarm.preview-close",
         minHeightDp = 48,
     ) { dismissPreview() }
+    private val thresholdSection = ui.column().apply {
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        setPadding(0, ui.dp(16), 0, ui.dp(16))
+        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+    }
     private val error = ui.text("", 14f, color = ui.red)
     private var latest: PhoneAlarmPresentation = client.currentPresentation()
     private var observer: AutoCloseable? = null
     private var rendering = false
     private var previewVisible = false
+    private var balanceVehicleSupported = true
 
     init {
         orientation = VERTICAL
@@ -174,11 +180,6 @@ class PhoneAlarmPanel(
         enabled.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         configured.addView(enabled, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        val thresholdSection = ui.column().apply {
-            setBackgroundColor(HorizonChromeColors.CANVAS)
-            setPadding(0, ui.dp(16), 0, ui.dp(16))
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-        }
         thresholdSection.addView(dutyTitle)
         thresholdSection.addView(ui.space(6))
         val heroReadout = ui.row().apply {
@@ -294,17 +295,28 @@ class PhoneAlarmPanel(
             setOnClickListener { onClick() }
         }
 
+    /** Controls visibility of PWM duty threshold controls and alarm preview for non-balance vehicles. */
+    fun setBalanceVehicleSupported(supported: Boolean) {
+        if (balanceVehicleSupported == supported) return
+        balanceVehicleSupported = supported
+        if (!supported) previewVisible = false
+        render(latest)
+    }
+
     fun render(value: PhoneAlarmPresentation) {
         latest = value
         val settings = value.preferences
         rendering = true
         try {
             val hasSettings = settings != null
+            val showPwm = hasSettings && balanceVehicleSupported
             unavailable.visibility = if (hasSettings) GONE else VISIBLE
             configured.visibility = if (hasSettings) VISIBLE else GONE
+            thresholdSection.visibility = if (showPwm) VISIBLE else GONE
+            previewButton.visibility = if (showPwm) VISIBLE else GONE
             val label = value.deviceLabel.orEmpty()
             header.updateSubtitle(label.ifBlank { context.getString(R.string.phone_alarm_summary) })
-            if (!hasSettings) previewVisible = false
+            if (!showPwm) previewVisible = false
             settings?.let { renderPreferences(it) }
             authorization.text = context.getString(authorizationString(value.authorization))
             val needsRecovery = value.permissionRequestAvailable ||
@@ -318,7 +330,7 @@ class PhoneAlarmPanel(
             notificationsChevron.visibility = if (needsRecovery) VISIBLE else GONE
             requestPermission.visibility = if (value.permissionRequestAvailable) VISIBLE else GONE
             openSettings.visibility = if (value.authorization == AndroidPhoneAlarmAuthorization.DISABLED) VISIBLE else GONE
-            previewCard.visibility = if (hasSettings && previewVisible) VISIBLE else GONE
+            previewCard.visibility = if (showPwm && previewVisible) VISIBLE else GONE
             error.text = value.error.orEmpty()
             error.visibility = if (value.error.isNullOrBlank()) GONE else VISIBLE
         } finally { rendering = false }
@@ -355,7 +367,7 @@ class PhoneAlarmPanel(
     }
 
     private fun showPreview() {
-        if (latest.preferences == null) return
+        if (latest.preferences == null || !balanceVehicleSupported) return
         previewVisible = true
         render(latest)
     }

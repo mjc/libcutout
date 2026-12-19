@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CancellationException
 import uniffi.cutout_mobile_ffi.CaptureSubmissionClientHandle
 import uniffi.cutout_mobile_ffi.MobileCaptureEvidenceDto
 import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
@@ -138,9 +139,15 @@ internal class CaptureEvidenceDialog(
     }
     private val sendProgress = CaptureSendProgressView(context)
     private var screenshots = listOf<ByteArray>()
+    private var renderedScreenshots = emptyList<ByteArray>()
+    private var renderedEditable: Boolean? = null
+    private val screenshotRemoveButtons = mutableListOf<View>()
     private var status: MobileCaptureSubmissionStatusDto? = null
     private var working = false
-    private var dirty = false
+    private var noteDirty = false
+    private var screenshotsDirty = false
+    private val dirty: Boolean
+        get() = noteDirty || screenshotsDirty
     private var loaded = false
     private var dismissed = false
     private var suppressedProgrammaticTextChange = false
@@ -172,9 +179,21 @@ internal class CaptureEvidenceDialog(
     private val remove = ui.action(context.getString(R.string.capture_evidence_cancel_send)) { removeSent(false) }
         .apply { tag = "captures.send.remove" }
 
+    init {
+        note.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!suppressedProgrammaticTextChange && !working && loaded) noteDirty = true
+                update()
+            }
+
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+    }
+
     fun saveDraftState(): Bundle = Bundle().apply {
         putString(KEY_DRAFT_NOTE, note.text.toString())
-        putBoolean(KEY_DRAFT_DIRTY, dirty)
+        putBoolean(KEY_DRAFT_DIRTY, noteDirty)
     }
 
     fun restoreDraftState(savedState: Bundle?) {
@@ -182,7 +201,7 @@ internal class CaptureEvidenceDialog(
         val restoredNote = savedState.getString(KEY_DRAFT_NOTE)
         val restoredDirty = savedState.getBoolean(KEY_DRAFT_DIRTY, false)
         if (restoredDirty && restoredNote != null) {
-            dirty = true
+            noteDirty = true
             setNoteTextPreservingCursor(restoredNote)
             update()
         }
@@ -281,19 +300,14 @@ internal class CaptureEvidenceDialog(
         currentDialog = dialog
         dialog.setOnDismissListener {
             dismissed = true
+            confirmationDialog?.dismiss()
+            confirmationDialog = null
+            removalConfirmationDialog?.dismiss()
+            removalConfirmationDialog = null
             sendProgress.clear()
         }
         dialog.show()
         HorizonScreenChrome.styleDialog(context, dialog)
-        note.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (!suppressedProgrammaticTextChange && !working && loaded) dirty = true
-                update()
-            }
-
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
         update()
         refresh()
     }
@@ -374,6 +388,7 @@ internal class CaptureEvidenceDialog(
         }
         remove.text = context.getString(R.string.capture_evidence_cancel_send)
         remove.isEnabled = !working
+        screenshotRemoveButtons.forEach { it.isEnabled = !working }
 
         val receiptId = currentStatus?.receipt?.operationId
         if (currentStatus?.phase == MobileCaptureSubmissionPhaseDto.SENT && !receiptId.isNullOrBlank()) {
@@ -384,8 +399,25 @@ internal class CaptureEvidenceDialog(
         }
     }
 
+    private fun screenshotsMatch(left: List<ByteArray>, right: List<ByteArray>): Boolean {
+        if (left === right) return true
+        if (left.size != right.size) return false
+        return left.indices.all { index -> left[index] === right[index] || left[index].contentEquals(right[index]) }
+    }
+
+    private fun renderImagesIfNeeded() {
+        val isEditable = editable()
+        if (!screenshotsMatch(renderedScreenshots, screenshots) || renderedEditable != isEditable) {
+            renderImages()
+        } else {
+            screenshotRemoveButtons.forEach { it.isEnabled = !working }
+        }
+    }
+
     private fun renderImages() {
         images.removeAllViews()
+        screenshotRemoveButtons.clear()
+        val isEditable = editable()
         screenshots.forEachIndexed { index, data ->
             images.addView(
                 ImageView(context).apply {
@@ -402,17 +434,19 @@ internal class CaptureEvidenceDialog(
                     contentDescription = context.getString(R.string.capture_evidence_screenshot_description, index + 1)
                 },
             )
-            if (editable()) {
-                images.addView(
-                    ui.action(context.getString(R.string.capture_evidence_remove_screenshot, index + 1)) {
-                        screenshots = screenshots.filterIndexed { i, _ -> i != index }
-                        dirty = true
-                        renderImages()
-                        update()
-                    }.apply { isEnabled = !working },
-                )
+            if (isEditable) {
+                val removeButton = ui.action(context.getString(R.string.capture_evidence_remove_screenshot, index + 1)) {
+                    screenshots = screenshots.filterIndexed { i, _ -> i != index }
+                    screenshotsDirty = true
+                    renderImages()
+                    update()
+                }.apply { isEnabled = !working }
+                screenshotRemoveButtons += removeButton
+                images.addView(removeButton)
             }
         }
+        renderedScreenshots = screenshots
+        renderedEditable = isEditable
     }
 
     private fun <T> run(
@@ -428,7 +462,25 @@ internal class CaptureEvidenceDialog(
             onFinished()
             result.onSuccess(done).onFailure { message.text = captureSubmissionThrowableMessage(it) }
             working = false
-            renderImages()
+            renderImagesIfNeeded()
+            update()
+        }
+    }
+
+    private fun <T> runOnCaptureBatch(
+        operation: suspend () -> T,
+        onFinished: () -> Unit = {},
+        done: (T) -> Unit,
+    ) {
+        if (working || dismissed) return
+        working = true
+        update()
+        charging.runCaptureBatch(operation) { result ->
+            if (dismissed) return@runCaptureBatch
+            onFinished()
+            result.onSuccess(done).onFailure { message.text = captureSubmissionThrowableMessage(it) }
+            working = false
+            renderImagesIfNeeded()
             update()
         }
     }
@@ -446,8 +498,10 @@ internal class CaptureEvidenceDialog(
 
     private fun applyEvidence(next: MobileCaptureSubmissionStatusDto?, evidence: MobileCaptureEvidenceDto) {
         status = next
-        if (!dirty) {
+        if (!noteDirty) {
             setNoteTextPreservingCursor(evidence.note)
+        }
+        if (!screenshotsDirty) {
             screenshots = evidence.screenshots
         }
         noteLimit = evidence.noteLimitBytes.toInt()
@@ -487,7 +541,8 @@ internal class CaptureEvidenceDialog(
                 status = next
                 setNoteTextPreservingCursor(evidence.note)
                 screenshots = evidence.screenshots
-                dirty = false
+                noteDirty = false
+                screenshotsDirty = false
                 message.text = context.getString(R.string.capture_evidence_saved)
             }
             return
@@ -501,7 +556,8 @@ internal class CaptureEvidenceDialog(
             status = next
             setNoteTextPreservingCursor(evidence.note)
             screenshots = evidence.screenshots
-            dirty = false
+            noteDirty = false
+            screenshotsDirty = false
             message.text = context.getString(R.string.capture_evidence_saved)
         }
     }
@@ -537,6 +593,9 @@ internal class CaptureEvidenceDialog(
             .setPositiveButton(R.string.capture_evidence_send_privately, null)
             .create()
         confirmationDialog = confirmation
+        confirmation.setOnDismissListener {
+            if (confirmationDialog === confirmation) confirmationDialog = null
+        }
         confirmation.setOnShowListener {
             HorizonScreenChrome.styleDialog(context, confirmation)
             confirmation.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -550,24 +609,75 @@ internal class CaptureEvidenceDialog(
                         onFinished = { sendProgress.clear() },
                     ) { publishSendResult(it) }
                 } else {
-                    run(
-                        { database ->
-                            val credential = charging.captureCredential()
-                            CaptureSubmissionClientHandle(database).use { client ->
+                    sendPrepared(prepared, listener)
+                }
+            }
+        }
+        confirmation.show()
+    }
+
+    private fun sendPrepared(
+        prepared: MobileCaptureSubmissionStatusDto,
+        listener: MobileCaptureSubmissionProgressListener,
+    ) {
+        if (working || dismissed) return
+        working = true
+        update()
+        charging.withDatabase({ database ->
+            database to charging.captureCredential()
+        }) { preparedResult ->
+            if (dismissed) return@withDatabase
+            preparedResult.onFailure { error ->
+                sendProgress.clear()
+                message.text = captureSubmissionThrowableMessage(error)
+                working = false
+                renderImagesIfNeeded()
+                update()
+            }.onSuccess { (database, credential) ->
+                charging.runCaptureBatch({
+                    CaptureSubmissionClientHandle(database).use { client ->
+                        try {
+                            Result.success(
                                 client.sendWithProgress(
                                     prepared.operationId,
                                     credential.identityId,
                                     credential.token,
                                     listener,
-                                )
+                                ),
+                            ) to null
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            val refreshed = try {
+                                client.status(source)
+                            } catch (statusError: CancellationException) {
+                                throw statusError
+                            } catch (_: Exception) {
+                                null
                             }
-                        },
-                        onFinished = { sendProgress.clear() },
-                    ) { publishSendResult(it) }
+                            Result.failure<MobileCaptureSubmissionStatusDto>(error) to refreshed
+                        }
+                    }
+                }) { batchResult ->
+                    if (dismissed) return@runCaptureBatch
+                    sendProgress.clear()
+                    batchResult.onSuccess { (sendResult, refreshedStatus) ->
+                        sendResult.onSuccess(::publishSendResult).onFailure { error ->
+                            if (refreshedStatus != null) {
+                                status = refreshedStatus
+                                onStatusChanged()
+                            }
+                            message.text = captureSubmissionThrowableMessage(error)
+                        }
+                    }.onFailure { error ->
+                        message.text = captureSubmissionThrowableMessage(error)
+                    }
+                    working = false
+                    renderImagesIfNeeded()
+                    update()
                 }
             }
         }
-        confirmation.show()
     }
 
     private fun publishSendResult(next: MobileCaptureSubmissionStatusDto) {
@@ -597,7 +707,7 @@ internal class CaptureEvidenceDialog(
         } finally {
             onFinished()
             working = false
-            renderImages()
+            renderImagesIfNeeded()
             update()
         }
     }
@@ -635,7 +745,7 @@ internal class CaptureEvidenceDialog(
             message.text = captureScreenshotLimitMessage()
             return
         }
-        run({ _ ->
+        runOnCaptureBatch({
             uris.map { uri ->
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -665,7 +775,7 @@ internal class CaptureEvidenceDialog(
                 message.text = captureScreenshotLimitMessage()
             } else {
                 screenshots += imported
-                dirty = true
+                screenshotsDirty = true
                 message.text = ""
             }
         }

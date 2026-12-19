@@ -1094,23 +1094,25 @@ internal class HorizonBackdropDrawable(
     private fun drawFootpadRidges(canvas: Canvas, width: Int, height: Int) {
         val projection = footpadRidge ?: return
         if (projection.mode == MobileHorizonFootpadRidgeModeDto.HIDDEN) return
-        val sx = width / REF_W
-        val sy = height / REF_H
+        val sx = cachedSx
+        val sy = cachedSy
+        val offsetY = cachedOffsetY
+        val circleScale = cachedCircleScale
         if (footpadWidth != width || footpadHeight != height) {
             footpadWidth = width
             footpadHeight = height
             footpadPath.reset()
-            footpadPath.moveTo(0f, 382f * sy)
-            footpadPath.quadTo(32f * sx, 390f * sy, 65f * sx, 414f * sy)
-            footpadPath.cubicTo(98f * sx, 438f * sy, 134f * sx, 441f * sy, 183f * sx, 464f * sy)
+            footpadPath.moveTo(0f, offsetY + 382f * sy)
+            footpadPath.quadTo(32f * sx, offsetY + 390f * sy, 65f * sx, offsetY + 414f * sy)
+            footpadPath.cubicTo(98f * sx, offsetY + 438f * sy, 134f * sx, offsetY + 441f * sy, 183f * sx, offsetY + 464f * sy)
             footpadBankPath.set(footpadPath)
-            footpadBankPath.lineTo(184f * sx, 471f * sy)
-            footpadBankPath.lineTo(-4f * sx, 471f * sy)
+            footpadBankPath.lineTo(184f * sx, offsetY + 471f * sy)
+            footpadBankPath.lineTo(-4f * sx, offsetY + 471f * sy)
             footpadBankPath.close()
             footpadMeasure.setPath(footpadPath, false)
             footpadUnavailableEffect = DashPathEffect(floatArrayOf(4f * sx, 6f * sx), 0f)
             footpadContactEffect = DashPathEffect(floatArrayOf(3f * sx, 4f * sx), 0f)
-            footpadGlowBlur = BlurMaskFilter(5f * minOf(sx, sy), BlurMaskFilter.Blur.NORMAL)
+            footpadGlowBlur = BlurMaskFilter(5f * circleScale, BlurMaskFilter.Blur.NORMAL)
             footpadGlowShader = null
         }
         if (footpadSeason != season || footpadGlowShader == null) {
@@ -1128,7 +1130,7 @@ internal class HorizonBackdropDrawable(
             if (index == 1) canvas.scale(-1f, 1f, width / 2f, 0f)
             canvas.drawPath(footpadBankPath, footpadFillPaint)
             footpadPaint.style = Paint.Style.STROKE
-            footpadPaint.color = 0xFF71667A.toInt(); footpadPaint.strokeWidth = 1.5f * minOf(sx, sy)
+            footpadPaint.color = 0xFF71667A.toInt(); footpadPaint.strokeWidth = 1.5f * circleScale
             footpadPaint.pathEffect = if (unavailable) footpadUnavailableEffect else null
             canvas.drawPath(footpadPath, footpadPaint); footpadPaint.pathEffect = null
             if (projection.mode == MobileHorizonFootpadRidgeModeDto.ANALOG) {
@@ -1138,19 +1140,19 @@ internal class HorizonBackdropDrawable(
                     footpadGlowMatrix.setScale(amount.coerceAtLeast(0.01f), 1f)
                     footpadGlowShader?.setLocalMatrix(footpadGlowMatrix)
                     footpadPaint.shader = footpadGlowShader
-                    footpadPaint.strokeWidth = (12f + 18f * amount) * minOf(sx, sy); footpadPaint.alpha = (255 * (.2f + .55f * amount)).roundToInt(); footpadPaint.maskFilter = footpadGlowBlur
+                    footpadPaint.strokeWidth = (12f + 18f * amount) * circleScale; footpadPaint.alpha = (255 * (.2f + .55f * amount)).roundToInt(); footpadPaint.maskFilter = footpadGlowBlur
                     canvas.drawPath(footpadSegmentPath, footpadPaint); footpadPaint.maskFilter = null; footpadPaint.alpha = 255
-                    footpadPaint.strokeWidth = (3f + 8f * amount) * minOf(sx, sy); canvas.drawPath(footpadSegmentPath, footpadPaint)
+                    footpadPaint.strokeWidth = (3f + 8f * amount) * circleScale; canvas.drawPath(footpadSegmentPath, footpadPaint)
                     footpadPaint.shader = null
-                    for (ripple in 0..2) { canvas.save(); canvas.translate(0f, (10f + ripple * 7f) * sy); footpadPaint.strokeWidth = 2f * minOf(sx, sy); footpadPaint.alpha = (200f * amount / (ripple + 1)).roundToInt(); canvas.drawPath(footpadSegmentPath, footpadPaint); canvas.restore() }
+                    for (ripple in 0..2) { canvas.save(); canvas.translate(0f, (10f + ripple * 7f) * sy); footpadPaint.strokeWidth = 2f * circleScale; footpadPaint.alpha = (200f * amount / (ripple + 1)).roundToInt(); canvas.drawPath(footpadSegmentPath, footpadPaint); canvas.restore() }
                     footpadPaint.alpha = 255
                 }
             }
             canvas.restore()
-            val x = if (index == 0) 35f * sx else 355f * sx; val y = 436f * sy; val radius = 16f * minOf(sx, sy)
+            val x = if (index == 0) 35f * sx else 355f * sx; val y = offsetY + 436f * sy; val radius = 16f * circleScale
             footpadPaint.style = Paint.Style.FILL; footpadPaint.color = if (active) 0xFFFFF6EC.toInt() else 0xFF181622.toInt(); canvas.drawCircle(x, y, radius, footpadPaint)
-            if (!active || unavailable) { footpadPaint.style = Paint.Style.STROKE; footpadPaint.color = 0xFFC4BCCF.toInt(); footpadPaint.strokeWidth = 2f * minOf(sx, sy); if (unavailable) footpadPaint.pathEffect = footpadContactEffect; canvas.drawCircle(x, y, radius, footpadPaint); footpadPaint.pathEffect = null }
-            footpadPaint.style = Paint.Style.FILL; footpadPaint.shader = null; footpadPaint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); footpadPaint.textAlign = Paint.Align.CENTER; footpadPaint.textSize = 17f * minOf(sx, sy); footpadPaint.typeface = FOOTPAD_TYPEFACE; canvas.drawText(if (unavailable) "?" else if (index == 0) "L" else "R", x, y + 6f * sy, footpadPaint)
+            if (!active || unavailable) { footpadPaint.style = Paint.Style.STROKE; footpadPaint.color = 0xFFC4BCCF.toInt(); footpadPaint.strokeWidth = 2f * circleScale; if (unavailable) footpadPaint.pathEffect = footpadContactEffect; canvas.drawCircle(x, y, radius, footpadPaint); footpadPaint.pathEffect = null }
+            footpadPaint.style = Paint.Style.FILL; footpadPaint.shader = null; footpadPaint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); footpadPaint.textAlign = Paint.Align.CENTER; footpadPaint.textSize = 17f * circleScale; footpadPaint.typeface = FOOTPAD_TYPEFACE; canvas.drawText(if (unavailable) "?" else if (index == 0) "L" else "R", x, y + 6f * sy, footpadPaint)
         }
         side(0, projection.leftGlowPermille, projection.leftContact)
         side(1, projection.rightGlowPermille, projection.rightContact)
@@ -1163,10 +1165,10 @@ internal class HorizonBackdropDrawable(
             MobileHorizonFootpadContactSummaryDto.UNAVAILABLE -> "Pads unavailable"
         }
         val cx = width * 0.5f
-        val baseline = 432f * sy
-        badgePaint.textSize = 16f * minOf(sx, sy)
+        val baseline = offsetY + 432f * sy
+        badgePaint.textSize = 16f * circleScale
         badgePaint.style = Paint.Style.STROKE
-        badgePaint.strokeWidth = 5f * minOf(sx, sy)
+        badgePaint.strokeWidth = 5f * circleScale
         badgePaint.color = 0xFF151220.toInt()
         canvas.drawText(labels, cx, baseline, badgePaint)
         badgePaint.style = Paint.Style.FILL
@@ -2831,6 +2833,9 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
     private val labels = mutableListOf<TextView>()
     private val values = mutableListOf<TextView>()
     private val dividers = mutableListOf<View>()
+    private var lastCardColor: Int? = null
+    private var lastStrokeColor: Int? = null
+    private var lastMutedColor: Int? = null
 
     init {
         orientation = HORIZONTAL
@@ -2892,8 +2897,12 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
         peaks: MobileRideSessionPeaksDto,
         useMetricUnits: Boolean,
     ) {
-        background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 14f)
-        dividers.forEach { it.setBackgroundColor(palette.stroke) }
+        if (lastCardColor != palette.card || lastStrokeColor != palette.stroke) {
+            lastCardColor = palette.card
+            lastStrokeColor = palette.stroke
+            background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 14f)
+            dividers.forEach { it.setBackgroundColor(palette.stroke) }
+        }
         val unavailable = context.getString(R.string.unavailable)
         val maxSpeedText = peaks.maxSpeedMmPerS?.let {
             "${RideMetricFormatting.rideSpeed(it.toLong(), useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)}"
@@ -2905,7 +2914,10 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
 
         val peakHighlight = if (palette.dark) HorizonTokens.AMBER else palette.caution
         val nextValues = listOf(rideDistanceText, maxSpeedText, peakPwmText, usedText)
-        labels.forEach { it.setTextColor(palette.muted) }
+        if (lastMutedColor != palette.muted) {
+            lastMutedColor = palette.muted
+            labels.forEach { it.setTextColor(palette.muted) }
+        }
         values.forEachIndexed { idx, view ->
             val valueText = nextValues[idx]
             val color = when {
@@ -2923,7 +2935,15 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
 class CockpitTileDeckView(context: Context) : LinearLayout(context) {
     private val ui = CutoutUi(context)
     private var activeTileSignature: List<TileSignature>? = null
+    private var lastStyleKey: TileStyleKey? = null
     private val tileViews = linkedMapOf<MobileRideTelemetryTileKindDto, TileSlot>()
+
+    private data class TileStyleKey(
+        val card: Int,
+        val stroke: Int,
+        val muted: Int,
+        val ink: Int,
+    )
 
     private data class TileSignature(
         val tile: MobileRideTelemetryTileKindDto,
@@ -2954,6 +2974,7 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
                 removeAllViews()
                 tileViews.clear()
                 activeTileSignature = emptyList()
+                lastStyleKey = null
             }
             visibility = GONE
             return
@@ -2966,15 +2987,24 @@ class CockpitTileDeckView(context: Context) : LinearLayout(context) {
                 tagName = tileTagName(tile, boardDistances),
             )
         }
-        if (signature != activeTileSignature) {
+        val rebuilt = signature != activeTileSignature
+        if (rebuilt) {
             activeTileSignature = signature
             rebuild(tiles, standardVesc, boardDistances)
+            lastStyleKey = null
+        }
+        val styleKey = TileStyleKey(palette.card, palette.stroke, palette.muted, palette.ink)
+        val restyle = rebuilt || lastStyleKey != styleKey
+        if (restyle) {
+            lastStyleKey = styleKey
         }
         tiles.forEach { tile ->
             val slot = tileViews[tile] ?: return@forEach
-            slot.card.background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 12f)
-            slot.label.setTextColor(palette.muted)
-            slot.value.setTextColor(palette.ink)
+            if (restyle) {
+                slot.card.background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 12f)
+                slot.label.setTextColor(palette.muted)
+                slot.value.setTextColor(palette.ink)
+            }
             slot.value.text = valueProvider(tile)
         }
     }

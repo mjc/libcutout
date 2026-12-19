@@ -26,6 +26,10 @@ internal class PhonePreferencesPanel(
     private val recordSwitch = Switch(context).apply {
         tag = "phone.preferences.record_on_connect"
         contentDescription = context.getString(R.string.picker_record_on_connect)
+        minHeight = ui.dp(48)
+        minimumHeight = ui.dp(48)
+        minWidth = ui.dp(48)
+        minimumWidth = ui.dp(48)
         thumbTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
             intArrayOf(0xFF160F20.toInt(), HorizonChromeColors.INK),
@@ -103,6 +107,7 @@ internal class PhonePreferencesPanel(
                 info.className = Button::class.java.name
             }
         }
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         addView(ui.icon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH, 22))
         addView(ui.column().apply {
             setPadding(ui.dp(12), 0, ui.dp(8), 0)
@@ -110,6 +115,7 @@ internal class PhonePreferencesPanel(
             addView(ui.text(subtitle, 13.5f, color = HorizonChromeColors.MUTED_INK))
         }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16))
+        for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         setOnClickListener { action() }
     }
 
