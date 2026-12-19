@@ -27,7 +27,7 @@ if [[ -z "${ANDROID_SDK_ROOT:-}" || ! -d "$ANDROID_SDK_ROOT/build-tools" ]]; the
   exit 1
 fi
 
-build_tools="$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+build_tools="$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) | sort -V | tail -n 1)"
 if [[ -z "$build_tools" || ! -x "$build_tools/zipalign" || ! -x "$build_tools/apksigner" ]]; then
   echo "error: zipalign/apksigner not found under $ANDROID_SDK_ROOT/build-tools" >&2
   exit 1
