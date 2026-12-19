@@ -81,6 +81,11 @@ class MainActivity : Activity() {
     private var devicesReturnPage: Int? = null
     private var scanStoppedByUser = false
     private var pendingBluetoothAction: (() -> Unit)? = null
+    private var bluetoothDeniedThisSession = false
+    private var bluetoothEnableDeclinedThisSession = false
+    private var locationDeniedThisSession = false
+    private var backgroundLocationDeniedThisSession = false
+    private var notificationsDeniedThisSession = false
     private var imeVisible = false
     private var watchReturnPage = R.string.more
     private var alarmReturnPage = R.string.configuration
@@ -182,6 +187,11 @@ class MainActivity : Activity() {
         restoredPackUiState = savedInstanceState?.getBundle("pack-ui")
         devicesReturnPage = savedInstanceState?.getInt("devices-return", 0)?.takeIf { it != 0 }
         scanStoppedByUser = savedInstanceState?.getBoolean("scan-stopped", false) ?: false
+        bluetoothDeniedThisSession = savedInstanceState?.getBoolean(STATE_BLUETOOTH_DENIED_THIS_SESSION, false) ?: false
+        bluetoothEnableDeclinedThisSession = savedInstanceState?.getBoolean(STATE_BLUETOOTH_ENABLE_DECLINED_THIS_SESSION, false) ?: false
+        locationDeniedThisSession = savedInstanceState?.getBoolean(STATE_LOCATION_DENIED_THIS_SESSION, false) ?: false
+        backgroundLocationDeniedThisSession = savedInstanceState?.getBoolean(STATE_BACKGROUND_LOCATION_DENIED_THIS_SESSION, false) ?: false
+        notificationsDeniedThisSession = savedInstanceState?.getBoolean(STATE_NOTIFICATIONS_DENIED_THIS_SESSION, false) ?: false
         watchReturnPage = savedInstanceState?.getInt("watch-return", R.string.more) ?: R.string.more
         alarmReturnPage = savedInstanceState?.getInt("alarm-return", R.string.configuration) ?: R.string.configuration
         musicReturnPage = savedInstanceState?.getInt("music-return", R.string.more) ?: R.string.more
@@ -243,7 +253,7 @@ class MainActivity : Activity() {
         picker = DevicePickerPanel(this,
             onScan = {
                 scanStoppedByUser = false
-                scanOrRequestPermission()
+                scanOrRequestPermission(explicitRetry = true)
             },
             onStopScan = {
                 scanStoppedByUser = true
@@ -252,7 +262,12 @@ class MainActivity : Activity() {
             },
             onOpenSettings = ::openAppSettings,
             onConnect = { id ->
-                ensureBluetoothReadyForAction {
+                ensureBluetoothReadyForAction(
+                    explicitRetry = false,
+                    onPermanentlyDenied = {
+                        Toast.makeText(this, R.string.picker_status_permission_denied, Toast.LENGTH_SHORT).show()
+                    },
+                ) {
                     permitsAutoConnect = true
                     autoConnectAttemptedId = null
                     if (demoController.isActive) demoController.stop()
@@ -280,7 +295,7 @@ class MainActivity : Activity() {
         picker.onScanFromFindAnother = {
             scanStoppedByUser = false
             // Nearby renders the inline recovery card with an explicit Open app settings button.
-            ensureBluetoothReadyForAction(onPermanentlyDenied = {}) {
+            ensureBluetoothReadyForAction(explicitRetry = false, onPermanentlyDenied = {}) {
                 scanStoppedByUser = false
                 scanned = true
                 client.scan()
@@ -437,6 +452,7 @@ class MainActivity : Activity() {
         app.music.sceneDidBecomeActive()
         app.music.refreshSessions()
         app.refreshPhoneAlarmAuthorization()
+        syncSessionPermissionDenials()
         refreshLocationAuthorization()
         map?.onHostResume(); map?.refreshLocation(); camera?.setActive(page == R.string.camera); lighting?.setActive(page == R.string.lighting)
         permissionsPanel?.refresh()
@@ -464,16 +480,11 @@ class MainActivity : Activity() {
             val pending = pendingBluetoothAction
             pendingBluetoothAction = null
             if (resultCode == RESULT_OK && client.hasPermissions() && client.isEnabled()) {
-                if (pending != null) {
-                    pending()
-                } else if (page == R.string.lighting) {
-                    app.lighting.resume()
-                } else if (page == R.string.devices && picker.isScanningPage()) {
-                    scanStoppedByUser = false
-                    scanned = true
-                    client.scan()
-                }
+                bluetoothDeniedThisSession = false
+                bluetoothEnableDeclinedThisSession = false
+                pending?.invoke()
             } else {
+                bluetoothEnableDeclinedThisSession = true
                 picker.cancelPendingConnect()
             }
             render(latest)
@@ -553,6 +564,11 @@ class MainActivity : Activity() {
         (pack?.saveUiState() ?: restoredPackUiState)?.let { outState.putBundle("pack-ui", it) }
         devicesReturnPage?.let { outState.putInt("devices-return", it) }
         outState.putBoolean("scan-stopped", scanStoppedByUser)
+        outState.putBoolean(STATE_BLUETOOTH_DENIED_THIS_SESSION, bluetoothDeniedThisSession)
+        outState.putBoolean(STATE_BLUETOOTH_ENABLE_DECLINED_THIS_SESSION, bluetoothEnableDeclinedThisSession)
+        outState.putBoolean(STATE_LOCATION_DENIED_THIS_SESSION, locationDeniedThisSession)
+        outState.putBoolean(STATE_BACKGROUND_LOCATION_DENIED_THIS_SESSION, backgroundLocationDeniedThisSession)
+        outState.putBoolean(STATE_NOTIFICATIONS_DENIED_THIS_SESSION, notificationsDeniedThisSession)
         outState.putInt("watch-return", watchReturnPage)
         outState.putInt("alarm-return", alarmReturnPage)
         outState.putInt("music-return", musicReturnPage)
@@ -566,33 +582,33 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grants)
-        if (requestCode == NOTIFICATION_PERMISSION) app.refreshPhoneAlarmAuthorization()
+        if (requestCode == NOTIFICATION_PERMISSION) {
+            val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            notificationsDeniedThisSession = !granted
+            app.refreshPhoneAlarmAuthorization()
+        }
         if (requestCode == BLUETOOTH_PERMISSION) {
             val pending = pendingBluetoothAction
+            pendingBluetoothAction = null
             if (client.hasPermissions()) {
+                bluetoothDeniedThisSession = false
                 if (client.isEnabled()) {
-                    pendingBluetoothAction = null
-                    if (pending != null) {
-                        pending()
-                    } else if (page == R.string.lighting) {
-                        app.lighting.resume()
-                    } else if (page == R.string.devices && picker.isScanningPage()) {
-                        scanStoppedByUser = false
-                        scanned = true
-                        client.scan()
-                    }
-                } else if (pending != null) {
-                    ensureBluetoothReadyForAction(action = pending)
+                    bluetoothEnableDeclinedThisSession = false
+                    pending?.invoke()
+                } else if (pending != null && !bluetoothEnableDeclinedThisSession) {
+                    ensureBluetoothReadyForAction(explicitRetry = false, action = pending)
                 } else {
                     picker.cancelPendingConnect()
                 }
             } else {
-                pendingBluetoothAction = null
+                bluetoothDeniedThisSession = true
                 picker.cancelPendingConnect()
             }
         }
         if (requestCode == LOCATION_PERMISSION) {
             val granted = grants.any { it == PackageManager.PERMISSION_GRANTED } || hasLocationPermission()
+            locationDeniedThisSession = !granted
             if (granted) {
                 app.locations.refreshEnvironment()
             } else {
@@ -601,6 +617,9 @@ class MainActivity : Activity() {
             map?.refreshLocation()
         }
         if (requestCode == BACKGROUND_LOCATION_PERMISSION) {
+            val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+            backgroundLocationDeniedThisSession = !granted
             app.locations.refreshEnvironment()
             map?.refreshLocation()
         }
@@ -684,7 +703,24 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun syncSessionPermissionDenials() {
+        if (client.hasPermissions()) bluetoothDeniedThisSession = false
+        if (client.isEnabled()) bluetoothEnableDeclinedThisSession = false
+        if (hasLocationPermission()) locationDeniedThisSession = false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+        ) {
+            backgroundLocationDeniedThisSession = false
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationsDeniedThisSession = false
+        }
+    }
+
     private fun ensureBluetoothReadyForAction(
+        explicitRetry: Boolean = false,
         onPermanentlyDenied: () -> Unit = {
             showPermissionSettingsDialog(
                 R.string.more_permission_bluetooth,
@@ -702,6 +738,12 @@ class MainActivity : Activity() {
                     onPermanentlyDenied()
                     return
                 }
+                if (!explicitRetry && bluetoothDeniedThisSession) {
+                    pendingBluetoothAction = null
+                    picker.cancelPendingConnect()
+                    render(latest)
+                    return
+                }
                 pendingBluetoothAction = action
                 preferences.edit().putBoolean(BLUETOOTH_ASKED_KEY, true).apply()
                 requestPermissions(
@@ -710,6 +752,13 @@ class MainActivity : Activity() {
                 )
             }
             !client.isEnabled() -> {
+                bluetoothDeniedThisSession = false
+                if (!explicitRetry && bluetoothEnableDeclinedThisSession) {
+                    pendingBluetoothAction = null
+                    picker.cancelPendingConnect()
+                    render(latest)
+                    return
+                }
                 pendingBluetoothAction = action
                 try {
                     startActivityForResult(
@@ -729,14 +778,16 @@ class MainActivity : Activity() {
                 }
             }
             else -> {
+                bluetoothDeniedThisSession = false
+                bluetoothEnableDeclinedThisSession = false
                 pendingBluetoothAction = null
                 action()
             }
         }
     }
 
-    private fun scanOrRequestPermission() {
-        ensureBluetoothReadyForAction {
+    private fun scanOrRequestPermission(explicitRetry: Boolean = false) {
+        ensureBluetoothReadyForAction(explicitRetry = explicitRetry) {
             when {
                 page == R.string.lighting -> app.lighting.resume()
                 latest.scanning -> {
@@ -751,34 +802,50 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun requestLocation() {
-        val granted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    private fun requestLocation(
+        explicitRetry: Boolean = false,
+        allowBackgroundUpgrade: Boolean = false,
+    ) {
+        val granted = hasLocationPermission()
         if (!granted) {
+            if (!explicitRetry && locationDeniedThisSession) {
+                app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
+                return
+            }
             if (preferences.getBoolean(LOCATION_ASKED_KEY, false) &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
             ) {
-                showPermissionSettingsDialog(
-                    R.string.more_permission_location,
-                    R.string.more_permissions_summary,
-                )
+                app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
+                if (explicitRetry) {
+                    showPermissionSettingsDialog(
+                        R.string.more_permission_location,
+                        R.string.more_permissions_summary,
+                    )
+                }
                 return
             }
             preferences.edit().putBoolean(LOCATION_ASKED_KEY, true).apply()
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_PERMISSION)
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        locationDeniedThisSession = false
+        if (allowBackgroundUpgrade &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
         ) {
+            if (!explicitRetry && backgroundLocationDeniedThisSession) {
+                return
+            }
             if (preferences.getBoolean(BACKGROUND_LOCATION_ASKED_KEY, false) &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             ) {
-                showPermissionSettingsDialog(
-                    R.string.more_permission_location,
-                    R.string.more_permissions_summary,
-                )
+                if (explicitRetry) {
+                    showPermissionSettingsDialog(
+                        R.string.more_permission_location,
+                        R.string.more_permissions_summary,
+                    )
+                }
                 return
             }
             preferences.edit().putBoolean(BACKGROUND_LOCATION_ASKED_KEY, true).apply()
@@ -787,11 +854,15 @@ class MainActivity : Activity() {
         }
         app.locations.refreshEnvironment(); map?.refreshLocation(); maintainForegroundWork()
     }
-    private fun requestNotifications(): Boolean {
+    private fun requestNotifications(explicitRetry: Boolean = false): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            notificationsDeniedThisSession = false
             return false
         }
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (!explicitRetry && notificationsDeniedThisSession) {
+                return false
+            }
             if (preferences.getBoolean(NOTIFICATIONS_ASKED_KEY, false) &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
             ) {
@@ -801,6 +872,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION)
             return true
         }
+        notificationsDeniedThisSession = false
         return false
     }
     private fun maintainForegroundWork() {
@@ -1358,6 +1430,7 @@ class MainActivity : Activity() {
                     onSubmitSchedule = app.lighting::setSchedule,
                     onRequestBluetooth = {
                         ensureBluetoothReadyForAction(
+                            explicitRetry = true,
                             onPermanentlyDenied = {
                                 showPermissionSettingsDialog(
                                     R.string.more_permission_bluetooth,
@@ -1372,12 +1445,8 @@ class MainActivity : Activity() {
                 panel.onOpenSettings = ::openAppSettings
                 panel.onEnsureBluetooth = { action ->
                     ensureBluetoothReadyForAction(
-                        onPermanentlyDenied = {
-                            showPermissionSettingsDialog(
-                                R.string.more_permission_bluetooth,
-                                R.string.lighting_bluetooth_permission,
-                            )
-                        },
+                        explicitRetry = false,
+                        onPermanentlyDenied = {},
                         action = action,
                     )
                 }
@@ -1416,7 +1485,7 @@ class MainActivity : Activity() {
                     },
                     onRecordSettingsObservation = client.diagnostics::recordSettingsObservation)
                 panel.onEnsureBluetooth = { action ->
-                    ensureBluetoothReadyForAction(action = action)
+                    ensureBluetoothReadyForAction(explicitRetry = false, onPermanentlyDenied = {}, action = action)
                 }
                 captures = panel; addPanel(id, panel)
             }
@@ -1426,14 +1495,14 @@ class MainActivity : Activity() {
             }))
             R.string.phone_alarm_title -> {
                 val panel = PhoneAlarmPanel(this, app.phoneAlarms) {
-                    if (!requestNotifications()) {
+                    if (!requestNotifications(explicitRetry = true)) {
                         showPermissionSettingsDialog(
                             R.string.more_permission_notifications,
                             R.string.phone_alarm_notifications_required,
                         )
                     }
                 }
-                panel.onRequestNotificationPermissionIfEligible = ::requestNotifications
+                panel.onRequestNotificationPermissionIfEligible = { requestNotifications(explicitRetry = false) }
                 panel.setBalanceVehicleSupported(phoneAlarmSupportsBalance())
                 phoneAlarms = panel
                 addPanel(id, ScrollView(this).apply {
@@ -1463,10 +1532,10 @@ class MainActivity : Activity() {
             R.string.more_permissions -> {
                 val panel = PermissionsPanel(
                     this,
-                    onBluetooth = { scanOrRequestPermission() },
-                    onLocation = { requestLocation() },
+                    onBluetooth = { scanOrRequestPermission(explicitRetry = true) },
+                    onLocation = { requestLocation(explicitRetry = true, allowBackgroundUpgrade = true) },
                     onNotifications = {
-                        if (!requestNotifications()) {
+                        if (!requestNotifications(explicitRetry = true)) {
                             showPermissionSettingsDialog(
                                 R.string.more_permission_notifications,
                                 R.string.phone_alarm_notifications_required,
@@ -2225,7 +2294,7 @@ class MainActivity : Activity() {
     }
     private fun scanIfNeeded() {
         if (resumed && page == R.string.devices && picker.isScanningPage() &&
-            !scanStoppedByUser && !scanned && client.isEnabled()
+            !scanStoppedByUser && !scanned && client.hasPermissions() && client.isEnabled()
         ) {
             scanned = true
             client.scan()
@@ -2269,6 +2338,11 @@ class MainActivity : Activity() {
         private const val LOCATION_ASKED_KEY = "location.asked"
         private const val BACKGROUND_LOCATION_ASKED_KEY = "location.background.asked"
         private const val NOTIFICATIONS_ASKED_KEY = "notifications.asked"
+        private const val STATE_BLUETOOTH_DENIED_THIS_SESSION = "perm-denied.bluetooth"
+        private const val STATE_BLUETOOTH_ENABLE_DECLINED_THIS_SESSION = "perm-denied.bluetooth-enable"
+        private const val STATE_LOCATION_DENIED_THIS_SESSION = "perm-denied.location"
+        private const val STATE_BACKGROUND_LOCATION_DENIED_THIS_SESSION = "perm-denied.background-location"
+        private const val STATE_NOTIFICATIONS_DENIED_THIS_SESSION = "perm-denied.notifications"
         private const val SWITCH_TRACK_UNCHECKED = 0xFF50495C.toInt()
         private const val SWITCH_THUMB_CHECKED = 0xFF221826.toInt()
         private const val BLUETOOTH_PERMISSION = 1

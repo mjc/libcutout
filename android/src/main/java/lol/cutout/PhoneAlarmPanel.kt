@@ -265,12 +265,18 @@ class PhoneAlarmPanel(
             if (rendering) return@setOnCheckedChangeListener
             if (checked && !latest.canSchedule) {
                 client.enableAfterAuthorization()
-                if (latest.permissionRequestAvailable) {
+                val ifEligible = onRequestNotificationPermissionIfEligible
+                if (ifEligible != null) {
+                    if (ifEligible()) {
+                        client.notePermissionRequestStarted()
+                        render(latest)
+                    } else {
+                        client.setEnabled(true)
+                    }
+                } else if (latest.permissionRequestAvailable) {
                     client.notePermissionRequestStarted()
                     render(latest)
                     onRequestNotificationPermission()
-                } else if (onRequestNotificationPermissionIfEligible?.invoke() == true) {
-                    render(latest)
                 } else {
                     client.setEnabled(true)
                 }
