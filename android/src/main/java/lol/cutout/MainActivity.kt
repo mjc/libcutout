@@ -32,7 +32,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
@@ -115,6 +114,7 @@ class MainActivity : Activity() {
     private var communityAccountPanel: CommunityAccountPanel? = null
     private var camera: CameraPanel? = null
     private var phoneAlarms: PhoneAlarmPanel? = null
+    private var phonePreferences: PhonePreferencesPanel? = null
     private val observations = mutableListOf<AutoCloseable>()
     private val preferences by lazy { getSharedPreferences("cutout.presentation", MODE_PRIVATE) }
     private var musicHidden = false
@@ -126,8 +126,6 @@ class MainActivity : Activity() {
     private var moreSearchInput: EditText? = null
     private var moreSearchClear: View? = null
     private var moreResultsContainer: LinearLayout? = null
-    private var moreRecordOnConnectSwitch: Switch? = null
-    private var bindingMoreRecordOnConnect = false
     private var autoConnectEnabled = true
     private var permitsAutoConnect = true
     private var autoConnectAttemptedId: String? = null
@@ -206,6 +204,7 @@ class MainActivity : Activity() {
         )
         observations += app.locations.observePhoneSpeed(ride::renderPhoneSpeed)
         picker = DevicePickerPanel(this, onScan = ::scanOrRequestPermission,
+            onStopScan = { client.stopScan(); scanned = false },
             onOpenSettings = ::openAppSettings,
             onConnect = {
                 permitsAutoConnect = true
@@ -724,14 +723,7 @@ class MainActivity : Activity() {
         recordOnConnectEnabled = enabled
         recordOnConnectBusy = busy
         settings.bindRecordOnConnect(enabled, busy)
-        val switch = moreRecordOnConnectSwitch ?: return
-        bindingMoreRecordOnConnect = true
-        try {
-            switch.isChecked = enabled == true
-            switch.isEnabled = enabled != null && !busy
-        } finally {
-            bindingMoreRecordOnConnect = false
-        }
+        phonePreferences?.setRecordOnConnect(enabled, busy)
     }
 
     private fun toggleRecordOnConnect(enabled: Boolean, done: (Result<Unit>) -> Unit = {}) {
@@ -1079,6 +1071,25 @@ class MainActivity : Activity() {
                     addView(panel)
                 })
             }
+            R.string.phone_preferences_title -> {
+                val panel = PhonePreferencesPanel(
+                    this,
+                    recordOnConnectEnabled,
+                    recordOnConnectBusy,
+                    onRecordOnConnect = ::toggleRecordOnConnect,
+                    onPhoneAlarms = {
+                        alarmReturnPage = R.string.phone_preferences_title
+                        showPage(R.string.phone_alarm_title)
+                    },
+                    onRideDisplay = ::openRideDisplaySettings,
+                    onBack = ::navigateBack,
+                )
+                phonePreferences = panel
+                addPanel(id, ScrollView(this).apply {
+                    isFillViewport = true
+                    addView(panel)
+                })
+            }
             R.string.more_permissions -> {
                 val panel = PermissionsPanel(
                     this,
@@ -1370,7 +1381,6 @@ class MainActivity : Activity() {
         restoreMusicRow = null
         restoreMusicDivider = null
         moreMusicSubtitleView = null
-        moreRecordOnConnectSwitch = null
 
         val query = moreSearchQuery.trim()
         val quickTileSpecs = listOf(
@@ -1519,58 +1529,23 @@ class MainActivity : Activity() {
             results.addView(primaryList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
-        val recordOnConnectTitle = getString(R.string.picker_record_on_connect)
-        val matchesRecordOnConnect = moreMatches(
-            query,
-            recordOnConnectTitle,
-            null,
-            listOf("record", "connect", "autostart", "ride"),
+        val phonePreferencesSpec = MoreListRowSpec(
+            tag = "more.on_this_phone",
+            titleRes = R.string.phone_preferences_title,
+            subtitleRes = R.string.phone_preferences_summary,
+            symbol = CutoutSymbol.SETTINGS,
+            keywords = listOf("phone", "record", "connect", "alarms", "notifications", "ride display", "autostart"),
+            onClick = { showPage(R.string.phone_preferences_title) },
         )
-        if (matchesRecordOnConnect) {
-            val onThisPhone = ui.column().apply { tag = "more.on_this_phone" }
-            onThisPhone.addView(
-                HorizonScreenChrome.buildSectionLabel(this, getString(R.string.tune_on_this_phone)).apply {
+        val matchesPhonePreferences = moreMatches(query, getString(phonePreferencesSpec.titleRes), getString(phonePreferencesSpec.subtitleRes!!), phonePreferencesSpec.keywords)
+        if (matchesPhonePreferences) {
+            results.addView(ui.column().apply {
+                tag = "more.on_this_phone.section"
+                addView(HorizonScreenChrome.buildSectionLabel(this@MainActivity, getString(R.string.tune_on_this_phone)).apply {
                     isAccessibilityHeading = true
-                },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = ui.dp(18)
-                },
-            )
-            val recordSwitch = Switch(this).apply {
-                tag = "settings_record_on_connect"
-                contentDescription = recordOnConnectTitle
-                isChecked = recordOnConnectEnabled == true
-                isEnabled = recordOnConnectEnabled != null && !recordOnConnectBusy
-                thumbTintList = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(SWITCH_THUMB_CHECKED, HorizonChromeColors.INK),
-                )
-                trackTintList = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(HorizonChromeColors.PEACH, SWITCH_TRACK_UNCHECKED),
-                )
-                setOnCheckedChangeListener { _, checked ->
-                    if (bindingMoreRecordOnConnect) return@setOnCheckedChangeListener
-                    toggleRecordOnConnect(checked)
-                }
-            }
-            moreRecordOnConnectSwitch = recordSwitch
-            val row = ui.row().apply {
-                tag = "more.record_on_connect_row"
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = ui.dp(56)
-                setPadding(0, ui.dp(13), 0, ui.dp(13))
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, resources.displayMetrics.density)
-                addView(ui.icon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH, 22))
-                val labels = ui.column().apply {
-                    setPadding(ui.dp(12), 0, ui.dp(8), 0)
-                    addView(ui.text(recordOnConnectTitle, 16f, true))
-                }
-                addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(recordSwitch)
-            }
-            onThisPhone.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            results.addView(onThisPhone, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(18) })
+                addView(buildMoreListRow(phonePreferencesSpec))
+            })
         }
 
         if (matchingSecondary.isNotEmpty()) {
@@ -1581,7 +1556,7 @@ class MainActivity : Activity() {
             results.addView(secondaryList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
-        if (matchingTiles.isEmpty() && matchingPrimary.isEmpty() && !matchesRecordOnConnect && matchingSecondary.isEmpty()) {
+        if (matchingTiles.isEmpty() && matchingPrimary.isEmpty() && !matchesPhonePreferences && matchingSecondary.isEmpty()) {
             val emptyCard = ui.column().apply {
                 tag = "more.search.empty"
                 background = HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
@@ -1630,6 +1605,7 @@ class MainActivity : Activity() {
         val hasActiveSession = demoController.isActive || isVerifiedConnection(latest)
         when (page) {
             R.string.phone_alarm_title -> showPage(resolveSessionReturnPage(alarmReturnPage))
+            R.string.phone_preferences_title -> showPage(R.string.more)
             R.string.watches_title -> showPage(resolveSessionReturnPage(watchReturnPage))
             R.string.music_soundcloud_brand -> {
                 if (soundCloudReturnPage == R.string.music) {
@@ -1789,7 +1765,7 @@ class MainActivity : Activity() {
         }
         val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
             else if (page == R.string.pack || page == R.string.vesc_debug) R.string.configuration
-            else if (page in nestedPages || page == R.string.more ||
+            else if (page in nestedPages || page == R.string.more || page == R.string.phone_preferences_title ||
                 (page == R.string.devices && connectedNavigation)) R.string.more
             else if (page == R.string.ride && !connectedNavigation) R.string.devices
             else if (page == R.string.devices) R.string.devices
@@ -1875,9 +1851,10 @@ class MainActivity : Activity() {
         )
         private val DEMO_SESSION_PAGES = setOf(
             R.string.ride, R.string.configuration, R.string.pack, R.string.vesc_debug, R.string.phone_alarm_title,
+            R.string.phone_preferences_title,
         )
         private val nestedPages = setOf(
-            R.string.watches_title, R.string.phone_alarm_title, R.string.camera, R.string.lighting,
+            R.string.watches_title, R.string.phone_alarm_title, R.string.phone_preferences_title, R.string.camera, R.string.lighting,
             R.string.pack, R.string.music, R.string.music_settings, R.string.music_soundcloud_brand,
             R.string.vesc_debug, R.string.captures, R.string.more_permissions,
             R.string.setup_account_section, R.string.more_privacy_support, R.string.ride_share_privacy,

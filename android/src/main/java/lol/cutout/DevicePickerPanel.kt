@@ -72,6 +72,7 @@ class DevicePickerPanel(
     private val onToggleAutoConnect: (Boolean) -> Unit = {},
     private val onOpenLastRide: ((MobileRideRecordDto) -> Unit)? = null,
     private val onFindAnother: () -> Unit = {},
+    private val onStopScan: () -> Unit = {},
 ) : ScrollView(context) {
     private val appContext = context
     private val ui = CutoutUi(appContext)
@@ -238,7 +239,10 @@ class DevicePickerPanel(
                 appContext,
                 "Stop scan",
                 tag = "picker_scan_stop",
-            ) { navigateTo(PageMode.DEVICES) },
+            ) {
+                onStopScan()
+                navigateTo(PageMode.DEVICES)
+            },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = ui.dp(14)
             },
@@ -799,7 +803,9 @@ class DevicePickerPanel(
         val isDevices = pageMode == PageMode.DEVICES
         val isGarage = pageMode == PageMode.GARAGE
         val isScan = pageMode == PageMode.SCAN
-        val showInlineScanOnDevices = isDevices && !hasGarage
+        // Keep the Devices landing and Nearby scanner as separate destinations, including
+        // the first-run state with an empty garage.
+        val showInlineScanOnDevices = false
 
         horizonHeader.visibility = if (isDevices) View.VISIBLE else View.GONE
         detailHeader.visibility = if (isDevices) View.GONE else View.VISIBLE
@@ -816,8 +822,8 @@ class DevicePickerPanel(
 
         lastVehicleCard.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
         autoConnectCard.visibility = if (isDevices) View.VISIBLE else View.GONE
-        garageNavRow.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
-        scanNavRow.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
+        garageNavRow.visibility = if (isDevices) View.VISIBLE else View.GONE
+        scanNavRow.visibility = if (isDevices) View.VISIBLE else View.GONE
         lastRideSectionLabel.visibility = if (isDevices && hasLastRide) View.VISIBLE else View.GONE
         lastRideCard.visibility = if (isDevices && hasLastRide) View.VISIBLE else View.GONE
 

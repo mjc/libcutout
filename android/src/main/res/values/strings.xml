@@ -53,6 +53,10 @@
     <string name="device_fallback">Bluetooth device</string>
     <string name="signal">%1$d dBm</string>
     <string name="ride_display_settings">Ride display</string>
+    <string name="phone_preferences_title">On this phone</string>
+    <string name="phone_preferences_summary">Recording, alarms and Ride display</string>
+    <string name="phone_preferences_alarm_summary">Set phone warning thresholds and notifications.</string>
+    <string name="phone_preferences_display_summary">Choose which readings appear on Ride.</string>
     <string name="ride_display_customize">Customize ride display</string>
     <string name="ride_display_face_style">Instrument face</string>
     <string name="ride_face_horizon">Horizon</string>
