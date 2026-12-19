@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
+import java.util.Locale
 
 /** Report reachable CutOut companions separately from phone pairing and vehicle telemetry. */
 internal class WatchesPanel(
@@ -101,10 +102,12 @@ internal class WatchesPanel(
     private var wearGeneration = 0L
     private var garminGeneration = 0L
 
+    private val bezelPreview = WatchBezelPreview(context)
+
     init {
         tag = "watches.screen"
         body.addView(
-            WatchBezelPreview(context),
+            bezelPreview,
             LinearLayout.LayoutParams(ui.dp(156), ui.dp(168)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 topMargin = ui.dp(6)
@@ -218,6 +221,10 @@ internal class WatchesPanel(
         body.addView(error, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         body.addView(actionRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return WatchCompanionRow(status, checking, error, actionRow)
+    }
+
+    fun setUseMetricUnits(enabled: Boolean) {
+        bezelPreview.setUseMetricUnits(enabled)
     }
 
     fun refresh() {
@@ -334,6 +341,13 @@ private class WatchBezelPreview(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val frame = RectF()
+    private var useMetricUnits = false
+
+    fun setUseMetricUnits(enabled: Boolean) {
+        if (useMetricUnits == enabled) return
+        useMetricUnits = enabled
+        invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
@@ -366,20 +380,22 @@ private class WatchBezelPreview(context: Context) : View(context) {
         paint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
         paint.textSize = 35 * density
         paint.color = HorizonChromeColors.INK
-        canvas.drawText("28.4", cx, top + 57 * density, paint)
+        canvas.drawText(RideMetricFormatting.rideSpeed(SAMPLE_SPEED_MM_PER_S, useMetricUnits), cx, top + 57 * density, paint)
 
         paint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         paint.textSize = 13 * density
         paint.color = UNIT_COLOR
-        canvas.drawText("mph", cx, top + 78 * density, paint)
+        canvas.drawText(RideMetricFormatting.rideSpeedUnit(context, useMetricUnits), cx, top + 78 * density, paint)
 
         paint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
         paint.textSize = 14 * density
         paint.color = HorizonChromeColors.PEACH
-        canvas.drawText("58% headroom", cx, top + 105 * density, paint)
+        val headroomLabel = context.getString(R.string.ride_detail_cursor_headroom).lowercase(Locale.getDefault())
+        canvas.drawText("58% $headroomLabel", cx, top + 105 * density, paint)
     }
 
     private companion object {
+        const val SAMPLE_SPEED_MM_PER_S = 12_696L // 28.4 mph / 45.7 km/h
         const val STRAP_COLOR = 0xFF433945.toInt()
         const val FACE_COLOR = 0xFF0B0A12.toInt()
         const val BEZEL_STROKE_COLOR = 0xFF6E6177.toInt()

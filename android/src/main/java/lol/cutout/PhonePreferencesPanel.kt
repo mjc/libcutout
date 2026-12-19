@@ -22,15 +22,20 @@ internal class PhonePreferencesPanel(
     private val ui = CutoutUi(context)
     private val header: HorizonScreenHeaderView
     private var bindingRecordSwitch = false
-    private val recordSwitch = HorizonScreenChrome.buildSwitch(
-        context,
-        tag = "phone.preferences.record_on_connect",
-    ).apply {
-        contentDescription = context.getString(R.string.picker_record_on_connect)
-        setOnCheckedChangeListener { _, checked ->
-            if (!bindingRecordSwitch) onRecordOnConnect(checked)
-        }
+    private val recordRow = HorizonScreenChrome.buildToggleRow(
+        context = context,
+        title = context.getString(R.string.picker_record_on_connect),
+        leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
+        rowTag = "phone.preferences.record_on_connect_row",
+        switchTag = "phone.preferences.record_on_connect",
+        switchContentDescription = context.getString(R.string.picker_record_on_connect),
+        titleBold = true,
+        minHeightDp = 64,
+        verticalPaddingDp = 12,
+    ) { checked ->
+        if (!bindingRecordSwitch) onRecordOnConnect(checked)
     }
+    private val recordSwitch = recordRow.toggle
 
     init {
         orientation = VERTICAL
@@ -52,7 +57,7 @@ internal class PhonePreferencesPanel(
         }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = ui.dp(18)
         })
-        body.addView(buildRecordRow())
+        body.addView(recordRow.row)
         body.addView(buildNavigationRow(
             context.getString(R.string.phone_alarm_title),
             context.getString(R.string.phone_preferences_alarm_summary),
@@ -79,13 +84,6 @@ internal class PhonePreferencesPanel(
         } finally {
             bindingRecordSwitch = false
         }
-    }
-
-    private fun buildRecordRow(): View = row("phone.preferences.record_on_connect_row").apply {
-        addView(ui.icon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH, 22))
-        addView(ui.text(context.getString(R.string.picker_record_on_connect), 16f, true),
-            LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = ui.dp(12); marginEnd = ui.dp(8) })
-        addView(recordSwitch)
     }
 
     private fun buildNavigationRow(title: String, subtitle: String, tagName: String, action: () -> Unit): View = row(tagName).apply {

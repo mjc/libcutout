@@ -116,8 +116,6 @@ class MainActivity : Activity() {
     private lateinit var settings: SettingsPanel
     private lateinit var bottomNavigationDivider: View
     private lateinit var bottomNavigation: LinearLayout
-    private lateinit var nestedToolbar: LinearLayout
-    private lateinit var nestedTitle: TextView
     private lateinit var compactPlayer: MusicCompactPlayer
     private val panels = linkedMapOf<Int, View>()
     private val navigation = linkedMapOf<Int, LinearLayout>()
@@ -218,15 +216,6 @@ class MainActivity : Activity() {
             updateCompactPlayer(app.music.latestPresentation)
             insets
         }
-        nestedToolbar = ui.row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(ui.dp(16), 0, ui.dp(16), 0) }
-        nestedToolbar.addView(ui.action("‹ ${getString(R.string.back)}") { navigateBack() }.apply {
-            tag = "legacy.nested.back"
-            background = null; setTextColor(ui.brand); contentDescription = getString(R.string.back)
-            minHeight = ui.dp(44); minimumHeight = ui.dp(44); setPadding(ui.dp(8), 0, ui.dp(8), 0)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)))
-        nestedTitle = ui.text("", 17f, true).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-        nestedToolbar.addView(nestedTitle, LinearLayout.LayoutParams(0, ui.dp(44), 1f))
-        rootContainer.addView(nestedToolbar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content = FrameLayout(this)
         // Keep every pointer in a gesture with its first target, including across the dock.
         rootContainer.isMotionEventSplittingEnabled = false
@@ -950,7 +939,6 @@ class MainActivity : Activity() {
         syncDisplayUnits()
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
         moreHeader?.updateSubtitle(moreHeaderSubtitle(active))
-        updateNestedToolbar()
         updateNavigation()
         attemptStoredDeviceAutoConnect(value)
         if (resumed) maintainForegroundWork()
@@ -999,7 +987,6 @@ class MainActivity : Activity() {
                     app.phoneAlarms.onSessionObservation(state.presentation, alarmState)
                 }
             }
-            updateNestedToolbar()
             updateNavigation()
             moreHeader?.updateSubtitle(moreHeaderSubtitle(state.presentation))
         } else {
@@ -1281,6 +1268,7 @@ class MainActivity : Activity() {
         val useMetricUnits = ride.currentDisplayPreferences().useMetricUnits
         picker.setUseMetricUnits(useMetricUnits)
         map?.setUseMetricUnits(useMetricUnits)
+        (panels[R.string.watches_title] as? WatchesPanel)?.setUseMetricUnits(useMetricUnits)
         app.existingWearableBridge?.setUseMetricUnits(useMetricUnits)
         RideForegroundService.useMetricUnits = useMetricUnits
     }
@@ -1497,7 +1485,7 @@ class MainActivity : Activity() {
             R.string.watches_title -> addPanel(id, WatchesPanel(this, app, openAlarms = {
                 alarmReturnPage = R.string.watches_title
                 showPage(R.string.phone_alarm_title)
-            }))
+            }).apply { setUseMetricUnits(ride.currentDisplayPreferences().useMetricUnits) })
             R.string.phone_alarm_title -> {
                 val panel = PhoneAlarmPanel(this, app.phoneAlarms) {
                     if (!requestNotifications(explicitRetry = true)) {
@@ -1645,13 +1633,8 @@ class MainActivity : Activity() {
         if (id == R.string.more_permissions) permissionsPanel?.refresh()
         if (id == R.string.setup_account_section) communityAccountPanel?.refresh()
         if (id == R.string.captures) captures?.refresh()
-        updateNestedToolbar()
         updateCompactPlayer(app.music.latestPresentation)
         updateNavigation(); scanIfNeeded()
-    }
-
-    private fun updateNestedToolbar() {
-        nestedToolbar.visibility = View.GONE
     }
 
     private fun renderMore() {

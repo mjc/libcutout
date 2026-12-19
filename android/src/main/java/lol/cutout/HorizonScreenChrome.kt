@@ -548,17 +548,33 @@ internal object HorizonScreenChrome {
         context: Context,
         title: String,
         subtitle: String? = null,
+        leadingIcon: Drawable? = null,
+        rowTag: String? = null,
         switchTag: String? = null,
+        switchContentDescription: String? = null,
         checked: Boolean = false,
+        titleBold: Boolean = false,
+        minHeightDp: Int = 52,
+        verticalPaddingDp: Int = 10,
         showBottomDivider: Boolean = true,
         onCheckedChange: ((Boolean) -> Unit)? = null,
     ): HorizonToggleRow {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = context.dp(52).roundToInt()
-            setPadding(0, context.dp(10).roundToInt(), 0, context.dp(10).roundToInt())
+            minimumHeight = context.dp(minHeightDp).roundToInt()
+            setPadding(0, context.dp(verticalPaddingDp).roundToInt(), 0, context.dp(verticalPaddingDp).roundToInt())
+            if (rowTag != null) tag = rowTag
             if (showBottomDivider) foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, context.dp(1f))
+        }
+        if (leadingIcon != null) {
+            row.addView(ImageView(context).apply {
+                setImageDrawable(leadingIcon)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams = LinearLayout.LayoutParams(context.dp(22).roundToInt(), context.dp(22).roundToInt()).apply {
+                    marginEnd = context.dp(12).roundToInt()
+                }
+            })
         }
         val labels = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -570,6 +586,7 @@ internal object HorizonScreenChrome {
             text = title
             textSize = 16f
             setTextColor(HorizonChromeColors.INK)
+            if (titleBold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
         })
         if (!subtitle.isNullOrEmpty()) {
             labels.addView(TextView(context).apply {
@@ -579,7 +596,9 @@ internal object HorizonScreenChrome {
                 setPadding(0, context.dp(3).roundToInt(), 0, 0)
             })
         }
-        val toggle = buildSwitch(context, tag = switchTag, checked = checked)
+        val toggle = buildSwitch(context, tag = switchTag, checked = checked).apply {
+            if (switchContentDescription != null) contentDescription = switchContentDescription
+        }
         if (onCheckedChange != null) {
             toggle.setOnCheckedChangeListener { _, isChecked -> onCheckedChange(isChecked) }
         }

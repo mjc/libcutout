@@ -88,10 +88,6 @@ class MusicPanel(
         scaleType = ImageView.ScaleType.CENTER_CROP
         contentDescription = context.getString(R.string.music_artwork)
     }
-    private val headerSubtitle = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK).apply {
-        tag = "music.player.subtitle"
-        visibility = View.GONE
-    }
     private val title = ui.text(context.getString(R.string.music_nothing_playing), 22f, true, HorizonChromeColors.INK)
     private val artist = ui.text("", 15f, color = HorizonChromeColors.MUTED_INK)
     private val status = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
@@ -135,8 +131,8 @@ class MusicPanel(
         tag = "music.player.screen"
         setBackgroundColor(HorizonChromeColors.CANVAS)
 
+        horizonHeader.subtitleView.tag = "music.player.subtitle"
         playerPage.addView(horizonHeader, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        playerPage.addView(headerSubtitle)
 
         val form = ui.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
@@ -275,8 +271,7 @@ class MusicPanel(
 
     fun render(value: AndroidMusicPresentation) {
         val providerName = value.selectedProvider.providerTitle(context)
-        headerSubtitle.text = context.getString(R.string.music_live_player_provider, providerName)
-        horizonHeader.updateSubtitle(headerSubtitle.text)
+        horizonHeader.updateSubtitle(context.getString(R.string.music_live_player_provider, providerName))
         val snapshot = value.snapshot
         title.text = snapshot?.item?.title ?: ui.label(
             musicPlaybackTitleKey(snapshot?.state ?: MobileMusicPlaybackStateDto.UNAVAILABLE),

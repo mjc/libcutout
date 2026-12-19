@@ -57,10 +57,6 @@ class LightingPanel(
 ) : ScrollView(context), HorizonTopInsetTarget {
     private val ui = CutoutUi(context)
     private val root = ui.column()
-    private val headerTitle = ui.title(ui.label("lighting.title"))
-    private val headerSubtitle = ui.text("", 14f, color = ui.muted).apply {
-        tag = "lighting.accessory.status"
-    }
     private val connectionName = ui.text("", 16f, true).apply {
         tag = "lighting.accessory.name"
     }
@@ -173,9 +169,7 @@ class LightingPanel(
         addView(root)
         headerRow.addView(
             ui.column().apply {
-                addView(headerTitle)
                 addView(connectionName)
-                addView(headerSubtitle)
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -189,9 +183,8 @@ class LightingPanel(
             bottomPaddingDp = 30,
         )
         horizonHeader = scaffold.header
-        headerTitle.visibility = View.GONE
+        horizonHeader.subtitleView.tag = "lighting.accessory.status"
         connectionName.visibility = View.GONE
-        headerSubtitle.visibility = View.GONE
         val body = scaffold.body
         body.addView(headerRow)
         body.addView(ui.space(8))
@@ -344,15 +337,7 @@ class LightingPanel(
         connectionName.visibility = if (ready || hasIdentity) View.VISIBLE else View.GONE
         accessoryDetails.visibility = if (value.pairedIdentifier != null || ready) View.VISIBLE else View.GONE
 
-        headerSubtitle.text = statusSummary(value)
         horizonHeader.updateSubtitle(statusSummary(value))
-        headerSubtitle.setTextColor(
-            when {
-                ready -> HorizonChromeColors.PEACH
-                snapshot.state is MobileMelkLightingSessionStateDto.Failed || value.error != null -> 0xFFFF8A8A.toInt()
-                else -> HorizonChromeColors.MUTED_INK
-            },
-        )
 
         if (!ready) {
             presetsCard.visibility = View.GONE
