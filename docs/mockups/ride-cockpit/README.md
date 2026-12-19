@@ -61,11 +61,13 @@ Change the season, time and units in the viewer. The scene respects reduced moti
 
 ## Horizon app walkthrough
 
-Open [the interactive app](horizon-app.html#app) or [download the offline walkthrough and 29 screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser.
+Open [the interactive app](horizon-app.html#app) or [download the offline walkthrough and screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser. The archive’s walkthrough is kept byte-for-byte in sync with the checked-in HTML.
 
 **Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-app.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. Use the screen menu for individual app and Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-app.html#app/screen-cameraOffline).
 
-- On [Devices](horizon-app.html#app), **Connect** opens Ride. Toggle **Auto-connect** to control automatic reconnection when your last vehicle is nearby. Tap the last ride to inspect it directly.
+- On [Devices](horizon-app.html#app), **Connect** opens Ride. Toggle **Auto-connect** to control reconnection when your last vehicle is nearby. **Find another vehicle** opens Nearby and starts scanning; Garage has the same action.
+- Ride has no display-customization sliders button; use **Tune → On this phone → Ride display**. **Record on connect** also lives under Tune or More → On this phone. Controller settings use inline **Apply** and **Discard** on each setting detail instead of a separate review screen.
+- [Battery](horizon-app.html#app/screen-batteryKnown) resolves a known stock pack’s chemistry automatically, shows Reported charge from controller SoC or a baseline voltage fallback, and offers a Battery header with Done. Replacement still lets riders override chemistry. OCV settles to rested voltage after a minute when the chemistry supports it; LFP plateaus are excluded.
 - In [Garage](horizon-app.html#app/connect), tap a vehicle to connect or use the pencil to manage it. Use **Try a demo** to explore another vehicle type.
 - On [Map](horizon-app.html#app/map), pause or stop a ride, search History, then drag the time slider in a saved ride. On [Charging](horizon-app.html#app/charging), a pin and its list entry open the same spot.
 - Open [More](horizon-app.html#app/more) for accessories, permissions, your community account and support. Music preferences live inside the player. Try [camera controls](horizon-app.html#app/camera), [music and watches](horizon-app.html#app/media), [Bluetooth captures](horizon-app.html#app/captures) and [recovery states](horizon-app.html#app/recovery).
@@ -87,7 +89,7 @@ The [review](horizon-app.html#app/screen-reviewBug) shows a sample file that inc
 - On the EUC, open **Pedals**, enter a value for **Pedal hardness**, review it and discard the draft. Compare [another EUC](horizon-app.html#app/controls) with a pedal mode selector. [Pack](horizon-app.html#app/pack) shows cell readings for a vehicle reporting them.
 - On the [skateboard](horizon-app.html#app/screen-deck), open [Drivetrain](horizon-app.html#app/drivetrain) to review a local speed and distance profile. Change the vehicle type and check that the available controller settings still follow the same connection.
 - On [Onewheel](horizon-app.html#app/screen-board), search **All Refloat settings**. The [e-bike example](horizon-app.html#app/screen-ebike) shows a connection without controller settings.
-- [Phone alarms and Ride display](horizon-app.html#app/phone) belong to the current vehicle. Try changing the phone threshold, closing the preview and switching vehicles through Garage. The display marker and vehicle limits stay independent. **Record on connect** lives in **Tune → On this phone** and **More**.
+- [Phone alarms, Ride display and Record on connect](horizon-app.html#app/screen-phoneSettings) are local to this phone. Open them from **Tune → On this phone** or **More → On this phone**. Ride no longer has a display-customization sliders button. Controller settings apply or discard inline on each setting detail.
 
 ### Battery estimates
 
@@ -95,7 +97,7 @@ Open [Battery estimator](horizon-app.html#app/estimator) or go to **Tune → On 
 
 Turn on **Battery estimator** to see which calculations are available. Open **How it works** to compare measured voltage, sag correction, estimated open-circuit voltage and charge sources. For an unidentified pack, choose its chemistry and enter the label rating in Wh or use Ah × nominal V. An ambiguous lithium type stays unknown until confirmed. Learning requires a supported Li-ion or LiPo profile, cell count and capacity. LiFePO4 can use charge counting without curve learning. Lead-acid uses voltage only.
 
-Try [Battery capacity](horizon-app.html#app/battery) for automatic capacity, replacement and pack review. The walkthrough simulates saved choices separately for each phone and vehicle using browser storage where available. It never writes to a controller. Native clients must use Rust for eligibility, readiness, measurements and persistence. Run `node docs/mockups/ride-cockpit/check-estimator.cjs` with Playwright and Chrome to exercise the flow.
+Try [Battery capacity](horizon-app.html#app/battery) for automatic capacity, replacement and pack review. A unique factory pack resolves its chemistry and capacity automatically; changing the pack exposes chemistry and Wh inputs. When the controller has no wire SoC, Reported falls back to the voltage estimate. OCV learning only snaps to a rested reading after 60 seconds parked and excludes LiFePO4’s plateau. The walkthrough simulates saved choices separately for each phone and vehicle using browser storage where available. It never writes to a controller. Native clients must use Rust for eligibility, readiness, measurements and persistence. Run `node docs/mockups/ride-cockpit/check-estimator.cjs` with Playwright and Chrome to exercise the flow.
 
 ### Where the controls come from
 

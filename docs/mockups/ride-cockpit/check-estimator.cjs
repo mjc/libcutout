@@ -26,11 +26,15 @@ const assert = require("node:assert/strict");
     const wh = manual.locator("[data-bat=wh]");
     assert.equal(await toggle(0).isChecked(), false);
     assert.equal(await toggle(1).isChecked(), true);
+    assert.match(await phone(0).innerText(), /Chemistry\s+Li-ion/);
+    assert.equal(await phone(0).locator("[data-chemistry]").count(), 0, "factory chemistry is resolved read-only");
     assert.equal(await phone(0).locator(".estimatePlot").count(), 0);
     await toggle(0).check();
     await phone(0).locator("summary").click();
     for (const label of ["Measured voltage", "Sag-corrected voltage", "Reported charge", "Counted charge", "Estimated OCV"])
       assert.ok((await phone(0).innerText()).includes(label));
+    assert.match(await phone(0).innerText(), /77%/);
+    assert.match(await phone(0).innerText(), /Baseline voltage estimate · no wire SoC/);
     await feed(0, "stale");
     assert.match(await phone(0).innerText(), /Paused/);
     assert.doesNotMatch(await phone(0).innerText(), /72%|Learning/);

@@ -3654,7 +3654,7 @@
         More: ["more", "lights", "camera"],
         Lighting: ["lightEffects", "lights", "lightMusic"],
         Media: ["player", "music", "watch"],
-        Phone: ["alarms", "display", "access"],
+        Phone: ["phoneSettings", "alarms", "display", "access"],
         Captures: ["captures", "record", "evidence"],
         Reports: ["bug", "capturing", "reviewBug"],
         Recovery: ["permission", "unknown", "sync"],
@@ -3678,7 +3678,6 @@
         emoto: "E-moto",
         catalog: "Vehicle settings",
         editSetting: "Edit setting",
-        settingReview: "Review setting",
         reportReview: "Review report",
         finishRide: "Finish ride",
         discard: "Discard ride",
@@ -3693,6 +3692,7 @@
         estimateLearn: "Estimator · add pack details",
         batteryKnown: "Factory battery",
         batteryReview: "Battery changed",
+        phoneSettings: "On this phone",
         garage: "Garage",
         vehicle: "Saved vehicle",
         permission: "Bluetooth access",
@@ -3859,7 +3859,6 @@
                 "alarms",
                 "catalog",
                 "editSetting",
-                "settingReview",
                 "pack",
                 "cells",
                 "cell",
@@ -4140,17 +4139,6 @@
         const title = escapeText(d.label);
         const footer = d.restart ? note("This setting requires a restart.") : "";
         const header = name + " · " + sourceName[d.source];
-        if (s.id === "settingReview")
-          return page(
-            "Review change",
-            header,
-            pair(title, escapeText(s.draft)) +
-              note("Preview only. No command has been sent.") +
-              (d.submissionOnly ? note("This control has no matching readback.") : "") +
-              footer +
-              cta("back", "Edit value") +
-              cta("cancelSetting", "Discard draft", true),
-          );
         if (d.readOnly)
           return page(
             title,
@@ -4174,7 +4162,7 @@
             scaled(d, d.maximum) +
             unitOf(d) +
             "</p>" +
-            cta("draftSetting", "Review change") +
+            cta("draftSetting", "Set value") +
             (d.off ? choice("Off", true) : "")
           : (
               d.choices || [
@@ -4187,10 +4175,16 @@
         return page(
           title,
           header,
-          pair("Current value", d.submissionOnly ? "No readback" : "Waiting for data") +
+          pair("Current value", s.settingValues?.[d.id] || (d.submissionOnly ? "No readback" : "Waiting for data")) +
             editor +
+            (s.draft !== undefined
+              ? pair("Draft value", escapeText(s.draft)) +
+                note("Preview only. No controller command is sent.") +
+                (d.submissionOnly ? note("This control has no matching readback.") : "") +
+                cta("applySetting", "Apply") + cta("cancelSetting", "Discard", true)
+              : "") +
             footer +
-            cta("cancelSetting", "Cancel", true),
+            (s.draft === undefined ? cta("cancelSetting", "Cancel", true) : ""),
         );
       }
       function settingsIndex(s, name, search) {
@@ -4219,7 +4213,7 @@
       const batteryPages = ["batterySetup", "batteryKnown", "batteryReview", "estimateOff", "estimateLive", "estimateLearn"];
       // These fixtures stand in for Rust projections. A vehicle category never grants a capability.
       const packFixtures = [
-        { key: "road", readings: ["90.8 V", "91.5 V"], label: "EUC · verified", series: 24, verified: true },
+        { key: "road", readings: ["90.8 V", "91.5 V"], label: "NOSFET Aero · verified", series: 24, chemistry: "Li-ion", stock: true, estimated: 77, verified: true },
         { key: "trail", readings: ["75.6 V", "76.2 V"], label: "Onewheel · verified", series: 20, verified: true },
         { key: "street", readings: ["45.4 V", "45.8 V"], label: "Skateboard · verified", series: 12, verified: true },
         { key: "city", label: "EUC · polarity unknown", series: 24 },
@@ -4233,9 +4227,9 @@
         const known = ["batteryKnown", "estimateOff", "estimateLive"].includes(id);
         const key = `cutout.mock.pack.v1.${s.previewKey}.${device.key}`;
         const b = {
-          key, readings: known ? ["75.6 V", "76.2 V"] : device.readings, auto: known ? 1110 : null, saved: id === "batteryReview" ? 900 : null,
+          key, readings: known ? ["90.8 V", "91.5 V"] : device.readings, auto: known && device.stock ? 1110 : null, saved: id === "batteryReview" ? 900 : null,
           series: known ? 20 : device.series, verified: device.verified,
-          chemistry: known ? "Li-ion" : "", detected: known, review: id === "batteryReview",
+          chemistry: known && device.stock ? device.chemistry : "", detected: known && device.stock, reported: device.estimated ? device.estimated + "%" : null, reportSource: device.estimated ? "Baseline voltage estimate · no wire SoC" : "Controller-reported SoC", review: id === "batteryReview",
           enabled: ["estimateLive", "estimateLearn"].includes(id), feed: "live",
           mode: "wh", wh: "", ah: "", volts: "", choice: null,
         };
@@ -4292,7 +4286,7 @@
         const waiting = t("Collecting data", "Recopilando datos");
         const charge = count && sample ? "72%" : "—";
         const summary = sample ? `<div class="estimatePlot">
-          <div><span>${t("Reported", "Indicada")}</span><b>68%</b></div>
+          <div><span>${t("Reported", "Indicada")}</span><b>${b.reported || "68%"}</b></div>
           <div><span>${t("Estimated", "Estimada")}</span><b>${charge}</b></div>
           ${svg(310, 48, `<defs><linearGradient id="sag" x2="0" y2="1"><stop stop-color="#94e2d0" stop-opacity=".25"/><stop offset="1" stop-color="#94e2d0" stop-opacity="0"/></linearGradient></defs>
             <path d="M1 8Q40 9 65 12T119 12L154 14 190 14 216 17 244 16 274 18 304 19V48H1Z" fill="url(#sag)"/>
@@ -4300,6 +4294,7 @@
             <path d="M1 8Q40 9 65 12T119 12L154 14 190 14 216 17 244 16 274 18 304 19" fill="none" stroke="#94e2d0" stroke-width="2.2"/>
             <circle cx="304" cy="19" r="3" fill="#94e2d0"/><circle cx="304" cy="25" r="2.4" fill="#ffac76"/>`)}
           <small>${t("Recent ride · battery level", "Último viaje · nivel de batería")}</small>
+          ${b.reportSource ? `<small>${b.reportSource}</small>` : ""}
         </div>` : "";
         const on = t("Active", "Activo");
         const voltage = t("Sag correction · ESR", "Caída de tensión · ESR");
@@ -4316,11 +4311,11 @@
           <p>${t("ESR corrects voltage dips when the motor draws power. Coulomb counting tracks charge in and out of the battery.", "La ESR corrige las caídas de voltaje bajo carga. El conteo de culombios mide la carga que entra y sale.")}</p>
           ${pair(t("Measured voltage", "Voltaje medido"), measured)}
           ${pair(t("Sag-corrected voltage", "Voltaje compensado"), corrected)}
-          ${pair(t("Reported charge", "Carga indicada"), sample ? "68%" : "—")}
+          ${pair(t("Reported charge", "Carga indicada"), sample ? (b.reported || "68% · controller") : "—")}
           ${pair(t("Sag-adjusted charge", "Carga compensada"), ready && sample ? "70%" : ready ? waiting : "—")}
           ${pair(t("Counted charge", "Carga calculada"), charge)}
           ${pair(t("Remaining energy", "Energía restante"), count && sample ? "799 Wh" : "—")}
-          <p>${t("Open-circuit voltage (OCV) learning uses resting readings from supported Li-ion and LiPo packs.", "El aprendizaje del voltaje en circuito abierto (OCV) usa lecturas en reposo de baterías Li-ion y LiPo compatibles.")}</p>
+          <p>${t("After 60 seconds parked, charge counting settles to rested open-circuit voltage (OCV) when the chemistry supports it. LFP voltage plateaus are excluded.", "Después de 60 segundos estacionada, la carga calculada se ajusta al voltaje en reposo (OCV) cuando la química lo permite. Se excluyen las mesetas de voltaje LFP.")}</p>
           ${learn ? pair(t("Estimated OCV", "OCV estimado"), sample ? "76.4 V" : "—") : ""}
         </details>`;
         return toggle + summary + rows + detail;
@@ -4370,7 +4365,7 @@
         const input = (key, label) =>
           `<label>${label}<input inputmode="decimal" autocomplete="off" data-bat="${key}" value="${escapeText(b[key]).replaceAll('"', "&quot;")}"></label>`;
         const title = t("Battery", "Batería");
-        const controls = btn("bat-lang", b.es ? "EN" : "ES", "round", 'aria-label="English / Español"');
+        const controls = btn("back", "Done", "minor") + btn("bat-lang", b.es ? "EN" : "ES", "round", 'aria-label="English / Español"');
         const summaryRow = pair(t("Capacity", "Capacidad"), summary);
         const series = b.series ? b.series + "S" : t("Unknown", "Desconocido");
         let body = "";
@@ -4538,7 +4533,7 @@
               "Ride display",
               s.instrument.balance ? "Horizon · " + (s.profile.Indicator || 20) + "% marker" : "Horizon · Power flow",
             ) +
-            check("Record on connect", s.prefs["Record on connect"] !== false),
+            row("phoneSettings", "settings", "On this phone", "Recording, alarms and Ride display"),
           round("garage", "garage", "Switch vehicle"),
           true,
         );
@@ -7435,7 +7430,6 @@
             const art = svg + controlOverlay(s);
             if (s.activeControl && s.control.mode === "area") return art;
             return art +
-              btn("display", "", "hit", 'aria-label="Ride display" style="right:16%"') +
               btn("devices", "", "hit", 'aria-label="Disconnect" style="right:3%"');
           }
           case "map": {
@@ -7567,7 +7561,6 @@
           case "catalog":
             return settingsIndex(s, name, search);
           case "editSetting":
-          case "settingReview":
             return settingEditor(s, name);
           case "alarms":
             return page(
@@ -7743,7 +7736,7 @@
                   ["help", "more"],
                 ]) +
                 intro("On this phone") +
-                check("Record on connect", s.prefs["Record on connect"] !== false),
+                row("phoneSettings", "settings", "On this phone", "Recording, alarms and Ride display"),
               "",
               true,
             );
@@ -7832,6 +7825,14 @@
                     `<input type="range" data-pref="Indicator" aria-label="Indicator threshold" min="5" max="50" value="20">`
                   : note("Power flow shows when you draw power, coast or regenerate.")) +
                 btn("ride", "Preview Ride", "cta", 'data-preview="display"'),
+            );
+          case "phoneSettings":
+            return page(
+              "On this phone",
+              "Settings for CutOut on this device",
+              check("Record on connect", s.prefs["Record on connect"] !== false) +
+                row("alarms", "bell", "Phone alarms") +
+                row("display", "screen", "Ride display"),
             );
           case "access":
             return page(
@@ -7988,7 +7989,6 @@
         accessory: "more",
         catalog: "tune",
         editSetting: "catalog",
-        settingReview: "editSetting",
         reportReview: "report",
         finishRide: "map",
         discard: "finishRide",
@@ -8030,6 +8030,7 @@
         kind: "deck",
         remote: "ride",
         display: "tune",
+        phoneSettings: "tune",
         media: "camera",
         account: "more",
         access: "more",
@@ -8089,8 +8090,8 @@
             return this.profiles[this.vehicleIndex];
           },
           setting: "PedalHardness",
-          draft: id === "settingReview" ? "50%" : "",
-          number: id === "settingReview" ? 50 : null,
+          draft: undefined,
+          number: null,
           section: id === "catalog" ? "Riding" : null,
           offline: ["devices", "scan", "demo", "permission", "retryConnect"].includes(id),
           stack: [],
@@ -8341,13 +8342,16 @@
               s.number = input.valueAsNumber;
               s.draft = input.value + unitOf(d);
             } else s.draft = button.textContent;
-            to = "settingReview";
+            to = "editSetting";
+          }
+          if (to === "applySetting") {
+            s.settingValues ||= {};
+            s.settingValues[s.setting] = s.draft;
+            delete s.draft;
+            to = "back";
           }
           if (to === "cancelSetting") {
-            if (s.id === "settingReview") {
-              s.stack.pop();
-              s.id = "editSetting";
-            }
+            delete s.draft;
             s.number = null;
             to = "back";
           }
