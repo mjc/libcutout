@@ -423,7 +423,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_nearby_header")).visibility)
             assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_scan_footer")).visibility)
 
-            // With empty garage and Bluetooth ready, show inline Nearby header, spinner, live rows, and Stop scan/Scan again.
+            // The empty Devices root keeps discovery compact; scan controls belong to Nearby.
             val nearbyId = "AA:BB:CC:DD:EE:33"
             val candidate = mobileDiscoveryCandidateFromAdvertisement(
                 nearbyId,
@@ -453,21 +453,22 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
 
             assertEquals(View.VISIBLE, garageNav.visibility)
             assertEquals(View.VISIBLE, scanNav.visibility)
-            assertEquals(View.VISIBLE, nearbyHeader.visibility)
-            assertEquals(activity.getString(R.string.picker_nearby_status), nearbyHeader.text.toString())
+            assertEquals(View.GONE, nearbyHeader.visibility)
             assertEquals(View.VISIBLE, statusText.visibility)
             assertEquals(activity.getString(R.string.picker_status_scanning), statusText.text.toString())
             assertEquals(View.VISIBLE, spinner.visibility)
             assertEquals(View.VISIBLE, row.visibility)
-            assertEquals(View.VISIBLE, scanFooter.visibility)
-            assertEquals("Stop scan", scanToggle.text.toString())
+            assertEquals(View.GONE, scanFooter.visibility)
             assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_recovery")).visibility)
             assertTrue(garageNav.top < scanNav.top)
-            assertTrue(scanNav.top < nearbyHeader.top)
-            assertTrue(nearbyHeader.top < demoNav.top)
+            assertTrue(scanNav.top < demoNav.top)
 
             assertTrue(row.performClick())
             assertEquals(listOf(nearbyId), connects)
+            assertFalse(scanToggle.isShown)
+
+            assertTrue(scanNav.performClick())
+            assertEquals(View.VISIBLE, scanFooter.visibility)
             assertTrue(scanToggle.performClick())
             assertEquals(1, stops)
 
@@ -481,10 +482,12 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
                 hasScanned = true,
             )
             layoutAtPhoneSize(activity, panel)
+            assertEquals(View.GONE, scanFooter.visibility)
+            assertTrue(scanNav.performClick())
             assertEquals(View.VISIBLE, scanFooter.visibility)
             assertEquals(activity.getString(R.string.picker_scan_again), scanToggle.text.toString())
             assertTrue(scanToggle.performClick())
-            assertEquals(1, scans)
+            assertEquals(2, scans)
         } finally {
             controller.pause().stop().destroy()
         }

@@ -92,6 +92,7 @@ class DevicePickerPanel(
     private var activeDialog: AlertDialog? = null
     private var lastSubtitleText = "Bluetooth on"
     private val content = ui.column()
+    private lateinit var bodyContent: LinearLayout
     private val horizonHeader = HorizonScreenChrome.buildHeader(
         appContext,
         appContext.getString(R.string.picker_title),
@@ -243,7 +244,7 @@ class DevicePickerPanel(
     private val scanNavRow = HorizonScreenChrome.buildFlatRow(
         appContext,
         appContext.getString(R.string.picker_find_another_vehicle),
-        leadingIcon = CutoutIcon(CutoutSymbol.BLUETOOTH, HorizonChromeColors.PEACH),
+        leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
         tag = "picker_scan_nav",
         showChevron = true,
         showBottomDivider = true,
@@ -441,7 +442,7 @@ class DevicePickerPanel(
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
-        val bodyContent = ui.column().apply {
+        bodyContent = ui.column().apply {
             setPadding(ui.dp(20), 0, ui.dp(20), 0)
         }
         content.addView(
@@ -523,7 +524,7 @@ class DevicePickerPanel(
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = ui.dp(36)
             setPadding(0, ui.dp(6), 0, ui.dp(8))
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            foreground = null
         }
         val indicator = FrameLayout(appContext)
         indicator.addView(
@@ -932,7 +933,7 @@ class DevicePickerPanel(
         garageFindAnotherButton.visibility = if (isGarage) View.VISIBLE else View.GONE
         demoNavRow.visibility = if (isDevices || isGarage) View.VISIBLE else View.GONE
 
-        nearbyHeader.visibility = if (showInlineScanOnDevices) View.VISIBLE else View.GONE
+        nearbyHeader.visibility = View.GONE
         val showScanStream = isScan || showInlineScanOnDevices
         status.visibility = if (showScanStream) {
             val hideIdleDone = isScan && !lastPresentation.scanning &&
@@ -945,17 +946,37 @@ class DevicePickerPanel(
         }
         rows.visibility = if (showScanStream) View.VISIBLE else View.GONE
         val bluetoothBlocked = !lastPermitted || !lastEnabled
-        recoveryPanel.visibility = if ((showScanStream && lastRecoveryVisible) || (isDevices && bluetoothBlocked)) {
+        recoveryPanel.visibility = if ((isScan && lastRecoveryVisible) || (isDevices && bluetoothBlocked)) {
             View.VISIBLE
         } else {
             View.GONE
+        }
+        val recoveryIndex = when {
+            isDevices && bluetoothBlocked -> 0
+            isScan && lastRecoveryVisible -> bodyContent.indexOfChild(scanFooter).coerceAtLeast(0)
+            else -> 0
+        }
+        val currentRecoveryIndex = if (recoveryPanel.parent === bodyContent) bodyContent.indexOfChild(recoveryPanel) else -1
+        if (currentRecoveryIndex != recoveryIndex) {
+            if (currentRecoveryIndex >= 0) {
+                bodyContent.removeView(recoveryPanel)
+            }
+            val insertIndex = recoveryIndex.coerceIn(0, bodyContent.childCount)
+            bodyContent.addView(
+                recoveryPanel,
+                insertIndex,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(14)
+                    bottomMargin = ui.dp(14)
+                },
+            )
         }
         scanToggleButton.text = if (lastPresentation.scanning) {
             "Stop scan"
         } else {
             appContext.getString(R.string.picker_scan_again)
         }
-        scanFooter.visibility = if (isScan || (showInlineScanOnDevices && !lastRecoveryVisible)) {
+        scanFooter.visibility = if (isScan) {
             View.VISIBLE
         } else {
             View.GONE
