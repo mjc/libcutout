@@ -1145,7 +1145,7 @@ mod tests {
 
         assert!(matches!(
             database.export_recorded_capture(artifact_id, &destination),
-            Err(StorageError::PevcapCaptureIntegrity(_))
+            Err(StorageError::Io(_))
         ));
 
         database.shutdown().unwrap();

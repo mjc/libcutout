@@ -638,22 +638,14 @@ impl MobileRideHistorySelection {
         }
         let projected = timeline_result.map_err(map_ride_database_error)?;
 
-        let ride_id_dto = MobileRideIdDto {
-            bytes: ride_id.uuid().as_bytes().to_vec(),
-        };
-        let music_result = self.database.music_history(ride_id_dto.clone());
-        let music_state_result = self.database.music_history_state(ride_id_dto);
+        let music_result = self.database.inner.music_history_with_state(ride_id);
         if !self.is_token_current(token) {
             return Ok(None);
         }
 
-        let (music_history, music_err) = match music_result {
-            Ok(history) => (Some(history), None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-        let (music_history_state, state_err) = match music_state_result {
-            Ok(state) => (Some(state), None),
-            Err(error) => (None, Some(error.to_string())),
+        let (music_history, music_history_state, music_error) = match music_result {
+            Ok((history, state)) => (Some(history.into()), Some(state.into()), None),
+            Err(error) => (None, None, Some(map_ride_database_error(error).to_string())),
         };
 
         Ok(Some(MobileRideDetailBundleDto {
@@ -667,7 +659,7 @@ impl MobileRideHistorySelection {
             measurements: projected.measurements.into(),
             music_history,
             music_history_state,
-            music_error: music_err.or(state_err),
+            music_error,
         }))
     }
 }

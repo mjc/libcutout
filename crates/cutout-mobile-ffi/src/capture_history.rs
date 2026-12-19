@@ -344,7 +344,7 @@ impl RideDatabaseHandle {
         let content_digest = self
             .inner
             .export_live_capture(id, Path::new(&path))
-            .map_err(|_| MobileRideDatabaseError::StorageFailure)?;
+            .map_err(map_ride_database_error)?;
         Ok(MobileLiveCaptureExportDto {
             path,
             content_digest,

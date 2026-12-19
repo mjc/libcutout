@@ -76,7 +76,7 @@ impl RideDatabase {
                         {
                             Err(StorageError::CapturePayloadUnavailable)
                         } else {
-                            Err(StorageError::PevcapCaptureIntegrity(error))
+                            Err(error)
                         }
                     }
                 }

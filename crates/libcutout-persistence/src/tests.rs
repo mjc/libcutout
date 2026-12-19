@@ -752,7 +752,11 @@ fn late_corrupt_compressed_event_fails_export_without_losing_durable_capture() {
             jsonl_export: crate::CaptureJsonlExport::Failed(ref error),
             ..
         } => {
-            assert!(error.contains("could not continue live capture export"));
+            assert!(
+                error.contains("live capture payload encoding")
+                    && error.contains("invalid or incomplete zlib payload"),
+                "{error}"
+            );
             live_capture_id
         }
         other => panic!("unexpected completion: {other:?}"),
@@ -10164,6 +10168,37 @@ fn music_history_state_distinguishes_missing_disabled_redacted_and_deleted() {
         database.music_history_state(ride).unwrap(),
         MusicHistoryState::Deleted
     );
+    close_music_test_database(database, path);
+}
+
+#[test]
+fn music_history_with_state_returns_consistent_history_and_state() {
+    let _guard = test_guard();
+    let (database, path) = music_test_database("history-with-state");
+    let ride = database
+        .create_started_live_ride(1_700_000_000_000, 100, None)
+        .unwrap();
+
+    let (history, state) = database.music_history_with_state(ride).unwrap();
+    assert_eq!(state, MusicHistoryState::Missing);
+    assert_eq!(history.status, crate::MusicHistoryStatus::Missing);
+    assert_eq!(history.events, []);
+
+    let event = music_event();
+    database
+        .save_music_event(ride, MusicHistoryPolicy::HumanReadable, 0, event.clone())
+        .unwrap();
+    let (history, state) = database.music_history_with_state(ride).unwrap();
+    assert_eq!(state, MusicHistoryState::HumanReadable);
+    assert_eq!(history.status, crate::MusicHistoryStatus::Available);
+    assert_eq!(history.events, vec![event]);
+
+    database.delete_music_history(ride).unwrap();
+    let (history, state) = database.music_history_with_state(ride).unwrap();
+    assert_eq!(state, MusicHistoryState::Deleted);
+    assert_eq!(history.status, crate::MusicHistoryStatus::Deleted);
+    assert_eq!(history.events, []);
+
     close_music_test_database(database, path);
 }
 

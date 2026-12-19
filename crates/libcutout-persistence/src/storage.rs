@@ -4387,6 +4387,18 @@ impl RideDatabase {
         self.request(move |reply| Command::MusicHistory { ride_id, reply })
     }
 
+    /// Loads music history and its durable state atomically inside one `SQLite` read transaction.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::NotFound`] when the ride does not exist or a storage error when
+    /// history or state cannot be read or decoded.
+    pub fn music_history_with_state(
+        &self,
+        ride_id: RideId,
+    ) -> Result<(MusicHistory, MusicHistoryState), StorageError> {
+        self.request(move |reply| Command::MusicHistoryWithState { ride_id, reply })
+    }
+
     /// Persists one already privacy-filtered music transition for import or restore.
     ///
     /// This is the privileged raw writer: unlike [`Self::record_music_event`], an explicit
@@ -6526,6 +6538,10 @@ enum Command {
     MusicHistory {
         ride_id: RideId,
         reply: Reply<MusicHistory>,
+    },
+    MusicHistoryWithState {
+        ride_id: RideId,
+        reply: Reply<(MusicHistory, MusicHistoryState)>,
     },
     SaveMusicHistoryPolicy {
         ride_id: RideId,
@@ -9510,6 +9526,18 @@ pub struct MusicTimelineRecordResult {
 fn music_history(connection: &Connection, ride_id: RideId) -> Result<MusicHistory, StorageError> {
     ensure_visible_ride(connection, ride_id)?;
     music_history_unfiltered(connection, ride_id)
+}
+
+fn music_history_with_state(
+    connection: &mut Connection,
+    ride_id: RideId,
+) -> Result<(MusicHistory, MusicHistoryState), StorageError> {
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)?;
+    let history = music_history(&transaction, ride_id)?;
+    let state = music_history_state(&transaction, ride_id)?;
+    transaction.commit()?;
+    Ok((history, state))
 }
 
 fn music_history_unfiltered(

@@ -1732,7 +1732,7 @@ fn finish_database_capture_barrier(
                                 Ok(content_digest) => {
                                     CaptureWriterJsonlExport::Available { content_digest }
                                 }
-                                Err(error) => CaptureWriterJsonlExport::Failed(error),
+                                Err(error) => CaptureWriterJsonlExport::Failed(error.to_string()),
                             }
                         }
                         LiveCaptureIntegrity::Incomplete { .. } => {
@@ -1840,9 +1840,17 @@ impl RideDatabase {
     ///
     /// # Errors
     /// Returns storage, active-capture, output or sync failures. Database contents are preserved.
-    pub fn export_live_capture(&self, id: LiveCaptureId, path: &Path) -> Result<String, String> {
+    pub fn export_live_capture(
+        &self,
+        id: LiveCaptureId,
+        path: &Path,
+    ) -> Result<String, crate::StorageError> {
         self.export_live_capture_pausing(id, path, &mut || false)?
-            .ok_or_else(|| "live capture export stopped before it finished".to_string())
+            .ok_or_else(|| {
+                crate::StorageError::PevcapCaptureIntegrity(
+                    "live capture export stopped before it finished".to_string(),
+                )
+            })
     }
 
     /// Same export as [`Self::export_live_capture`]. `None` means `should_pause` asked
@@ -1852,16 +1860,20 @@ impl RideDatabase {
         id: LiveCaptureId,
         path: &Path,
         should_pause: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<String>, crate::StorageError> {
         if self
             .capture_submission(crate::storage::CaptureSubmissionSource::LiveCapture(id))
-            .map_err(|error| error.to_string())?
+            .map_err(|error| match error {
+                crate::storage::CaptureSubmissionError::Storage(storage) => storage,
+                crate::storage::CaptureSubmissionError::NotFound => crate::StorageError::NotFound,
+                other => crate::StorageError::PevcapCaptureIntegrity(other.to_string()),
+            })?
             .is_some_and(|status| {
                 status.local_payload_state
                     != crate::storage::CaptureSubmissionLocalPayloadState::Retained
             })
         {
-            return Err("local capture payload was removed after confirmed Send".into());
+            return Err(crate::StorageError::CapturePayloadUnavailable);
         }
         let capture = DatabaseCapture {
             database: self.clone(),
@@ -1881,9 +1893,12 @@ fn export_database_capture(
     path: &Path,
     capture: &DatabaseCapture,
     state: &CaptureWriterState,
-) -> Result<String, String> {
-    export_database_capture_pausing(path, capture, state, &mut || false)?
-        .ok_or_else(|| "live capture export stopped before it finished".to_string())
+) -> Result<String, crate::StorageError> {
+    export_database_capture_pausing(path, capture, state, &mut || false)?.ok_or_else(|| {
+        crate::StorageError::PevcapCaptureIntegrity(
+            "live capture export stopped before it finished".to_string(),
+        )
+    })
 }
 
 fn export_database_capture_pausing(
@@ -1891,13 +1906,11 @@ fn export_database_capture_pausing(
     capture: &DatabaseCapture,
     state: &CaptureWriterState,
     should_pause: &mut dyn FnMut() -> bool,
-) -> Result<Option<String>, String> {
-    let limit =
-        QueryLimit::new(LIVE_CAPTURE_EXPORT_PAGE_SIZE).map_err(|error| error.to_string())?;
+) -> Result<Option<String>, crate::StorageError> {
+    let limit = QueryLimit::new(LIVE_CAPTURE_EXPORT_PAGE_SIZE)?;
     let first_page = capture
         .database
-        .live_capture_page(capture.id, None, limit)
-        .map_err(|error| format!("could not read finalized live capture: {error}"))?;
+        .live_capture_page(capture.id, None, limit)?;
     note_export_page();
     export_database_capture_from_pages(
         path,
@@ -1908,8 +1921,7 @@ fn export_database_capture_pausing(
         |after_sequence, limit| {
             let page = capture
                 .database
-                .live_capture_page(capture.id, after_sequence, limit)
-                .map_err(|error| error.to_string())?;
+                .live_capture_page(capture.id, after_sequence, limit)?;
             note_export_page();
             Ok(page)
         },
@@ -1925,20 +1937,28 @@ fn export_database_capture_from_pages(
     mut read_page: impl FnMut(
         Option<u64>,
         QueryLimit,
-    ) -> Result<crate::storage::LiveCaptureSnapshot, String>,
-) -> Result<Option<String>, String> {
+    ) -> Result<crate::storage::LiveCaptureSnapshot, crate::StorageError>,
+) -> Result<Option<String>, crate::StorageError> {
     if first_page.state == LiveCaptureState::Active {
-        return Err("live capture must be inactive before export".into());
+        return Err(crate::StorageError::PevcapCaptureIntegrity(
+            "live capture must be inactive before export".into(),
+        ));
     }
     // Inactive captures have a fixed event total; cleanup that reindexes rows lowers it.
     let expected_next_sequence = first_page.next_sequence;
 
-    let mut export = AtomicExport::new(path).map_err(|error| error.to_string())?;
+    let mut export = AtomicExport::new(path)?;
     {
         let mut output = BufWriter::new(export.file_mut());
-        let header = std::str::from_utf8(&first_page.header_json)
-            .map_err(|error| format!("stored capture header is not UTF-8: {error}"))?;
-        let mut bytes_written = write_line(&mut output, header)? as u64;
+        let header = std::str::from_utf8(&first_page.header_json).map_err(|error| {
+            crate::StorageError::PevcapCaptureIntegrity(format!(
+                "stored capture header is not UTF-8: {error}"
+            ))
+        })?;
+        output
+            .write_all(header.as_bytes())
+            .and_then(|()| output.write_all(b"\n"))?;
+        let mut bytes_written = header.len() as u64 + 1;
         let mut digest = Sha256::new();
         digest.update(header.as_bytes());
         digest.update(b"\n");
@@ -1954,22 +1974,24 @@ fn export_database_capture_from_pages(
                 if should_pause() {
                     return Ok(None);
                 }
-                read_page(after_sequence, limit)
-                    .map_err(|error| format!("could not continue live capture export: {error}"))?
+                read_page(after_sequence, limit)?
             };
             if snapshot.next_sequence != expected_next_sequence {
-                return Err("live capture changed during export".into());
+                return Err(crate::StorageError::PevcapCaptureIntegrity(
+                    "live capture changed during export".into(),
+                ));
             }
             for event in &snapshot.events {
                 if event.sequence != next_sequence || next_sequence >= expected_next_sequence {
-                    return Err("live capture payload is incomplete".into());
+                    return Err(crate::StorageError::PevcapCaptureIntegrity(
+                        "live capture payload is incomplete".into(),
+                    ));
                 }
                 next_sequence += 1;
                 let retained = &event.payload;
                 output
                     .write_all(retained)
-                    .and_then(|()| output.write_all(b"\n"))
-                    .map_err(|error| error.to_string())?;
+                    .and_then(|()| output.write_all(b"\n"))?;
                 digest.update(retained);
                 digest.update(b"\n");
                 bytes_written = bytes_written.saturating_add(retained.len() as u64 + 1);
@@ -1980,45 +2002,58 @@ fn export_database_capture_from_pages(
                 .is_some_and(|next_sequence| next_sequence < snapshot.next_sequence);
             if !has_more {
                 if next_sequence != expected_next_sequence {
-                    return Err("live capture payload is incomplete".into());
+                    return Err(crate::StorageError::PevcapCaptureIntegrity(
+                        "live capture payload is incomplete".into(),
+                    ));
                 }
                 break;
             }
             after_sequence = cursor;
         }
 
-        output.flush().map_err(|error| error.to_string())?;
+        output.flush()?;
         if should_pause() {
             return Ok(None);
         }
         let file = output
             .into_inner()
-            .map_err(|error| error.into_error().to_string())?;
-        file.seek(SeekFrom::Start(0))
-            .map_err(|error| error.to_string())?;
-        let mut reader = PevcapReader::new(&mut *file, cutout_core::PevcapEncoding::Jsonl)
-            .map_err(|error| {
-                format!("stored capture is not valid current-format PEVCAP: {error}")
-            })?;
-        let mut validated = 0_u32;
-        while reader
-            .next_event()
-            .map_err(|error| format!("stored capture is not valid current-format PEVCAP: {error}"))?
-            .is_some()
-        {
-            validated = validated.saturating_add(1);
-            if validated.is_multiple_of(LIVE_CAPTURE_EXPORT_PAGE_SIZE) && should_pause() {
-                return Ok(None);
-            }
+            .map_err(std::io::IntoInnerError::into_error)?;
+        if !validate_exported_pevcap(file, should_pause)? {
+            return Ok(None);
         }
-        drop(reader);
         let digest = hex::encode(digest.finalize());
-        export.publish().map_err(|error| error.to_string())?;
+        export.publish()?;
         state
             .physical_bytes_written
             .fetch_add(bytes_written, Ordering::AcqRel);
         Ok(Some(digest))
     }
+}
+
+fn validate_exported_pevcap(
+    file: &mut File,
+    should_pause: &mut dyn FnMut() -> bool,
+) -> Result<bool, crate::StorageError> {
+    let invalid = |error: &dyn std::fmt::Display| {
+        crate::StorageError::PevcapCaptureIntegrity(format!(
+            "stored capture is not valid current-format PEVCAP: {error}"
+        ))
+    };
+    file.seek(SeekFrom::Start(0))?;
+    let mut reader = PevcapReader::new(&mut *file, cutout_core::PevcapEncoding::Jsonl)
+        .map_err(|error| invalid(&error))?;
+    let mut validated = 0_u32;
+    while reader
+        .next_event()
+        .map_err(|error| invalid(&error))?
+        .is_some()
+    {
+        validated = validated.saturating_add(1);
+        if validated.is_multiple_of(LIVE_CAPTURE_EXPORT_PAGE_SIZE) && should_pause() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn capture_writer_action(
@@ -2454,7 +2489,9 @@ mod tests {
             &mut || false,
             |_, _| {
                 assert!(!interrupted_path.exists());
-                Err("interrupted after the first page".into())
+                Err(crate::StorageError::PevcapCaptureIntegrity(
+                    "interrupted after the first page".into(),
+                ))
             },
         );
         assert!(interrupted.is_err());
