@@ -121,6 +121,19 @@ class DiagnosticCapturePanel(
         (MobileCaptureSettingsDraftDto, (Result<MobileCaptureSettingsObservationDto>) -> Unit) -> Unit
     )? = null,
 ) : ScrollView(context) {
+    internal var onEnsureBluetooth: ((action: () -> Unit) -> Unit)? = null
+
+    private fun runWithBluetooth(action: () -> Unit) {
+        val ensure = onEnsureBluetooth
+        if (ensure != null) {
+            ensure(action)
+        } else if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) {
+            onRequestBluetooth()
+        } else {
+            action()
+        }
+    }
+
     private enum class ScreenMode { HOME, NEW_CAPTURE_WORKSHEET, RECORD_SETTINGS_WORKSHEET, REPORT_FORM, REPORT_CAPTURE, REPORT_SAVED_CAPTURES, REPORT_REVIEW }
 
     private data class RecordedSettingEntry(
@@ -525,7 +538,7 @@ class DiagnosticCapturePanel(
         }
         reportCaptureTargetGeneration = null
         reportCaptureRequested = true
-        if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) onRequestBluetooth() else chooseDevice(captureState.lifecycle)
+        runWithBluetooth { chooseDevice(captureState.lifecycle) }
     }
 
     private fun renderReportCapture() {
@@ -938,8 +951,7 @@ class DiagnosticCapturePanel(
         } else {
             body.addView(
                 ui.action(context.getString(R.string.capture_manual_new), primary = true) {
-                    if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) onRequestBluetooth()
-                    else chooseDevice(lifecycle)
+                    runWithBluetooth { chooseDevice(lifecycle) }
                 }.apply {
                     tag = "captures.manual.start"
                     minHeight = ui.dp(52)
@@ -1408,6 +1420,11 @@ class DiagnosticCapturePanel(
             render()
             return
         }
+        val ensure = onEnsureBluetooth
+        if (ensure != null && (!bluetooth.hasPermissions() || !bluetooth.isEnabled())) {
+            ensure { startWorksheetCapture() }
+            return
+        }
         startingCapture = true
         worksheetError = null
         render()
@@ -1753,8 +1770,7 @@ class DiagnosticCapturePanel(
     }
 
     private fun requestBluetoothOrScan() {
-        if (!bluetooth.hasPermissions() || !bluetooth.isEnabled()) onRequestBluetooth()
-        else bluetooth.scan()
+        runWithBluetooth { bluetooth.scan() }
     }
 
     private fun connectedCapturePlatformIdentifier(): String? =

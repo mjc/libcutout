@@ -267,6 +267,20 @@ class LightingPanel(
         }
     }
 
+    internal var onEnsureBluetooth: ((action: () -> Unit) -> Unit)? = null
+    internal var onOpenSettings: (() -> Unit)? = null
+
+    private fun runWithBluetooth(action: () -> Unit) {
+        val ensure = onEnsureBluetooth
+        if (ensure != null) {
+            ensure(action)
+        } else if (current?.permissionMissing == true) {
+            onRequestBluetooth()
+        } else {
+            action()
+        }
+    }
+
     /** Called by the host when this route becomes visible. A paired accessory remains connected when hidden. */
     fun setActive(value: Boolean) {
         if (active == value) return
@@ -432,6 +446,17 @@ class LightingPanel(
                     .apply { tag = "lighting.enable_bluetooth" },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
+            onOpenSettings?.let { openSettings ->
+                mainControls.addView(ui.space(10))
+                mainControls.addView(
+                    HorizonScreenChrome.buildSecondaryButton(
+                        context,
+                        context.getString(R.string.picker_open_settings),
+                        tag = "lighting.open_settings",
+                    ) { openSettings() },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+            }
             return
         }
 
@@ -439,7 +464,7 @@ class LightingPanel(
         if (rememberedId != null) {
             mainControls.addView(
                 ui.action(context.getString(R.string.lighting_reconnect), primary = true) {
-                    client.resume(rememberedId)
+                    runWithBluetooth { client.resume(rememberedId) }
                 }.apply { tag = "lighting.reconnect" },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
@@ -459,7 +484,7 @@ class LightingPanel(
                     val label = candidate.name?.takeIf(String::isNotBlank) ?: ui.label("lighting.pairing.unknown_name")
                     foundCard.addView(
                         ui.action("$label  ·  ${candidate.rssi} dBm") {
-                            client.selectCandidate(candidate.platformIdentifier)
+                            runWithBluetooth { client.selectCandidate(candidate.platformIdentifier) }
                         }.apply { tag = "lighting.candidate.${candidate.platformIdentifier}" },
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                     )
@@ -472,7 +497,7 @@ class LightingPanel(
                     if (value.snapshot.state == MobileMelkLightingSessionStateDto.Scanning && value.candidates.isNotEmpty()) {
                         showPairing()
                     } else {
-                        client.resume()
+                        runWithBluetooth { client.resume() }
                     }
                 }.apply { tag = "lighting.find_strip" },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1242,7 +1267,7 @@ class LightingPanel(
                 AlertDialog.Builder(context)
                     .setTitle(ui.label("lighting.pairing.nearby_title"))
                     .setMessage(context.getString(R.string.lighting_pair_guidance))
-                    .setPositiveButton(ui.label("lighting.choose_accessory")) { _, _ -> client.resume() }
+                    .setPositiveButton(ui.label("lighting.choose_accessory")) { _, _ -> runWithBluetooth { client.resume() } }
                     .setNegativeButton(android.R.string.cancel, null),
             )
         } else {
@@ -1250,7 +1275,9 @@ class LightingPanel(
                 context,
                 AlertDialog.Builder(context)
                     .setTitle(ui.label("lighting.pairing.nearby_title"))
-                    .setItems(labels) { _, which -> client.selectCandidate(candidates[which].platformIdentifier) }
+                    .setItems(labels) { _, which ->
+                        runWithBluetooth { client.selectCandidate(candidates[which].platformIdentifier) }
+                    }
                     .setNegativeButton(android.R.string.cancel, null),
             )
         }

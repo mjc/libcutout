@@ -7322,14 +7322,16 @@
             );
           case "devices": {
             const last = s.removed.includes(s.last) ? -1 : s.last;
+            const showBtBlock = s.btPermission !== "unrequested" && s.btPermission !== "granted";
             return page(
               "Devices",
-              "Bluetooth on",
-              (last < 0
-                ? ""
-                : `<div class="inline vehicleLead"><div>${intro("Last connected")}<h2>${escapeText(s.nicknames[last])}</h2><div class="badge">Nearby</div></div><div style="width:29cqw">${vehicle(last, c)}</div></div>` +
-                  btn("ride", "Connect", "cta", `data-vehicle="${last}"`) +
-                  check("Auto-connect", s.prefs["Auto-connect"] !== false)) +
+              btSubtitle(s),
+              (showBtBlock ? btAccessBlock(s, true) : "") +
+                (last < 0
+                  ? ""
+                  : `<div class="inline vehicleLead"><div>${intro("Last connected")}<h2>${escapeText(s.nicknames[last])}</h2><div class="badge">Nearby</div></div><div style="width:29cqw">${vehicle(last, c)}</div></div>` +
+                    btn("ride", "Connect", "cta", `data-vehicle="${last}"`) +
+                    check("Auto-connect", s.prefs["Auto-connect"] !== false)) +
                 row("garage", "garage", "Garage", "Manage saved vehicles") +
                 row("scan", "devices", "Find another vehicle") +
                 intro("Last ride") +
@@ -7345,24 +7347,28 @@
             );
           }
           case "scan":
-            return page(
-              "Nearby",
-              "Scanning for vehicles…",
-              vehicles
-                .slice(0, 3)
-                .map((_, i) => vehicleRow(i, "Tap to connect", "ride"))
-                .join("") +
-                cta("devices", "Stop scan", true) +
-                row("permission", "devices", "Can’t find a vehicle?"),
-            );
+            return s.btPermission !== "granted"
+              ? page("Nearby", btSubtitle(s), btAccessBlock(s))
+              : page(
+                  "Nearby",
+                  "Scanning for vehicles…",
+                  vehicles
+                    .slice(0, 3)
+                    .map((_, i) => vehicleRow(i, "Tap to connect", "ride"))
+                    .join("") +
+                    cta("devices", "Stop scan", true) +
+                    row("permission", "devices", "Can’t find a vehicle?"),
+                );
           case "permission":
             return page(
-              "Bluetooth",
-              "Access needed",
-              note("Allow Bluetooth access in Settings to find nearby vehicles.") +
-                cta("access", "Review permissions") +
-                row("demo", "play", "Try a demo") +
-                row("map", "map", "Open Map"),
+              "Bluetooth access",
+              s.btPermission === "granted" ? "Allowed" : btSubtitle(s),
+              s.btPermission === "granted"
+                ? note("Bluetooth access is allowed on this phone.") +
+                  cta("scan", "Find another vehicle") +
+                  row("demo", "play", "Try a demo") +
+                  row("map", "map", "Open Map")
+                : btAccessBlock(s),
             );
           case "demo":
             return page(
@@ -7838,9 +7844,19 @@
             return page(
               "Permissions",
               "On this phone",
-              pair("Bluetooth", s.stack.at(-1)?.id === "permission" ? "Off" : "Allowed") +
+              pair(
+                "Bluetooth",
+                s.btPermission === "granted"
+                  ? "Allowed"
+                  : s.btPermission === "permanent"
+                    ? "Blocked in Settings"
+                    : "Off",
+              ) +
                 pair("Location", "Off") +
                 pair("Notifications", "Allowed") +
+                (s.btPermission !== "granted"
+                  ? cta("bt-enable", "Simulate allowing in Settings", true)
+                  : "") +
                 note("Location is used to draw the route while recording. You can view history without it.") +
                 cta("map", "Continue to Map"),
             );
@@ -8037,6 +8053,110 @@
         permission: "devices",
         demo: "devices",
       };
+      function btSubtitle(s) {
+        if (s.btPermission === "prompt") return "Allow nearby devices?";
+        if (s.btPermission === "denied" || s.btPermission === "permanent") return "Bluetooth access off";
+        return "Bluetooth on";
+      }
+      function btAccessBlock(s, inline = false) {
+        if (s.btPermission === "prompt") {
+          const resumeLabel =
+            s.btPending?.target === "ride"
+              ? "Allow to connect straight to Ride."
+              : s.btPending?.target === "scan"
+                ? "Allow to scan for nearby vehicles."
+                : "Allow to find and connect to nearby vehicles.";
+          return (
+            `<div role="dialog" aria-label="Nearby devices permission">` +
+            (inline ? `<h3>Bluetooth access</h3>` : "") +
+            note(
+              `Allow Cutout to find, connect to, and determine the relative position of nearby devices? ${resumeLabel}`,
+            ) +
+            cta("bt-allow", "Allow") +
+            cta("bt-deny", "Don’t allow", true) +
+            `</div>`
+          );
+        }
+        const heading = inline ? `<h3>Bluetooth access</h3>` : "";
+        if (s.btPermission === "permanent") {
+          return (
+            heading +
+            note(
+              "Nearby devices permission is turned off. Open app settings to allow Bluetooth access, or continue without a vehicle.",
+            ) +
+            cta("bt-settings", "Open app settings") +
+            row("demo", "play", "Try a demo") +
+            row("map", "map", "Open Map")
+          );
+        }
+        return (
+          heading +
+          note(
+            "Cutout needs nearby devices permission to connect or scan. You can try a demo or open the map instead.",
+          ) +
+          cta("bt-ask", "Allow nearby devices") +
+          row("demo", "play", "Try a demo") +
+          row("map", "map", "Open Map")
+        );
+      }
+      function btResumePending(s, open) {
+        const pending = s.btPending;
+        s.btPending = null;
+        if (pending?.target === "ride") {
+          s.vehicleIndex = pending.vehicle;
+          s.parked = false;
+          s.activeControl = false;
+          s.demo = false;
+          s.lamp = "";
+          s.stack = [];
+          s.searches.catalog = "";
+          s.number = null;
+          open("ride", 0, true);
+          return;
+        }
+        if (pending?.target === "scan") {
+          open("scan", 0, true);
+          return;
+        }
+        open("devices", 0, true);
+      }
+      function btAction(s, action, phone, open, render, top) {
+        if (action === "ask") {
+          if (s.btPermission === "permanent") return;
+          s.btPermission = "prompt";
+          s.btSettingsNotice = false;
+          render(top);
+          phone.querySelector('[data-to="bt-allow"]')?.focus({ preventScroll: true });
+          return;
+        }
+        if (action === "allow") {
+          s.btPermission = "granted";
+          s.btDenials = 0;
+          s.btSettingsNotice = false;
+          btResumePending(s, open);
+          return;
+        }
+        if (action === "deny") {
+          s.btDenials = (s.btDenials || 0) + 1;
+          s.btPermission = s.btDenials >= 2 ? "permanent" : "denied";
+          s.btSettingsNotice = false;
+          render(top);
+          const nextFocus = s.btPermission === "permanent" ? "bt-settings" : "bt-ask";
+          phone.querySelector(`[data-to="${nextFocus}"]`)?.focus({ preventScroll: true });
+          return;
+        }
+        if (action === "settings") {
+          s.btSettingsNotice = true;
+          open("access");
+          return;
+        }
+        if (action === "enable") {
+          s.btPermission = "granted";
+          s.btDenials = 0;
+          s.btSettingsNotice = false;
+          btResumePending(s, open);
+        }
+      }
       function model(id, slotIndex) {
         const mode = id === "driveButtons" ? "buttons" : id === "driveArea" ? "area" : "off";
         const parked = mode !== "off" || id === "driveOff";
@@ -8094,6 +8214,10 @@
           number: null,
           section: id === "catalog" ? "Riding" : null,
           offline: ["devices", "scan", "demo", "permission", "retryConnect"].includes(id),
+          btPermission: id === "permission" ? "denied" : "unrequested",
+          btDenials: id === "permission" ? 1 : 0,
+          btPending: null,
+          btSettingsNotice: false,
           stack: [],
           prefs: {},
           nicknames: [...vehicles],
@@ -8250,6 +8374,7 @@
           }
           if (to?.startsWith("bat-")) return batteryAction(s, to.slice(4), phone, open, render);
           const top = phone.querySelector(".scroll")?.scrollTop || 0;
+          if (to?.startsWith("bt-")) return btAction(s, to.slice(3), phone, open, render, top);
           if (to?.startsWith("led-")) return ledAction(s, phone, button, open, render, top);
           if (to === "lightPatterns") s.searches.lightPatterns = "";
           if (to === "lights" && s.id === "pairLights") s.led.connected = true;
@@ -8307,6 +8432,25 @@
           }
           const inDock = !!button.closest(".dock");
           if (inDock) s.stack = [];
+          const isVehicleConnect =
+            to === "ride" && !inDock && s.id !== "demo" && !s.demo && (button.dataset.vehicle != null || s.id === "vehicle");
+          const isScan = to === "scan";
+          if ((isVehicleConnect || isScan) && s.btPermission !== "granted") {
+            s.btPending = isVehicleConnect
+              ? { target: "ride", vehicle: Number(button.dataset.vehicle ?? s.managed) }
+              : { target: "scan" };
+            if (s.btPermission === "unrequested" || s.btPermission === "denied") {
+              s.btPermission = "prompt";
+            }
+            if (s.id === "devices" || s.id === "permission") {
+              render(top);
+              const nextFocus = s.btPermission === "permanent" ? "bt-settings" : "bt-allow";
+              phone.querySelector(`[data-to="${nextFocus}"]`)?.focus({ preventScroll: true });
+            } else {
+              open("permission");
+            }
+            return;
+          }
           if (to === "vehicle") s.managed = Number(button.dataset.vehicle);
           if (to === "ride" && !inDock && (button.dataset.vehicle != null || s.id === "vehicle")) {
             const next = Number(button.dataset.vehicle ?? s.managed);

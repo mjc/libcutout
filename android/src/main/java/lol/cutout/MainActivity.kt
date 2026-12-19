@@ -80,6 +80,7 @@ class MainActivity : Activity() {
     private var restoredPackUiState: Bundle? = null
     private var devicesReturnPage: Int? = null
     private var scanStoppedByUser = false
+    private var pendingBluetoothAction: (() -> Unit)? = null
     private var imeVisible = false
     private var watchReturnPage = R.string.more
     private var alarmReturnPage = R.string.configuration
@@ -222,6 +223,7 @@ class MainActivity : Activity() {
         content.isMotionEventSplittingEnabled = false
         rootContainer.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         ride = RideDashboardView(this, onDisconnect = {
+            pendingBluetoothAction = null
             permitsAutoConnect = false
             autoConnectAttemptedId = null
             if (demoController.isActive) exitDemoMode() else client.disconnect()
@@ -249,11 +251,13 @@ class MainActivity : Activity() {
                 scanned = false
             },
             onOpenSettings = ::openAppSettings,
-            onConnect = {
-                permitsAutoConnect = true
-                autoConnectAttemptedId = null
-                if (demoController.isActive) demoController.stop()
-                client.connect(it)
+            onConnect = { id ->
+                ensureBluetoothReadyForAction {
+                    permitsAutoConnect = true
+                    autoConnectAttemptedId = null
+                    if (demoController.isActive) demoController.stop()
+                    client.connect(id)
+                }
             },
             onRenameGarageVehicle = ::renameGarageVehicle,
             onRemoveGarageVehicle = ::removeGarageVehicle,
@@ -273,6 +277,15 @@ class MainActivity : Activity() {
                 permitsAutoConnect = false
                 autoConnectAttemptedId = null
             })
+        picker.onScanFromFindAnother = {
+            scanStoppedByUser = false
+            // Nearby renders the inline recovery card with an explicit Open app settings button.
+            ensureBluetoothReadyForAction(onPermanentlyDenied = {}) {
+                scanStoppedByUser = false
+                scanned = true
+                client.scan()
+            }
+        }
         picker.onDetailBack = ::navigateBack
         picker.setAutoConnect(autoConnectEnabled)
         picker.restoreUiState(restoredPickerUiState)
@@ -447,6 +460,26 @@ class MainActivity : Activity() {
     @Deprecated("The capture picker uses the Activity document result contract")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == BLUETOOTH_ENABLE_REQUEST) {
+            val pending = pendingBluetoothAction
+            pendingBluetoothAction = null
+            if (resultCode == RESULT_OK && client.hasPermissions() && client.isEnabled()) {
+                if (pending != null) {
+                    pending()
+                } else if (page == R.string.lighting) {
+                    app.lighting.resume()
+                } else if (page == R.string.devices && picker.isScanningPage()) {
+                    scanStoppedByUser = false
+                    scanned = true
+                    client.scan()
+                }
+            } else {
+                picker.cancelPendingConnect()
+            }
+            render(latest)
+            maintainForegroundWork()
+            return
+        }
         if (requestCode == RIDE_MEDIA_PICKER_REQUEST) {
             val callback = rideMediaResult
             rideMediaResult = null
@@ -488,6 +521,7 @@ class MainActivity : Activity() {
         sideloadUpdateDialog = null
         captureImageResult = null
         rideMediaResult = null
+        pendingBluetoothAction = null
         if (::demoController.isInitialized) {
             phoneDrive.leave()
             demoController.close()
@@ -533,13 +567,28 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grants)
         if (requestCode == NOTIFICATION_PERMISSION) app.refreshPhoneAlarmAuthorization()
-        if (requestCode == BLUETOOTH_PERMISSION && client.hasPermissions() && client.isEnabled()) {
-            if (page == R.string.lighting) {
-                app.lighting.resume()
-            } else if (page == R.string.devices && picker.isScanningPage()) {
-                scanStoppedByUser = false
-                scanned = true
-                client.scan()
+        if (requestCode == BLUETOOTH_PERMISSION) {
+            val pending = pendingBluetoothAction
+            if (client.hasPermissions()) {
+                if (client.isEnabled()) {
+                    pendingBluetoothAction = null
+                    if (pending != null) {
+                        pending()
+                    } else if (page == R.string.lighting) {
+                        app.lighting.resume()
+                    } else if (page == R.string.devices && picker.isScanningPage()) {
+                        scanStoppedByUser = false
+                        scanned = true
+                        client.scan()
+                    }
+                } else if (pending != null) {
+                    ensureBluetoothReadyForAction(action = pending)
+                } else {
+                    picker.cancelPendingConnect()
+                }
+            } else {
+                pendingBluetoothAction = null
+                picker.cancelPendingConnect()
             }
         }
         if (requestCode == LOCATION_PERMISSION) {
@@ -618,33 +667,87 @@ class MainActivity : Activity() {
         "Could not open Android settings.",
     )
 
-    private fun scanOrRequestPermission() {
+    private fun isBluetoothPermissionPermanentlyDenied(): Boolean =
+        preferences.getBoolean(BLUETOOTH_ASKED_KEY, false) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_SCAN) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
+
+    private fun showPermissionSettingsDialog(titleRes: Int, messageRes: Int) {
+        if (isFinishing || isDestroyed) return
+        HorizonScreenChrome.showStyledDialog(
+            this,
+            AlertDialog.Builder(this)
+                .setTitle(titleRes)
+                .setMessage(messageRes)
+                .setPositiveButton(R.string.picker_open_settings) { _, _ -> openAppSettings() }
+                .setNegativeButton(R.string.cancel, null),
+        )
+    }
+
+    private fun ensureBluetoothReadyForAction(
+        onPermanentlyDenied: () -> Unit = {
+            showPermissionSettingsDialog(
+                R.string.more_permission_bluetooth,
+                R.string.picker_status_permission_denied,
+            )
+        },
+        action: () -> Unit,
+    ) {
         when {
             !client.hasPermissions() -> {
-                if (preferences.getBoolean(BLUETOOTH_ASKED_KEY, false) &&
-                    !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_SCAN) &&
-                    !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
-                ) {
-                    openAppSettings()
+                if (isBluetoothPermissionPermanentlyDenied()) {
+                    pendingBluetoothAction = null
+                    picker.cancelPendingConnect()
+                    render(latest)
+                    onPermanentlyDenied()
                     return
                 }
+                pendingBluetoothAction = action
                 preferences.edit().putBoolean(BLUETOOTH_ASKED_KEY, true).apply()
-                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT), BLUETOOTH_PERMISSION)
+                requestPermissions(
+                    arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT),
+                    BLUETOOTH_PERMISSION,
+                )
             }
-            !client.isEnabled() -> launchExternalIntent(
-                Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),
-                "Bluetooth enable prompt",
-                "Could not open Bluetooth settings.",
-            )
-            page == R.string.lighting -> app.lighting.resume()
-            latest.scanning -> {
-                scanStoppedByUser = true
-                client.stopScan()
+            !client.isEnabled() -> {
+                pendingBluetoothAction = action
+                try {
+                    startActivityForResult(
+                        Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),
+                        BLUETOOTH_ENABLE_REQUEST,
+                    )
+                } catch (error: ActivityNotFoundException) {
+                    Log.w(TAG, "No activity found for Bluetooth enable prompt", error)
+                    pendingBluetoothAction = null
+                    picker.cancelPendingConnect()
+                    Toast.makeText(this, "Could not open Bluetooth settings.", Toast.LENGTH_LONG).show()
+                } catch (error: SecurityException) {
+                    Log.w(TAG, "Security error launching Bluetooth enable prompt", error)
+                    pendingBluetoothAction = null
+                    picker.cancelPendingConnect()
+                    Toast.makeText(this, "Could not open Bluetooth settings.", Toast.LENGTH_LONG).show()
+                }
             }
             else -> {
-                scanStoppedByUser = false
-                scanned = true
-                client.scan()
+                pendingBluetoothAction = null
+                action()
+            }
+        }
+    }
+
+    private fun scanOrRequestPermission() {
+        ensureBluetoothReadyForAction {
+            when {
+                page == R.string.lighting -> app.lighting.resume()
+                latest.scanning -> {
+                    scanStoppedByUser = true
+                    client.stopScan()
+                }
+                else -> {
+                    scanStoppedByUser = false
+                    scanned = true
+                    client.scan()
+                }
             }
         }
     }
@@ -652,43 +755,53 @@ class MainActivity : Activity() {
         val granted = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!granted) {
-            if (preferences.getBoolean("location.asked", false) &&
+            if (preferences.getBoolean(LOCATION_ASKED_KEY, false) &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
-                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)) { openAppSettings(); return }
-            preferences.edit().putBoolean("location.asked", true).apply()
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+            ) {
+                showPermissionSettingsDialog(
+                    R.string.more_permission_location,
+                    R.string.more_permissions_summary,
+                )
+                return
+            }
+            preferences.edit().putBoolean(LOCATION_ASKED_KEY, true).apply()
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_PERMISSION)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
         ) {
-            if (preferences.getBoolean("location.background.asked", false) &&
+            if (preferences.getBoolean(BACKGROUND_LOCATION_ASKED_KEY, false) &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             ) {
-                openAppSettings()
+                showPermissionSettingsDialog(
+                    R.string.more_permission_location,
+                    R.string.more_permissions_summary,
+                )
                 return
             }
-            preferences.edit().putBoolean("location.background.asked", true).apply()
+            preferences.edit().putBoolean(BACKGROUND_LOCATION_ASKED_KEY, true).apply()
             requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), BACKGROUND_LOCATION_PERMISSION)
             return
         }
         app.locations.refreshEnvironment(); map?.refreshLocation(); maintainForegroundWork()
     }
-    private fun requestNotifications() {
+    private fun requestNotifications(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            openAppSettings()
-            return
+            return false
         }
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             if (preferences.getBoolean(NOTIFICATIONS_ASKED_KEY, false) &&
                 !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
             ) {
-                openAppSettings()
-                return
+                return false
             }
             preferences.edit().putBoolean(NOTIFICATIONS_ASKED_KEY, true).apply()
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION)
+            return true
         }
+        return false
     }
     private fun maintainForegroundWork() {
         if (!resumed) return
@@ -883,7 +996,7 @@ class MainActivity : Activity() {
             app.locations.refreshEnvironment()
         } else {
             app.locations.setAuthorizationEvidence(
-                if (preferences.getBoolean("location.asked", false))
+                if (preferences.getBoolean(LOCATION_ASKED_KEY, false))
                     MobileRideMapLocationAuthorizationDto.DENIED
                 else MobileRideMapLocationAuthorizationDto.NOT_DETERMINED,
             )
@@ -1214,7 +1327,7 @@ class MainActivity : Activity() {
         }
         if (!panels.containsKey(id)) when (id) {
             R.string.map -> {
-                val panel = RideMapPanel(this, app.rides, app.charging, ::requestLocation, ::shareRide, app.music::historyPolicyForNewRide,
+                val panel = RideMapPanel(this, app.rides, app.charging, { requestLocation() }, ::shareRide, app.music::historyPolicyForNewRide,
                     resolveVehicleName = { identifier ->
                         latest.session?.takeIf { it.connection.token?.platformIdentifier == identifier }?.identity?.model
                             ?: latest.devices.firstOrNull { it.id == identifier }?.name
@@ -1243,8 +1356,31 @@ class MainActivity : Activity() {
                         navigateBack()
                     },
                     onSubmitSchedule = app.lighting::setSchedule,
-                    onRequestBluetooth = ::scanOrRequestPermission,
+                    onRequestBluetooth = {
+                        ensureBluetoothReadyForAction(
+                            onPermanentlyDenied = {
+                                showPermissionSettingsDialog(
+                                    R.string.more_permission_bluetooth,
+                                    R.string.lighting_bluetooth_permission,
+                                )
+                            },
+                        ) {
+                            app.lighting.resume()
+                        }
+                    },
                 )
+                panel.onOpenSettings = ::openAppSettings
+                panel.onEnsureBluetooth = { action ->
+                    ensureBluetoothReadyForAction(
+                        onPermanentlyDenied = {
+                            showPermissionSettingsDialog(
+                                R.string.more_permission_bluetooth,
+                                R.string.lighting_bluetooth_permission,
+                            )
+                        },
+                        action = action,
+                    )
+                }
                 lighting = panel; addPanel(id, panel)
                 observations += app.lighting.addObserver { if (resumed) maintainForegroundWork() }
             }
@@ -1258,7 +1394,7 @@ class MainActivity : Activity() {
             }
             R.string.vesc_debug -> { val panel = VescDebugPanel(this); debug = panel; panel.render(activePresentation()); addPanel(id, panel) }
             R.string.captures -> {
-                val panel = DiagnosticCapturePanel(this, client, ::shareCapture, ::scanOrRequestPermission,
+                val panel = DiagnosticCapturePanel(this, client, ::shareCapture, { scanOrRequestPermission() },
                     charging = app.charging, pickScreenshots = { callback ->
                         captureImageResult = callback
                         try {
@@ -1279,6 +1415,9 @@ class MainActivity : Activity() {
                         }
                     },
                     onRecordSettingsObservation = client.diagnostics::recordSettingsObservation)
+                panel.onEnsureBluetooth = { action ->
+                    ensureBluetoothReadyForAction(action = action)
+                }
                 captures = panel; addPanel(id, panel)
             }
             R.string.watches_title -> addPanel(id, WatchesPanel(this, app, openAlarms = {
@@ -1286,7 +1425,15 @@ class MainActivity : Activity() {
                 showPage(R.string.phone_alarm_title)
             }))
             R.string.phone_alarm_title -> {
-                val panel = PhoneAlarmPanel(this, app.phoneAlarms, ::requestNotifications)
+                val panel = PhoneAlarmPanel(this, app.phoneAlarms) {
+                    if (!requestNotifications()) {
+                        showPermissionSettingsDialog(
+                            R.string.more_permission_notifications,
+                            R.string.phone_alarm_notifications_required,
+                        )
+                    }
+                }
+                panel.onRequestNotificationPermissionIfEligible = ::requestNotifications
                 panel.setBalanceVehicleSupported(phoneAlarmSupportsBalance())
                 phoneAlarms = panel
                 addPanel(id, ScrollView(this).apply {
@@ -1316,9 +1463,16 @@ class MainActivity : Activity() {
             R.string.more_permissions -> {
                 val panel = PermissionsPanel(
                     this,
-                    onBluetooth = ::scanOrRequestPermission,
-                    onLocation = ::requestLocation,
-                    onNotifications = ::requestNotifications,
+                    onBluetooth = { scanOrRequestPermission() },
+                    onLocation = { requestLocation() },
+                    onNotifications = {
+                        if (!requestNotifications()) {
+                            showPermissionSettingsDialog(
+                                R.string.more_permission_notifications,
+                                R.string.phone_alarm_notifications_required,
+                            )
+                        }
+                    },
                     onOpenAppSettings = ::openAppSettings,
                 )
                 permissionsPanel = panel; addPanel(id, panel)
@@ -2108,9 +2262,12 @@ class MainActivity : Activity() {
     }
     companion object {
         private const val RIDE_MEDIA_PICKER_REQUEST = 7402
+        private const val BLUETOOTH_ENABLE_REQUEST = 7403
         private const val TAG = "CutoutMainActivity"
         private const val AUTO_CONNECT_KEY = "auto_connect_enabled"
         private const val BLUETOOTH_ASKED_KEY = "bluetooth.asked"
+        private const val LOCATION_ASKED_KEY = "location.asked"
+        private const val BACKGROUND_LOCATION_ASKED_KEY = "location.background.asked"
         private const val NOTIFICATIONS_ASKED_KEY = "notifications.asked"
         private const val SWITCH_TRACK_UNCHECKED = 0xFF50495C.toInt()
         private const val SWITCH_THUMB_CHECKED = 0xFF221826.toInt()

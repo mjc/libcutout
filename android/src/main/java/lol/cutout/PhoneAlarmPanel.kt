@@ -21,6 +21,9 @@ class PhoneAlarmPanel(
     private val client: AndroidPhoneAlarmClient,
     private val onRequestNotificationPermission: () -> Unit,
 ) : LinearLayout(context) {
+    /** Optional host hook to show the runtime prompt when eligible without opening Android Settings. */
+    internal var onRequestNotificationPermissionIfEligible: (() -> Boolean)? = null
+
     private val ui = CutoutUi(context)
     private val header = HorizonScreenChrome.buildHeader(
         context,
@@ -261,12 +264,16 @@ class PhoneAlarmPanel(
         enabled.setOnCheckedChangeListener { _, checked ->
             if (rendering) return@setOnCheckedChangeListener
             if (checked && !latest.canSchedule) {
-                render(latest)
+                client.enableAfterAuthorization()
                 if (latest.permissionRequestAvailable) {
-                    client.enableAfterAuthorization()
                     client.notePermissionRequestStarted()
+                    render(latest)
                     onRequestNotificationPermission()
-                } else openNotificationSettings()
+                } else if (onRequestNotificationPermissionIfEligible?.invoke() == true) {
+                    render(latest)
+                } else {
+                    client.setEnabled(true)
+                }
             } else client.setEnabled(checked)
         }
         render(latest)

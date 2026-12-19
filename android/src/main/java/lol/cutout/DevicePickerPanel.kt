@@ -85,6 +85,7 @@ class DevicePickerPanel(
     internal enum class PageMode { DEVICES, GARAGE, SCAN, DEMO }
 
     internal var onDetailBack: (() -> Unit)? = null
+    internal var onScanFromFindAnother: (() -> Unit)? = null
     private var pageMode = PageMode.DEVICES
     private var demoReturnMode = PageMode.DEVICES
     private var lastTopInset = 0
@@ -709,9 +710,9 @@ class DevicePickerPanel(
         lastHasScanned = hasScanned
         hasRendered = true
         val tokenPlatformId = value.session?.connection?.token?.platformIdentifier
-        if (tokenPlatformId != null) {
-            pendingGarageConnectId = null
-        } else if (value.phase == NativePhase.IDLE && !value.problem) {
+        if (!permitted || !enabled || tokenPlatformId != null ||
+            (value.phase == NativePhase.IDLE && !value.problem)
+        ) {
             pendingGarageConnectId = null
         }
         renderGarage()
@@ -806,6 +807,15 @@ class DevicePickerPanel(
         applyPageVisibility()
     }
 
+    internal fun cancelPendingConnect() {
+        if (pendingGarageConnectId == null) return
+        pendingGarageConnectId = null
+        renderGarage()
+        if (hasRendered) {
+            renderNearby(lastPresentation, lastPermitted, lastEnabled, lastHasScanned)
+        }
+    }
+
     internal fun isScanningPage(): Boolean = pageMode == PageMode.SCAN
 
     internal fun openMode(mode: PageMode) = navigateTo(mode)
@@ -855,7 +865,7 @@ class DevicePickerPanel(
         if (pageMode == next) {
             if (next == PageMode.SCAN && !lastPresentation.scanning) {
                 onFindAnother()
-                onScan()
+                (onScanFromFindAnother ?: onScan)()
             }
             return
         }
@@ -868,7 +878,7 @@ class DevicePickerPanel(
         if (next == PageMode.SCAN) {
             onFindAnother()
             if (!lastPresentation.scanning) {
-                onScan()
+                (onScanFromFindAnother ?: onScan)()
             }
         }
     }
@@ -1183,8 +1193,10 @@ class DevicePickerPanel(
                 lastVehicleConnect.background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.PEACH, 14f)
                 lastVehicleConnect.contentDescription = appContext.getString(R.string.picker_connect_device, primaryName)
                 lastVehicleConnect.setOnClickListener {
-                    pendingGarageConnectId = heroId
-                    renderGarage()
+                    if (lastPermitted && lastEnabled) {
+                        pendingGarageConnectId = heroId
+                        renderGarage()
+                    }
                     onConnect(heroId)
                 }
                 lastVehicleRetryNote.visibility = View.GONE
@@ -1205,8 +1217,10 @@ class DevicePickerPanel(
                 lastVehicleConnect.background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.PEACH, 14f)
                 lastVehicleConnect.contentDescription = "${appContext.getString(R.string.garage_retry)} $primaryName"
                 lastVehicleConnect.setOnClickListener {
-                    pendingGarageConnectId = heroId
-                    renderGarage()
+                    if (lastPermitted && lastEnabled) {
+                        pendingGarageConnectId = heroId
+                        renderGarage()
+                    }
                     onConnect(heroId)
                 }
                 lastVehicleRetryNote.text = "Couldn’t connect to $primaryName. Check that it’s awake and nearby."
@@ -1533,9 +1547,11 @@ class DevicePickerPanel(
                     isFocusable = true
                     contentDescription = appContext.getString(R.string.picker_connect_device, candidate.displayName)
                     setOnClickListener {
-                        pendingGarageConnectId = device.id
-                        update(device, index)
-                        renderGarage()
+                        if (lastPermitted && lastEnabled) {
+                            pendingGarageConnectId = device.id
+                            update(device, index)
+                            renderGarage()
+                        }
                         onConnect(device.id)
                     }
                 }
@@ -1566,9 +1582,11 @@ class DevicePickerPanel(
                     isFocusable = true
                     contentDescription = "${appContext.getString(R.string.garage_retry)} ${candidate.displayName}"
                     setOnClickListener {
-                        pendingGarageConnectId = device.id
-                        update(device, index)
-                        renderGarage()
+                        if (lastPermitted && lastEnabled) {
+                            pendingGarageConnectId = device.id
+                            update(device, index)
+                            renderGarage()
+                        }
                         onConnect(device.id)
                     }
                 }
@@ -1770,8 +1788,10 @@ class DevicePickerPanel(
 
             rowContent.setOnClickListener {
                 if (currentActionState == GarageActionState.CONNECTING) return@setOnClickListener
-                pendingGarageConnectId = platformId
-                renderGarage()
+                if (lastPermitted && lastEnabled) {
+                    pendingGarageConnectId = platformId
+                    renderGarage()
+                }
                 onConnect(platformId)
             }
             menuButton.setOnClickListener {
@@ -1939,8 +1959,10 @@ class DevicePickerPanel(
                                     onRenameGarageVehicle(vehicle.platformIdentifier, nextNickname)
                                 }
                                 dialog?.dismiss()
-                                pendingGarageConnectId = vehicle.platformIdentifier
-                                renderGarage()
+                                if (lastPermitted && lastEnabled) {
+                                    pendingGarageConnectId = vehicle.platformIdentifier
+                                    renderGarage()
+                                }
                                 onConnect(vehicle.platformIdentifier)
                             },
                             LinearLayout.LayoutParams(
