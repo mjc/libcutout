@@ -65,8 +65,8 @@ internal fun speedTierColor(palette: RideCockpitPalette, tier: MobileRideSpeedIn
     MobileRideSpeedIntensityTierDto.UNKNOWN -> palette.muted
 }
 
-internal fun formatElevationFeet(millimetres: ULong): String =
-    rideElevationDisplayForUnits(millimetres, useMetricUnits = false).let { "${it.text} ${it.unitSymbol}" }
+internal fun formatElevationFeet(millimetres: ULong, useMetricUnits: Boolean = false): String =
+    rideElevationDisplayForUnits(millimetres, useMetricUnits = useMetricUnits).let { "${it.text} ${it.unitSymbol}" }
 
 /**
  * Custom Canvas 8-week mileage bar chart backed by `mobileComputeWeeklyRideSeries`.
@@ -77,6 +77,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     private val palette get() = analyticsPalette(ui)
     private var buckets: List<MobileRideHistoryWeeklyBucketDto> = emptyList()
     private var selectedWeekIndex: UByte? = null
+    private var useMetricUnits: Boolean = false
 
     private val titleView = ui.text(context.getString(R.string.ride_history_weekly_title), 15f, true, palette.ink).apply {
         isAccessibilityHeading = true
@@ -156,9 +157,11 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     fun setSeries(
         nextBuckets: List<MobileRideHistoryWeeklyBucketDto>,
         selectedIndex: UByte? = selectedWeekIndex,
+        useMetricUnits: Boolean = this.useMetricUnits,
     ) {
         buckets = nextBuckets
         selectedWeekIndex = selectedIndex?.takeIf { idx -> nextBuckets.any { it.weekIndex == idx } }
+        this.useMetricUnits = useMetricUnits
         syncHeaderAndCanvas()
     }
 
@@ -185,7 +188,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     internal fun accessibilityDescriptionForBar(index: Int, bucket: MobileRideHistoryWeeklyBucketDto): String {
         val count = bucket.rideCount.toInt()
         val countText = resources.getQuantityString(R.plurals.ride_history_weekly_rides_count, count, count)
-        val dist = RideMetricFormatting.rideDistance(context, bucket.totalDistanceMm, useMetricUnits = false)
+        val dist = RideMetricFormatting.rideDistance(context, bucket.totalDistanceMm, useMetricUnits = useMetricUnits)
         return context.getString(
             R.string.ride_history_weekly_bar_accessibility,
             index + 1,
@@ -205,7 +208,7 @@ class WeeklyRideChartView(context: Context) : LinearLayout(context) {
     private fun syncHeaderAndCanvas() {
         val selected = selectedBucket()
         if (selected != null) {
-            val distance = RideMetricFormatting.rideDistance(context, selected.totalDistanceMm, useMetricUnits = false)
+            val distance = RideMetricFormatting.rideDistance(context, selected.totalDistanceMm, useMetricUnits = useMetricUnits)
             activeLabelView.text = context.getString(
                 R.string.ride_history_weekly_filter_active,
                 selected.rideCount.toInt(),
@@ -641,6 +644,7 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
     private val ui = CutoutUi(context)
     private val palette get() = analyticsPalette(ui)
     private var lastRecords: MobileRideHistoryPersonalRecordsDto? = null
+    private var useMetricUnits: Boolean = false
     private val row = ui.row()
 
     var onSelectRideId: ((String) -> Unit)? = null
@@ -654,18 +658,20 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        lastRecords?.let(::update)
+        lastRecords?.let { update(it, useMetricUnits) }
     }
 
     fun updateFromCandidates(
         candidates: List<MobileRideHistoryRecordCandidateDto>,
         vehicleKindFilter: MobileVehicleKindDto? = null,
+        useMetricUnits: Boolean = this.useMetricUnits,
     ) {
-        update(mobileComputeRidePersonalRecords(candidates, vehicleKindFilter))
+        update(mobileComputeRidePersonalRecords(candidates, vehicleKindFilter), useMetricUnits)
     }
 
-    fun update(records: MobileRideHistoryPersonalRecordsDto) {
+    fun update(records: MobileRideHistoryPersonalRecordsDto, useMetricUnits: Boolean = this.useMetricUnits) {
         lastRecords = records
+        this.useMetricUnits = useMetricUnits
         row.removeAllViews()
         val chips = buildList {
             val longestId = records.longestRideId
@@ -675,7 +681,7 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
                     ChipSpec(
                         tag = "ride_history_pr_longest",
                         label = context.getString(R.string.ride_history_pr_longest),
-                        value = RideMetricFormatting.rideDistance(context, longestMm, useMetricUnits = false),
+                        value = RideMetricFormatting.rideDistance(context, longestMm, useMetricUnits = useMetricUnits),
                         rideId = longestId,
                         accentColor = palette.safe,
                     ),
@@ -688,7 +694,7 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
                     ChipSpec(
                         tag = "ride_history_pr_fastest",
                         label = context.getString(R.string.ride_history_pr_fastest),
-                        value = "${RideMetricFormatting.speed(abs(fastestSpeed).toLong())} ${RideMetricFormatting.speedUnit(context)}",
+                        value = "${RideMetricFormatting.rideSpeed(abs(fastestSpeed).toLong(), useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)}",
                         rideId = fastestId,
                         accentColor = palette.caution,
                     ),
@@ -701,7 +707,7 @@ class PersonalRecordChipsView(context: Context) : HorizontalScrollView(context) 
                     ChipSpec(
                         tag = "ride_history_pr_most_climb",
                         label = context.getString(R.string.ride_history_pr_most_climb),
-                        value = formatElevationFeet(climbMm),
+                        value = formatElevationFeet(climbMm, useMetricUnits),
                         rideId = climbId,
                         accentColor = palette.accent,
                     ),

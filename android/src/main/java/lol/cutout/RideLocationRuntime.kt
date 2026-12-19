@@ -47,6 +47,7 @@ class RideLocationRuntime(
     @Volatile private var nativeAuthorizationEvidence: MobileRideMapLocationAuthorizationDto? = null
     private var rideOpen = false
     private var active = false
+    private val registeredProviders = mutableSetOf<String>()
     private var fineGranted = false
     private var coarseGranted = false
     private var closed = false
@@ -233,20 +234,27 @@ class RideLocationRuntime(
                 stopProvidersLocked()
                 return
             }
-            if (isActive) return
             try {
                 val manager = locationManager ?: throw IllegalArgumentException("Android location service is unavailable")
-                var requested = grants.first && manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
-                if (requested) {
-                    manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, locationIntervalMs(), 0f, listener, thread.looper)
+                val desiredProviders = buildSet {
+                    if (grants.first && manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                        add(LocationManager.GPS_PROVIDER)
+                    }
+                    if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                        add(LocationManager.NETWORK_PROVIDER)
+                    }
+                }
+                if (desiredProviders.isEmpty()) throw IllegalArgumentException("No Android location provider is enabled")
+                if ((registeredProviders - desiredProviders).isNotEmpty()) {
+                    stopProvidersLocked()
+                }
+                val toRegister = desiredProviders - registeredProviders
+                if (toRegister.isEmpty() && isActive) return
+                for (provider in toRegister) {
+                    manager.requestLocationUpdates(provider, locationIntervalMs(), 0f, listener, thread.looper)
+                    registeredProviders += provider
                     synchronized(stateLock) { active = true }
                 }
-                if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, locationIntervalMs(), 0f, listener, thread.looper)
-                    requested = true
-                    synchronized(stateLock) { active = true }
-                }
-                if (!requested) throw IllegalArgumentException("No Android location provider is enabled")
                 nativeProviderUnavailable = false
                 rideMap.reportLocationFailure(null)
             } catch (error: SecurityException) {
@@ -276,6 +284,7 @@ class RideLocationRuntime(
         } catch (error: SecurityException) {
             rideMap.reportLocationFailure(error.message ?: "Location updates could not be stopped")
         }
+        registeredProviders.clear()
         synchronized(stateLock) { active = false }
     }
 

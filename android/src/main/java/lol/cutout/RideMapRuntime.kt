@@ -27,7 +27,7 @@ import uniffi.cutout_mobile_ffi.openRideDatabase
 import uniffi.cutout_mobile_ffi.shouldPublishRideSnapshot
 import java.io.Closeable
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -57,7 +57,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val worker = ThreadPoolExecutor(
-        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(64),
+        1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
         { task -> Thread(task, "CutoutRideMap").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy(),
     )
@@ -66,6 +66,9 @@ class RideMapRuntime internal constructor(context: Context, private val database
     private val requiredWorkLock = Any()
     private val selectionLock = Any()
     private val databaseReady = CompletableFuture<RideDatabaseHandle>()
+    private var ordinaryQueued = 0
+    private var inFlightReservations = 0
+    private var cleanupScheduled = false
 
     @Volatile private var database: RideDatabaseHandle? = null
     @Volatile private var core: MobileRideMapCore? = null
@@ -136,7 +139,13 @@ class RideMapRuntime internal constructor(context: Context, private val database
 
     fun observe(observer: (RideMapPresentation) -> Unit): AutoCloseable {
         synchronized(lock) { observers += observer }
-        main.post { observer(synchronized(lock) { presentation }) }
+        main.post {
+            val snapshot = synchronized(lock) {
+                if (closed || observer !in observers) return@post
+                presentation
+            }
+            observer(snapshot)
+        }
         return Closeable { synchronized(lock) { observers -= observer } }
     }
 
@@ -177,6 +186,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
             val command = rideCore.beginStartGpsOnlyCommand(elapsedRealtimeMillis(), policy)
             try {
                 while (true) {
+                    if (closed) throw IllegalStateException("Ride map runtime is closed")
                     when (val state = command.poll()) {
                         MobileRideMapLifecyclePollDto.Pending -> Thread.sleep(POLL_INTERVAL_MS)
                         is MobileRideMapLifecyclePollDto.Completed -> return@mutate state.snapshot
@@ -295,15 +305,10 @@ class RideMapRuntime internal constructor(context: Context, private val database
         musicHistoryPolicy: MobileMusicHistoryPolicyDto? = null,
         completed: ((Result<MobileRideMapTelemetryObservationDto>) -> Unit)? = null,
     ) {
-        val permit = try {
-            check(Looper.myLooper() != Looper.getMainLooper()) {
-                "BLE ride observations must not block the main thread"
-            }
-            checkNotNull(core) { "Ride map is not ready" }.reserveRecordingWork(1UL)
-        } catch (error: Exception) {
-            main.post { completed?.invoke(Result.failure(error)) }
-            return
-        }
+        val permit = reserveRecordingWorkOrFail(
+            mainThreadMessage = "BLE ride observations must not block the main thread",
+            completed = completed,
+        ) ?: return
         enqueueRequired(permit, {
             val rideCore = checkNotNull(core) { "Ride map is not ready" }
             val admission = sessionState.beginRideRecordingForVerifiedConnection(
@@ -347,15 +352,10 @@ class RideMapRuntime internal constructor(context: Context, private val database
         atMs: ULong,
         completed: (Result<MobileRideMapCoreSnapshotDto?>) -> Unit,
     ) {
-        val permit = try {
-            check(Looper.myLooper() != Looper.getMainLooper()) {
-                "BLE transport teardown must not block the main thread"
-            }
-            checkNotNull(core) { "Ride map is not ready" }.reserveRecordingWork(1UL)
-        } catch (error: Exception) {
-            main.post { completed(Result.failure(error)) }
-            return
-        }
+        val permit = reserveRecordingWorkOrFail(
+            mainThreadMessage = "BLE transport teardown must not block the main thread",
+            completed = completed,
+        ) ?: return
         enqueueRequired(permit, {
             val rideCore = checkNotNull(core) { "Ride map is not ready" }
             if (!sessionState.connectionAttemptIsCurrent(token)) {
@@ -381,27 +381,68 @@ class RideMapRuntime internal constructor(context: Context, private val database
     }
 
     private fun <T> enqueue(work: () -> T, completed: (Result<T>) -> Unit, publishErrors: Boolean = true) {
-        if (closed) {
-            main.post { completed(Result.failure(IllegalStateException("Ride map runtime is closed"))) }
-            return
-        }
-        try {
-            worker.execute {
-                val result = runCatching(work)
-                if (publishErrors) result.exceptionOrNull()?.let { error ->
-                    publishUpdated { it.copy(error = error.message ?: error.toString()) }
-                }
-                main.post { completed(result) }
+        val task = Runnable {
+            synchronized(requiredWorkLock) { ordinaryQueued-- }
+            val result = runCatching(work)
+            if (publishErrors) result.exceptionOrNull()?.let { error ->
+                publishUpdated { it.copy(error = error.message ?: error.toString()) }
             }
-        } catch (error: RejectedExecutionException) {
-            main.post { completed(Result.failure(error)) }
+            main.post { completed(result) }
+        }
+        val failure: Exception? = synchronized(requiredWorkLock) {
+            if (closed) {
+                IllegalStateException("Ride map runtime is closed")
+            } else if (ordinaryQueued >= ORDINARY_QUEUE_CAPACITY) {
+                RejectedExecutionException("Ride map runtime queue is full")
+            } else {
+                ordinaryQueued++
+                try {
+                    worker.execute(task)
+                    null
+                } catch (error: RejectedExecutionException) {
+                    ordinaryQueued--
+                    error
+                }
+            }
+        }
+        if (failure != null) {
+            main.post { completed(Result.failure(failure)) }
+        }
+    }
+
+    private fun <T> reserveRecordingWorkOrFail(
+        mainThreadMessage: String,
+        completed: ((Result<T>) -> Unit)?,
+    ): MobileRideMapRecordingWorkPermit? {
+        val rideCore = try {
+            check(Looper.myLooper() != Looper.getMainLooper()) { mainThreadMessage }
+            synchronized(requiredWorkLock) {
+                if (closed) throw IllegalStateException("Ride map runtime is closed")
+                val currentCore = checkNotNull(core) { "Ride map is not ready" }
+                inFlightReservations++
+                currentCore
+            }
+        } catch (error: Exception) {
+            main.post { completed?.invoke(Result.failure(error)) }
+            return null
+        }
+        return try {
+            rideCore.reserveRecordingWork(1UL)
+        } catch (error: Exception) {
+            val cleanupOnCaller = synchronized(requiredWorkLock) {
+                inFlightReservations--
+                tryScheduleTerminalCloseLocked()
+            }
+            if (cleanupOnCaller) finishRejectedCloseOnCaller()
+            main.post { completed?.invoke(Result.failure(error)) }
+            null
         }
     }
 
     /**
-     * Required transport work is capacity-admitted by Rust before this handoff. Queue insertion
-     * waits off-main instead of dropping an accepted observation or allowing a terminal barrier
-     * to overtake it when the ordinary bounded executor queue is full.
+     * Required transport work is capacity-admitted by Rust before this handoff. The backing
+     * queue accepts permit-admitted work without rejecting on the ordinary 64-item bound so an
+     * accepted observation or terminal barrier preserves FIFO ordering with queued tasks.
      */
     private fun <T> enqueueRequired(
         permit: MobileRideMapRecordingWorkPermit,
@@ -419,15 +460,25 @@ class RideMapRuntime internal constructor(context: Context, private val database
                 permit.close()
             }
         }
-        try {
-            if (closed) throw IllegalStateException("Ride map runtime is closed")
-            worker.execute(task)
-        } catch (error: RejectedExecutionException) {
+        var cleanupOnCaller = false
+        val rejectedError: Exception? = synchronized(requiredWorkLock) {
+            inFlightReservations--
+            if (closed) {
+                cleanupOnCaller = tryScheduleTerminalCloseLocked()
+                IllegalStateException("Ride map runtime is closed")
+            } else {
+                try {
+                    worker.execute(task)
+                    null
+                } catch (error: Exception) {
+                    error
+                }
+            }
+        }
+        if (rejectedError != null) {
             permit.close()
-            main.post { completed(Result.failure(error)) }
-        } catch (error: Exception) {
-            permit.close()
-            main.post { completed(Result.failure(error)) }
+            if (cleanupOnCaller) finishRejectedCloseOnCaller()
+            main.post { completed(Result.failure(rejectedError)) }
         }
     }
 
@@ -455,49 +506,68 @@ class RideMapRuntime internal constructor(context: Context, private val database
             val callbacks = observers.toList()
             // Queue while the assignment lock is held so a later snapshot cannot
             // be enqueued ahead of this one. The callbacks still run on main.
-            main.post { callbacks.forEach { it(admitted) } }
+            main.post {
+                callbacks.forEach { callback ->
+                    val active = synchronized(lock) { !closed && callback in observers }
+                    if (active) callback(admitted)
+                }
+            }
+        }
+    }
+
+    private fun tryScheduleTerminalCloseLocked(): Boolean {
+        if (!closed || cleanupScheduled || inFlightReservations > 0) return false
+        cleanupScheduled = true
+        var rejected = false
+        try {
+            worker.execute { closeNativeHandles() }
+        } catch (_: RejectedExecutionException) {
+            rejected = true
+        }
+        worker.shutdown()
+        return rejected
+    }
+
+    private fun closeNativeHandles() {
+        synchronized(selectionLock) {
+            historySelection?.clearSelection()
+            historySelection?.close()
+            historySelection = null
+        }
+        core?.close()
+        database?.close()
+        core = null
+        database = null
+        databaseReady.cancel(false)
+    }
+
+    private fun finishRejectedCloseOnCaller() {
+        val terminated = try {
+            worker.awaitTermination(5, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (terminated && synchronized(requiredWorkLock) { inFlightReservations == 0 }) {
+            closeNativeHandles()
         }
     }
 
     override fun close() {
-        synchronized(requiredWorkLock) {
+        val (cleanupOnCaller, shouldAwaitWorker) = synchronized(requiredWorkLock) {
             if (closed) return
             closed = true
+            val rejected = tryScheduleTerminalCloseLocked()
+            rejected to cleanupScheduled
         }
-        var cleanupOnCaller = false
-        try {
-            worker.execute {
-                synchronized(selectionLock) {
-                    historySelection?.clearSelection()
-                    historySelection?.close()
-                    historySelection = null
-                }
-                core?.close()
-                database?.close()
-                core = null
-                database = null
-                databaseReady.cancel(false)
-            }
-        } catch (_: RejectedExecutionException) {
-            cleanupOnCaller = true
-        }
-        worker.shutdown()
         if (cleanupOnCaller) {
+            finishRejectedCloseOnCaller()
+        } else if (shouldAwaitWorker) {
             try {
                 worker.awaitTermination(5, TimeUnit.SECONDS)
-            } catch (error: InterruptedException) {
+            } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
-            synchronized(selectionLock) {
-                historySelection?.clearSelection()
-                historySelection?.close()
-                historySelection = null
-            }
-            core?.close()
-            database?.close()
-            core = null
-            database = null
-            databaseReady.cancel(false)
         }
         synchronized(lock) { observers.clear() }
     }
@@ -539,5 +609,6 @@ class RideMapRuntime internal constructor(context: Context, private val database
     companion object {
         private const val DATABASE_NAME = "ride.sqlite"
         private const val POLL_INTERVAL_MS = 25L
+        private const val ORDINARY_QUEUE_CAPACITY = 64
     }
 }

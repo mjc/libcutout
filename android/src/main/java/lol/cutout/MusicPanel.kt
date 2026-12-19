@@ -20,6 +20,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
+import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileMusicCommandDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryStatusDto
@@ -126,7 +127,7 @@ class MusicPanel(
         client.openSelectedProvider()
     }
     private var showingInlineSettings = false
-    private var observation: AutoCloseable? = client.observe(::render)
+    private var observation: AutoCloseable? = null
 
     init {
         orientation = VERTICAL
@@ -243,12 +244,13 @@ class MusicPanel(
         playerPage.addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         addView(playerPage, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        inlineSettingsPage.visibility = View.GONE
+        inlineSettingsPage.visibility = View.VISIBLE
         addView(
             ScrollView(context).apply {
                 isFillViewport = true
                 setBackgroundColor(HorizonChromeColors.CANVAS)
                 tag = "music.inline.settings"
+                visibility = View.GONE
                 addView(inlineSettingsPage, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             },
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
@@ -260,6 +262,7 @@ class MusicPanel(
     fun showInlineSettings(show: Boolean) {
         showingInlineSettings = show
         playerPage.visibility = if (show) View.GONE else View.VISIBLE
+        inlineSettingsPage.visibility = View.VISIBLE
         (inlineSettingsPage.parent as? View)?.visibility = if (show) View.VISIBLE else View.GONE
         if (show) client.refreshHistory()
     }
@@ -474,7 +477,7 @@ class MusicSettingsPanel(
         onChooseSoundCloud = onChooseSoundCloud,
         onOpenPlayer = onOpenPlayer,
     )
-    private var observation: AutoCloseable? = client.observe(::render)
+    private var observation: AutoCloseable? = null
 
     init {
         isFillViewport = true
@@ -560,6 +563,7 @@ private class MusicSettingsContent(
     }
     private val providerError = ui.text("", 13f, color = HorizonTokens.CORAL)
     private val providers = ui.column()
+    private val providerRows = linkedMapOf<MobileMusicProviderDto, ProviderRowViews>()
     private var bindingHistorySwitch = false
     private var lastActivePolicy = MobileMusicHistoryPolicyDto.HUMAN_READABLE
     private val historySwitch = Switch(context).apply {
@@ -737,7 +741,15 @@ private class MusicSettingsContent(
         }
         accessExplanation.visibility = accessAction.visibility
         // Android session control is unavailable until the user grants notification access.
-        connectAction.visibility = if (!value.listenerAccessGranted || value.spotifyDisconnectPending) View.GONE else View.VISIBLE
+        connectAction.visibility = if (
+            !value.listenerAccessGranted ||
+            value.spotifyDisconnectPending ||
+            value.selectedProvider == MobileMusicProviderDto.SOUND_CLOUD
+        ) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
         openProviderAction.text = context.getString(R.string.music_open_named_provider, value.selectedProvider.providerTitle(context))
         spotifyDisconnect.visibility = if (value.selectedProvider == MobileMusicProviderDto.SPOTIFY) View.VISIBLE else View.GONE
         spotifyDisconnect.isEnabled = !value.spotifyDisconnectPending
@@ -756,43 +768,54 @@ private class MusicSettingsContent(
             MobileMusicProviderDto.APPLE_MUSIC to context.getString(R.string.music_apple_music),
             MobileMusicProviderDto.SPOTIFY to context.getString(R.string.music_spotify),
             MobileMusicProviderDto.SOUND_CLOUD to context.getString(R.string.music_soundcloud),
-        ).forEachIndexed { index, (provider, label) ->
+        ).forEach { (provider, label) ->
             val selected = value.selectedProvider == provider
-            val row = providers.getChildAt(index) as? LinearLayout ?: LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = ui.dp(54)
-                setPadding(0, ui.dp(11), 0, ui.dp(11))
-                background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { client.selectProvider(provider) }
-                tag = when (provider) {
-                    MobileMusicProviderDto.APPLE_MUSIC -> "music.provider.apple_music"
-                    MobileMusicProviderDto.SPOTIFY -> "music.provider.spotify"
-                    MobileMusicProviderDto.SOUND_CLOUD -> "music.provider.soundcloud"
+            val rowViews = providerRows.getOrPut(provider) {
+                val icon = ui.icon(CutoutSymbol.MUSIC, HorizonChromeColors.MUTED_INK, 20)
+                val labelView = ui.text(label, 16f, false, HorizonChromeColors.INK)
+                val statusView = ui.text("", 14f, true, HorizonChromeColors.MUTED_INK)
+                val root = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = ui.dp(54)
+                    setPadding(0, ui.dp(11), 0, ui.dp(11))
+                    background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { client.selectProvider(provider) }
+                    tag = when (provider) {
+                        MobileMusicProviderDto.APPLE_MUSIC -> "music.provider.apple_music"
+                        MobileMusicProviderDto.SPOTIFY -> "music.provider.spotify"
+                        MobileMusicProviderDto.SOUND_CLOUD -> "music.provider.soundcloud"
+                    }
+                    addView(icon, LayoutParams(ui.dp(22), ui.dp(22)).apply { marginEnd = ui.dp(12) })
+                    addView(labelView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(statusView)
                 }
-            }
-            if (row.parent == null) {
-                providers.addView(row, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                providers.addView(root, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                ProviderRowViews(root, icon, labelView, statusView)
             }
             val (stateLabel, stateColor) = providerRowStatus(value, provider)
-            row.isSelected = selected
-            row.removeAllViews()
-            row.addView(
-                ui.icon(
-                    CutoutSymbol.MUSIC,
-                    if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK,
-                    20,
-                ),
-                LayoutParams(ui.dp(22), ui.dp(22)).apply { marginEnd = ui.dp(12) },
-            )
-            row.addView(
-                ui.text(label, 16f, selected, HorizonChromeColors.INK),
-                LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-            row.addView(ui.text(stateLabel, 14f, true, stateColor))
+            if (rowViews.selected != selected) {
+                rowViews.selected = selected
+                rowViews.root.isSelected = selected
+                rowViews.icon.setImageDrawable(
+                    CutoutIcon(
+                        CutoutSymbol.MUSIC,
+                        if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK,
+                    ),
+                )
+                rowViews.label.typeface = Typeface.create("sans-serif", if (selected) Typeface.BOLD else Typeface.NORMAL)
+            }
+            if (rowViews.statusLabel != stateLabel) {
+                rowViews.statusLabel = stateLabel
+                rowViews.status.text = stateLabel
+            }
+            if (rowViews.statusColor != stateColor) {
+                rowViews.statusColor = stateColor
+                rowViews.status.setTextColor(stateColor)
+            }
         }
 
         val providerSupportsHistory = value.selectedProvider != MobileMusicProviderDto.SOUND_CLOUD
@@ -836,7 +859,6 @@ private class MusicSettingsContent(
             row.setTextColor(if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.INK)
             row.isSelected = selected
             row.isEnabled = providerSupportsHistory
-            row.alpha = if (providerSupportsHistory) 1f else 0.55f
         }
         historyPolicies.isEnabled = providerSupportsHistory
         historyPolicies.alpha = if (providerSupportsHistory) 1f else 0.55f
@@ -862,6 +884,16 @@ private class MusicSettingsContent(
         historyExplanation.visibility = if (providerSupportsHistory) View.VISIBLE else View.GONE
         forgetHistory.visibility = if (value.history?.events?.isNotEmpty() == true) View.VISIBLE else View.GONE
     }
+
+    private data class ProviderRowViews(
+        val root: LinearLayout,
+        val icon: ImageView,
+        val label: TextView,
+        val status: TextView,
+        var selected: Boolean? = null,
+        var statusLabel: String? = null,
+        var statusColor: Int? = null,
+    )
 
     private data class ProviderStatusPresentation(val label: String, val color: Int)
 

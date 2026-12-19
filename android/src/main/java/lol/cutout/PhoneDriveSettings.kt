@@ -3,6 +3,7 @@ package lol.cutout
 import android.app.Dialog
 import android.content.Context
 import android.text.InputType
+import android.text.method.DigitsKeyListener
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -143,10 +144,11 @@ internal class PhoneDriveSettings(
 
     private class CurrentField(context: Context, label: Int, value: UInt, key: String) : LinearLayout(context) {
         private val separator = java.text.DecimalFormatSymbols.getInstance().decimalSeparator
-        fun amps() = field.text.toString().replace(separator, '.')
+        fun amps() = field.text.toString().replace(separator, '.').replace(',', '.')
         val field = HorizonScreenChrome.buildInputField(context, context.getString(label),
             BigDecimal.valueOf(value.toLong(), 3).stripTrailingZeros().toPlainString().replace('.', separator), "drive.$key.amps").apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            keyListener = DecimalKeyListener()
             id = View.generateViewId()
         }
 
@@ -157,6 +159,15 @@ internal class PhoneDriveSettings(
             })
             field.minimumHeight = (48 * resources.displayMetrics.density).toInt()
             addView(field)
+        }
+
+        @Suppress("DEPRECATION")
+        private class DecimalKeyListener : DigitsKeyListener(false, true) {
+            override fun getAcceptedChars(): CharArray = ACCEPTED
+
+            private companion object {
+                val ACCEPTED = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', ',')
+            }
         }
     }
 

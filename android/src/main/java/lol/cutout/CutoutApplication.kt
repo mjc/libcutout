@@ -88,10 +88,6 @@ open class CutoutApplication : Application() {
     override fun onTerminate() {
         if (locationOwner.isInitialized()) closeSafely("locations") { locations.close() }
         if (cameraOwner.isInitialized()) closeSafely("camera") { camera.close() }
-        if (musicOwner.isInitialized()) closeSafely("music") { music.close() }
-        if (soundCloudOwner.isInitialized()) closeSafely("soundCloudMusic") { soundCloudMusic.close() }
-        if (mediaAdmissionOwner.isInitialized()) closeSafely("mediaPlaybackAdmission") { mediaPlaybackAdmission.close() }
-        if (phoneAlarmOwner.isInitialized()) closeSafely("phoneAlarms") { phoneAlarms.close() }
         if (wearableBridgeOwner.isInitialized()) closeSafely("wearableBridge") { wearableBridgeOwner.value.close() }
         if (chargingOwner.isInitialized()) closeSafely("charging") { charging.close() }
         if (lightingOwner.isInitialized()) closeSafely("lighting") { lighting.close() }
@@ -113,9 +109,13 @@ open class CutoutApplication : Application() {
             if (nativeOwnersClosed) return
             nativeOwnersClosed = true
         }
+        if (phoneAlarmOwner.isInitialized()) closeSafely("phoneAlarms") { phoneAlarms.close() }
+        if (musicOwner.isInitialized()) closeSafely("music") { music.close() }
+        if (soundCloudOwner.isInitialized()) closeSafely("soundCloudMusic") { soundCloudMusic.close() }
+        if (mediaAdmissionOwner.isInitialized()) closeSafely("mediaPlaybackAdmission") { mediaPlaybackAdmission.close() }
+        if (rideOwner.isInitialized()) closeSafely("rides") { rides.close() }
         if (sessionStateOwner.isInitialized()) closeSafely("sessionState") { sessionStateOwner.value.close() }
         if (musicLifecycleOwner.isInitialized()) closeSafely("musicLifecycle") { musicLifecycleOwner.value.close() }
-        if (rideOwner.isInitialized()) closeSafely("rides") { rides.close() }
     }
 
     private inline fun closeSafely(label: String, block: () -> Unit) {

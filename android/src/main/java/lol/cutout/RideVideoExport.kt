@@ -297,7 +297,12 @@ internal class RideVideoExport(private val context: Context) {
         val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
             ?: error("Selected video height is unavailable")
         require(width > 0 && height > 0) { "Selected video dimensions are invalid" }
-        return SourceFrameSize(width, height)
+        val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        return if (kotlin.math.abs(rotation % 180) == 90) {
+            SourceFrameSize(height, width)
+        } else {
+            SourceFrameSize(width, height)
+        }
     }
 
     private fun encode(
@@ -316,6 +321,7 @@ internal class RideVideoExport(private val context: Context) {
         val codec = MediaCodec.createEncoderByType(MIME)
         var muxer: MediaMuxer? = null
         var muxerStarted = false
+        var encodedFrames = 0
         var bitmap: Bitmap? = null
         try {
             val format = MediaFormat.createVideoFormat(MIME, WIDTH, HEIGHT).apply {
@@ -331,7 +337,6 @@ internal class RideVideoExport(private val context: Context) {
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val info = MediaCodec.BufferInfo()
             var track = -1
-            var encodedFrames = 0
 
             fun drain(end: Boolean): Boolean {
                 var eos = false
@@ -396,6 +401,8 @@ internal class RideVideoExport(private val context: Context) {
                     customDraw(frame, canvas, canvasPaint)
                 }
                 val inputIndex = nextInputBuffer()
+                // Capture capacity before getInputImage; AOSP MediaImage slices lose U/V offsets from the backing buffer.
+                val inputBufferCapacity = codec.getInputBuffer(inputIndex)?.capacity()
                 val image = checkNotNull(codec.getInputImage(inputIndex)) { "Video encoder image buffer unavailable" }
                 try {
                     bitmap.getPixels(pixels, 0, WIDTH, 0, 0, WIDTH, HEIGHT)
@@ -407,7 +414,7 @@ internal class RideVideoExport(private val context: Context) {
                     image.close()
                 }
                 val timeUs = presentationTimes?.get(frame) ?: (frame.toLong() * 1_000_000L / FPS)
-                codec.queueInputBuffer(inputIndex, 0, WIDTH * HEIGHT * 3 / 2, timeUs, 0)
+                codec.queueInputBuffer(inputIndex, 0, inputBufferCapacity ?: (WIDTH * HEIGHT * 3 / 2), timeUs, 0)
                 drain(false)
                 progress(((frame + 1) * 100 / frameCount).coerceIn(0, 100))
             }
@@ -422,7 +429,9 @@ internal class RideVideoExport(private val context: Context) {
             check(encodedFrames > 0) { "Encoder produced no video frames" }
         } finally {
             try {
-                if (muxerStarted) muxer?.stop()
+                if (muxerStarted && encodedFrames > 0) {
+                    try { muxer?.stop() } catch (_: IllegalStateException) { }
+                }
             } finally {
                 try {
                     muxer?.release()
@@ -478,7 +487,11 @@ internal class RideVideoExport(private val context: Context) {
             canvas.drawText(value, 82f, y + 164f, paint)
             y += 260f
         }
-        if (gauges.route) drawRoute(canvas, paint, route, cursor)
+        if (gauges.route) {
+            val routeBottom = (y + ROUTE_MARKER_RADIUS + ROUTE_SIZE)
+                .coerceAtMost(HEIGHT - ROUTE_BOTTOM_MARGIN - ROUTE_MARKER_RADIUS)
+            drawRoute(canvas, paint, route, cursor, routeBottom)
+        }
         if (cursor.inGap) {
             paint.color = 0xFFFFD166.toInt()
             paint.textSize = 28f
@@ -512,6 +525,7 @@ internal class RideVideoExport(private val context: Context) {
         paint: Paint,
         routeSegments: List<List<Pair<Double, Double>>>,
         cursor: MobileRideDetailCursorDto,
+        routeBottom: Float,
     ) {
         val routePoints = routeSegments.flatten()
         if (routePoints.size < 2) return
@@ -523,8 +537,8 @@ internal class RideVideoExport(private val context: Context) {
         val path = Path()
         routeSegments.forEach { segment ->
             segment.forEachIndexed { index, point ->
-                val x = 460f + ((point.second - minLon) / span * 150f).toFloat()
-                val y = 1070f - ((point.first - minLat) / span * 150f).toFloat()
+                val x = ROUTE_LEFT + ((point.second - minLon) / span * ROUTE_SIZE).toFloat()
+                val y = routeBottom - ((point.first - minLat) / span * ROUTE_SIZE).toFloat()
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
         }
@@ -545,10 +559,10 @@ internal class RideVideoExport(private val context: Context) {
             latitudeE7 != null && longitudeE7 != null &&
                 rideVideoCursorMatchesRetainedPoint(latitudeE7, longitudeE7, routeSegments)
         }?.let { point ->
-            val x = 460f + ((point.second - minLon) / span * 150f).toFloat()
-            val y = 1070f - ((point.first - minLat) / span * 150f).toFloat()
+            val x = ROUTE_LEFT + ((point.second - minLon) / span * ROUTE_SIZE).toFloat()
+            val y = routeBottom - ((point.first - minLat) / span * ROUTE_SIZE).toFloat()
             paint.color = 0xFFFFD166.toInt()
-            canvas.drawCircle(x, y, 13f, paint)
+            canvas.drawCircle(x, y, ROUTE_MARKER_RADIUS, paint)
         }
     }
 
@@ -576,5 +590,9 @@ internal class RideVideoExport(private val context: Context) {
         private const val MAX_FRAME_COUNT = 450
         private const val MAX_EXTRACTED_TIMESTAMPS = 36_000
         private const val MAX_SOURCE_DIMENSION = 1_920
+        private const val ROUTE_LEFT = 460f
+        private const val ROUTE_SIZE = 150f
+        private const val ROUTE_MARKER_RADIUS = 13f
+        private const val ROUTE_BOTTOM_MARGIN = 48f
     }
 }

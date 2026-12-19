@@ -329,7 +329,7 @@ class DemoModeController(
                 val next = elapsedMs + tickIntervalMs.toULong()
                 elapsedMs = next
                 publishAt(device, next)
-                if (fakeDevice != null) {
+                if (!tickerPaused && fakeDevice === device && tickRunnable === this) {
                     handler.postDelayed(this, tickIntervalMs)
                 }
             }

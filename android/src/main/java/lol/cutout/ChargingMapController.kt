@@ -1,5 +1,6 @@
 package lol.cutout
 
+import kotlinx.coroutines.CancellationException
 import uniffi.cutout_mobile_ffi.MobileChargingFilterDto
 import uniffi.cutout_mobile_ffi.MobileChargingInputDto
 import uniffi.cutout_mobile_ffi.MobileChargingPageDto
@@ -12,6 +13,7 @@ import uniffi.cutout_mobile_ffi.MobileChargingVoteDto
 import uniffi.cutout_mobile_ffi.MobileChargingWriteReceiptDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileMapPointCursorDto
+import uniffi.cutout_mobile_ffi.RideDatabaseHandle
 import uniffi.cutout_mobile_ffi.mobileChargingVoteSelection
 
 data class ChargingMapState(
@@ -76,16 +78,25 @@ class ChargingMapController(private val client: AndroidChargingClient) {
         }
         state = state.copy(busySpotId = conflict.operationId, error = null)
         notifyChanged()
+        val requestTicket = reconciliation.beginObservation()
         client.withDatabase({ database ->
             database.resolveChargingOperation(conflict.operationId, conflict.localRevision, resolution)
+            readSpotAfterResolution(database, conflict.id)
         }) { result ->
             if (disposed) {
-                completed(result)
+                completed(result.map { Unit })
                 return@withDatabase
             }
             state = state.copy(busySpotId = null, error = result.exceptionOrNull()?.message)
-            if (result.isSuccess) loadBlockedOperations() else notifyChanged()
-            completed(result)
+            result.fold(
+                onSuccess = { readback ->
+                    applyResolution(requestTicket, conflict.id, readback)
+                    loadBlockedOperations()
+                    refreshCurrentViewport()
+                },
+                onFailure = { notifyChanged() },
+            )
+            completed(result.map { Unit })
         }
     }
 
@@ -100,19 +111,25 @@ class ChargingMapController(private val client: AndroidChargingClient) {
         }
         state = state.copy(busySpotId = conflict.operationId, error = null)
         notifyChanged()
+        val requestTicket = reconciliation.beginObservation()
         client.withDatabase({ database ->
-            database.replaceBlockedChargingOperation(conflict.operationId, conflict.localRevision, input)
+            val receipt = database.replaceBlockedChargingOperation(conflict.operationId, conflict.localRevision, input)
+            receipt to readSpotAfterResolution(database, receipt.id)
         }) { result ->
             if (disposed) {
-                completed(result)
+                completed(result.map { it.first })
                 return@withDatabase
             }
             state = state.copy(busySpotId = null, error = result.exceptionOrNull()?.message)
-            if (result.isSuccess) {
-                loadBlockedOperations()
-                refreshCurrentViewport()
-            } else notifyChanged()
-            completed(result)
+            result.fold(
+                onSuccess = { (receipt, readback) ->
+                    applyResolution(requestTicket, receipt.id, readback)
+                    loadBlockedOperations()
+                    refreshCurrentViewport()
+                },
+                onFailure = { notifyChanged() },
+            )
+            completed(result.map { it.first })
         }
     }
 
@@ -252,8 +269,10 @@ class ChargingMapController(private val client: AndroidChargingClient) {
                 return@withDatabase
             }
             state = state.copy(busySpotId = null, error = result.exceptionOrNull()?.message)
-            result.getOrNull()?.let { applyReadback(requestTicket, it) }
-            refreshCurrentViewport()
+            if (result.isSuccess) {
+                result.getOrNull()?.let { applyReadback(requestTicket, it) }
+                refreshCurrentViewport()
+            }
             notifyChanged()
             completed(result)
         }
@@ -283,10 +302,12 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             state = state.copy(busySpotId = null, error = result.exceptionOrNull()?.message)
             if (result.isSuccess) {
                 reconciliation.recordWithdrawal(spot.id, spot.localRevision)
-                selectionGeneration += 1
+                val affectsSelection = state.selected?.id == spot.id || state.loadingSelectionId == spot.id
+                if (affectsSelection) selectionGeneration += 1
                 state = state.copy(
                     spots = state.spots.filterNot { it.id == spot.id },
                     selected = state.selected?.takeUnless { it.id == spot.id },
+                    loadingSelectionId = if (affectsSelection) null else state.loadingSelectionId,
                 )
                 refreshCurrentViewport()
             }
@@ -344,6 +365,34 @@ class ChargingMapController(private val client: AndroidChargingClient) {
         )
     }
 
+    private suspend fun readSpotAfterResolution(
+        database: RideDatabaseHandle,
+        id: String,
+    ): Result<MobileChargingSpotDto?> = try {
+        Result.success(database.chargingSpot(id))
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
+    private fun applyResolution(
+        requestTicket: ULong,
+        spotId: String,
+        readback: Result<MobileChargingSpotDto?>,
+    ) {
+        val spot = readback.getOrElse { return }
+        if (spot == null) {
+            state = state.copy(
+                spots = state.spots.filterNot { it.id == spotId },
+                selected = state.selected?.takeUnless { it.id == spotId },
+            )
+            return
+        }
+        val accepted = reconciliation.reconcileResolution(requestTicket, spot) ?: return
+        applyAcceptedSpot(accepted, establishSelection = false)
+    }
+
     private fun applyReadback(
         requestTicket: ULong,
         spot: MobileChargingSpotDto,
@@ -359,6 +408,13 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             }
             return
         }
+        applyAcceptedSpot(accepted, establishSelection)
+    }
+
+    private fun applyAcceptedSpot(
+        accepted: MobileChargingSpotDto,
+        establishSelection: Boolean,
+    ) {
         val visible = when (accepted.status) {
             MobileChargingStatusDto.QUEUED, MobileChargingStatusDto.PUBLISHED -> true
             MobileChargingStatusDto.HIDDEN, MobileChargingStatusDto.WITHDRAWN, MobileChargingStatusDto.REMOVED -> false

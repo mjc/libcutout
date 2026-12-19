@@ -12,10 +12,10 @@ internal object TelemetryValueFormatting {
     fun current(context: Context, value: BatteryCurrent): String {
         fun amount(milliamps: UInt) = rideCurrentDisplay(milliamps.coerceAtMost(Int.MAX_VALUE.toUInt()).toInt()).text
         return when (value) {
-            BatteryCurrent.Zero -> amount(0u)
+            BatteryCurrent.Zero -> "${amount(0u)} A"
             is BatteryCurrent.CurrentIn -> context.getString(R.string.pack_current_in, amount(value.milliamps))
             is BatteryCurrent.CurrentOut -> context.getString(R.string.pack_current_out, amount(value.milliamps))
-            is BatteryCurrent.Unknown -> amount(value.milliamps) + " ?"
+            is BatteryCurrent.Unknown -> "${amount(value.milliamps)} A ?"
         }
     }
 

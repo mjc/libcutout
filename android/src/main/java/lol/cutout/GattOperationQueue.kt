@@ -57,8 +57,8 @@ class GattOperationQueue(
             fail("Bluetooth operation queue is full")
             return false
         }
-        operation.receipt(NativeReceipt.QUEUED)
         pending.addLast(operation)
+        operation.receipt(NativeReceipt.QUEUED)
         pump()
         return !closed
     }
@@ -109,12 +109,14 @@ class GattOperationQueue(
                 }
                 NativeStart.PENDING -> {
                     operation.receipt(NativeReceipt.SUBMITTED)
-                    cancelTimeout = timer.after(10_000) {
-                        if (active === operation) {
-                            // Android callbacks carry no request ID. Retire this GATT
-                            // rather than advancing and attributing a late callback to
-                            // another request against the same characteristic.
-                            fail("Bluetooth request timed out")
+                    if (!closed && active === operation) {
+                        cancelTimeout = timer.after(10_000) {
+                            if (!closed && active === operation) {
+                                // Android callbacks carry no request ID. Retire this GATT
+                                // rather than advancing and attributing a late callback to
+                                // another request against the same characteristic.
+                                fail("Bluetooth request timed out")
+                            }
                         }
                     }
                 }

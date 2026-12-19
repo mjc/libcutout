@@ -115,9 +115,13 @@ data class WearRideState(
                     putBoolean("hasHeadroom", data.getBoolean("hasHeadroom", false))
                     putInt("headroomPermille", data.getInt("headroomPermille", Int.MIN_VALUE))
                     data.getString("speedDisplayText")?.let { putString("speedDisplayText", it) }
+                        ?: remove("speedDisplayText")
                     data.getString("speedDisplayUnit")?.let { putString("speedDisplayUnit", it) }
+                        ?: remove("speedDisplayUnit")
                     data.getString("distanceDisplayText")?.let { putString("distanceDisplayText", it) }
+                        ?: remove("distanceDisplayText")
                     data.getString("distanceDisplayUnit")?.let { putString("distanceDisplayUnit", it) }
+                        ?: remove("distanceDisplayUnit")
                 }
                 putString("marginSeverity", data.getString("marginSeverity", SEVERITY_UNAVAILABLE))
                 putBoolean("showsWarningRing", data.getBoolean("showsWarningRing", false))

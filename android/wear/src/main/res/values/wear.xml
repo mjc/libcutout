@@ -8,5 +8,5 @@
     <string name="open_phone">Check CutOut on phone</string>
     <string name="margin">Margin</string>
     <string name="battery">Battery</string>
-    <string name="readings">%1$s. %2$s mph. Margin %3$s. Battery %4$s.</string>
+    <string name="readings">%1$s. %2$s. Margin %3$s. Battery %4$s.</string>
 </resources>

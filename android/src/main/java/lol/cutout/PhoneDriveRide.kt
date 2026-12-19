@@ -229,7 +229,13 @@ internal class PhoneDriveRide(
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val pads = controls
+        val age = (SystemClock.uptimeMillis() - event.eventTime).coerceAtLeast(0L)
+        val at = (SystemClock.elapsedRealtime() - age).coerceAtLeast(0L).toULong()
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (contacts != null) {
+                stopHeartbeat()
+                observe(MobilePhoneDriveContactsDto.Released, at)
+            }
             tracking = false
             if (activating || pending != null) {
                 cancel(MobilePhoneDriveCancelReasonDto.TOUCH_CANCELLED)
@@ -243,8 +249,6 @@ internal class PhoneDriveRide(
         }
         pads.getLocationOnScreen(origin)
         val region = pads.region(event.rawX - origin[0], event.rawY - origin[1])
-        val age = (SystemClock.uptimeMillis() - event.eventTime).coerceAtLeast(0L)
-        val at = (SystemClock.elapsedRealtime() - age).coerceAtLeast(0L).toULong()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (region == null) return super.dispatchTouchEvent(event)
@@ -252,6 +256,7 @@ internal class PhoneDriveRide(
                 val single = MobilePhoneDriveContactsDto.Single(++nextContact, region)
                 contacts = single
                 observe(single, at)
+                removeCallbacks(heartbeat)
                 postDelayed(heartbeat, HEARTBEAT_MS)
             }
             MotionEvent.ACTION_CANCEL -> {

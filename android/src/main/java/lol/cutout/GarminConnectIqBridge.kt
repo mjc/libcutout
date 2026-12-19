@@ -44,9 +44,11 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     override fun onSdkReady() {
-        ready = true
-        clearDiscoveryRetry()
-        discoverDevices()
+        discoveryHandler.post {
+            ready = true
+            clearDiscoveryRetry()
+            discoverDevices()
+        }
     }
 
     private fun discoverDevices() {
@@ -95,19 +97,23 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     override fun onSdkShutDown() {
-        ready = false
-        clearDiscoveryRetry()
-        clearRegisteredDevices()
+        discoveryHandler.post {
+            ready = false
+            clearDiscoveryRetry()
+            clearRegisteredDevices()
+        }
     }
 
     override fun onInitializeError(status: ConnectIQ.IQSdkErrorStatus) {
-        ready = false
-        clearDiscoveryRetry()
-        clearRegisteredDevices()
-        Log.i(TAG, "Connect IQ initialization failed: $status")
+        discoveryHandler.post {
+            ready = false
+            clearDiscoveryRetry()
+            clearRegisteredDevices()
+            Log.i(TAG, "Connect IQ initialization failed: $status")
+        }
     }
 
-    fun publish(presentation: BlePresentation, headroomPermille: Int?) {
+    fun publish(presentation: BlePresentation, headroomPermille: Int?, useMetricUnits: Boolean = false) {
         val connected = presentation.session?.connection?.let {
             it.readiness == MobileConnectionReadinessDto.VERIFIED &&
                 it.transport == MobileConnectionTransportStateDto.CONNECTED
@@ -148,7 +154,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             "publishedAtEpochSeconds" to ((nowEpochMs - frameAgeMs) / 1_000L),
         )
         speed?.takeIf { hasSpeed }?.let {
-            val display = rideSpeedDisplayForUnits(it.value.value.toLong(), false)
+            val display = rideSpeedDisplayForUnits(kotlin.math.abs(it.value.value.toLong()), useMetricUnits)
             message["speed"] = display.scaled / 10.0
             message["speedUnit"] = when (display.unit) {
                 MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
@@ -159,8 +165,8 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
                 MobileRideDisplayUnitDto.PERCENT -> "%"
             }
         }
-        snapshot?.tripDistance?.let {
-            val display = rideDistanceDisplayForUnits(it.value.value.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), false)
+        snapshot?.tripDistance?.takeIf { connected && frameFresh }?.let {
+            val display = rideDistanceDisplayForUnits(it.value.value.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), useMetricUnits)
             message["distance"] = display.scaled / 10.0
             message["distanceUnit"] = when (display.unit) {
                 MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
@@ -252,7 +258,11 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
                         if (application.status == IQApp.IQAppStatus.INSTALLED) {
                             devices[id] = device to application
                             sendLatestTelemetry()
-                        } else devices.remove(id)
+                        } else {
+                            devices.remove(id)
+                            unresolvedDeviceIds.add(id)
+                            scheduleDiscoveryRetry()
+                        }
                     }
                 }
                 override fun onApplicationNotInstalled(applicationId: String) {

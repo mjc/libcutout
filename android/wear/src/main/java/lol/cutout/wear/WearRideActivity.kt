@@ -244,7 +244,12 @@ private class RideDial(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        liveRide?.let { if (it.remainingLifetimeMs() == 0L) bind(it, false) }
+        liveRide?.let {
+            if (it.remainingLifetimeMs() == 0L) {
+                bind(it, false)
+                stopMotion()
+            }
+        }
         val live = liveRide != null
         val w = width.toFloat()
         val h = height.toFloat()

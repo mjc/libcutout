@@ -81,7 +81,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         }
     }
 
-    private fun publish(presentation: BlePresentation) {
+    private fun publish(presentation: BlePresentation, useMetricUnits: Boolean = false) {
         if (closed) return
         val snapshot = presentation.telemetry
         val now = SystemClock.elapsedRealtime().toULong()
@@ -123,10 +123,10 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             MobileHorizonWristMarginPolicyDto.WearBands,
         )
         val speedDisplay = speed?.takeIf { hasSpeed }?.let {
-            rideSpeedDisplayForUnits(it.value.value.toLong(), false)
+            rideSpeedDisplayForUnits(it.value.value.toLong(), useMetricUnits)
         }
         val distanceDisplay = snapshot?.tripDistance?.let {
-            rideDistanceDisplayForUnits(it.value.value.toLong(), false)
+            rideDistanceDisplayForUnits(it.value.value.toLong(), useMetricUnits)
         }
         val data = DataMap().apply {
             putString("type", "ride")
@@ -159,7 +159,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val request = PutDataMapRequest.create(RIDE_PATH).apply { dataMap.putAll(data) }
             .asPutDataRequest().setUrgent()
         dataClient.putDataItem(request)
-        garmin.publish(presentation, headroom?.toInt())
+        garmin.publish(presentation, headroom?.toInt(), useMetricUnits)
     }
 
     private fun publishAlarm(requestId: ULong, event: MobilePhoneAlarmEventDto) {

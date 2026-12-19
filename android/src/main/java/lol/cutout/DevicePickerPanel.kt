@@ -171,6 +171,7 @@ class DevicePickerPanel(
         }
     }
 
+    private var useMetricUnits: Boolean = false
     private var lastSavedRide: MobileRideRecordDto? = null
     private val lastRideSectionLabel = buildSectionHeading(appContext.getString(R.string.picker_last_saved_ride)).apply {
         visibility = View.GONE
@@ -665,6 +666,14 @@ class DevicePickerPanel(
         }
     }
 
+    /** Updates the unit system used for saved ride distance and garage odometer values. */
+    fun setUseMetricUnits(enabled: Boolean) {
+        if (useMetricUnits == enabled) return
+        useMetricUnits = enabled
+        lastSavedRide?.let(::setLastSavedRide)
+        renderGarage()
+    }
+
     /** Updates the 1-tap Last saved ride shortcut on Devices, omitting it when empty. */
     fun setLastSavedRide(ride: MobileRideRecordDto?) {
         lastSavedRide = ride
@@ -682,7 +691,7 @@ class DevicePickerPanel(
         val vehicleName = ride.associatedVehicleName?.takeIf(String::isNotBlank)
             ?: ride.candidateVehicleName?.takeIf(String::isNotBlank)
         lastRideTitle.text = if (vehicleName != null) "$recorded · $vehicleName" else recorded
-        val distanceText = RideMetricFormatting.rideDistance(appContext, ride.summary.distanceMillimetres, useMetricUnits = true)
+        val distanceText = RideMetricFormatting.rideDistance(appContext, ride.summary.distanceMillimetres, useMetricUnits = useMetricUnits)
         val durationText = when (val elapsed = ride.summary.elapsedTime) {
             is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
             is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
@@ -1726,7 +1735,7 @@ class DevicePickerPanel(
 
             val odoMm = vehicle.lastOdometerMm
             if (odoMm != null) {
-                val formattedDistance = RideMetricFormatting.rideDistance(appContext, odoMm, useMetricUnits = true)
+                val formattedDistance = RideMetricFormatting.rideDistance(appContext, odoMm, useMetricUnits = useMetricUnits)
                 odometerView.text = appContext.getString(R.string.garage_odometer, formattedDistance)
                 odometerView.visibility = View.VISIBLE
             } else {
@@ -1852,7 +1861,7 @@ class DevicePickerPanel(
                         addView(buildPairRow("Model", vehicle.displayName))
                     }
                     vehicle.lastOdometerMm?.let { odoMm ->
-                        val formattedDistance = RideMetricFormatting.rideDistance(appContext, odoMm, useMetricUnits = true)
+                        val formattedDistance = RideMetricFormatting.rideDistance(appContext, odoMm, useMetricUnits = useMetricUnits)
                         addView(buildPairRow("Odometer", formattedDistance))
                     }
                     addView(

@@ -141,6 +141,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     private var timeline: MobileRideDetailTimelineDto = MobileRideDetailTimelineDto(emptyList(), 0uL, 0u, 5_000uL)
     private var listeningEvents: List<MobileRideDetailListeningEventInputDto> = emptyList()
     private var currentCursor: MobileRideDetailCursorDto? = null
+    private var useMetricUnits: Boolean = false
     private var updatingSeekBar = false
     private var replayClock: MobileRideReplayClockHandle? = null
     private var timelineProjection: MobileRideDetailTimelineHandle? = null
@@ -339,7 +340,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         gapBadgeView.background = null
         updateLegend(timeline)
         chartView.refreshPalette()
-        currentCursor?.let(::renderReadout)
+        currentCursor?.let { renderReadout(it, useMetricUnits) }
     }
 
     private fun addMetricCell(row: LinearLayout, labelRes: Int, valueTag: String): TextView {
@@ -370,12 +371,14 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         nextTimeline: MobileRideDetailTimelineDto,
         events: List<MobileRideDetailListeningEventInputDto> = emptyList(),
         initialElapsedMs: ULong? = null,
+        useMetricUnits: Boolean = this.useMetricUnits,
     ) {
         stopReplay()
         closeReplayHandles()
         timeline = nextTimeline
         listeningEvents = events
         currentCursor = null
+        this.useMetricUnits = useMetricUnits
         createReplayHandles()
         chartView.updateTimeline(nextTimeline, effectiveDurationMs())
         updateLegend(nextTimeline)
@@ -518,11 +521,14 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             updatingSeekBar = false
         }
 
-        renderReadout(projected)
+        renderReadout(projected, useMetricUnits)
         onCursorChanged?.invoke(projected)
     }
 
-    private fun renderReadout(cursor: MobileRideDetailCursorDto) {
+    private fun renderReadout(
+        cursor: MobileRideDetailCursorDto,
+        useMetricUnits: Boolean = this.useMetricUnits,
+    ) {
         val unavailable = context.getString(R.string.unavailable)
         val gapLabel = context.getString(R.string.ride_detail_cursor_gap)
         val elapsedText = RideMetricFormatting.duration(cursor.cursorElapsedMs)
@@ -545,7 +551,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         }
 
         val speedText = cursor.speedMmPerS?.let {
-            "${RideMetricFormatting.speed(abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
+            "${RideMetricFormatting.rideSpeed(abs(it.toLong()), useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)}"
         } ?: unavailable
         speedValueView.text = speedText
         speedValueView.setTextColor(if (cursor.speedMmPerS != null) HorizonChromeColors.INK else HorizonChromeColors.MUTED_INK)
@@ -880,6 +886,7 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
     private val ui = CutoutUi(context)
     private val palette get() = analyticsPalette(ui)
     private var current: MobileRideDetailTelemetryAggregatesDto? = null
+    private var useMetricUnits: Boolean = false
     private val labelViews = mutableListOf<TextView>()
     private val hairlineViews = mutableListOf<View>()
 
@@ -977,7 +984,7 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
         for (i in 0 until labelViews.size) labelViews[i].setTextColor(activePalette.muted)
         for (i in 0 until hairlineViews.size) hairlineViews[i].setBackgroundColor(activePalette.stroke)
         intensityBar.invalidate()
-        current?.let(::setAggregates)
+        current?.let { setAggregates(it, useMetricUnits) }
     }
 
     private fun hairlineHorizontal(): View = View(context).apply {
@@ -992,14 +999,21 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
         hairlineViews += this
     }
 
-    fun setSamples(samples: List<MobileRideDetailAggregateSampleDto>) {
-        setAggregates(mobileComputeRideDetailAggregates(samples))
+    fun setSamples(
+        samples: List<MobileRideDetailAggregateSampleDto>,
+        useMetricUnits: Boolean = this.useMetricUnits,
+    ) {
+        setAggregates(mobileComputeRideDetailAggregates(samples), useMetricUnits)
     }
 
-    fun setAggregates(aggregates: MobileRideDetailTelemetryAggregatesDto) {
+    fun setAggregates(
+        aggregates: MobileRideDetailTelemetryAggregatesDto,
+        useMetricUnits: Boolean = this.useMetricUnits,
+    ) {
         current = aggregates
+        this.useMetricUnits = useMetricUnits
         val unavailable = context.getString(R.string.unavailable)
-        val speedUnit = RideMetricFormatting.speedUnit(context)
+        val speedUnit = RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)
 
         intensityBar.update(aggregates)
         val totalShares = aggregates.cruiseSharePermille.toInt() +
@@ -1035,11 +1049,11 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
 
         bind(
             maxSpeedValueView,
-            aggregates.maxSpeedMmPerS?.let { "${RideMetricFormatting.speed(abs(it).toLong())} $speedUnit" },
+            aggregates.maxSpeedMmPerS?.let { "${RideMetricFormatting.rideSpeed(abs(it).toLong(), useMetricUnits)} $speedUnit" },
         )
         bind(
             avgSpeedValueView,
-            aggregates.averageSpeedMmPerS?.let { "${RideMetricFormatting.speed(abs(it).toLong())} $speedUnit" },
+            aggregates.averageSpeedMmPerS?.let { "${RideMetricFormatting.rideSpeed(abs(it).toLong(), useMetricUnits)} $speedUnit" },
         )
         bind(
             peakPwmValueView,
@@ -1058,8 +1072,8 @@ class RideDetailAggregatesView(context: Context) : LinearLayout(context) {
         bind(
             climbDescentValueView,
             if (gainMm != null && lossMm != null) {
-                val gain = rideElevationDisplayForUnits(gainMm, useMetricUnits = false)
-                val loss = rideElevationDisplayForUnits(lossMm, useMetricUnits = false)
+                val gain = rideElevationDisplayForUnits(gainMm, useMetricUnits = useMetricUnits)
+                val loss = rideElevationDisplayForUnits(lossMm, useMetricUnits = useMetricUnits)
                 "+${gain.text} ${gain.unitSymbol} / -${loss.text} ${loss.unitSymbol}"
             } else null,
         )

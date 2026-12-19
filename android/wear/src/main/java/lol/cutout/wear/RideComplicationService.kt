@@ -26,7 +26,7 @@ class RideComplicationService : ComplicationDataSourceService() {
         val state = WearRideState.read(this)
         val start = Instant.now()
         val remaining = state.remainingLifetimeMs()
-        if (remaining == 0L) {
+        if (remaining == 0L || state.speedMmPerSecond == null || state.speedDisplayText == null) {
             listener.onComplicationData(fallbackData())
             return
         }
@@ -50,11 +50,10 @@ class RideComplicationService : ComplicationDataSourceService() {
     ).setValidTimeRange(TimeRange.ALWAYS).build()
 
     private fun speedData(state: WearRideState) = ShortTextComplicationData.Builder(
-        text = PlainComplicationText.Builder(
-            "${state.speedText()} ${state.speedUnit()}",
-        ).build(),
+        text = PlainComplicationText.Builder(state.speedText()).build(),
         contentDescription = PlainComplicationText.Builder(
-            "CutOut speed, margin ${state.marginSeverity}",
+            "CutOut speed ${state.speedText()} ${state.speedUnit()}, margin ${state.marginSeverity}",
         ).build(),
-    ).setValidTimeRange(TimeRange.ALWAYS).build()
+    ).setTitle(PlainComplicationText.Builder(state.speedUnit()).build())
+        .setValidTimeRange(TimeRange.ALWAYS).build()
 }

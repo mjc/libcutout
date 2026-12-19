@@ -262,10 +262,16 @@ class DrivetrainPanel(
                 lastLoadedDraft = draft
                 applyDraft(draft)
                 if (draft == null) applyControllerSuggestion()
+                updateStepVisibility()
+                updateEnabled()
                 applyPendingEditors()
-            }.onFailure { showFailure(it, loading = true) }
-            updateStepVisibility()
-            updateEnabled()
+                updateStepVisibility()
+                updateEnabled()
+            }.onFailure {
+                updateStepVisibility()
+                updateEnabled()
+                showFailure(it, loading = true)
+            }
         }
     }
 
@@ -336,15 +342,17 @@ class DrivetrainPanel(
                 reviewedToken = null
                 reviewedDraft = null
                 applyDraft(saved)
+                updateStepVisibility()
+                updateEnabled()
             }.onFailure { error ->
                 // Return to the editor while keeping all typed inputs intact so the user can fix the offending field.
                 reviewing = false
                 reviewedToken = null
                 reviewedDraft = null
+                updateStepVisibility()
+                updateEnabled()
                 showFailure(error, loading = false)
             }
-            updateStepVisibility()
-            updateEnabled()
         }
     }
 

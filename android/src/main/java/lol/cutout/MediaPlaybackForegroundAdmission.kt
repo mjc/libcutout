@@ -20,7 +20,9 @@ class MediaPlaybackForegroundAdmission(
     private val observers = CopyOnWriteArrayList<() -> Unit>()
     @Volatile private var state: State = State.Idle
     private var generation = 0L
+    private var sawActiveForGeneration = false
     private var deadline: Runnable? = null
+    @Volatile private var closed = false
     val hasPendingNativePlayback: Boolean get() = state != State.Idle
 
     fun observe(observer: () -> Unit): AutoCloseable {
@@ -29,11 +31,16 @@ class MediaPlaybackForegroundAdmission(
     }
 
     fun request(completed: (Result<Unit>) -> Unit) {
-        main.post {
+        runOnMain {
+            if (closed) {
+                completed(Result.failure(IllegalStateException("Audio service closed")))
+                return@runOnMain
+            }
             val previous = state
             deadline?.let(main::removeCallbacks)
             val request = ++generation
             state = State.Starting(request, completed)
+            sawActiveForGeneration = false
             if (previous is State.Starting) previous.completed(Result.failure(IllegalStateException("Playback request was replaced")))
             // Android requires a foreground service before background audio focus. This
             // deadline bounds the native startup receipt; it is not a playback-time policy.
@@ -41,6 +48,7 @@ class MediaPlaybackForegroundAdmission(
                 if (currentGeneration() == request) clear(IllegalStateException("Audio service did not start"))
             }.also { main.postDelayed(it, 4_000) }
             changed()
+            if (closed || currentGeneration() != request) return@runOnMain
             if (!startService(context)) {
                 clear(IllegalStateException("Audio service could not start"))
             }
@@ -49,21 +57,44 @@ class MediaPlaybackForegroundAdmission(
 
     /** Called only after Android accepted startForeground with the media-playback type. */
     fun foregroundReady() {
-        val pending = state as? State.Starting ?: return
-        state = State.Admitted(pending.generation)
-        deadline?.let(main::removeCallbacks)
-        deadline = null
-        pending.completed(Result.success(Unit))
+        runOnMain {
+            val pending = state as? State.Starting ?: return@runOnMain
+            state = State.Admitted(pending.generation)
+            deadline?.let(main::removeCallbacks)
+            deadline = null
+            pending.completed(Result.success(Unit))
+        }
     }
 
-    fun foregroundFailed() = clear(IllegalStateException("Audio service could not start"))
+    fun foregroundFailed() {
+        runOnMain { clear(IllegalStateException("Audio service could not start")) }
+    }
 
     /** Release the startup claim once a real player outcome replaces it. */
     fun playbackChanged(value: AndroidSoundCloudPresentation, active: Boolean) {
-        if (active) clear(null)
-        else if (value.snapshot.state in setOf(MobileSoundCloudState.PAUSED, MobileSoundCloudState.FAILED, MobileSoundCloudState.IDLE)) {
-            clear(IllegalStateException("Playback request ended"))
+        runOnMain {
+            if (state == State.Idle) return@runOnMain
+            if (active) {
+                clear(null)
+                return@runOnMain
+            }
+            when (value.snapshot.state) {
+                MobileSoundCloudState.LOADING,
+                MobileSoundCloudState.PLAYING -> sawActiveForGeneration = true
+                MobileSoundCloudState.FAILED -> clear(IllegalStateException("Playback request ended"))
+                MobileSoundCloudState.PAUSED,
+                MobileSoundCloudState.IDLE -> {
+                    if (sawActiveForGeneration) {
+                        clear(IllegalStateException("Playback request ended"))
+                    }
+                }
+            }
         }
+    }
+
+    private fun runOnMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action()
+        else main.post(action)
     }
 
     private fun currentGeneration(): Long? = when (val current = state) {
@@ -76,6 +107,7 @@ class MediaPlaybackForegroundAdmission(
         val previous = state
         if (previous == State.Idle) return
         state = State.Idle
+        sawActiveForGeneration = false
         deadline?.let(main::removeCallbacks)
         deadline = null
         if (previous is State.Starting) previous.completed(Result.failure(error ?: IllegalStateException("Playback request ended")))
@@ -83,5 +115,11 @@ class MediaPlaybackForegroundAdmission(
     }
 
     private fun changed() { observers.forEach { it() } }
-    override fun close() { main.post { clear(IllegalStateException("Audio service closed")); observers.clear() } }
+    override fun close() {
+        closed = true
+        runOnMain {
+            clear(IllegalStateException("Audio service closed"))
+            observers.clear()
+        }
+    }
 }

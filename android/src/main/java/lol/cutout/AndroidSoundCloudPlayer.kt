@@ -15,6 +15,10 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import uniffi.cutout_mobile_ffi.MobileMusicCapabilitiesDto
+import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
+import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
+import uniffi.cutout_mobile_ffi.MobileMusicSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileSoundCloudCommand
 import uniffi.cutout_mobile_ffi.MobileSoundCloudEffect
 import uniffi.cutout_mobile_ffi.MobileSoundCloudPlayer
@@ -32,6 +36,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.withLock
 
 data class AndroidSoundCloudPresentation(
     val tracks: List<MobileSoundCloudTrack> = emptyList(),
@@ -50,15 +56,19 @@ class AndroidSoundCloudPlayer(
     private val beforePlayback: ((completed: (Result<Unit>) -> Unit) -> Unit) = { it(Result.success(Unit)) },
 ) : Closeable {
     private data class HttpResult(val body: ByteArray, val status: Int, val location: String?)
+    private data class AuthToken(val header: String, val epoch: Long)
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val positionTick = object : Runnable {
         override fun run() {
             val media = player
             if (closed || media == null) return
+            val snapshot = snapshotOrNull() ?: return
             val elapsed = runCatching { (media.currentPosition / 1_000).coerceAtLeast(0) }.getOrDefault(0)
-            publish(latest.copy(snapshot = core.snapshot(), elapsedSeconds = elapsed))
-            if (media.isPlaying) main.postDelayed(this, 1_000)
+            publish(latest.copy(snapshot = snapshot, elapsedSeconds = elapsed))
+            if (!closed && player === media && runCatching { media.isPlaying }.getOrDefault(false)) {
+                main.postDelayed(this, 1_000)
+            }
         }
     }
     private val network = ThreadPoolExecutor(
@@ -68,11 +78,15 @@ class AndroidSoundCloudPlayer(
     )
     private val searchRevision = AtomicLong(0)
     private val playbackRequestRevision = AtomicLong(0)
+    // Lock order is strictly catalogueLock -> coreLock to avoid deadlocks with close().
     private val catalogueLock = Any()
+    private val coreLock = ReentrantReadWriteLock()
+    private var coreClosed = false
+    private var authEpoch = 0L
     private val observers = CopyOnWriteArrayList<(AndroidSoundCloudPresentation) -> Unit>()
     private var searchTask: Future<*>? = null
     private var streamTask: Future<*>? = null
-    private var player: MediaPlayer? = null
+    @Volatile private var player: MediaPlayer? = null
     private var activePlaybackId: ULong? = null
     private var focusRequest: AudioFocusRequest? = null
     private var foregroundRequestPlaybackId: ULong? = null
@@ -96,8 +110,9 @@ class AndroidSoundCloudPlayer(
     @Volatile var nativePlaybackActive: Boolean = false
         private set
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (closed) return@OnAudioFocusChangeListener
         when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> if (core.snapshot().state == MobileSoundCloudState.PLAYING) {
+            AudioManager.AUDIOFOCUS_GAIN -> if (snapshotOrNull()?.state == MobileSoundCloudState.PLAYING) {
                 runCatching { player?.setVolume(1f, 1f) }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> runCatching { player?.setVolume(0.2f, 0.2f) }
@@ -110,6 +125,7 @@ class AndroidSoundCloudPlayer(
     }
     private val noisyRouteReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (closed) return
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 runCatching { player?.pause() }
                 nativePlaybackActive = false
@@ -127,70 +143,108 @@ class AndroidSoundCloudPlayer(
     }
 
     fun observe(observer: (AndroidSoundCloudPresentation) -> Unit): Closeable {
+        if (closed) return Closeable {}
         observers += observer
-        main.post { if (observer in observers) observer(latest) }
+        main.post { if (!closed && observer in observers) observer(latest) }
         return Closeable { observers -= observer }
     }
 
     fun search(query: String) {
         main.post {
             if (closed) return@post
-            val revision = synchronized(catalogueLock) { searchRevision.incrementAndGet() }
+            val revision = synchronized(catalogueLock) {
+                if (closed) return@post
+                searchRevision.incrementAndGet()
+            }
             searchTask?.cancel(true)
             publish(latest.copy(isSearching = true, error = null))
             try {
                 searchTask = network.submit {
                     runCatching {
-                        val endpoint = core.searchEndpoint(query)
+                        val endpoint = withCore { it.searchEndpoint(query) }
+                            ?: error(appContext.getString(R.string.music_soundcloud_request_failed))
                         val response = authorizedRequest(endpoint)
                         check(response.status == HttpURLConnection.HTTP_OK) { appContext.getString(R.string.music_soundcloud_request_failed) }
                         synchronized(catalogueLock) {
                             if (closed || revision != searchRevision.get()) emptyList()
-                            else core.acceptCatalogue(response.body)
+                            else withCore { it.acceptCatalogue(response.body) } ?: emptyList()
                         }
                     }.onSuccess { tracks ->
                         main.post {
                             if (!closed && revision == searchRevision.get()) publish(latest.copy(tracks = tracks, isSearching = false, error = null))
                         }
-                    }.onFailure { error ->
+                    }.onFailure {
                         main.post {
                             if (!closed && revision == searchRevision.get()) publish(latest.copy(isSearching = false, error = appContext.getString(R.string.music_soundcloud_request_failed)))
                         }
                     }
                 }
-            } catch (error: RuntimeException) {
-                publish(latest.copy(isSearching = false, error = appContext.getString(R.string.music_soundcloud_request_failed)))
+            } catch (_: RuntimeException) {
+                if (!closed) publish(latest.copy(isSearching = false, error = appContext.getString(R.string.music_soundcloud_request_failed)))
             }
         }
     }
 
     fun select(track: MobileSoundCloudTrack) {
         main.post {
-            runCatching { core.select(track.urn) }
+            if (closed) return@post
+            runCatching { withCore { it.select(track.urn) } }
                 .onSuccess { effect ->
-                    publish(latest.copy(error = null))
-                    apply(effect)
+                    if (effect != null && !closed) {
+                        publish(latest.copy(error = null))
+                        apply(effect)
+                    }
                 }
-                .onFailure { publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed))) }
+                .onFailure {
+                    if (!closed) publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed)))
+                }
         }
     }
 
     fun command(command: MobileSoundCloudCommand, completed: (Result<Unit>) -> Unit = {}) {
-        main.post {
-            val result = runCatching { core.command(command) }
+        runOnMain {
+            if (closed) {
+                completed(Result.failure(IllegalStateException("SoundCloud player is closed")))
+                return@runOnMain
+            }
+            val result = runCatching {
+                withCore { it.command(command) } ?: error("SoundCloud player is closed")
+            }
             result.onSuccess { effect ->
-                publish(latest.copy(error = null))
-                apply(effect)
-            }.onFailure { error ->
-                publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed)))
+                if (!closed) {
+                    publish(latest.copy(error = null))
+                    apply(effect)
+                }
+            }.onFailure {
+                if (!closed) publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed)))
             }
             completed(result.map { Unit })
         }
     }
 
     /** Used only for compact now-playing presentation. This never enters ride history. */
-    fun musicSnapshot(): uniffi.cutout_mobile_ffi.MobileMusicSnapshotDto =
-        core.musicSnapshot(SystemClock.elapsedRealtime().toULong())
+    fun musicSnapshot(): MobileMusicSnapshotDto {
+        val now = SystemClock.elapsedRealtime().toULong()
+        if (closed) return closedMusicSnapshot(now)
+        return withCore { it.musicSnapshot(now) } ?: closedMusicSnapshot(now)
+    }
+
+    private fun closedMusicSnapshot(now: ULong): MobileMusicSnapshotDto = MobileMusicSnapshotDto(
+        provider = MobileMusicProviderDto.SOUND_CLOUD,
+        sessionId = "android-soundcloud-closed",
+        state = MobileMusicPlaybackStateDto.UNAVAILABLE,
+        item = null,
+        positionMilliseconds = null,
+        durationMilliseconds = null,
+        observedAtMs = now,
+        capabilities = MobileMusicCapabilitiesDto(
+            previous = false,
+            play = false,
+            pause = false,
+            next = false,
+            openProvider = false,
+        ),
+    )
 
     /** True only while Android's native player reports active audio output. */
     fun isNativePlaybackActive(): Boolean = nativePlaybackActive
@@ -199,7 +253,7 @@ class AndroidSoundCloudPlayer(
         if (closed) return
         when (effect) {
             MobileSoundCloudEffect.None -> {
-                if (core.snapshot().state in setOf(
+                if (snapshotOrNull()?.state in setOf(
                         MobileSoundCloudState.IDLE,
                         MobileSoundCloudState.PAUSED,
                         MobileSoundCloudState.FAILED,
@@ -216,7 +270,7 @@ class AndroidSoundCloudPlayer(
                 abandonAudioFocus()
             }
             MobileSoundCloudEffect.Play -> {
-                val id = core.snapshot().playbackId
+                val id = snapshotOrNull()?.playbackId ?: return
                 if (nativePlaybackActive && runCatching { player?.isPlaying == true }.getOrDefault(false)) return
                 playRequestedPlaybackId = id
                 ensureForegroundPlayback(id)
@@ -230,7 +284,8 @@ class AndroidSoundCloudPlayer(
                 streamTask?.cancel(true)
                 releasePlayer()
                 activePlaybackId = id
-                publish(latest.copy(snapshot = core.snapshot(), elapsedSeconds = 0, error = null))
+                val initialSnapshot = snapshotOrNull() ?: return
+                publish(latest.copy(snapshot = initialSnapshot, elapsedSeconds = 0, error = null))
                 // Claim foreground playback while the explicit selection is still in the
                 // user-visible Activity. HLS I/O and decoder preparation can take several
                 // seconds, by which time Android may reject a background service start.
@@ -240,57 +295,63 @@ class AndroidSoundCloudPlayer(
                         runCatching {
                             val streamResponse = authorizedRequest(effect.endpoint)
                             check(streamResponse.status == HttpURLConnection.HTTP_OK) { appContext.getString(R.string.music_soundcloud_request_failed) }
-                            val streamEndpoint = core.streamEndpoint(streamResponse.body)
+                            val streamEndpoint = withCore { it.streamEndpoint(streamResponse.body) }
+                                ?: error(appContext.getString(R.string.music_soundcloud_request_failed))
                             val redirect = authorizedRequest(streamEndpoint)
                             val mediaUrl = redirect.location
                                 ?.takeIf { redirect.status == HttpURLConnection.HTTP_MOVED_TEMP }
                                 ?: error(appContext.getString(R.string.music_soundcloud_invalid_response))
-                            core.streamResolved(id, mediaUrl)
+                            withCore { it.streamResolved(id, mediaUrl) }
+                                ?: error(appContext.getString(R.string.music_soundcloud_request_failed))
                         }.onSuccess { next -> main.post { if (isCurrent(id)) apply(next) } }
-                            .onFailure { error ->
+                            .onFailure {
                                 main.post {
                                     if (isCurrent(id)) {
-                                        apply(core.failed(id))
+                                        withCore { it.failed(id) }?.let(::apply)
                                         publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_request_failed)))
                                     }
                                 }
                             }
                     }
-                } catch (error: RuntimeException) {
-                    apply(core.failed(id))
-                    publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_request_failed)))
+                } catch (_: RuntimeException) {
+                    if (!closed) {
+                        withCore { it.failed(id) }?.let(::apply)
+                        publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_request_failed)))
+                    }
                 }
             }
             is MobileSoundCloudEffect.Prepare -> prepare(effect.id, effect.url)
         }
-        publish(latest.copy(snapshot = core.snapshot()))
+        snapshotOrNull()?.let { publish(latest.copy(snapshot = it)) }
     }
 
     /** Stops native audio and invalidates Rust playback when the foreground owner is lost. */
     fun onForegroundPlaybackServiceLost() {
         main.post {
             if (closed) return@post
-            val snapshot = core.snapshot()
+            val snapshot = snapshotOrNull() ?: return@post
             if (!nativePlaybackActive && snapshot.state !in setOf(
                     MobileSoundCloudState.LOADING,
                     MobileSoundCloudState.PLAYING,
                 )
             ) return@post
 
-            runCatching { core.command(MobileSoundCloudCommand.PAUSE) }
-                .onSuccess(::apply)
-                .onFailure { error -> apply(core.failed(snapshot.playbackId)) }
+            runCatching { withCore { it.command(MobileSoundCloudCommand.PAUSE) } }
+                .onSuccess { effect -> effect?.let(::apply) }
+                .onFailure { withCore { it.failed(snapshot.playbackId) }?.let(::apply) }
             runCatching { player?.pause() }
             nativePlaybackActive = false
             abandonAudioFocus()
-            publish(latest.copy(snapshot = core.snapshot(), error = appContext.getString(R.string.music_soundcloud_play_failed)))
+            snapshotOrNull()?.let {
+                publish(latest.copy(snapshot = it, error = appContext.getString(R.string.music_soundcloud_play_failed)))
+            }
         }
     }
 
     private fun ensureForegroundPlayback(id: ULong, revision: Long = playbackRequestRevision.get()) {
         if (!isCurrent(id) || revision != playbackRequestRevision.get()) return
         if (foregroundReceiptPlaybackId == id) {
-            if (playRequestedPlaybackId == id && core.snapshot().state == MobileSoundCloudState.PLAYING) {
+            if (playRequestedPlaybackId == id && snapshotOrNull()?.state == MobileSoundCloudState.PLAYING) {
                 startNativePlayback(id, revision)
             }
             return
@@ -307,7 +368,7 @@ class AndroidSoundCloudPlayer(
                         return@post
                     }
                     foregroundReceiptPlaybackId = id
-                    if (playRequestedPlaybackId == id && core.snapshot().state == MobileSoundCloudState.PLAYING) {
+                    if (playRequestedPlaybackId == id && snapshotOrNull()?.state == MobileSoundCloudState.PLAYING) {
                         startNativePlayback(id, revision)
                     }
                 }
@@ -320,7 +381,7 @@ class AndroidSoundCloudPlayer(
     private fun startNativePlayback(id: ULong, revision: Long) {
         if (!isCurrent(id) || revision != playbackRequestRevision.get() ||
             foregroundReceiptPlaybackId != id || playRequestedPlaybackId != id ||
-            core.snapshot().state != MobileSoundCloudState.PLAYING
+            snapshotOrNull()?.state != MobileSoundCloudState.PLAYING
         ) return
         if (nativePlaybackActive && runCatching { player?.isPlaying == true }.getOrDefault(false)) return
         if (!runCatching { requestAudioFocus() }.getOrDefault(false)) {
@@ -340,7 +401,7 @@ class AndroidSoundCloudPlayer(
 
     private fun failPlayback(id: ULong) {
         if (!isCurrent(id)) return
-        apply(core.failed(id))
+        withCore { it.failed(id) }?.let(::apply)
         publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed)))
     }
 
@@ -354,7 +415,7 @@ class AndroidSoundCloudPlayer(
     private fun prepare(id: ULong, streamUrl: String) {
         val uri = runCatching { Uri.parse(streamUrl) }.getOrNull()
         if (uri?.scheme != "https" || uri.host.isNullOrBlank()) {
-            apply(core.failed(id))
+            withCore { it.failed(id) }?.let(::apply)
             publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_invalid_response)))
             return
         }
@@ -367,20 +428,20 @@ class AndroidSoundCloudPlayer(
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build())
         media.setOnPreparedListener {
-            if (isCurrent(id)) apply(core.playerReady(id))
+            if (isCurrent(id)) withCore { it.playerReady(id) }?.let(::apply)
         }
         media.setOnCompletionListener {
             if (isCurrent(id)) {
                 nativePlaybackActive = false
-                runCatching { core.ended(id) }
-                    .onSuccess(::apply)
-                    .onFailure { publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed))) }
+                runCatching { withCore { it.ended(id) } }
+                    .onSuccess { effect -> effect?.let(::apply) }
+                    .onFailure { if (!closed) publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed))) }
             }
         }
         media.setOnErrorListener { _, _, _ ->
             if (isCurrent(id)) {
                 nativePlaybackActive = false
-                apply(core.failed(id))
+                withCore { it.failed(id) }?.let(::apply)
                 publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed)))
             }
             true
@@ -389,8 +450,11 @@ class AndroidSoundCloudPlayer(
             media.setDataSource(appContext, uri)
             media.prepareAsync()
         }.onFailure {
-            apply(core.failed(id))
-            publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed)))
+            if (isCurrent(id)) {
+                releasePlayer()
+                withCore { it.failed(id) }?.let(::apply)
+                publish(latest.copy(error = appContext.getString(R.string.music_soundcloud_play_failed)))
+            }
         }
     }
 
@@ -418,11 +482,21 @@ class AndroidSoundCloudPlayer(
         }
         var attempt: UByte = 0.toUByte()
         while (true) {
-            val connection = request(parsed, authorizationHeader())
+            if (closed) error(appContext.getString(R.string.music_soundcloud_request_failed))
+            val auth = authorizationHeader()
+            val connection = request(parsed, auth.header)
             try {
                 val status = connection.responseCode
                 if (status == HttpURLConnection.HTTP_UNAUTHORIZED && soundcloudUnauthorizedRetry(attempt)) {
-                    core.invalidateAuthorization()
+                    synchronized(catalogueLock) {
+                        if (!closed && auth.epoch == authEpoch) {
+                            val invalidated = withCore {
+                                it.invalidateAuthorization()
+                                true
+                            }
+                            if (invalidated == true) authEpoch++
+                        }
+                    }
                     attempt = attempt.inc()
                     continue
                 }
@@ -434,21 +508,36 @@ class AndroidSoundCloudPlayer(
         }
     }
 
-    private fun authorizationHeader(): String {
+    private fun authorizationHeader(): AuthToken {
         val now = SystemClock.elapsedRealtime().toULong()
-        return core.authorization(now) ?: run {
-            val tokenUrl = URL(core.tokenEndpoint())
-            require(tokenUrl.protocol == "https" && tokenUrl.host == "music.cutout.lol") {
-                appContext.getString(R.string.music_soundcloud_invalid_response)
+        synchronized(catalogueLock) {
+            if (closed) error(appContext.getString(R.string.music_soundcloud_authorization_failed))
+            val cached = withCore { it.authorization(now) }
+            if (cached != null) return AuthToken(cached, authEpoch)
+        }
+        val tokenUrlString = withCore { it.tokenEndpoint() }
+            ?: error(appContext.getString(R.string.music_soundcloud_authorization_failed))
+        val tokenUrl = URL(tokenUrlString)
+        require(tokenUrl.protocol == "https" && tokenUrl.host == "music.cutout.lol") {
+            appContext.getString(R.string.music_soundcloud_invalid_response)
+        }
+        val connection = request(tokenUrl, null)
+        val bytes = try {
+            val status = connection.responseCode
+            val body = readBounded(connection, MAX_RESPONSE_BYTES)
+            if (status != HttpURLConnection.HTTP_OK) error(appContext.getString(R.string.music_soundcloud_authorization_failed))
+            body
+        } finally {
+            connection.disconnect()
+        }
+        return synchronized(catalogueLock) {
+            if (closed) error(appContext.getString(R.string.music_soundcloud_authorization_failed))
+            val accepted = withCore {
+                it.acceptAuthorization(bytes, SystemClock.elapsedRealtime().toULong())
+                authEpoch++
+                it.authorization(SystemClock.elapsedRealtime().toULong())
             }
-            val connection = request(tokenUrl, null)
-            try {
-                val status = connection.responseCode
-                val bytes = readBounded(connection, MAX_RESPONSE_BYTES)
-                if (status != HttpURLConnection.HTTP_OK) error(appContext.getString(R.string.music_soundcloud_authorization_failed))
-                core.acceptAuthorization(bytes, SystemClock.elapsedRealtime().toULong())
-            } finally { connection.disconnect() }
-            core.authorization(SystemClock.elapsedRealtime().toULong())
+            accepted?.let { AuthToken(it, authEpoch) }
                 ?: error(appContext.getString(R.string.music_soundcloud_authorization_failed))
         }
     }
@@ -480,37 +569,59 @@ class AndroidSoundCloudPlayer(
         return output.toByteArray()
     }
 
-    private fun isCurrent(id: ULong) = !closed && core.snapshot().playbackId == id && activePlaybackId == id
+    private inline fun <T> withCore(block: (MobileSoundCloudPlayer) -> T): T? = coreLock.readLock().withLock {
+        if (closed || coreClosed) null else block(core)
+    }
+
+    private fun snapshotOrNull(): MobileSoundCloudSnapshot? = withCore { it.snapshot() }
+
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == main.looper) {
+            block()
+        } else {
+            main.post { block() }
+        }
+    }
+
+    private fun isCurrent(id: ULong): Boolean = !closed && snapshotOrNull()?.playbackId == id && activePlaybackId == id
 
     fun stop() {
         main.post {
-            synchronized(catalogueLock) { searchRevision.incrementAndGet() }
-            searchTask?.cancel(true)
-            streamTask?.cancel(true)
+            if (closed) return@post
+            synchronized(catalogueLock) {
+                if (closed) return@post
+                searchRevision.incrementAndGet()
+                searchTask?.cancel(true)
+                streamTask?.cancel(true)
+            }
             releasePlayer()
-            apply(core.stop())
-            publish(AndroidSoundCloudPresentation(snapshot = core.snapshot()))
+            val effect = withCore { it.stop() } ?: return@post
+            apply(effect)
+            snapshotOrNull()?.let { publish(AndroidSoundCloudPresentation(snapshot = it)) }
         }
     }
 
     private fun releasePlayer() {
         main.removeCallbacks(positionTick)
-        runCatching { player?.stop() }
-        player?.release()
+        val current = player
         player = null
         nativePlaybackActive = false
         activePlaybackId = null
+        runCatching { current?.stop() }
+        runCatching { current?.release() }
         abandonAudioFocus()
     }
 
     private fun publish(value: AndroidSoundCloudPresentation) {
+        if (closed) return
         latest = value
         publishMediaSession(value)
         onPresentation(value)
-        observers.forEach { observer -> main.post { if (observer in observers) observer(value) } }
+        observers.forEach { observer -> main.post { if (!closed && observer in observers) observer(value) } }
     }
 
     private fun publishMediaSession(value: AndroidSoundCloudPresentation) {
+        if (closed) return
         val snapshot = value.snapshot
         val track = snapshot.track
         mediaSession.isActive = track != null
@@ -540,21 +651,42 @@ class AndroidSoundCloudPlayer(
             .build())
     }
 
-    override fun close() {
-        if (closed) return
-        closed = true
-        synchronized(catalogueLock) {
-            searchRevision.incrementAndGet()
-            searchTask?.cancel(true)
-            streamTask?.cancel(true)
+    private fun closeCore() {
+        coreLock.writeLock().withLock {
+            if (coreClosed) return
+            coreClosed = true
             runCatching { core.stop() }
             core.close()
         }
-        runCatching { appContext.unregisterReceiver(noisyRouteReceiver) }
-        releasePlayer()
-        mediaSession.isActive = false
-        mediaSession.release()
+    }
+
+    override fun close() {
+        synchronized(catalogueLock) {
+            if (closed) return
+            closed = true
+            searchRevision.incrementAndGet()
+            searchTask?.cancel(true)
+            streamTask?.cancel(true)
+            searchTask = null
+            streamTask = null
+        }
+        observers.clear()
+        main.removeCallbacks(positionTick)
         network.shutdownNow()
+        runCatching { appContext.unregisterReceiver(noisyRouteReceiver) }
+        val tearDownUi: () -> Unit = {
+            releasePlayer()
+            runCatching {
+                mediaSession.isActive = false
+                mediaSession.release()
+            }
+        }
+        if (Looper.myLooper() == main.looper) {
+            tearDownUi()
+        } else {
+            main.post(tearDownUi)
+        }
+        closeCore()
     }
 
     companion object {

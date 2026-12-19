@@ -56,7 +56,7 @@ class WearRideDataService : WearableListenerService() {
     @Synchronized
     override fun onMessageReceived(messageEvent: MessageEvent) {
         if (messageEvent.path != ALARM_PATH) return
-        val data = DataMap.fromByteArray(messageEvent.data)
+        val data = runCatching { DataMap.fromByteArray(messageEvent.data) }.getOrElse { return }
         if (!data.containsKey("requestId")) return
         val session = data.getString("alarmSession") ?: return
         val requestId = data.getLong("requestId").toULong()

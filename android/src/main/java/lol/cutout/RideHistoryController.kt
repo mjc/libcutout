@@ -1,6 +1,7 @@
 package lol.cutout
 
 import android.util.Log
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
@@ -60,7 +61,7 @@ data class RideHistoryState(
 )
 
 internal fun rideIdKey(id: MobileRideIdDto): String =
-    id.bytes.joinToString("") { "%02x".format(it) }
+    id.bytes.joinToString("") { "%02x".format(Locale.ROOT, it) }
 
 internal fun toRollupInput(ride: MobileRideRecordDto): MobileRideHistoryRollupInputDto {
     val durationMs = ride.durationMilliseconds.takeIf { it > 0uL } ?: when (val elapsed = ride.summary.elapsedTime) {
@@ -267,7 +268,19 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                         selected != null -> {
                             selectionRequestEpoch.incrementAndGet()
                             runtime.clearHistorySelection()
-                            state = state.copy(selected = null, mapLayerMode = RideMapLayerMode.STANDARD)
+                            state = state.copy(
+                                selected = null,
+                                mapLayerMode = RideMapLayerMode.STANDARD,
+                                route = null,
+                                routeRideId = null,
+                                detailTimeline = null,
+                                detailAggregates = null,
+                                detailMeasurements = null,
+                                detailAnchorWallClockMs = null,
+                                musicHistory = null,
+                                musicHistoryState = null,
+                                musicError = null,
+                            )
                         }
                         preview != null -> state = state.copy(
                             listPreviewRide = retained,
@@ -340,6 +353,9 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             detailAggregates = state.detailAggregates.takeIf { retainMatchingRoute },
             detailMeasurements = state.detailMeasurements.takeIf { retainMatchingRoute },
             detailAnchorWallClockMs = state.detailAnchorWallClockMs.takeIf { retainMatchingRoute },
+            musicHistory = state.musicHistory.takeIf { retainMatchingRoute },
+            musicHistoryState = state.musicHistoryState.takeIf { retainMatchingRoute },
+            musicError = state.musicError.takeIf { retainMatchingRoute },
             error = null, loading = true)
         notifyChanged()
         runtime.withHistorySelection({ selection ->
@@ -359,6 +375,8 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             runtime.beginHistorySelectionByIdString(idString)
         } catch (error: MobileRideDatabaseException) {
             Log.w(TAG, "Failed to begin history selection for ride $idString", error)
+            state = state.copy(loading = false, error = error.message ?: "")
+            notifyChanged()
             return
         }
         state = state.copy(error = null, loading = true)
@@ -382,7 +400,14 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         if (runtime.isClosed || selectionRequestEpoch.get() != epoch) return
         result.fold(
             onSuccess = { payload ->
-                if (payload.token == 0uL || !runtime.isHistorySelectionTokenCurrent(payload.token)) return
+                if (payload.token == 0uL) {
+                    if (selectionRequestEpoch.get() == epoch) {
+                        state = state.copy(loading = false)
+                        notifyChanged()
+                    }
+                    return
+                }
+                if (!runtime.isHistorySelectionTokenCurrent(payload.token)) return
                 val bundle = payload.bundle
                 if (bundle == null) {
                     state = state.copy(loading = false)
@@ -442,16 +467,20 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             val status = db.musicHistoryState(ride.id)
             history to status
         }) { result ->
-            if (state.selected?.id?.bytes?.contentEquals(expectedRideBytes) != true) return@withDatabase
+            val matchesSelected = state.selected?.id?.bytes?.contentEquals(expectedRideBytes) == true
             result.fold(
                 onSuccess = { (history, status) ->
-                    state = state.copy(musicHistory = history, musicHistoryState = status, musicError = null)
-                    notifyChanged()
+                    if (matchesSelected) {
+                        state = state.copy(musicHistory = history, musicHistoryState = status, musicError = null)
+                        notifyChanged()
+                    }
                     completed(Result.success(Unit))
                 },
                 onFailure = { error ->
-                    state = state.copy(musicError = error.message ?: "")
-                    notifyChanged()
+                    if (matchesSelected) {
+                        state = state.copy(musicError = error.message ?: "")
+                        notifyChanged()
+                    }
                     completed(Result.failure(error))
                 },
             )
@@ -465,7 +494,9 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             listPreviewRoute = state.route.takeIf {
                 state.selected?.let { historyRouteMatchesRide(state.routeRideId?.bytes, it.id.bytes) } == true
             }, route = null, routeRideId = null, detailTimeline = null, detailAggregates = null,
-            detailMeasurements = null, detailAnchorWallClockMs = null, loading = false, error = null)
+            detailMeasurements = null, detailAnchorWallClockMs = null,
+            musicHistory = null, musicHistoryState = null, musicError = null,
+            loading = false, error = null)
         notifyChanged()
     }
 

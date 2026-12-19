@@ -164,7 +164,7 @@ class RideForegroundService : Service() {
             .setCategory(Notification.CATEGORY_SERVICE).setOnlyAlertOnce(true)
         snapshot?.liveActivityStatistics?.let { statistics ->
             val metrics = getString(R.string.ride_notification_metrics,
-                RideMetricFormatting.rideDistance(this, statistics.distanceMillimetres, useMetricUnits = true),
+                RideMetricFormatting.rideDistance(this, statistics.distanceMillimetres, useMetricUnits = useMetricUnits),
                 RideMetricFormatting.duration(statistics.durationMilliseconds))
             builder.setContentTitle(stateText).setContentText(metrics)
                 .setStyle(Notification.BigTextStyle().bigText(metrics))
@@ -199,6 +199,7 @@ class RideForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        @Volatile var useMetricUnits: Boolean = false
         private const val CHANNEL = "cutout.ride"
         private const val MEDIA_CHANNEL = "cutout.music"
         private const val NOTIFICATION = 1

@@ -36,7 +36,6 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Keeps the same immutable Rust operation alive across transport-unknown retries. */
@@ -44,20 +43,32 @@ internal class ChargingReportOperationStore<T>(
     private val create: (spotId: String, message: String) -> T,
     private val close: (T) -> Unit,
 ) : Closeable {
-    private val operations = ConcurrentHashMap<String, T>()
+    private val lock = Any()
+    private val operations = mutableMapOf<String, T>()
+    private var closed = false
 
-    fun getOrCreate(spotId: String, message: String): T =
-        operations.computeIfAbsent(spotId) { create(spotId, message) }
+    fun getOrCreate(spotId: String, message: String): T = synchronized(lock) {
+        check(!closed) { "Charging report store is closed" }
+        operations.getOrPut(spotId) { create(spotId, message) }
+    }
 
-    fun get(spotId: String): T? = operations[spotId]
+    fun get(spotId: String): T? = synchronized(lock) { operations[spotId] }
 
     fun received(spotId: String, operation: T) {
-        if (operations.remove(spotId, operation)) close(operation)
+        val removed = synchronized(lock) {
+            if (closed) return
+            if (operations[spotId] == operation) operations.remove(spotId) else null
+        }
+        if (removed != null) close(removed)
     }
 
     override fun close() {
-        operations.values.forEach(close)
-        operations.clear()
+        val toClose = synchronized(lock) {
+            if (closed) return
+            closed = true
+            operations.values.toList().also { operations.clear() }
+        }
+        toClose.forEach(close)
     }
 }
 
@@ -156,6 +167,10 @@ class AndroidChargingClient(
             main.post { completed(Result.failure(IllegalStateException("Charging client is closed"))) }
             return
         }
+        val delivered = AtomicBoolean(false)
+        fun deliver(result: Result<T>) {
+            if (delivered.compareAndSet(false, true)) main.post { completed(result) }
+        }
         try {
             val job = captureBatchScope.launch {
                 val result = try {
@@ -166,13 +181,13 @@ class AndroidChargingClient(
                 } catch (error: Exception) {
                     Result.failure(error)
                 }
-                main.post { completed(result) }
+                deliver(result)
             }
             job.invokeOnCompletion { error ->
-                if (error != null) main.post { completed(Result.failure(error)) }
+                if (error != null) deliver(Result.failure(error))
             }
         } catch (error: RejectedExecutionException) {
-            main.post { completed(Result.failure(error)) }
+            deliver(Result.failure(error))
         }
     }
 
@@ -208,11 +223,16 @@ class AndroidChargingClient(
                     null,
                     -> {
                         val step = refreshUnauthenticatedDirectory(database)
+                        val message = if (raced == ChargingCredentialRecord.RegistrationStarted) {
+                            "Registration needs an explicit retry."
+                        } else {
+                            null
+                        }
                         return publishRefresh(
                             database,
-                            MobileChargingSyncCredentialState.REGISTRATION_STARTED,
+                            credentialState(raced),
                             step,
-                            "Registration needs an explicit retry.",
+                            message,
                         )
                     }
                 }
@@ -363,13 +383,20 @@ class AndroidChargingClient(
     }
 
     fun submitReport(spotId: String, message: String, completed: (Result<MobileChargingReportReceiptDto>) -> Unit) {
-        val pending = reportOperations.getOrCreate(spotId, message)
+        if (closed) {
+            main.post { completed(Result.failure(IllegalStateException("Charging client is closed"))) }
+            return
+        }
         withDatabase({
+            check(!closed) { "Charging client is closed" }
+            val pending = reportOperations.getOrCreate(spotId, message)
             val credential = credentialForExplicitAction()
-            pending.report.submit(credential.token)
+            pending to pending.report.submit(credential.token)
         }) { result ->
-            result.onSuccess { reportOperations.received(spotId, pending) }
-            completed(result)
+            completed(result.map { (pending, receipt) ->
+                reportOperations.received(spotId, pending)
+                receipt
+            })
         }
     }
 
@@ -395,7 +422,7 @@ class AndroidChargingClient(
                 publish(ChargingClientStatus(
                     MobileChargingSyncCredentialState.DELETED,
                     result = MobileChargingSyncResult.SYNCED,
-                    lastUpdatedMilliseconds = database.chargingDirectoryLastUpdatedMs(),
+                    lastUpdatedMilliseconds = directoryTimestamp(database),
                     message = "Community account deleted.",
                 ))
                 receipt

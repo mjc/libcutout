@@ -1892,7 +1892,7 @@ class RideDashboardView(
 
             val subtitleRow = ui.row().apply { gravity = Gravity.CENTER_HORIZONTAL }
             val unit = ui.text(
-                RideMetricFormatting.speedUnit(context),
+                RideMetricFormatting.rideSpeedUnit(context, displayPreferences.useMetricUnits),
                 21f,
                 true,
                 HorizonTokens.INK,

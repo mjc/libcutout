@@ -8,6 +8,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.FileNotFoundException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -43,8 +44,14 @@ class AndroidChargingCredentials internal constructor(
 
     @Synchronized
     internal fun load(): ChargingCredentialRecord? {
-        if (!atomicFile.baseFile.exists()) return null
-        val encrypted = atomicFile.openRead().use { it.readBytes() }
+        val encrypted = try {
+            atomicFile.openRead().use { it.readBytes() }
+        } catch (error: FileNotFoundException) {
+            if (!atomicFile.baseFile.exists() && !java.io.File("${atomicFile.baseFile.path}.bak").exists()) {
+                return null
+            }
+            throw error
+        }
         return decode(cipher.decrypt(encrypted))
     }
 
@@ -135,7 +142,7 @@ class AndroidChargingCredentials internal constructor(
 private class AndroidKeystoreChargingCipher(private val alias: String) : ChargingSecretCipher {
     override fun encrypt(cleartext: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = cipher.iv
         val encrypted = cipher.doFinal(cleartext)
         return byteArrayOf(FORMAT_VERSION, iv.size.toByte()) + iv + encrypted
@@ -145,15 +152,21 @@ private class AndroidKeystoreChargingCipher(private val alias: String) : Chargin
         require(ciphertext.size > 2 && ciphertext[0] == FORMAT_VERSION) { "Invalid credential envelope" }
         val ivSize = ciphertext[1].toInt() and 0xff
         require(ivSize == GCM_IV_BYTES && ciphertext.size > 2 + ivSize) { "Invalid credential envelope" }
+        val key = existingKey() ?: error("Charging credential key is missing")
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(GCM_TAG_BITS, ciphertext.copyOfRange(2, 2 + ivSize)))
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, ciphertext.copyOfRange(2, 2 + ivSize)))
         return cipher.doFinal(ciphertext.copyOfRange(2 + ivSize, ciphertext.size))
     }
 
     @Synchronized
-    private fun key(): SecretKey {
+    private fun existingKey(): SecretKey? {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        return store.getKey(alias, null) as? SecretKey
+    }
+
+    @Synchronized
+    private fun getOrCreateKey(): SecretKey {
+        existingKey()?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(KeyGenParameterSpec.Builder(
             alias,

@@ -10,7 +10,8 @@ import uniffi.cutout_mobile_ffi.MobileSoundCloudCommand
 class SoundCloudNotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val command = MobileSoundCloudCommand.entries.firstOrNull { it.name == intent.getStringExtra(COMMAND) } ?: return
-        (context.applicationContext as CutoutApplication).existingSoundCloudMusic?.command(command)
+        val player = (context.applicationContext as? CutoutApplication)?.existingSoundCloudMusic ?: return
+        player.command(command)
     }
 
     companion object {

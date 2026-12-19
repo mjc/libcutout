@@ -71,13 +71,13 @@ class AndroidMapLocationClient(
                 }.also { handler.postDelayed(it, REQUEST_WINDOW_MS) }
             } catch (error: SecurityException) {
                 stopOnOwner()
-                main.post { onUnavailable(error.message ?: "Location permission is unavailable") }
+                main.post { if (!closed && request == generation) onUnavailable(error.message ?: "Location permission is unavailable") }
             } catch (error: IllegalArgumentException) {
                 stopOnOwner()
-                main.post { onUnavailable(error.message ?: "No location provider is enabled") }
+                main.post { if (!closed && request == generation) onUnavailable(error.message ?: "No location provider is enabled") }
             } catch (error: IllegalStateException) {
                 stopOnOwner()
-                main.post { onUnavailable(error.message ?: "Location services are unavailable") }
+                main.post { if (!closed && request == generation) onUnavailable(error.message ?: "Location services are unavailable") }
             }
         }
         return true
@@ -111,9 +111,12 @@ class AndroidMapLocationClient(
 
     private fun accept(candidate: MobileChargingLocationFixDto) {
         val now = System.currentTimeMillis() / 1_000.0
-        val old = bestFix
-        if (!mobileChargingLocationCandidateIsAccepted(old, candidate, now)) return
-        bestFix = candidate
+        synchronized(this) {
+            if (closed) return
+            val old = bestFix
+            if (!mobileChargingLocationCandidateIsAccepted(old, candidate, now)) return
+            bestFix = candidate
+        }
         main.post { if (!closed) onFix(candidate) }
     }
 
@@ -125,9 +128,11 @@ class AndroidMapLocationClient(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
-        synchronized(this) { generation++ }
+        synchronized(this) {
+            if (closed) return
+            closed = true
+            generation++
+        }
         handler.post {
             stopOnOwner()
             thread.quitSafely()

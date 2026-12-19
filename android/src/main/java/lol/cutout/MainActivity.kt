@@ -49,6 +49,7 @@ import uniffi.cutout_mobile_ffi.MobileGarageRecordOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileGarageSnapshotObservationDto
 import uniffi.cutout_mobile_ffi.MobileGarageSnapshotRecorder
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
+import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveCancelReasonDto
 import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
@@ -58,6 +59,7 @@ import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.mobileHorizonRideMode
 import uniffi.cutout_mobile_ffi.musicPlaybackTitleKey
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import uniffi.cutout_mobile_ffi.userSelectableVehicleKinds
@@ -161,7 +163,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        page = savedInstanceState?.getInt("page") ?: intent.getIntExtra("page", R.string.devices)
+        val requestedPage = savedInstanceState?.getInt("page") ?: intent.getIntExtra("page", R.string.devices)
+        page = requestedPage.takeIf { it in SUPPORTED_PAGE_IDS } ?: R.string.devices
         restoredMapUiState = savedInstanceState?.getBundle("map-ui")
         restoredPickerUiState = savedInstanceState?.getBundle("picker-ui")
         restoredPackUiState = savedInstanceState?.getBundle("pack-ui")
@@ -394,7 +397,10 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.hasExtra("page")) showPage(intent.getIntExtra("page", page))
+        if (intent.hasExtra("page")) {
+            val requestedPage = intent.getIntExtra("page", R.string.devices)
+            showPage(requestedPage.takeIf { it in SUPPORTED_PAGE_IDS } ?: R.string.devices)
+        }
     }
     override fun onResume() {
         super.onResume(); resumed = true
@@ -564,7 +570,7 @@ class MainActivity : Activity() {
     private fun showSideloadUpdateDialog(update: AndroidSideloadUpdateChecker.SideloadUpdateAvailable) {
         if (isFinishing || isDestroyed) return
         sideloadUpdateDialog?.dismiss()
-        val uploadedAt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+        val uploadedAt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
             .format(Date(update.lastModifiedMs))
         val message = update.contentLengthBytes?.let { bytes ->
             getString(
@@ -737,11 +743,13 @@ class MainActivity : Activity() {
             renderTuneContext(value)
             pack?.render(value)
             debug?.render(value)
+            phoneAlarms?.setBalanceVehicleSupported(phoneAlarmSupportsBalance(value))
         } else {
             navigation[R.string.devices]?.visibility = View.GONE
             navigation[R.string.ride]?.visibility = View.VISIBLE
             navigation[R.string.configuration]?.visibility = View.VISIBLE
         }
+        syncDisplayUnits()
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
         moreHeader?.updateSubtitle(moreHeaderSubtitle(active))
         updateNestedToolbar()
@@ -781,6 +789,8 @@ class MainActivity : Activity() {
             renderTuneContext(state.presentation)
             pack?.render(state.presentation)
             debug?.render(state.presentation)
+            phoneAlarms?.setBalanceVehicleSupported(phoneAlarmSupportsBalance(state.presentation))
+            syncDisplayUnits()
             val demoToken = state.presentation.session?.connection?.token
             if (demoToken != null) {
                 if (demoToken != activeDemoAlarmToken || activeDemoAlarmState == null) {
@@ -1066,11 +1076,22 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun syncDisplayUnits() {
+        val useMetricUnits = ride.currentDisplayPreferences().useMetricUnits
+        picker.setUseMetricUnits(useMetricUnits)
+        RideForegroundService.useMetricUnits = useMetricUnits
+    }
+
+    private fun phoneAlarmSupportsBalance(presentation: BlePresentation = activePresentation()): Boolean {
+        val kind = presentation.session?.identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
+        return mobileHorizonRideMode(kind) == MobileHorizonRideModeDto.BALANCE
+    }
+
     private fun activeDisplayVehicle(presentation: BlePresentation = activePresentation()): ActiveDisplayVehicle {
         val deviceIdentity = presentation.session?.connection?.token?.platformIdentifier
             ?: presentation.selectedVehicleIdentifier
             ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
-        val vehicleKind = presentation.session?.identity?.vehicleKind ?: MobileVehicleKindDto.ELECTRIC_UNICYCLE
+        val vehicleKind = presentation.session?.identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
         return ActiveDisplayVehicle(deviceIdentity, vehicleKind)
     }
 
@@ -1091,6 +1112,7 @@ class MainActivity : Activity() {
             onPreferencesSaved = { saved ->
                 if (demoController.isActive) {
                     ride.applyDisplayPreferences(saved)
+                    syncDisplayUnits()
                     demoController.stepBy(0uL)
                     renderTuneContext(activePresentation())
                     updateNavigation()
@@ -1100,6 +1122,7 @@ class MainActivity : Activity() {
                         failedDisplayVehicle = null
                         loadedDisplayVehicle = activeTarget
                         ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.vehicleKind)
+                        syncDisplayUnits()
                         renderTuneContext(latest)
                         updateNavigation()
                     }
@@ -1250,6 +1273,7 @@ class MainActivity : Activity() {
             }))
             R.string.phone_alarm_title -> {
                 val panel = PhoneAlarmPanel(this, app.phoneAlarms, ::requestNotifications)
+                panel.setBalanceVehicleSupported(phoneAlarmSupportsBalance())
                 phoneAlarms = panel
                 addPanel(id, ScrollView(this).apply {
                     isFillViewport = true
@@ -1366,6 +1390,7 @@ class MainActivity : Activity() {
         camera?.setActive(resumed && id == R.string.camera)
         if (id == R.string.more) renderMore()
         if (id == R.string.devices) {
+            syncDisplayUnits()
             loadRecordOnConnect()
             loadLatestSavedRide()
         }
@@ -2088,6 +2113,9 @@ class MainActivity : Activity() {
             R.string.vesc_debug, R.string.captures, R.string.more_permissions,
             R.string.setup_account_section, R.string.more_privacy_support, R.string.ride_share_privacy,
         )
+        private val SUPPORTED_PAGE_IDS = setOf(
+            R.string.devices, R.string.ride, R.string.map, R.string.configuration, R.string.more,
+        ) + nestedPages
     }
     private sealed interface GarageSyncCommand {
         data class Observe(val observation: MobileGarageSnapshotObservationDto) : GarageSyncCommand

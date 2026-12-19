@@ -39,18 +39,21 @@ class ChargeEstimateRuntime(
         val token = connection.token
         if (token == null) {
             clear()
-        } else {
-            val tokenKey = token.generation to token.platformIdentifier
-            val profile = settings?.takeIf {
-                val settingsToken = it.connection.token
-                settingsToken != null && settingsToken.generation == token.generation &&
-                    settingsToken.platformIdentifier == token.platformIdentifier
-            }?.defaultChargeProfile
-            if (configuredToken != tokenKey || configuredProfile != profile) {
-                if (profile == null) estimator.clearProfile() else estimator.configureProfile(profile)
-                configuredToken = tokenKey
-                configuredProfile = profile
+            return null
+        }
+        val tokenKey = token.generation to token.platformIdentifier
+        val profile = settings?.takeIf {
+            val settingsToken = it.connection.token
+            settingsToken != null && settingsToken.generation == token.generation &&
+                settingsToken.platformIdentifier == token.platformIdentifier
+        }?.defaultChargeProfile
+        if (configuredToken != tokenKey || configuredProfile != profile) {
+            if (configuredToken != null && configuredToken != tokenKey) {
+                estimator.clearVoltageSagModel()
             }
+            if (profile == null) estimator.clearProfile() else estimator.configureProfile(profile)
+            configuredToken = tokenKey
+            configuredProfile = profile
         }
 
         val snapshot = telemetry ?: return null
@@ -73,8 +76,11 @@ class ChargeEstimateRuntime(
     @Synchronized
     override fun close() {
         if (closed) return
-        clear()
-        estimator.close()
-        closed = true
+        try {
+            clear()
+        } finally {
+            estimator.close()
+            closed = true
+        }
     }
 }
