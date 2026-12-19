@@ -228,7 +228,7 @@ class DevicePickerPanel(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private val nearbyHeader = buildSectionHeading(appContext.getString(R.string.picker_find_another_vehicle)).apply {
+    private val nearbyHeader = buildSectionHeading(appContext.getString(R.string.picker_nearby_status)).apply {
         tag = "picker_nearby_header"
     }
     private val garageNavRow = HorizonScreenChrome.buildFlatRow(
@@ -265,18 +265,25 @@ class DevicePickerPanel(
         appContext.getString(R.string.picker_find_another_vehicle),
         tag = "picker_garage_find_another",
     ) { navigateTo(PageMode.SCAN) }.apply { visibility = View.GONE }
+    private val scanToggleButton = HorizonScreenChrome.buildSecondaryButton(
+        appContext,
+        "Stop scan",
+        tag = "picker_scan_stop",
+    ) {
+        if (lastPresentation.scanning) {
+            onStopScan()
+            if (pageMode == PageMode.SCAN) {
+                navigateTo(PageMode.DEVICES)
+            }
+        } else {
+            onScan()
+        }
+    }
     private val scanFooter = ui.column().apply {
         tag = "picker_scan_footer"
         visibility = View.GONE
         addView(
-            HorizonScreenChrome.buildSecondaryButton(
-                appContext,
-                "Stop scan",
-                tag = "picker_scan_stop",
-            ) {
-                onStopScan()
-                navigateTo(PageMode.DEVICES)
-            },
+            scanToggleButton,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = ui.dp(14)
             },
@@ -505,56 +512,6 @@ class DevicePickerPanel(
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
-        buildLastRideCard()
-        bodyContent.addView(
-            lastRideSectionLabel,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(18)
-            },
-        )
-        bodyContent.addView(
-            lastRideCard,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(4)
-            },
-        )
-
-        val garageHint = ui.text("Tap a vehicle to connect.", 12.5f, false, HorizonChromeColors.MUTED_INK)
-        garageSection.addView(
-            garageRows,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        garageSection.addView(
-            garageHint,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(8)
-            },
-        )
-        bodyContent.addView(
-            garageSection,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(4)
-            },
-        )
-        bodyContent.addView(
-            emptyGarageNote,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(12)
-            },
-        )
-        bodyContent.addView(
-            garageFindAnotherButton,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(16)
-            },
-        )
-        bodyContent.addView(
-            demoNavRow,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(4)
-            },
-        )
-
         bodyContent.addView(
             nearbyHeader,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -603,6 +560,56 @@ class DevicePickerPanel(
         bodyContent.addView(
             scanFooter,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+
+        buildLastRideCard()
+        bodyContent.addView(
+            lastRideSectionLabel,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(18)
+            },
+        )
+        bodyContent.addView(
+            lastRideCard,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(4)
+            },
+        )
+
+        val garageHint = ui.text("Tap a vehicle to connect.", 12.5f, false, HorizonChromeColors.MUTED_INK)
+        garageSection.addView(
+            garageRows,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        garageSection.addView(
+            garageHint,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(8)
+            },
+        )
+        bodyContent.addView(
+            garageSection,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(4)
+            },
+        )
+        bodyContent.addView(
+            emptyGarageNote,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(12)
+            },
+        )
+        bodyContent.addView(
+            garageFindAnotherButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(16)
+            },
+        )
+        bodyContent.addView(
+            demoNavRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(4)
+            },
         )
 
         demoProfileButtons.forEachIndexed { index, spec ->
@@ -818,6 +825,9 @@ class DevicePickerPanel(
 
     internal fun isScanningPage(): Boolean = pageMode == PageMode.SCAN
 
+    internal fun showsInlineScan(): Boolean =
+        pageMode == PageMode.DEVICES && garageVehicles.isEmpty() && lastPermitted && lastEnabled
+
     internal fun openMode(mode: PageMode) = navigateTo(mode)
 
     fun handleBack(): Boolean {
@@ -890,9 +900,7 @@ class DevicePickerPanel(
         val isGarage = pageMode == PageMode.GARAGE
         val isScan = pageMode == PageMode.SCAN
         val isDemo = pageMode == PageMode.DEMO
-        // Keep the Devices landing and Nearby scanner as separate destinations, including
-        // the first-run state with an empty garage.
-        val showInlineScanOnDevices = false
+        val showInlineScanOnDevices = isDevices && !hasGarage && lastPermitted && lastEnabled
 
         horizonHeader.setTopInset(lastTopInset)
         detailHeader.setTopInset(lastTopInset)
@@ -942,7 +950,16 @@ class DevicePickerPanel(
         } else {
             View.GONE
         }
-        scanFooter.visibility = if (isScan) View.VISIBLE else View.GONE
+        scanToggleButton.text = if (lastPresentation.scanning) {
+            "Stop scan"
+        } else {
+            appContext.getString(R.string.picker_scan_again)
+        }
+        scanFooter.visibility = if (isScan || (showInlineScanOnDevices && !lastRecoveryVisible)) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
 
         demoSection.visibility = if (isDemo) View.VISIBLE else View.GONE
     }

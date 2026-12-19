@@ -398,6 +398,98 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
         }
     }
 
+    @Test
+    fun emptyGarageDevicesShowsInlineNearbyScanWhenBluetoothIsReady() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        var scans = 0
+        var stops = 0
+        val connects = mutableListOf<String>()
+        try {
+            val panel = DevicePickerPanel(
+                context = activity,
+                onScan = { scans++ },
+                onStopScan = { stops++ },
+                onOpenSettings = {},
+                onConnect = { connects += it },
+            )
+            activity.setContentView(panel)
+            panel.setGarageVehicles(emptyList())
+
+            // When Bluetooth is blocked, keep recovery card and hide inline scan stream.
+            panel.render(BlePresentation(), permitted = false, enabled = false, hasScanned = false)
+            layoutAtPhoneSize(activity, panel)
+            assertEquals(View.VISIBLE, checkNotNull(panel.findViewWithTag<View>("picker_recovery")).visibility)
+            assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_nearby_header")).visibility)
+            assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_scan_footer")).visibility)
+
+            // With empty garage and Bluetooth ready, show inline Nearby header, spinner, live rows, and Stop scan/Scan again.
+            val nearbyId = "AA:BB:CC:DD:EE:33"
+            val candidate = mobileDiscoveryCandidateFromAdvertisement(
+                nearbyId,
+                "InMotion V14",
+                listOf(DiscoveryServiceUuid(uuidBytes("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"))),
+            )
+            panel.render(
+                BlePresentation(
+                    scanning = true,
+                    devices = listOf(NearbyPev(nearbyId, candidate.displayName, -50, true, candidate, "InMotion V14")),
+                ),
+                permitted = true,
+                enabled = true,
+                hasScanned = false,
+            )
+            layoutAtPhoneSize(activity, panel)
+
+            val garageNav = checkNotNull(panel.findViewWithTag<View>("picker_garage_nav"))
+            val scanNav = checkNotNull(panel.findViewWithTag<View>("picker_scan_nav"))
+            val nearbyHeader = checkNotNull(panel.findViewWithTag<TextView>("picker_nearby_header"))
+            val statusText = checkNotNull(panel.findViewWithTag<TextView>("picker_status_text"))
+            val spinner = checkNotNull(panel.findViewWithTag<View>("picker_spinner"))
+            val row = checkNotNull(panel.findViewWithTag<View>("picker_row:$nearbyId"))
+            val scanFooter = checkNotNull(panel.findViewWithTag<View>("picker_scan_footer"))
+            val scanToggle = checkNotNull(panel.findViewWithTag<TextView>("picker_scan_stop"))
+            val demoNav = checkNotNull(panel.findViewWithTag<View>("picker_demo_nav"))
+
+            assertEquals(View.VISIBLE, garageNav.visibility)
+            assertEquals(View.VISIBLE, scanNav.visibility)
+            assertEquals(View.VISIBLE, nearbyHeader.visibility)
+            assertEquals(activity.getString(R.string.picker_nearby_status), nearbyHeader.text.toString())
+            assertEquals(View.VISIBLE, statusText.visibility)
+            assertEquals(activity.getString(R.string.picker_status_scanning), statusText.text.toString())
+            assertEquals(View.VISIBLE, spinner.visibility)
+            assertEquals(View.VISIBLE, row.visibility)
+            assertEquals(View.VISIBLE, scanFooter.visibility)
+            assertEquals("Stop scan", scanToggle.text.toString())
+            assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_recovery")).visibility)
+            assertTrue(garageNav.top < scanNav.top)
+            assertTrue(scanNav.top < nearbyHeader.top)
+            assertTrue(nearbyHeader.top < demoNav.top)
+
+            assertTrue(row.performClick())
+            assertEquals(listOf(nearbyId), connects)
+            assertTrue(scanToggle.performClick())
+            assertEquals(1, stops)
+
+            panel.render(
+                BlePresentation(
+                    scanning = false,
+                    devices = listOf(NearbyPev(nearbyId, candidate.displayName, -50, true, candidate, "InMotion V14")),
+                ),
+                permitted = true,
+                enabled = true,
+                hasScanned = true,
+            )
+            layoutAtPhoneSize(activity, panel)
+            assertEquals(View.VISIBLE, scanFooter.visibility)
+            assertEquals(activity.getString(R.string.picker_scan_again), scanToggle.text.toString())
+            assertTrue(scanToggle.performClick())
+            assertEquals(1, scans)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     private fun layoutAtPhoneSize(activity: Activity, view: View) {
         val density = activity.resources.displayMetrics.density
         val width = (393 * density).toInt()

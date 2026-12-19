@@ -1156,7 +1156,10 @@ class MainActivity : Activity() {
     private fun loadGarageVehicles() {
         app.rides.withDatabase({ it.listGarageVehicles() }) { result ->
             result.fold(
-                onSuccess = ::applyGarageVehicles,
+                onSuccess = { vehicles ->
+                    applyGarageVehicles(vehicles)
+                    scanIfNeeded()
+                },
                 onFailure = { error ->
                     Log.w(TAG, "Failed to load garage vehicles", error)
                     if (!isFinishing && !isDestroyed) {
@@ -2293,7 +2296,8 @@ class MainActivity : Activity() {
         for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private fun scanIfNeeded() {
-        if (resumed && page == R.string.devices && picker.isScanningPage() &&
+        if (resumed && page == R.string.devices &&
+            (picker.isScanningPage() || picker.showsInlineScan()) &&
             !scanStoppedByUser && !scanned && client.hasPermissions() && client.isEnabled()
         ) {
             scanned = true
