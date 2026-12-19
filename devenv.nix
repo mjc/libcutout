@@ -342,6 +342,14 @@ in
     "python3 -m unittest discover -s tests/mobile-ffi -p 'test_runner.py'";
   tasks."build:android-tests".exec = "python3 scripts/test-mobile-ffi.py build";
   tasks."build:android-app".after = [ "build:android-tests" ];
+  tasks."build:android-release" = {
+    exec = "CUTOUT_ANDROID_SKIP_UPLOAD=1 bash scripts/publish-android-alpha.sh";
+    after = [ "build:android-tests" ];
+  };
+  tasks."deploy:android-alpha" = {
+    exec = "bash scripts/publish-android-alpha.sh";
+    after = [ "build:android-tests" ];
+  };
   tasks."test:android-device".exec = "python3 scripts/test-mobile-ffi.py device";
   tasks."test:android-emulator".exec = "python3 scripts/test-mobile-ffi.py emulator";
   tasks."test:android-ui".exec = "python3 scripts/test-mobile-ffi.py local";
