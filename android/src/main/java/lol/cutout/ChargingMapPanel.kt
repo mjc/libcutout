@@ -63,6 +63,9 @@ class ChargingMapPanel(
     private val mapView: RideMapSurface,
     private val onRequestLocation: () -> Unit,
     private val onJumpToLiveMap: () -> Unit = {},
+    private val onOpenLocationSettings: () -> Unit = {},
+    private val onEnsureLocation: ((explicitRetry: Boolean, onGranted: () -> Unit) -> Unit)? = null,
+    private val isLocationPermanentlyDenied: () -> Boolean = { false },
 ) : ScrollView(context) {
     private enum class Mode { MAP, LIST, DETAILS, EDITOR, REVIEW }
     private data class ListSignature(
@@ -98,8 +101,17 @@ class ChargingMapPanel(
     private val apricotInk = HorizonTokens.CANVAS
     private val apricotBorder = HorizonChromeColors.PEACH
     private var centerWhenFixArrives = false
+    private var locationDeniedThisSession = false
+    private var locationPermanentlyDenied = false
+    private var locationUnavailable = false
     private val locationClient = AndroidMapLocationClient(context, onFix = { fix ->
         if (active) {
+            locationDeniedThisSession = false
+            locationPermanentlyDenied = false
+            locationUnavailable = false
+            if (syncMessage == context.getString(R.string.charging_location_unavailable)) {
+                syncMessage = null
+            }
             mapView.showCurrentLocation(fix.latitudeDegrees, fix.longitudeDegrees)
             if (centerWhenFixArrives) {
                 centerWhenFixArrives = false
@@ -110,6 +122,7 @@ class ChargingMapPanel(
         }
     }, onUnavailable = {
         centerWhenFixArrives = false
+        locationUnavailable = true
         syncMessage = context.getString(R.string.charging_location_unavailable)
         render()
     })
@@ -172,6 +185,33 @@ class ChargingMapPanel(
     private val drawerRowsById = mutableMapOf<String, View>()
     private var connectorChoices: List<MobileChargingConnectorDto> = mobileChargingConnectorChoices(null)
     private val status = ui.text("", 14f, false, HorizonChromeColors.MUTED_INK)
+    private val locationRecoveryMessage = ui.text(
+        context.getString(R.string.charging_location_unavailable),
+        14f,
+        false,
+        HorizonChromeColors.MUTED_INK,
+    )
+    private val locationRecoveryAction = HorizonScreenChrome.buildActionButton(
+        context,
+        context.getString(R.string.live_map_review_permissions),
+        primary = true,
+        tag = "charging_location_recovery_primary",
+    ) {
+        if (locationPermanentlyDenied || isLocationPermanentlyDenied()) {
+            onOpenLocationSettings()
+        } else {
+            onEnsureLocation?.invoke(true) { locationClient.refresh() } ?: onRequestLocation()
+        }
+    }
+    private val locationRecoveryCard = HorizonScreenChrome.buildCard(
+        context,
+        borderColor = HorizonChromeColors.DIVIDER,
+        tag = "charging_location_recovery",
+    ).apply {
+        visibility = View.GONE
+        addView(locationRecoveryMessage, LinearLayout.LayoutParams(-1, -2))
+        addView(locationRecoveryAction, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(10) })
+    }
     private val communityActions = ui.row().apply { visibility = View.GONE }
     private val emptyAction = ui.gloveButton(context.getString(R.string.charging_empty)) { addSpot() }.apply {
         tag = "charging_empty_add"
@@ -277,6 +317,7 @@ class ChargingMapPanel(
         content.addView(recordingBanner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
         content.addView(controls)
         content.addView(page, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        statusSection.addView(locationRecoveryCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
         statusSection.addView(emptyAction, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
         statusSection.addView(status, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(6) })
         statusSection.addView(communityActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ui.dp(8) })
@@ -414,6 +455,20 @@ class ChargingMapPanel(
         mapView.showChargingSpots(emptyList(), null)
     }
 
+    fun onLocationPermissionStateChanged(deniedThisSession: Boolean, permanentlyDenied: Boolean) {
+        locationDeniedThisSession = deniedThisSession
+        locationPermanentlyDenied = permanentlyDenied
+        if (deniedThisSession || permanentlyDenied) {
+            centerWhenFixArrives = false
+        } else {
+            locationUnavailable = false
+        }
+        if (syncMessage == context.getString(R.string.charging_location_unavailable)) {
+            syncMessage = null
+        }
+        render()
+    }
+
     fun refreshLocation() { if (active) locationClient.refresh() }
 
     /** Centers on a fresh native fix, requesting the Activity's location permission when needed. */
@@ -423,8 +478,14 @@ class ChargingMapPanel(
             mapView.showCurrentLocation(fix.latitudeDegrees, fix.longitudeDegrees)
             mapView.recenter()
         } else {
-            centerWhenFixArrives = true
-            onRequestLocation()
+            onEnsureLocation?.invoke(true) {
+                centerWhenFixArrives = true
+                locationClient.refresh()
+            } ?: run {
+                centerWhenFixArrives = true
+                locationClient.refresh()
+                onRequestLocation()
+            }
         }
     }
 
@@ -584,9 +645,19 @@ class ChargingMapPanel(
         )
         mapView.showChargingPopup(null)
         val reviewCount = maxOf(client.status.pendingCount.toInt(), controller.state.blockedOperations.size)
+        val permanentlyDenied = locationPermanentlyDenied || isLocationPermanentlyDenied()
+        val showLocationRecovery = locationDeniedThisSession || permanentlyDenied ||
+            (locationUnavailable && locationClient.freshFix() == null)
+        locationRecoveryCard.visibility = if (showLocationRecovery) View.VISIBLE else View.GONE
+        if (showLocationRecovery) {
+            locationRecoveryAction.text = context.getString(
+                if (permanentlyDenied) R.string.live_map_location_settings
+                else R.string.live_map_review_permissions,
+            )
+        }
         status.text = listOfNotNull(
             controller.state.error,
-            syncMessage,
+            syncMessage.takeUnless { showLocationRecovery && it == context.getString(R.string.charging_location_unavailable) },
             controller.state.loading.takeIf { it }?.let { context.getString(R.string.charging_loading) },
         ).joinToString("\n")
         emptyAction.visibility = if (controller.state.spots.isEmpty() && !controller.state.loading &&
@@ -631,7 +702,8 @@ class ChargingMapPanel(
                 },
             )
         } else communityActions.visibility = View.GONE
-        val hasStatusItems = emptyAction.visibility == View.VISIBLE ||
+        val hasStatusItems = locationRecoveryCard.visibility == View.VISIBLE ||
+            emptyAction.visibility == View.VISIBLE ||
             status.visibility == View.VISIBLE ||
             communityActions.visibility == View.VISIBLE
         statusSection.visibility = if (hasStatusItems) View.VISIBLE else View.GONE
@@ -1537,7 +1609,7 @@ class ChargingMapPanel(
         val fix = locationClient.freshFix()
         val center = fix?.let { LatLng(it.latitudeDegrees, it.longitudeDegrees) } ?: mapView.currentMapCenter()
         if (center == null) {
-            onRequestLocation()
+            onEnsureLocation?.invoke(true) { locationClient.refresh() } ?: onRequestLocation()
             return
         }
         openEditor(null, MobileMapCoordinateDto(center.latitude, center.longitude))

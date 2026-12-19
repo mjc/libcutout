@@ -81,6 +81,7 @@ class MainActivity : Activity() {
     private var devicesReturnPage: Int? = null
     private var scanStoppedByUser = false
     private var pendingBluetoothAction: (() -> Unit)? = null
+    private var pendingLocationAction: (() -> Unit)? = null
     private var bluetoothDeniedThisSession = false
     private var bluetoothEnableDeclinedThisSession = false
     private var locationDeniedThisSession = false
@@ -523,6 +524,7 @@ class MainActivity : Activity() {
         captureImageResult = null
         rideMediaResult = null
         pendingBluetoothAction = null
+        pendingLocationAction = null
         if (::demoController.isInitialized) {
             phoneDrive.leave()
             demoController.close()
@@ -597,14 +599,23 @@ class MainActivity : Activity() {
             }
         }
         if (requestCode == LOCATION_PERMISSION) {
+            val pending = pendingLocationAction
+            pendingLocationAction = null
             val granted = grants.any { it == PackageManager.PERMISSION_GRANTED } || hasLocationPermission()
-            locationDeniedThisSession = !granted
             if (granted) {
+                locationDeniedThisSession = false
                 app.locations.refreshEnvironment()
+                map?.onLocationPermissionStateChanged(deniedThisSession = false, permanentlyDenied = false)
+                map?.refreshLocation()
+                pending?.invoke()
             } else {
+                locationDeniedThisSession = true
                 app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
+                map?.onLocationPermissionStateChanged(
+                    deniedThisSession = true,
+                    permanentlyDenied = isLocationPermissionPermanentlyDenied(),
+                )
             }
-            map?.refreshLocation()
         }
         if (requestCode == BACKGROUND_LOCATION_PERMISSION) {
             val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
@@ -681,6 +692,11 @@ class MainActivity : Activity() {
         preferences.getBoolean(BLUETOOTH_ASKED_KEY, false) &&
             !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_SCAN) &&
             !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
+
+    private fun isLocationPermissionPermanentlyDenied(): Boolean =
+        preferences.getBoolean(LOCATION_ASKED_KEY, false) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
 
     private fun showPermissionSettingsDialog(titleRes: Int, messageRes: Int) {
         if (isFinishing || isDestroyed) return
@@ -793,34 +809,63 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun ensureLocationReadyForAction(
+        explicitRetry: Boolean = false,
+        onPermanentlyDenied: () -> Unit = {
+            showPermissionSettingsDialog(
+                R.string.more_permission_location,
+                R.string.more_permissions_summary,
+            )
+        },
+        action: () -> Unit,
+    ) {
+        if (hasLocationPermission()) {
+            locationDeniedThisSession = false
+            pendingLocationAction = null
+            action()
+            return
+        }
+        if (isLocationPermissionPermanentlyDenied()) {
+            pendingLocationAction = null
+            app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
+            map?.onLocationPermissionStateChanged(
+                deniedThisSession = locationDeniedThisSession,
+                permanentlyDenied = true,
+            )
+            if (explicitRetry) onPermanentlyDenied()
+            return
+        }
+        if (!explicitRetry && locationDeniedThisSession) {
+            pendingLocationAction = null
+            app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
+            map?.onLocationPermissionStateChanged(
+                deniedThisSession = true,
+                permanentlyDenied = false,
+            )
+            return
+        }
+        pendingLocationAction = action
+        preferences.edit().putBoolean(LOCATION_ASKED_KEY, true).apply()
+        requestPermissions(
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+            LOCATION_PERMISSION,
+        )
+    }
+
     private fun requestLocation(
         explicitRetry: Boolean = false,
         allowBackgroundUpgrade: Boolean = false,
     ) {
-        val granted = hasLocationPermission()
-        if (!granted) {
-            if (!explicitRetry && locationDeniedThisSession) {
-                app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
-                return
+        if (!hasLocationPermission()) {
+            ensureLocationReadyForAction(explicitRetry = explicitRetry) {
+                app.locations.refreshEnvironment()
+                map?.refreshLocation()
+                maintainForegroundWork()
             }
-            if (preferences.getBoolean(LOCATION_ASKED_KEY, false) &&
-                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
-                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
-            ) {
-                app.locations.setAuthorizationEvidence(MobileRideMapLocationAuthorizationDto.DENIED)
-                if (explicitRetry) {
-                    showPermissionSettingsDialog(
-                        R.string.more_permission_location,
-                        R.string.more_permissions_summary,
-                    )
-                }
-                return
-            }
-            preferences.edit().putBoolean(LOCATION_ASKED_KEY, true).apply()
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_PERMISSION)
             return
         }
         locationDeniedThisSession = false
+        pendingLocationAction = null
         if (allowBackgroundUpgrade &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
@@ -1055,6 +1100,7 @@ class MainActivity : Activity() {
     private fun refreshLocationAuthorization() {
         if (hasLocationPermission()) {
             app.locations.refreshEnvironment()
+            map?.onLocationPermissionStateChanged(deniedThisSession = false, permanentlyDenied = false)
         } else {
             app.locations.setAuthorizationEvidence(
                 if (preferences.getBoolean(LOCATION_ASKED_KEY, false))
@@ -1118,7 +1164,7 @@ class MainActivity : Activity() {
 
     private fun openLastSavedRide(rideRecord: MobileRideRecordDto) {
         rideDetailReturnPage = page
-        showPage(R.string.map)
+        showPageInternal(R.string.map, allowSoundCloudRedirect = true, skipMapLocationPrompt = true)
         val mapPanel = map ?: return
         while (mapPanel.handleBack()) {}
         mapPanel.openSavedRideDetail(rideRecord)
@@ -1372,7 +1418,11 @@ class MainActivity : Activity() {
     }
     private fun showPage(requestedId: Int) = showPageInternal(requestedId, allowSoundCloudRedirect = true)
 
-    private fun showPageInternal(requestedId: Int, allowSoundCloudRedirect: Boolean) {
+    private fun showPageInternal(
+        requestedId: Int,
+        allowSoundCloudRedirect: Boolean,
+        skipMapLocationPrompt: Boolean = false,
+    ) {
         val id = if (requestedId == R.string.music && allowSoundCloudRedirect &&
             app.music.latestPresentation.selectedProvider == MobileMusicProviderDto.SOUND_CLOUD) {
             soundCloudReturnPage = musicReturnPage
@@ -1392,12 +1442,30 @@ class MainActivity : Activity() {
         }
         if (!panels.containsKey(id)) when (id) {
             R.string.map -> {
-                val panel = RideMapPanel(this, app.rides, app.charging, { requestLocation() }, ::shareRide, app.music::historyPolicyForNewRide,
+                val panel = RideMapPanel(
+                    this,
+                    app.rides,
+                    app.charging,
+                    onRequestLocation = {
+                        ensureLocationReadyForAction(explicitRetry = true) {
+                            app.locations.refreshEnvironment()
+                            map?.refreshLocation()
+                        }
+                    },
+                    onExport = ::shareRide,
+                    historyPolicyForNewRide = app.music::historyPolicyForNewRide,
                     resolveVehicleName = { identifier ->
                         latest.session?.takeIf { it.connection.token?.platformIdentifier == identifier }?.identity?.model
                             ?: latest.devices.firstOrNull { it.id == identifier }?.name
                             ?: garageVehiclesById[identifier]?.let { it.nickname?.takeIf(String::isNotBlank) ?: it.displayName }
-                    }, onOpenLocationSettings = ::openAppSettings, mapSurfaceFactory = app::createRideMapSurface)
+                    },
+                    onOpenLocationSettings = ::openAppSettings,
+                    onEnsureLocation = { explicitRetry, onGranted ->
+                        ensureLocationReadyForAction(explicitRetry = explicitRetry, action = onGranted)
+                    },
+                    isLocationPermanentlyDenied = ::isLocationPermissionPermanentlyDenied,
+                    mapSurfaceFactory = app::createRideMapSurface,
+                )
                 map = panel; addPanel(id, panel)
                 panel.setUseMetricUnits(ride.currentDisplayPreferences().useMetricUnits)
                 panel.restoreUiState(restoredMapUiState)
@@ -1616,6 +1684,12 @@ class MainActivity : Activity() {
         page = id
         panels.forEach { (panelId, panel) -> panel.visibility = if (panelId == id) View.VISIBLE else View.GONE }
         map?.setActive(id == R.string.map)
+        if (id == R.string.map && !skipMapLocationPrompt && map?.isHistoryMode != true) {
+            ensureLocationReadyForAction(explicitRetry = false, onPermanentlyDenied = {}) {
+                app.locations.refreshEnvironment()
+                map?.refreshLocation()
+            }
+        }
         lighting?.setActive(resumed && id == R.string.lighting)
         camera?.setActive(resumed && id == R.string.camera)
         if (id == R.string.more) renderMore()

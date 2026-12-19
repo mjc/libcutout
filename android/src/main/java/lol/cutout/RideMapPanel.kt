@@ -822,6 +822,8 @@ class RideMapPanel(
     },
     private val resolveVehicleName: (String) -> String? = { null },
     private val onOpenLocationSettings: () -> Unit = onRequestLocation,
+    private val onEnsureLocation: ((explicitRetry: Boolean, onGranted: () -> Unit) -> Unit)? = null,
+    private val isLocationPermanentlyDenied: () -> Boolean = { false },
     mapSurfaceFactory: (Context) -> RideMapSurface = { RideRouteMapView(it) },
 ) : LinearLayout(context) {
     private val ui = CutoutUi(context)
@@ -878,6 +880,8 @@ class RideMapPanel(
         isAccessibilityHeading = true
     }
     private val locationRecoveryBody = ui.text(context.getString(R.string.live_map_location_off_body), 14f, false, HorizonChromeColors.MUTED_INK)
+    private var locationDeniedThisSession = false
+    private var locationPermanentlyDenied = false
     private val locationReviewButton = ui.gloveButton(
         context.getString(R.string.live_map_review_permissions),
         fill = apricotFill,
@@ -885,9 +889,15 @@ class RideMapPanel(
         borderColor = apricotBorder,
         minHeightDp = 56,
     ) {
+        val availability = lastPresentation.locationAcquisition?.availability
+            ?: lastPresentation.snapshot?.locationAcquisition?.availability
         val recovery = lastPresentation.locationAcquisition?.recoveryAction
             ?: lastPresentation.snapshot?.locationAcquisition?.recoveryAction
-        if (recovery == MobileRideMapLocationRecoveryActionDto.OPEN_SETTINGS) onOpenLocationSettings() else onRequestLocation()
+        if (shouldOpenLocationSettings(availability, recovery)) {
+            onOpenLocationSettings()
+        } else {
+            onEnsureLocation?.invoke(true) { liveLocationClient.refresh() } ?: onRequestLocation()
+        }
     }.apply { tag = "ride_map_location_review_permissions" }
     private val locationHistoryButton = ui.gloveButton(
         context.getString(R.string.live_map_open_history),
@@ -954,7 +964,10 @@ class RideMapPanel(
                 liveLocationFix?.let { fix ->
                     mapView.showCurrentLocation(fix.latitudeDegrees, fix.longitudeDegrees)
                     mapView.centerOn(fix.latitudeDegrees, fix.longitudeDegrees)
-                } ?: liveLocationClient.refresh()
+                } ?: run {
+                    onEnsureLocation?.invoke(true) { liveLocationClient.refresh() }
+                        ?: liveLocationClient.refresh()
+                }
             } else mapView.recenter()
             updateCameraControl()
         }
@@ -968,6 +981,9 @@ class RideMapPanel(
         mapView,
         onRequestLocation,
         onJumpToLiveMap = { setMode(Mode.LIVE) },
+        onOpenLocationSettings = onOpenLocationSettings,
+        onEnsureLocation = onEnsureLocation,
+        isLocationPermanentlyDenied = isLocationPermanentlyDenied,
     ).apply {
         id = chargingPageId
         tag = "ride_map_charging_page"
@@ -1139,6 +1155,15 @@ class RideMapPanel(
             chargingPage.deactivate()
         }
     }
+    internal val isHistoryMode: Boolean get() = mode == Mode.HISTORY
+
+    fun onLocationPermissionStateChanged(deniedThisSession: Boolean, permanentlyDenied: Boolean) {
+        locationDeniedThisSession = deniedThisSession
+        locationPermanentlyDenied = permanentlyDenied
+        chargingPage.onLocationPermissionStateChanged(deniedThisSession, permanentlyDenied)
+        render(lastPresentation)
+    }
+
     fun refreshLocation() {
         if (!activePage) return
         when (mode) {
@@ -1542,15 +1567,20 @@ class RideMapPanel(
         val snapshotAcquisition = snapshot?.locationAcquisition
         val recovery = acquisition?.recoveryAction ?: snapshotAcquisition?.recoveryAction
         val availability = acquisition?.availability ?: snapshotAcquisition?.availability
+        if (availability == MobileRideMapAvailabilityDto.READY) {
+            locationDeniedThisSession = false
+            locationPermanentlyDenied = false
+        }
         val locationOff = availability in setOf(
             MobileRideMapAvailabilityDto.DENIED,
             MobileRideMapAvailabilityDto.RESTRICTED,
             MobileRideMapAvailabilityDto.SERVICES_DISABLED,
             MobileRideMapAvailabilityDto.PERMISSION_REQUIRED,
-        ) || (recovery != null && recovery != MobileRideMapLocationRecoveryActionDto.NONE)
+        ) || (recovery != null && recovery != MobileRideMapLocationRecoveryActionDto.NONE) ||
+            locationDeniedThisSession || locationPermanentlyDenied
         locationRecoveryCard.visibility = if (locationOff && value.ready) View.VISIBLE else View.GONE
         locationReviewButton.text = context.getString(
-            if (recovery == MobileRideMapLocationRecoveryActionDto.OPEN_SETTINGS) R.string.live_map_location_settings
+            if (shouldOpenLocationSettings(availability, recovery)) R.string.live_map_location_settings
             else R.string.live_map_review_permissions,
         )
 
@@ -1951,14 +1981,26 @@ class RideMapPanel(
                 borderWidthDp = borderDp,
                 minHeightDp = 56,
             ) {
-                if (event == MobileRideEventDto.START) onRequestLocation()
                 val completion: (Result<MobileRideMapCoreSnapshotDto>) -> Unit = { result ->
                     result.onFailure { liveStatus.text = it.message ?: context.getString(R.string.ride_map_error_title) }
                 }
                 when (event) {
-                    MobileRideEventDto.START -> runtime.startGpsRide(
-                        policy = historyPolicyForNewRide(), completed = completion,
-                    )
+                    MobileRideEventDto.START -> {
+                        val startRide = {
+                            runtime.startGpsRide(
+                                policy = historyPolicyForNewRide(), completed = completion,
+                            )
+                        }
+                        if (onEnsureLocation != null) {
+                            onEnsureLocation.invoke(true) {
+                                liveLocationClient.refresh()
+                                startRide()
+                            }
+                        } else {
+                            onRequestLocation()
+                            startRide()
+                        }
+                    }
                     MobileRideEventDto.PAUSE -> runtime.pause(completion)
                     MobileRideEventDto.RESUME -> runtime.resume(completion)
                     MobileRideEventDto.STOP -> {
@@ -1975,6 +2017,19 @@ class RideMapPanel(
                 if (addedCount > 0) { if (stacked) topMargin = ui.dp(12) else leftMargin = ui.dp(14) }
             })
             addedCount += 1
+        }
+    }
+
+    private fun shouldOpenLocationSettings(
+        availability: MobileRideMapAvailabilityDto?,
+        recovery: MobileRideMapLocationRecoveryActionDto?,
+    ): Boolean {
+        val servicesDisabled = availability == MobileRideMapAvailabilityDto.SERVICES_DISABLED
+        val permanentlyDenied = locationPermanentlyDenied || isLocationPermanentlyDenied()
+        return when {
+            servicesDisabled || permanentlyDenied -> true
+            onEnsureLocation != null -> false
+            else -> recovery == MobileRideMapLocationRecoveryActionDto.OPEN_SETTINGS
         }
     }
 
