@@ -86,6 +86,7 @@ android {
     }
     defaultConfig {
         applicationId = "lol.cutout"
+        manifestPlaceholders["appName"] = "CutOut"
         minSdk = providers.environmentVariable("CUTOUT_ANDROID_MIN_API").get().toInt()
         targetSdk = androidApi
         versionCode = 1
@@ -95,7 +96,7 @@ android {
     }
     buildTypes {
         release {
-            resValue("string", "app_name", "CutOut PEV")
+            manifestPlaceholders["appName"] = "CutOut PEV"
         }
     }
     sourceSets["main"].apply {
