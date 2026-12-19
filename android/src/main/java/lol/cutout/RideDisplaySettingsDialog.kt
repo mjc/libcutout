@@ -464,19 +464,12 @@ object RideDisplaySettingsDialog {
                 text = label
                 textSize = 15.5f
                 setTextColor(HorizonChromeColors.INK)
-                minHeight = ui.dp(52)
-                minimumHeight = ui.dp(52)
                 setPadding(0, ui.dp(10), 0, ui.dp(10))
                 tag = tagValue
                 foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-                thumbTintList = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(HorizonChromeColors.BANNER_INK, HorizonChromeColors.INK),
-                )
-                trackTintList = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(HorizonChromeColors.PEACH, SWITCH_TRACK_OFF),
-                )
+                HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
+                minHeight = ui.dp(52)
+                minimumHeight = ui.dp(52)
                 setOnCheckedChangeListener { _, checked -> onChanged(checked) }
             }
 
@@ -876,6 +869,5 @@ object RideDisplaySettingsDialog {
             setOnClickListener { onClick() }
         }
 
-    private const val SWITCH_TRACK_OFF = 0xFF50495C.toInt()
     const val DEFAULT_DEVICE_IDENTITY = "default"
 }

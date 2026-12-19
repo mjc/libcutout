@@ -28,6 +28,7 @@ import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import uniffi.cutout_mobile_ffi.MobileChargingLocationFixDto
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
@@ -980,6 +981,7 @@ class RideMapPanel(
     private val cameraPositions = mutableMapOf<Mode, CameraPosition>()
     private var historyLoaded = false
     private var activePage = false
+    private var useMetricUnits: Boolean = false
     private lateinit var closeObserver: AutoCloseable
 
     init {
@@ -1067,7 +1069,13 @@ class RideMapPanel(
     fun onHostStart() = mapView.onHostStart()
 
     fun setUseMetricUnits(enabled: Boolean) {
+        val changed = useMetricUnits != enabled
+        useMetricUnits = enabled
         historyPage.setUseMetricUnits(enabled)
+        chargingPage.setUseMetricUnits(enabled)
+        if (changed && lastPresentation.snapshot != null) {
+            render(lastPresentation)
+        }
     }
 
     fun openSavedRideDetail(ride: MobileRideRecordDto) {
@@ -1646,7 +1654,11 @@ class RideMapPanel(
         liveSummary.visibility = if (snapshot == null) View.GONE else View.VISIBLE
         if (snapshot == null) return
         val summary = snapshot.summary
-        liveMetricValues[0].text = RideMetricFormatting.distance(context, summary.distanceMeters)
+        liveMetricValues[0].text = RideMetricFormatting.rideDistance(
+            context,
+            distanceMillimetres(summary.distanceMeters),
+            useMetricUnits,
+        )
         liveMetricValues[1].text = when (val elapsed = summary.elapsedTime) {
             is MobileRideElapsedTimeDto.Complete -> duration(elapsed.durationMilliseconds)
             is MobileRideElapsedTimeDto.Partial -> "≥ ${duration(elapsed.durationMilliseconds)}"
@@ -1660,7 +1672,7 @@ class RideMapPanel(
         val speed = snapshot.liveSpeed
         liveMetricLabels[3].text = if (speed.source == MobileRideMapSpeedSourceDto.PHONE_GPS) ui.label("euc.metric.gps_speed") else context.getString(R.string.speed)
         liveMetricValues[3].text = if (speed.source == MobileRideMapSpeedSourceDto.UNAVAILABLE) "—" else
-            "${RideMetricFormatting.speed(speed.millimetresPerSecond.toLong())} ${RideMetricFormatting.speedUnit(context)}"
+            "${RideMetricFormatting.rideSpeed(speed.millimetresPerSecond.toLong(), useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)}"
         liveVehicle.text = snapshot.associatedVehicle?.let { resolveVehicleName(it)?.takeIf(String::isNotBlank)
             ?: context.getString(R.string.ride_map_vehicle_name_unavailable) } ?: context.getString(R.string.ride_map_gps_only)
         liveVehicle.setTextColor(when (snapshot.telemetryState) {
@@ -1680,6 +1692,9 @@ class RideMapPanel(
         liveMetricLabels[1].visibility = View.GONE
         liveStatus.text = "${liveStatus.text} · ${liveVehicle.text}"
     }
+
+    private fun distanceMillimetres(meters: Double): Long =
+        if (meters.isFinite()) (meters * 1_000.0).roundToLong().coerceAtLeast(0L) else 0L
 
     private fun duration(milliseconds: ULong): String = RideMetricFormatting.duration(milliseconds)
 
@@ -1725,9 +1740,13 @@ class RideMapPanel(
         val vehicleText = snapshot.associatedVehicle?.let {
             resolveVehicleName(it)?.takeIf(String::isNotBlank) ?: context.getString(R.string.ride_map_vehicle_name_unavailable)
         } ?: context.getString(R.string.ride_map_gps_only)
-        val distanceText = RideMetricFormatting.distance(context, snapshot.summary.distanceMeters)
+        val distanceText = RideMetricFormatting.rideDistance(
+            context,
+            distanceMillimetres(snapshot.summary.distanceMeters),
+            useMetricUnits,
+        )
         val elapsedText = formatSnapshotElapsed(snapshot)
-        val climbText = stoppedRideElevationGainMm?.let(::formatElevationFeet) ?: context.getString(R.string.unavailable)
+        val climbText = stoppedRideElevationGainMm?.let { formatElevationFeet(it, useMetricUnits) } ?: context.getString(R.string.unavailable)
         if (showFinishReview) {
             finishReviewSubtitle.text = vehicleText
             finishDistanceValue.text = distanceText
@@ -1805,14 +1824,22 @@ class RideMapPanel(
         })
         body.addView(ui.text(vehicleText, 13f, false, HorizonChromeColors.MUTED_INK), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(4) })
         if (snapshot != null) {
-            val distVal = ui.text(RideMetricFormatting.distance(context, snapshot.summary.distanceMeters), 18f, true).apply {
+            val distVal = ui.text(
+                RideMetricFormatting.rideDistance(
+                    context,
+                    distanceMillimetres(snapshot.summary.distanceMeters),
+                    useMetricUnits,
+                ),
+                18f,
+                true,
+            ).apply {
                 fontFeatureSettings = "tnum"
             }
             val timeVal = ui.text(formatSnapshotElapsed(snapshot), 18f, true).apply {
                 fontFeatureSettings = "tnum"
             }
             val climbVal = ui.text(
-                stoppedRideElevationGainMm?.let(::formatElevationFeet) ?: context.getString(R.string.unavailable),
+                stoppedRideElevationGainMm?.let { formatElevationFeet(it, useMetricUnits) } ?: context.getString(R.string.unavailable),
                 18f,
                 true,
             ).apply { fontFeatureSettings = "tnum" }

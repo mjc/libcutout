@@ -132,6 +132,11 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
         render(BlePresentation())
     }
 
+    /** Extends the header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        header.setTopInset(px)
+    }
+
     fun render(presentation: BlePresentation) {
         val session = presentation.session
         val snapshot = presentation.telemetry.takeIf {

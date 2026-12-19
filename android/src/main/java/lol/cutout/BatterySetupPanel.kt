@@ -1,7 +1,6 @@
 package lol.cutout
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -115,14 +114,7 @@ class BatterySetupPanel(
     private val estimatorToggle = Switch(context).apply {
         tag = "battery.estimator.toggle"
         contentDescription = context.getString(R.string.battery_estimator_title)
-        thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(HorizonChromeColors.BANNER_INK, HorizonChromeColors.INK),
-        )
-        trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.INPUT_BORDER),
-        )
+        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
     }
     private val estimatorOffHint = ui.text(
         context.getString(R.string.battery_estimator_off_hint),
@@ -232,20 +224,23 @@ class BatterySetupPanel(
     private val currentSourceHeader = ui.text(label("battery.setup.source", "Battery source"), 14f, color = ui.muted)
     private val seriesHeader = ui.text(label("battery.setup.series", "BMS-reported series cells"), 15f, true)
 
+    private var lastTopInset = 0
+    private val header = HorizonScreenChrome.buildHeader(
+        context,
+        label("battery.setup.title", "Battery capacity"),
+        "",
+        HorizonHeaderStyle.DETAIL,
+        onBack = ::cancelDraftAndClose,
+    )
+
     init {
         orientation = VERTICAL
         tag = "battery.setup.editor"
-        val header = HorizonScreenChrome.buildHeader(
-            context,
-            label("battery.setup.title", "Battery capacity"),
-            "",
-            HorizonHeaderStyle.DETAIL,
-            onBack = ::cancelDraftAndClose,
-        )
         header.findViewWithTag<View>("nested.back")?.apply {
             tag = "battery.setup.back"
             contentDescription = context.getString(R.string.back)
         }
+        header.setTopInset(lastTopInset)
         addView(header)
 
         val content = ui.column().apply {
@@ -281,6 +276,14 @@ class BatterySetupPanel(
         content.addView(status)
         addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         wireEstimatorListeners()
+    }
+
+    /** Extends the detail header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        header.setTopInset(safePx)
     }
 
     fun bind(

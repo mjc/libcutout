@@ -153,6 +153,13 @@ internal class RideRoutePrivacyPanel(
     private val onBack: () -> Unit,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
+    private val header = HorizonScreenChrome.buildHeader(
+        context,
+        context.getString(R.string.ride_share_privacy_title),
+        "",
+        HorizonHeaderStyle.DETAIL,
+        onBack,
+    )
     private val preferences = RideRoutePrivacyPreferences(context)
     private val choices = RadioGroup(context).apply { orientation = RadioGroup.VERTICAL }
 
@@ -160,18 +167,12 @@ internal class RideRoutePrivacyPanel(
         tag = "route_privacy.screen"
         isFillViewport = true
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        val page = ui.column().apply { setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28)) }
+        val page = ui.column().apply { setPadding(0, 0, 0, ui.dp(28)) }
         addView(page)
-        page.addView(HorizonScreenChrome.buildHeader(
-            context,
-            context.getString(R.string.ride_share_privacy_title),
-            "",
-            HorizonHeaderStyle.DETAIL,
-            onBack,
-        ).apply {
-            layoutParams = LayoutParams(-1, -2).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
-        })
-        page.addView(ui.text(context.getString(R.string.ride_share_privacy_description), 14f, false, HorizonChromeColors.MUTED_INK), spaced())
+        page.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val body = ui.column().apply { setPadding(ui.dp(20), 0, ui.dp(20), 0) }
+        page.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        body.addView(ui.text(context.getString(R.string.ride_share_privacy_description), 14f, false, HorizonChromeColors.MUTED_INK), spaced())
         preferences.radiiMeters.forEach { radius ->
             choices.addView(RadioButton(context).apply {
                 id = View.generateViewId()
@@ -191,12 +192,17 @@ internal class RideRoutePrivacyPanel(
                 }
         }
         choices.tag = "route_privacy.radius_choices"
-        page.addView(choices, spaced())
-        page.addView(HorizonScreenChrome.buildInfoBox(
+        body.addView(choices, spaced())
+        body.addView(HorizonScreenChrome.buildInfoBox(
             context,
             context.getString(R.string.ride_share_privacy_default_note),
             "route_privacy.default_note",
         ), spaced())
+    }
+
+    /** Extends the header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        header.setTopInset(px)
     }
 
     private fun spaced() = LayoutParams(-1, -2).apply { topMargin = ui.dp(12) }

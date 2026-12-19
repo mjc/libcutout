@@ -159,6 +159,8 @@ class DiagnosticCapturePanel(
 
     private val ui = CutoutUi(context)
     private val content = ui.column()
+    private var lastTopInset = 0
+    private val activeHeaders = mutableListOf<HorizonScreenHeaderView>()
     private val renderHandler = Handler(Looper.getMainLooper())
     private val queuedRender = Runnable { render(fromObserver = true) }
     private var captureState = bluetooth.diagnostics.current()
@@ -301,6 +303,20 @@ class DiagnosticCapturePanel(
         refresh()
     }
 
+    /** Extends all rendered screen header backdrops into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        activeHeaders.forEach { it.setTopInset(safePx) }
+    }
+
+    private fun trackHeader(header: HorizonScreenHeaderView): HorizonScreenHeaderView {
+        header.setTopInset(lastTopInset)
+        activeHeaders += header
+        return header
+    }
+
     fun refresh() {
         if (disposed) return
         bluetooth.diagnostics.refresh()
@@ -395,6 +411,7 @@ class DiagnosticCapturePanel(
         renderHandler.removeCallbacks(elapsedTicker)
         activeTimeLabel = null
         activeSpectrumView = null
+        activeHeaders.clear()
         content.removeAllViews()
         content.setPadding(0, 0, 0, ui.dp(28))
 
@@ -421,12 +438,14 @@ class DiagnosticCapturePanel(
     private fun renderReportForm() {
         content.tag = "reports.form"
         content.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                if (reportSupport) "Add device support" else "Report a bug",
-                "Private report to Cutout",
-                HorizonHeaderStyle.DETAIL,
-                onBack = { handleBack() },
+            trackHeader(
+                HorizonScreenChrome.buildHeader(
+                    context,
+                    if (reportSupport) "Add device support" else "Report a bug",
+                    "Private report to Cutout",
+                    HorizonHeaderStyle.DETAIL,
+                    onBack = { handleBack() },
+                ),
             ),
         )
         val body = paddedBody()
@@ -545,12 +564,14 @@ class DiagnosticCapturePanel(
         content.tag = "reports.recording"
         val device = captureState.deviceName?.takeIf(String::isNotBlank) ?: "Unknown device"
         content.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                "Recording Bluetooth",
-                "$device · Read only",
-                HorizonHeaderStyle.DETAIL,
-                onBack = { handleBack() },
+            trackHeader(
+                HorizonScreenChrome.buildHeader(
+                    context,
+                    "Recording Bluetooth",
+                    "$device · Read only",
+                    HorizonHeaderStyle.DETAIL,
+                    onBack = { handleBack() },
+                ),
             ),
         )
         val body = paddedBody()
@@ -627,12 +648,14 @@ class DiagnosticCapturePanel(
     private fun renderReportSavedCaptures() {
         content.tag = "reports.saved_captures"
         content.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                "Saved captures",
-                "Select one PEVCAP to review",
-                HorizonHeaderStyle.DETAIL,
-                onBack = { handleBack() },
+            trackHeader(
+                HorizonScreenChrome.buildHeader(
+                    context,
+                    "Saved captures",
+                    "Select one PEVCAP to review",
+                    HorizonHeaderStyle.DETAIL,
+                    onBack = { handleBack() },
+                ),
             ),
         )
         val body = paddedBody()
@@ -689,12 +712,14 @@ class DiagnosticCapturePanel(
     private fun renderReportReview() {
         content.tag = "reports.review"
         content.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                "Review report",
-                if (reportSupport) "Device support · Private" else "App bug · Private",
-                HorizonHeaderStyle.DETAIL,
-                onBack = { handleBack() },
+            trackHeader(
+                HorizonScreenChrome.buildHeader(
+                    context,
+                    "Review report",
+                    if (reportSupport) "Device support · Private" else "App bug · Private",
+                    HorizonHeaderStyle.DETAIL,
+                    onBack = { handleBack() },
+                ),
             ),
         )
         val body = paddedBody()
@@ -795,11 +820,13 @@ class DiagnosticCapturePanel(
     private fun renderHome() {
         content.tag = "captures.home"
         content.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                context.getString(R.string.captures),
-                context.getString(R.string.capture_subtitle),
-                HorizonHeaderStyle.DETAIL,
+            trackHeader(
+                HorizonScreenChrome.buildHeader(
+                    context,
+                    context.getString(R.string.captures),
+                    context.getString(R.string.capture_subtitle),
+                    HorizonHeaderStyle.DETAIL,
+                ),
             ),
         )
         val body = paddedBody()
@@ -1091,18 +1118,20 @@ class DiagnosticCapturePanel(
         }
         val deviceTitle = device.advertisedName?.takeIf(String::isNotBlank) ?: device.name
         content.tag = "captures.worksheet"
-        val worksheetHeader = HorizonScreenChrome.buildHeader(
-            context,
-            context.getString(R.string.capture_new_title),
-            deviceTitle,
-            HorizonHeaderStyle.DETAIL,
-            onBack = {
-                worksheetError = null
-                val returnToReport = reportCaptureRequested
-                clearReportCaptureRequest()
-                screenMode = if (returnToReport) ScreenMode.REPORT_FORM else ScreenMode.HOME
-                render()
-            },
+        val worksheetHeader = trackHeader(
+            HorizonScreenChrome.buildHeader(
+                context,
+                context.getString(R.string.capture_new_title),
+                deviceTitle,
+                HorizonHeaderStyle.DETAIL,
+                onBack = {
+                    worksheetError = null
+                    val returnToReport = reportCaptureRequested
+                    clearReportCaptureRequest()
+                    screenMode = if (returnToReport) ScreenMode.REPORT_FORM else ScreenMode.HOME
+                    render()
+                },
+            ),
         )
         worksheetHeader.subtitleView.tag = "captures.worksheet.device"
         content.addView(worksheetHeader)
@@ -1217,16 +1246,18 @@ class DiagnosticCapturePanel(
 
         content.tag = "captures.settings.worksheet"
         content.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                context.getString(R.string.capture_settings_worksheet_title),
-                deviceName,
-                HorizonHeaderStyle.DETAIL,
-                onBack = {
-                    settingsError = null
-                    screenMode = settingsReturnMode
-                    render()
-                },
+            trackHeader(
+                HorizonScreenChrome.buildHeader(
+                    context,
+                    context.getString(R.string.capture_settings_worksheet_title),
+                    deviceName,
+                    HorizonHeaderStyle.DETAIL,
+                    onBack = {
+                        settingsError = null
+                        screenMode = settingsReturnMode
+                        render()
+                    },
+                ),
             ),
         )
 

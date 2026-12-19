@@ -87,6 +87,12 @@ internal class WatchesPanel(
 
     private val ui = CutoutUi(context)
     private val page = ui.column()
+    private val header = HorizonScreenChrome.buildHeader(
+        context,
+        context.getString(R.string.watches_title),
+        context.getString(R.string.watches_android_subtitle),
+        HorizonHeaderStyle.DETAIL,
+    )
     private val body = ui.column()
     private val wearRow: WatchCompanionRow
     private val garminRow: WatchCompanionRow
@@ -107,12 +113,7 @@ internal class WatchesPanel(
         addView(page, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         page.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                context.getString(R.string.watches_title),
-                context.getString(R.string.watches_android_subtitle),
-                HorizonHeaderStyle.DETAIL,
-            ),
+            header,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
@@ -175,6 +176,11 @@ internal class WatchesPanel(
         )
         page.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         renderRows()
+    }
+
+    /** Extends the header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        header.setTopInset(px)
     }
 
     private fun addCompanionRow(

@@ -54,6 +54,7 @@ import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToLong
 
 /** Charging directory UI. All spot facts and mutations come from the Rust-backed local database. */
 class ChargingMapPanel(
@@ -71,6 +72,7 @@ class ChargingMapPanel(
         val hasMore: Boolean,
         val limitReached: Boolean,
         val originBucket: String?,
+        val useMetricUnits: Boolean,
     )
     private data class EditorSessionMeta(
         val spotId: String?,
@@ -135,6 +137,8 @@ class ChargingMapPanel(
     private var directoryMode = Mode.MAP
     private var active = false
     private var disposed = false
+    private var useMetricUnits: Boolean = false
+    private var lastRecordingSnapshot: MobileRideMapCoreSnapshotDto? = null
     private var lastViewport: MobileGeoBoundsDto? = null
     private var editorReturnMode = Mode.MAP
     private var editor: ChargingSpotEditorPanel? = null
@@ -319,8 +323,18 @@ class ChargingMapPanel(
         render()
     }
 
+    fun setUseMetricUnits(enabled: Boolean) {
+        if (useMetricUnits == enabled) return
+        useMetricUnits = enabled
+        lastDrawerSignature = null
+        lastDirectorySignature = null
+        renderRecordingState(lastRecordingSnapshot)
+        render()
+    }
+
     /** Updates the top persistent active-recording banner from authoritative Rust ride state. */
     fun renderRecordingState(snapshot: MobileRideMapCoreSnapshotDto?) {
+        lastRecordingSnapshot = snapshot
         val state = snapshot?.state
         if (snapshot == null || (state != MobileRideLifecycleStateDto.ACTIVE && state != MobileRideLifecycleStateDto.PAUSED)) {
             recordingBanner.visibility = View.GONE
@@ -328,7 +342,7 @@ class ChargingMapPanel(
         }
         val paused = state == MobileRideLifecycleStateDto.PAUSED
         val statusText = context.getString(if (paused) R.string.live_map_paused else R.string.live_map_recording)
-        val distanceText = RideMetricFormatting.distance(context, snapshot.summary.distanceMeters)
+        val distanceText = formatDistanceMeters(snapshot.summary.distanceMeters)
         val elapsedText = when (val elapsed = snapshot.summary.elapsedTime) {
             is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
             is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
@@ -1127,6 +1141,7 @@ class ChargingMapPanel(
             hasMore = controller.state.cursor != null,
             limitReached = controller.state.limitReached,
             originBucket = originBucketKey(),
+            useMetricUnits = useMetricUnits,
         )
     }
 
@@ -1320,7 +1335,12 @@ class ChargingMapPanel(
         )
         val meters = results[0].toDouble()
         if (!meters.isFinite() || meters < 0.0) return null
-        return RideMetricFormatting.distance(context, meters)
+        return formatDistanceMeters(meters)
+    }
+
+    private fun formatDistanceMeters(meters: Double): String {
+        val millimetres = if (meters.isFinite()) (meters * 1_000.0).roundToLong().coerceAtLeast(0L) else 0L
+        return RideMetricFormatting.rideDistance(context, millimetres, useMetricUnits)
     }
 
     private fun detailContent(spot: MobileChargingSpotDto): ScrollView {

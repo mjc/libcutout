@@ -149,6 +149,7 @@ class PermissionsPanel(
     private val onOpenAppSettings: () -> Unit,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
+    private val header = HorizonScreenChrome.buildHeader(context, "Permissions", "On this phone", HorizonHeaderStyle.DETAIL)
     private val bluetoothStatus = ui.text("", 14f, true)
     private val locationStatus = ui.text("", 14f, true)
     private val notificationsStatus = ui.text("", 14f, true)
@@ -161,29 +162,35 @@ class PermissionsPanel(
         isFillViewport = true
         setBackgroundColor(HorizonChromeColors.CANVAS)
         val page = ui.column().apply {
-            setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28))
+            setPadding(0, 0, 0, ui.dp(28))
         }
         addView(page)
-        page.addView(HorizonScreenChrome.buildHeader(context, "Permissions", "On this phone", HorizonHeaderStyle.DETAIL), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            leftMargin = -ui.dp(20)
-            rightMargin = -ui.dp(20)
-        })
+        page.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val body = ui.column().apply {
+            setPadding(ui.dp(20), 0, ui.dp(20), 0)
+        }
+        page.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         bluetoothRow = permissionRow("permissions.bluetooth", R.string.more_permission_bluetooth, bluetoothStatus) {
             if (hasBluetoothPermission()) onOpenAppSettings() else onBluetooth()
         }
-        page.addView(bluetoothRow)
+        body.addView(bluetoothRow)
         locationRow = permissionRow("permissions.location", R.string.more_permission_location, locationStatus) {
             if (hasLocationPermission() && hasBackgroundLocationPermission()) onOpenAppSettings() else onLocation()
         }
-        page.addView(locationRow)
+        body.addView(locationRow)
         notificationsRow = permissionRow("permissions.notifications", R.string.more_permission_notifications, notificationsStatus) {
             if (hasNotificationPermission()) onOpenAppSettings() else onNotifications()
         }
-        page.addView(notificationsRow)
-        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_permissions_summary)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(20) })
-        page.addView(HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.more_permission_open_settings), "permissions.open_settings") { onOpenAppSettings() }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
+        body.addView(notificationsRow)
+        body.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_permissions_summary)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(20) })
+        body.addView(HorizonScreenChrome.buildPrimaryButton(context, context.getString(R.string.more_permission_open_settings), "permissions.open_settings") { onOpenAppSettings() }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
         refresh()
+    }
+
+    /** Extends the header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        header.setTopInset(px)
     }
 
     fun refresh() {
@@ -270,6 +277,7 @@ class CommunityAccountPanel(
     onBack: () -> Unit,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
+    private val header = HorizonScreenChrome.buildHeader(context, context.getString(R.string.setup_account_section), "", HorizonHeaderStyle.DETAIL, onBack)
     private val statusView = HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.setup_account_loading), "account.status")
     private val errorView = ui.text("", 13f, color = ui.red).apply {
         tag = "account.error"
@@ -288,17 +296,24 @@ class CommunityAccountPanel(
         isFillViewport = true
         setBackgroundColor(HorizonChromeColors.CANVAS)
         val page = ui.column().apply {
-            setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28))
+            setPadding(0, 0, 0, ui.dp(28))
         }
         addView(page)
-        page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.setup_account_section), "", HorizonHeaderStyle.DETAIL, onBack).apply {
-            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
-        })
-        page.addView(statusView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
-        page.addView(errorView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
-        page.addView(reloadButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(14) })
-        page.addView(deleteButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
+        page.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val body = ui.column().apply {
+            setPadding(ui.dp(20), 0, ui.dp(20), 0)
+        }
+        page.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(statusView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
+        body.addView(errorView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(6) })
+        body.addView(reloadButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(14) })
+        body.addView(deleteButton, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
         refresh()
+    }
+
+    /** Extends the header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        header.setTopInset(px)
     }
 
     fun refresh() = controller.refreshAccount()
@@ -323,21 +338,24 @@ class PrivacySupportPanel(
     private val onOpenUrl: (String) -> Unit,
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
+    private val header = HorizonScreenChrome.buildHeader(context, context.getString(R.string.more_privacy_support), "", HorizonHeaderStyle.DETAIL, onBack)
 
     init {
         tag = "privacy_support.screen"
         isFillViewport = true
         setBackgroundColor(HorizonChromeColors.CANVAS)
         val page = ui.column().apply {
-            setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(28))
+            setPadding(0, 0, 0, ui.dp(28))
         }
         addView(page)
-        page.addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.more_privacy_support), "", HorizonHeaderStyle.DETAIL, onBack).apply {
-            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) }
-        })
-        page.addView(ui.space(12))
-        page.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_privacy_support_summary)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        page.addView(ui.space(20))
+        page.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val body = ui.column().apply {
+            setPadding(ui.dp(20), 0, ui.dp(20), 0)
+        }
+        page.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(ui.space(12))
+        body.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.more_privacy_support_summary)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(ui.space(20))
 
         val privacy = ui.navigationRow(context.getString(R.string.setup_privacy), CutoutSymbol.INFO) {
             onOpenUrl("https://cutout.lol/privacy-policy")
@@ -345,9 +363,14 @@ class PrivacySupportPanel(
         val support = ui.navigationRow(context.getString(R.string.setup_support), CutoutSymbol.SIGNAL) {
             onOpenUrl("https://cutout.lol/support")
         }.apply { tag = "privacy_support.support" }
-        page.addView(privacy, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        page.addView(ui.divider(), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1)))
-        page.addView(support, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(privacy, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(ui.divider(), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(1)))
+        body.addView(support, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    /** Extends the header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        header.setTopInset(px)
     }
 }
 

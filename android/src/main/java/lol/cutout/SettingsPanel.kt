@@ -127,6 +127,8 @@ class SettingsPanel(
     private val horizonHeader by lazy {
         HorizonScreenChrome.buildHeader(context, context.getString(R.string.tune), "", HorizonHeaderStyle.ROOT, trailingAction = garageButton)
     }
+    private var lastTopInset = 0
+    private var activeSubpageHeader: HorizonScreenHeaderView? = null
     private val headerSubtitle get() = horizonHeader.subtitleView.apply { tag = "settings.vehicle-subtitle" }
 
     private val searchContainer = ui.row().apply {
@@ -210,14 +212,7 @@ class SettingsPanel(
         tag = "settings_record_on_connect"
         contentDescription = context.getString(R.string.picker_record_on_connect)
         isEnabled = false
-        thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(SWITCH_THUMB_CHECKED, HorizonChromeColors.INK),
-        )
-        trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(HorizonChromeColors.PEACH, SWITCH_TRACK_UNCHECKED),
-        )
+        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
         setOnCheckedChangeListener { _, checked ->
             if (bindingRecordOnConnect) return@setOnCheckedChangeListener
             val toggle = onToggleRecordOnConnect ?: return@setOnCheckedChangeListener
@@ -441,6 +436,16 @@ class SettingsPanel(
         }
         addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(recordOnConnectSwitch)
+    }
+
+    /** Extends the root, subpage, and battery-setup header backdrops into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        horizonHeader.setTopInset(safePx)
+        activeSubpageHeader?.setTopInset(safePx)
+        batterySetupPanel.setTopInset(safePx)
     }
 
     /** Updates the persisted Record on connect toggle without triggering a save callback. */
@@ -1079,12 +1084,14 @@ class SettingsPanel(
     }
 
     private fun renderSubpage() {
+        activeSubpageHeader = null
         subpageView.removeAllViews()
         when (val current = route) {
             TuneRoute.Root -> Unit
             is TuneRoute.Group -> renderGroupSubpage(current)
             is TuneRoute.SettingEdit -> renderSettingEditSubpage(current)
             TuneRoute.BatterySetup -> {
+                batterySetupPanel.setTopInset(lastTopInset)
                 batterySetupPanel.bind(
                     currentBatteryToken,
                     lastBatterySetup,
@@ -1141,15 +1148,17 @@ class SettingsPanel(
     }
 
     private fun renderGroupSubpage(groupRoute: TuneRoute.Group) {
-        subpageView.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                groupRoute.title,
-                headerSubtitle.text.toString(),
-                HorizonHeaderStyle.DETAIL,
-                onBack = { handleBack() },
-            ),
-        )
+        val header = HorizonScreenChrome.buildHeader(
+            context,
+            groupRoute.title,
+            headerSubtitle.text.toString(),
+            HorizonHeaderStyle.DETAIL,
+            onBack = { handleBack() },
+        ).apply {
+            setTopInset(lastTopInset)
+        }
+        activeSubpageHeader = header
+        subpageView.addView(header)
         val content = ui.column().apply {
             setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
         }
@@ -1258,15 +1267,17 @@ class SettingsPanel(
             return
         }
         val detailSubtitle = listOfNotNull(vehicleKindLabel(lastIdentity), ui.label(groupKey(descriptor.group))).joinToString(" · ")
-        subpageView.addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                ui.label(descriptor.labelKey),
-                detailSubtitle,
-                HorizonHeaderStyle.DETAIL,
-                onBack = { handleBack() },
-            ),
-        )
+        val header = HorizonScreenChrome.buildHeader(
+            context,
+            ui.label(descriptor.labelKey),
+            detailSubtitle,
+            HorizonHeaderStyle.DETAIL,
+            onBack = { handleBack() },
+        ).apply {
+            setTopInset(lastTopInset)
+        }
+        activeSubpageHeader = header
+        subpageView.addView(header)
         val content = ui.column().apply {
             setPadding(ui.dp(20), ui.dp(10), ui.dp(20), 0)
         }
@@ -2488,10 +2499,5 @@ class SettingsPanel(
     private fun resolveString(context: Context, name: String, fallback: String): String {
         val id = context.resources.getIdentifier(name, "string", context.packageName)
         return if (id != 0) context.getString(id) else fallback
-    }
-
-    private companion object {
-        const val SWITCH_TRACK_UNCHECKED = 0xFF50495C.toInt()
-        const val SWITCH_THUMB_CHECKED = 0xFF221826.toInt()
     }
 }

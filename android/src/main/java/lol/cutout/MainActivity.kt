@@ -679,6 +679,7 @@ class MainActivity : Activity() {
         }
         sideloadUpdateDialog = dialog
         dialog.show()
+        HorizonScreenChrome.styleDialog(this, dialog)
     }
 
     private fun openAppSettings() = launchExternalIntent(
@@ -1659,7 +1660,7 @@ class MainActivity : Activity() {
         if (!morePanelInitialized) {
             morePanelInitialized = true
             container.removeAllViews()
-            container.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
+            container.setPadding(0, 0, 0, ui.dp(24))
             val header = HorizonScreenChrome.buildHeader(
                 this,
                 getString(R.string.more),
@@ -1670,9 +1671,17 @@ class MainActivity : Activity() {
                 subtitleView.tag = "more.header.subtitle"
             }
             moreHeader = header
-            container.addView(header,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = -ui.dp(20); rightMargin = -ui.dp(20) })
-            container.addView(ui.space(12))
+            container.addView(
+                header,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            val body = ui.column().apply {
+                setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
+            }
+            container.addView(
+                body,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
 
             val searchContainer = ui.row().apply {
                 tag = "more.search.container"
@@ -1717,12 +1726,12 @@ class MainActivity : Activity() {
             moreSearchClear = clearButton
             searchContainer.addView(searchEdit, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             searchContainer.addView(clearButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            container.addView(searchContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            container.addView(ui.space(16))
+            body.addView(searchContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            body.addView(ui.space(16))
 
             val results = ui.column().apply { tag = "more.results" }
             moreResultsContainer = results
-            container.addView(results, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            body.addView(results, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             renderMoreResults()
         }
         moreHeader?.updateSubtitle(moreHeaderSubtitle())
@@ -2195,15 +2204,33 @@ class MainActivity : Activity() {
     }
     private fun applyWindowPadding() {
         val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
-        val devicesSkyBleed = page == R.string.devices
+        val skyBleed = horizonChrome || page in SKY_BLEED_PAGES
         rootContainer.setPadding(
             windowLeftInset,
-            if (horizonChrome || devicesSkyBleed) 0 else windowTopInset,
+            if (skyBleed) 0 else windowTopInset,
             windowRightInset,
             windowBottomInset,
         )
+        fun insetFor(targetPage: Int): Int = if (page == targetPage) windowTopInset else 0
         ride.setHorizonTopInset(if (horizonChrome) windowTopInset else 0)
-        picker.setTopInset(if (devicesSkyBleed) windowTopInset else 0)
+        picker.setTopInset(insetFor(R.string.devices))
+        moreHeader?.setTopInset(insetFor(R.string.more))
+        settings.setTopInset(insetFor(R.string.configuration))
+        pack?.setTopInset(insetFor(R.string.pack))
+        debug?.setTopInset(insetFor(R.string.vesc_debug))
+        captures?.setTopInset(insetFor(R.string.captures))
+        (panels[R.string.watches_title] as? WatchesPanel)?.setTopInset(insetFor(R.string.watches_title))
+        phoneAlarms?.setTopInset(insetFor(R.string.phone_alarm_title))
+        phonePreferences?.setTopInset(insetFor(R.string.phone_preferences_title))
+        permissionsPanel?.setTopInset(insetFor(R.string.more_permissions))
+        communityAccountPanel?.setTopInset(insetFor(R.string.setup_account_section))
+        (panels[R.string.more_privacy_support] as? PrivacySupportPanel)?.setTopInset(insetFor(R.string.more_privacy_support))
+        (panels[R.string.ride_share_privacy] as? RideRoutePrivacyPanel)?.setTopInset(insetFor(R.string.ride_share_privacy))
+        (panels[R.string.music] as? MusicPanel)?.setTopInset(insetFor(R.string.music))
+        (panels[R.string.music_settings] as? MusicSettingsPanel)?.setTopInset(insetFor(R.string.music_settings))
+        soundCloud?.setTopInset(insetFor(R.string.music_soundcloud_brand))
+        camera?.setTopInset(insetFor(R.string.camera))
+        lighting?.setTopInset(insetFor(R.string.lighting))
     }
 
     private fun updateNavigation() {
@@ -2366,6 +2393,9 @@ class MainActivity : Activity() {
             R.string.vesc_debug, R.string.captures, R.string.more_permissions,
             R.string.setup_account_section, R.string.more_privacy_support, R.string.ride_share_privacy,
         )
+        private val SKY_BLEED_PAGES = setOf(
+            R.string.devices, R.string.more, R.string.configuration,
+        ) + nestedPages
         private val SUPPORTED_PAGE_IDS = setOf(
             R.string.devices, R.string.ride, R.string.map, R.string.configuration, R.string.more,
         ) + nestedPages

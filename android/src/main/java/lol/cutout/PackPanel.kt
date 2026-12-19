@@ -34,6 +34,9 @@ class PackPanel(
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
     private val page = ui.column()
+    private val body = ui.column()
+    private var headerView: HorizonScreenHeaderView? = null
+    private var lastTopInset = 0
     private val bindings = mutableListOf<() -> Unit>()
     private val groupListBindings = mutableListOf<() -> Unit>()
     private var groupListHolder: LinearLayout? = null
@@ -71,9 +74,18 @@ class PackPanel(
 
     init {
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        page.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(32))
+        page.setPadding(0, 0, 0, ui.dp(32))
+        body.setPadding(ui.dp(16), 0, ui.dp(16), 0)
         addView(page)
         rebuild()
+    }
+
+    /** Extends the header backdrop into the status-bar inset across rebuilds. */
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        headerView?.setTopInset(safePx)
     }
 
     fun render(value: BlePresentation) {
@@ -225,6 +237,7 @@ class PackPanel(
         groupListBindings.clear()
         groupListHolder = null
         page.removeAllViews()
+        body.removeAllViews()
         val currentBms = bms
         val packSubtitle = when {
             currentBms == null || isUnknownTopology(currentBms) -> context.getString(R.string.pack_controller_readings)
@@ -234,10 +247,14 @@ class PackPanel(
         val headerGroup = selectedGroup?.let(::group)
         val headerTitle = headerGroup?.let(::groupName) ?: selectedGroup?.let { context.getString(R.string.pack_group, it.toInt()) } ?: resolveString(context, "pack_horizon_title", "Battery pack")
         val headerSubtitle = if (selectedGroup != null) "${currentBms?.let(::topologyLabel) ?: packSubtitle} · ${context.getString(R.string.pack_cell_map)}" else packSubtitle
-        page.addView(HorizonScreenChrome.buildHeader(context, headerTitle, headerSubtitle, HorizonHeaderStyle.DETAIL, onBack = if (selectedGroup != null) ({ handleBack() }) else null).apply {
+        val header = HorizonScreenChrome.buildHeader(context, headerTitle, headerSubtitle, HorizonHeaderStyle.DETAIL, onBack = if (selectedGroup != null) ({ handleBack() }) else null).apply {
             if (selectedGroup != null) tag = "pack.detail.back"
-        })
-        page.addView(ui.space(8))
+            setTopInset(lastTopInset)
+        }
+        headerView = header
+        page.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        page.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        body.addView(ui.space(8))
         val snapshot = bms
         val activeGroup = selectedGroup
         if (activeGroup != null && snapshot != null && verified) {
@@ -279,11 +296,11 @@ class PackPanel(
             }
             snapshot == null -> {
                 renderRecoveryMeasurements(null)
-                page.addView(ui.text(context.getString(R.string.pack_no_readback), 16f, true, HorizonChromeColors.PEACH))
-                page.addView(ui.text(resolveString(context, "pack_waiting_for_data_title", "Waiting for pack data"), 14f, true, HorizonChromeColors.PEACH).apply {
+                body.addView(ui.text(context.getString(R.string.pack_no_readback), 16f, true, HorizonChromeColors.PEACH))
+                body.addView(ui.text(resolveString(context, "pack_waiting_for_data_title", "Waiting for pack data"), 14f, true, HorizonChromeColors.PEACH).apply {
                     setPadding(0, ui.dp(20), 0, ui.dp(8))
                 })
-                page.addView(HorizonScreenChrome.buildInfoBox(context, resolveString(
+                body.addView(HorizonScreenChrome.buildInfoBox(context, resolveString(
                     context, "pack_waiting_for_data_detail",
                     "Waiting for pack data. The controller is connected. Cell voltages haven't arrived yet.",
                 ), "pack.no-readback.info"), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -319,19 +336,19 @@ class PackPanel(
                 } else {
                     context.getString(R.string.pack_unknown_topology_detail)
                 }
-                page.addView(ui.text(context.getString(R.string.pack_unknown_topology), 14f, true, HorizonChromeColors.PEACH).apply {
+                body.addView(ui.text(context.getString(R.string.pack_unknown_topology), 14f, true, HorizonChromeColors.PEACH).apply {
                     setPadding(0, ui.dp(20), 0, ui.dp(8))
                 })
-                page.addView(HorizonScreenChrome.buildInfoBox(context, detailText, "pack.unknown-topology.info"), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+                body.addView(HorizonScreenChrome.buildInfoBox(context, detailText, "pack.unknown-topology.info"), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
                 addReturnToRideButton()
             }
             else -> {
                 heading(topologyLabel(snapshot))
                 val counts = ui.text("", 14f, color = ui.muted)
                 bind { counts.text = context.getString(R.string.pack_observed_groups, bms?.observedGroupCount?.toInt() ?: 0) }
-                page.addView(counts)
-                page.addView(ui.space(12))
-                page.addView(ui.row().apply {
+                body.addView(counts)
+                body.addView(ui.space(12))
+                body.addView(ui.row().apply {
                     addView(
                         ui.action(context.getString(R.string.pack_overview), !showCells) {
                             saveListScroll()
@@ -351,7 +368,7 @@ class PackPanel(
                         LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                     )
                 })
-                page.addView(ui.space(10))
+                body.addView(ui.space(10))
                 if (showCells) renderCellMap(snapshot) else renderOverview(snapshot)
             }
         }
@@ -398,19 +415,19 @@ class PackPanel(
         snapshot.groups
             .filter { it.alertLevel == MobileBmsAlertLevelDto.WARNING || it.alertLevel == MobileBmsAlertLevelDto.CRITICAL }
             .forEach { g ->
-                page.addView(ui.action(context.getString(R.string.pack_warning, groupName(g))) {
+                body.addView(ui.action(context.getString(R.string.pack_warning, groupName(g))) {
                     openGroupDetail(g.index)
                 }.apply { setTextColor(if (g.alertLevel == MobileBmsAlertLevelDto.CRITICAL) ui.red else ui.orange) })
             }
 
         if (snapshot.groups.isNotEmpty() && snapshot.groups.size <= 24) {
-            page.addView(ui.space(12))
+            body.addView(ui.space(12))
             sectionTitle(context.getString(R.string.pack_cells))
             renderGroups(snapshot.groups)
         }
 
         if (snapshot.temperatures.isNotEmpty()) {
-            page.addView(ui.space(10))
+            body.addView(ui.space(10))
             sectionTitle(context.getString(R.string.pack_temperatures))
             val tempCard = card()
             snapshot.temperatures.indices.forEach { index ->
@@ -425,8 +442,8 @@ class PackPanel(
             }
         }
         if (snapshot.groups.isNotEmpty() || (snapshot.topology.seriesGroupCount?.toInt() ?: 0) > 0) {
-            page.addView(ui.space(12))
-            page.addView(
+            body.addView(ui.space(12))
+            body.addView(
                 primaryButton(resolveString(context, "pack_explore_cell_map", "Explore cell map"), "pack.explore-cell-map") {
                     saveListScroll()
                     showCells = true
@@ -437,7 +454,7 @@ class PackPanel(
             )
         }
         snapshot.faults.forEach { fault ->
-            page.addView(ui.text("⚠  ${fault.label}", 16f, true, alertColor(fault.alertLevel)))
+            body.addView(ui.text("⚠  ${fault.label}", 16f, true, alertColor(fault.alertLevel)))
         }
     }
 
@@ -475,7 +492,7 @@ class PackPanel(
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         hero.addView(statsRow, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
         hero.addView(HorizonScreenChrome.buildDivider(context))
-        page.addView(hero, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(hero, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun renderRecoveryMeasurements(snapshot: MobileBmsSnapshotDto?) {
@@ -487,8 +504,8 @@ class PackPanel(
         row.addView(summaryColumn(context.getString(R.string.voltage), "pack.metric.${context.getString(R.string.voltage)}") {
             (snapshot?.voltage?.value?.value ?: telemetry?.voltage?.value?.value)?.let { "${rideVoltageDisplay(it).text} V" }
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        page.addView(row)
-        page.addView(HorizonScreenChrome.buildDivider(context))
+        body.addView(row)
+        body.addView(HorizonScreenChrome.buildDivider(context))
     }
 
     private fun summaryColumn(label: String, valueTag: String, valueProvider: () -> String?): LinearLayout =
@@ -530,12 +547,12 @@ class PackPanel(
     }
 
     private fun renderCellMap(snapshot: MobileBmsSnapshotDto) {
-        page.addView(ui.text(
+        body.addView(ui.text(
             resolveString(context, "pack_cell_map_subtitle", "Tap a group to inspect its voltage."),
             14f,
             color = ui.muted,
         ))
-        page.addView(ui.space(8))
+        body.addView(ui.space(8))
         if (cellSlots(snapshot).size > 24 || readingQuery.isNotBlank()) {
             val search = EditText(context).apply {
                 setSingleLine(true)
@@ -556,14 +573,14 @@ class PackPanel(
                     override fun afterTextChanged(s: android.text.Editable?) = Unit
                 })
             }
-            page.addView(search)
-            page.addView(ui.space(8))
+            body.addView(search)
+            body.addView(ui.space(8))
         }
         val holder = ui.column().apply { tag = "pack.group-list-holder" }
         groupListHolder = holder
-        page.addView(holder, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(holder, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
         renderGroupList()
-        page.addView(ui.space(12))
+        body.addView(ui.space(12))
         val footer = card()
         footer.addView(ui.text(
             resolveString(context, "pack_cell_map_legend", "Group number · Volts"),
@@ -614,7 +631,7 @@ class PackPanel(
     }
 
     private fun renderGroups(groups: List<MobileBmsGroupSnapshotDto>) =
-        slotGrid(page, groups.map(CellSlot::Reported))
+        slotGrid(body, groups.map(CellSlot::Reported))
 
     private fun slotGrid(
         parent: LinearLayout,
@@ -806,8 +823,8 @@ class PackPanel(
             else -> ordered.firstOrNull { it.index > selectedIndex }
         }
         if (prevTarget != null || nextTarget != null) {
-            page.addView(ui.space(12))
-            page.addView(ui.row().apply {
+            body.addView(ui.space(12))
+            body.addView(ui.row().apply {
                 if (prevTarget != null) {
                     addView(
                         HorizonScreenChrome.buildSecondaryButton(context, context.getString(R.string.pack_previous), "pack.detail.previous") {
@@ -830,8 +847,8 @@ class PackPanel(
                 }
             })
         }
-        page.addView(ui.space(10))
-        page.addView(
+        body.addView(ui.space(10))
+        body.addView(
             primaryButton(resolveString(context, "pack_see_all_groups", "See all groups"), "pack.detail.see-all") {
                 selectedGroup = null
                 showCells = true
@@ -843,8 +860,8 @@ class PackPanel(
     }
 
     private fun addReturnToRideButton() {
-        page.addView(ui.space(16))
-        page.addView(
+        body.addView(ui.space(16))
+        body.addView(
             primaryButton(resolveString(context, "pack_return_to_ride", "Return to Ride"), "pack.return-to-ride", onReturnToRide),
             LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT),
         )
@@ -887,9 +904,9 @@ class PackPanel(
     }
 
     private fun emptyState(title: String, detail: String) {
-        page.addView(ui.text(title, 14f, true, HorizonChromeColors.PEACH).apply { isAccessibilityHeading = true })
-        page.addView(ui.space(8))
-        page.addView(HorizonScreenChrome.buildInfoBox(context, detail), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(ui.text(title, 14f, true, HorizonChromeColors.PEACH).apply { isAccessibilityHeading = true })
+        body.addView(ui.space(8))
+        body.addView(HorizonScreenChrome.buildInfoBox(context, detail), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun primaryButton(label: String, tagValue: String, onClick: () -> Unit): Button {
@@ -917,18 +934,18 @@ class PackPanel(
     private fun heading(value: String) {
         val label = ui.text(value, 17f, true)
         bind { label.text = bms?.let { if (isUnknownTopology(it)) value else topologyLabel(it) } ?: value }
-        page.addView(label)
-        page.addView(ui.space(4))
+        body.addView(label)
+        body.addView(ui.space(4))
     }
 
     private fun sectionTitle(value: String) {
-        page.addView(ui.text(value, 18f, true))
+        body.addView(ui.text(value, 18f, true))
     }
 
     private fun card() = ui.column().apply {
         setPadding(0, 0, 0, 0)
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
-        page.addView(this, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
+        body.addView(this, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(8) })
     }
 
     private fun metric(parent: LinearLayout, label: String, customTag: String? = null, value: () -> String?) {

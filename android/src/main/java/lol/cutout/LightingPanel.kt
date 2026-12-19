@@ -58,7 +58,7 @@ class LightingPanel(
 ) : ScrollView(context) {
     private val ui = CutoutUi(context)
     private val root = ui.column().apply {
-        setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(30))
+        setPadding(0, 0, 0, ui.dp(30))
     }
     private val headerTitle = ui.title(ui.label("lighting.title"))
     private val headerSubtitle = ui.text("", 14f, color = ui.muted).apply {
@@ -109,6 +109,7 @@ class LightingPanel(
     private var lastReadyMainKey: ReadyMainRenderKey? = null
     private var lastPresetsKey: PresetsRenderKey? = null
     private var active = false
+    private var lastTopInset = 0
     private var current: LightingPresentation? = null
     private var selectedMode: LightingMode? = null
     private var lastRenderedPlayback: MobileLightingPlaybackDto? = null
@@ -185,12 +186,18 @@ class LightingPanel(
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         headerRow.addView(accessoryDetails, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
-        root.addView(horizonHeader)
+        root.addView(
+            horizonHeader,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
         headerTitle.visibility = View.GONE
         connectionName.visibility = View.GONE
         headerSubtitle.visibility = View.GONE
-        root.addView(headerRow)
-        root.addView(ui.space(8))
+        val body = ui.column().apply {
+            setPadding(ui.dp(20), 0, ui.dp(20), 0)
+        }
+        body.addView(headerRow)
+        body.addView(ui.space(8))
         presetsCard.addView(ui.text(ui.label("lighting.preset.scenes"), 17f, true))
         presetsCard.addView(ui.space(8))
         presetsCard.addView(presetsList)
@@ -219,7 +226,11 @@ class LightingPanel(
                 topMargin = ui.dp(14)
             },
         )
-        root.addView(controls)
+        body.addView(controls)
+        root.addView(
+            body,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
         render(client.currentPresentation())
     }
 
@@ -279,6 +290,13 @@ class LightingPanel(
         } else {
             action()
         }
+    }
+
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        horizonHeader.setTopInset(safePx)
     }
 
     /** Called by the host when this route becomes visible. A paired accessory remains connected when hidden. */
@@ -905,6 +923,7 @@ class LightingPanel(
             isEnabled = true
             contentDescription = ui.label("lighting.power")
             tag = "lighting.power"
+            HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
             setOnCheckedChangeListener { _, checked -> client.setPower(checked) }
         }
         addView(toggle)
@@ -1051,6 +1070,7 @@ class LightingPanel(
                     Switch(context).apply {
                         tag = "lighting.schedule.power_on"
                         isChecked = scheduleDraft.powerOn
+                        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
                         setOnCheckedChangeListener { _, checked ->
                             scheduleDraft = scheduleDraft.copy(powerOn = checked)
                         }
@@ -1068,6 +1088,7 @@ class LightingPanel(
                     Switch(context).apply {
                         tag = "lighting.schedule.enabled"
                         isChecked = scheduleDraft.enabled
+                        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
                         setOnCheckedChangeListener { _, checked ->
                             scheduleDraft = scheduleDraft.copy(enabled = checked)
                         }
@@ -1232,8 +1253,10 @@ class LightingPanel(
             presetsFooter.addView(
                 Switch(context).apply {
                     text = ui.label("lighting.restore.toggle")
+                    setTextColor(HorizonChromeColors.INK)
                     isChecked = value.restoreEnabled
                     contentDescription = text
+                    HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
                     setOnCheckedChangeListener { _, checked -> client.setRestoreEnabled(checked) }
                 },
             )
@@ -1312,6 +1335,7 @@ class LightingPanel(
                 text = ui.label("lighting.restore.toggle")
                 setTextColor(HorizonChromeColors.INK)
                 isChecked = presentation.restoreEnabled
+                HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
                 setOnCheckedChangeListener { _, checked -> client.setRestoreEnabled(checked) }
             }
             addView(restore)

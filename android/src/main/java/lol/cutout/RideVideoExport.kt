@@ -101,6 +101,7 @@ internal class RideVideoExport(private val context: Context) {
         canceled: AtomicBoolean,
         onProgress: (Int) -> Unit,
         sharedRoute: List<MobileShareRoutePointDto> = emptyList(),
+        useMetricUnits: Boolean = false,
         onComplete: (File?) -> Unit,
     ) {
         Thread({
@@ -111,6 +112,7 @@ internal class RideVideoExport(private val context: Context) {
                     handle, timeline, gauges, canceled, output,
                     progress = { percent -> main.post { onProgress(percent) } },
                     sharedRoute = sharedRoute,
+                    useMetricUnits = useMetricUnits,
                 )
                 if (canceled.get()) {
                     output.delete()
@@ -153,6 +155,7 @@ internal class RideVideoExport(private val context: Context) {
         handle: MobileRideDetailTimelineHandle,
         gauges: RideVideoGauges,
         sharedRoute: List<MobileShareRoutePointDto> = emptyList(),
+        useMetricUnits: Boolean = false,
     ): Bitmap? {
         val times = videoPresentationTimes(uri)
         if (times.isEmpty()) return null
@@ -165,7 +168,15 @@ internal class RideVideoExport(private val context: Context) {
             drawSourceFrame(canvas, paint, source)
             val cursor = handle.videoFrame(rideVideoRelativePresentationUs(times.first(), timestampUs).toULong(), offsetMs)
             if (cursor != null) {
-                drawFrame(canvas, paint, cursor, rideVideoShareRouteSegments(sharedRoute), gauges, sourceBackground = true)
+                drawFrame(
+                    canvas,
+                    paint,
+                    cursor,
+                    rideVideoShareRouteSegments(sharedRoute),
+                    gauges,
+                    sourceBackground = true,
+                    useMetricUnits = useMetricUnits,
+                )
             } else {
                 drawTelemetryGap(canvas, paint)
             }
@@ -187,13 +198,24 @@ internal class RideVideoExport(private val context: Context) {
         canceled: AtomicBoolean,
         onProgress: (Int) -> Unit,
         sharedRoute: List<MobileShareRoutePointDto> = emptyList(),
+        useMetricUnits: Boolean = false,
         onComplete: (File?) -> Unit,
     ) {
         Thread({
             val output = File(context.cacheDir, "ride-exports/${UUID.randomUUID()}.mp4")
             try {
                 output.parentFile?.mkdirs()
-                encodeImported(uri, offsetMs, handle, timeline, gauges, canceled, output, sharedRoute) { percent ->
+                encodeImported(
+                    uri,
+                    offsetMs,
+                    handle,
+                    timeline,
+                    gauges,
+                    canceled,
+                    output,
+                    sharedRoute,
+                    useMetricUnits = useMetricUnits,
+                ) { percent ->
                     main.post { onProgress(percent) }
                 }
                 if (canceled.get()) {
@@ -218,6 +240,7 @@ internal class RideVideoExport(private val context: Context) {
         canceled: AtomicBoolean,
         output: File,
         sharedRoute: List<MobileShareRoutePointDto>,
+        useMetricUnits: Boolean = false,
         progress: (Int) -> Unit,
     ) {
         val frameTimes = videoPresentationTimes(uri)
@@ -229,7 +252,17 @@ internal class RideVideoExport(private val context: Context) {
             val sourceSize = sourceFrameSize(retriever)
             val presentationTimes = frameTimes.map { rideVideoRelativePresentationUs(firstFrameUs, it) }
             val routeSegments = rideVideoShareRouteSegments(sharedRoute)
-            encode(handle, timeline, gauges, canceled, output, progress, presentationTimes, sharedRoute) { index, canvas, paint ->
+            encode(
+                handle,
+                timeline,
+                gauges,
+                canceled,
+                output,
+                progress,
+                presentationTimes,
+                sharedRoute,
+                useMetricUnits = useMetricUnits,
+            ) { index, canvas, paint ->
                 val frameUs = frameTimes[index]
                 val source = checkNotNull(decodedFrame(retriever, frameUs, sourceSize)) {
                     "Could not decode selected video frame"
@@ -242,7 +275,15 @@ internal class RideVideoExport(private val context: Context) {
                 val relativeUs = presentationTimes[index]
                 val cursor = handle.videoFrame(relativeUs.toULong(), offsetMs)
                 if (cursor != null) {
-                    drawFrame(canvas, paint, cursor, routeSegments, gauges, sourceBackground = true)
+                    drawFrame(
+                        canvas,
+                        paint,
+                        cursor,
+                        routeSegments,
+                        gauges,
+                        sourceBackground = true,
+                        useMetricUnits = useMetricUnits,
+                    )
                 } else {
                     drawTelemetryGap(canvas, paint)
                 }
@@ -314,6 +355,7 @@ internal class RideVideoExport(private val context: Context) {
         progress: (Int) -> Unit,
         presentationTimes: List<Long>? = null,
         sharedRoute: List<MobileShareRoutePointDto> = emptyList(),
+        useMetricUnits: Boolean = false,
         customDraw: ((Int, Canvas, Paint) -> Unit)? = null,
     ) {
         val frameCount = presentationTimes?.size ?: handle.videoFrameCount().toInt()
@@ -396,7 +438,7 @@ internal class RideVideoExport(private val context: Context) {
                 if (customDraw == null) {
                     val presentationUs = checkNotNull(handle.videoFrameTimeUs(frame.toUInt()))
                     val cursor = checkNotNull(handle.videoFrame(presentationUs, 0))
-                    drawFrame(canvas, canvasPaint, cursor, routeSegments, gauges)
+                    drawFrame(canvas, canvasPaint, cursor, routeSegments, gauges, useMetricUnits = useMetricUnits)
                 } else {
                     customDraw(frame, canvas, canvasPaint)
                 }
@@ -454,6 +496,7 @@ internal class RideVideoExport(private val context: Context) {
         route: List<List<Pair<Double, Double>>>,
         gauges: RideVideoGauges,
         sourceBackground: Boolean = false,
+        useMetricUnits: Boolean = false,
     ) {
         if (!sourceBackground) canvas.drawColor(0xFF101820.toInt())
         paint.color = 0xFFFFD166.toInt()
@@ -463,7 +506,7 @@ internal class RideVideoExport(private val context: Context) {
         val values = buildList {
             if (gauges.speed) {
                 val speed = cursor.speedMmPerS?.let {
-                    "${RideMetricFormatting.speed(kotlin.math.abs(it.toLong()))} ${RideMetricFormatting.speedUnit(context)}"
+                    "${RideMetricFormatting.rideSpeed(kotlin.math.abs(it.toLong()), useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)}"
                 }
                 add(context.getString(R.string.ride_video_frame_speed).uppercase() to (speed ?: "—"))
             }

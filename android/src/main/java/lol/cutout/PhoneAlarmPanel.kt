@@ -25,6 +25,7 @@ class PhoneAlarmPanel(
     internal var onRequestNotificationPermissionIfEligible: (() -> Boolean)? = null
 
     private val ui = CutoutUi(context)
+    private var lastTopInset = 0
     private val header = HorizonScreenChrome.buildHeader(
         context,
         context.getString(R.string.phone_alarm_title),
@@ -42,17 +43,10 @@ class PhoneAlarmPanel(
         text = context.getString(R.string.phone_alarm_enabled)
         textSize = 16f
         setTextColor(HorizonChromeColors.INK)
-        minimumHeight = ui.dp(54)
         setPadding(0, 0, 0, 0)
         tag = "phone-alarm.enabled"
-        thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(HorizonChromeColors.BANNER_INK, HorizonChromeColors.INK),
-        )
-        trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(HorizonChromeColors.PEACH, SWITCH_TRACK_OFF),
-        )
+        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
+        minimumHeight = ui.dp(54)
     }
     private val dutyTitle = HorizonScreenChrome.buildSectionLabel(
         context,
@@ -170,6 +164,7 @@ class PhoneAlarmPanel(
         orientation = VERTICAL
         setBackgroundColor(HorizonChromeColors.CANVAS)
         setPadding(0, 0, 0, 0)
+        header.setTopInset(lastTopInset)
         addView(header)
         unavailable.visibility = GONE
         addView(unavailable, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -307,6 +302,14 @@ class PhoneAlarmPanel(
             )
             setOnClickListener { onClick() }
         }
+
+    /** Extends the detail header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        header.setTopInset(safePx)
+    }
 
     /** Controls visibility of PWM duty threshold controls and alarm preview for non-balance vehicles. */
     fun setBalanceVehicleSupported(supported: Boolean) {
@@ -446,6 +449,5 @@ class PhoneAlarmPanel(
         const val TAG = "PhoneAlarmPanel"
         const val MIN_DUTY_PERCENT = 1
         const val MAX_DUTY_PERCENT = 100
-        const val SWITCH_TRACK_OFF = 0xFF50495C.toInt()
     }
 }

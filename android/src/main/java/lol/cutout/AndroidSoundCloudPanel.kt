@@ -29,6 +29,13 @@ class AndroidSoundCloudPanel(
     private val player: AndroidSoundCloudPlayer,
     private val ui: CutoutUi = CutoutUi(context),
 ) : LinearLayout(context) {
+    private val horizonHeader = HorizonScreenChrome.buildHeader(
+        context,
+        context.getString(R.string.music_soundcloud_brand),
+        "",
+        HorizonHeaderStyle.DETAIL,
+    )
+    private var lastTopInset = 0
     private val query: EditText = EditText(context).apply {
         hint = context.getString(R.string.music_soundcloud_search)
         setSingleLine(true)
@@ -139,7 +146,7 @@ class AndroidSoundCloudPanel(
 
     init {
         orientation = VERTICAL
-        addView(HorizonScreenChrome.buildHeader(context, context.getString(R.string.music_soundcloud_brand), "", HorizonHeaderStyle.DETAIL), LayoutParams(-1, -2))
+        addView(horizonHeader, LayoutParams(-1, -2))
         tag = "music.soundcloud.player"
         setBackgroundColor(HorizonChromeColors.CANVAS)
         val body = ui.column().apply {
@@ -214,6 +221,13 @@ class AndroidSoundCloudPanel(
     private fun updateSearchButton() {
         searchButton.isEnabled = query.text?.isNotBlank() == true && !searching
         searchButton.alpha = if (searchButton.isEnabled) 1f else 0.5f
+    }
+
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        horizonHeader.setTopInset(safePx)
     }
 
     fun render(value: AndroidSoundCloudPresentation) {

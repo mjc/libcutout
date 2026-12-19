@@ -1,7 +1,6 @@
 package lol.cutout
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
@@ -22,22 +21,20 @@ internal class PhonePreferencesPanel(
     onBack: () -> Unit,
 ) : LinearLayout(context) {
     private val ui = CutoutUi(context)
+    private val header = HorizonScreenChrome.buildHeader(
+        context,
+        context.getString(R.string.phone_preferences_title),
+        context.getString(R.string.phone_preferences_summary),
+        HorizonHeaderStyle.DETAIL,
+        onBack = onBack,
+    ).apply {
+        tag = "phone.preferences.header"
+    }
     private var bindingRecordSwitch = false
     private val recordSwitch = Switch(context).apply {
         tag = "phone.preferences.record_on_connect"
         contentDescription = context.getString(R.string.picker_record_on_connect)
-        minHeight = ui.dp(48)
-        minimumHeight = ui.dp(48)
-        minWidth = ui.dp(48)
-        minimumWidth = ui.dp(48)
-        thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(0xFF160F20.toInt(), HorizonChromeColors.INK),
-        )
-        trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(HorizonChromeColors.PEACH, 0xFF403548.toInt()),
-        )
+        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
         setOnCheckedChangeListener { _, checked ->
             if (!bindingRecordSwitch) onRecordOnConnect(checked)
         }
@@ -46,38 +43,36 @@ internal class PhonePreferencesPanel(
     init {
         orientation = VERTICAL
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24))
-        val header = HorizonScreenChrome.buildHeader(
-            context,
-            context.getString(R.string.phone_preferences_title),
-            context.getString(R.string.phone_preferences_summary),
-            HorizonHeaderStyle.DETAIL,
-            onBack = onBack,
-        )
-        header.tag = "phone.preferences.header"
-        addView(header, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            leftMargin = -ui.dp(20)
-            rightMargin = -ui.dp(20)
-        })
-        addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.tune_on_this_phone)).apply {
+        setPadding(0, 0, 0, ui.dp(24))
+        addView(header, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val body = ui.column().apply {
+            setPadding(ui.dp(20), 0, ui.dp(20), 0)
+        }
+        addView(body, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.tune_on_this_phone)).apply {
             isAccessibilityHeading = true
         }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = ui.dp(18)
         })
-        addView(buildRecordRow())
-        addView(buildNavigationRow(
+        body.addView(buildRecordRow())
+        body.addView(buildNavigationRow(
             context.getString(R.string.phone_alarm_title),
             context.getString(R.string.phone_preferences_alarm_summary),
             "phone.preferences.alarms",
             onPhoneAlarms,
         ))
-        addView(buildNavigationRow(
+        body.addView(buildNavigationRow(
             context.getString(R.string.ride_display_settings),
             context.getString(R.string.phone_preferences_display_summary),
             "phone.preferences.ride_display",
             onRideDisplay,
         ))
         setRecordOnConnect(initialRecordOnConnect, initialBusy)
+    }
+
+    /** Extends the header backdrop into the status-bar inset. */
+    fun setTopInset(px: Int) {
+        header.setTopInset(px)
     }
 
     fun setRecordOnConnect(enabled: Boolean?, busy: Boolean) {

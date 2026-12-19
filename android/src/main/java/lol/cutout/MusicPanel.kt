@@ -4,7 +4,6 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Outline
 import android.graphics.Typeface
 import android.net.Uri
@@ -127,6 +126,7 @@ class MusicPanel(
         client.openSelectedProvider()
     }
     private var showingInlineSettings = false
+    private var lastTopInset = 0
     private var observation: AutoCloseable? = null
 
     init {
@@ -256,6 +256,14 @@ class MusicPanel(
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
         render(client.latestPresentation)
+    }
+
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        horizonHeader.setTopInset(safePx)
+        inlineSettingsPage.setTopInset(safePx)
     }
 
     /** Switches between Now Playing and Music provider/privacy settings inside this screen. */
@@ -490,6 +498,8 @@ class MusicSettingsPanel(
 
     fun render(value: AndroidMusicPresentation) = content.render(value)
 
+    fun setTopInset(px: Int) = content.setTopInset(px)
+
     fun dispose() {
         observation?.close()
         observation = null
@@ -514,6 +524,13 @@ private class MusicSettingsContent(
     private val onChooseSoundCloud: () -> Unit,
     private val onOpenPlayer: (() -> Unit)?,
 ) : LinearLayout(context) {
+    private val horizonHeader = HorizonScreenChrome.buildHeader(
+        context,
+        context.getString(R.string.music_title),
+        context.getString(R.string.music_live_player_subtitle),
+        HorizonHeaderStyle.DETAIL,
+    )
+    private var lastTopInset = 0
     private val status = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK)
     private val accessExplanation = HorizonScreenChrome.buildInfoBox(
         context,
@@ -569,14 +586,7 @@ private class MusicSettingsContent(
     private val historySwitch = Switch(context).apply {
         tag = "music.history.switch"
         contentDescription = context.getString(R.string.music_ride_listening_history)
-        thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(HorizonChromeColors.PEACH, HorizonChromeColors.INK),
-        )
-        trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(HorizonTokens.TRACK, HorizonChromeColors.DIVIDER),
-        )
+        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
         setOnCheckedChangeListener { _, checked ->
             if (bindingHistorySwitch) return@setOnCheckedChangeListener
             client.setHistoryPolicy(if (checked) lastActivePolicy else MobileMusicHistoryPolicyDto.DISABLED)
@@ -607,12 +617,7 @@ private class MusicSettingsContent(
         setPadding(0, 0, 0, ui.dp(28))
         setBackgroundColor(HorizonChromeColors.CANVAS)
         addView(
-            HorizonScreenChrome.buildHeader(
-                context,
-                context.getString(R.string.music_title),
-                context.getString(R.string.music_live_player_subtitle),
-                HorizonHeaderStyle.DETAIL,
-            ),
+            horizonHeader,
             LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
@@ -725,6 +730,13 @@ private class MusicSettingsContent(
             },
         )
         addView(body, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        horizonHeader.setTopInset(safePx)
     }
 
     fun render(value: AndroidMusicPresentation) {

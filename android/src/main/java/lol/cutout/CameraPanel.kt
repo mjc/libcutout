@@ -193,6 +193,7 @@ class CameraPanel(
         }
     }
     private var active = false
+    private var lastTopInset = 0
     private var observation: AutoCloseable? = null
     private var downloadDrainObservation: AutoCloseable? = null
     private var deactivateWhenDownloadEnds = false
@@ -362,6 +363,13 @@ class CameraPanel(
             watchDownloadForDeactivation()
         }
         super.onDetachedFromWindow()
+    }
+
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (lastTopInset == safePx) return
+        lastTopInset = safePx
+        horizonHeader.setTopInset(safePx)
     }
 
     fun setActive(value: Boolean) {

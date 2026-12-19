@@ -1168,9 +1168,17 @@ class RideHistoryPanel(
                 }
                 previewRunning = true
                 val position = samplePosition.progress
+                val metricUnits = useMetricUnits
                 Thread({
                     val bitmap = try {
-                        RideVideoExport(context).previewAligned(uri, position, offsetMs, previewHandle, previewGauges)
+                        RideVideoExport(context).previewAligned(
+                            uri,
+                            position,
+                            offsetMs,
+                            previewHandle,
+                            previewGauges,
+                            useMetricUnits = metricUnits,
+                        )
                     } catch (error: Exception) {
                         logRideHistoryFailure("render ride video preview", error)
                         null
@@ -1273,9 +1281,29 @@ class RideHistoryPanel(
         }
         try {
             if (sourceUri == null) {
-                exporter.generate(handle, timeline, gauges, canceled, onProgress, sharedRoute, onComplete)
+                exporter.generate(
+                    handle,
+                    timeline,
+                    gauges,
+                    canceled,
+                    onProgress,
+                    sharedRoute,
+                    useMetricUnits = useMetricUnits,
+                    onComplete = onComplete,
+                )
             } else {
-                exporter.generateImported(sourceUri, offsetMs, handle, timeline, gauges, canceled, onProgress, sharedRoute, onComplete)
+                exporter.generateImported(
+                    sourceUri,
+                    offsetMs,
+                    handle,
+                    timeline,
+                    gauges,
+                    canceled,
+                    onProgress,
+                    sharedRoute,
+                    useMetricUnits = useMetricUnits,
+                    onComplete = onComplete,
+                )
             }
         } catch (error: Exception) {
             logRideHistoryFailure("start ride video export", error)
@@ -1326,6 +1354,7 @@ class RideHistoryPanel(
             isChecked = false
             minimumHeight = ui.dp(48)
             isEnabled = route?.hasCompleteRouteScope() == true
+            HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
         }
         body.addView(includeRouteSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
 
