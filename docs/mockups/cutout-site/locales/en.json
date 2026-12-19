@@ -13,10 +13,10 @@
   },
   "hero": {
     "eyebrow": "PEV ride app · Alpha",
-    "title": "Take the",
-    "accent": "long way.",
-    "fullTitle": "Take the long way",
-    "body": "Live speed, power, and motor headroom. Tune supported EUCs and VESC boards, check battery cells, and spot nearby outlets when a quick loop runs long—recorded offline with no account.",
+    "title": "Know what’s",
+    "accent": "really left.",
+    "fullTitle": "Know what’s really left",
+    "body": "CutOut steadies battery voltage and percentage with opt-in sag compensation and charge tracking, calculates rolling Wh/mi or Wh/km from moving data with gaps excluded, and estimates remaining range when pack capacity is known—depending on your vehicle and chemistry. Keep supported PEVs, setup, history, and gear together. Recording and history work offline with no account; the charging map is online.",
     "note": "Ride · Pack · Map · Tune · More · Six PEV types · iPhone TestFlight alpha & Android",
     "stampTitle": "Made by a rider.",
     "stampBody": "Built with the PEV community."
@@ -32,7 +32,7 @@
       },
       {
         "label": "Account model",
-        "value": "Local-first on your phone. Ride recording, telemetry, and tuning work offline without an account."
+        "value": "Local ride recording and on-device history work offline without an account. The community charging map is online, and submitting or voting on spots uses a lightweight community account."
       },
       {
         "label": "Hardware policy",
@@ -50,11 +50,11 @@
   },
   "screenshots": {
     "live": "Ride · EUC",
-    "musicHistory": "Ride history showing a saved route, ride summary, and optional listening history.",
-    "history": "Live map showing a recorded route and live ride readings.",
-    "charging": "Charging map with community spots and offline edit sync status.",
-    "rgb": "CutOut RGB lighting controls for a connected MELK controller.",
-    "tune": "Tune settings for lights, display, speed limits, and ride feel."
+    "musicHistory": "Saved ride detail showing the recorded route, ride summary, and synced speed chart.",
+    "history": "Live map showing an active recorded route, ride stats, and music player bar.",
+    "charging": "Online charging map showing community-submitted spots, edit review, and contributor reputation.",
+    "rgb": "External RGB lighting controls showing effects mode, speed, brightness, presets, and schedule.",
+    "tune": "Tune settings for headlight, battery pack, pedals, wheel limits, phone battery setup, alarms, and Ride display."
   },
   "vehicles": {
     "tag": "Compatibility",
@@ -117,16 +117,16 @@
     "provisional": "Provisional read-only support"
   },
   "featuresTag": "Explore features",
-  "featuresTitle": "Know what your ride has left.",
-  "featuresBody": "Speed only tells part of the story up a climb or into a headwind. CutOut puts motor headroom, power draw, pack health, tuning, charging spots, and offline ride logs in one place.",
+  "featuresTitle": "Steadier battery readings. Real efficiency.",
+  "featuresBody": "Most PEV apps stop at a dashboard for one brand. CutOut adds opt-in voltage-sag compensation, rolling Wh/mi or Wh/km efficiency, and capacity-based range where your vehicle provides the needed data—alongside local ride history, supported tuning, lights, camera, and music. The community charging map is a separate online feature.",
   "features": [
     {
-      "title": "Ride & Pack",
-      "body": "See speed, battery, and energy per mile or kilometer at a glance, then compare the climb with the cruise home. Choose which readings come first for each vehicle."
+      "title": "Sag compensation, efficiency & range",
+      "body": "Opt-in voltage-sag compensation (ESR) and charge tracking give steadier battery voltage and percentage under load when your vehicle reports verified voltage and signed current—devices without those signals hide the toggle. Available estimates depend on pack chemistry and metadata (Li-ion/LiPo can add rested-voltage curve learning; LiFePO4 skips curve learning; lead-acid stays voltage-only; unknown chemistry asks first). Rolling Wh/mi or Wh/km tracks a 2-minute window of moving intervals (skipping stops and gaps over 5 seconds) and accounts for regen, waiting until ~0.16 mi (250 m) to settle. Remaining range is informed by recent moving consumption and appears only when battery percent and pack capacity (Wh) are known—never a guarantee."
     },
     {
-      "title": "Offline ride logs & charging stops",
-      "body": "Every ride records locally on your phone with no cell signal and no account required. Open saved rides to scrub a speed-colored map, synced charts, elevation, and peak stats—with clear markers wherever signal dropped out. Before you detour, check rider-mapped outlets with plug types and access notes, and save new spots offline to sync later."
+      "title": "Offline ride logs & online charging map",
+      "body": "Every ride records locally on your phone with no cell signal and no account required. Open saved rides to scrub a speed-colored map, synced charts, elevation, and peak stats—with clear markers wherever signal dropped out. Separately, when you are online, browse the community charging map for rider-mapped outlets, plug types, and access notes (submitting or voting on spots uses a lightweight community account)."
     },
     {
       "title": "Tune supported vehicles",
@@ -236,66 +236,67 @@
   ],
   "stepsLink": "See how it works",
   "roadmap": {
-    "tag": "Roadmap",
-    "title": "What we’re building next",
-    "body": "Planned beyond today’s alpha: offline turn-by-turn routes, ride replays, broader vehicle verification, and an optional Community space for local crews and clubs. None of these features carry a release date.",
+    "tag": "Planned · Opt-in",
+    "title": "What’s planned next",
+    "body": "None of the features below are in today’s alpha, and none carry a release date. While we expand the app with offline route guidance, ride replays, broader vehicle verification, and an optional Community space, core ride recording and on-device history will stay offline with no account required.",
     "items": [
       {
         "title": "Route planning, GPX & turn-by-turn guidance",
-        "body": "Import dated GPX tracks and follow planned routes offline with progress and off-route alerts. Export rides to GPX, KML, or CSV, transfer history between phones, and create manual private backups. Build destination, waypoint, and loop routes with surface preferences, spoken turn cues, range-aware charging stops, route wind and weather, and saved riding-spot pins."
+        "body": "Planned: import dated GPX tracks and follow routes offline with progress and off-route alerts. Export rides to GPX, KML, or CSV, move history between phones, and create manual private backups. We also plan destination, waypoint, and loop routing with surface preferences, spoken turn cues, range-aware charging stops, route wind and weather, and saved riding-spot pins."
       },
       {
         "title": "Ride replay, telemetry videos & deeper analytics",
-        "body": "Play, pause, and seek an animated ride-data replay on the map and chart without controlling your live music player. Record silent phone video or align imported clips with customizable telemetry gauge overlays and privacy-trimmed 3D flyovers. Compare rides over a year, favorite sessions, group multi-leg day trips, explore a private personal map of roads ridden, and separate regen from plugged-in charging energy."
+        "body": "Planned: play, pause, and scrub an animated ride-data replay on the map and chart without affecting your live music player. Record silent phone video or align imported clips with customizable gauge overlays and privacy-trimmed 3D flyovers. Future history tools will let you compare rides across the year, favorite sessions, group multi-leg trips, view a private map of roads ridden, and separate regen from plugged-in charging energy."
       },
       {
-        "title": "Range estimates, standalone smart BMS & chargers",
-        "body": "Calibrate range estimates from your own vehicle’s recent consumption and log charging sessions with target-level notifications. Pair standalone smart BMS units (JBD, Daly, JK, ANT, Greenway, ENNOID) directly to a vehicle in Pack, and monitor supported smart plugs (such as Shelly) and Bluetooth chargers read-only before evaluating any automated charge cutoffs."
+        "title": "Long-term range, standalone smart BMS & chargers",
+        "body": "Building on the alpha’s opt-in voltage-sag compensation, rolling Wh/mi or Wh/km efficiency, and capacity-based range estimate in Tune, we plan longer-term range trends across rides and charging-session logs with target-level alerts. We also plan direct Pack pairing for standalone smart BMS units (JBD, Daly, JK, ANT, Greenway, ENNOID) and read-only monitoring for supported smart plugs (such as Shelly) and Bluetooth chargers before evaluating any automated charge cutoffs."
       },
       {
         "title": "VESC configuration checks, history & board tunes",
-        "body": "Run automatic read-only VESC configuration reviews on connection, keep timestamped Motor, App, and Refloat configuration snapshots to spot changes, and inspect Refloat fault history. Save named Tune presets, draft Refloat ride-feel tunes locally, import and share portable tune files with compatibility checks, and browse an opt-in community tune library."
+        "body": "Planned: automatic read-only VESC configuration reviews when you connect, timestamped Motor, App, and Refloat snapshots to spot changes, and Refloat fault history. We also plan named Tune presets, local Refloat ride-feel drafts, portable tune files with compatibility checks, and an opt-in community tune library."
       },
       {
         "title": "Glove-friendly cockpit, staged alerts & riding peripherals",
-        "body": "Add staged pre-alert, warning, and critical speed or duty alarms with customizable phone cues, pocket and touch locks, resizable secondary tiles, and landscape Ride pages. Connect rear radar (starting with Garmin Varia), cycling heart-rate, cadence, and power sensors, external GPS timers (RaceBox and Dragy), smart glasses and HUDs (starting with ActiveLook), physical Bluetooth buttons (such as Flic), and optional speed-linked riding sounds."
+        "body": "Planned: staged pre-alert, warning, and critical speed or duty alarms with custom phone cues, pocket and touch locks, resizable secondary tiles, and landscape Ride pages. Peripheral support is planned for rear radar (starting with Garmin Varia), cycling heart-rate, cadence, and power sensors, external GPS timers (RaceBox and Dragy), smart glasses and HUDs (starting with ActiveLook), Bluetooth buttons (such as Flic), and optional speed-linked riding sounds."
       },
       {
         "title": "Broader vehicle verification & read-only lock",
-        "body": "Add a persistent per-vehicle read-only lock that blocks all setting changes while keeping live readings and recording active. Finish on-device testing for KingSong, InMotion, Ninebot, scooter, e-skate, e-bike, and e-moto models from pairing through Pack and settings, and support annotated private problem reports directly from the app."
+        "body": "Planned: a persistent per-vehicle read-only lock that blocks setting changes while keeping live readings and recording active. We also plan on-device testing across KingSong, InMotion, Ninebot, scooter, e-skate, e-bike, and e-moto models from pairing through Pack and settings, plus annotated private problem reports directly from the app."
       }
     ],
     "community": {
       "title": "Community, on your terms",
-      "body": "Planned as a separate, opt-in area under More → Community, private by default. Join clubs, coordinate group rides, map your city, and contribute trail or charging updates while core riding and local history stay completely offline whenever you want.",
+      "previewAlt": "Planned Community crew feed preview",
+      "body": "Planned as a separate, opt-in section under More → Community, private by default and with no release date. The three screens below are design previews with sample data—none of these Community features are in the alpha yet. Local ride recording and history will stay offline without an account.",
       "groups": [
         {
           "title": "Clubs and planned group rides",
-          "body": "Join as many clubs as you want, with separate pin, mute, and alert settings for each, and view every club’s schedule in one combined calendar. When multiple clubs co-host a ride, you get one listing, one RSVP, and one reminder. Organizers can keep exact meeting points visible only to confirmed riders, send route updates for confirmation, and let riders check in without GPS or opt into a single-ride live map with regroup requests that stops the moment the ride ends."
+          "body": "Planned to let you join multiple clubs with separate pin, mute, and alert settings and view every club’s schedule in one calendar. Co-hosted rides will appear once with one RSVP and one reminder. Organizers will be able to limit exact meeting points to confirmed riders, send route updates for confirmation, and offer non-GPS check-ins or an opt-in single-ride live map with regroup requests that stops when the ride ends."
         },
         {
           "title": "Calendar import and social sharing",
-          "body": "Turn a single event from your iPhone or Android calendar, an .ics file, or a pasted Facebook event or Reddit post link into a private ride draft you review before publishing—leaving guest lists, notes, and exact pins behind. Add any CutOut ride to your personal calendar or save an .ics copy, and share revocable club or ride links to Facebook, Reddit, or messages using either broad-area details or a request-only invite."
+          "body": "Planned to turn a single event from your iPhone or Android calendar, an .ics file, or a pasted Facebook event or Reddit post link into a private ride draft you review before publishing—leaving guest lists, notes, and exact pins behind. You’ll also be able to add CutOut rides to your calendar or save an .ics copy, and share revocable links with either broad-area details or a request-only invite."
         },
         {
           "title": "Friends, crew feed, and privacy controls",
-          "body": "Profiles start private with search off. Connect by handle, QR code, or revocable invite link with mutual friend approval, and choose separately who can follow, message, or invite you. Share distance-only or privacy-trimmed ride recaps, routes, curated Garage builds, and read-only tunes—never music history or serial numbers—retract posts without losing local rides, and mute threads or block someone anytime."
+          "body": "Designed so profiles start private with search off. You’ll connect by handle, QR code, or revocable invite link with mutual approval, and control separately who can follow, message, or invite you. Posts will support distance-only or privacy-trimmed ride recaps, routes, curated Garage builds, and read-only tunes—never music history or serial numbers—with retraction that keeps your local rides, plus mute and block controls."
         },
         {
           "title": "Private exploration, XP, and city coverage",
-          "body": "Uncover a private fog-of-war trail map on your phone to see the percentage of verified open trails you have ridden in your city, tracked separately for each PEV type while excluding closed or restricted stretches. Earn personal XP once per newly discovered trail, unlock levels and collectible patches you can optionally pin for friends, set flexible weekly ride-day goals with no missed-day penalties, and preview a customizable Year in Review card."
+          "body": "Planned as a private fog-of-war trail map on your phone showing what share of verified open trails you’ve ridden in your city, tracked separately per PEV type and excluding closed or restricted stretches. You’ll earn personal XP once per newly discovered trail, unlock levels and collectible patches you can optionally pin for friends, set flexible weekly ride-day goals without missed-day penalties, and preview a customizable Year in Review card."
         },
         {
           "title": "Device-specific trail access and charging reports",
-          "body": "Report trail closures, restrictions, or open-access rules for a specific vehicle type (EUC, Onewheel, eskate, scooter, ebike, or emoto) with dates and posted signage. Confirmed warnings pause exploration credit until access is verified. Add new charging spots or flag changed outlets and access notes in one flow, even offline, and keep contributing charging updates without joining Community."
+          "body": "Planned to let riders report trail closures, restrictions, or open-access rules for a specific vehicle type (EUC, Onewheel, eskate, scooter, ebike, or emoto) with dates and posted signage. Confirmed warnings will pause exploration credit until access is verified. Updating or adding charging spots stays part of the separate online charging directory and will not require joining Community."
         },
         {
           "title": "Verified contributor reputation",
-          "body": "Follow your trail access and charging submissions in one private history and earn contributor tiers such as Local guide from independently verified, distinct contributions. Duplicate reports, votes, and pending cases add no credit, and you can request a second review or withdraw a submission anytime. Reputation stays separate from riding XP, leaderboards, and approval powers, and your badge stays private unless you show it to friends."
+          "body": "Planned to track your trail-access and charging submissions in one private history and award contributor tiers such as Local guide from independently verified, distinct contributions. Duplicate reports, votes, and pending cases will add no credit, and you’ll be able to request a second review or withdraw a submission anytime. Reputation will stay separate from riding XP, leaderboards, and approval powers, and badges stay private unless you share them with friends."
         },
         {
           "title": "Fair challenges and optional daily notifications",
-          "body": "Join optional friend or club distance and active-day challenges with daily caps, fair dispute review, and no open-road speed contests—plus opt-in club territory seasons using coarse, delayed tiles that hide individual tracks, alongside separate external leaderboards (Hermes, FloatRank, EUC Stats, and Strava). You can also enable one optional daily reminder at your chosen local time for goals, Community updates, or both, with quiet hours, automatic pausing while you ride, and generic Lock Screen previews that keep names and routes hidden until you open CutOut."
+          "body": "Planned optional friend or club distance and active-day challenges will include daily caps, fair dispute review, and no open-road speed contests—plus opt-in club territory seasons using coarse, delayed tiles that hide individual tracks, alongside separate external leaderboards (Hermes, FloatRank, EUC Stats, and Strava). An optional daily reminder at your chosen local time will cover goals, Community updates, or both, with quiet hours, automatic pausing while riding, and generic Lock Screen previews that keep names and routes hidden until you open CutOut."
         }
       ]
     }
@@ -331,7 +332,7 @@
         "points": [
           "Glance at speed, battery, power, PWM headroom, temperature, and Onewheel footpad state, or check Lock Screen Live Activities on iPhone.",
           "Get phone sound, haptic, and notification alerts when PWM headroom drops below your threshold or the controller reports a warning.",
-          "Check community charging spots with plug details and access notes; edits made offline sync automatically when service returns.",
+          "When you are online, check the community charging map for plug details and access notes; submitting or voting on spots uses a lightweight community account.",
           "Control Apple Music (iOS), Spotify, SoundCloud, or Android media without leaving the app."
         ],
         "preview": "Ride screen"
@@ -373,7 +374,7 @@
       },
       {
         "title": "What works in the alpha versus what is on the roadmap?",
-        "body": "Working in the alpha today: customizable Ride dashboard, Pack smart-BMS cell maps, local GPS and telemetry ride recording, synced ride-history charts, community charging map with offline edits, Tune settings for supported LeaperKim (NOSFET), Begode (Gotway), and VESC/Refloat vehicles, Garage, phone PWM and controller alarms, iOS Live Activities, Apple Music / Spotify / SoundCloud playback controls with opt-in local listening history, MELK Bluetooth RGB lighting, FreedConn R3 Pro Wi-Fi cameras, and manual Bluetooth diagnostic captures (PEVCAP). On the roadmap (not in the alpha yet): GPX import/export and turn-by-turn routing, animated ride replay and telemetry video overlays, standalone smart BMS and charger monitoring, VESC configuration reviews and tune sharing, glove/pocket locks and staged alarms, rear radar/HUD/button peripherals, persistent read-only vehicle mode, and optional Community features (crew feed, group rides, clubs, private trail exploration, and competitions)."
+        "body": "Working in the alpha today: customizable Ride dashboard, Pack smart-BMS cell maps, opt-in voltage-sag compensation (on packs with verified voltage and signed current), rolling Wh/mi or Wh/km efficiency (moving intervals only, gaps over 5 s excluded), capacity-based range estimates when pack Wh is known, local GPS and telemetry ride recording, synced ride-history charts, online community charging map (a lightweight community account is used only when submitting or voting on spots), Tune settings for supported LeaperKim (NOSFET), Begode (Gotway), and VESC/Refloat vehicles, Garage, phone PWM and controller alarms, iOS Live Activities, Apple Music / Spotify / SoundCloud playback controls with opt-in local listening history, MELK Bluetooth RGB lighting, FreedConn R3 Pro Wi-Fi cameras, and manual Bluetooth diagnostic captures (PEVCAP). On the roadmap (not in the alpha yet): GPX import/export and turn-by-turn routing, animated ride replay and telemetry video overlays, multi-ride range trends, charging-session logs with target alerts, standalone smart BMS pairing and read-only smart-plug/charger monitoring, VESC configuration reviews and tune sharing, glove/pocket locks and staged alarms, rear radar/HUD/button peripherals, persistent read-only vehicle mode, and optional Community features (crew feed, group rides, clubs, private trail exploration, and competitions)."
       },
       {
         "title": "Which phones and smartwatches are supported?",

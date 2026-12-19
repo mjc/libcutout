@@ -13,10 +13,10 @@
   },
   "hero": {
     "eyebrow": "App para PEV · Alfa",
-    "title": "Una vuelta",
-    "accent": "más.",
-    "fullTitle": "Una vuelta más",
-    "body": "Velocidad, potencia y margen del motor en directo. Ajusta monociclos y tablas VESC compatibles, revisa cada celda y busca dónde cargar si la vuelta se alarga. Todo se graba sin conexión y sin cuenta.",
+    "title": "Sabe qué te",
+    "accent": "queda de verdad.",
+    "fullTitle": "Sabe qué te queda de verdad",
+    "body": "CutOut estabiliza el voltaje y el porcentaje de batería con compensación opcional de caída de tensión y seguimiento de carga, calcula Wh/km o Wh/mi solo con tramos en movimiento sin huecos y estima la autonomía si se conoce la capacidad, según tu vehículo y química. Reúne PEV compatibles, ajustes, historial y equipo. Grabar rutas y ver el historial funciona sin conexión y sin cuenta; el mapa de carga es en línea.",
     "note": "Ride · Pack · Map · Tune · More · Seis tipos de PEV · Alfa en iPhone TestFlight y Android",
     "stampTitle": "Creado por un rider.",
     "stampBody": "Con la comunidad de vehículos eléctricos."
@@ -32,7 +32,7 @@
       },
       {
         "label": "Sin cuenta obligatoria",
-        "value": "Todo se guarda primero en tu teléfono. Grabar recorridos, ver telemetría y ajustar el vehículo funciona sin conexión y sin cuenta."
+        "value": "La grabación local de recorridos y el historial en tu teléfono funcionan sin conexión y sin cuenta. El mapa comunitario de carga funciona en línea, y enviar o votar puntos usa una cuenta ligera de comunidad."
       },
       {
         "label": "Política de hardware",
@@ -50,11 +50,11 @@
   },
   "screenshots": {
     "live": "Ride · EUC",
-    "musicHistory": "Historial de CutOut con una ruta guardada, resumen del recorrido e historial musical opcional.",
-    "history": "Mapa en directo con una ruta grabada y lecturas del recorrido en directo.",
-    "charging": "Mapa de carga con puntos de carga de la comunidad y estado de sincronización sin conexión.",
-    "rgb": "Controles de iluminación RGB de CutOut para un controlador MELK conectado.",
-    "tune": "Ajustes Tune de luces, pantalla, límites de velocidad y sensación de conducción."
+    "musicHistory": "Detalle de un recorrido guardado con la ruta grabada, resumen del recorrido y gráfica sincronizada de velocidad.",
+    "history": "Mapa en directo con una ruta grabada activa, estadísticas del recorrido y barra del reproductor de música.",
+    "charging": "Mapa de carga en línea con puntos enviados por la comunidad, revisión de cambios y reputación de colaborador.",
+    "rgb": "Controles de iluminación RGB externa con modo de efectos, velocidad, brillo, preajustes y horario.",
+    "tune": "Ajustes Tune para faro, batería, pedales, límites de la rueda, configuración de batería en el teléfono, alarmas y pantalla Ride."
   },
   "vehicles": {
     "tag": "Compatibilidad",
@@ -117,16 +117,16 @@
     "provisional": "Soporte provisional de solo lectura"
   },
   "featuresTag": "Ver funciones",
-  "featuresTitle": "Tu margen, en directo.",
-  "featuresBody": "La velocidad solo cuenta parte de la historia en una subida o con viento de cara. CutOut reúne margen del motor, consumo, estado de la batería, ajustes, puntos de carga y registros sin conexión.",
+  "featuresTitle": "Batería más estable. Consumo real.",
+  "featuresBody": "La mayoría de las apps para PEV se quedan en un panel para una sola marca. CutOut añade compensación opcional de caída de tensión, consumo rodante Wh/km o Wh/mi y autonomía según capacidad cuando tu vehículo aporta los datos necesarios, junto a historial local, ajustes compatibles, luces, cámara y música. El mapa comunitario de carga es en línea.",
   "features": [
     {
-      "title": "Ride y Pack",
-      "body": "Consulta velocidad, batería y consumo por kilómetro o milla de un vistazo, y compara la subida con la vuelta a casa. Elige qué datos ver primero en cada vehículo."
+      "title": "Caída de tensión, eficiencia y autonomía",
+      "body": "La compensación opcional por caída de tensión (ESR) y el seguimiento de carga dan un voltaje y un porcentaje de batería más estables bajo carga cuando tu vehículo envía voltaje y corriente con signo verificados; si faltan esas señales, el ajuste se oculta. Las estimaciones dependen de la química y los datos del paquete (Li-ion/LiPo pueden añadir aprendizaje de curva en reposo; LiFePO4 omite ese aprendizaje; plomo-ácido usa solo voltaje; si la química es desconocida, se pide confirmación). El consumo Wh/km o Wh/mi usa una ventana rodante de 2 minutos de tramos en movimiento (sin paradas ni huecos de más de 5 s) teniendo en cuenta la regeneración, tras acumular 250 m. La autonomía restante parte del consumo reciente y solo aparece si se conocen el porcentaje y la capacidad (Wh), sin garantizar una distancia."
     },
     {
-      "title": "Rutas sin conexión y puntos de carga",
-      "body": "Cada recorrido se guarda en tu teléfono sin cobertura ni cuenta. Abre tus rutas para repasar el mapa por velocidad, las gráficas sincronizadas, el desnivel y los picos, con marcas claras donde faltó señal. Antes de desviarte, consulta enchufes añadidos por otros riders con tipo de toma y notas de acceso, y guarda puntos nuevos sin conexión para sincronizarlos después."
+      "title": "Rutas sin conexión y mapa de carga en línea",
+      "body": "Cada recorrido se graba en local en tu teléfono sin cobertura ni cuenta. Abre tus salidas guardadas para repasar el mapa por velocidad, las gráficas sincronizadas, el desnivel y los picos, con marcas claras donde faltó señal. Aparte, cuando tienes conexión, el mapa comunitario de carga muestra enchufes, tipos de toma y notas de acceso (enviar o votar puntos usa una cuenta ligera de comunidad)."
     },
     {
       "title": "Ajusta vehículos compatibles",
@@ -236,66 +236,67 @@
   ],
   "stepsLink": "Ver cómo funciona",
   "roadmap": {
-    "tag": "Hoja de ruta",
-    "title": "Lo que estamos construyendo",
-    "body": "Previsto después de la alfa actual: rutas paso a paso sin conexión, repeticiones de recorridos, verificación de más vehículos y un espacio opcional de Comunidad para grupos y clubes locales. Ninguna de estas funciones tiene fecha de lanzamiento.",
+    "tag": "Previsto · Opcional",
+    "title": "Lo que está previsto",
+    "body": "Ninguna de las funciones de abajo está en la alfa actual ni tiene fecha de lanzamiento. Mientras ampliamos la app con guía de rutas sin conexión, repeticiones, verificación de más vehículos y un espacio opcional de Comunidad, la grabación de recorridos y el historial local seguirán funcionando sin conexión y sin cuenta.",
     "items": [
       {
         "title": "Planificación de rutas, GPX y guía paso a paso",
-        "body": "Importar tracks GPX con fechas y seguir rutas planificadas sin conexión con progreso y avisos de desvío. Exportar recorridos a GPX, KML o CSV, transferir historial entre teléfonos y hacer copias de seguridad privadas manuales. Crear rutas con paradas y bucles según superficie, indicaciones de giro por voz, paradas de carga según autonomía, viento y previsión del tiempo en ruta y chinchetas personales de lugares para rodar."
+        "body": "Previsto: importar tracks GPX con fecha y seguir rutas sin conexión con progreso y avisos de desvío. Exportar recorridos a GPX, KML o CSV, transferir historial entre teléfonos y crear copias de seguridad privadas manuales. También prevemos rutas con paradas y bucles según superficie, indicaciones por voz, paradas de carga según autonomía, viento y tiempo en ruta y chinchetas personales."
       },
       {
         "title": "Reproducción de recorridos, vídeos con telemetría y tendencias",
-        "body": "Reproducir, pausar y desplazar una repetición animada de los datos del recorrido en el mapa y la gráfica sin controlar tu reproductor de música. Grabar vídeo silencioso con el teléfono o alinear clips importados con medidores de telemetría configurables y vuelos 3D recortados por privacidad. Comparar salidas a lo largo del año, marcar favoritas, agrupar tramos de una excursión, explorar un mapa privado de calles recorridas y separar la energía regenerada de la cargada en enchufe."
+        "body": "Previsto: reproducir, pausar y recorrer una repetición animada de los datos en el mapa y la gráfica sin afectar a tu reproductor de música. Grabar vídeo silencioso con el teléfono o alinear clips importados con medidores configurables y vuelos 3D recortados por privacidad. Más adelante podrás comparar salidas del año, marcar favoritas, agrupar tramos, explorar un mapa privado de calles recorridas y separar la regeneración de la carga en enchufe."
       },
       {
-        "title": "Autonomía, BMS independiente y cargadores",
-        "body": "Estimar la autonomía a partir del consumo real reciente de tu vehículo y registrar sesiones de carga con avisos al alcanzar el nivel elegido. Emparejar BMS inteligentes independientes (JBD, Daly, JK, ANT, Greenway, ENNOID) directamente con un vehículo en Pack y leer enchufes inteligentes (como Shelly) o cargadores Bluetooth en modo de solo lectura antes de evaluar cortes automáticos de carga."
+        "title": "Autonomía a largo plazo, BMS independiente y cargadores",
+        "body": "Sobre la compensación opcional de caída de tensión, el consumo rodante Wh/km o Wh/mi y la autonomía según capacidad que ya incluye la alfa en Tune, prevemos tendencias de autonomía entre salidas y registros de carga con avisos al alcanzar el nivel elegido. También prevemos emparejar BMS inteligentes independientes (JBD, Daly, JK, ANT, Greenway, ENNOID) en Pack y leer enchufes inteligentes (como Shelly) o cargadores Bluetooth en solo lectura antes de evaluar cortes automáticos."
       },
       {
         "title": "Revisión de configuración VESC, historial y tunes",
-        "body": "Revisar automáticamente la configuración VESC en solo lectura al conectar, guardar instantáneas con fecha de Motor, App y Refloat para ver cambios y consultar el historial de fallos de Refloat. Guardar preajustes con nombre en Tune, editar borradores locales de sensaciones de Refloat, importar y compartir archivos de tune portables con comprobación de compatibilidad y explorar una biblioteca opcional de tunes de la comunidad."
+        "body": "Previsto: revisar automáticamente la configuración VESC en solo lectura al conectar, guardar instantáneas con fecha de Motor, App y Refloat para ver cambios y consultar el historial de fallos de Refloat. También prevemos preajustes con nombre en Tune, borradores locales de sensaciones de Refloat, archivos de tune portables con comprobación de compatibilidad y una biblioteca opcional de tunes de la comunidad."
       },
       {
         "title": "Cockpit apto para guantes, alarmas por niveles y sensores",
-        "body": "Añadir alertas escalonadas de preaviso, advertencia y nivel crítico por velocidad o PWM con avisos personalizables en el teléfono, bloqueo táctil para bolsillo, bloques redimensionables y páginas en horizontal. Conectar radares traseros (empezando por Garmin Varia), sensores de pulso, cadencia y potencia, cronómetros GPS externos (RaceBox y Dragy), gafas y visores HUD (empezando por ActiveLook), botones Bluetooth físicos (como Flic) y sonidos de marcha opcionales ligados a la velocidad."
+        "body": "Previsto: alertas escalonadas de preaviso, advertencia y nivel crítico por velocidad o PWM con avisos personalizables, bloqueo táctil para bolsillo, bloques redimensionables y páginas en horizontal. Prevemos compatibilidad con radares traseros (empezando por Garmin Varia), sensores de pulso, cadencia y potencia, cronómetros GPS externos (RaceBox y Dragy), gafas HUD (empezando por ActiveLook), botones Bluetooth físicos (como Flic) y sonidos opcionales ligados a la velocidad."
       },
       {
         "title": "Verificación de más vehículos y modo de solo lectura",
-        "body": "Añadir un bloqueo persistente de solo lectura por vehículo que impida cambiar ajustes sin afectar a las lecturas en directo ni a la grabación. Completar las pruebas en vehículos reales para KingSong, InMotion, Ninebot, patinetes, eskates, ebikes y emotos desde el emparejamiento hasta Pack y los ajustes, además de permitir informes privados de problemas con notas desde la app."
+        "body": "Previsto: un bloqueo persistente de solo lectura por vehículo que impida cambiar ajustes sin afectar a las lecturas en directo ni a la grabación. También prevemos completar las pruebas en vehículos reales para KingSong, InMotion, Ninebot, patinetes, eskates, ebikes y emotos desde el emparejamiento hasta Pack y los ajustes, además de informes privados de problemas con notas desde la app."
       }
     ],
     "community": {
       "title": "Comunidad, a tu manera",
-      "body": "Prevista como una sección opcional aparte en More → Community, privada por defecto. Únete a clubes, organiza salidas en grupo, descubre cuánto de tu ciudad has recorrido y aporta avisos de senderos o puntos de carga mientras la conducción principal y tu historial local siguen funcionando sin conexión cuando quieras.",
+      "previewAlt": "Vista previa del muro previsto de Comunidad",
+      "body": "Prevista como una sección opcional aparte en More → Community, privada por defecto y sin fecha de lanzamiento. Las tres pantallas de abajo son vistas previas de diseño con datos de ejemplo: ninguna de estas funciones de Comunidad está todavía en la alfa. La grabación de recorridos y el historial local seguirán funcionando sin conexión y sin cuenta.",
       "groups": [
         {
           "title": "Clubes y salidas en grupo",
-          "body": "Únete a todos los clubes que quieras, con opciones independientes para fijar, silenciar o recibir avisos de cada uno, y consulta todas sus salidas en un solo calendario. Cuando varios clubes organizan una misma quedada, verás una única ficha, una confirmación de asistencia y un solo recordatorio. Los organizadores pueden mostrar el punto de encuentro exacto solo a quienes confirmen, enviar cambios de ruta para confirmarlos y ofrecer registro sin GPS o un mapa en directo opcional por salida con avisos de reagrupamiento que se detiene al terminar."
+          "body": "Previsto para unirte a varios clubes con opciones separadas para fijar, silenciar o recibir avisos, y ver todas sus salidas en un único calendario. Las quedadas coorganizadas aparecerán una sola vez con una confirmación y un recordatorio. Los organizadores podrán mostrar el punto exacto solo a quienes confirmen, enviar cambios de ruta para confirmarlos y ofrecer registro sin GPS o un mapa en directo opcional por salida que se detiene al terminar."
         },
         {
           "title": "Importación de calendario y enlaces para compartir",
-          "body": "Convierte un evento del calendario de tu iPhone o Android, un archivo .ics o un enlace pegado de un evento de Facebook o una publicación de Reddit en un borrador privado para revisarlo antes de publicarlo, sin arrastrar invitados, notas ni ubicaciones exactas. Añade cualquier salida de CutOut a tu calendario personal o guarda una copia .ics, y comparte enlaces revocables de clubes o salidas en Facebook, Reddit o mensajes, eligiendo entre una vista previa de zona general o una invitación solo bajo solicitud."
+          "body": "Previsto para convertir un evento de tu calendario de iPhone o Android, un archivo .ics o un enlace pegado de Facebook o Reddit en un borrador privado para revisarlo antes de publicar, sin arrastrar invitados, notas ni ubicaciones exactas. También podrás añadir salidas de CutOut a tu calendario o guardar una copia .ics y compartir enlaces revocables con zona general o invitación bajo solicitud."
         },
         {
           "title": "Amigos, actividad del grupo y privacidad",
-          "body": "Los perfiles empiezan en privado y sin aparecer en búsquedas. Conecta mediante usuario, código QR o enlace de invitación revocable con aprobación mutua, y elige por separado quién puede seguirte, escribirte o invitarte a salidas. Comparte resúmenes solo con distancia o rutas recortadas por privacidad, recorridos, montajes del Garaje y tunes de solo lectura —nunca historial musical ni números de serie—, retira publicaciones sin perder tus recorridos locales y silencia conversaciones o bloquea a alguien en cualquier momento."
+          "body": "Diseñado para que los perfiles empiecen en privado y sin aparecer en búsquedas. Conectarás por usuario, código QR o enlace revocable con aprobación mutua, y elegirás aparte quién puede seguirte, escribirte o invitarte. Podrás compartir resúmenes solo con distancia o rutas recortadas por privacidad, recorridos, montajes del Garaje y tunes de solo lectura —nunca historial musical ni números de serie—, retirar publicaciones sin perder tus rutas locales y silenciar o bloquear en cualquier momento."
         },
         {
           "title": "Exploración privada, XP y cobertura de ciudad",
-          "body": "Despeja la niebla en un mapa privado de senderos en tu teléfono para ver qué porcentaje de caminos abiertos verificados has recorrido en tu ciudad, calculado aparte para cada tipo de PEV y dejando fuera tramos cerrados o restringidos. Suma XP personal una vez por cada sendero nuevo descubierto, desbloquea niveles y parches coleccionables que puedes fijar en tu perfil para tus amigos, marca objetivos semanales flexibles de días de salida sin penalizaciones por semanas sin rodar y revisa una tarjeta personalizable de resumen anual."
+          "body": "Previsto como un mapa privado de senderos con niebla en tu teléfono para ver qué porcentaje de caminos abiertos verificados has recorrido en tu ciudad, calculado aparte por tipo de PEV y excluyendo tramos cerrados o restringidos. Ganarás XP personal una vez por cada sendero nuevo descubierto, desbloquearás niveles y parches coleccionables que podrás fijar para tus amigos, fijarás objetivos semanales flexibles sin penalizaciones y revisarás una tarjeta personalizable de resumen anual."
         },
         {
           "title": "Acceso en senderos por vehículo y puntos de carga",
-          "body": "Informa sobre cierres, restricciones o normas de acceso en un sendero para un tipo de vehículo concreto (EUC, Onewheel, eskate, scooter, ebike o emoto) con fecha y señalización o normativa. Un aviso confirmado pausa el crédito de exploración hasta verificar el acceso. Añade nuevos puntos de carga o avisa de cambios en enchufes y notas de acceso en un mismo flujo, incluso sin conexión, sin necesidad de unirte a Comunidad."
+          "body": "Previsto para informar de cierres, restricciones o normas de acceso en un sendero para un tipo de vehículo concreto (EUC, Onewheel, eskate, scooter, ebike o emoto) con fecha y señalización. Un aviso confirmado pausará el crédito de exploración hasta verificar el acceso. Añadir o actualizar puntos de carga sigue formando parte del directorio de carga en línea aparte y no requerirá unirse a Comunidad."
         },
         {
           "title": "Reputación por aportaciones verificadas",
-          "body": "Sigue tus avisos de senderos y puntos de carga en un historial privado y consigue reconocimientos como Guía local a partir de aportaciones distintas verificadas de forma independiente. Los duplicados, los votos y los casos pendientes no suman crédito, y puedes pedir una segunda revisión o retirar una aportación cuando quieras. La reputación se mantiene separada de la XP de conducción, de las clasificaciones y de los permisos de moderación, y tu insignia sigue siendo privada salvo que elijas mostrarla a tus amigos."
+          "body": "Previsto para seguir tus avisos de senderos y puntos de carga en un historial privado y obtener reconocimientos como Guía local por aportaciones distintas verificadas de forma independiente. Los duplicados, los votos y los casos pendientes no sumarán crédito, y podrás pedir una segunda revisión o retirar una aportación cuando quieras. La reputación se mantendrá separada de la XP de conducción, las clasificaciones y los permisos de moderación, y tu insignia seguirá privada salvo que la muestres a tus amigos."
         },
         {
           "title": "Retos justos y recordatorio diario opcional",
-          "body": "Participa de forma opcional en retos de distancia o días activos entre amigos o clubes, con topes diarios, revisión justa de salidas en disputa y sin competiciones de velocidad en vía pública, además de temporadas opcionales de territorio por clubes con casillas amplias y diferidas que ocultan rutas individuales, junto a tablas externas aparte (Hermes, FloatRank, EUC Stats y Strava). También puedes activar como máximo un recordatorio diario opcional a la hora local que prefieras para tus objetivos, novedades de Comunidad o ambos, con horario silencioso, pausa automática mientras ruedas y avisos genéricos en la pantalla bloqueada que ocultan nombres y rutas hasta que abres CutOut."
+          "body": "Los retos opcionales de distancia o días activos entre amigos o clubes incluirán topes diarios, revisión justa de disputas y ninguna competición de velocidad en vía pública, además de temporadas opcionales de territorio por clubes con casillas amplias y diferidas que ocultan rutas individuales, junto a tablas externas aparte (Hermes, FloatRank, EUC Stats y Strava). Un recordatorio diario opcional a tu hora local cubrirá objetivos, novedades de Comunidad o ambos, con horario silencioso, pausa automática al rodar y avisos genéricos en pantalla bloqueada que ocultan nombres y rutas hasta que abres CutOut."
         }
       ]
     }
@@ -331,7 +332,7 @@
         "points": [
           "Consulta velocidad, batería, potencia, margen PWM, temperatura y estado de los footpads en Onewheel, o mira la Actividad en directo en pantalla bloqueada en iPhone.",
           "Recibe alertas con sonido, vibración y notificación si el margen PWM baja de tu umbral o el controlador emite un aviso.",
-          "Consulta puntos de carga de la comunidad con detalles de enchufe y acceso; los cambios hechos sin conexión se sincronizan solos al recuperar red.",
+          "Con conexión, consulta el mapa comunitario de carga para ver tipos de enchufe y notas de acceso; enviar o votar puntos usa una cuenta ligera de comunidad.",
           "Controla Apple Music (iOS), Spotify, SoundCloud o la reproducción multimedia de Android sin salir de la app."
         ],
         "preview": "Pantalla de conducción"
@@ -373,7 +374,7 @@
       },
       {
         "title": "¿Qué funciona en la alfa y qué forma parte de la hoja de ruta?",
-        "body": "Disponible hoy en la alfa: pantalla Ride personalizable, mapas de celdas BMS en Pack, grabación local de rutas con GPS y telemetría, gráficas sincronizadas en el historial, mapa comunitario de carga con edición sin conexión, ajustes en Tune para vehículos LeaperKim (NOSFET), Begode (Gotway) y VESC/Refloat compatibles, Garaje, alarmas en el teléfono por PWM y fallos, Actividades en directo en iOS, controles de Apple Music / Spotify / SoundCloud con historial musical local opcional, luces RGB Bluetooth MELK, cámaras Wi-Fi FreedConn R3 Pro y capturas Bluetooth de diagnóstico manuales (PEVCAP). En la hoja de ruta (todavía no en la alfa): importación/exportación GPX y navegación giro a giro, repetición animada del recorrido y vídeos con telemetría, emparejamiento de BMS independientes y monitores de carga, revisión de configuración VESC e intercambio de tunes, bloqueos táctiles y alarmas escalonadas, periféricos (radar trasero, HUD, botones), modo de solo lectura persistente por vehículo y funciones opcionales de Comunidad (muro, rutas en grupo, clubes, exploración privada de senderos y competiciones)."
+        "body": "Disponible hoy en la alfa: pantalla Ride personalizable, mapas de celdas BMS en Pack, compensación opcional de caída de tensión (en baterías con voltaje y corriente con signo verificados), consumo rodante Wh/km o Wh/mi (solo tramos en movimiento, excluyendo huecos mayores de 5 s), autonomía estimada cuando se conoce la capacidad en Wh, grabación local de rutas con GPS y telemetría, gráficas sincronizadas en el historial, mapa comunitario de carga en línea (solo se usa una cuenta ligera de comunidad para enviar o votar puntos), ajustes en Tune para vehículos LeaperKim (NOSFET), Begode (Gotway) y VESC/Refloat compatibles, Garaje, alarmas en el teléfono por PWM y fallos, Actividades en directo en iOS, controles de Apple Music / Spotify / SoundCloud con historial musical local opcional, luces RGB Bluetooth MELK, cámaras Wi-Fi FreedConn R3 Pro y capturas Bluetooth de diagnóstico manuales (PEVCAP). En la hoja de ruta (todavía no en la alfa): importación/exportación GPX y navegación giro a giro, repetición animada del recorrido y vídeos con telemetría, tendencias de autonomía entre salidas, registros de carga con avisos de objetivo, emparejamiento de BMS independientes y monitores de enchufes/cargadores en solo lectura, revisión de configuración VESC e intercambio de tunes, bloqueos táctiles y alarmas escalonadas, periféricos (radar trasero, HUD, botones), modo de solo lectura persistente por vehículo y funciones opcionales de Comunidad (muro, rutas en grupo, clubes, exploración privada de senderos y competiciones)."
       },
       {
         "title": "¿Qué teléfonos y relojes son compatibles?",

@@ -1,4 +1,4 @@
-import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261219-public-6';
+import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261219-public-7';
 
 const assetVersion = new URL(import.meta.url).search;
 const dictionaries = await Promise.all(['en', 'es'].map(async language => {
@@ -237,7 +237,7 @@ function home(t) {
     <section class="band"><div class="section wrap split">
       <div><p class="eyebrow">${escape(t.nav.roadmap)}</p><h2>${escape(t.roadmap.title)}</h2>
         <p class="lead">${escape(t.roadmap.body)}</p>${link('roadmap',t.nav.roadmap,'text-link')}</div>
-      ${screen('community', t.nav.roadmap + ' · Community')}
+      ${screen('community', t.roadmap.community.previewAlt)}
     </div></section>
     <section><div class="section wrap split">
       <div><p class="eyebrow">${escape(t.openSource.tag)}</p><h2>${escape(t.openSource.title)}</h2></div>
