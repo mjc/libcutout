@@ -217,17 +217,35 @@ fn dispatch_command(
                     ) => break,
                 }
             }
-            if let Ok(transaction) = worker
+            match worker
                 .connection
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             {
-                for sample in &samples {
-                    let _ = super::ride_measurements::record_sample_in_transaction(
-                        &transaction,
-                        sample,
+                Ok(transaction) => {
+                    for sample in &samples {
+                        if let Err(error) = super::ride_measurements::record_sample_in_transaction(
+                            &transaction,
+                            sample,
+                        ) {
+                            eprintln!(
+                                "libcutout-persistence: failed to record ride measurement sample for ride {}: {error}",
+                                sample.ride_id.uuid()
+                            );
+                        }
+                    }
+                    if let Err(error) = transaction.commit() {
+                        eprintln!(
+                            "libcutout-persistence: failed to commit {} ride measurement sample(s): {error}",
+                            samples.len()
+                        );
+                    }
+                }
+                Err(error) => {
+                    eprintln!(
+                        "libcutout-persistence: failed to begin ride measurement transaction for {} sample(s): {error}",
+                        samples.len()
                     );
                 }
-                let _ = transaction.commit();
             }
             ControlFlow::Continue(())
         }

@@ -129,11 +129,11 @@ impl ChargeEstimatorApplication {
         state.profile = Some(profile);
     }
 
-    /// Removes the usable pack profile and resets bounded history.
+    /// Removes the usable pack profile and resets bounded history and learned sag resistance.
     pub fn clear_profile(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.estimator.reset();
-        state.voltage_sag.reset_observations();
+        state.voltage_sag.reset();
         state.last_sag_pair = None;
         state.last_sag_estimate = None;
         state.profile = None;
@@ -438,5 +438,77 @@ fn charge_flow(
         verification: charge_mode
             .verification
             .intersection(charge_flow_verification),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_profile(
+        session_id: u64,
+        profile_id: u32,
+        capacity_milliamp_hours: u32,
+    ) -> ChargeProfile {
+        ChargeProfile {
+            session_id,
+            profile_id,
+            capacity_milliamp_hours,
+            capacity_source: CapacitySource::HardwareMeasured,
+            verification: VerificationStatus::HardwareVerified,
+            charge_flow_verification: VerificationStatus::HardwareVerified,
+        }
+    }
+
+    fn sag_sample(at: u64, voltage_mv: i32, current_ma: u32) -> EstimateInput {
+        EstimateInput {
+            at: MonotonicTimestamp::new(at),
+            freshness: CoreDuration::from_milliseconds(CHARGE_ESTIMATE_FRESHNESS_MILLISECONDS),
+            snapshot: EstimateTelemetry {
+                at_ms: Some(MonotonicTimestamp::new(at)),
+                battery_current_observed_at_ms: Some(MonotonicTimestamp::new(at)),
+                voltage_observed_at_ms: Some(MonotonicTimestamp::new(at)),
+                speed_observed_at_ms: Some(MonotonicTimestamp::new(at)),
+                battery_current: Some(Measured::reported(BatteryCurrent::current_out(current_ma))),
+                voltage: Some(Measured::reported(Voltage::from_millivolts(voltage_mv))),
+                speed: Some(Speed::from_millimetres_per_second(1_000)),
+                charge_mode: Some(Measured::reported(ChargeMode::NotCharging)),
+                operating_state: CoreRideOperatingState::Riding,
+                power_flow: Some(PowerFlowDirection::Discharge),
+                battery_level_reported: Some(Measured::reported(BatteryLevel::from_percent(50))),
+                battery_level_estimated: None,
+                battery_temperature: None,
+            },
+        }
+    }
+
+    #[test]
+    fn clear_profile_resets_learned_voltage_sag_across_device_switches() {
+        let application = ChargeEstimatorApplication::new();
+        let profile_a = test_profile(1, 7, 10_000);
+        application.configure_profile(profile_a);
+        let _ = application.update(sag_sample(0, 100_000, 0));
+        let _ = application.update(sag_sample(1_000, 99_000, 10_000));
+        assert!(application.voltage_sag_model().is_some());
+
+        application.clear_profile();
+        assert_eq!(application.voltage_sag_model(), None);
+
+        application.configure_profile(test_profile(2, 8, 20_000));
+        assert_eq!(application.voltage_sag_model(), None);
+        assert_eq!(
+            application
+                .update(sag_sample(2_000, 99_000, 10_000))
+                .voltage_sag,
+            None
+        );
+
+        let _ = application.update(sag_sample(3_000, 100_000, 0));
+        let _ = application.update(sag_sample(4_000, 99_000, 10_000));
+        assert!(application.voltage_sag_model().is_some());
+
+        application.clear_profile();
+        application.configure_profile(profile_a);
+        assert_eq!(application.voltage_sag_model(), None);
     }
 }

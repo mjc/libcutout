@@ -1209,7 +1209,7 @@ impl BatteryOcvCollector {
         };
 
         if anchor.ah >= OCV_MIN_DQ_FRAC * learner.q_usable
-            && (anchor.v_cell - load_v_filt) >= OCV_MIN_DV_CELL_V - 1e-5
+            && (anchor.v_cell - load_v_filt) >= OCV_MIN_DV_CELL_V
         {
             let emitted = learner.observe_weighted(
                 anchor.v_cell,
@@ -1217,18 +1217,20 @@ impl BatteryOcvCollector {
                 anchor.ah,
                 BATTERY_OCV_LOAD_WEIGHT,
             );
-            *anchor = LoadAnchor {
-                v_cell: load_v_filt,
-                ah: 0.0,
-                ah_comp: 0.0,
-                elapsed_s: 0.0,
-            };
-            if let Some(ref mut trip) = self.trip {
-                trip.v_start_cell = load_v_filt;
-                trip.trip_ah = 0.0;
-                trip.trip_ah_comp = 0.0;
-                trip.trip_s = 0.0;
-                trip.trip_weight = BATTERY_OCV_LOAD_REST_WEIGHT;
+            if emitted {
+                *anchor = LoadAnchor {
+                    v_cell: load_v_filt,
+                    ah: 0.0,
+                    ah_comp: 0.0,
+                    elapsed_s: 0.0,
+                };
+                if let Some(ref mut trip) = self.trip {
+                    trip.v_start_cell = load_v_filt;
+                    trip.trip_ah = 0.0;
+                    trip.trip_ah_comp = 0.0;
+                    trip.trip_s = 0.0;
+                    trip.trip_weight = BATTERY_OCV_LOAD_REST_WEIGHT;
+                }
             }
             return emitted;
         }
@@ -1741,5 +1743,85 @@ mod tests {
             BatteryOcvLearner::from_snapshot(&bad_q, BatteryEstimatorChemistry::LiIon, 15, 6.0),
             Err(BatteryOcvSnapshotError::InvalidBinCapacity)
         );
+    }
+
+    #[test]
+    fn collector_rejected_steady_load_preserves_trip_and_enforces_min_dv() {
+        // Sub-threshold dV (within the removed 1e-5 epsilon) must not trigger or disturb trip state.
+        let mut lrn_eps =
+            BatteryOcvLearner::new(BatteryEstimatorChemistry::LiIon, 12, 20.0).unwrap();
+        let mut col_eps = BatteryOcvCollector::new();
+        for _ in 0..100 {
+            col_eps.step(
+                &mut lrn_eps,
+                BatteryOcvCollectSample {
+                    v_in: 12.0 * 4.10,
+                    v_comp: None,
+                    i_batt_tot: 0.0,
+                    delta_ah_net: 0.0,
+                    dt_s: 1.0,
+                    meas_valid: true,
+                    fault_active: false,
+                },
+            );
+        }
+        assert!(col_eps.has_anchor());
+        let v_eps = 12.0 * 4.000_005;
+        for _ in 0..25 {
+            assert!(!col_eps.step(
+                &mut lrn_eps,
+                BatteryOcvCollectSample {
+                    v_in: v_eps - 0.5,
+                    v_comp: Some(v_eps),
+                    i_batt_tot: 5.0,
+                    delta_ah_net: 0.04,
+                    dt_s: 1.0,
+                    meas_valid: true,
+                    fault_active: false,
+                },
+            ));
+        }
+        assert_eq!(lrn_eps.update_count(), 0);
+        assert_near(col_eps.load_ah(), 1.0, 1e-9);
+        assert_near(col_eps.trip_ah(), 1.0, 1e-9);
+        assert_near(col_eps.trip_weight(), 1.0, 1e-9);
+
+        // Candidate failing observe_weighted sanity checks must preserve anchor, trip, and weight.
+        let mut lrn_rej =
+            BatteryOcvLearner::new(BatteryEstimatorChemistry::LiIon, 12, 20.0).unwrap();
+        let mut col_rej = BatteryOcvCollector::new();
+        for _ in 0..100 {
+            col_rej.step(
+                &mut lrn_rej,
+                BatteryOcvCollectSample {
+                    v_in: 12.0 * 4.10,
+                    v_comp: None,
+                    i_batt_tot: 0.0,
+                    delta_ah_net: 0.0,
+                    dt_s: 1.0,
+                    meas_valid: true,
+                    fault_active: false,
+                },
+            );
+        }
+        let v_rej = 12.0 * 3.99;
+        for _ in 0..21 {
+            assert!(!col_rej.step(
+                &mut lrn_rej,
+                BatteryOcvCollectSample {
+                    v_in: v_rej - 0.5,
+                    v_comp: Some(v_rej),
+                    i_batt_tot: 5.0,
+                    delta_ah_net: 0.6,
+                    dt_s: 1.0,
+                    meas_valid: true,
+                    fault_active: false,
+                },
+            ));
+        }
+        assert_eq!(lrn_rej.update_count(), 0);
+        assert_near(col_rej.load_ah(), 12.6, 1e-9);
+        assert_near(col_rej.trip_ah(), 12.6, 1e-9);
+        assert_near(col_rej.trip_weight(), 1.0, 1e-9);
     }
 }

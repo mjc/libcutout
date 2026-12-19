@@ -281,8 +281,10 @@ impl CaptureSubmissionClientHandle {
         managed_capture_directories: Vec<String>,
         listener: Box<dyn MobileCaptureSubmissionBatchReviewListener>,
     ) -> Result<Arc<CaptureSubmissionBatchPlanHandle>, MobileCaptureSubmissionError> {
+        if !self.commitment.prepare() {
+            return Err(MobileCaptureSubmissionError::NotReady);
+        }
         self.review_cancel.store(false, Ordering::Release);
-        self.commitment.prepare();
         let database = self.database.clone();
         let cancel = Arc::clone(&self.review_cancel);
         let commitment = Arc::clone(&self.commitment);
@@ -389,6 +391,16 @@ struct ReviewGate {
     offset: usize,
 }
 
+impl ReviewGate {
+    fn clear_credentials(&mut self, armed_flag: &AtomicBool) {
+        self.armed = false;
+        self.listener = None;
+        self.account_id.clear();
+        self.token.clear();
+        armed_flag.store(false, Ordering::Release);
+    }
+}
+
 pub(super) struct ReviewCommitment {
     gate: Mutex<ReviewGate>,
     armed: AtomicBool,
@@ -420,8 +432,13 @@ impl ReviewCommitment {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn prepare(&self) {
-        self.lock().requested = true;
+    fn prepare(&self) -> bool {
+        let mut gate = self.lock();
+        if gate.in_progress || gate.requested {
+            return false;
+        }
+        gate.requested = true;
+        true
     }
 
     pub(super) fn begin(&self) {
@@ -455,7 +472,11 @@ impl ReviewCommitment {
         gate.token = token;
         gate.listener = Some(listener);
         gate.armed = true;
-        gate.arm_generation = 1;
+        gate.arm_generation = gate
+            .arm_generation
+            .checked_add(1)
+            .filter(|&generation| generation != 0)
+            .unwrap_or(1);
         self.armed.store(true, Ordering::Release);
         if !gate.in_progress {
             gate.pending = true;
@@ -471,11 +492,7 @@ impl ReviewCommitment {
         if gate.covered {
             return;
         }
-        gate.armed = false;
-        gate.listener = None;
-        gate.account_id.clear();
-        gate.token.clear();
-        self.armed.store(false, Ordering::Release);
+        gate.clear_credentials(&self.armed);
     }
 
     fn take_summary(&self) -> Option<persistence::CaptureSubmissionBatchSummary> {
@@ -484,13 +501,19 @@ impl ReviewCommitment {
             return None;
         }
         gate.covered = false;
-        Some(gate.summary.clone())
+        let summary = std::mem::take(&mut gate.summary);
+        gate.clear_credentials(&self.armed);
+        Some(summary)
     }
 
     fn ensure_idle(&self) {
         let mut gate = self.lock();
         gate.in_progress = false;
         gate.requested = false;
+        if !gate.covered {
+            gate.pending = false;
+            gate.clear_credentials(&self.armed);
+        }
     }
 }
 
@@ -617,7 +640,7 @@ mod tests {
     #[test]
     fn commit_after_prepare_survives_begin() {
         let commitment = ReviewCommitment::new();
-        commitment.prepare();
+        assert!(commitment.prepare());
         assert!(commitment.commit("account".to_owned(), "token".to_owned(), listener()));
 
         commitment.begin();
@@ -654,7 +677,7 @@ mod tests {
     #[test]
     fn commit_after_ensure_idle_is_rejected() {
         let commitment = ReviewCommitment::new();
-        commitment.prepare();
+        assert!(commitment.prepare());
         commitment.begin();
         commitment.ensure_idle();
 
@@ -671,7 +694,7 @@ mod tests {
     #[test]
     fn cancel_request_drops_an_uncovered_pending_arm() {
         let commitment = ReviewCommitment::new();
-        commitment.prepare();
+        assert!(commitment.prepare());
         assert!(commitment.commit("account".to_owned(), "token".to_owned(), listener()));
 
         commitment.cancel_request();
@@ -689,7 +712,7 @@ mod tests {
     #[test]
     fn cancel_request_keeps_a_covered_arm() {
         let commitment = ReviewCommitment::new();
-        commitment.prepare();
+        assert!(commitment.prepare());
         assert!(commitment.commit("account".to_owned(), "token".to_owned(), listener()));
         commitment.lock().covered = true;
 
@@ -701,5 +724,79 @@ mod tests {
         assert_eq!(gate.account_id, "account");
         drop(gate);
         assert!(armed(&commitment));
+    }
+
+    #[test]
+    fn commit_increments_arm_generation_and_wraps_past_zero() {
+        let commitment = ReviewCommitment::new();
+        assert!(commitment.prepare());
+        assert!(commitment.commit("account".to_owned(), "token".to_owned(), listener()));
+        assert_eq!(commitment.lock().arm_generation, 1);
+
+        assert!(commitment.commit("account".to_owned(), "token-2".to_owned(), listener()));
+        assert_eq!(commitment.lock().arm_generation, 2);
+
+        commitment.lock().arm_generation = u64::MAX;
+        assert!(commitment.commit("account".to_owned(), "token-3".to_owned(), listener()));
+        assert_eq!(commitment.lock().arm_generation, 1);
+    }
+
+    #[test]
+    fn prepare_rejects_concurrent_review_until_idle() {
+        let commitment = ReviewCommitment::new();
+        assert!(commitment.prepare());
+        assert!(!commitment.prepare());
+
+        commitment.begin();
+        assert!(!commitment.prepare());
+
+        commitment.ensure_idle();
+        assert!(commitment.prepare());
+        assert!(!commitment.prepare());
+
+        commitment.cancel_request();
+        assert!(commitment.prepare());
+    }
+
+    #[test]
+    fn ensure_idle_and_take_summary_clear_credentials_and_arm() {
+        let commitment = ReviewCommitment::new();
+        assert!(commitment.prepare());
+        commitment.begin();
+        assert!(commitment.commit("account".to_owned(), "secret".to_owned(), listener()));
+        commitment.ensure_idle();
+
+        {
+            let gate = commitment.lock();
+            assert!(!gate.armed);
+            assert!(!gate.pending);
+            assert_eq!(gate.account_id, "");
+            assert_eq!(gate.token, "");
+            assert!(gate.listener.is_none());
+        }
+        assert!(!armed(&commitment));
+
+        assert!(commitment.prepare());
+        commitment.begin();
+        assert!(commitment.commit("account".to_owned(), "secret".to_owned(), listener()));
+        {
+            let mut gate = commitment.lock();
+            gate.covered = true;
+            gate.summary.sent = 2;
+        }
+        commitment.ensure_idle();
+        assert!(armed(&commitment));
+
+        let summary = commitment.take_summary().expect("covered summary");
+        assert_eq!(summary.sent, 2);
+        assert!(commitment.take_summary().is_none());
+        let gate = commitment.lock();
+        assert!(!gate.covered);
+        assert!(!gate.armed);
+        assert_eq!(gate.account_id, "");
+        assert_eq!(gate.token, "");
+        assert!(gate.listener.is_none());
+        drop(gate);
+        assert!(!armed(&commitment));
     }
 }

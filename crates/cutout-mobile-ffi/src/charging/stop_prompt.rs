@@ -85,6 +85,9 @@ impl From<ride_maps::ChargingStopPrompt> for MobileChargingStopPromptDto {
     }
 }
 
+const MAX_HISTORY_JSON_BYTES: usize = 64 * 1024;
+const MAX_LOCATIONS: usize = 1024;
+
 #[derive(Deserialize, Serialize)]
 struct PromptHistory {
     ride_id: Uuid,
@@ -95,6 +98,9 @@ impl PromptHistory {
     fn restore(
         self,
     ) -> Option<cutout_application::charging::stop_prompt::ChargingStopPromptService> {
+        if self.locations.len() > MAX_LOCATIONS {
+            return None;
+        }
         let locations = self
             .locations
             .into_iter()
@@ -127,6 +133,7 @@ impl MobileChargingStopPrompts {
     pub fn new(history_json: Option<String>) -> Self {
         let state = history_json
             .as_deref()
+            .filter(|json| json.len() <= MAX_HISTORY_JSON_BYTES)
             .and_then(|json| serde_json::from_str::<PromptHistory>(json).ok())
             .and_then(PromptHistory::restore)
             .unwrap_or_default();
@@ -439,6 +446,36 @@ mod tests {
         assert!(corrupt.restore().is_none());
         assert!(
             MobileChargingStopPrompts::new(Some("invalid".into()))
+                .state
+                .lock()
+                .unwrap()
+                .history()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn charging_stop_history_rejects_oversized_json_and_too_many_locations() {
+        let ride_id = Uuid::from_u128(2);
+        let too_many = PromptHistory {
+            ride_id,
+            locations: vec![(0, 0); MAX_LOCATIONS + 1],
+        };
+        let too_many_json = serde_json::to_string(&too_many).unwrap();
+        assert!(too_many_json.len() <= MAX_HISTORY_JSON_BYTES);
+        assert!(too_many.restore().is_none());
+        assert!(
+            MobileChargingStopPrompts::new(Some(too_many_json))
+                .state
+                .lock()
+                .unwrap()
+                .history()
+                .is_none()
+        );
+
+        let oversized_json = " ".repeat(MAX_HISTORY_JSON_BYTES + 1);
+        assert!(
+            MobileChargingStopPrompts::new(Some(oversized_json))
                 .state
                 .lock()
                 .unwrap()

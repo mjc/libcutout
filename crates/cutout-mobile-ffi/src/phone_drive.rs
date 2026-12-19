@@ -4,7 +4,6 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::Builder;
-#[cfg(test)]
 use std::time::{Duration, Instant};
 
 use crate::{CutoutSessionStateHandle, MobileConnectionAttemptTokenDto, MobileRideDatabaseError};
@@ -624,6 +623,55 @@ struct PhoneDriveEvidenceWrite {
     evidence: core::PhoneDriveEvidence,
 }
 
+const PHONE_DRIVE_EVIDENCE_RETRY_INITIAL: Duration = Duration::from_secs(1);
+const PHONE_DRIVE_EVIDENCE_RETRY_MAX: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PhoneDriveEvidenceStoreOutcome {
+    Stored,
+    Retryable,
+    Stopped,
+}
+
+#[derive(Debug, Default)]
+struct PhoneDriveEvidenceRetryState {
+    stopped: bool,
+    retry_delay: Option<Duration>,
+    next_retry_at: Option<Instant>,
+}
+
+impl PhoneDriveEvidenceRetryState {
+    fn can_attempt(&self, now: Instant) -> bool {
+        if self.stopped {
+            return false;
+        }
+        self.next_retry_at.is_none_or(|next| now >= next)
+    }
+
+    fn record_success(&mut self) {
+        self.retry_delay = None;
+        self.next_retry_at = None;
+    }
+
+    fn record_retryable_failure(&mut self, now: Instant) {
+        let delay = self
+            .retry_delay
+            .map_or(PHONE_DRIVE_EVIDENCE_RETRY_INITIAL, |previous| {
+                previous
+                    .saturating_mul(2)
+                    .min(PHONE_DRIVE_EVIDENCE_RETRY_MAX)
+            });
+        self.retry_delay = Some(delay);
+        self.next_retry_at = Some(now + delay);
+    }
+
+    fn record_stopped(&mut self) {
+        self.stopped = true;
+        self.retry_delay = None;
+        self.next_retry_at = None;
+    }
+}
+
 /// Bounded handoff from a phone-drive call to the ride database.
 ///
 /// The call returns after the facts are queued. A background store uses the device identity
@@ -632,6 +680,7 @@ struct PhoneDriveEvidenceWrite {
 #[derive(Debug)]
 pub(crate) struct PhoneDriveEvidenceOutbox {
     queue: Mutex<VecDeque<PhoneDriveEvidenceWrite>>,
+    retry: Mutex<PhoneDriveEvidenceRetryState>,
     flushing: AtomicBool,
     idle: Condvar,
 }
@@ -640,6 +689,7 @@ impl PhoneDriveEvidenceOutbox {
     pub(crate) fn new() -> Self {
         Self {
             queue: Mutex::new(VecDeque::new()),
+            retry: Mutex::new(PhoneDriveEvidenceRetryState::default()),
             flushing: AtomicBool::new(false),
             idle: Condvar::new(),
         }
@@ -647,6 +697,14 @@ impl PhoneDriveEvidenceOutbox {
 
     fn lock_queue(&self) -> MutexGuard<'_, VecDeque<PhoneDriveEvidenceWrite>> {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_retry(&self) -> MutexGuard<'_, PhoneDriveEvidenceRetryState> {
+        self.retry.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn can_kick(&self, now: Instant) -> bool {
+        self.lock_retry().can_attempt(now)
     }
 
     fn push(&self, device_identity: &str, evidence: Vec<core::PhoneDriveEvidence>) {
@@ -668,11 +726,17 @@ impl PhoneDriveEvidenceOutbox {
         device_identity: &str,
         evidence: Vec<core::PhoneDriveEvidence>,
     ) {
+        if self.lock_retry().stopped {
+            return;
+        }
         self.push(device_identity, evidence);
         self.kick_store(database);
     }
 
     fn kick_pending(self: &Arc<Self>, database: persistence::RideDatabase) {
+        if !self.can_kick(Instant::now()) {
+            return;
+        }
         if self.lock_queue().is_empty() {
             return;
         }
@@ -680,14 +744,37 @@ impl PhoneDriveEvidenceOutbox {
     }
 
     fn kick_store(self: &Arc<Self>, database: persistence::RideDatabase) {
-        self.kick_with(move |identity, fact| {
-            database.record_phone_drive_evidence(identity, fact).is_ok()
+        if !self.can_kick(Instant::now()) {
+            return;
+        }
+        self.kick_outcome_with(true, move |identity, fact| {
+            match database.record_phone_drive_evidence(identity, fact) {
+                Ok(()) => PhoneDriveEvidenceStoreOutcome::Stored,
+                Err(persistence::StorageError::WorkerStopped) => {
+                    PhoneDriveEvidenceStoreOutcome::Stopped
+                }
+                Err(_) => PhoneDriveEvidenceStoreOutcome::Retryable,
+            }
         });
     }
 
+    #[cfg(test)]
     fn kick_with<F>(self: &Arc<Self>, store: F)
     where
         F: Fn(&str, core::PhoneDriveEvidence) -> bool + Send + 'static,
+    {
+        self.kick_outcome_with(false, move |identity, fact| {
+            if store(identity, fact) {
+                PhoneDriveEvidenceStoreOutcome::Stored
+            } else {
+                PhoneDriveEvidenceStoreOutcome::Retryable
+            }
+        });
+    }
+
+    fn kick_outcome_with<F>(self: &Arc<Self>, respect_backoff: bool, store: F)
+    where
+        F: Fn(&str, core::PhoneDriveEvidence) -> PhoneDriveEvidenceStoreOutcome + Send + 'static,
     {
         if self
             .flushing
@@ -696,21 +783,30 @@ impl PhoneDriveEvidenceOutbox {
         {
             return;
         }
+        if respect_backoff && !self.can_kick(Instant::now()) {
+            let _queue = self.lock_queue();
+            self.flushing.store(false, Ordering::Release);
+            self.idle.notify_all();
+            return;
+        }
         let outbox = Arc::clone(self);
         if Builder::new()
             .name("phone-drive-evidence".into())
-            .spawn(move || outbox.flush_with(store))
+            .spawn(move || outbox.flush_outcome_with(store))
             .is_err()
         {
+            if respect_backoff {
+                self.lock_retry().record_retryable_failure(Instant::now());
+            }
             let _queue = self.lock_queue();
             self.flushing.store(false, Ordering::Release);
             self.idle.notify_all();
         }
     }
 
-    fn flush_with<F>(&self, store: F)
+    fn flush_outcome_with<F>(&self, store: F)
     where
-        F: Fn(&str, core::PhoneDriveEvidence) -> bool,
+        F: Fn(&str, core::PhoneDriveEvidence) -> PhoneDriveEvidenceStoreOutcome,
     {
         loop {
             let next = {
@@ -723,8 +819,18 @@ impl PhoneDriveEvidenceOutbox {
                     return;
                 }
             };
-            if store(&next.device_identity, next.evidence) {
-                continue;
+            let outcome = store(&next.device_identity, next.evidence);
+            match outcome {
+                PhoneDriveEvidenceStoreOutcome::Stored => {
+                    self.lock_retry().record_success();
+                    continue;
+                }
+                PhoneDriveEvidenceStoreOutcome::Retryable => {
+                    self.lock_retry().record_retryable_failure(Instant::now());
+                }
+                PhoneDriveEvidenceStoreOutcome::Stopped => {
+                    self.lock_retry().record_stopped();
+                }
             }
             let mut queue = self.lock_queue();
             if queue.len() < PHONE_DRIVE_EVIDENCE_OUTBOX_LIMIT {

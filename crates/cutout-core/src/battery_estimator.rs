@@ -681,6 +681,7 @@ impl BatteryEstimatorEngine {
         &mut self,
         context: BatteryEstimatorPackContext,
     ) -> Result<(), BatteryEsrError> {
+        let was_active = self.is_active();
         let next_chemistry = self.settings.resolved_chemistry(context.chemistry);
         let pack_changed = context.pack_fingerprint != self.context.pack_fingerprint
             || context.resolved_series_cells() != self.context.resolved_series_cells()
@@ -715,6 +716,9 @@ impl BatteryEstimatorEngine {
             self.sync_ocv_learner_for_tier();
         }
 
+        if was_active && !self.is_active() {
+            self.notify_disconnect();
+        }
         self.refresh_projection_after_reconfigure(pack_changed);
         Ok(())
     }
@@ -727,6 +731,7 @@ impl BatteryEstimatorEngine {
         self.esr.notify_discontinuity();
         self.ocv_collector.reset();
         self.last_monotonic_ms = None;
+        self.display_voltage_volts = 0.0;
         self.raw_voltage_filt_volts = 0.0;
     }
 
@@ -737,6 +742,7 @@ impl BatteryEstimatorEngine {
         self.esr
             .set_override(self.settings.validated_esr_override_ohm());
         self.reset_pack_state();
+        self.refresh_projection_after_reconfigure(true);
     }
 
     /// Explicitly anchors the hybrid Coulomb integrator at 100% after a verified full charge.
@@ -791,14 +797,14 @@ impl BatteryEstimatorEngine {
         }
 
         let mut esr_restored = false;
-        if let Some(esr_snap) = persisted.esr
+        if let Some(esr_snap) = persisted.esr.filter(|snap| snap.valid)
             && let Ok(mut restored) =
                 BatteryEsrEstimator::restore_from_snapshot(self.context.filter_profile, &esr_snap)
         {
             restored.set_override(self.settings.validated_esr_override_ohm());
             self.last_esr_update_count = restored.update_count();
             self.esr = restored;
-            esr_restored = esr_snap.valid;
+            esr_restored = true;
         }
 
         let ocv_restored = self.restore_ocv_snapshot(persisted.ocv);
@@ -853,8 +859,14 @@ impl BatteryEstimatorEngine {
         );
         let coulomb_proj = self.step_coulomb_layer(i_batt, delta_ah_net, dt_s, &esr_reading);
 
-        let raw_voltage_soc_percent = self.voltage_soc_percent(self.raw_voltage_filt_volts);
-        let esr_voltage_soc_percent = self.voltage_soc_percent(self.display_voltage_volts);
+        let (raw_voltage_soc_percent, esr_voltage_soc_percent) = if v_in.is_finite() && v_in > 0.0 {
+            (
+                self.voltage_soc_percent(self.raw_voltage_filt_volts),
+                self.voltage_soc_percent(self.display_voltage_volts),
+            )
+        } else {
+            (None, None)
+        };
         self.record_esr_observation(
             &esr_reading,
             sample
@@ -920,8 +932,8 @@ impl BatteryEstimatorEngine {
             let mut projection = BatteryEstimatorProjection::inactive(
                 &self.settings,
                 self.eligibility,
-                self.last_projection.observed_voltage_mv,
-                self.last_projection.reported_soc_percent,
+                observed_voltage_mv,
+                reported_soc_percent,
             );
             projection.active = true;
             projection.selected_soc_source = BatteryEstimatedSocSource::Unavailable;
@@ -1038,7 +1050,7 @@ impl BatteryEstimatorEngine {
                 self.raw_voltage_filt_volts += alpha * (v_in - self.raw_voltage_filt_volts);
             }
 
-            if self.display_voltage_volts <= 0.0 {
+            if self.display_voltage_volts <= 0.0 || dt_s > self.soc.max_gap_s() {
                 let seed = if esr_reading.v_comp_volts.is_finite() && esr_reading.v_comp_volts > 0.0
                 {
                     esr_reading.v_comp_volts
@@ -2109,5 +2121,219 @@ mod tests {
         });
         assert!(p1.esr_status_flags.is_override());
         assert_eq!(p1.compensated_voltage_mv, Some(47_400));
+    }
+
+    #[test]
+    fn reset_and_reconfigure_clear_projection_fields() {
+        let mut engine = BatteryEstimatorEngine::new(
+            full_liion_context(0x7001, BatteryEsrFilterProfile::HighRateLocal),
+            enabled_settings(BatteryEstimatorMode::Coulomb),
+        )
+        .unwrap();
+        let sample = BatteryEstimatorSample {
+            monotonic_ms: 10,
+            pack_voltage_mv: Some(48_000),
+            pack_current: Some(BatteryCurrent::Zero),
+            reported_soc: Some(BatteryLevel::from_percent(82)),
+            temperature: None,
+            fault_active: false,
+            hardware_delta_ah: None,
+        };
+        let proj = engine.step(sample);
+        assert_eq!(proj.observed_voltage_mv, Some(48_000));
+        assert_eq!(proj.reported_soc_percent, Some(82));
+
+        engine.reset();
+        let after_reset = *engine.last_projection();
+        assert!(after_reset.active);
+        assert_eq!(after_reset.observed_voltage_mv, None);
+        assert_eq!(after_reset.reported_soc_percent, None);
+        assert_eq!(after_reset.selected_soc_percent, None);
+        assert_eq!(
+            after_reset.selected_soc_source,
+            BatteryEstimatedSocSource::Unavailable
+        );
+
+        let _ = engine.step(BatteryEstimatorSample {
+            monotonic_ms: 20,
+            pack_voltage_mv: Some(47_000),
+            reported_soc: Some(BatteryLevel::from_percent(75)),
+            ..sample
+        });
+        engine
+            .update_context(full_liion_context(
+                0x7002,
+                BatteryEsrFilterProfile::HighRateLocal,
+            ))
+            .unwrap();
+        let after_swap = *engine.last_projection();
+        assert!(after_swap.active);
+        assert_eq!(after_swap.observed_voltage_mv, None);
+        assert_eq!(after_swap.reported_soc_percent, None);
+        assert_eq!(
+            after_swap.selected_soc_source,
+            BatteryEstimatedSocSource::Unavailable
+        );
+    }
+
+    #[test]
+    fn restore_persisted_state_ignores_invalid_esr_snapshot() {
+        let mut engine = BatteryEstimatorEngine::new(
+            full_liion_context(0x7003, BatteryEsrFilterProfile::HighRateLocal),
+            enabled_settings(BatteryEstimatorMode::Esr),
+        )
+        .unwrap();
+        let mut t_ms = 0_u64;
+        for _ in 0..4 {
+            let _ = run_100hz_const(&mut engine, &mut t_ms, 150, 4.10, 30.0, 0.080);
+            let _ = run_100hz_const(&mut engine, &mut t_ms, 150, 4.10, -20.0, 0.080);
+        }
+        let valid_esr = engine.export_persisted_state(t_ms).esr.unwrap();
+        assert!(valid_esr.valid);
+
+        let mut invalid_esr = valid_esr;
+        invalid_esr.valid = false;
+        let persisted = BatteryEstimatorPersistedState {
+            pack_fingerprint: 0x7003,
+            esr: Some(invalid_esr),
+            ocv: None,
+            soc: None,
+        };
+        assert_eq!(
+            engine.restore_persisted_state(&persisted),
+            BatteryEstimatorRestoreOutcome::Applied {
+                esr_restored: false,
+                ocv_restored: false,
+                soc_restored: false,
+            }
+        );
+        assert_eq!(
+            engine.export_persisted_state(t_ms + 10).esr,
+            Some(valid_esr)
+        );
+    }
+
+    #[test]
+    fn disconnect_gap_and_voltage_dropout_clear_stale_voltage_soc() {
+        let mut engine = BatteryEstimatorEngine::new(
+            full_liion_context(0x7004, BatteryEsrFilterProfile::HighRateLocal),
+            enabled_settings(BatteryEstimatorMode::Esr),
+        )
+        .unwrap();
+        let p_initial = engine.step(BatteryEstimatorSample {
+            monotonic_ms: 0,
+            pack_voltage_mv: Some(48_000),
+            pack_current: Some(BatteryCurrent::Zero),
+            reported_soc: None,
+            temperature: None,
+            fault_active: false,
+            hardware_delta_ah: None,
+        });
+        assert!(p_initial.esr_voltage_soc_percent.is_some());
+
+        let p_dropout = engine.step(BatteryEstimatorSample {
+            monotonic_ms: 10,
+            pack_voltage_mv: None,
+            pack_current: Some(BatteryCurrent::Zero),
+            reported_soc: None,
+            temperature: None,
+            fault_active: false,
+            hardware_delta_ah: None,
+        });
+        assert_eq!(p_dropout.observed_voltage_mv, None);
+        assert_eq!(p_dropout.esr_voltage_soc_percent, None);
+        assert_eq!(p_dropout.selected_soc_percent, None);
+        assert_eq!(
+            p_dropout.selected_soc_source,
+            BatteryEstimatedSocSource::Unavailable
+        );
+
+        let mut voltage_mode = BatteryEstimatorEngine::new(
+            full_liion_context(0x7004, BatteryEsrFilterProfile::HighRateLocal),
+            enabled_settings(BatteryEstimatorMode::Voltage),
+        )
+        .unwrap();
+        let _ = voltage_mode.step(BatteryEstimatorSample {
+            monotonic_ms: 0,
+            pack_voltage_mv: Some(48_000),
+            pack_current: Some(BatteryCurrent::Zero),
+            reported_soc: None,
+            temperature: None,
+            fault_active: false,
+            hardware_delta_ah: None,
+        });
+        let p_raw_dropout = voltage_mode.step(BatteryEstimatorSample {
+            monotonic_ms: 10,
+            pack_voltage_mv: None,
+            pack_current: Some(BatteryCurrent::Zero),
+            reported_soc: None,
+            temperature: None,
+            fault_active: false,
+            hardware_delta_ah: None,
+        });
+        assert_eq!(p_raw_dropout.selected_soc_percent, None);
+        assert_eq!(
+            p_raw_dropout.selected_soc_source,
+            BatteryEstimatedSocSource::Unavailable
+        );
+
+        engine.notify_disconnect();
+        assert!(engine.display_voltage_volts.abs() < 1e-12);
+        assert!(engine.raw_voltage_filt_volts.abs() < 1e-12);
+        assert_eq!(engine.last_monotonic_ms, None);
+
+        let _ = engine.step(BatteryEstimatorSample {
+            monotonic_ms: 100,
+            pack_voltage_mv: Some(42_000),
+            pack_current: Some(BatteryCurrent::Zero),
+            reported_soc: None,
+            temperature: None,
+            fault_active: false,
+            hardware_delta_ah: None,
+        });
+        assert!((engine.display_voltage_volts - 42.0).abs() < 0.01);
+
+        let gap_ms = round_f64_to_u64((engine.soc.max_gap_s() + 5.0) * 1_000.0);
+        let _ = engine.step(BatteryEstimatorSample {
+            monotonic_ms: 100 + gap_ms,
+            pack_voltage_mv: Some(48_000),
+            pack_current: Some(BatteryCurrent::Zero),
+            reported_soc: None,
+            temperature: None,
+            fault_active: false,
+            hardware_delta_ah: None,
+        });
+        assert!((engine.display_voltage_volts - 48.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn update_context_deactivation_calls_notify_disconnect() {
+        let mut engine = BatteryEstimatorEngine::new(
+            full_liion_context(0x7005, BatteryEsrFilterProfile::HighRateLocal),
+            enabled_settings(BatteryEstimatorMode::Esr),
+        )
+        .unwrap();
+        let _ = engine.step(BatteryEstimatorSample {
+            monotonic_ms: 100,
+            pack_voltage_mv: Some(48_000),
+            pack_current: Some(BatteryCurrent::Zero),
+            reported_soc: None,
+            temperature: None,
+            fault_active: false,
+            hardware_delta_ah: None,
+        });
+        assert_eq!(engine.last_monotonic_ms, Some(100));
+        assert!(engine.display_voltage_volts > 0.0);
+
+        engine
+            .update_context(BatteryEstimatorPackContext {
+                device_reports_signed_battery_current: false,
+                ..full_liion_context(0x7005, BatteryEsrFilterProfile::HighRateLocal)
+            })
+            .unwrap();
+        assert!(!engine.is_active());
+        assert_eq!(engine.last_monotonic_ms, None);
+        assert!(engine.display_voltage_volts.abs() < 1e-12);
+        assert!(engine.raw_voltage_filt_volts.abs() < 1e-12);
     }
 }

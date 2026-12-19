@@ -2919,11 +2919,7 @@ impl CutoutSessionStateHandle {
 
     /// Selects a discovered platform identifier for this session.
     pub fn select_discovered_platform(&self, platform_identifier: String) -> DiscoverySnapshot {
-        let activation_error = self.load_phone_alarm_device(&platform_identifier).err();
-        if activation_error.is_some() {
-            self.lock_phone_alarm().alarms.clear_active_device();
-        }
-        self.lock_phone_alarm().activation_error = activation_error;
+        let _ = self.load_phone_alarm_device(&platform_identifier);
         let mut state = self.lock_inner();
         state.select_discovered_platform(platform_identifier);
         DiscoverySnapshot::from_owner(&state)
@@ -3419,21 +3415,11 @@ impl CutoutSessionStateHandle {
         &self,
         device_identity: String,
     ) -> Result<MobilePhoneAlarmPreferencesDto, MobilePhoneAlarmError> {
-        match self.load_phone_alarm_device(&device_identity) {
-            Ok(preferences) => {
-                self.lock_phone_alarm().activation_error = None;
-                Ok(MobilePhoneAlarmPreferencesDto::from_core(
-                    device_identity,
-                    preferences,
-                ))
-            }
-            Err(error) => {
-                let mut state = self.lock_phone_alarm();
-                state.alarms.clear_active_device();
-                state.activation_error = Some(error);
-                Err(error)
-            }
-        }
+        let preferences = self.load_phone_alarm_device(&device_identity)?;
+        Ok(MobilePhoneAlarmPreferencesDto::from_core(
+            device_identity,
+            preferences,
+        ))
     }
 
     /// Clears the active phone-alarm device and cancels its native deliveries.
@@ -3459,15 +3445,10 @@ impl CutoutSessionStateHandle {
         device_identity: String,
         enabled: bool,
     ) -> Result<MobilePhoneAlarmActionsDto, MobilePhoneAlarmError> {
-        let current = self
-            .lock_phone_alarm()
-            .alarms
-            .active_preferences_for(&device_identity)?;
-        self.save_phone_alarm_preferences(
-            &device_identity,
+        self.update_phone_alarm_preferences(&device_identity, |current| {
             CorePhoneAlarmPreferences::new(enabled, current.duty_percent())
-                .map_err(MobilePhoneAlarmError::from)?,
-        )
+                .map_err(MobilePhoneAlarmError::from)
+        })
     }
 
     /// Updates the selected device's threshold as consumed PWM duty percent.
@@ -3481,15 +3462,10 @@ impl CutoutSessionStateHandle {
         device_identity: String,
         duty_percent: u8,
     ) -> Result<MobilePhoneAlarmActionsDto, MobilePhoneAlarmError> {
-        let current = self
-            .lock_phone_alarm()
-            .alarms
-            .active_preferences_for(&device_identity)?;
-        self.save_phone_alarm_preferences(
-            &device_identity,
+        self.update_phone_alarm_preferences(&device_identity, |current| {
             CorePhoneAlarmPreferences::new(current.enabled(), duty_percent)
-                .map_err(MobilePhoneAlarmError::from)?,
-        )
+                .map_err(MobilePhoneAlarmError::from)
+        })
     }
 
     /// Updates the selected device's threshold as unused PWM headroom percent.
@@ -3568,33 +3544,68 @@ impl CutoutSessionStateHandle {
         identity: &str,
     ) -> Result<CorePhoneAlarmPreferences, MobilePhoneAlarmError> {
         let mut state = self.lock_phone_alarm();
-        let record = state
-            .database
-            .as_ref()
-            .map(|database| database.phone_alarm_preferences(identity))
-            .transpose()
-            .map_err(|_| MobilePhoneAlarmError::StorageFailure)?
-            .flatten();
-        let preferences = record
-            .map(|record| {
-                CorePhoneAlarmPreferences::new(record.enabled(), record.pwm_duty_percent())
-                    .map_err(MobilePhoneAlarmError::from)
-            })
-            .transpose()?;
-        cutout_application::alarms::activate_device(
-            &mut state.alarms,
-            identity.to_owned(),
-            preferences,
-        )
-        .map_err(MobilePhoneAlarmError::from)
+        let result = (|| {
+            let record = state
+                .database
+                .as_ref()
+                .map(|database| database.phone_alarm_preferences(identity))
+                .transpose()
+                .map_err(|_| MobilePhoneAlarmError::StorageFailure)?
+                .flatten();
+            let preferences = record
+                .map(|record| {
+                    CorePhoneAlarmPreferences::new(record.enabled(), record.pwm_duty_percent())
+                        .map_err(MobilePhoneAlarmError::from)
+                })
+                .transpose()?;
+            cutout_application::alarms::activate_device(
+                &mut state.alarms,
+                identity.to_owned(),
+                preferences,
+            )
+            .map_err(MobilePhoneAlarmError::from)
+        })();
+        match result {
+            Ok(preferences) => {
+                state.activation_error = None;
+                Ok(preferences)
+            }
+            Err(error) => {
+                state.alarms.clear_active_device();
+                state.activation_error = Some(error);
+                Err(error)
+            }
+        }
     }
 
+    fn update_phone_alarm_preferences(
+        &self,
+        device_identity: &str,
+        update: impl FnOnce(
+            CorePhoneAlarmPreferences,
+        ) -> Result<CorePhoneAlarmPreferences, MobilePhoneAlarmError>,
+    ) -> Result<MobilePhoneAlarmActionsDto, MobilePhoneAlarmError> {
+        let mut state = self.lock_phone_alarm();
+        let current = state.alarms.active_preferences_for(device_identity)?;
+        let preferences = update(current)?;
+        Self::save_phone_alarm_preferences_locked(&mut state, device_identity, preferences)
+    }
+
+    #[cfg(test)]
     fn save_phone_alarm_preferences(
         &self,
         device_identity: &str,
         preferences: CorePhoneAlarmPreferences,
     ) -> Result<MobilePhoneAlarmActionsDto, MobilePhoneAlarmError> {
         let mut state = self.lock_phone_alarm();
+        Self::save_phone_alarm_preferences_locked(&mut state, device_identity, preferences)
+    }
+
+    fn save_phone_alarm_preferences_locked(
+        state: &mut MobilePhoneAlarmState,
+        device_identity: &str,
+        preferences: CorePhoneAlarmPreferences,
+    ) -> Result<MobilePhoneAlarmActionsDto, MobilePhoneAlarmError> {
         let identity = state
             .alarms
             .active_identity()

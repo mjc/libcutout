@@ -55,6 +55,9 @@ fn acquire(
         if existing.path != canonical_path {
             return Err(StorageError::AlreadyOpenForDifferentPath);
         }
+        if existing.shutting_down {
+            return Err(StorageError::WorkerStopped);
+        }
         return Ok(handle_from(existing));
     }
 
@@ -245,5 +248,29 @@ fn handle_from(owner: &OwnerEntry) -> RideDatabase {
         diagnostic_recording_available: Arc::clone(&owner.diagnostic_recording_available),
         worker_alive: Arc::clone(&owner.worker_alive),
         maintenance_demand: Arc::clone(&owner.maintenance_demand),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StorageError, begin_shutdown, cancel_shutdown, open, reopen};
+
+    #[test]
+    fn acquire_rejects_owner_while_shutting_down() {
+        let _guard = crate::tests::test_guard();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("acquire-shutting-down.sqlite");
+        let database = open(&path).unwrap();
+        let service_id = database.service_id;
+        let _ = begin_shutdown(service_id).unwrap();
+
+        let open_result = open(&path);
+        let reopen_result = reopen(&database);
+
+        cancel_shutdown(service_id);
+        database.shutdown().unwrap();
+
+        assert!(matches!(open_result, Err(StorageError::WorkerStopped)));
+        assert!(matches!(reopen_result, Err(StorageError::WorkerStopped)));
     }
 }

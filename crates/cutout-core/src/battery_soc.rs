@@ -611,9 +611,7 @@ impl BatterySocEstimator {
         }
 
         if !sample.dt_s.is_finite() || sample.dt_s <= 0.0 || sample.dt_s > self.max_gap_s {
-            if self.chemistry != sample.chemistry || self.cells != sample.cells {
-                self.reset_to_pack(sample.chemistry, sample.cells, sample.rated_ah, usable);
-            }
+            self.sync_pack_context(sample.chemistry, sample.cells, sample.rated_ah, usable);
             self.v_filt_valid = false;
             self.rest_time_s = 0.0;
             self.charge_time_s = 0.0;
@@ -1588,5 +1586,40 @@ mod tests {
         }
         assert_eq!(lfp_proj.anchor_source, BatterySocAnchorSource::BootOcv);
         assert_near(lfp_proj.soc_fraction.unwrap(), 0.25, 1e-6);
+    }
+
+    #[test]
+    fn gap_sample_syncs_rated_and_usable_capacity() {
+        let mut est = BatterySocEstimator::new();
+        settle_pack(
+            &mut est,
+            BatteryEstimatorChemistry::LiIon,
+            12,
+            10.0,
+            3.90,
+            0.1,
+        );
+        assert!(est.set_soc(0.5, BatterySocAnchorSource::BootOcv));
+        let gap_proj = est.step(
+            BatterySocSample {
+                chemistry: BatteryEstimatorChemistry::LiIon,
+                cells: 12,
+                rated_ah: 20.0,
+                v_in: 12.0 * 3.90,
+                i_batt_tot: 0.0,
+                delta_ah_net: None,
+                dt_s: est.max_gap_s() + 1.0,
+            },
+            None,
+        );
+        let expected_usable = BatteryEstimatorChemistry::LiIon.usable_ah(20.0);
+        assert_eq!(
+            gap_proj.unavailable_reason,
+            Some(BatterySocUnavailableReason::StaleOrGap)
+        );
+        assert_near(est.rated_ah, 20.0, 1e-12);
+        assert_near(est.ah_usable, expected_usable, 1e-12);
+        assert_near(gap_proj.soc_fraction.unwrap(), 0.5, 1e-12);
+        assert_near(gap_proj.ah_remaining.unwrap(), 0.5 * expected_usable, 1e-12);
     }
 }

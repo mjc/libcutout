@@ -1220,13 +1220,16 @@ pub(super) fn replace_blocked_operation(
     super::account::ensure_active(&transaction)?;
     let row: Option<(i64, Vec<u8>, String, String)> = transaction
         .query_row(
-            "SELECT sequence,point_id,blocked_kind,action FROM charging_outbox WHERE operation_id=?1",
+            "SELECT sequence,point_id,blocked_kind,action FROM charging_outbox WHERE operation_id=?1 AND blocked_kind IS NOT NULL",
             [id.uuid().to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
     let (sequence, point, _, blocked_action) = row.ok_or(StorageError::ChargingConflict)?;
     let supersede_fields = action_from_json(&blocked_action)?.carries_fields();
+    if !supersede_fields {
+        return Err(StorageError::ChargingConflict);
+    }
     let point_id = point_id_from_bytes(&point)?;
     let current = detail(&transaction, point_id)?.ok_or(StorageError::NotFound)?;
     if current.local_revision != expected_local_revision || !current.owned {
@@ -1250,7 +1253,7 @@ pub(super) fn replace_blocked_operation(
         return Err(StorageError::ChargingConflict);
     }
     let action = if current.remote_id.is_some() {
-        if current.status != ChargingStatus::Published {
+        if current.status != ChargingStatus::Published && current.status != ChargingStatus::Hidden {
             return Err(StorageError::ChargingConflict);
         }
         ChargingAction::Edit(input.clone())
@@ -1287,4 +1290,169 @@ pub(super) fn replace_blocked_operation(
     )?;
     transaction.commit()?;
     Ok(receipt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::migrations;
+    use super::super::mutations::change;
+    use super::{
+        ChargingAction, ChargingChangeCursor, ChargingDirectoryEntry, ChargingOperationBlockKind,
+        ChargingRevision, ChargingStatus, MapPointId, NewChargingSpot, SpatialSchemaState,
+        StorageError, apply_changes_page, block_operation, detail, find_remote, next_operation,
+        replace_blocked_operation,
+    };
+    use cutout_ride_maps::{ChargingCost, ChargingSpotId, ChargingVote, Coordinate};
+    use rusqlite::Connection;
+
+    fn database() -> Connection {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .unwrap();
+        migrations::migrate(&mut connection).unwrap();
+        connection
+    }
+
+    fn spot_input(longitude: f64) -> NewChargingSpot {
+        NewChargingSpot::new(
+            Coordinate::from_degrees(0.0, longitude).unwrap(),
+            "Outside outlet",
+            ChargingCost::Free,
+        )
+        .unwrap()
+    }
+
+    fn remote_entry(
+        input: Option<NewChargingSpot>,
+        status: ChargingStatus,
+        revision: u64,
+    ) -> ChargingDirectoryEntry {
+        ChargingDirectoryEntry {
+            id: ChargingSpotId::new(),
+            input,
+            status,
+            revision: ChargingRevision::new(revision).unwrap(),
+            change_sequence: ChargingRevision::new(revision).unwrap(),
+            verified_at_ms: None,
+            vote: None,
+            vote_revision: ChargingRevision::new(0).unwrap(),
+            votes_up: 0,
+            votes_down: 0,
+        }
+    }
+
+    fn owned_remote(
+        connection: &mut Connection,
+        spatial: &mut SpatialSchemaState,
+        published: &ChargingDirectoryEntry,
+    ) -> MapPointId {
+        apply_changes_page(
+            connection,
+            spatial,
+            std::slice::from_ref(published),
+            ChargingChangeCursor::new(published.change_sequence.get()).unwrap(),
+        )
+        .unwrap();
+        let point_id = find_remote(connection, published.id).unwrap().unwrap();
+        connection
+            .execute(
+                "UPDATE charging_spots SET owned=1 WHERE point_id=?1",
+                [point_id.uuid().as_bytes()],
+            )
+            .unwrap();
+        point_id
+    }
+
+    #[test]
+    fn replace_blocked_operation_rejects_unblocked_and_non_field_operations() {
+        let mut connection = database();
+        let mut spatial = SpatialSchemaState::Uninitialized;
+        let published = remote_entry(Some(spot_input(0.5)), ChargingStatus::Published, 1);
+        let point_id = owned_remote(&mut connection, &mut spatial, &published);
+        let initial = detail(&connection, point_id).unwrap().unwrap();
+        let vote = change(
+            &mut connection,
+            &mut spatial,
+            point_id,
+            initial.local_revision,
+            &ChargingAction::Vote(Some(ChargingVote::Up)),
+        )
+        .unwrap();
+        let queued = next_operation(&mut connection).unwrap().unwrap();
+        assert_eq!(queued.id, vote.operation_id);
+
+        assert!(matches!(
+            replace_blocked_operation(
+                &mut connection,
+                &mut spatial,
+                vote.operation_id,
+                vote.revision,
+                &spot_input(1.5),
+            ),
+            Err(StorageError::ChargingConflict)
+        ));
+
+        block_operation(
+            &mut connection,
+            vote.operation_id,
+            ChargingOperationBlockKind::Invalid,
+        )
+        .unwrap();
+        assert!(matches!(
+            replace_blocked_operation(
+                &mut connection,
+                &mut spatial,
+                vote.operation_id,
+                vote.revision,
+                &spot_input(1.5),
+            ),
+            Err(StorageError::ChargingConflict)
+        ));
+        assert_eq!(
+            detail(&connection, point_id).unwrap().unwrap().input,
+            Some(spot_input(0.5))
+        );
+    }
+
+    #[test]
+    fn replace_blocked_operation_allows_owned_hidden_spot() {
+        let mut connection = database();
+        let mut spatial = SpatialSchemaState::Uninitialized;
+        let hidden = remote_entry(None, ChargingStatus::Hidden, 1);
+        let point_id = owned_remote(&mut connection, &mut spatial, &hidden);
+        let initial = detail(&connection, point_id).unwrap().unwrap();
+        assert_eq!(initial.status, ChargingStatus::Hidden);
+        let edit = change(
+            &mut connection,
+            &mut spatial,
+            point_id,
+            initial.local_revision,
+            &ChargingAction::Edit(spot_input(0.75)),
+        )
+        .unwrap();
+        let queued = next_operation(&mut connection).unwrap().unwrap();
+        assert_eq!(queued.id, edit.operation_id);
+        block_operation(
+            &mut connection,
+            edit.operation_id,
+            ChargingOperationBlockKind::Invalid,
+        )
+        .unwrap();
+        let replacement = replace_blocked_operation(
+            &mut connection,
+            &mut spatial,
+            edit.operation_id,
+            edit.revision,
+            &spot_input(1.5),
+        )
+        .unwrap();
+        assert_ne!(replacement.operation_id, edit.operation_id);
+        let next = next_operation(&mut connection).unwrap().unwrap();
+        assert_eq!(next.id, replacement.operation_id);
+        assert_eq!(next.action, ChargingAction::Edit(spot_input(1.5)));
+        let stored = detail(&connection, point_id).unwrap().unwrap();
+        assert_eq!(stored.status, ChargingStatus::Hidden);
+        assert_eq!(stored.input, Some(spot_input(1.5)));
+    }
 }

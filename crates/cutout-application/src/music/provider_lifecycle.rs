@@ -657,8 +657,7 @@ impl ProviderLifecycle {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let previous = correlation.as_ref()?;
-        let current = current_ride_id?;
-        if previous == current && !current_closed {
+        if current_ride_id == Some(previous.as_str()) && !current_closed {
             return None;
         }
         let ride_id = previous.clone();
@@ -884,5 +883,68 @@ mod tests {
         assert_eq!(lifecycle.observe_player(older.clone()), Some(older.clone()));
         assert_eq!(lifecycle.observe_player(older), None);
         assert_eq!(lifecycle.observe_player(newer.clone()), Some(newer));
+    }
+
+    #[test]
+    fn retire_closed_history_retires_prior_ride_when_current_ride_is_none() {
+        let lifecycle = ProviderLifecycle::new();
+        let position =
+            cutout_music::MusicPlaybackPosition::new(None, None).expect("empty position is valid");
+        let item =
+            cutout_music::MusicItem::new("track-1", Some("Song".into()), None).expect("valid item");
+        let first = MusicSnapshot::new(
+            MusicProvider::AppleMusic,
+            "session",
+            MusicPlaybackState::Paused,
+            Some(item.clone()),
+            position,
+            MonotonicTimestamp::new(1),
+            MusicCapabilities::new().with(MusicCommand::Pause),
+        )
+        .expect("valid observation");
+        let decision = lifecycle
+            .observe_for_ride(Some("ride-1".into()), first, 1_700_000_000_000, 2)
+            .expect("observation classified")
+            .expect("initial observation accepted");
+        let transition_id = decision
+            .history_transition()
+            .expect("initial item transition")
+            .id();
+
+        assert!(
+            lifecycle
+                .retire_closed_history(Some("ride-1"), false)
+                .is_none()
+        );
+        let retired = lifecycle
+            .retire_closed_history(None, false)
+            .expect("prior ride retired when current ride is absent");
+        assert_eq!(retired.ride_id, "ride-1");
+        assert_eq!(
+            retired
+                .transitions
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            vec![transition_id]
+        );
+        assert!(lifecycle.retire_closed_history(None, false).is_none());
+
+        let next = MusicSnapshot::new(
+            MusicProvider::AppleMusic,
+            "session",
+            MusicPlaybackState::Playing,
+            Some(item),
+            position,
+            MonotonicTimestamp::new(2),
+            MusicCapabilities::new().with(MusicCommand::Pause),
+        )
+        .expect("valid follow-up observation");
+        assert!(
+            lifecycle
+                .observe_for_ride(Some("ride-2".into()), next, 1_700_000_000_001, 2)
+                .expect("correlation cleared for new ride")
+                .is_some()
+        );
     }
 }

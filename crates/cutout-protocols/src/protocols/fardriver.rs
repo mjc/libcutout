@@ -332,6 +332,7 @@ pub fn decode_record(record: &FarDriverRecord) -> FarDriverTelemetry {
 pub struct FarDriverCodec {
     decoder: FarDriverFrameDecoder,
     valid_records: u32,
+    silent_evidence_count: u64,
     last_measure_speed: Option<u16>,
 }
 
@@ -380,6 +381,7 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
     fn reset(&mut self) {
         self.decoder.reset();
         self.valid_records = 0;
+        self.silent_evidence_count = 0;
         self.last_measure_speed = None;
     }
 
@@ -391,6 +393,10 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
         Self::is_corroborated(self)
     }
 
+    fn silent_detection_evidence_count(&self) -> u64 {
+        self.silent_evidence_count
+    }
+
     fn ingest_notification(
         &mut self,
         _channel: GattChannel,
@@ -400,10 +406,12 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
         output: &mut Vec<SessionOutput>,
     ) {
         let valid_records = &mut self.valid_records;
+        let silent_evidence_count = &mut self.silent_evidence_count;
         let last_measure_speed = &mut self.last_measure_speed;
         self.decoder.feed_bytes(bytes, |record| {
             // Host write echoes (flags == 1 / 0x40) and SysCmd (flags == 3 / 0xC0) are not telemetry.
-            if !record.is_controller_rx() {
+            // Out-of-table record IDs (55..=63) do not map to known flash addresses.
+            if !record.is_controller_rx() || record.flash_address().is_none() {
                 return;
             }
             *valid_records = valid_records.saturating_add(1);
@@ -411,6 +419,7 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
             match decode_record(&record) {
                 FarDriverTelemetry::Motion { measure_speed, .. } => {
                     *last_measure_speed = Some(measure_speed);
+                    *silent_evidence_count = silent_evidence_count.saturating_add(1);
                     return;
                 }
                 FarDriverTelemetry::Electrical {
@@ -433,6 +442,7 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
                     controller_temperature,
                 } => {
                     let Some(temp) = controller_temperature else {
+                        *silent_evidence_count = silent_evidence_count.saturating_add(1);
                         return;
                     };
                     delta.controller_temperature = Some(source_verified(temp));
@@ -442,12 +452,16 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
                     battery_level,
                 } => {
                     if motor_temperature.is_none() && battery_level.is_none() {
+                        *silent_evidence_count = silent_evidence_count.saturating_add(1);
                         return;
                     }
                     delta.motor_temperature = motor_temperature.map(source_verified);
                     delta.battery_level_reported = battery_level.map(source_verified);
                 }
-                FarDriverTelemetry::RawRecord { .. } => return,
+                FarDriverTelemetry::RawRecord { .. } => {
+                    *silent_evidence_count = silent_evidence_count.saturating_add(1);
+                    return;
+                }
             }
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
         });
@@ -755,5 +769,137 @@ mod tests {
             assert_eq!(out, []);
             assert!(!codec.is_corroborated());
         }
+    }
+
+    #[test]
+    fn fardriver_out_of_table_rx_ids_do_not_corroborate_detection() {
+        let mut data = [0_u8; 12];
+        data[0..2].copy_from_slice(&724_u16.to_le_bytes());
+        data[4..6].copy_from_slice(&160_i16.to_le_bytes());
+
+        let mut codec = FarDriverCodec::default();
+        let mut probe = crate::protocols::find_protocol_descriptor("fardriver")
+            .expect("fardriver descriptor")
+            .open_detector_probe();
+        let mut out = Vec::new();
+        for id in 55_u8..=63 {
+            let frame = FarDriverRecord::encode(FARDRIVER_RX_FLAGS | id, data);
+            let record = FarDriverRecord::decode(&frame).expect("valid CRC envelope");
+            assert_eq!(record.flash_address(), None);
+
+            codec.ingest_notification(
+                FARDRIVER_DATA_CHANNEL,
+                Some(FARDRIVER_SERVICE_CHANNEL),
+                &frame,
+                MonotonicTimestamp::new(u64::from(id)),
+                &mut out,
+            );
+            assert!(
+                !probe.probe_notification(
+                    FARDRIVER_SERVICE_CHANNEL,
+                    FARDRIVER_DATA_CHANNEL,
+                    &frame,
+                ),
+                "out-of-table id {id} must not corroborate detection"
+            );
+        }
+        assert_eq!(out, []);
+        assert_eq!(codec.silent_detection_evidence_count(), 0);
+        assert!(!codec.is_corroborated());
+    }
+
+    #[test]
+    fn fardriver_e8_followed_by_silent_flash_table_rx_corroborates_detection() {
+        let mut e8_data = [0_u8; 12];
+        e8_data[0..2].copy_from_slice(&724_u16.to_le_bytes());
+        e8_data[4..6].copy_from_slice(&160_i16.to_le_bytes());
+        let e8_frame = FarDriverRecord::encode(0x81, e8_data);
+
+        let mut e2_data = [0_u8; 12];
+        e2_data[6..8].copy_from_slice(&1234_u16.to_le_bytes());
+        let e2_frame = FarDriverRecord::encode(0x80, e2_data);
+
+        let raw_cfg_frame = FarDriverRecord::encode(0x84, [0_u8; 12]);
+
+        let mut d6_oob_data = [0_u8; 12];
+        d6_oob_data[10..12].copy_from_slice(&250_i16.to_le_bytes());
+        let d6_oob_frame = FarDriverRecord::encode(0xb3, d6_oob_data);
+
+        let mut f4_oob_data = [0_u8; 12];
+        f4_oob_data[0..2].copy_from_slice(&300_i16.to_le_bytes());
+        f4_oob_data[3] = 150;
+        let f4_oob_frame = FarDriverRecord::encode(0xb5, f4_oob_data);
+
+        let mut codec = FarDriverCodec::default();
+        let mut out = Vec::new();
+        codec.ingest_notification(
+            FARDRIVER_DATA_CHANNEL,
+            Some(FARDRIVER_SERVICE_CHANNEL),
+            &e8_frame,
+            MonotonicTimestamp::new(1),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(codec.silent_detection_evidence_count(), 0);
+        assert!(!codec.is_corroborated());
+
+        codec.ingest_notification(
+            FARDRIVER_DATA_CHANNEL,
+            Some(FARDRIVER_SERVICE_CHANNEL),
+            &e2_frame,
+            MonotonicTimestamp::new(2),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(codec.silent_detection_evidence_count(), 1);
+        assert!(codec.is_corroborated());
+
+        codec.ingest_notification(
+            FARDRIVER_DATA_CHANNEL,
+            Some(FARDRIVER_SERVICE_CHANNEL),
+            &raw_cfg_frame,
+            MonotonicTimestamp::new(3),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(codec.silent_detection_evidence_count(), 2);
+
+        codec.ingest_notification(
+            FARDRIVER_DATA_CHANNEL,
+            Some(FARDRIVER_SERVICE_CHANNEL),
+            &d6_oob_frame,
+            MonotonicTimestamp::new(4),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(codec.silent_detection_evidence_count(), 3);
+
+        codec.ingest_notification(
+            FARDRIVER_DATA_CHANNEL,
+            Some(FARDRIVER_SERVICE_CHANNEL),
+            &f4_oob_frame,
+            MonotonicTimestamp::new(5),
+            &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(codec.silent_detection_evidence_count(), 4);
+
+        codec.reset();
+        assert_eq!(codec.silent_detection_evidence_count(), 0);
+        assert!(!codec.is_corroborated());
+
+        let mut probe = crate::protocols::find_protocol_descriptor("fardriver")
+            .expect("fardriver descriptor")
+            .open_detector_probe();
+        assert!(!probe.probe_notification(
+            FARDRIVER_SERVICE_CHANNEL,
+            FARDRIVER_DATA_CHANNEL,
+            &e8_frame,
+        ));
+        assert!(probe.probe_notification(
+            FARDRIVER_SERVICE_CHANNEL,
+            FARDRIVER_DATA_CHANNEL,
+            &e2_frame,
+        ));
     }
 }
