@@ -201,7 +201,11 @@
     {
       "tag": "Luces RGB Bluetooth",
       "title": "Controla la iluminación RGB externa.",
-      "body": "Vincula controladores de tiras LED RGB Bluetooth MELK compatibles (como los kits MELK-OC21) por vehículo. Elige colores fijos, brillo, patrones integrados, velocidad, temporizadores, modos que reaccionan al micrófono del propio controlador y preajustes con nombre.",
+      "body": "Vincula por vehículo el controlador Bluetooth RGB del kit de iluminación LED Beidou NOSFET Aero. Ajusta colores fijos, brillo, patrones compatibles, velocidad, temporizadores, modos con el micrófono del controlador y preajustes con nombre. Los efectos exactos dependen del firmware del controlador.",
+      "productLink": {
+        "label": "Beidou NOSFET Aero LED Lighting Kit",
+        "url": "https://nextgenmobility.org/products/beidou-nosfet-aero-led-lighting-kit"
+      },
       "preview": "Iluminación RGB externa y preajustes",
       "link": "Ver luces compatibles"
     },
@@ -394,7 +398,7 @@
       },
       {
         "title": "¿Qué luces RGB por Bluetooth son compatibles?",
-        "body": "Los controladores RGB Bluetooth MELK (probados con kits de tiras LED MELK-OC21) ya funcionan emparejados por vehículo. Puedes controlar encendido, color RGB fijo, brillo, patrones integrados, velocidad, modos con micrófono del controlador y temporizadores, además de guardar preajustes con nombre. El aspecto exacto de cada patrón depende del controlador y su firmware. El objetivo es admitir todos los controladores RGB Bluetooth sin cifrado."
+        "body": "El controlador Bluetooth RGB del kit de iluminación LED Beidou NOSFET Aero está probado con CutOut y se empareja por vehículo. Puedes controlar encendido, color RGB fijo, brillo, patrones compatibles, velocidad, modos con micrófono del controlador y temporizadores, además de guardar preajustes con nombre. El aspecto exacto de cada patrón depende del controlador y su firmware. Otros controladores RGB no están confirmados."
       },
       {
         "title": "¿Qué cámaras Wi-Fi funcionan con CutOut?",

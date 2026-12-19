@@ -1,4 +1,4 @@
-import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261219-public-9';
+import { canReplaySignupAttempt, fetchWithTimeout, isCurrentWidgetGeneration, removalAttempt, removalPayload, signupAttempt as buildSignupAttempt, signupPayload as normalizedSignupPayload } from './signup-contract.js?v=20261219-public-10';
 
 const assetVersion = new URL(import.meta.url).search;
 const dictionaries = await Promise.all(['en', 'es'].map(async language => {
@@ -210,12 +210,13 @@ function features(t) {
       <h2>${escape(t.featuresTitle)}</h2><p class="lead">${escape(t.featuresBody)}</p></div>
     <div class="feature-stage">
       <div class="feature-tabs">
-        ${items.map(({title,body,image,points},index)=>`<h3>
+        ${items.map(({title,body,image,points,productLink},index)=>`<h3>
           <button class="feature-tab" data-feature="${index}" aria-expanded="${selectedFeature===index}" aria-controls="feature-${index}">
             ${escape(title)}${icon('plus')}
           </button></h3>
           <div class="feature-body" id="feature-${index}" ${selectedFeature===index?'':'hidden'}>
             <p>${escape(body)}</p>
+            ${productLink ? `<p><a class="text-link" href="${escape(productLink.url)}" target="_blank" rel="noopener noreferrer">${escape(productLink.label)} ${icon('arrow')}</a></p>` : ''}
             ${points ? '<ul>'+points.map(point=>`<li>${escape(point)}</li>`).join('')+'</ul>' : ''}
             ${screen(image,title)}
           </div>`).join('')}

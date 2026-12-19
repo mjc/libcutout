@@ -201,7 +201,11 @@
     {
       "tag": "Bluetooth RGB lights",
       "title": "Control external RGB lighting.",
-      "body": "Pair supported MELK Bluetooth RGB strip controllers (such as MELK-OC21 kits) separately for each vehicle. Pick solid colors, brightness, built-in patterns, speed, schedules, sound-reactive modes using the controller’s own mic, and named presets.",
+      "body": "Pair the Bluetooth RGB controller in the Beidou NOSFET Aero LED Lighting Kit separately for each vehicle. Set solid colors, brightness, supported patterns, speed, schedules, controller-mic modes, and named presets. Exact effects depend on the controller firmware.",
+      "productLink": {
+        "label": "Beidou NOSFET Aero LED Lighting Kit",
+        "url": "https://nextgenmobility.org/products/beidou-nosfet-aero-led-lighting-kit"
+      },
       "preview": "External RGB lighting and presets",
       "link": "See supported lights"
     },
@@ -394,7 +398,7 @@
       },
       {
         "title": "Which Bluetooth RGB lights work?",
-        "body": "MELK Bluetooth RGB controllers (tested with MELK-OC21 LED strip kits) work today, paired per vehicle. You can control power, solid RGB color, brightness, built-in patterns, speed, controller-microphone modes, and timers, and save named presets. Exact pattern rendering depends on the controller and firmware. The goal is to support all unencrypted Bluetooth RGB controllers."
+        "body": "The Bluetooth RGB controller in the Beidou NOSFET Aero LED Lighting Kit is tested with CutOut and pairs per vehicle. You can control power, solid RGB color, brightness, supported patterns, speed, controller-microphone modes, and timers, and save named presets. Exact pattern rendering depends on the controller and firmware. Other Bluetooth RGB controllers are not confirmed."
       },
       {
         "title": "Which Wi-Fi cameras work with CutOut?",
