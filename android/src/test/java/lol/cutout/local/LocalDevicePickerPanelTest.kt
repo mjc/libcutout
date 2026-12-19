@@ -58,11 +58,20 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             panel.render(BlePresentation(), permitted = false, enabled = false, hasScanned = false)
 
             assertNull(panel.findViewWithTag<View>("picker_setup"))
+            assertEquals(View.VISIBLE, checkNotNull(panel.findViewWithTag<View>("picker_recovery")).visibility)
             assertTrue(checkNotNull(panel.findViewWithTag<Button>("picker_recovery_primary")).performClick())
             assertEquals(1, scans)
             assertEquals(0, settings)
+            assertEquals(View.VISIBLE, checkNotNull(panel.findViewWithTag<View>("picker_recovery_settings")).visibility)
             assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_recovery_settings")).performClick())
             assertEquals(1, settings)
+
+            panel.render(BlePresentation(), permitted = true, enabled = false, hasScanned = false)
+            assertEquals(View.VISIBLE, checkNotNull(panel.findViewWithTag<View>("picker_recovery")).visibility)
+            assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_recovery_settings")).visibility)
+
+            panel.render(BlePresentation(), permitted = true, enabled = true, hasScanned = false)
+            assertEquals(View.GONE, checkNotNull(panel.findViewWithTag<View>("picker_recovery")).visibility)
         } finally {
             controller.pause().stop().destroy()
         }

@@ -441,6 +441,45 @@ class DevicePickerPanel(
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
+        val recoveryHeadingRow = ui.column().apply {
+            addView(recoveryTitle)
+            addView(
+                recoverySubtitle,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(2)
+                },
+            )
+        }
+        recoveryPanel.addView(
+            recoveryHeadingRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        recoveryPanel.addView(
+            recoveryText,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
+        recoveryPanel.addView(
+            recoveryAction,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(14)
+            },
+        )
+        recoveryPanel.addView(
+            settingsAction,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(10)
+            },
+        )
+        bodyContent.addView(
+            recoveryPanel,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(14)
+                bottomMargin = ui.dp(14)
+            },
+        )
+
         buildLastConnectedCard()
         bodyContent.addView(
             lastVehicleCard,
@@ -554,43 +593,6 @@ class DevicePickerPanel(
             },
         )
 
-        val recoveryHeadingRow = ui.column().apply {
-            addView(recoveryTitle)
-            addView(
-                recoverySubtitle,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = ui.dp(2)
-                },
-            )
-        }
-        recoveryPanel.addView(
-            recoveryHeadingRow,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        recoveryPanel.addView(
-            recoveryText,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(10)
-            },
-        )
-        recoveryPanel.addView(
-            recoveryAction,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(14)
-            },
-        )
-        recoveryPanel.addView(
-            settingsAction,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(10)
-            },
-        )
-        bodyContent.addView(
-            recoveryPanel,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(12)
-            },
-        )
         bodyContent.addView(
             rows,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -924,7 +926,12 @@ class DevicePickerPanel(
             View.GONE
         }
         rows.visibility = if (showScanStream) View.VISIBLE else View.GONE
-        recoveryPanel.visibility = if (showScanStream && lastRecoveryVisible) View.VISIBLE else View.GONE
+        val bluetoothBlocked = !lastPermitted || !lastEnabled
+        recoveryPanel.visibility = if ((showScanStream && lastRecoveryVisible) || (isDevices && bluetoothBlocked)) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         scanFooter.visibility = if (isScan) View.VISIBLE else View.GONE
 
         demoSection.visibility = if (isDemo) View.VISIBLE else View.GONE
@@ -1310,20 +1317,26 @@ class DevicePickerPanel(
         if (!visible) return
         when {
             permissionNeeded -> {
-                recoveryTitle.text = "Bluetooth"
-                recoverySubtitle.text = "Access needed"
+                recoveryTitle.text = "Bluetooth access"
+                recoveryTitle.setTextColor(HorizonChromeColors.PEACH)
+                recoverySubtitle.visibility = View.GONE
             }
             bluetoothOff -> {
-                recoveryTitle.text = "Bluetooth"
-                recoverySubtitle.text = "Turned off"
+                recoveryTitle.text = "Bluetooth access"
+                recoveryTitle.setTextColor(HorizonChromeColors.PEACH)
+                recoverySubtitle.visibility = View.GONE
             }
             failed -> {
                 recoveryTitle.text = "Nearby"
+                recoveryTitle.setTextColor(HorizonChromeColors.INK)
                 recoverySubtitle.text = "Scan interrupted"
+                recoverySubtitle.visibility = View.VISIBLE
             }
             else -> {
                 recoveryTitle.text = "Nearby"
+                recoveryTitle.setTextColor(HorizonChromeColors.INK)
                 recoverySubtitle.text = "No vehicles in range"
+                recoverySubtitle.visibility = View.VISIBLE
             }
         }
         val message = when {
