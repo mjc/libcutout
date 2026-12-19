@@ -60,6 +60,7 @@ class LocalPhoneDriveTest {
         }
         try {
             controller.windowFocusChanged(true)
+            click(root, "picker_demo_nav")
             click(root, "demo_profile_eskate")
             // Advance the animated backdrop explicitly once the activity window is attached.
             org.robolectric.shadows.ShadowChoreographer.setPaused(true)

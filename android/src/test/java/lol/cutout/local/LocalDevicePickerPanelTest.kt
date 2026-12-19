@@ -61,7 +61,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             assertTrue(checkNotNull(panel.findViewWithTag<Button>("picker_recovery_primary")).performClick())
             assertEquals(1, scans)
             assertEquals(0, settings)
-            assertTrue(checkNotNull(panel.findViewWithTag<Button>("picker_recovery_settings")).performClick())
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_recovery_settings")).performClick())
             assertEquals(1, settings)
         } finally {
             controller.pause().stop().destroy()
@@ -138,7 +138,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             )
             layoutAtPhoneSize(activity, panel)
             assertEquals(
-                "• ${activity.getString(R.string.picker_nearby_status)}",
+                activity.getString(R.string.picker_nearby_status),
                 panel.findViewWithTag<TextView>("picker_last_presence")?.text?.toString(),
             )
 
@@ -302,10 +302,8 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_scan_nav")).performClick())
             layoutAtPhoneSize(activity, panel)
             val nearbyRow = checkNotNull(panel.findViewWithTag<View>("picker_row:$nearbyId"))
-            val nearbyConnect = (nearbyRow as android.view.ViewGroup).let { rowGroup ->
-                (0 until rowGroup.childCount).map { rowGroup.getChildAt(it) }.filterIsInstance<Button>().single()
-            }
-            assertTrue(nearbyConnect.minimumHeight >= ui.dp(56))
+            assertTrue(nearbyRow.isClickable)
+            assertTrue(nearbyRow.minimumHeight >= ui.dp(56))
 
             assertTrue(checkNotNull(panel.findViewWithTag<View>("nested.back")).performClick())
             assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_garage_nav")).performClick())
@@ -316,8 +314,10 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             assertEquals(listOf(savedId), connects)
 
             assertTrue(checkNotNull(panel.findViewWithTag<View>("picker_garage_menu:$savedId")).performClick())
-            val popup = checkNotNull(ShadowPopupMenu.getLatestPopupMenu())
-            assertTrue(popup.menu.performIdentifierAction(popup.menu.getItem(1).itemId, 0))
+            val editDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertTrue(editDialog.isShowing)
+            val editWindow = checkNotNull(editDialog.window)
+            assertTrue(checkNotNull(editWindow.decorView.findViewWithTag<View>("picker_garage_edit_remove")).performClick())
             val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             assertTrue(dialog.isShowing)
             val dialogTitle = shadowOf(dialog).title.toString()

@@ -72,17 +72,17 @@ internal object HorizonTokens {
     const val CANVAS = 0xFF121019.toInt()
     const val CARD = 0xFF1C1725.toInt()
     const val STROKE = 0xFF241D2D.toInt()
-    const val DIVIDER = 0xFF40394C.toInt()
+    const val DIVIDER = 0x21FFECD6
     const val TRACK = 0xFF413648.toInt()
     const val INK = 0xFFFFF5E8.toInt()
-    const val MUTED = 0xFF9C8FA8.toInt()
+    const val MUTED = 0xFFC2B9CF.toInt()
     const val PEACH = 0xFFFFAD83.toInt()
-    const val MINT = 0xFF7DE2B8.toInt()
+    const val MINT = 0xFF94E2D0.toInt()
     const val AMBER = 0xFFF5B731.toInt()
     const val CORAL = 0xFFFF6B6B.toInt()
     const val THRESHOLD_TICK = 0xFFFF6657.toInt()
     const val STALE_BAND = 0xFFC1C6C9.toInt()
-    const val BAND_INK = 0xFF110E10.toInt()
+    const val BAND_INK = 0xFF18121B.toInt()
 
     val PALETTE = RideCockpitPalette(
         canvas = CANVAS,
@@ -371,6 +371,7 @@ internal class HorizonBackdropDrawable(
     private val showWarningWash: Boolean = true,
     private var season: MobileHorizonSeasonDto = MobileHorizonSeasonDto.SUMMER,
     private var skyTime: MobileHorizonSkyTimeDto = MobileHorizonSkyTimeDto.SUNSET,
+    private var headerCrop: Boolean = false,
 ) : Drawable() {
     /** Animation time is deliberately opt-in; static previews and Robolectric start at phase zero. */
     var phaseSeconds: Float = 0f
@@ -470,6 +471,14 @@ internal class HorizonBackdropDrawable(
         season = newSeason
         skyTime = newSkyTime
         cachedScene = null
+        release()
+        invalidateSelf()
+    }
+
+    /** Crops the landscape to `viewBox="0 175 390 270"` for compact scenic screen headers. */
+    fun setHeaderCrop(enabled: Boolean) {
+        if (headerCrop == enabled) return
+        headerCrop = enabled
         release()
         invalidateSelf()
     }
@@ -654,7 +663,7 @@ internal class HorizonBackdropDrawable(
                 val alpha = (scene.starAlpha[i] * twinkle).coerceIn(0f, 1f)
                 fillPaint.color = cockpitColorWithAlpha(Color.WHITE, alpha)
                 val cx = scene.starX[i] * sx
-                val cy = if (offsetY > 0f) scene.starY[i] * starSkyScale else scene.starY[i] * sy
+                val cy = if (offsetY > 0f) scene.starY[i] * starSkyScale else offsetY + scene.starY[i] * sy
                 val cr = (scene.starR[i] * circleScale).coerceAtLeast(0.6f)
                 canvas.drawCircle(cx, cy, cr, fillPaint)
             }
@@ -811,17 +820,24 @@ internal class HorizonBackdropDrawable(
         existing?.let { if (!it.isRecycled) it.recycle() }
 
         val sx = width / REF_W
-        val naturalH = REF_H * sx
         val sy: Float
         val offsetY: Float
-        if (height >= naturalH) {
-            sy = sx
-            offsetY = height - naturalH
+        val circleScale: Float
+        if (headerCrop) {
+            sy = height / HEADER_CROP_H
+            offsetY = -HEADER_CROP_Y * sy
+            circleScale = sqrt(sx * sy)
         } else {
-            sy = height / REF_H
-            offsetY = 0f
+            val naturalH = REF_H * sx
+            if (height >= naturalH) {
+                sy = sx
+                offsetY = height - naturalH
+            } else {
+                sy = height / REF_H
+                offsetY = 0f
+            }
+            circleScale = minOf(sx, sy)
         }
-        val circleScale = minOf(sx, sy)
 
         cachedSx = sx
         cachedSy = sy
@@ -830,9 +846,10 @@ internal class HorizonBackdropDrawable(
         cachedWidth = width
         cachedHeight = height
 
+        val skyTop = if (headerCrop) offsetY else 0f
         val skyBottom = (offsetY + 358f * sy).coerceAtLeast(1f)
         skyShader = LinearGradient(
-            0f, 0f, 0f, skyBottom,
+            0f, skyTop, 0f, skyBottom,
             scene.skyColors, scene.skyStops,
             Shader.TileMode.CLAMP,
         )
@@ -1410,6 +1427,8 @@ internal class HorizonBackdropDrawable(
         val FOOTPAD_TYPEFACE: Typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
         const val REF_W = 390f
         const val REF_H = 470f
+        const val HEADER_CROP_Y = 175f
+        const val HEADER_CROP_H = 270f
         const val INITIAL_SEED = 177L
         const val PRNG_MULTIPLIER = 16807L
         const val PRNG_MODULUS = 2147483647L

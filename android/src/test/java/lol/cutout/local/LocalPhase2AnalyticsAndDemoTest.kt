@@ -644,6 +644,8 @@ class LocalPhase2AnalyticsAndDemoTest {
             }
 
             assertEquals(6, MobileDemoVehicleProfileDto.entries.size)
+            assertEquals(View.VISIBLE, tagged<View>(root, "picker_demo_nav").visibility)
+            assertTrue(tagged<View>(root, "picker_demo_nav").performClick())
             MobileDemoVehicleProfileDto.entries.forEach { profile ->
                 assertNotNull(findTag(root, profileButtonTag(profile)))
             }
@@ -751,6 +753,9 @@ class LocalPhase2AnalyticsAndDemoTest {
             shadowOf(activity.mainLooper).idle()
             assertTrue(tagged<TextView>(root, "demo_exit_button").performClick())
             shadowOf(activity.mainLooper).idle()
+            if (tagged<View>(root, "picker_demo_nav").visibility == View.VISIBLE) {
+                assertTrue(tagged<View>(root, "picker_demo_nav").performClick())
+            }
 
             // 3. E-Skate Demo profile: Standard VESC (no headroom), inline Drivetrain + Vehicle type in Tune, dropout + exit.
             assertTrue(tagged<View>(root, "demo_profile_eskate").performClick())
@@ -780,6 +785,9 @@ class LocalPhase2AnalyticsAndDemoTest {
 
             // 4. Scooter, E-Bike, and E-Moto Demo profiles connect and render their real Tune panels cleanly.
             for (tagName in listOf("demo_profile_scooter", "demo_profile_ebike", "demo_profile_emoto")) {
+                if (tagged<View>(root, "picker_demo_nav").visibility == View.VISIBLE) {
+                    assertTrue(tagged<View>(root, "picker_demo_nav").performClick())
+                }
                 assertTrue(tagged<View>(root, tagName).performClick())
                 shadowOf(activity.mainLooper).idle()
                 layoutAtPhoneSize(activity, root)
@@ -851,6 +859,7 @@ class LocalPhase2AnalyticsAndDemoTest {
         try {
             val root = activity.window.decorView
             layoutAtPhoneSize(activity, root)
+            assertTrue(tagged<View>(root, "picker_demo_nav").performClick())
             assertTrue(tagged<View>(root, "demo_profile_euc").performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)

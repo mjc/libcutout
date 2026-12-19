@@ -215,10 +215,8 @@ class LocalGarageAndRideAnalyticsTest {
             assertTrue(garageRow.isClickable)
             assertTrue(garageRow.height >= ui.dp(56))
 
-            // Rename via accessible menu -> AlertDialog -> SQLite round-trip.
+            // Rename via Saved Vehicle edit sheet -> SQLite round-trip.
             assertTrue(tagged<View>(panel, "picker_garage_menu:$vehicleId").performClick())
-            val renamePopup = checkNotNull(ShadowPopupMenu.getLatestPopupMenu())
-            assertTrue(renamePopup.menu.performIdentifierAction(renamePopup.menu.getItem(0).itemId, 0))
             val renameDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             assertTrue(renameDialog.isShowing)
             val renameWindow = checkNotNull(renameDialog.window)
@@ -226,7 +224,7 @@ class LocalGarageAndRideAnalyticsTest {
                 findTag(renameWindow.decorView, "picker_garage_rename_input") as? EditText,
             )
             renameInput.setText("Commuter")
-            renameDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            assertTrue(checkNotNull(findTag(renameWindow.decorView, "picker_garage_edit_save")).performClick())
             shadowOf(activity.mainLooper).idle()
             val afterRename = await<List<MobileGarageVehicleDto>> { done ->
                 runtime.withDatabase({ it.listGarageVehicles() }, done)
@@ -234,10 +232,12 @@ class LocalGarageAndRideAnalyticsTest {
             assertEquals("Commuter", afterRename.first { it.platformIdentifier == vehicleId }.nickname)
             assertEquals("Commuter", tagged<TextView>(panel, "picker_garage_name:$vehicleId").text.toString())
 
-            // Remove via accessible menu -> confirmation dialog -> SQLite round-trip.
+            // Remove via Saved Vehicle edit sheet -> confirmation dialog -> SQLite round-trip.
             assertTrue(tagged<View>(panel, "picker_garage_menu:$vehicleId").performClick())
-            val removePopup = checkNotNull(ShadowPopupMenu.getLatestPopupMenu())
-            assertTrue(removePopup.menu.performIdentifierAction(removePopup.menu.getItem(1).itemId, 0))
+            val editForRemoveDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertTrue(editForRemoveDialog.isShowing)
+            val editForRemoveWindow = checkNotNull(editForRemoveDialog.window)
+            assertTrue(checkNotNull(findTag(editForRemoveWindow.decorView, "picker_garage_edit_remove")).performClick())
             val removeDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             assertTrue(removeDialog.isShowing)
             removeDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()

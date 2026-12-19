@@ -257,7 +257,7 @@ class CutoutUi(val context: Context) {
     }
 }
 
-enum class CutoutSymbol { WATCH, DEVICES, RIDE, SETTINGS, BLUETOOTH, CHEVRON, CLOSE, INFO, GEAR, SIGNAL, MAP, MORE, CAMERA, LIGHTING, PACK, MUSIC, POSITION, FIT_ROUTE, BELL, CHECK }
+enum class CutoutSymbol { WATCH, DEVICES, RIDE, SETTINGS, BLUETOOTH, CHEVRON, BACK, CLOSE, INFO, GEAR, SIGNAL, MAP, MORE, CAMERA, LIGHTING, PACK, MUSIC, POSITION, FIT_ROUTE, BELL, CHECK, PLAY, GARAGE }
 
 /** Small native stroke icons keep navigation independent of a platform emoji/font. */
 class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Drawable() {
@@ -339,6 +339,21 @@ class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Draw
                 canvas.drawOval(14f, 12f, 20f, 17f, paint)
             }
             CutoutSymbol.CHEVRON -> drawPolyline(canvas, CHEVRON_ARROW)
+            CutoutSymbol.BACK -> drawPolyline(canvas, BACK_ARROW)
+            CutoutSymbol.PLAY -> {
+                drawPath.reset()
+                drawPath.moveTo(6f, 3f)
+                drawPath.lineTo(6f, 21f)
+                drawPath.lineTo(20f, 12f)
+                drawPath.close()
+                canvas.drawPath(drawPath, paint)
+            }
+            CutoutSymbol.GARAGE -> {
+                drawPolyline(canvas, GARAGE_OUTLINE)
+                drawPolyline(canvas, GARAGE_DOOR)
+                canvas.drawLine(6f, 14f, 18f, 14f, paint)
+                canvas.drawLine(6f, 17f, 18f, 17f, paint)
+            }
             CutoutSymbol.CLOSE -> {
                 canvas.drawLine(6f, 6f, 18f, 18f, paint)
                 canvas.drawLine(18f, 6f, 6f, 18f, paint)
@@ -417,6 +432,9 @@ class CutoutIcon(private val symbol: CutoutSymbol, private val tint: Int) : Draw
         val LIGHTING_BASE = floatArrayOf(8f, 15f, 10f, 21f, 14f, 21f, 16f, 15f)
         val MUSIC_STEM = floatArrayOf(9f, 17f, 9f, 5f, 20f, 2f, 20f, 14f)
         val CHEVRON_ARROW = floatArrayOf(9f, 5f, 16f, 12f, 9f, 19f)
+        val BACK_ARROW = floatArrayOf(15f, 5f, 8f, 12f, 15f, 19f)
+        val GARAGE_OUTLINE = floatArrayOf(2f, 20f, 2f, 9f, 12f, 3f, 22f, 9f, 22f, 20f, 2f, 20f)
+        val GARAGE_DOOR = floatArrayOf(6f, 20f, 6f, 10f, 18f, 10f, 18f, 20f)
         val BLUETOOTH_MAIN = floatArrayOf(12f, 2f, 12f, 22f, 19f, 16f, 5f, 6f)
         val BLUETOOTH_CROSS = floatArrayOf(12f, 2f, 19f, 8f, 5f, 18f)
     }

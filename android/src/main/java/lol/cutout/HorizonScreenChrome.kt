@@ -7,15 +7,19 @@ import android.content.DialogInterface
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -27,15 +31,20 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.Switch
 import android.widget.TextView
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 internal object HorizonChromeColors {
     const val CANVAS = HorizonTokens.CANVAS
     const val ELEVATED_SURFACE = HorizonTokens.CARD
     const val INPUT_FILL = 0xFF221C2D.toInt()
     const val INPUT_BORDER = 0xFF3B3147.toInt()
-    const val SECONDARY_BUTTON_FILL = 0xFF261F33.toInt()
+    const val SECONDARY_BUTTON_FILL = 0xFF211D2C.toInt()
     const val INFO_CARD_FILL = HorizonTokens.CARD
     const val SEGMENTED_TRACK = 0xFF1C1726.toInt()
     const val SEGMENTED_ACTIVE = 0xFF43374F.toInt()
@@ -54,86 +63,149 @@ internal class HorizonScreenHeaderView(
     context: Context,
     title: String,
     subtitle: String,
-    style: HorizonHeaderStyle = HorizonHeaderStyle.ROOT,
+    private val style: HorizonHeaderStyle = HorizonHeaderStyle.ROOT,
     onBack: (() -> Unit)? = null,
     trailingAction: View? = null,
 ) : FrameLayout(context) {
     val titleView = TextView(context)
     val subtitleView = TextView(context)
 
+    private val baseMinHeight = dp(if (style == HorizonHeaderStyle.ROOT) 172 else 132)
+    private val baseTopPadding = dp(12)
+    private val baseBottomPadding = dp(16)
+    private val minBarTitleGap = dp(if (style == HorizonHeaderStyle.ROOT) 16 else 10)
+    private var topInsetPx = 0
+    private val topBar: LinearLayout
+    private val topBarParams: LayoutParams
+    private val textBlock: LinearLayout
+
     init {
-        val minH = dp(if (style == HorizonHeaderStyle.ROOT) 168 else 124)
-        minimumHeight = minH
+        minimumHeight = baseMinHeight
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            if (style == HorizonHeaderStyle.ROOT) minH else ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
         )
-        val backdrop = HorizonHeaderBannerDrawable(context, style)
-        background = backdrop
+        background = HorizonHeaderBannerDrawable(context, style)
 
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(if (style == HorizonHeaderStyle.ROOT) 13 else 14), dp(20), dp(16))
-        }
-        val top = LinearLayout(context).apply {
+        topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(if (style == HorizonHeaderStyle.DETAIL) 48 else 34)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                if (style == HorizonHeaderStyle.DETAIL) ViewGroup.LayoutParams.WRAP_CONTENT else dp(34),
-            )
+            minimumHeight = dp(if (style == HorizonHeaderStyle.DETAIL) 44 else 32)
         }
         if (style == HorizonHeaderStyle.ROOT) {
-            top.addView(ImageView(context).apply {
+            topBar.addView(ImageView(context).apply {
                 setImageDrawable(HorizonLogoDrawable())
                 contentDescription = "Cutout"
-                layoutParams = LinearLayout.LayoutParams(dp(27), dp(26))
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(21))
             })
-            top.addView(TextView(context).apply {
+            topBar.addView(TextView(context).apply {
                 text = "Cutout"
                 setTextColor(HorizonChromeColors.INK)
-                textSize = 15f
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                setPadding(dp(9), 0, 0, 0)
+                textSize = 16.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(dp(8), 0, 0, 0)
             })
-            top.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            trailingAction?.let { top.addView(it) }
-        } else if (style == HorizonHeaderStyle.DETAIL) {
+            topBar.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            trailingAction?.let { topBar.addView(it) }
+        } else {
             val backAction = onBack ?: context.findMainActivity()?.let { activity -> { activity.backFromHorizonHeader() } }
-            top.addView(TextView(context).apply {
-                text = "‹"
-                textSize = 32f
-                gravity = Gravity.CENTER
-                setTextColor(HorizonChromeColors.MUTED_INK)
+            val backIconPad = dp(11)
+            topBar.addView(ImageView(context).apply {
+                setImageDrawable(CutoutIcon(CutoutSymbol.BACK, HorizonChromeColors.INK))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(backIconPad, backIconPad, backIconPad, backIconPad)
                 contentDescription = context.getString(R.string.back)
                 tag = "nested.back"
                 isClickable = true
                 isFocusable = true
+                accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
                 setOnClickListener { backAction?.invoke() }
-                background = ripple(context, HorizonScreenChrome.roundedDrawable(context, Color.TRANSPARENT, Color.TRANSPARENT, 24f, 0f))
-                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+                background = ripple(
+                    context,
+                    HorizonScreenChrome.roundedDrawable(context, 0x9414111D.toInt(), Color.TRANSPARENT, 22f, 0f),
+                )
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
             })
         }
-        content.addView(top)
+        topBarParams = LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP,
+        ).apply {
+            marginStart = dp(20)
+            marginEnd = dp(20)
+            topMargin = baseTopPadding
+        }
+        addView(topBar, topBarParams)
+
+        textBlock = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         titleView.apply {
             text = title
             setTextColor(HorizonChromeColors.INK)
-            textSize = if (style == HorizonHeaderStyle.ROOT) 30f else 28f
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            textSize = if (style == HorizonHeaderStyle.ROOT) 34f else 28f
+            letterSpacing = if (style == HorizonHeaderStyle.ROOT) -0.054f else -0.045f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setShadowLayer(dp(12).toFloat(), 0f, dp(1).toFloat(), 0x6B141021.toInt())
             includeFontPadding = false
         }
-        content.addView(titleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(if (style == HorizonHeaderStyle.ROOT) 18 else 13)
-        })
+        textBlock.addView(
+            titleView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
         subtitleView.apply {
             text = subtitle
-            setTextColor(HorizonChromeColors.MUTED_INK)
-            textSize = 14f
+            setTextColor(0xFFFFF0E6.toInt())
+            textSize = 14.5f
             includeFontPadding = false
+            visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
         }
-        content.addView(subtitleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
-        addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        textBlock.addView(
+            subtitleView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(5)
+            },
+        )
+        addView(
+            textBlock,
+            LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ).apply {
+                marginStart = dp(20)
+                marginEnd = dp(20)
+                bottomMargin = baseBottomPadding
+            },
+        )
+    }
+
+    /** Extends the scenic backdrop behind the status bar while keeping header content below [px]. */
+    fun setTopInset(px: Int) {
+        val clamped = px.coerceAtLeast(0)
+        if (topInsetPx == clamped) return
+        topInsetPx = clamped
+        minimumHeight = baseMinHeight + clamped
+        topBarParams.topMargin = clamped + baseTopPadding
+        topBar.layoutParams = topBarParams
+        val lp = layoutParams
+        if (lp != null && lp.height > 0) {
+            lp.height = baseMinHeight + clamped
+            layoutParams = lp
+        }
+        requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.EXACTLY) {
+            val needed = topInsetPx + baseTopPadding + topBar.measuredHeight + minBarTitleGap + textBlock.measuredHeight + baseBottomPadding
+            val targetHeight = maxOf(measuredHeight, baseMinHeight + topInsetPx, needed)
+            if (targetHeight != measuredHeight) {
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(targetHeight, MeasureSpec.EXACTLY))
+            }
+        }
     }
 
     private fun Context.findMainActivity(): MainActivity? {
@@ -146,7 +218,10 @@ internal class HorizonScreenHeaderView(
     }
 
     fun updateTitle(value: CharSequence) { titleView.text = value }
-    fun updateSubtitle(value: CharSequence) { subtitleView.text = value }
+    fun updateSubtitle(value: CharSequence) {
+        subtitleView.text = value
+        subtitleView.visibility = if (value.isEmpty()) View.GONE else View.VISIBLE
+    }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
@@ -155,44 +230,96 @@ internal class HorizonHeaderBannerDrawable(
     context: Context,
     style: HorizonHeaderStyle = HorizonHeaderStyle.ROOT,
 ) : Drawable() {
-    private val backdrop = HorizonBackdropDrawable(context, showWarningWash = false)
+    private val baseBackdropAlpha = if (style == HorizonHeaderStyle.DETAIL) 184 else 255
+    private val backdrop = HorizonBackdropDrawable(context, showWarningWash = false, headerCrop = true).apply {
+        alpha = baseBackdropAlpha
+    }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val bottomFade = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val dimmer = if (style == HorizonHeaderStyle.DETAIL) 0x440A0710 else 0x1A0A0710
-    private var fadeShader: android.graphics.LinearGradient? = null
-    private var fadeLeft = 0
-    private var fadeTop = 0
-    private var fadeWidth = 0
-    private var fadeHeight = 0
+    private var leftScrimShader: LinearGradient? = null
+    private var verticalScrimShader: LinearGradient? = null
+    private var fadeShader: LinearGradient? = null
+    private var cacheLeft = 0
+    private var cacheTop = 0
+    private var cacheWidth = 0
+    private var cacheHeight = 0
 
     override fun onBoundsChange(bounds: android.graphics.Rect) {
         super.onBoundsChange(bounds)
-        if (fadeLeft == bounds.left && fadeTop == bounds.top &&
-            fadeWidth == bounds.width() && fadeHeight == bounds.height()
+        if (cacheLeft == bounds.left && cacheTop == bounds.top &&
+            cacheWidth == bounds.width() && cacheHeight == bounds.height()
         ) return
-        fadeLeft = bounds.left
-        fadeTop = bounds.top
-        fadeWidth = bounds.width()
-        fadeHeight = bounds.height()
-        val height = bounds.height().toFloat()
-        fadeShader = if (bounds.isEmpty) null else android.graphics.LinearGradient(
-            0f, bounds.top + height * .48f, 0f, bounds.bottom.toFloat(),
-            intArrayOf(0x00121019, HorizonChromeColors.CANVAS), null, android.graphics.Shader.TileMode.CLAMP,
+        cacheLeft = bounds.left
+        cacheTop = bounds.top
+        cacheWidth = bounds.width()
+        cacheHeight = bounds.height()
+        if (bounds.isEmpty) {
+            leftScrimShader = null
+            verticalScrimShader = null
+            fadeShader = null
+            return
+        }
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        val rad = Math.toRadians(105.0)
+        val dx = sin(rad).toFloat()
+        val dy = -cos(rad).toFloat()
+        val len = abs(w * dx) + abs(h * dy)
+        val cx = bounds.left + w * 0.5f
+        val cy = bounds.top + h * 0.5f
+        val half = len * 0.5f
+        leftScrimShader = LinearGradient(
+            cx - dx * half, cy - dy * half,
+            cx + dx * half, cy + dy * half,
+            intArrayOf(0xBA100D20.toInt(), 0x00100D20),
+            floatArrayOf(0f, 0.90f),
+            Shader.TileMode.CLAMP,
+        )
+        verticalScrimShader = LinearGradient(
+            0f, bounds.top.toFloat(), 0f, bounds.bottom.toFloat(),
+            intArrayOf(0x66121019, 0x00121019, 0x33121019),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        fadeShader = LinearGradient(
+            0f, bounds.top + h * 0.75f, 0f, bounds.bottom.toFloat(),
+            intArrayOf(0x00121019, HorizonChromeColors.CANVAS),
+            null,
+            Shader.TileMode.CLAMP,
         )
     }
 
     override fun draw(canvas: Canvas) {
+        val h = bounds.height().toFloat()
+        paint.shader = null
+        paint.color = HorizonChromeColors.CANVAS
+        canvas.drawRect(bounds, paint)
         backdrop.bounds = bounds
         backdrop.draw(canvas)
-        val h = bounds.height().toFloat()
-        paint.color = dimmer
-        canvas.drawRect(bounds, paint)
-        bottomFade.shader = fadeShader
-        canvas.drawRect(bounds.left.toFloat(), bounds.top + h * .48f, bounds.right.toFloat(), bounds.bottom.toFloat(), bottomFade)
-        bottomFade.shader = null
+        leftScrimShader?.let {
+            paint.shader = it
+            canvas.drawRect(bounds, paint)
+        }
+        verticalScrimShader?.let {
+            paint.shader = it
+            canvas.drawRect(bounds, paint)
+        }
+        fadeShader?.let {
+            paint.shader = it
+            canvas.drawRect(bounds.left.toFloat(), bounds.top + h * 0.75f, bounds.right.toFloat(), bounds.bottom.toFloat(), paint)
+        }
+        paint.shader = null
     }
-    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { paint.colorFilter = colorFilter }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        backdrop.alpha = ((alpha.coerceIn(0, 255) * baseBackdropAlpha) / 255f).roundToInt()
+    }
+
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+        paint.colorFilter = colorFilter
+        backdrop.colorFilter = colorFilter
+    }
+
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.OPAQUE
 }
@@ -227,11 +354,23 @@ internal object HorizonScreenChrome {
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1f).toInt())
     }
 
-    fun buildFlatRow(context: Context, title: String, subtitle: String? = null, leadingIcon: Drawable? = null, trailingText: String? = null, trailingColor: Int = HorizonChromeColors.PEACH, showChevron: Boolean = false, showBottomDivider: Boolean = true, tag: String? = null, onClick: (() -> Unit)? = null): LinearLayout {
+    fun buildFlatRow(
+        context: Context,
+        title: String,
+        subtitle: String? = null,
+        leadingIcon: Drawable? = null,
+        trailingText: String? = null,
+        trailingColor: Int = HorizonChromeColors.PEACH,
+        showChevron: Boolean = false,
+        showBottomDivider: Boolean = true,
+        tag: String? = null,
+        horizontalPaddingDp: Int = 0,
+        onClick: (() -> Unit)? = null,
+    ): LinearLayout {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(context.dp(16).toInt(), context.dp(11).toInt(), context.dp(16).toInt(), context.dp(11).toInt())
+            setPadding(context.dp(horizontalPaddingDp).toInt(), context.dp(11).toInt(), context.dp(horizontalPaddingDp).toInt(), context.dp(11).toInt())
             minimumHeight = context.dp(52).toInt()
             setBackgroundColor(HorizonChromeColors.CANVAS)
             this.tag = tag
@@ -256,16 +395,67 @@ internal object HorizonScreenChrome {
         row.addView(labels)
         trailingText?.let { row.addView(TextView(context).apply { text = it; textSize = 14f; setTextColor(trailingColor) }) }
         if (showChevron) {
-            row.addView(TextView(context).apply {
-                text = "›"
-                textSize = 24f
-                setTextColor(HorizonChromeColors.MUTED_INK)
-                setPadding(context.dp(10).toInt(), 0, 0, 0)
+            row.addView(ImageView(context).apply {
+                setImageDrawable(CutoutIcon(CutoutSymbol.CHEVRON, 0xFF9D95AE.toInt()))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                layoutParams = LinearLayout.LayoutParams(context.dp(16).toInt(), context.dp(16).toInt()).apply {
+                    leftMargin = context.dp(10).toInt()
+                }
             })
         }
         if (showBottomDivider) row.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, context.dp(1f))
         return row
+    }
+
+    /** Styles a [Switch] to match the Horizon 43x26dp pill toggle while keeping a 48dp touch height. */
+    fun applyHorizonSwitchStyle(toggle: Switch, context: Context) {
+        val trackW = context.dp(43).roundToInt()
+        val trackH = context.dp(26).roundToInt()
+        val thumbSize = context.dp(20).roundToInt()
+        val thumbInset = context.dp(3).roundToInt()
+        val trackRadius = context.dp(13f)
+        val checkedState = intArrayOf(android.R.attr.state_checked)
+        val defaultState = intArrayOf()
+
+        fun pillTrack(color: Int) = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = trackRadius
+            setSize(trackW, trackH)
+            setColor(color)
+        }
+        fun circleThumb(color: Int) = LayerDrawable(
+            arrayOf(
+                GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setSize(thumbSize, thumbSize)
+                    setColor(color)
+                },
+            ),
+        ).apply {
+            setLayerInset(0, thumbInset, thumbInset, thumbInset, thumbInset)
+        }
+
+        toggle.trackDrawable = StateListDrawable().apply {
+            addState(checkedState, pillTrack(HorizonChromeColors.PEACH))
+            addState(defaultState, pillTrack(0xFF50495C.toInt()))
+        }
+        toggle.thumbDrawable = StateListDrawable().apply {
+            addState(checkedState, circleThumb(0xFF221826.toInt()))
+            addState(defaultState, circleThumb(Color.WHITE))
+        }
+        toggle.trackTintList = null
+        toggle.thumbTintList = null
+        toggle.background = null
+        toggle.stateListAnimator = null
+        toggle.showText = false
+        toggle.splitTrack = false
+        toggle.thumbTextPadding = 0
+        toggle.switchMinWidth = trackW
+        toggle.minWidth = trackW
+        val touchH = context.dp(48).roundToInt()
+        toggle.minHeight = touchH
+        toggle.minimumHeight = touchH
+        toggle.gravity = Gravity.CENTER_VERTICAL
     }
 
     fun buildInfoBox(context: Context, text: String, tag: String? = null): TextView = TextView(context).apply {
@@ -398,7 +588,7 @@ internal object HorizonScreenChrome {
         })
     }
 
-    private val buttonRoleDelegate = object : View.AccessibilityDelegate() {
+    internal val buttonRoleDelegate = object : View.AccessibilityDelegate() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(host, info)
             info.className = Button::class.java.name

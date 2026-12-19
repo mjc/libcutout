@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
@@ -114,6 +115,16 @@ class MainActivity : Activity() {
     private lateinit var compactPlayer: MusicCompactPlayer
     private val panels = linkedMapOf<Int, View>()
     private val navigation = linkedMapOf<Int, LinearLayout>()
+    private val navActiveTypeface: Typeface by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Typeface.create(Typeface.SANS_SERIF, 600, false)
+        } else {
+            Typeface.create("sans-serif", Typeface.BOLD)
+        }
+    }
+    private val navInactiveTypeface: Typeface by lazy {
+        Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
     private var map: RideMapPanel? = null
     private var lighting: LightingPanel? = null
     private var pack: PackPanel? = null
@@ -325,7 +336,7 @@ class MainActivity : Activity() {
             setMargins(ui.dp(16), ui.dp(6), ui.dp(16), 0)
         })
         bottomNavigationDivider = View(this).apply {
-            setBackgroundColor(0x40C9BDCA)
+            setBackgroundColor(0x21FFECD6)
             visibility = View.GONE
         }
         rootContainer.addView(
@@ -336,16 +347,16 @@ class MainActivity : Activity() {
         )
         bottomNavigation = ui.row().apply {
             setBackgroundColor(0xFF121019.toInt())
-            setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2))
+            setPadding(ui.dp(12), 0, ui.dp(12), 0)
         }
-        for ((id, symbol) in listOf(R.string.devices to CutoutSymbol.DEVICES, R.string.ride to CutoutSymbol.RIDE,
+        for ((id, symbol) in listOf(R.string.devices to CutoutSymbol.BLUETOOTH, R.string.ride to CutoutSymbol.RIDE,
             R.string.map to CutoutSymbol.MAP, R.string.configuration to CutoutSymbol.SETTINGS, R.string.more to CutoutSymbol.MORE)) {
             val item = navigationItem(id, symbol)
             navigation[id] = item
             bottomNavigation.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         rootContainer.addView(bottomNavigation, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            setMargins(0, ui.dp(6), 0, 0)
+            setMargins(0, 0, 0, 0)
         })
         val rootWrapper = FrameLayout(this).apply {
             isMotionEventSplittingEnabled = false
@@ -1654,7 +1665,7 @@ class MainActivity : Activity() {
                 tag = "more.garage",
                 titleRes = R.string.garage_section_title,
                 subtitleRes = R.string.more_garage_subtitle,
-                symbol = CutoutSymbol.DEVICES,
+                symbol = CutoutSymbol.GARAGE,
                 keywords = listOf("garage", "vehicle", "vehicles", "devices", "wheel", "board"),
                 onClick = {
                     devicesReturnPage = R.string.more
@@ -1957,18 +1968,15 @@ class MainActivity : Activity() {
     }
     private fun applyWindowPadding() {
         val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
-        if (horizonChrome) {
-            rootContainer.setPadding(windowLeftInset, 0, windowRightInset, windowBottomInset)
-            ride.setHorizonTopInset(windowTopInset)
-        } else {
-            rootContainer.setPadding(
-                windowLeftInset,
-                windowTopInset + ui.dp(8),
-                windowRightInset,
-                windowBottomInset + ui.dp(8),
-            )
-            ride.setHorizonTopInset(0)
-        }
+        val devicesSkyBleed = page == R.string.devices
+        rootContainer.setPadding(
+            windowLeftInset,
+            if (horizonChrome || devicesSkyBleed) 0 else windowTopInset,
+            windowRightInset,
+            windowBottomInset,
+        )
+        ride.setHorizonTopInset(if (horizonChrome) windowTopInset else 0)
+        picker.setTopInset(if (devicesSkyBleed) windowTopInset else 0)
     }
 
     private fun updateNavigation() {
@@ -1983,10 +1991,10 @@ class MainActivity : Activity() {
             rootContainer.setBackgroundColor(HorizonChromeColors.CANVAS)
         }
         bottomNavigationDivider.visibility = if (imeVisible) View.GONE else View.VISIBLE
-        bottomNavigationDivider.setBackgroundColor(0xFF241D2D.toInt())
+        bottomNavigationDivider.setBackgroundColor(0x21FFECD6)
         val navParams = bottomNavigation.layoutParams as? LinearLayout.LayoutParams
         bottomNavigation.setBackgroundColor(0xFF121019.toInt())
-        bottomNavigation.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(2))
+        bottomNavigation.setPadding(ui.dp(12), 0, ui.dp(12), 0)
         navParams?.setMargins(0, 0, 0, 0)
         bottomNavigation.layoutParams = navParams
 
@@ -2025,16 +2033,22 @@ class MainActivity : Activity() {
                 null,
                 null,
             )
-            val tint = if (selected) 0xFFFFAD83.toInt() else 0xFF9C8FA8.toInt()
+            val tint = if (selected) 0xFFFFAD83.toInt() else 0xFFC2B9CF.toInt()
             (item.getChildAt(0) as ImageView).setColorFilter(tint)
-            (item.getChildAt(2) as TextView).setTextColor(tint)
+            (item.getChildAt(2) as TextView).apply {
+                setTextColor(tint)
+                typeface = if (selected) navActiveTypeface else navInactiveTypeface
+            }
         }
     }
     private fun navigationItem(id: Int, symbol: CutoutSymbol) = ui.column().apply {
         tag = "navigation.$id"
-        gravity = Gravity.CENTER; minimumHeight = ui.dp(58)
-        addView(ui.icon(symbol, size = 25)); addView(ui.space(3))
-        addView(ui.text(if (id == R.string.configuration) getString(R.string.tune) else getString(id), 11f, true).apply {
+        gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
+        minimumHeight = ui.dp(48)
+        setPadding(0, ui.dp(10), 0, 0)
+        addView(ui.icon(symbol, size = 22)); addView(ui.space(3))
+        addView(ui.text(if (id == R.string.configuration) getString(R.string.tune) else getString(id), 12f, false).apply {
+            typeface = navInactiveTypeface
             setSingleLine(true); gravity = Gravity.CENTER_HORIZONTAL
         })
         isClickable = true; isFocusable = true; contentDescription = getString(id)

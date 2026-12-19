@@ -31,7 +31,7 @@ open class DevicePickerPanelTest {
 
             check(tagged<Button>(panel, "picker_recovery_primary").performClick())
             check(scans == 1 && settings == 0) { "Permission action did not request Nearby access" }
-            check(tagged<Button>(panel, "picker_recovery_settings").performClick())
+            check(tagged<View>(panel, "picker_recovery_settings").performClick())
             check(settings == 1) { "Secondary recovery action did not open app settings" }
             check(panel.findViewWithTag<View>("picker_setup") == null) {
                 "Retired setup gear must not appear on Devices"
@@ -82,9 +82,8 @@ open class DevicePickerPanelTest {
             check(!text.contains(nearby.id)) { "Platform identifier leaked into the primary picker card" }
             check(!text.contains(candidate.productCategory) && !text.contains(candidate.evidence) &&
                 !text.contains(candidate.detail)) { "Detection diagnostics appeared outside the details action" }
-            val connect = children(card).filterIsInstance<Button>().single()
-            check(connect.text == context.getString(lol.cutout.R.string.picker_connect))
-            check(connect.contentDescription == context.getString(lol.cutout.R.string.picker_connect_device, candidate.displayName))
+            check(card.isClickable)
+            check(card.contentDescription == context.getString(lol.cutout.R.string.picker_connect_device, candidate.displayName))
 
             val advertised = nearby.copy(advertisedName = "Advertised VESC board")
             panel.render(BlePresentation(devices = listOf(advertised)), permitted = true, enabled = true, hasScanned = true)
