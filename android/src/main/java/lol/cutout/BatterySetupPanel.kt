@@ -13,7 +13,6 @@ import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorChemistryDto
@@ -38,7 +37,7 @@ class BatterySetupPanel(
     private val saveEstimatorPreferences: (MobileBatteryEstimatorPreferencesDto, (Result<MobileBatteryEstimatorProjectionDto>) -> Unit) -> Unit = { _, done ->
         done(Result.failure(IllegalStateException("Battery estimator storage unavailable")))
     },
-) : LinearLayout(context) {
+) : LinearLayout(context), HorizonTopInsetTarget {
     private val ui = CutoutUi(context)
     private var token: MobileConnectionAttemptTokenDto? = null
     private var setup: MobileBatterySetupDto? = null
@@ -111,10 +110,11 @@ class BatterySetupPanel(
         tag = "battery.estimator.container"
         visibility = View.GONE
     }
-    private val estimatorToggle = Switch(context).apply {
-        tag = "battery.estimator.toggle"
+    private val estimatorToggle = HorizonScreenChrome.buildSwitch(
+        context,
+        tag = "battery.estimator.toggle",
+    ).apply {
         contentDescription = context.getString(R.string.battery_estimator_title)
-        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
     }
     private val estimatorOffHint = ui.text(
         context.getString(R.string.battery_estimator_off_hint),
@@ -224,28 +224,26 @@ class BatterySetupPanel(
     private val currentSourceHeader = ui.text(label("battery.setup.source", "Battery source"), 14f, color = ui.muted)
     private val seriesHeader = ui.text(label("battery.setup.series", "BMS-reported series cells"), 15f, true)
 
-    private var lastTopInset = 0
-    private val header = HorizonScreenChrome.buildHeader(
-        context,
-        label("battery.setup.title", "Battery capacity"),
-        "",
-        HorizonHeaderStyle.DETAIL,
-        onBack = ::cancelDraftAndClose,
-    )
+    private val header: HorizonScreenHeaderView
 
     init {
         orientation = VERTICAL
         tag = "battery.setup.editor"
+        val scaffold = HorizonScreenChrome.attachScreenScaffold(
+            this,
+            title = label("battery.setup.title", "Battery capacity"),
+            style = HorizonHeaderStyle.DETAIL,
+            onBack = ::cancelDraftAndClose,
+            bodyTopPaddingDp = HorizonLayout.ITEM_GAP_DP,
+            bottomPaddingDp = 0,
+        )
+        header = scaffold.header
         header.findViewWithTag<View>("nested.back")?.apply {
             tag = "battery.setup.back"
             contentDescription = context.getString(R.string.back)
         }
-        header.setTopInset(lastTopInset)
-        addView(header)
 
-        val content = ui.column().apply {
-            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
-        }
+        val content = scaffold.body
         buildEstimatorSection()
         content.addView(estimatorContainer, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(estimatorErrorView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -274,17 +272,11 @@ class BatterySetupPanel(
         content.addView(form)
         buildForm()
         content.addView(status)
-        addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         wireEstimatorListeners()
     }
 
     /** Extends the detail header backdrop into the status-bar inset. */
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        header.setTopInset(safePx)
-    }
+    public override fun setTopInset(px: Int) = header.setTopInset(px)
 
     fun bind(
         nextToken: MobileConnectionAttemptTokenDto?,

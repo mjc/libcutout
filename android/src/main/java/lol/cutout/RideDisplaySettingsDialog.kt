@@ -460,36 +460,15 @@ object RideDisplaySettingsDialog {
         }
 
         private fun horizonToggle(label: String, tagValue: String, onChanged: (Boolean) -> Unit): Switch =
-            Switch(context).apply {
-                text = label
+            HorizonScreenChrome.buildSwitch(context, label = label, tag = tagValue, minHeightDp = 52).apply {
                 textSize = 15.5f
-                setTextColor(HorizonChromeColors.INK)
                 setPadding(0, ui.dp(10), 0, ui.dp(10))
-                tag = tagValue
                 foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-                HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
-                minHeight = ui.dp(52)
-                minimumHeight = ui.dp(52)
                 setOnCheckedChangeListener { _, checked -> onChanged(checked) }
             }
 
         private fun horizonSecondaryButton(label: String, tagValue: String, onClick: () -> Unit): Button =
-            Button(context).apply {
-                text = label
-                tag = tagValue
-                textSize = 15.5f
-                isAllCaps = false
-                includeFontPadding = false
-                typeface = Typeface.create("sans-serif", Typeface.BOLD)
-                setTextColor(HorizonChromeColors.INK)
-                minHeight = ui.dp(48)
-                minimumHeight = ui.dp(48)
-                setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
-                elevation = 0f
-                stateListAnimator = null
-                background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, 14f)
-                setOnClickListener { onClick() }
-            }
+            HorizonScreenChrome.buildActionButton(context, label, primary = false, tag = tagValue, minHeightDp = 44, onClick = onClick)
 
         fun show(): AlertDialog {
             refreshUi()

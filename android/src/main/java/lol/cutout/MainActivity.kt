@@ -1417,7 +1417,7 @@ class MainActivity : Activity() {
                 if (hostStarted) panel.onHostStart()
                 if (resumed) panel.onHostResume()
             }
-            R.string.more -> addPanel(id, ScrollView(this).apply {
+            R.string.more -> addPanel(id, HorizonInsetScrollView(this) { moreHeader?.setTopInset(it) }.apply {
                 tag = "more.scroll"
                 isFillViewport = true
                 addView(ui.column())
@@ -1510,7 +1510,7 @@ class MainActivity : Activity() {
                 panel.onRequestNotificationPermissionIfEligible = { requestNotifications(explicitRetry = false) }
                 panel.setBalanceVehicleSupported(phoneAlarmSupportsBalance())
                 phoneAlarms = panel
-                addPanel(id, ScrollView(this).apply {
+                addPanel(id, HorizonInsetScrollView(this, panel::setTopInset).apply {
                     isFillViewport = true
                     addView(panel)
                 })
@@ -1529,7 +1529,7 @@ class MainActivity : Activity() {
                     onBack = ::navigateBack,
                 )
                 phonePreferences = panel
-                addPanel(id, ScrollView(this).apply {
+                addPanel(id, HorizonInsetScrollView(this, panel::setTopInset).apply {
                     isFillViewport = true
                     addView(panel)
                 })
@@ -1614,7 +1614,7 @@ class MainActivity : Activity() {
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                     )
                 }
-                val container = LinearLayout(this).apply {
+                val container = HorizonInsetLinearLayout(this, panel::setTopInset).apply {
                     orientation = LinearLayout.VERTICAL
                     setBackgroundColor(HorizonChromeColors.CANVAS)
                     addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1660,28 +1660,20 @@ class MainActivity : Activity() {
         if (!morePanelInitialized) {
             morePanelInitialized = true
             container.removeAllViews()
-            container.setPadding(0, 0, 0, ui.dp(24))
-            val header = HorizonScreenChrome.buildHeader(
-                this,
+            val scaffold = HorizonScreenChrome.attachScreenScaffold(
+                container,
                 getString(R.string.more),
                 moreHeaderSubtitle(),
-                HorizonHeaderStyle.ROOT,
-            ).apply {
+                style = HorizonHeaderStyle.ROOT,
+                horizontalPaddingDp = 20,
+                bodyTopPaddingDp = 12,
+                bottomPaddingDp = 24,
+            )
+            moreHeader = scaffold.header.apply {
                 tag = "more.header"
                 subtitleView.tag = "more.header.subtitle"
             }
-            moreHeader = header
-            container.addView(
-                header,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            val body = ui.column().apply {
-                setPadding(ui.dp(20), ui.dp(12), ui.dp(20), 0)
-            }
-            container.addView(
-                body,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
+            val body = scaffold.body
 
             val searchContainer = ui.row().apply {
                 tag = "more.search.container"
@@ -2204,33 +2196,17 @@ class MainActivity : Activity() {
     }
     private fun applyWindowPadding() {
         val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
-        val skyBleed = horizonChrome || page in SKY_BLEED_PAGES
+        val skyBleed = horizonChrome || panels[page] is HorizonTopInsetTarget
         rootContainer.setPadding(
             windowLeftInset,
             if (skyBleed) 0 else windowTopInset,
             windowRightInset,
             windowBottomInset,
         )
-        fun insetFor(targetPage: Int): Int = if (page == targetPage) windowTopInset else 0
         ride.setHorizonTopInset(if (horizonChrome) windowTopInset else 0)
-        picker.setTopInset(insetFor(R.string.devices))
-        moreHeader?.setTopInset(insetFor(R.string.more))
-        settings.setTopInset(insetFor(R.string.configuration))
-        pack?.setTopInset(insetFor(R.string.pack))
-        debug?.setTopInset(insetFor(R.string.vesc_debug))
-        captures?.setTopInset(insetFor(R.string.captures))
-        (panels[R.string.watches_title] as? WatchesPanel)?.setTopInset(insetFor(R.string.watches_title))
-        phoneAlarms?.setTopInset(insetFor(R.string.phone_alarm_title))
-        phonePreferences?.setTopInset(insetFor(R.string.phone_preferences_title))
-        permissionsPanel?.setTopInset(insetFor(R.string.more_permissions))
-        communityAccountPanel?.setTopInset(insetFor(R.string.setup_account_section))
-        (panels[R.string.more_privacy_support] as? PrivacySupportPanel)?.setTopInset(insetFor(R.string.more_privacy_support))
-        (panels[R.string.ride_share_privacy] as? RideRoutePrivacyPanel)?.setTopInset(insetFor(R.string.ride_share_privacy))
-        (panels[R.string.music] as? MusicPanel)?.setTopInset(insetFor(R.string.music))
-        (panels[R.string.music_settings] as? MusicSettingsPanel)?.setTopInset(insetFor(R.string.music_settings))
-        soundCloud?.setTopInset(insetFor(R.string.music_soundcloud_brand))
-        camera?.setTopInset(insetFor(R.string.camera))
-        lighting?.setTopInset(insetFor(R.string.lighting))
+        panels.forEach { (id, panel) ->
+            (panel as? HorizonTopInsetTarget)?.setTopInset(if (id == page) windowTopInset else 0)
+        }
     }
 
     private fun updateNavigation() {
@@ -2393,13 +2369,24 @@ class MainActivity : Activity() {
             R.string.vesc_debug, R.string.captures, R.string.more_permissions,
             R.string.setup_account_section, R.string.more_privacy_support, R.string.ride_share_privacy,
         )
-        private val SKY_BLEED_PAGES = setOf(
-            R.string.devices, R.string.more, R.string.configuration,
-        ) + nestedPages
         private val SUPPORTED_PAGE_IDS = setOf(
             R.string.devices, R.string.ride, R.string.map, R.string.configuration, R.string.more,
         ) + nestedPages
     }
+    private class HorizonInsetScrollView(
+        context: android.content.Context,
+        private val onTopInset: (Int) -> Unit,
+    ) : ScrollView(context), HorizonTopInsetTarget {
+        override fun setTopInset(px: Int) = onTopInset(px)
+    }
+
+    private class HorizonInsetLinearLayout(
+        context: android.content.Context,
+        private val onTopInset: (Int) -> Unit,
+    ) : LinearLayout(context), HorizonTopInsetTarget {
+        override fun setTopInset(px: Int) = onTopInset(px)
+    }
+
     private sealed interface GarageSyncCommand {
         data class Observe(val observation: MobileGarageSnapshotObservationDto) : GarageSyncCommand
         data class Disconnect(val wallNowMs: ULong, val monotonicNowMs: ULong) : GarageSyncCommand

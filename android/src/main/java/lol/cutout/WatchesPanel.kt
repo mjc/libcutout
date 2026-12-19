@@ -17,7 +17,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
@@ -75,7 +74,12 @@ internal class WatchesPanel(
             Log.w(TAG, "Unable to open Garmin Connect", error)
         }
     },
-) : ScrollView(context) {
+) : HorizonPageView(
+    context,
+    title = context.getString(R.string.watches_title),
+    subtitle = context.getString(R.string.watches_android_subtitle),
+    bodyTopPaddingDp = 6,
+) {
     private enum class WatchState { NOT_CONNECTED, CONNECTED, ERROR }
 
     private data class WatchCompanionRow(
@@ -86,14 +90,6 @@ internal class WatchesPanel(
     )
 
     private val ui = CutoutUi(context)
-    private val page = ui.column()
-    private val header = HorizonScreenChrome.buildHeader(
-        context,
-        context.getString(R.string.watches_title),
-        context.getString(R.string.watches_android_subtitle),
-        HorizonHeaderStyle.DETAIL,
-    )
-    private val body = ui.column()
     private val wearRow: WatchCompanionRow
     private val garminRow: WatchCompanionRow
     private var wearState = WatchState.NOT_CONNECTED
@@ -107,17 +103,6 @@ internal class WatchesPanel(
 
     init {
         tag = "watches.screen"
-        setBackgroundColor(HorizonChromeColors.CANVAS)
-        isFillViewport = true
-        page.setPadding(0, 0, 0, ui.dp(28))
-        addView(page, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        page.addView(
-            header,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-
-        body.setPadding(ui.dp(20), ui.dp(6), ui.dp(20), 0)
         body.addView(
             WatchBezelPreview(context),
             LinearLayout.LayoutParams(ui.dp(156), ui.dp(168)).apply {
@@ -174,13 +159,7 @@ internal class WatchesPanel(
                 topMargin = ui.dp(16)
             },
         )
-        page.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         renderRows()
-    }
-
-    /** Extends the header backdrop into the status-bar inset. */
-    fun setTopInset(px: Int) {
-        header.setTopInset(px)
     }
 
     private fun addCompanionRow(

@@ -18,7 +18,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileMusicCommandDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
@@ -58,7 +57,7 @@ class MusicPanel(
     private val onRequestListenerAccess: () -> Unit = { openNotificationAccessSettings(context, client) },
     private val onChooseSoundCloud: () -> Unit = {},
     private val useInlineSettings: Boolean = false,
-) : LinearLayout(context) {
+) : LinearLayout(context), HorizonTopInsetTarget {
     private val playerPage = ui.column()
     private val horizonHeader = HorizonScreenChrome.buildHeader(context, context.getString(R.string.music_now_playing_title), context.getString(R.string.music_live_player_subtitle), HorizonHeaderStyle.DETAIL)
     private val inlineSettingsPage = MusicSettingsContent(
@@ -96,12 +95,15 @@ class MusicPanel(
     private val title = ui.text(context.getString(R.string.music_nothing_playing), 22f, true, HorizonChromeColors.INK)
     private val artist = ui.text("", 15f, color = HorizonChromeColors.MUTED_INK)
     private val status = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
-    private val accessPrompt = ui.action(context.getString(R.string.music_enable_media_access), primary = true) {
+    private val accessPrompt = HorizonScreenChrome.buildActionButton(
+        context,
+        context.getString(R.string.music_enable_media_access),
+        primary = true,
+        tag = "music.player.enable-access",
+        minHeightDp = 52,
+    ) {
         onRequestListenerAccess()
     }.apply {
-        tag = "music.player.enable-access"
-        minHeight = ui.dp(52)
-        minimumHeight = ui.dp(52)
         visibility = View.GONE
     }
     private val controls = ui.row().apply { gravity = Gravity.CENTER }
@@ -126,7 +128,6 @@ class MusicPanel(
         client.openSelectedProvider()
     }
     private var showingInlineSettings = false
-    private var lastTopInset = 0
     private var observation: AutoCloseable? = null
 
     init {
@@ -258,12 +259,9 @@ class MusicPanel(
         render(client.latestPresentation)
     }
 
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        horizonHeader.setTopInset(safePx)
-        inlineSettingsPage.setTopInset(safePx)
+    override fun setTopInset(px: Int) {
+        horizonHeader.setTopInset(px)
+        inlineSettingsPage.setTopInset(px)
     }
 
     /** Switches between Now Playing and Music provider/privacy settings inside this screen. */
@@ -476,7 +474,7 @@ class MusicSettingsPanel(
     private val onRequestListenerAccess: () -> Unit,
     private val onChooseSoundCloud: () -> Unit = {},
     private val onOpenPlayer: (() -> Unit)? = null,
-) : ScrollView(context) {
+) : ScrollView(context), HorizonTopInsetTarget {
     private val content = MusicSettingsContent(
         context = context,
         client = client,
@@ -498,7 +496,7 @@ class MusicSettingsPanel(
 
     fun render(value: AndroidMusicPresentation) = content.render(value)
 
-    fun setTopInset(px: Int) = content.setTopInset(px)
+    override fun setTopInset(px: Int) = content.setTopInset(px)
 
     fun dispose() {
         observation?.close()
@@ -524,24 +522,20 @@ private class MusicSettingsContent(
     private val onChooseSoundCloud: () -> Unit,
     private val onOpenPlayer: (() -> Unit)?,
 ) : LinearLayout(context) {
-    private val horizonHeader = HorizonScreenChrome.buildHeader(
-        context,
-        context.getString(R.string.music_title),
-        context.getString(R.string.music_live_player_subtitle),
-        HorizonHeaderStyle.DETAIL,
-    )
-    private var lastTopInset = 0
+    private val horizonHeader: HorizonScreenHeaderView
     private val status = ui.text("", 14f, color = HorizonChromeColors.MUTED_INK)
     private val accessExplanation = HorizonScreenChrome.buildInfoBox(
         context,
         context.getString(R.string.music_access_explanation),
     )
-    private val accessAction = ui.action(context.getString(R.string.music_enable_media_access), primary = true) {
+    private val accessAction = HorizonScreenChrome.buildActionButton(
+        context,
+        context.getString(R.string.music_enable_media_access),
+        primary = true,
+        tag = "music.enable-media-access",
+        minHeightDp = 52,
+    ) {
         onRequestListenerAccess()
-    }.apply {
-        tag = "music.enable-media-access"
-        minHeight = ui.dp(52)
-        minimumHeight = ui.dp(52)
     }
     private val connectAction = HorizonScreenChrome.buildSecondaryButton(
         context,
@@ -571,22 +565,25 @@ private class MusicSettingsContent(
             positiveColor = HorizonTokens.CORAL,
         )
     }
-    private val soundCloudChoose = ui.action(context.getString(R.string.music_soundcloud_choose_music), primary = true) {
+    private val soundCloudChoose = HorizonScreenChrome.buildActionButton(
+        context,
+        context.getString(R.string.music_soundcloud_choose_music),
+        primary = true,
+        tag = "music.soundcloud.choose-music",
+        minHeightDp = 52,
+    ) {
         onChooseSoundCloud()
-    }.apply {
-        tag = "music.soundcloud.choose-music"
-        minHeight = ui.dp(52)
-        minimumHeight = ui.dp(52)
     }
     private val providerError = ui.text("", 13f, color = HorizonTokens.CORAL)
     private val providers = ui.column()
     private val providerRows = linkedMapOf<MobileMusicProviderDto, ProviderRowViews>()
     private var bindingHistorySwitch = false
     private var lastActivePolicy = MobileMusicHistoryPolicyDto.HUMAN_READABLE
-    private val historySwitch = Switch(context).apply {
-        tag = "music.history.switch"
+    private val historySwitch = HorizonScreenChrome.buildSwitch(
+        context = context,
+        tag = "music.history.switch",
+    ).apply {
         contentDescription = context.getString(R.string.music_ride_listening_history)
-        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
         setOnCheckedChangeListener { _, checked ->
             if (bindingHistorySwitch) return@setOnCheckedChangeListener
             client.setHistoryPolicy(if (checked) lastActivePolicy else MobileMusicHistoryPolicyDto.DISABLED)
@@ -614,16 +611,16 @@ private class MusicSettingsContent(
 
     init {
         orientation = VERTICAL
-        setPadding(0, 0, 0, ui.dp(28))
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        addView(
-            horizonHeader,
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        val scaffold = HorizonScreenChrome.attachScreenScaffold(
+            this,
+            title = context.getString(R.string.music_title),
+            subtitle = context.getString(R.string.music_live_player_subtitle),
+            style = HorizonHeaderStyle.DETAIL,
+            bodyTopPaddingDp = 4,
         )
-
-        val body = ui.column().apply {
-            setPadding(ui.dp(20), ui.dp(4), ui.dp(20), 0)
-        }
+        horizonHeader = scaffold.header
+        val body = scaffold.body
         body.addView(
             section(R.string.music_provider_title) {
                 addView(providers, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -729,15 +726,9 @@ private class MusicSettingsContent(
                 topMargin = ui.dp(16)
             },
         )
-        addView(body, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        horizonHeader.setTopInset(safePx)
-    }
+    fun setTopInset(px: Int) = horizonHeader.setTopInset(px)
 
     fun render(value: AndroidMusicPresentation) {
         status.text = when {

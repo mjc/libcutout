@@ -69,9 +69,9 @@ class ChargingSpotEditorPanel(
     private val price = field(context.getString(R.string.charging_price), initialInput?.price?.let(::priceText).orEmpty(), true)
     private val currency = field(context.getString(R.string.charging_currency), initialInput?.price?.currency ?: "USD")
     private val issue = ui.text("", 14f, false, ui.red)
-    private val venueButton = ui.action(context.getString(R.string.charging_venue_none)) { showVenueMenu() }
-    private val termsButton = ui.action(context.getString(R.string.charging_terms)) { showTermsMenu() }
-    private val basisButton = ui.action(context.getString(R.string.charging_price_basis)) { showBasisMenu() }
+    private val venueButton = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_venue_none), primary = false, minHeightDp = 48) { showVenueMenu() }
+    private val termsButton = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_terms), primary = false, minHeightDp = 48) { showTermsMenu() }
+    private val basisButton = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_price_basis), primary = false, minHeightDp = 48) { showBasisMenu() }
     private val supplies = ui.column()
     private val supplyRows = mutableListOf<SupplyRow>()
     private var cost = initialInput?.cost ?: MobileChargingCostDto.FREE
@@ -80,7 +80,7 @@ class ChargingSpotEditorPanel(
     private var priceBasis = initialInput?.price?.basis
     private var countryCode: String? = null
     private var orderedConnectorChoices: List<MobileChargingConnectorDto>? = null
-    private val costButton = ui.action("", false) { toggleCost() }
+    private val costButton = HorizonScreenChrome.buildActionButton(context, "", primary = false, minHeightDp = 48) { toggleCost() }
 
     init {
         clipToPadding = false
@@ -109,8 +109,8 @@ class ChargingSpotEditorPanel(
         body.addView(venueButton, spaced())
         body.addView(ui.text(context.getString(R.string.charging_supply), 18f, true), spaced())
         body.addView(supplies, spaced())
-        body.addView(ui.action(context.getString(R.string.charging_add_supply)) { addManualSupply() }, spaced())
-        body.addView(ui.action(context.getString(R.string.charging_suggest_power)) { confirmSuggestedPower() }, spaced())
+        body.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_add_supply), primary = false, minHeightDp = 48) { addManualSupply() }, spaced())
+        body.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_suggest_power), primary = false, minHeightDp = 48) { confirmSuggestedPower() }, spaced())
         body.addView(termsButton, spaced())
         body.addView(price, spaced())
         body.addView(currency, spaced())
@@ -538,8 +538,8 @@ class ChargingSpotEditorPanel(
         private val outletCount = field(context.getString(R.string.charging_outlet_count), "", true)
         private val selectedConnectors = mutableListOf<MobileChargingConnectorDto>()
         val root = ui.column()
-        private val connectorButton = ui.action(context.getString(R.string.charging_choose_connector)) { chooseConnector() }
-        private val confirmButton = ui.action(context.getString(R.string.charging_suggest_use)) { confirmInclusion() }
+        private val connectorButton = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_choose_connector), primary = false, minHeightDp = 48) { chooseConnector() }
+        private val confirmButton = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_suggest_use), primary = false, minHeightDp = 48) { confirmInclusion() }
         private val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -555,7 +555,7 @@ class ChargingSpotEditorPanel(
             root.addView(connectorButton, spaced())
             root.addView(outletCount, spaced())
             root.addView(confirmButton, spaced())
-            root.addView(ui.action(context.getString(R.string.charging_delete)) { remove() }, spaced())
+            root.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_delete), primary = false, minHeightDp = 48) { remove() }, spaced())
             if (display != null) loadSelection(display)
             voltage.addTextChangedListener(watcher)
             outletCount.addTextChangedListener(watcher)

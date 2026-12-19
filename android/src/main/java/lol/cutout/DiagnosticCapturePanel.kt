@@ -120,7 +120,7 @@ class DiagnosticCapturePanel(
     private val onRecordSettingsObservation: (
         (MobileCaptureSettingsDraftDto, (Result<MobileCaptureSettingsObservationDto>) -> Unit) -> Unit
     )? = null,
-) : ScrollView(context) {
+) : ScrollView(context), HorizonTopInsetTarget {
     internal var onEnsureBluetooth: ((action: () -> Unit) -> Unit)? = null
 
     private fun runWithBluetooth(action: () -> Unit) {
@@ -159,8 +159,7 @@ class DiagnosticCapturePanel(
 
     private val ui = CutoutUi(context)
     private val content = ui.column()
-    private var lastTopInset = 0
-    private val activeHeaders = mutableListOf<HorizonScreenHeaderView>()
+    private val insetTracker = HorizonHeaderInsetTracker()
     private val renderHandler = Handler(Looper.getMainLooper())
     private val queuedRender = Runnable { render(fromObserver = true) }
     private var captureState = bluetooth.diagnostics.current()
@@ -304,18 +303,7 @@ class DiagnosticCapturePanel(
     }
 
     /** Extends all rendered screen header backdrops into the status-bar inset. */
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        activeHeaders.forEach { it.setTopInset(safePx) }
-    }
-
-    private fun trackHeader(header: HorizonScreenHeaderView): HorizonScreenHeaderView {
-        header.setTopInset(lastTopInset)
-        activeHeaders += header
-        return header
-    }
+    public override fun setTopInset(px: Int) = insetTracker.setTopInset(px)
 
     fun refresh() {
         if (disposed) return
@@ -411,7 +399,7 @@ class DiagnosticCapturePanel(
         renderHandler.removeCallbacks(elapsedTicker)
         activeTimeLabel = null
         activeSpectrumView = null
-        activeHeaders.clear()
+        insetTracker.clear()
         content.removeAllViews()
         content.setPadding(0, 0, 0, ui.dp(28))
 
@@ -437,18 +425,11 @@ class DiagnosticCapturePanel(
 
     private fun renderReportForm() {
         content.tag = "reports.form"
-        content.addView(
-            trackHeader(
-                HorizonScreenChrome.buildHeader(
-                    context,
-                    if (reportSupport) "Add device support" else "Report a bug",
-                    "Private report to Cutout",
-                    HorizonHeaderStyle.DETAIL,
-                    onBack = { handleBack() },
-                ),
-            ),
-        )
-        val body = paddedBody()
+        val body = attachHeaderScaffold(
+            if (reportSupport) "Add device support" else "Report a bug",
+            "Private report to Cutout",
+            onBack = { handleBack() },
+        ).body
         val segments = ui.row().apply {
             tag = "reports.type"
             background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.SEGMENTED_TRACK, radiusDp = 12f)
@@ -506,7 +487,6 @@ class DiagnosticCapturePanel(
             screenMode = ScreenMode.REPORT_REVIEW
             render()
         })
-        content.addView(body)
     }
 
     private fun reportInput(label: String, tagValue: String, value: String, multiLine: Boolean, onChanged: (String) -> Unit): LinearLayout {
@@ -563,18 +543,11 @@ class DiagnosticCapturePanel(
     private fun renderReportCapture() {
         content.tag = "reports.recording"
         val device = captureState.deviceName?.takeIf(String::isNotBlank) ?: "Unknown device"
-        content.addView(
-            trackHeader(
-                HorizonScreenChrome.buildHeader(
-                    context,
-                    "Recording Bluetooth",
-                    "$device · Read only",
-                    HorizonHeaderStyle.DETAIL,
-                    onBack = { handleBack() },
-                ),
-            ),
-        )
-        val body = paddedBody()
+        val body = attachHeaderScaffold(
+            "Recording Bluetooth",
+            "$device · Read only",
+            onBack = { handleBack() },
+        ).body
         val card = ui.column().apply {
             tag = "reports.recording.card"
             background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
@@ -641,24 +614,16 @@ class DiagnosticCapturePanel(
                 }
             }.apply { isEnabled = !isSaving },
         )
-        content.addView(body)
         renderHandler.postDelayed(elapsedTicker, 1000L)
     }
 
     private fun renderReportSavedCaptures() {
         content.tag = "reports.saved_captures"
-        content.addView(
-            trackHeader(
-                HorizonScreenChrome.buildHeader(
-                    context,
-                    "Saved captures",
-                    "Select one PEVCAP to review",
-                    HorizonHeaderStyle.DETAIL,
-                    onBack = { handleBack() },
-                ),
-            ),
-        )
-        val body = paddedBody()
+        val body = attachHeaderScaffold(
+            "Saved captures",
+            "Select one PEVCAP to review",
+            onBack = { handleBack() },
+        ).body
         if (captureState.loading) {
             body.addView(ProgressBar(context).apply {
                 isIndeterminate = true
@@ -701,28 +666,20 @@ class DiagnosticCapturePanel(
         captureState.nextCursor?.let { cursor ->
             body.addView(ui.space(10))
             body.addView(
-                ui.action(context.getString(R.string.capture_load_more)) {
+                HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_load_more), primary = false, minHeightDp = 48) {
                     bluetooth.diagnostics.refreshHistory(cursor)
                 }.apply { isEnabled = !captureState.loading },
             )
         }
-        content.addView(body)
     }
 
     private fun renderReportReview() {
         content.tag = "reports.review"
-        content.addView(
-            trackHeader(
-                HorizonScreenChrome.buildHeader(
-                    context,
-                    "Review report",
-                    if (reportSupport) "Device support · Private" else "App bug · Private",
-                    HorizonHeaderStyle.DETAIL,
-                    onBack = { handleBack() },
-                ),
-            ),
-        )
-        val body = paddedBody()
+        val body = attachHeaderScaffold(
+            "Review report",
+            if (reportSupport) "Device support · Private" else "App bug · Private",
+            onBack = { handleBack() },
+        ).body
         body.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Device notes" else "What happened"))
         body.addView(ui.text(reportDescription, 15f, color = HorizonChromeColors.INK).apply { tag = "reports.review.description" })
         if (reportExpected.isNotBlank() && !reportSupport) {
@@ -790,7 +747,6 @@ class DiagnosticCapturePanel(
         })
         reportStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
         body.addView(reportStatus)
-        content.addView(body)
     }
 
     private class BluetoothSpectrumView(context: Context, private var buckets: LongArray) : View(context) {
@@ -819,17 +775,10 @@ class DiagnosticCapturePanel(
 
     private fun renderHome() {
         content.tag = "captures.home"
-        content.addView(
-            trackHeader(
-                HorizonScreenChrome.buildHeader(
-                    context,
-                    context.getString(R.string.captures),
-                    context.getString(R.string.capture_subtitle),
-                    HorizonHeaderStyle.DETAIL,
-                ),
-            ),
-        )
-        val body = paddedBody()
+        val body = attachHeaderScaffold(
+            context.getString(R.string.captures),
+            context.getString(R.string.capture_subtitle),
+        ).body
 
         val lifecycle = captureState.lifecycle
         val attempt = lifecycle.attempt
@@ -954,15 +903,11 @@ class DiagnosticCapturePanel(
                     R.string.capture_stop
                 }
                 body.addView(
-                    ui.action(context.getString(actionLabel), primary = true) {
+                    HorizonScreenChrome.buildActionButton(context, context.getString(actionLabel), primary = true, tag = "captures.active.stop", minHeightDp = 52) {
                         bluetooth.finishManualCapture { admitted ->
                             if (!admitted) Toast.makeText(context, R.string.capture_save_failed, Toast.LENGTH_LONG).show()
                             refresh()
                         }
-                    }.apply {
-                        tag = "captures.active.stop"
-                        minHeight = ui.dp(52)
-                        minimumHeight = ui.dp(52)
                     },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
@@ -977,14 +922,9 @@ class DiagnosticCapturePanel(
             }
         } else {
             body.addView(
-                ui.action(context.getString(R.string.capture_manual_new), primary = true) {
+                HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_manual_new), primary = true, tag = "captures.manual.start", minHeightDp = 52) {
                     runWithBluetooth { chooseDevice(lifecycle) }
-                }.apply {
-                    tag = "captures.manual.start"
-                    minHeight = ui.dp(52)
-                    minimumHeight = ui.dp(52)
-                    isEnabled = canStartManual(lifecycle)
-                },
+                }.apply { isEnabled = canStartManual(lifecycle) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             if (!lifecycle.canStart) {
@@ -1003,7 +943,7 @@ class DiagnosticCapturePanel(
         sectionIn(body, context.getString(R.string.capture_saved_on_phone)) {
             charging?.let { community ->
                 addView(
-                    ui.action(context.getString(R.string.capture_batch_review), primary = false) {
+                    HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_batch_review), primary = false, tag = "captures.batch.review", minHeightDp = 48) {
                         val existing = batchReview?.takeIf { it.retainsReview }
                         if (existing != null) {
                             existing.show()
@@ -1023,7 +963,7 @@ class DiagnosticCapturePanel(
                             batchReview = dialog
                             dialog.show()
                         }
-                    }.apply { tag = "captures.batch.review" },
+                    },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         bottomMargin = ui.dp(8)
                     },
@@ -1038,7 +978,7 @@ class DiagnosticCapturePanel(
             }
             captureState.nextCursor?.let {
                 addView(
-                    ui.action(context.getString(R.string.capture_load_more)) {
+                    HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_load_more), primary = false, minHeightDp = 48) {
                         bluetooth.diagnostics.refreshHistory(it)
                     }.apply { isEnabled = !captureState.loading },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1088,7 +1028,7 @@ class DiagnosticCapturePanel(
                     )
                     artifact.error?.let { artifactRow.addView(ui.text(it, 13f, color = HorizonChromeColors.PEACH)) }
                     artifactRow.addView(
-                        ui.action(context.getString(R.string.capture_share)) {
+                        HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_share), primary = false, tag = "captures.session.${artifact.id}.share", minHeightDp = 48) {
                             bluetooth.diagnostics.exportSessionArtifact(artifact) { result ->
                                 result.onSuccess(onShare).onFailure {
                                     Toast.makeText(
@@ -1098,7 +1038,7 @@ class DiagnosticCapturePanel(
                                     ).show()
                                 }
                             }
-                        }.apply { tag = "captures.session.${artifact.id}.share" },
+                        },
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                             topMargin = ui.dp(8)
                         },
@@ -1107,7 +1047,6 @@ class DiagnosticCapturePanel(
                 }
             }
         }
-        content.addView(body)
     }
 
     private fun renderNewCaptureWorksheet() {
@@ -1118,25 +1057,19 @@ class DiagnosticCapturePanel(
         }
         val deviceTitle = device.advertisedName?.takeIf(String::isNotBlank) ?: device.name
         content.tag = "captures.worksheet"
-        val worksheetHeader = trackHeader(
-            HorizonScreenChrome.buildHeader(
-                context,
-                context.getString(R.string.capture_new_title),
-                deviceTitle,
-                HorizonHeaderStyle.DETAIL,
-                onBack = {
-                    worksheetError = null
-                    val returnToReport = reportCaptureRequested
-                    clearReportCaptureRequest()
-                    screenMode = if (returnToReport) ScreenMode.REPORT_FORM else ScreenMode.HOME
-                    render()
-                },
-            ),
+        val scaffold = attachHeaderScaffold(
+            context.getString(R.string.capture_new_title),
+            deviceTitle,
+            onBack = {
+                worksheetError = null
+                val returnToReport = reportCaptureRequested
+                clearReportCaptureRequest()
+                screenMode = if (returnToReport) ScreenMode.REPORT_FORM else ScreenMode.HOME
+                render()
+            },
         )
-        worksheetHeader.subtitleView.tag = "captures.worksheet.device"
-        content.addView(worksheetHeader)
-
-        val body = paddedBody()
+        scaffold.header.subtitleView.tag = "captures.worksheet.device"
+        val body = scaffold.body
         body.addView(HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.capture_stay_on_phone_note)))
         body.addView(ui.space(8))
         body.addView(pairRow("Format", "PEVCAP"))
@@ -1236,7 +1169,6 @@ class DiagnosticCapturePanel(
                 render()
             },
         )
-        content.addView(body)
     }
 
     private fun renderRecordSettingsWorksheet() {
@@ -1245,23 +1177,15 @@ class DiagnosticCapturePanel(
             ?: context.getString(R.string.capture_untitled)
 
         content.tag = "captures.settings.worksheet"
-        content.addView(
-            trackHeader(
-                HorizonScreenChrome.buildHeader(
-                    context,
-                    context.getString(R.string.capture_settings_worksheet_title),
-                    deviceName,
-                    HorizonHeaderStyle.DETAIL,
-                    onBack = {
-                        settingsError = null
-                        screenMode = settingsReturnMode
-                        render()
-                    },
-                ),
-            ),
-        )
-
-        val body = paddedBody()
+        val body = attachHeaderScaffold(
+            context.getString(R.string.capture_settings_worksheet_title),
+            deviceName,
+            onBack = {
+                settingsError = null
+                screenMode = settingsReturnMode
+                render()
+            },
+        ).body
 
         if (catalogs.isNotEmpty()) {
             settingsProfileIndex = settingsProfileIndex.coerceIn(0, catalogs.lastIndex)
@@ -1422,14 +1346,9 @@ class DiagnosticCapturePanel(
         }
         body.addView(ui.space(16))
         body.addView(
-            ui.action(context.getString(R.string.capture_settings_return), primary = true) {
+            HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_settings_return), primary = true, tag = "captures.settings.save", minHeightDp = 52) {
                 saveSettingsObservation()
-            }.apply {
-                tag = "captures.settings.save"
-                minHeight = ui.dp(52)
-                minimumHeight = ui.dp(52)
-                isEnabled = !savingSettingsObservation
-            },
+            }.apply { isEnabled = !savingSettingsObservation },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         body.addView(ui.space(10))
@@ -1440,7 +1359,6 @@ class DiagnosticCapturePanel(
                 render()
             },
         )
-        content.addView(body)
     }
 
     internal fun startWorksheetCapture() {
@@ -1593,9 +1511,19 @@ class DiagnosticCapturePanel(
     private fun formatElapsed(seconds: Long): String =
         String.format(Locale.getDefault(), "%02d:%02d", seconds / 60L, seconds % 60L)
 
-    private fun paddedBody(): LinearLayout = ui.column().apply {
-        setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(24))
-    }
+    private fun attachHeaderScaffold(
+        title: String,
+        subtitle: String = "",
+        onBack: (() -> Unit)? = null,
+    ): HorizonScreenScaffold = HorizonScreenChrome.attachScreenScaffold(
+        content,
+        title = title,
+        subtitle = subtitle,
+        style = HorizonHeaderStyle.DETAIL,
+        onBack = onBack,
+        bodyTopPaddingDp = 8,
+        bottomPaddingDp = 52,
+    ).also { insetTracker.track(it.header) }
 
     private fun pairRow(label: String, value: String): View = ui.row().apply {
         minimumHeight = ui.dp(48)
@@ -1708,7 +1636,7 @@ class DiagnosticCapturePanel(
         }
         charging?.let { community ->
             actions.addView(
-                ui.action(context.getString(R.string.capture_review_private_send), primary = true) {
+                HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_review_private_send), primary = true, tag = "captures.history.${entry.liveCaptureId}.notes", minHeightDp = 44) {
                     CaptureEvidenceDialog(
                         context,
                         community,
@@ -1721,19 +1649,14 @@ class DiagnosticCapturePanel(
                             bluetooth.diagnostics.refreshHistory()
                         },
                     ).show()
-                }.apply {
-                    tag = "captures.history.${entry.liveCaptureId}.notes"
-                    textSize = 14f
-                    minHeight = ui.dp(44)
-                    minimumHeight = ui.dp(44)
-                },
+                }.apply { textSize = 14f },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = ui.dp(8)
                 },
             )
         }
         actions.addView(
-            ui.action(context.getString(R.string.capture_share), primary = false) {
+            HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_share), primary = false, tag = "captures.history.${entry.liveCaptureId}.share", minHeightDp = 44) {
                 bluetooth.diagnostics.export(entry.liveCaptureId) { result ->
                     result.onSuccess(onShare).onFailure {
                         Toast.makeText(
@@ -1743,12 +1666,7 @@ class DiagnosticCapturePanel(
                         ).show()
                     }
                 }
-            }.apply {
-                tag = "captures.history.${entry.liveCaptureId}.share"
-                textSize = 14f
-                minHeight = ui.dp(44)
-                minimumHeight = ui.dp(44)
-            },
+            }.apply { textSize = 14f },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         row.addView(actions)
@@ -2171,7 +2089,8 @@ internal class CaptureSubmissionBatchDialog(
             content.addView(ui.text(error, 14f, color = ui.red))
             if (!session.isSending()) {
                 content.addView(
-                    ui.action(
+                    HorizonScreenChrome.buildActionButton(
+                        context,
                         context.getString(
                             if (session.failedIds().isEmpty()) {
                                 R.string.capture_batch_retry_review
@@ -2179,14 +2098,15 @@ internal class CaptureSubmissionBatchDialog(
                                 R.string.capture_batch_retry_failed
                             },
                         ),
-                    ) {
-                        if (session.failedIds().isEmpty()) beginReview() else retryFailedReview()
-                    }.apply {
+                        primary = false,
                         tag = if (session.failedIds().isEmpty()) {
                             "captures.batch.retryReview"
                         } else {
                             "captures.batch.reviewFailedAgain"
-                        }
+                        },
+                        minHeightDp = 48,
+                    ) {
+                        if (session.failedIds().isEmpty()) beginReview() else retryFailedReview()
                     },
                 )
             }
@@ -2207,28 +2127,21 @@ internal class CaptureSubmissionBatchDialog(
         if (session.isSending()) {
             content.addView(ui.space(8))
             content.addView(
-                ui.action(context.getString(R.string.capture_batch_stop)) {
+                HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_batch_stop), primary = false, tag = "captures.batch.stop", minHeightDp = 48) {
                     if (session.requestStop()) {
                         operations().requestCancel()
                         renderCurrent()
                     }
-                }.apply {
-                    isEnabled = !session.didRequestStop()
-                    tag = "captures.batch.stop"
-                },
+                }.apply { isEnabled = !session.didRequestStop() },
             )
         } else if (summary != null && session.requiresFreshReview()) {
             content.addView(
-                ui.action(context.getString(R.string.capture_batch_review_again)) { beginReview() }
-                    .apply {
-                        isEnabled = !session.isReviewing()
-                        tag = "captures.batch.reviewAgain"
-                    },
+                HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_batch_review_again), primary = false, tag = "captures.batch.reviewAgain", minHeightDp = 48) { beginReview() }
+                    .apply { isEnabled = !session.isReviewing() },
             )
         } else if (summary != null && session.failedIds().isNotEmpty()) {
             content.addView(
-                ui.action(context.getString(R.string.capture_batch_retry_failed)) { retryFailedReview() }
-                    .apply { tag = "captures.batch.reviewFailedAgain" },
+                HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_batch_retry_failed), primary = false, tag = "captures.batch.reviewFailedAgain", minHeightDp = 48) { retryFailedReview() },
             )
         }
     }

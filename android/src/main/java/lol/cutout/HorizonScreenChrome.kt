@@ -31,6 +31,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import java.util.Locale
@@ -324,6 +325,99 @@ internal class HorizonHeaderBannerDrawable(
     override fun getOpacity(): Int = PixelFormat.OPAQUE
 }
 
+internal object HorizonLayout {
+    const val PAGE_HORIZONTAL_DP = 20
+    const val PAGE_BOTTOM_DP = 28
+    const val SECTION_GAP_DP = 20
+    const val ITEM_GAP_DP = 12
+    const val CARD_RADIUS_DP = 14f
+    const val CARD_PADDING_H_DP = 16
+    const val CARD_PADDING_V_DP = 14
+    const val BUTTON_PRIMARY_HEIGHT_DP = 56
+    const val BUTTON_SECONDARY_HEIGHT_DP = 52
+}
+
+internal interface HorizonTopInsetTarget {
+    fun setTopInset(px: Int)
+}
+
+internal data class HorizonScreenScaffold(
+    val header: HorizonScreenHeaderView,
+    val body: LinearLayout,
+)
+
+internal data class HorizonToggleRow(
+    val row: LinearLayout,
+    val toggle: Switch,
+)
+
+internal abstract class HorizonPageView(
+    context: Context,
+    title: String,
+    subtitle: String = "",
+    style: HorizonHeaderStyle = HorizonHeaderStyle.DETAIL,
+    onBack: (() -> Unit)? = null,
+    trailingAction: View? = null,
+    horizontalPaddingDp: Int = HorizonLayout.PAGE_HORIZONTAL_DP,
+    bodyTopPaddingDp: Int = 0,
+    bottomPaddingDp: Int = HorizonLayout.PAGE_BOTTOM_DP,
+) : ScrollView(context), HorizonTopInsetTarget {
+    protected val content = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+    }
+    protected val scaffold: HorizonScreenScaffold
+    protected val header: HorizonScreenHeaderView get() = scaffold.header
+    protected val body: LinearLayout get() = scaffold.body
+
+    init {
+        isFillViewport = true
+        setBackgroundColor(HorizonChromeColors.CANVAS)
+        addView(
+            content,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        scaffold = HorizonScreenChrome.attachScreenScaffold(
+            content,
+            title = title,
+            subtitle = subtitle,
+            style = style,
+            onBack = onBack,
+            trailingAction = trailingAction,
+            horizontalPaddingDp = horizontalPaddingDp,
+            bodyTopPaddingDp = bodyTopPaddingDp,
+            bottomPaddingDp = bottomPaddingDp,
+        )
+    }
+
+    override fun setTopInset(px: Int) = header.setTopInset(px)
+}
+
+internal class HorizonHeaderInsetTracker(
+    private val onUpdate: ((Int) -> Unit)? = null,
+) {
+    var currentInsetPx: Int = 0
+        private set
+    private val headers = mutableListOf<HorizonScreenHeaderView>()
+
+    fun clear() {
+        headers.clear()
+    }
+
+    fun track(header: HorizonScreenHeaderView): HorizonScreenHeaderView {
+        headers.add(header)
+        header.setTopInset(currentInsetPx)
+        return header
+    }
+
+    fun setTopInset(px: Int) {
+        val safePx = px.coerceAtLeast(0)
+        if (currentInsetPx == safePx) return
+        currentInsetPx = safePx
+        headers.forEach { it.setTopInset(safePx) }
+        onUpdate?.invoke(safePx)
+    }
+}
+
 internal object HorizonScreenChrome {
     fun roundedDrawable(context: Context, fillColor: Int, strokeColor: Int = Color.TRANSPARENT, radiusDp: Float = 14f, strokeDp: Float = 0f): GradientDrawable =
         GradientDrawable().apply {
@@ -338,8 +432,161 @@ internal object HorizonScreenChrome {
     fun buildHeader(context: Context, title: String, subtitle: String, style: HorizonHeaderStyle = HorizonHeaderStyle.ROOT, onBack: (() -> Unit)? = null, trailingAction: View? = null) =
         HorizonScreenHeaderView(context, title, subtitle, style, onBack, trailingAction)
 
-    fun buildPrimaryButton(context: Context, label: String, tag: String? = null, minHeightDp: Int = 56, onClick: () -> Unit): TextView = button(context, label, tag, minHeightDp, HorizonChromeColors.PEACH, HorizonChromeColors.BANNER_INK, onClick)
-    fun buildSecondaryButton(context: Context, label: String, tag: String? = null, minHeightDp: Int = 52, onClick: () -> Unit): TextView = button(context, label, tag, minHeightDp, HorizonChromeColors.SECONDARY_BUTTON_FILL, HorizonChromeColors.INK, onClick)
+    fun attachScreenScaffold(
+        root: LinearLayout,
+        title: String,
+        subtitle: String = "",
+        style: HorizonHeaderStyle = HorizonHeaderStyle.DETAIL,
+        onBack: (() -> Unit)? = null,
+        trailingAction: View? = null,
+        horizontalPaddingDp: Int = HorizonLayout.PAGE_HORIZONTAL_DP,
+        bodyTopPaddingDp: Int = 0,
+        bottomPaddingDp: Int = HorizonLayout.PAGE_BOTTOM_DP,
+    ): HorizonScreenScaffold {
+        val context = root.context
+        root.setPadding(0, 0, 0, context.dp(bottomPaddingDp).roundToInt())
+        val header = buildHeader(context, title, subtitle, style, onBack, trailingAction)
+        root.addView(
+            header,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                context.dp(horizontalPaddingDp).roundToInt(),
+                context.dp(bodyTopPaddingDp).roundToInt(),
+                context.dp(horizontalPaddingDp).roundToInt(),
+                0,
+            )
+        }
+        root.addView(
+            body,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        return HorizonScreenScaffold(header, body)
+    }
+
+    fun buildSwitch(
+        context: Context,
+        label: String? = null,
+        tag: String? = null,
+        checked: Boolean = false,
+        minHeightDp: Int = 48,
+    ): Switch = Switch(context).apply {
+        if (label != null) {
+            text = label
+            setTextColor(HorizonChromeColors.INK)
+        }
+        if (tag != null) this.tag = tag
+        isChecked = checked
+        applyHorizonSwitchStyle(this, context)
+        if (minHeightDp != 48) {
+            val minH = context.dp(minHeightDp).roundToInt()
+            minHeight = minH
+            minimumHeight = minH
+        }
+    }
+
+    fun buildPrimaryButton(context: Context, label: String, tag: String? = null, minHeightDp: Int = HorizonLayout.BUTTON_PRIMARY_HEIGHT_DP, onClick: () -> Unit): TextView = button(context, label, tag, minHeightDp, HorizonChromeColors.PEACH, HorizonChromeColors.BANNER_INK, onClick)
+    fun buildSecondaryButton(context: Context, label: String, tag: String? = null, minHeightDp: Int = HorizonLayout.BUTTON_SECONDARY_HEIGHT_DP, onClick: () -> Unit): TextView = button(context, label, tag, minHeightDp, HorizonChromeColors.SECONDARY_BUTTON_FILL, HorizonChromeColors.INK, onClick)
+
+    fun buildActionButton(
+        context: Context,
+        label: String,
+        primary: Boolean,
+        tag: String? = null,
+        minHeightDp: Int = if (primary) HorizonLayout.BUTTON_PRIMARY_HEIGHT_DP else HorizonLayout.BUTTON_SECONDARY_HEIGHT_DP,
+        onClick: () -> Unit,
+    ): Button = Button(context).apply {
+        text = label
+        isAllCaps = false
+        textSize = if (primary) 16f else 15f
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        setTextColor(if (primary) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
+        val fill = if (primary) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL
+        background = clickableBackground(context, fill, radiusDp = HorizonLayout.CARD_RADIUS_DP)
+        stateListAnimator = null
+        minHeight = context.dp(minHeightDp).roundToInt()
+        minimumHeight = minHeight
+        setPadding(
+            context.dp(HorizonLayout.CARD_PADDING_H_DP).roundToInt(),
+            context.dp(10).roundToInt(),
+            context.dp(HorizonLayout.CARD_PADDING_H_DP).roundToInt(),
+            context.dp(10).roundToInt(),
+        )
+        this.tag = tag
+        setOnClickListener { onClick() }
+    }
+
+    fun buildCard(
+        context: Context,
+        fillColor: Int = HorizonChromeColors.INFO_CARD_FILL,
+        borderColor: Int? = null,
+        radiusDp: Float = HorizonLayout.CARD_RADIUS_DP,
+        horizontalPaddingDp: Int = HorizonLayout.CARD_PADDING_H_DP,
+        verticalPaddingDp: Int = HorizonLayout.CARD_PADDING_V_DP,
+        tag: String? = null,
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedDrawable(
+            context,
+            fillColor,
+            strokeColor = borderColor ?: Color.TRANSPARENT,
+            radiusDp = radiusDp,
+            strokeDp = if (borderColor != null) 1f else 0f,
+        )
+        setPadding(
+            context.dp(horizontalPaddingDp).roundToInt(),
+            context.dp(verticalPaddingDp).roundToInt(),
+            context.dp(horizontalPaddingDp).roundToInt(),
+            context.dp(verticalPaddingDp).roundToInt(),
+        )
+        if (tag != null) this.tag = tag
+    }
+
+    fun buildToggleRow(
+        context: Context,
+        title: String,
+        subtitle: String? = null,
+        switchTag: String? = null,
+        checked: Boolean = false,
+        showBottomDivider: Boolean = true,
+        onCheckedChange: ((Boolean) -> Unit)? = null,
+    ): HorizonToggleRow {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = context.dp(52).roundToInt()
+            setPadding(0, context.dp(10).roundToInt(), 0, context.dp(10).roundToInt())
+            if (showBottomDivider) foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, context.dp(1f))
+        }
+        val labels = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = context.dp(12).roundToInt()
+            }
+        }
+        labels.addView(TextView(context).apply {
+            text = title
+            textSize = 16f
+            setTextColor(HorizonChromeColors.INK)
+        })
+        if (!subtitle.isNullOrEmpty()) {
+            labels.addView(TextView(context).apply {
+                text = subtitle
+                textSize = 13f
+                setTextColor(HorizonChromeColors.MUTED_INK)
+                setPadding(0, context.dp(3).roundToInt(), 0, 0)
+            })
+        }
+        val toggle = buildSwitch(context, tag = switchTag, checked = checked)
+        if (onCheckedChange != null) {
+            toggle.setOnCheckedChangeListener { _, isChecked -> onCheckedChange(isChecked) }
+        }
+        row.addView(labels)
+        row.addView(toggle)
+        return HorizonToggleRow(row, toggle)
+    }
 
     fun buildSectionLabel(context: Context, text: String): TextView = TextView(context).apply {
         this.text = text.uppercase(Locale.getDefault())

@@ -28,7 +28,6 @@ import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -107,8 +106,8 @@ class RideHistoryPanel(
     private val weeklyChartView = WeeklyRideChartView(context)
     private val prChipsView = PersonalRecordChipsView(context)
     private val filters = ui.row()
-    private val dateFilter = ui.action(context.getString(R.string.ride_map_last_30_days)) { showDateMenu() }
-    private val vehicleFilter = ui.action(context.getString(R.string.ride_map_all_vehicles)) { showVehicleMenu() }
+    private val dateFilter = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_map_last_30_days), primary = false, minHeightDp = 48) { showDateMenu() }
+    private val vehicleFilter = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_map_all_vehicles), primary = false, minHeightDp = 48) { showVehicleMenu() }
     private val clearFilters = ui.action("×", false) {
         clearSearchAndFilters()
     }.apply {
@@ -175,16 +174,13 @@ class RideHistoryPanel(
             MobileRideHistoryPeriodDto.ALL_TIME to (R.string.ride_history_period_all to "ride_history_period_all"),
         ).forEachIndexed { index, (period, meta) ->
             val (labelRes, buttonTag) = meta
-            val button = ui.action(context.getString(labelRes), false) {
+            val button = HorizonScreenChrome.buildActionButton(context, context.getString(labelRes), primary = false, tag = buttonTag, minHeightDp = 44) {
                 selectedPeriod = period
                 refreshPeriodButtons()
                 renderRollup(controller.state)
             }.apply {
-                tag = buttonTag
                 textSize = 14f
                 setPadding(0, 0, 0, 0)
-                minimumHeight = ui.dp(44)
-                minHeight = ui.dp(44)
             }
             periodButtons[period] = button
             periodSelector.addView(button, LinearLayout.LayoutParams(0, ui.dp(44), 1f).apply {
@@ -638,8 +634,7 @@ class RideHistoryPanel(
                 }
             }
             if (state.nextCursor != null) {
-                val button = ui.action(context.getString(R.string.ride_map_load_more)) { controller.loadMore() }.apply {
-                    tag = "ride_map_load_more"
+                val button = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_map_load_more), primary = false, tag = "ride_map_load_more", minHeightDp = 48) { controller.loadMore() }.apply {
                     isEnabled = !state.loadingMore
                 }
                 rows.addView(button, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(10) })
@@ -798,14 +793,13 @@ class RideHistoryPanel(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val videoExport = ui.action(context.getString(R.string.ride_video_export)) {
+        val videoExport = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_video_export), primary = false, tag = "ride_video_export", minHeightDp = 48) {
             detailTimeline?.let { timeline -> showRideVideoExport(timeline, route?.takeIf { routeMatchesRide }) }
         }.apply {
-            tag = "ride_video_export"
             isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty() && detailTimeline.totalDurationMs > 0uL
         }
         detailTopBar.addView(videoExport, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)))
-        val importVideo = ui.action(context.getString(R.string.ride_video_align_import)) {
+        val importVideo = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_video_align_import), primary = false, tag = "ride_video_import_button", minHeightDp = 48) {
             detailTimeline?.let { timeline ->
                 (context as? MainActivity)?.pickRideMedia("video/*") { uri ->
                     if (uri != null && activeDetailRideId?.contentEquals(ride.id.bytes) == true) {
@@ -814,7 +808,6 @@ class RideHistoryPanel(
                 }
             }
         }.apply {
-            tag = "ride_video_import_button"
             isEnabled = detailTimeline != null && detailTimeline.points.isNotEmpty() && detailTimeline.totalDurationMs > 0uL
         }
         detailContainer.addView(detailTopBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -948,7 +941,7 @@ class RideHistoryPanel(
             detailContainer.addView(ui.text(error, 14f, false, ui.red),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(10) })
             if (!state.loading) {
-                detailContainer.addView(ui.action(context.getString(R.string.ride_map_retry_detail)) {
+                detailContainer.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_map_retry_detail), primary = false, minHeightDp = 48) {
                     controller.select(ride)
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
             }
@@ -1346,15 +1339,14 @@ class RideHistoryPanel(
         metricsRow.addView(timeCell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         body.addView(metricsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
 
-        val includeRouteSwitch = Switch(context).apply {
-            tag = "ride_detail_share_include_route"
-            text = context.getString(R.string.ride_detail_share_include_route)
+        val includeRouteSwitch = HorizonScreenChrome.buildSwitch(
+            context,
+            label = context.getString(R.string.ride_detail_share_include_route),
+            tag = "ride_detail_share_include_route",
+            checked = false,
+        ).apply {
             textSize = 16f
-            setTextColor(HorizonChromeColors.INK)
-            isChecked = false
-            minimumHeight = ui.dp(48)
             isEnabled = route?.hasCompleteRouteScope() == true
-            HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
         }
         body.addView(includeRouteSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
 
@@ -1581,12 +1573,11 @@ class RideHistoryPanel(
                 }
                 eventRow.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 if (contentLink != null) {
-                    eventRow.addView(ui.action(context.getString(R.string.ride_map_open_spotify), false) {
+                    eventRow.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_map_open_spotify), primary = false, minHeightDp = 44) {
                         openValidatedSpotifyLink(contentLink)
                     }.apply {
                         textSize = 13f
                         setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
-                        minimumHeight = ui.dp(44)
                     }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)).apply { marginStart = ui.dp(8) })
                 }
                 listeningEventRows += eventRow
@@ -1594,7 +1585,7 @@ class RideHistoryPanel(
             }
         }
         musicForgetError?.let { detailContainer.addView(ui.text(context.getString(R.string.ride_map_music_forget_failed), 14f, false, ui.red), spaced()) }
-        if (canForget) detailContainer.addView(ui.action(context.getString(R.string.ride_map_music_forget)) {
+        if (canForget) detailContainer.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_map_music_forget), primary = false, minHeightDp = 48) {
             forgetMusicDialog?.dismiss()
             forgetMusicDialog = HorizonScreenChrome.showStyledDialog(
                 context,

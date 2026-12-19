@@ -1008,17 +1008,20 @@ class ChargingMapPanel(
                 )
             }
             if (conflict.canRebase && (conflict.action == MobileChargingPendingActionDto.Create || conflict.action is MobileChargingPendingActionDto.Edit)) {
-                card.addView(ui.action(context.getString(R.string.charging_review_keep)) {
+                card.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_review_keep), primary = false, minHeightDp = 48) {
                     resolveBlocked(conflict, MobileChargingResolutionDto.REBASE_KEEPING_LOCAL)
                 }, spaced())
             }
             if (conflict.reason == MobileChargingBlockReasonDto.CONFLICT) {
-                card.addView(ui.action(context.getString(R.string.charging_review_retry)) {
+                card.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_review_retry), primary = false, minHeightDp = 48) {
                     confirmResolve(conflict, MobileChargingResolutionDto.RETRY)
                 }, spaced())
             }
-            card.addView(ui.action(
+            card.addView(HorizonScreenChrome.buildActionButton(
+                context,
                 context.getString(if (conflict.remoteStatus == null) R.string.charging_review_discard else R.string.charging_review_use_server),
+                primary = false,
+                minHeightDp = 48,
             ) { confirmResolve(conflict, MobileChargingResolutionDto.ACCEPT_SERVER) }, spaced())
             target.addView(card, spaced(10))
         }
@@ -1210,7 +1213,7 @@ class ChargingMapPanel(
                 )
             }
             if (controller.state.cursor != null && !controller.state.limitReached) {
-                page.addView(ui.action(context.getString(R.string.charging_load_more)) { currentBounds()?.let { controller.load(it, true) } },
+                page.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.charging_load_more), primary = false, minHeightDp = 48) { currentBounds()?.let { controller.load(it, true) } },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)).apply { topMargin = ui.dp(8) })
             }
         }

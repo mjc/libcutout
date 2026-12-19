@@ -28,14 +28,8 @@ class AndroidSoundCloudPanel(
     context: Context,
     private val player: AndroidSoundCloudPlayer,
     private val ui: CutoutUi = CutoutUi(context),
-) : LinearLayout(context) {
-    private val horizonHeader = HorizonScreenChrome.buildHeader(
-        context,
-        context.getString(R.string.music_soundcloud_brand),
-        "",
-        HorizonHeaderStyle.DETAIL,
-    )
-    private var lastTopInset = 0
+) : LinearLayout(context), HorizonTopInsetTarget {
+    private val horizonHeader: HorizonScreenHeaderView
     private val query: EditText = EditText(context).apply {
         hint = context.getString(R.string.music_soundcloud_search)
         setSingleLine(true)
@@ -146,13 +140,19 @@ class AndroidSoundCloudPanel(
 
     init {
         orientation = VERTICAL
-        addView(horizonHeader, LayoutParams(-1, -2))
         tag = "music.soundcloud.player"
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        val body = ui.column().apply {
-            setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(20))
-        }
-        addView(body, LayoutParams(-1, -2))
+        val scaffold = HorizonScreenChrome.attachScreenScaffold(
+            this,
+            title = context.getString(R.string.music_soundcloud_brand),
+            subtitle = "",
+            style = HorizonHeaderStyle.DETAIL,
+            horizontalPaddingDp = HorizonLayout.PAGE_HORIZONTAL_DP,
+            bodyTopPaddingDp = 12,
+            bottomPaddingDp = 20,
+        )
+        horizonHeader = scaffold.header
+        val body = scaffold.body
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(value: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(value: CharSequence?, start: Int, before: Int, count: Int) = updateSearchButton()
@@ -223,12 +223,7 @@ class AndroidSoundCloudPanel(
         searchButton.alpha = if (searchButton.isEnabled) 1f else 0.5f
     }
 
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        horizonHeader.setTopInset(safePx)
-    }
+    override fun setTopInset(px: Int) = horizonHeader.setTopInset(px)
 
     fun render(value: AndroidSoundCloudPresentation) {
         if (value.isSearching) {

@@ -291,8 +291,7 @@ class RideRouteMapView(context: Context) : FrameLayout(context), RideMapSurface 
     override var onCameraGesture: (() -> Unit)? = null
     private var pendingFollow = false
     private var pendingFit = false
-    private val retry = ui.action(context.getString(R.string.ride_map_retry)) { retryStyle() }.apply {
-        tag = "ride_map_retry"
+    private val retry = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.ride_map_retry), primary = false, tag = "ride_map_retry", minHeightDp = 48) { retryStyle() }.apply {
         visibility = View.GONE
         contentDescription = context.getString(R.string.ride_map_retry)
     }

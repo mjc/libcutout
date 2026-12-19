@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -12,7 +11,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
-import android.widget.Switch
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmPreferencesDto
 
 /** Tune-route presentation for the Rust-owned phone alarm settings. */
@@ -20,33 +18,25 @@ class PhoneAlarmPanel(
     context: Context,
     private val client: AndroidPhoneAlarmClient,
     private val onRequestNotificationPermission: () -> Unit,
-) : LinearLayout(context) {
+) : LinearLayout(context), HorizonTopInsetTarget {
     /** Optional host hook to show the runtime prompt when eligible without opening Android Settings. */
     internal var onRequestNotificationPermissionIfEligible: (() -> Boolean)? = null
 
     private val ui = CutoutUi(context)
-    private var lastTopInset = 0
-    private val header = HorizonScreenChrome.buildHeader(
-        context,
-        context.getString(R.string.phone_alarm_title),
-        "",
-        HorizonHeaderStyle.DETAIL,
-    ).apply {
-        subtitleView.tag = "phone-alarm.device-title"
-    }
+    private val header: HorizonScreenHeaderView
     private val configured = ui.column().apply { tag = "phone-alarm.configured" }
     private val unavailable = HorizonScreenChrome.buildInfoBox(
         context,
         context.getString(R.string.phone_alarm_no_device),
     )
-    private val enabled = Switch(context).apply {
-        text = context.getString(R.string.phone_alarm_enabled)
+    private val enabled = HorizonScreenChrome.buildSwitch(
+        context,
+        label = context.getString(R.string.phone_alarm_enabled),
+        tag = "phone-alarm.enabled",
+        minHeightDp = 54,
+    ).apply {
         textSize = 16f
-        setTextColor(HorizonChromeColors.INK)
         setPadding(0, 0, 0, 0)
-        tag = "phone-alarm.enabled"
-        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
-        minimumHeight = ui.dp(54)
     }
     private val dutyTitle = HorizonScreenChrome.buildSectionLabel(
         context,
@@ -163,17 +153,22 @@ class PhoneAlarmPanel(
     init {
         orientation = VERTICAL
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        setPadding(0, 0, 0, 0)
-        header.setTopInset(lastTopInset)
-        addView(header)
+        val scaffold = HorizonScreenChrome.attachScreenScaffold(
+            this,
+            title = context.getString(R.string.phone_alarm_title),
+            subtitle = "",
+            style = HorizonHeaderStyle.DETAIL,
+        )
+        header = scaffold.header.apply {
+            subtitleView.tag = "phone-alarm.device-title"
+        }
+        val body = scaffold.body
         unavailable.visibility = GONE
-        addView(unavailable, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            marginStart = ui.dp(20)
-            marginEnd = ui.dp(20)
+        body.addView(unavailable, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             topMargin = ui.dp(16)
         })
-        configured.setPadding(ui.dp(20), ui.dp(6), ui.dp(20), ui.dp(28))
-        addView(configured)
+        configured.setPadding(0, ui.dp(6), 0, 0)
+        body.addView(configured)
 
         enabled.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
         configured.addView(enabled, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -281,35 +276,10 @@ class PhoneAlarmPanel(
     }
 
     private fun horizonButton(label: String, primary: Boolean, minHeightDp: Int = 50, onClick: () -> Unit): Button =
-        Button(context).apply {
-            text = label
-            textSize = 16f
-            isAllCaps = false
-            includeFontPadding = false
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setTextColor(if (primary) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
-            minHeight = ui.dp(minHeightDp)
-            minimumHeight = ui.dp(minHeightDp)
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
-            elevation = 0f
-            stateListAnimator = null
-            background = HorizonScreenChrome.clickableBackground(
-                context,
-                if (primary) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
-                14f,
-            )
-            setOnClickListener { onClick() }
-        }
+        HorizonScreenChrome.buildActionButton(context, label, primary = primary, minHeightDp = minHeightDp, onClick = onClick)
 
     /** Extends the detail header backdrop into the status-bar inset. */
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        header.setTopInset(safePx)
-    }
+    public override fun setTopInset(px: Int) = header.setTopInset(px)
 
     /** Controls visibility of PWM duty threshold controls and alarm preview for non-balance vehicles. */
     fun setBalanceVehicleSupported(supported: Boolean) {

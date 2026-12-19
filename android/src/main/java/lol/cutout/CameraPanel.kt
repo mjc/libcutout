@@ -47,15 +47,10 @@ class CameraPanel(
             Log.w(TAG, "Unable to open Android Wi-Fi settings", error)
         }
     },
-) : ScrollView(context) {
+) : ScrollView(context), HorizonTopInsetTarget {
     private val ui = CutoutUi(context)
     private val content = ui.column()
-    private val horizonHeader = HorizonScreenChrome.buildHeader(
-        context,
-        context.getString(R.string.camera),
-        "Action camera",
-        HorizonHeaderStyle.DETAIL,
-    )
+    private val horizonHeader: HorizonScreenHeaderView
     private val statusCard = ui.column()
     private val captureCard = ui.column()
     private val statusTitle = ui.text("", 20f, true).apply { tag = "camera.connection.title" }
@@ -68,30 +63,53 @@ class CameraPanel(
         visibility = View.GONE
     }
     private val error = ui.text("", 14f, color = HorizonTokens.CORAL)
-    private val connect = ui.action("", true) { handleReconnectAction() }.apply {
-        minHeight = ui.dp(52)
-        minimumHeight = ui.dp(52)
-    }
+    private val connect = HorizonScreenChrome.buildActionButton(
+        context,
+        "",
+        primary = true,
+        tag = "camera.connect",
+        minHeightDp = 52,
+    ) { handleReconnectAction() }
     private val captureTitle = ui.text(ui.label("camera.truth.title"), 13f, true, HorizonChromeColors.PEACH)
     private val truthRows = ui.column()
-    private val recordOnCamera = ui.action("Record on camera", primary = true) {
+    private val recordOnCamera = HorizonScreenChrome.buildActionButton(
+        context,
+        "Record on camera",
+        primary = true,
+        tag = "camera.recording.mockup-action",
+        minHeightDp = 52,
+    ) {
         val recording = currentState.preview?.onboardRecording == MobileCameraOnboardRecordingStateDto.RECORDING
         client.requestRecording(!recording)
-    }.apply {
-        tag = "camera.recording.mockup-action"
-        minHeight = ui.dp(52)
-        minimumHeight = ui.dp(52)
     }
     private val recordingControls = ui.row().apply { visibility = View.GONE }
-    private val recordStartButton = ui.action(ui.label("camera.recording.request_start"), true) {
+    private val recordStartButton = HorizonScreenChrome.buildActionButton(
+        context,
+        ui.label("camera.recording.request_start"),
+        primary = true,
+        tag = "camera.recording.request-start",
+        minHeightDp = 48,
+    ) {
         client.requestRecording(true)
-    }.apply { tag = "camera.recording.request-start" }
-    private val recordStopButton = ui.action(ui.label("camera.recording.request_stop")) {
+    }
+    private val recordStopButton = HorizonScreenChrome.buildActionButton(
+        context,
+        ui.label("camera.recording.request_stop"),
+        primary = false,
+        tag = "camera.recording.request-stop",
+        minHeightDp = 48,
+    ) {
         client.requestRecording(false)
-    }.apply { tag = "camera.recording.request-stop" }
+    }
     private val recordingUnavailableLabel = ui.text(ui.label("camera.recording.unavailable"), 14f, color = ui.muted)
     private val recordingStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
-    private val stillButton = ui.action(ui.label("camera.still.request")) { client.requestStillCapture() }
+    private val stillButton = HorizonScreenChrome.buildActionButton(
+        context,
+        ui.label("camera.still.request"),
+        primary = false,
+        tag = "camera.still.request",
+        minHeightDp = 48,
+    ) { client.requestStillCapture() }
     private val stillStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
     private val previewFrame = AspectRatioFrameLayout(context, PREVIEW_ASPECT_RATIO).apply {
         tag = "camera.preview.frame"
@@ -121,16 +139,18 @@ class CameraPanel(
         addView(ui.text(context.getString(R.string.camera_offline_preview_stopped), 14f, color = HorizonChromeColors.MUTED_INK))
         addView(ui.space(12))
         addView(
-            ui.action(context.getString(R.string.camera_reconnect), primary = true) {
+            HorizonScreenChrome.buildActionButton(
+                context,
+                context.getString(R.string.camera_reconnect),
+                primary = true,
+                tag = "camera.preview.reconnect",
+                minHeightDp = 50,
+            ) {
                 previewRequested = true
                 previewStartIssued = false
                 previewSurface.visibility = View.VISIBLE
                 client.loadEvidence()
                 launchPreviewIfReady()
-            }.apply {
-                tag = "camera.preview.reconnect"
-                minHeight = ui.dp(50)
-                minimumHeight = ui.dp(50)
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
@@ -140,8 +160,19 @@ class CameraPanel(
     private val mediaTitle = ui.text(context.getString(R.string.camera_media_title), 16f, false, HorizonChromeColors.INK)
     private val mediaSubtitle = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK).apply { tag = "camera.media.subtitle" }
     private val mediaRows = ui.column()
-    private val loadMedia = ui.action(ui.label("camera.evidence.media_title")) { client.loadMedia() }
-    private val loadMoreMedia = ui.action(ui.label("camera.evidence.media_load_more")) {
+    private val loadMedia = HorizonScreenChrome.buildActionButton(
+        context,
+        ui.label("camera.evidence.media_title"),
+        primary = false,
+        tag = "camera.files.load",
+        minHeightDp = 48,
+    ) { client.loadMedia() }
+    private val loadMoreMedia = HorizonScreenChrome.buildActionButton(
+        context,
+        ui.label("camera.evidence.media_load_more"),
+        primary = false,
+        minHeightDp = 48,
+    ) {
         mediaPage++
         (currentState.evidence ?: retainedLastEvidence)?.let(::renderMedia)
     }
@@ -193,7 +224,6 @@ class CameraPanel(
         }
     }
     private var active = false
-    private var lastTopInset = 0
     private var observation: AutoCloseable? = null
     private var downloadDrainObservation: AutoCloseable? = null
     private var deactivateWhenDownloadEnds = false
@@ -227,12 +257,20 @@ class CameraPanel(
     init {
         setBackgroundColor(HorizonChromeColors.CANVAS)
         clipToPadding = false
-        content.setPadding(0, 0, 0, ui.dp(32))
-        content.addView(horizonHeader)
+        val scaffold = HorizonScreenChrome.attachScreenScaffold(
+            content,
+            title = context.getString(R.string.camera),
+            subtitle = "Action camera",
+            style = HorizonHeaderStyle.DETAIL,
+            bodyTopPaddingDp = 0,
+            bottomPaddingDp = 32,
+        )
+        horizonHeader = scaffold.header
+        val body = scaffold.body
 
         statusCard.setBackgroundColor(HorizonChromeColors.CANVAS)
         statusCard.tag = "camera.setup.card"
-        statusCard.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8))
+        statusCard.setPadding(0, ui.dp(8), 0, ui.dp(8))
         statusCard.addView(statusTitle)
         statusCard.addView(ui.space(6))
         statusCard.addView(statusDetail)
@@ -249,11 +287,11 @@ class CameraPanel(
                 topMargin = ui.dp(10)
             },
         )
-        content.addView(statusCard)
+        body.addView(statusCard)
 
         captureCard.setBackgroundColor(HorizonChromeColors.CANVAS)
         captureCard.tag = "camera.truth.card"
-        captureCard.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), ui.dp(8))
+        captureCard.setPadding(0, ui.dp(8), 0, ui.dp(8))
         previewSurface.setBackgroundColor(HorizonChromeColors.ELEVATED_SURFACE)
         previewSurface.visibility = View.GONE
         previewSurface.setOnClickListener { /* Keep the preview surface passive, like SwiftUI. */ }
@@ -315,14 +353,13 @@ class CameraPanel(
             },
         )
         captureCard.addView(truthRows)
-        content.addView(captureCard)
+        body.addView(captureCard)
 
         filesCard.apply {
             tag = "camera.files.card"
             setBackgroundColor(HorizonChromeColors.CANVAS)
-            setPadding(ui.dp(20), ui.dp(4), ui.dp(20), ui.dp(16))
+            setPadding(0, ui.dp(4), 0, ui.dp(16))
         }
-        loadMedia.tag = "camera.files.load"
         cameraMediaRow.addView(
             ui.icon(CutoutSymbol.CAMERA, HorizonChromeColors.PEACH, 22),
             LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)).apply { marginEnd = ui.dp(14) },
@@ -343,7 +380,7 @@ class CameraPanel(
             },
         )
         filesCard.addView(mediaRows)
-        content.addView(filesCard)
+        body.addView(filesCard)
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         render(currentState)
     }
@@ -365,12 +402,7 @@ class CameraPanel(
         super.onDetachedFromWindow()
     }
 
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        horizonHeader.setTopInset(safePx)
-    }
+    override fun setTopInset(px: Int) = horizonHeader.setTopInset(px)
 
     fun setActive(value: Boolean) {
         if (active == value) return
@@ -627,30 +659,56 @@ class CameraPanel(
         )
         if (previewStarted) {
             previewControls.addView(
-                ui.action(ui.label("camera.preview.stop")) {
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    ui.label("camera.preview.stop"),
+                    primary = false,
+                    tag = "camera.preview.stop",
+                    minHeightDp = 48,
+                ) {
                     previewRequested = false
                     previewStartIssued = false
                     client.stopPreview()
-                }.apply { tag = "camera.preview.stop" },
+                }.apply {
+                    minWidth = 0
+                    minimumWidth = 0
+                },
             )
         } else {
             previewControls.addView(
-                ui.action(ui.label("camera.preview.start")) {
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    ui.label("camera.preview.start"),
+                    primary = false,
+                    tag = "camera.preview.start",
+                    minHeightDp = 48,
+                ) {
                     previewRequested = true
                     previewStartIssued = false
                     saveRequested = false
                     previewSurface.visibility = View.VISIBLE
                     launchPreviewIfReady()
-                }.apply { tag = "camera.preview.start" },
+                }.apply {
+                    minWidth = 0
+                    minimumWidth = 0
+                },
             )
         }
         previewControls.addView(
-            ui.action(ui.label("camera.preview.save"), true) {
+            HorizonScreenChrome.buildActionButton(
+                context,
+                ui.label("camera.preview.save"),
+                primary = true,
+                minHeightDp = 48,
+            ) {
                 previewRequested = true
                 previewStartIssued = false
                 saveRequested = true
                 previewSurface.visibility = View.VISIBLE
                 launchPreviewIfReady()
+            }.apply {
+                minWidth = 0
+                minimumWidth = 0
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(48)).apply {
                 marginStart = ui.dp(8)
@@ -660,7 +718,15 @@ class CameraPanel(
         renderMedia(evidence, offline = false)
         state.savedPreviewFile?.let { file ->
             previewControls.addView(
-                ui.action(ui.label("camera.preview.export")) { share(file) },
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    ui.label("camera.preview.export"),
+                    primary = false,
+                    minHeightDp = 48,
+                ) { share(file) }.apply {
+                    minWidth = 0
+                    minimumWidth = 0
+                },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(48)).apply {
                     marginStart = ui.dp(8)
                 },
@@ -737,8 +803,12 @@ class CameraPanel(
         val downloading = stateIsDownloading(entry.path)
         if (!offline || downloading) {
             top.addView(
-                ui.action(
+                HorizonScreenChrome.buildActionButton(
+                    context,
                     ui.label(if (downloading) "camera.evidence.media_cancel" else "camera.evidence.media_download"),
+                    primary = false,
+                    tag = "camera.media.action.${entry.path}",
+                    minHeightDp = 44,
                 ) {
                     if (downloading) {
                         pausedDownloadPath = entry.path
@@ -747,7 +817,10 @@ class CameraPanel(
                         pausedDownloadPath = null
                         client.download(entry)
                     }
-                }.apply { tag = "camera.media.action.${entry.path}" },
+                }.apply {
+                    minWidth = 0
+                    minimumWidth = 0
+                },
             )
         }
         row.addView(top)
@@ -772,8 +845,15 @@ class CameraPanel(
         stateDownloaded(entry.path)?.let { file ->
             buttons.addView(ui.text(ui.label("camera.evidence.media_saved"), 12f, color = ui.muted))
             buttons.addView(
-                ui.action(ui.label("camera.evidence.media_export")) { share(file) }.apply {
-                    tag = "camera.media.export.${entry.path}"
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    ui.label("camera.evidence.media_export"),
+                    primary = false,
+                    tag = "camera.media.export.${entry.path}",
+                    minHeightDp = 44,
+                ) { share(file) }.apply {
+                    minWidth = 0
+                    minimumWidth = 0
                 },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ui.dp(44)).apply {
                     marginStart = ui.dp(8)
@@ -781,8 +861,16 @@ class CameraPanel(
             )
         }
         if (!offline && mobileNovatekMediaThumbnailsSupported(evidence.firmwareVersion, evidence.configuration)) {
-            val thumbnailButton = ui.action(ui.label("camera.evidence.thumbnail_request")) {
+            val thumbnailButton = HorizonScreenChrome.buildActionButton(
+                context,
+                ui.label("camera.evidence.thumbnail_request"),
+                primary = false,
+                minHeightDp = 44,
+            ) {
                 client.loadThumbnail(entry)
+            }.apply {
+                minWidth = 0
+                minimumWidth = 0
             }
             thumbnailButton.isEnabled = currentState.thumbnailPath == null || currentState.thumbnailPath == entry.path
             buttons.addView(

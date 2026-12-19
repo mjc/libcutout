@@ -12,6 +12,7 @@ import kotlin.math.roundToLong
 
 /** Presentation of canonical Rust totals shared by Live, history, and notifications. */
 internal object RideMetricFormatting {
+    @Deprecated("Pass useMetricUnits explicitly via rideDistance(context, millimetres, useMetricUnits).")
     fun distance(context: Context, meters: Double): String {
         val millimetres = when {
             meters.isNaN() || meters.isInfinite() -> 0L
@@ -31,8 +32,10 @@ internal object RideMetricFormatting {
 
     fun duration(milliseconds: ULong): String = rideDurationText(milliseconds)
 
+    @Deprecated("Pass useMetricUnits explicitly via rideSpeed(millimetresPerSecond, useMetricUnits).")
     fun speed(millimetresPerSecond: Long): String = rideSpeedDisplay(millimetresPerSecond).text
 
+    @Deprecated("Pass useMetricUnits explicitly via rideSpeedUnit(context, useMetricUnits).")
     fun speedUnit(context: Context): String = unitWord(context, rideSpeedDisplay(0).unit)
 
     fun rideSpeed(millimetresPerSecond: Long, useMetricUnits: Boolean): String =

@@ -157,27 +157,16 @@ internal class CaptureEvidenceDialog(
         private set
     internal var removalConfirmationDialog: AlertDialog? = null
         private set
-    private val add = ui.action(context.getString(R.string.capture_evidence_add_screenshots_empty)) {
+    private val add = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_evidence_add_screenshots_empty), primary = false, minHeightDp = 48) {
         pickImages?.invoke(::importImages)
     }
-    private val save = ui.action(context.getString(R.string.capture_evidence_save)) { save() }.apply {
-        tag = "captures.evidence.save"
-    }
-    private val retryLoad = ui.action(context.getString(R.string.capture_retry_notes)) { refresh() }
-        .apply { tag = "captures.evidence.retry" }
-    private val send = ui.action(context.getString(R.string.capture_review_private_send), primary = true) { review() }.apply {
-        tag = "captures.send.review"
-        minHeight = ui.dp(52)
-        minimumHeight = ui.dp(52)
-    }
-    private val retrySend = ui.action(context.getString(R.string.capture_submission_retry_send), primary = true) { review() }.apply {
-        tag = "captures.send.retry"
-        minHeight = ui.dp(52)
-        minimumHeight = ui.dp(52)
+    private val save = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_evidence_save), primary = false, tag = "captures.evidence.save", minHeightDp = 48) { save() }
+    private val retryLoad = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_retry_notes), primary = false, tag = "captures.evidence.retry", minHeightDp = 48) { refresh() }
+    private val send = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_review_private_send), primary = true, tag = "captures.send.review", minHeightDp = 52) { review() }
+    private val retrySend = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_submission_retry_send), primary = true, tag = "captures.send.retry", minHeightDp = 52) { review() }.apply {
         visibility = View.GONE
     }
-    private val remove = ui.action(context.getString(R.string.capture_evidence_cancel_send)) { removeSent(false) }
-        .apply { tag = "captures.send.remove" }
+    private val remove = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_evidence_cancel_send), primary = false, tag = "captures.send.remove", minHeightDp = 48) { removeSent(false) }
 
     init {
         note.addTextChangedListener(object : TextWatcher {
@@ -435,7 +424,7 @@ internal class CaptureEvidenceDialog(
                 },
             )
             if (isEditable) {
-                val removeButton = ui.action(context.getString(R.string.capture_evidence_remove_screenshot, index + 1)) {
+                val removeButton = HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_evidence_remove_screenshot, index + 1), primary = false, minHeightDp = 48) {
                     screenshots = screenshots.filterIndexed { i, _ -> i != index }
                     screenshotsDirty = true
                     renderImages()

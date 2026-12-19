@@ -6,7 +6,6 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
@@ -21,10 +20,13 @@ import uniffi.cutout_mobile_ffi.rideVoltageDisplay
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
 /** Read-only VESC diagnostics rendered from the same admitted Rust snapshot as Ride. */
-class VescDebugPanel(context: Context) : ScrollView(context) {
+internal class VescDebugPanel(context: Context) : HorizonPageView(
+    context,
+    title = "",
+    bodyTopPaddingDp = 8,
+    bottomPaddingDp = 24,
+) {
     private val ui = CutoutUi(context)
-    private val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val header = HorizonScreenChrome.buildHeader(context, ui.label("vesc.debug.title"), "", HorizonHeaderStyle.DETAIL)
     private val title get() = header.titleView
     private val subtitle get() = header.subtitleView
     private val metrics = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -41,19 +43,10 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
     private val rows = linkedMapOf<String, Pair<LinearLayout, TextView>>()
 
     init {
-        setBackgroundColor(HorizonChromeColors.CANVAS)
         clipToPadding = false
-        page.setPadding(0, 0, 0, ui.dp(24))
-        addView(page)
-        page.addView(header)
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(ui.dp(20), ui.dp(8), ui.dp(20), 0)
-        }
-        page.addView(content)
-        content.addView(unavailableInfo, LinearLayout.LayoutParams(-1, -2).apply {
+        body.addView(unavailableInfo, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = ui.dp(8)
-            bottomMargin = ui.dp(12)
+            bottomMargin = ui.dp(HorizonLayout.ITEM_GAP_DP)
         })
         listOf(listOf("duty", "headroom"), listOf("board", "controller")).forEach { keys ->
             val row = LinearLayout(context).apply {
@@ -95,8 +88,8 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
             }
             metrics.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
-        content.addView(metrics)
-        content.addView(controllerHeading)
+        body.addView(metrics)
+        body.addView(controllerHeading)
         listOf("session", "protocol", "state", "notifications", "pack_voltage", "battery_current", "motor_current", "footpad").forEach { key ->
             val valueColor = when (key) {
                 "session", "state", "footpad" -> HorizonChromeColors.MINT
@@ -127,14 +120,9 @@ class VescDebugPanel(context: Context) : ScrollView(context) {
             }
             row.addView(value, LinearLayout.LayoutParams(0, -2, 1f))
             rows[key] = row to value
-            content.addView(row)
+            body.addView(row)
         }
         render(BlePresentation())
-    }
-
-    /** Extends the header backdrop into the status-bar inset. */
-    fun setTopInset(px: Int) {
-        header.setTopInset(px)
     }
 
     fun render(presentation: BlePresentation) {

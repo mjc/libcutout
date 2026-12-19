@@ -9,8 +9,6 @@ import android.util.AttributeSet
 import android.view.View
 import android.widget.RadioButton
 import android.widget.RadioGroup
-import android.widget.ScrollView
-import android.widget.LinearLayout
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
 import uniffi.cutout_mobile_ffi.MobileShareRoutePointDto
 import uniffi.cutout_mobile_ffi.MobileSharedRideRouteDto
@@ -150,28 +148,18 @@ internal class RideRoutePreviewView @JvmOverloads constructor(
 
 internal class RideRoutePrivacyPanel(
     context: Context,
-    private val onBack: () -> Unit,
-) : ScrollView(context) {
+    onBack: () -> Unit,
+) : HorizonPageView(
+    context,
+    title = context.getString(R.string.ride_share_privacy_title),
+    onBack = onBack,
+) {
     private val ui = CutoutUi(context)
-    private val header = HorizonScreenChrome.buildHeader(
-        context,
-        context.getString(R.string.ride_share_privacy_title),
-        "",
-        HorizonHeaderStyle.DETAIL,
-        onBack,
-    )
     private val preferences = RideRoutePrivacyPreferences(context)
     private val choices = RadioGroup(context).apply { orientation = RadioGroup.VERTICAL }
 
     init {
         tag = "route_privacy.screen"
-        isFillViewport = true
-        setBackgroundColor(HorizonChromeColors.CANVAS)
-        val page = ui.column().apply { setPadding(0, 0, 0, ui.dp(28)) }
-        addView(page)
-        page.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        val body = ui.column().apply { setPadding(ui.dp(20), 0, ui.dp(20), 0) }
-        page.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         body.addView(ui.text(context.getString(R.string.ride_share_privacy_description), 14f, false, HorizonChromeColors.MUTED_INK), spaced())
         preferences.radiiMeters.forEach { radius ->
             choices.addView(RadioButton(context).apply {
@@ -200,10 +188,5 @@ internal class RideRoutePrivacyPanel(
         ), spaced())
     }
 
-    /** Extends the header backdrop into the status-bar inset. */
-    fun setTopInset(px: Int) {
-        header.setTopInset(px)
-    }
-
-    private fun spaced() = LayoutParams(-1, -2).apply { topMargin = ui.dp(12) }
+    private fun spaced() = LayoutParams(-1, -2).apply { topMargin = ui.dp(HorizonLayout.ITEM_GAP_DP) }
 }

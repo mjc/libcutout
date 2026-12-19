@@ -31,12 +31,11 @@ import java.util.Locale
 class PackPanel(
     context: Context,
     private val onReturnToRide: () -> Unit = {},
-) : ScrollView(context) {
+) : ScrollView(context), HorizonTopInsetTarget {
     private val ui = CutoutUi(context)
     private val page = ui.column()
     private val body = ui.column()
-    private var headerView: HorizonScreenHeaderView? = null
-    private var lastTopInset = 0
+    private val headerInsets = HorizonHeaderInsetTracker()
     private val bindings = mutableListOf<() -> Unit>()
     private val groupListBindings = mutableListOf<() -> Unit>()
     private var groupListHolder: LinearLayout? = null
@@ -81,11 +80,8 @@ class PackPanel(
     }
 
     /** Extends the header backdrop into the status-bar inset across rebuilds. */
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        headerView?.setTopInset(safePx)
+    override fun setTopInset(px: Int) {
+        headerInsets.setTopInset(px)
     }
 
     fun render(value: BlePresentation) {
@@ -249,9 +245,9 @@ class PackPanel(
         val headerSubtitle = if (selectedGroup != null) "${currentBms?.let(::topologyLabel) ?: packSubtitle} · ${context.getString(R.string.pack_cell_map)}" else packSubtitle
         val header = HorizonScreenChrome.buildHeader(context, headerTitle, headerSubtitle, HorizonHeaderStyle.DETAIL, onBack = if (selectedGroup != null) ({ handleBack() }) else null).apply {
             if (selectedGroup != null) tag = "pack.detail.back"
-            setTopInset(lastTopInset)
         }
-        headerView = header
+        headerInsets.clear()
+        headerInsets.track(header)
         page.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         page.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         body.addView(ui.space(8))
@@ -350,7 +346,7 @@ class PackPanel(
                 body.addView(ui.space(12))
                 body.addView(ui.row().apply {
                     addView(
-                        ui.action(context.getString(R.string.pack_overview), !showCells) {
+                        HorizonScreenChrome.buildActionButton(context, context.getString(R.string.pack_overview), primary = !showCells, minHeightDp = 44) {
                             saveListScroll()
                             showCells = false
                             rebuild()
@@ -359,7 +355,7 @@ class PackPanel(
                         LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(6) },
                     )
                     addView(
-                        ui.action(context.getString(R.string.pack_cell_map), showCells) {
+                        HorizonScreenChrome.buildActionButton(context, context.getString(R.string.pack_cell_map), primary = showCells, minHeightDp = 44) {
                             saveListScroll()
                             showCells = true
                             rebuild()
@@ -415,9 +411,11 @@ class PackPanel(
         snapshot.groups
             .filter { it.alertLevel == MobileBmsAlertLevelDto.WARNING || it.alertLevel == MobileBmsAlertLevelDto.CRITICAL }
             .forEach { g ->
-                body.addView(ui.action(context.getString(R.string.pack_warning, groupName(g))) {
-                    openGroupDetail(g.index)
-                }.apply { setTextColor(if (g.alertLevel == MobileBmsAlertLevelDto.CRITICAL) ui.red else ui.orange) })
+                body.addView(
+                    HorizonScreenChrome.buildActionButton(context, context.getString(R.string.pack_warning, groupName(g)), primary = false, minHeightDp = 44) {
+                        openGroupDetail(g.index)
+                    }.apply { setTextColor(if (g.alertLevel == MobileBmsAlertLevelDto.CRITICAL) ui.red else ui.orange) },
+                )
             }
 
         if (snapshot.groups.isNotEmpty() && snapshot.groups.size <= 24) {
@@ -909,27 +907,8 @@ class PackPanel(
         body.addView(HorizonScreenChrome.buildInfoBox(context, detail), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    private fun primaryButton(label: String, tagValue: String, onClick: () -> Unit): Button {
-        val styled = HorizonScreenChrome.buildPrimaryButton(context, label, tagValue, onClick = onClick)
-        return Button(context).apply {
-            text = styled.text
-            tag = tagValue
-            gravity = styled.gravity
-            isAllCaps = false
-            includeFontPadding = false
-            elevation = 0f
-            stateListAnimator = null
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, styled.textSize)
-            typeface = styled.typeface
-            setTextColor(styled.currentTextColor)
-            minimumHeight = styled.minimumHeight
-            setPadding(styled.paddingLeft, styled.paddingTop, styled.paddingRight, styled.paddingBottom)
-            background = styled.background
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onClick() }
-        }
-    }
+    private fun primaryButton(label: String, tagValue: String, onClick: () -> Unit): Button =
+        HorizonScreenChrome.buildActionButton(context, label, primary = true, tag = tagValue, onClick = onClick)
 
     private fun heading(value: String) {
         val label = ui.text(value, 17f, true)

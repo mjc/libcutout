@@ -1523,7 +1523,7 @@ class RideDashboardView(
                 gravity = Gravity.CENTER
             }.also { discovery.addView(it) }
             if (applicationDiscoveryFailed) {
-                discovery.addView(ui.action(ui.label("device.type.back_to_connect"), false, onDisconnect))
+                discovery.addView(HorizonScreenChrome.buildActionButton(context, ui.label("device.type.back_to_connect"), primary = false, minHeightDp = 48, onClick = onDisconnect))
             }
             root.addView(discovery, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             return
@@ -1538,9 +1538,8 @@ class RideDashboardView(
                 gravity = Gravity.CENTER
             })
             choice.addView(ui.space(16))
-            choice.addView(ui.action(ui.label("device.type.choose"), true, onChooseVehicleKind).apply {
-                tag = "ride.choose-vehicle-kind"
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            choice.addView(HorizonScreenChrome.buildActionButton(context, ui.label("device.type.choose"), primary = true, tag = "ride.choose-vehicle-kind", minHeightDp = 48, onClick = onChooseVehicleKind),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             root.addView(choice, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             return
         }
@@ -1552,7 +1551,7 @@ class RideDashboardView(
             empty.addView(ui.space(12))
             emptyStatusView = ui.text(statusText, 20f, true, palette.ink).also { empty.addView(it) }
             empty.addView(ui.space(18))
-            empty.addView(ui.action(context.getString(R.string.choose_device), true, onChooseDevice))
+            empty.addView(HorizonScreenChrome.buildActionButton(context, context.getString(R.string.choose_device), primary = true, minHeightDp = 48, onClick = onChooseDevice))
             root.addView(empty, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             return
         }

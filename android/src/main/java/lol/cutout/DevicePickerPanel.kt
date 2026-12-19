@@ -31,7 +31,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import java.text.DateFormat
 import java.util.Date
@@ -79,7 +78,7 @@ class DevicePickerPanel(
     private val onOpenLastRide: ((MobileRideRecordDto) -> Unit)? = null,
     private val onFindAnother: () -> Unit = {},
     private val onStopScan: () -> Unit = {},
-) : ScrollView(context) {
+) : ScrollView(context), HorizonTopInsetTarget {
     private val appContext = context
     private val ui = CutoutUi(appContext)
     internal enum class PageMode { DEVICES, GARAGE, SCAN, DEMO }
@@ -89,7 +88,7 @@ class DevicePickerPanel(
     internal var onOpenMap: (() -> Unit)? = null
     private var pageMode = PageMode.DEVICES
     private var demoReturnMode = PageMode.DEVICES
-    private var lastTopInset = 0
+    private val headerInsets = HorizonHeaderInsetTracker()
     private var activeDialog: AlertDialog? = null
     private var lastSubtitleText = "Bluetooth on"
     private val content = ui.column()
@@ -99,14 +98,14 @@ class DevicePickerPanel(
         appContext.getString(R.string.picker_title),
         "Bluetooth on",
         HorizonHeaderStyle.ROOT,
-    )
+    ).also(headerInsets::track)
     private val detailHeader = HorizonScreenChrome.buildHeader(
         appContext,
         "",
         "",
         HorizonHeaderStyle.DETAIL,
         onBack = { onDetailBack?.invoke() ?: handleBack() },
-    ).apply { visibility = View.GONE }
+    ).apply { visibility = View.GONE }.also(headerInsets::track)
 
     private val lastVehicleCard = ui.column().apply {
         tag = "picker_last_vehicle_card"
@@ -176,12 +175,13 @@ class DevicePickerPanel(
     }
 
     private var bindingAutoConnect = false
-    private val autoConnectSwitch = Switch(appContext).apply {
-        tag = "picker_auto_connect"
+    private val autoConnectSwitch = HorizonScreenChrome.buildSwitch(
+        appContext,
+        tag = "picker_auto_connect",
+        checked = true,
+    ).apply {
         contentDescription = appContext.getString(R.string.picker_auto_connect)
-        isChecked = true
         isEnabled = true
-        HorizonScreenChrome.applyHorizonSwitchStyle(this, appContext)
         setOnCheckedChangeListener { _, checked ->
             if (bindingAutoConnect) return@setOnCheckedChangeListener
             onToggleAutoConnect(checked)
@@ -641,12 +641,8 @@ class DevicePickerPanel(
     }
 
     /** Extends the root and detail header backdrops into the status-bar inset. */
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        horizonHeader.setTopInset(safePx)
-        detailHeader.setTopInset(safePx)
+    override fun setTopInset(px: Int) {
+        headerInsets.setTopInset(px)
     }
 
     /** Updates saved garage vehicles and refreshes their rows against current connection state. */
@@ -916,8 +912,6 @@ class DevicePickerPanel(
         val isDemo = pageMode == PageMode.DEMO
         val showInlineScanOnDevices = isDevices && !hasGarage && lastPermitted && lastEnabled
 
-        horizonHeader.setTopInset(lastTopInset)
-        detailHeader.setTopInset(lastTopInset)
         horizonHeader.visibility = if (isDevices) View.VISIBLE else View.GONE
         detailHeader.visibility = if (isDevices) View.GONE else View.VISIBLE
         if (isGarage) {

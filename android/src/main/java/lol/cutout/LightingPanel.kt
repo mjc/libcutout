@@ -25,7 +25,6 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.MobileLightingPlaybackDto
 import uniffi.cutout_mobile_ffi.MobileMelkClockDto
@@ -55,11 +54,9 @@ class LightingPanel(
     private val onCancel: () -> Unit = { client.stopIfUnpaired() },
     private val onSubmitSchedule: ((MobileMelkScheduleDto, MobileMelkClockDto) -> Boolean)? = null,
     private val onRequestBluetooth: () -> Unit,
-) : ScrollView(context) {
+) : ScrollView(context), HorizonTopInsetTarget {
     private val ui = CutoutUi(context)
-    private val root = ui.column().apply {
-        setPadding(0, 0, 0, ui.dp(30))
-    }
+    private val root = ui.column()
     private val headerTitle = ui.title(ui.label("lighting.title"))
     private val headerSubtitle = ui.text("", 14f, color = ui.muted).apply {
         tag = "lighting.accessory.status"
@@ -76,9 +73,7 @@ class LightingPanel(
         isFocusable = true
         setOnClickListener { showDetails() }
     }
-    private val horizonHeader = HorizonScreenChrome.buildHeader(
-        context, ui.label("lighting.title"), "", HorizonHeaderStyle.DETAIL,
-    )
+    private val horizonHeader: HorizonScreenHeaderView
     private val headerRow = ui.row()
     private val controls = ui.column()
     private val mainControls = ui.column()
@@ -109,7 +104,6 @@ class LightingPanel(
     private var lastReadyMainKey: ReadyMainRenderKey? = null
     private var lastPresetsKey: PresetsRenderKey? = null
     private var active = false
-    private var lastTopInset = 0
     private var current: LightingPresentation? = null
     private var selectedMode: LightingMode? = null
     private var lastRenderedPlayback: MobileLightingPlaybackDto? = null
@@ -186,16 +180,19 @@ class LightingPanel(
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         headerRow.addView(accessoryDetails, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)))
-        root.addView(
-            horizonHeader,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        val scaffold = HorizonScreenChrome.attachScreenScaffold(
+            root,
+            title = ui.label("lighting.title"),
+            subtitle = "",
+            style = HorizonHeaderStyle.DETAIL,
+            bodyTopPaddingDp = 0,
+            bottomPaddingDp = 30,
         )
+        horizonHeader = scaffold.header
         headerTitle.visibility = View.GONE
         connectionName.visibility = View.GONE
         headerSubtitle.visibility = View.GONE
-        val body = ui.column().apply {
-            setPadding(ui.dp(20), 0, ui.dp(20), 0)
-        }
+        val body = scaffold.body
         body.addView(headerRow)
         body.addView(ui.space(8))
         presetsCard.addView(ui.text(ui.label("lighting.preset.scenes"), 17f, true))
@@ -211,10 +208,19 @@ class LightingPanel(
                     },
                 )
                 addView(
-                    ui.action(ui.label("lighting.save"), primary = true) {
+                    HorizonScreenChrome.buildActionButton(
+                        context,
+                        ui.label("lighting.save"),
+                        primary = true,
+                        tag = "lighting.preset.save",
+                        minHeightDp = 48,
+                    ) {
                         client.savePreset(presetNameInput.text.toString())
                         presetNameInput.text.clear()
-                    }.apply { tag = "lighting.preset.save" },
+                    }.apply {
+                        minWidth = 0
+                        minimumWidth = 0
+                    },
                 )
             },
         )
@@ -227,10 +233,6 @@ class LightingPanel(
             },
         )
         body.addView(controls)
-        root.addView(
-            body,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
         render(client.currentPresentation())
     }
 
@@ -292,12 +294,7 @@ class LightingPanel(
         }
     }
 
-    fun setTopInset(px: Int) {
-        val safePx = px.coerceAtLeast(0)
-        if (lastTopInset == safePx) return
-        lastTopInset = safePx
-        horizonHeader.setTopInset(safePx)
-    }
+    override fun setTopInset(px: Int) = horizonHeader.setTopInset(px)
 
     /** Called by the host when this route becomes visible. A paired accessory remains connected when hidden. */
     fun setActive(value: Boolean) {
@@ -460,8 +457,13 @@ class LightingPanel(
 
         if (value.permissionMissing) {
             mainControls.addView(
-                ui.action(context.getString(R.string.lighting_enable_bluetooth), primary = true, onClick = onRequestBluetooth)
-                    .apply { tag = "lighting.enable_bluetooth" },
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    context.getString(R.string.lighting_enable_bluetooth),
+                    primary = true,
+                    tag = "lighting.enable_bluetooth",
+                    onClick = onRequestBluetooth,
+                ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             onOpenSettings?.let { openSettings ->
@@ -481,15 +483,24 @@ class LightingPanel(
         val rememberedId = value.pairedIdentifier
         if (rememberedId != null) {
             mainControls.addView(
-                ui.action(context.getString(R.string.lighting_reconnect), primary = true) {
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    context.getString(R.string.lighting_reconnect),
+                    primary = true,
+                    tag = "lighting.reconnect",
+                ) {
                     runWithBluetooth { client.resume(rememberedId) }
-                }.apply { tag = "lighting.reconnect" },
+                },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             mainControls.addView(ui.space(10))
             mainControls.addView(
-                ui.action(ui.label("lighting.choose_accessory")) { showPairing() }
-                    .apply { tag = "lighting.choose_accessory" },
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    ui.label("lighting.choose_accessory"),
+                    primary = false,
+                    tag = "lighting.choose_accessory",
+                ) { showPairing() },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         } else {
@@ -501,9 +512,15 @@ class LightingPanel(
                     if (index > 0) foundCard.addView(ui.divider())
                     val label = candidate.name?.takeIf(String::isNotBlank) ?: ui.label("lighting.pairing.unknown_name")
                     foundCard.addView(
-                        ui.action("$label  ·  ${candidate.rssi} dBm") {
+                        HorizonScreenChrome.buildActionButton(
+                            context,
+                            "$label  ·  ${candidate.rssi} dBm",
+                            primary = false,
+                            tag = "lighting.candidate.${candidate.platformIdentifier}",
+                            minHeightDp = 44,
+                        ) {
                             runWithBluetooth { client.selectCandidate(candidate.platformIdentifier) }
-                        }.apply { tag = "lighting.candidate.${candidate.platformIdentifier}" },
+                        },
                         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                     )
                 }
@@ -511,20 +528,29 @@ class LightingPanel(
                 mainControls.addView(ui.space(12))
             }
             mainControls.addView(
-                ui.action(context.getString(R.string.lighting_find_led_strip), primary = true) {
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    context.getString(R.string.lighting_find_led_strip),
+                    primary = true,
+                    tag = "lighting.find_strip",
+                ) {
                     if (value.snapshot.state == MobileMelkLightingSessionStateDto.Scanning && value.candidates.isNotEmpty()) {
                         showPairing()
                     } else {
                         runWithBluetooth { client.resume() }
                     }
-                }.apply { tag = "lighting.find_strip" },
+                },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
         mainControls.addView(ui.space(10))
         mainControls.addView(
-            ui.action(context.getString(R.string.cancel)) { onCancel() }
-                .apply { tag = "lighting.cancel" },
+            HorizonScreenChrome.buildActionButton(
+                context,
+                context.getString(R.string.cancel),
+                primary = false,
+                tag = "lighting.cancel",
+            ) { onCancel() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
     }
@@ -887,7 +913,14 @@ class LightingPanel(
                     }
                 })
             })
-            parent.addView(ui.action(ui.label("lighting.stop_music")) { client.stopMusic() })
+            parent.addView(
+                HorizonScreenChrome.buildActionButton(
+                    context,
+                    ui.label("lighting.stop_music"),
+                    primary = false,
+                    minHeightDp = 44,
+                ) { client.stopMusic() },
+            )
         }
     }
 
@@ -918,12 +951,13 @@ class LightingPanel(
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         addView(statusBadge(pending, "lighting.power.status"))
-        val toggle = Switch(context).apply {
-            isChecked = state.powerOn
+        val toggle = HorizonScreenChrome.buildSwitch(
+            context = context,
+            tag = "lighting.power",
+            checked = state.powerOn,
+        ).apply {
             isEnabled = true
             contentDescription = ui.label("lighting.power")
-            tag = "lighting.power"
-            HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
             setOnCheckedChangeListener { _, checked -> client.setPower(checked) }
         }
         addView(toggle)
@@ -1067,10 +1101,11 @@ class LightingPanel(
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                 )
                 addView(
-                    Switch(context).apply {
-                        tag = "lighting.schedule.power_on"
-                        isChecked = scheduleDraft.powerOn
-                        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
+                    HorizonScreenChrome.buildSwitch(
+                        context = context,
+                        tag = "lighting.schedule.power_on",
+                        checked = scheduleDraft.powerOn,
+                    ).apply {
                         setOnCheckedChangeListener { _, checked ->
                             scheduleDraft = scheduleDraft.copy(powerOn = checked)
                         }
@@ -1085,10 +1120,11 @@ class LightingPanel(
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                 )
                 addView(
-                    Switch(context).apply {
-                        tag = "lighting.schedule.enabled"
-                        isChecked = scheduleDraft.enabled
-                        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
+                    HorizonScreenChrome.buildSwitch(
+                        context = context,
+                        tag = "lighting.schedule.enabled",
+                        checked = scheduleDraft.enabled,
+                    ).apply {
                         setOnCheckedChangeListener { _, checked ->
                             scheduleDraft = scheduleDraft.copy(enabled = checked)
                         }
@@ -1104,14 +1140,20 @@ class LightingPanel(
             }
         }
         editor.addView(
-            ui.action(context.getString(R.string.lighting_schedule_pick_time, timeText)) {
+            HorizonScreenChrome.buildActionButton(
+                context,
+                context.getString(R.string.lighting_schedule_pick_time, timeText),
+                primary = false,
+                tag = "lighting.schedule.pick_time",
+                minHeightDp = 44,
+            ) {
                 val now = Calendar.getInstance()
                 val initialHour = scheduleDraft.hour ?: now.get(Calendar.HOUR_OF_DAY)
                 val initialMinute = scheduleDraft.minute ?: now.get(Calendar.MINUTE)
                 TimePickerDialog(context, { _, pickedHour, pickedMinute ->
                     setScheduleDraftTime(pickedHour, pickedMinute)
                 }, initialHour, initialMinute, true).show()
-            }.apply { tag = "lighting.schedule.pick_time" },
+            },
         )
         editor.addView(ui.space(6))
         editor.addView(ui.text(context.getString(R.string.lighting_schedule_repeat_label), 13f, color = ui.muted))
@@ -1144,9 +1186,15 @@ class LightingPanel(
         }
         editor.addView(ui.space(8))
         editor.addView(
-            ui.action(context.getString(R.string.lighting_schedule_apply), primary = true) {
+            HorizonScreenChrome.buildActionButton(
+                context,
+                context.getString(R.string.lighting_schedule_apply),
+                primary = true,
+                tag = "lighting.schedule.apply",
+                minHeightDp = 48,
+            ) {
                 submitScheduleDraft()
-            }.apply { tag = "lighting.schedule.apply" },
+            },
         )
         parent.addView(editor)
         if (commandStatus == MobileMelkLightingCommandStatusDto.REQUESTED && pendingSchedule != null) {
@@ -1251,12 +1299,12 @@ class LightingPanel(
         presetsFooter.removeAllViews()
         if (value.snapshot.platformIdentifier != null) {
             presetsFooter.addView(
-                Switch(context).apply {
-                    text = ui.label("lighting.restore.toggle")
-                    setTextColor(HorizonChromeColors.INK)
-                    isChecked = value.restoreEnabled
+                HorizonScreenChrome.buildSwitch(
+                    context = context,
+                    label = ui.label("lighting.restore.toggle"),
+                    checked = value.restoreEnabled,
+                ).apply {
                     contentDescription = text
-                    HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
                     setOnCheckedChangeListener { _, checked -> client.setRestoreEnabled(checked) }
                 },
             )
@@ -1331,11 +1379,11 @@ class LightingPanel(
         val content = ui.column().apply {
             setPadding(ui.dp(12), ui.dp(4), ui.dp(12), 0)
             addView(name)
-            val restore = Switch(context).apply {
-                text = ui.label("lighting.restore.toggle")
-                setTextColor(HorizonChromeColors.INK)
-                isChecked = presentation.restoreEnabled
-                HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
+            val restore = HorizonScreenChrome.buildSwitch(
+                context = context,
+                label = ui.label("lighting.restore.toggle"),
+                checked = presentation.restoreEnabled,
+            ).apply {
                 setOnCheckedChangeListener { _, checked -> client.setRestoreEnabled(checked) }
             }
             addView(restore)
@@ -1353,7 +1401,8 @@ class LightingPanel(
             val selectedVehicle = presentation.selectedVehicle
             if (selectedVehicle != null) {
                 addView(
-                    ui.action(
+                    HorizonScreenChrome.buildActionButton(
+                        context,
                         context.getString(
                             if (presentation.associatedVehicle == selectedVehicle) {
                                 R.string.lighting_association_current
@@ -1361,6 +1410,8 @@ class LightingPanel(
                                 R.string.lighting_association_set_current
                             },
                         ),
+                        primary = false,
+                        minHeightDp = 44,
                     ) {
                         client.setAssociatedVehicle(
                             if (presentation.associatedVehicle == selectedVehicle) null else selectedVehicle,
@@ -1370,7 +1421,12 @@ class LightingPanel(
             }
             if (presentation.associatedVehicle != null && presentation.associatedVehicle != selectedVehicle) {
                 addView(
-                    ui.action(context.getString(R.string.lighting_association_clear)) {
+                    HorizonScreenChrome.buildActionButton(
+                        context,
+                        context.getString(R.string.lighting_association_clear),
+                        primary = false,
+                        minHeightDp = 44,
+                    ) {
                         client.setAssociatedVehicle(null)
                     },
                 )

@@ -8,7 +8,6 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.Switch
 
 /** Phone-scoped recording, alarm, and Ride display entry points. */
 internal class PhonePreferencesPanel(
@@ -19,22 +18,15 @@ internal class PhonePreferencesPanel(
     private val onPhoneAlarms: () -> Unit,
     private val onRideDisplay: () -> Unit,
     onBack: () -> Unit,
-) : LinearLayout(context) {
+) : LinearLayout(context), HorizonTopInsetTarget {
     private val ui = CutoutUi(context)
-    private val header = HorizonScreenChrome.buildHeader(
-        context,
-        context.getString(R.string.phone_preferences_title),
-        context.getString(R.string.phone_preferences_summary),
-        HorizonHeaderStyle.DETAIL,
-        onBack = onBack,
-    ).apply {
-        tag = "phone.preferences.header"
-    }
+    private val header: HorizonScreenHeaderView
     private var bindingRecordSwitch = false
-    private val recordSwitch = Switch(context).apply {
-        tag = "phone.preferences.record_on_connect"
+    private val recordSwitch = HorizonScreenChrome.buildSwitch(
+        context,
+        tag = "phone.preferences.record_on_connect",
+    ).apply {
         contentDescription = context.getString(R.string.picker_record_on_connect)
-        HorizonScreenChrome.applyHorizonSwitchStyle(this, context)
         setOnCheckedChangeListener { _, checked ->
             if (!bindingRecordSwitch) onRecordOnConnect(checked)
         }
@@ -43,12 +35,18 @@ internal class PhonePreferencesPanel(
     init {
         orientation = VERTICAL
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        setPadding(0, 0, 0, ui.dp(24))
-        addView(header, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val body = ui.column().apply {
-            setPadding(ui.dp(20), 0, ui.dp(20), 0)
+        val scaffold = HorizonScreenChrome.attachScreenScaffold(
+            this,
+            title = context.getString(R.string.phone_preferences_title),
+            subtitle = context.getString(R.string.phone_preferences_summary),
+            style = HorizonHeaderStyle.DETAIL,
+            onBack = onBack,
+            bottomPaddingDp = 24,
+        )
+        header = scaffold.header.apply {
+            tag = "phone.preferences.header"
         }
-        addView(body, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val body = scaffold.body
         body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.tune_on_this_phone)).apply {
             isAccessibilityHeading = true
         }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -71,9 +69,7 @@ internal class PhonePreferencesPanel(
     }
 
     /** Extends the header backdrop into the status-bar inset. */
-    fun setTopInset(px: Int) {
-        header.setTopInset(px)
-    }
+    override fun setTopInset(px: Int) = header.setTopInset(px)
 
     fun setRecordOnConnect(enabled: Boolean?, busy: Boolean) {
         bindingRecordSwitch = true
