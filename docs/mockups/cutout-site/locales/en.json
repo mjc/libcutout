@@ -12,11 +12,11 @@
     "about": "About CutOut"
   },
   "hero": {
-    "eyebrow": "Open-source PEV ride app · Alpha",
+    "eyebrow": "PEV ride app · Alpha",
     "title": "Take the",
     "accent": "long way.",
     "fullTitle": "Take the long way",
-    "body": "Hear when it’s time to ease off. Find a place to plug in when a quick loop turns into an afternoon. CutOut records your route on your phone, even without cell service.",
+    "body": "Live speed, power, and motor headroom. Tune supported EUCs and VESC boards, check battery cells, and spot nearby outlets when a quick loop runs long—recorded offline with no account.",
     "note": "Ride · Pack · Map · Tune · More · Six PEV types · iPhone TestFlight alpha & Android",
     "stampTitle": "Made by a rider.",
     "stampBody": "Built with the PEV community."
@@ -57,11 +57,11 @@
     "tune": "Tune settings for lights, display, speed limits, and ride feel."
   },
   "vehicles": {
-    "tag": "PEV coverage",
+    "tag": "Compatibility",
     "title": "Six vehicle types",
-    "body": "CutOut has been tested on select EUCs and VESC Onewheels. Available readings and settings depend on your model and firmware. Models with provisional read-only support still need testing on real vehicles. You can view readings where available, but you can’t change settings.",
+    "body": "CutOut is tested on select EUCs and VESC Onewheels. What you can view or change depends on your model and firmware. Models listed under read-only support still need testing on real vehicles—they show available readings without changing settings. CutOut does not support vehicles with encrypted Bluetooth.",
     "owned": "Tested on real vehicles",
-    "needed": "Needs on-device testing",
+    "needed": "Needs rider testing",
     "policyNote": "CutOut will not support vehicles whose manufacturers encrypt Bluetooth communications. Provisional read-only support only displays readings and never changes vehicle settings.",
     "items": [
       {
@@ -69,7 +69,7 @@
         "detail": "VESC builds running Refloat firmware",
         "kind": "onewheel",
         "owned": true,
-        "alphaStatus": "Tested on a VESC Onewheel running Refloat. Check footpad sensors, battery data, PWM headroom and VESC diagnostics. Adjust supported Refloat and drivetrain settings.",
+        "alphaStatus": "Tested on a VESC Onewheel running Refloat. Check footpad sensors, battery data, PWM headroom, and diagnostics, and tune supported Refloat and drivetrain settings.",
         "libraryNote": "Legacy unencrypted Future Motion boards (Original, Plus, and early unencrypted XR). Locked stock Onewheel boards are unsupported."
       },
       {
@@ -77,7 +77,7 @@
         "detail": "Electric unicycles",
         "kind": "euc",
         "owned": true,
-        "alphaStatus": "Tested on LeaperKim (NOSFET) and Begode (Gotway) EUCs. View live ride readings and battery cell maps when your wheel reports them, and change supported settings in Tune.",
+        "alphaStatus": "Tested on LeaperKim (NOSFET) and Begode (Gotway) EUCs. View live readings and battery cell maps when reported, and change supported settings in Tune.",
         "libraryNote": "KingSong, InMotion (V1 and V2), Ninebot One, and Ninebot One Z wheels."
       },
       {
@@ -85,7 +85,7 @@
         "detail": "Electric skateboards",
         "kind": "eskate",
         "owned": false,
-        "alphaStatus": "Built in the app for VESC e-skates (live readings, drivetrain setup, and opt-in phone controls) and Backfire boards (live readings). Needs on-device testing on rider boards.",
+        "alphaStatus": "Built for VESC e-skates (live readings, drivetrain setup, and opt-in phone controls) and Backfire boards (live readings). Needs testing on rider boards.",
         "libraryNote": "Tuya BLE boards and FreeSK8 / Robogotchi bridges."
       },
       {
@@ -93,7 +93,7 @@
         "detail": "Electric scooters",
         "kind": "scooter",
         "owned": false,
-        "alphaStatus": "The Ride dashboard is built for live readings, with no scooter setting changes yet. We need riders to test it on their own scooters.",
+        "alphaStatus": "Live Ride readings are ready, with no scooter setting changes yet. Needs testing on real scooters.",
         "libraryNote": "Xiaomi M365 Classic, Ninebot ES / Max G30 Classic, Zydtech / ePowerFun ePF-1, LENZOD, and XBOT / LebiTEC Variant 3."
       },
       {
@@ -101,7 +101,7 @@
         "detail": "Pedal electric bicycles",
         "kind": "ebike",
         "owned": false,
-        "alphaStatus": "The Ride dashboard is built for live readings, with no e-bike setting changes yet. We need riders to test it on their own e-bikes.",
+        "alphaStatus": "Live Ride readings are ready, with no e-bike setting changes yet. Needs testing on real e-bikes.",
         "libraryNote": "Standard Bluetooth cycling sensors (CSC, CPS, FTMS, BAS), Shimano STEPS / EW-EN100, Tenways CGO600, Mahle / ebikemotion, Bosch Smart System LDI, Fiido, and Cowboy."
       },
       {
@@ -109,28 +109,28 @@
         "detail": "Electric motorcycles",
         "kind": "emoto",
         "owned": false,
-        "alphaStatus": "The Ride dashboard is built for live readings, with no motorcycle setting changes yet. We need riders to test it on their own electric motorcycles.",
+        "alphaStatus": "Live Ride readings are ready, with no motorcycle setting changes yet. Needs testing on real electric motorcycles.",
         "libraryNote": "Stark VARG, Zero Motorcycles Gen3 BLE, and FarDriver / Nanjing controllers."
       }
     ],
-    "link": "Help add or verify support for your PEV",
+    "link": "Check full compatibility or help test your PEV",
     "provisional": "Provisional read-only support"
   },
   "featuresTag": "Explore features",
-  "featuresTitle": "Same speed. Steeper hill.",
-  "featuresBody": "Your speedometer tells you how fast you’re going. It can’t tell you how hard the motor is working. CutOut can sound a warning as you approach your controller’s limit. You choose how early.",
+  "featuresTitle": "Know what your ride has left.",
+  "featuresBody": "Speed only tells part of the story up a climb or into a headwind. CutOut puts motor headroom, power draw, pack health, tuning, charging spots, and offline ride logs in one place.",
   "features": [
     {
       "title": "Ride & Pack",
-      "body": "See your speed and battery at a glance. Check how much energy you’re using per mile or kilometer, then compare the climb with the cruise home. Choose which readings come first for each vehicle."
+      "body": "See speed, battery, and energy per mile or kilometer at a glance, then compare the climb with the cruise home. Choose which readings come first for each vehicle."
     },
     {
-      "title": "Routes & charging spots",
-      "body": "Find an outlet other riders have used and check the plug type and access notes before you detour. Add a spot offline and it’ll sync when you reconnect. Back home, trace your ride on a map colored by speed and see how your readings changed along the way."
+      "title": "Offline ride logs & charging stops",
+      "body": "Every ride records locally on your phone with no cell signal and no account required. Open saved rides to scrub a speed-colored map, synced charts, elevation, and peak stats—with clear markers wherever signal dropped out. Before you detour, check rider-mapped outlets with plug types and access notes, and save new spots offline to sync later."
     },
     {
-      "title": "Tune your vehicle",
-      "body": "Search and adjust supported settings on LeaperKim (NOSFET) EUCs, Begode (Gotway) EUCs, and VESC / Refloat builds — lights, display, beeper, speed and PWM limits, ride feel, and VESC drivetrain setup."
+      "title": "Tune supported vehicles",
+      "body": "Change lights, display, beeper, speed and PWM limits, ride feel, and VESC drivetrain settings right from your phone on tested LeaperKim (NOSFET) EUCs, Begode (Gotway) EUCs, and VESC / Refloat builds."
     }
   ],
   "capabilities": {
@@ -139,12 +139,12 @@
     "body": "Core riding features run locally on your phone so recording, alarms, and live gauges keep working even when cell service drops.",
     "items": [
       {
-        "title": "Ride",
-        "body": "See your speed and battery at a glance. Check how much energy you’re using per mile or kilometer, then compare the climb with the cruise home. Choose which readings come first for each vehicle."
+        "title": "Live cockpit & headroom",
+        "body": "See speed, battery, power draw, and energy per mile or kilometer at a glance, then arrange the readings you care about for each vehicle. Set custom sound and haptic alerts for motor headroom (PWM), controller warnings, and stop alerts—and keep speed, headroom, and connection status on your iPhone Lock Screen or Dynamic Island."
       },
       {
-        "title": "Smart-BMS cell maps",
-        "body": "Inspect pack voltage, current, battery temperatures, and individual cell-group voltages in Pack when reported by your vehicle’s smart BMS. When cell data is unavailable or the cell layout is unknown, CutOut says so instead of guessing."
+        "title": "Battery & cell insight",
+        "body": "Check pack voltage, current, battery temperatures, and individual cell-group voltages in Pack when your vehicle’s smart BMS reports them. If a pack doesn’t share cell data or its layout isn’t known, CutOut tells you plainly instead of guessing."
       },
       {
         "title": "Phone alarms & Lock Screen telemetry",
@@ -165,24 +165,24 @@
     ]
   },
   "platforms": {
-    "tag": "Phones & smartwatches",
+    "tag": "Phones & watches",
     "title": "Native on iPhone and Android, with wrist companions in development.",
     "body": "iPhone and Android share the same vehicle support, ride recording, and on-device storage. Watch apps show live ride readings from your paired phone and clearly tell you when data is out of date or disconnected.",
     "items": [
       {
         "title": "iPhone (TestFlight alpha)",
-        "status": "Alpha invites open",
-        "body": "Native iPhone app with Ride, Pack, Map, Charging, Tune, Garage, Music (Apple Music, Spotify, SoundCloud), MELK RGB lighting, FreedConn Wi-Fi cameras, Lock Screen and Dynamic Island Live Activities, and Bluetooth Captures."
+        "status": "Alpha invite requests open",
+        "body": "Ride, Pack, Map, Charging, Tune, Garage, Lock Screen and Dynamic Island gauges, music controls, MELK lights, and FreedConn Wi-Fi camera tools—all stored on your phone."
       },
       {
         "title": "Android (ARM64, Android 13+)",
-        "status": "In active alpha development",
-        "body": "Native Android app with the same Ride, Pack, Map, Charging, Tune, Garage, Music (Android media controls, Spotify, SoundCloud), MELK lighting, Wi-Fi cameras, phone alarms, and Captures. Currently built from the open-source repository while iPhone leads TestFlight."
+        "status": "Alpha in active development",
+        "body": "The same Ride, Pack, Map, Charging, Tune, Garage, phone alerts, music controls (Android media, Spotify, SoundCloud), MELK lights, and FreedConn camera tools. iPhone leads the current TestFlight round; Android builds are available on GitHub."
       },
       {
         "title": "Apple Watch, Wear OS & Garmin",
-        "status": "Early watch apps · on-device testing ongoing",
-        "body": "View-only watch apps for Apple Watch (live gauges, charging view, watch-face complications), Wear OS (live gauges, wrist alerts, Tile, complications), and Garmin Connect IQ (speed, battery, headroom, vibration alerts). On-device testing with paired watches is still in progress."
+        "status": "Early watch apps · testing ongoing",
+        "body": "View-only wrist apps mirror live readings from your paired phone: Apple Watch (gauges, charging view, watch-face complications), Wear OS (gauges, wrist alerts, Tile, complications), and Garmin Connect IQ (speed, battery, headroom, vibration alerts). Paired-watch testing is still underway."
       }
     ]
   },
@@ -191,24 +191,24 @@
     "title": "The controls your vehicle actually supports.",
     "body": "Search and adjust supported settings for LeaperKim (NOSFET) EUCs, Begode (Gotway) EUCs, and VESC / Refloat builds — including lights, display, beeper, speed and PWM limits, ride feel, and VESC drivetrain setup.",
     "points": [
-      "Grouped by Limits, Riding, Interface, Modes, Hardware, and Battery with instant search.",
-      "Review-before-submit confirmation for sensitive settings, showing clearly when a change is sent versus confirmed by the vehicle.",
-      "Includes VESC drivetrain configuration and a VESC Debug view for Refloat and VESC builds.",
-      "Available controls match the connected model and firmware; read-only vehicles only show readings and never allow unverified setting changes."
+      "Organized by Limits, Riding, Interface, Modes, Hardware, and Battery with instant search.",
+      "Sensitive changes ask you to confirm first and show when the vehicle actually accepts them.",
+      "Includes VESC drivetrain setup and a VESC Debug view for Refloat and VESC builds.",
+      "Controls match your model and firmware; read-only vehicles show readings only and never send unverified changes."
     ]
   },
   "accessories": [
     {
       "tag": "Bluetooth RGB lights",
       "title": "Control external RGB lighting.",
-      "body": "Pair supported MELK Bluetooth RGB controllers (such as MELK-OC21 LED strip kits) per vehicle. Set power, solid RGB color, brightness, built-in patterns, speed, controller-mic modes, and schedules, and save named presets. CutOut aims to support all unencrypted Bluetooth RGB controllers.",
+      "body": "Pair supported MELK Bluetooth RGB strip controllers (such as MELK-OC21 kits) separately for each vehicle. Pick solid colors, brightness, built-in patterns, speed, schedules, sound-reactive modes using the controller’s own mic, and named presets.",
       "preview": "External RGB lighting and presets",
       "link": "See supported lights"
     },
     {
       "tag": "Wi-Fi cameras",
       "title": "Preview and manage Wi-Fi cameras.",
-      "body": "Connect over local Wi-Fi to a FreedConn R3 Pro (R3V1 firmware) to view a live preview, start or stop recording, take photos, browse stored clips, and download footage to your phone when supported by camera firmware. Other Novatek cameras remain unconfirmed candidates.",
+      "body": "Connect over local Wi-Fi to a FreedConn R3 Pro (R3V1 firmware) to view a live preview, browse stored clips, and download footage to your phone; recording and photo controls depend on camera firmware. Other camera models remain unconfirmed.",
       "preview": "Camera preview, controls, and footage",
       "link": "See camera compatibility"
     }
@@ -216,7 +216,7 @@
   "soundtrack": {
     "tag": "Music & ride listening history",
     "title": "Control playback and log what you listened to.",
-    "body": "Control Apple Music (iOS), Spotify, SoundCloud, or Android media sessions without leaving CutOut. Separately opt in to save song titles, artists, and timestamps with your saved rides on your phone. CutOut saves track metadata only — never audio, microphone input, or audio-reactive RGB.",
+    "body": "Control Apple Music (iOS), Spotify, SoundCloud, or Android media playback without leaving CutOut. Optionally turn on ride listening history (off by default) to save song titles, artists, and timestamps with each ride on your phone—track details only, never audio or microphone input.",
     "preview": "Songs from a saved ride",
     "privacyNote": "Listening history is off by default, stays on your phone, is never attached to Bluetooth diagnostic captures, and can be cleared — including a dedicated Spotify disconnect and history removal action."
   },
@@ -238,7 +238,7 @@
   "roadmap": {
     "tag": "Roadmap",
     "title": "What we’re building next",
-    "body": "Beyond today’s alpha, we’re working on offline routing, ride replays, broader vehicle verification, and an optional Community space for local crews and clubs. None of these features carry a release date.",
+    "body": "Planned beyond today’s alpha: offline turn-by-turn routes, ride replays, broader vehicle verification, and an optional Community space for local crews and clubs. None of these features carry a release date.",
     "items": [
       {
         "title": "Route planning, GPX & turn-by-turn guidance",
@@ -302,7 +302,7 @@
   },
   "cta": "Take CutOut on your next ride.",
   "footer": {
-    "description": "Open-source ride app and protocol libraries for personal electric vehicles.",
+    "description": "Ride app for personal electric vehicles, built to work offline.",
     "privacy": "Privacy",
     "signupPrivacy": "Signup privacy",
     "built": "Built with the PEV community."
@@ -524,10 +524,10 @@
     ]
   },
   "openSource": {
-    "tag": "Open source",
-    "title": "Build on the shared libraries.",
-    "body": "CutOut’s clean-room PEV protocols, Rust core libraries, and Swift/Kotlin mobile bindings are open source so other developers and riders can inspect, extend, or build their own PEV tools.",
-    "link": "About the project"
+    "tag": "Built in the open",
+    "title": "No account wall. No black box.",
+    "body": "CutOut runs offline on your phone and keeps its source code public on GitHub. You can check how your rides are handled, keep your history on your device, and—if you build PEV tools—inspect or reuse the code directly.",
+    "link": "About CutOut"
   },
   "about": {
     "title": "Open-source tools\nfor PEV riders.",

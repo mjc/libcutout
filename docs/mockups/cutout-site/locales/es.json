@@ -12,11 +12,11 @@
     "about": "Sobre CutOut"
   },
   "hero": {
-    "eyebrow": "App de código abierto para PEV · Alfa",
+    "eyebrow": "App para PEV · Alfa",
     "title": "Una vuelta",
     "accent": "más.",
     "fullTitle": "Una vuelta más",
-    "body": "Recibe un aviso cuando toque aflojar. Si sales a dar una vuelta y se te pasa la tarde, busca dónde cargar. CutOut graba la ruta en tu teléfono, incluso sin cobertura.",
+    "body": "Velocidad, potencia y margen del motor en directo. Ajusta monociclos y tablas VESC compatibles, revisa cada celda y busca dónde cargar si la vuelta se alarga. Todo se graba sin conexión y sin cuenta.",
     "note": "Ride · Pack · Map · Tune · More · Seis tipos de PEV · Alfa en iPhone TestFlight y Android",
     "stampTitle": "Creado por un rider.",
     "stampBody": "Con la comunidad de vehículos eléctricos."
@@ -57,11 +57,11 @@
     "tune": "Ajustes Tune de luces, pantalla, límites de velocidad y sensación de conducción."
   },
   "vehicles": {
-    "tag": "Cobertura de PEV",
+    "tag": "Compatibilidad",
     "title": "Seis tipos de vehículo",
-    "body": "Hemos probado CutOut en algunos monociclos eléctricos y Onewheels con VESC. Los datos y ajustes disponibles dependen del modelo y del firmware. Los modelos con soporte provisional de solo lectura aún necesitan pruebas en vehículos reales. Puedes consultar los datos disponibles, pero no cambiar los ajustes.",
+    "body": "CutOut está probado en algunos monociclos eléctricos y Onewheels con VESC. Lo que puedes ver o cambiar depende de tu modelo y firmware. Los modelos con soporte de solo lectura aún necesitan pruebas en vehículos reales: muestran las lecturas disponibles sin cambiar ajustes. CutOut no admite vehículos con Bluetooth cifrado.",
     "owned": "Probado en vehículos reales",
-    "needed": "Necesita pruebas en el vehículo",
+    "needed": "Necesita pruebas con riders",
     "policyNote": "CutOut no admitirá vehículos cuyos fabricantes cifren las comunicaciones Bluetooth. El soporte provisional de solo lectura solo muestra datos y nunca cambia ajustes del vehículo.",
     "items": [
       {
@@ -69,7 +69,7 @@
         "detail": "Tablas con VESC y firmware Refloat",
         "kind": "onewheel",
         "owned": true,
-        "alphaStatus": "Probado en un Onewheel con VESC y Refloat. Consulta los sensores de la plataforma, la batería, el margen PWM y el diagnóstico de VESC. Ajusta las opciones compatibles de Refloat y de la transmisión.",
+        "alphaStatus": "Probado en un Onewheel con VESC y Refloat. Revisa los sensores de la plataforma, la batería, el margen PWM y el diagnóstico, y ajusta las opciones compatibles de Refloat y transmisión.",
         "libraryNote": "Tablas Future Motion antiguas sin cifrado (Original, Plus y primeras XR sin cifrar). Las tablas bloqueadas de fábrica no son compatibles."
       },
       {
@@ -77,7 +77,7 @@
         "detail": "Monociclos eléctricos",
         "kind": "euc",
         "owned": true,
-        "alphaStatus": "Probado en monociclos eléctricos LeaperKim (NOSFET) y Begode (Gotway). Consulta lecturas en directo y mapas de celdas cuando tu rueda informe esos datos, y cambia los ajustes compatibles en Tune.",
+        "alphaStatus": "Probado en monociclos LeaperKim (NOSFET) y Begode (Gotway). Consulta lecturas en directo y mapas de celdas cuando tu rueda los envía, y cambia los ajustes compatibles en Tune.",
         "libraryNote": "Monociclos KingSong, InMotion (V1 y V2), Ninebot One y Ninebot One Z."
       },
       {
@@ -85,7 +85,7 @@
         "detail": "Monopatines eléctricos",
         "kind": "eskate",
         "owned": false,
-        "alphaStatus": "Preparado en la app para eskates con VESC (lecturas en directo, ajuste de transmisión y controles opcionales desde el teléfono) y tablas Backfire (lecturas en directo). Necesita pruebas en tablas reales.",
+        "alphaStatus": "Listo para eskates con VESC (lecturas en directo, ajuste de transmisión y controles opcionales desde el teléfono) y tablas Backfire (lecturas en directo). Necesita pruebas en tablas reales.",
         "libraryNote": "Tablas Tuya BLE y puentes FreeSK8 / Robogotchi."
       },
       {
@@ -93,7 +93,7 @@
         "detail": "Patinetes eléctricos",
         "kind": "scooter",
         "owned": false,
-        "alphaStatus": "La pantalla Ride está lista para lecturas en directo, sin cambios de ajustes por ahora. Buscamos riders que la prueben en sus propios patinetes.",
+        "alphaStatus": "Lecturas en directo listas en Ride, sin cambios de ajustes por ahora. Necesita pruebas en patinetes reales.",
         "libraryNote": "Xiaomi M365 Classic, Ninebot ES / Max G30 Classic, Zydtech / ePowerFun ePF-1, LENZOD y XBOT / LebiTEC Variant 3."
       },
       {
@@ -101,7 +101,7 @@
         "detail": "Bicicletas eléctricas de pedaleo",
         "kind": "ebike",
         "owned": false,
-        "alphaStatus": "La pantalla Ride está lista para lecturas en directo, sin cambios de ajustes por ahora. Buscamos riders que la prueben en sus propias bicicletas.",
+        "alphaStatus": "Lecturas en directo listas en Ride, sin cambios de ajustes por ahora. Necesita pruebas en bicicletas reales.",
         "libraryNote": "Sensores de ciclismo Bluetooth estándar (CSC, CPS, FTMS, BAS), Shimano STEPS / EW-EN100, Tenways CGO600, Mahle / ebikemotion, Bosch Smart System LDI, Fiido y Cowboy."
       },
       {
@@ -109,28 +109,28 @@
         "detail": "Motocicletas eléctricas",
         "kind": "emoto",
         "owned": false,
-        "alphaStatus": "La pantalla Ride está lista para lecturas en directo, sin cambios de ajustes por ahora. Buscamos riders que la prueben en sus propias motos eléctricas.",
+        "alphaStatus": "Lecturas en directo listas en Ride, sin cambios de ajustes por ahora. Necesita pruebas en motos eléctricas reales.",
         "libraryNote": "Stark VARG, Zero Motorcycles Gen3 BLE y controladores FarDriver / Nanjing."
       }
     ],
-    "link": "Ayuda a añadir o verificar soporte para tu PEV",
+    "link": "Consulta la compatibilidad o ayuda a probar tu PEV",
     "provisional": "Soporte provisional de solo lectura"
   },
   "featuresTag": "Ver funciones",
-  "featuresTitle": "Misma velocidad. Más pendiente.",
-  "featuresBody": "El velocímetro te dice a qué velocidad vas, pero no cuánto le cuesta al motor mantenerla. CutOut puede avisarte cuando te acerques al límite del controlador. Tú eliges con cuánto margen.",
+  "featuresTitle": "Tu margen, en directo.",
+  "featuresBody": "La velocidad solo cuenta parte de la historia en una subida o con viento de cara. CutOut reúne margen del motor, consumo, estado de la batería, ajustes, puntos de carga y registros sin conexión.",
   "features": [
     {
       "title": "Ride y Pack",
-      "body": "De un vistazo ves la velocidad y la batería que te queda. Consulta cuánta energía consumes por kilómetro o por milla y compara la subida con la vuelta a casa. Elige qué datos ver primero en cada vehículo."
+      "body": "Consulta velocidad, batería y consumo por kilómetro o milla de un vistazo, y compara la subida con la vuelta a casa. Elige qué datos ver primero en cada vehículo."
     },
     {
-      "title": "Rutas y puntos de carga",
-      "body": "Busca un enchufe que hayan usado otros riders y consulta el tipo de toma y las indicaciones de acceso antes de desviarte. Si añades un punto sin conexión, se sincroniza al recuperar la cobertura. En casa, repasa tu ruta en el mapa con colores según la velocidad y consulta los datos de cada tramo."
+      "title": "Rutas sin conexión y puntos de carga",
+      "body": "Cada recorrido se guarda en tu teléfono sin cobertura ni cuenta. Abre tus rutas para repasar el mapa por velocidad, las gráficas sincronizadas, el desnivel y los picos, con marcas claras donde faltó señal. Antes de desviarte, consulta enchufes añadidos por otros riders con tipo de toma y notas de acceso, y guarda puntos nuevos sin conexión para sincronizarlos después."
     },
     {
-      "title": "Ajusta tu vehículo en Tune",
-      "body": "Busca y modifica ajustes compatibles en monociclos LeaperKim (NOSFET), monociclos Begode (Gotway) y tablas VESC / Refloat: luces, pantalla, avisador, límites de velocidad y PWM, sensación de conducción y transmisión VESC."
+      "title": "Ajusta vehículos compatibles",
+      "body": "Cambia luces, pantalla, avisador, límites de velocidad y PWM, sensación de conducción y ajustes de transmisión VESC desde el teléfono en monociclos LeaperKim (NOSFET), Begode (Gotway) y montajes VESC / Refloat probados."
     }
   ],
   "capabilities": {
@@ -139,12 +139,12 @@
     "body": "Las funciones esenciales de conducción funcionan en local en tu teléfono para que la grabación, las alarmas y los indicadores sigan activos incluso sin cobertura.",
     "items": [
       {
-        "title": "Ride",
-        "body": "De un vistazo ves la velocidad y la batería que te queda. Consulta cuánta energía consumes por kilómetro o por milla y compara la subida con la vuelta a casa. Elige qué datos ver primero en cada vehículo."
+        "title": "Cockpit y margen en directo",
+        "body": "Consulta velocidad, batería, potencia y consumo por kilómetro o milla de un vistazo, y elige qué datos ver primero en cada vehículo. Configura alertas de sonido y vibración para el margen del motor (PWM), avisos del controlador y alertas de parada, y mantén la velocidad, el margen y la conexión visibles en la pantalla bloqueada o Dynamic Island del iPhone."
       },
       {
-        "title": "Mapas de celdas de BMS inteligente",
-        "body": "Revisa voltaje del paquete, corriente, temperaturas de la batería y cada grupo de celdas en Pack cuando el BMS de tu vehículo lo reporta. Si no hay datos de celdas o se desconoce su disposición, CutOut lo indica sin inventar cifras."
+        "title": "Batería y celdas",
+        "body": "Revisa voltaje del paquete, corriente, temperaturas y cada grupo de celdas en Pack cuando el BMS inteligente de tu vehículo envía esos datos. Si un paquete no comparte celdas o su distribución no se conoce, CutOut lo indica en lugar de inventar cifras."
       },
       {
         "title": "Alarmas en el teléfono y pantalla bloqueada",
@@ -171,18 +171,18 @@
     "items": [
       {
         "title": "iPhone (alfa en TestFlight)",
-        "status": "Solicitudes alfa abiertas",
-        "body": "Aplicación nativa para iPhone con Ride, Pack, Map, puntos de carga, Tune, Garaje, Música (Apple Music, Spotify, SoundCloud), luces RGB MELK, cámaras Wi-Fi FreedConn, Actividades en directo en pantalla bloqueada y Dynamic Island, y Capturas Bluetooth."
+        "status": "Solicitudes de invitación abiertas",
+        "body": "Ride, Pack, Map, carga, Tune, Garaje, indicadores en pantalla bloqueada y Dynamic Island, controles de música, luces MELK y herramientas para cámaras Wi-Fi FreedConn, todo guardado en tu teléfono."
       },
       {
         "title": "Android (ARM64, Android 13+)",
-        "status": "En desarrollo alfa activo",
-        "body": "Aplicación nativa para Android con las mismas funciones de Ride, Pack, Map, carga, Tune, Garaje, Música (controles multimedia de Android, Spotify, SoundCloud), iluminación MELK, cámaras Wi-Fi, alarmas en el teléfono y Capturas. Por ahora se compila desde el repositorio abierto mientras iPhone encabeza TestFlight."
+        "status": "Alfa en desarrollo activo",
+        "body": "Las mismas funciones de Ride, Pack, Map, carga, Tune, Garaje, alertas en el teléfono, controles de música (multimedia de Android, Spotify, SoundCloud), luces MELK y cámaras FreedConn. iPhone encabeza la ronda actual de TestFlight; las compilaciones de Android están disponibles en GitHub."
       },
       {
         "title": "Apple Watch, Wear OS y Garmin",
-        "status": "Apps de reloj en pruebas · verificación en relojes en curso",
-        "body": "Apps de reloj de solo lectura para Apple Watch (indicadores en directo, vista de carga y complicaciones de esfera), Wear OS (indicadores, alertas en muñeca, tarjeta y complicaciones) y Garmin Connect IQ (velocidad, batería, margen y avisos por vibración). Las pruebas en relojes reales vinculados siguen en curso."
+        "status": "Apps de reloj iniciales · pruebas en curso",
+        "body": "Apps de solo lectura que muestran en la muñeca las lecturas de tu teléfono vinculado: Apple Watch (indicadores, vista de carga y complicaciones), Wear OS (indicadores, alertas, tarjeta y complicaciones) y Garmin Connect IQ (velocidad, batería, margen y avisos por vibración). Las pruebas en relojes reales siguen en curso."
       }
     ]
   },
@@ -191,24 +191,24 @@
     "title": "Los controles que tu vehículo realmente admite.",
     "body": "Busca y ajusta las opciones compatibles en monociclos LeaperKim (NOSFET), monociclos Begode (Gotway) y tablas VESC / Refloat: luces, pantalla, avisador, límites de velocidad y PWM, sensación de conducción y configuración de transmisión VESC.",
     "points": [
-      "Agrupados en Límites, Conducción, Interfaz, Modos, Hardware y Batería con búsqueda rápida.",
-      "Confirmación previa al envío en ajustes delicados, indicando con claridad cuándo un cambio se ha enviado y cuándo lo ha confirmado el vehículo.",
+      "Organizado en Límites, Conducción, Interfaz, Modos, Hardware y Batería con búsqueda al instante.",
+      "Los ajustes delicados piden confirmación antes de enviarse y muestran cuándo los acepta realmente el vehículo.",
       "Incluye configuración de transmisión VESC y vista de depuración VESC para montajes Refloat y VESC.",
-      "Los controles visibles se adaptan al modelo y firmware conectados; los vehículos en modo de solo lectura solo muestran datos y nunca permiten cambios sin verificar."
+      "Los controles se adaptan a tu modelo y firmware; los vehículos de solo lectura muestran datos y nunca envían cambios sin verificar."
     ]
   },
   "accessories": [
     {
-      "tag": "Luces RGB por Bluetooth",
+      "tag": "Luces RGB Bluetooth",
       "title": "Controla la iluminación RGB externa.",
-      "body": "Empareja controladores RGB Bluetooth MELK compatibles (como los kits de tiras LED MELK-OC21) por vehículo. Controla encendido, color RGB fijo, brillo, patrones integrados, velocidad, modos con micrófono del controlador y temporizadores, y guarda preajustes con nombre. El objetivo es admitir todos los controladores RGB Bluetooth sin cifrado.",
+      "body": "Vincula controladores de tiras LED RGB Bluetooth MELK compatibles (como los kits MELK-OC21) por vehículo. Elige colores fijos, brillo, patrones integrados, velocidad, temporizadores, modos que reaccionan al micrófono del propio controlador y preajustes con nombre.",
       "preview": "Iluminación RGB externa y preajustes",
       "link": "Ver luces compatibles"
     },
     {
       "tag": "Cámaras Wi-Fi",
       "title": "Vista previa y control de cámaras Wi-Fi.",
-      "body": "Conéctate por Wi-Fi local a una FreedConn R3 Pro (firmware R3V1) para ver la imagen en directo, iniciar o detener la grabación, hacer fotos, explorar clips guardados y descargar vídeos al teléfono cuando el firmware lo admita. Otras cámaras Novatek siguen siendo candidatas sin confirmar.",
+      "body": "Conéctate por Wi-Fi local a una FreedConn R3 Pro (firmware R3V1) para ver la imagen en directo, explorar clips guardados y descargar vídeos al teléfono; el control de grabación y fotos depende del firmware de la cámara. Otros modelos siguen sin confirmar.",
       "preview": "Vista previa, controles y archivos de la cámara",
       "link": "Ver cámaras compatibles"
     }
@@ -216,7 +216,7 @@
   "soundtrack": {
     "tag": "Música e historial musical",
     "title": "Controla tu música y guarda qué escuchabas.",
-    "body": "Controla Apple Music (iOS), Spotify, SoundCloud o sesiones multimedia de Android sin salir de CutOut. Aparte, puedes activar el historial musical para guardar títulos, artistas y marcas de tiempo junto a tus recorridos en el teléfono. CutOut guarda solo metadatos de las pistas: nunca audio, micrófono ni luces sincronizadas con la música.",
+    "body": "Controla Apple Music (iOS), Spotify, SoundCloud o la reproducción multimedia de Android sin salir de CutOut. Si quieres, activa el historial musical del recorrido (desactivado por defecto) para guardar títulos, artistas y marcas de tiempo junto a cada salida en tu teléfono: solo datos de la pista, nunca audio ni micrófono.",
     "preview": "Canciones de un recorrido guardado",
     "privacyNote": "El historial musical viene desactivado por defecto, se queda en tu teléfono, nunca se adjunta a capturas Bluetooth de diagnóstico y se puede borrar, incluida una acción específica para desconectar Spotify y eliminar su historial."
   },
@@ -238,7 +238,7 @@
   "roadmap": {
     "tag": "Hoja de ruta",
     "title": "Lo que estamos construyendo",
-    "body": "Más allá de la alfa actual, trabajamos en rutas sin conexión, repeticiones de recorridos, verificación de más vehículos y un espacio opcional de Comunidad para clubes y grupos locales. Ninguna de estas funciones tiene fecha de lanzamiento.",
+    "body": "Previsto después de la alfa actual: rutas paso a paso sin conexión, repeticiones de recorridos, verificación de más vehículos y un espacio opcional de Comunidad para grupos y clubes locales. Ninguna de estas funciones tiene fecha de lanzamiento.",
     "items": [
       {
         "title": "Planificación de rutas, GPX y guía paso a paso",
@@ -302,7 +302,7 @@
   },
   "cta": "Lleva CutOut en tu próximo recorrido.",
   "footer": {
-    "description": "Aplicación y bibliotecas de protocolos de código abierto para vehículos eléctricos personales.",
+    "description": "App para vehículos eléctricos personales, pensada para funcionar sin conexión.",
     "privacy": "Privacidad",
     "signupPrivacy": "Privacidad del registro",
     "built": "Desarrollada con la comunidad de PEV."
@@ -525,9 +525,9 @@
   },
   "openSource": {
     "tag": "Código abierto",
-    "title": "Desarrolla sobre las bibliotecas compartidas.",
-    "body": "Los protocolos PEV limpios, las bibliotecas principales en Rust y los enlaces móviles para Swift y Kotlin son de código abierto para que otros desarrolladores y riders puedan revisarlos, ampliarlos o crear sus propias herramientas.",
-    "link": "Sobre el proyecto"
+    "title": "Sin cuentas obligatorias. Sin caja negra.",
+    "body": "CutOut funciona sin conexión en tu teléfono y mantiene su código abierto en GitHub. Puedes comprobar cómo se tratan tus recorridos, conservar tu historial en el dispositivo y, si creas herramientas para PEV, revisar o reutilizar el código directamente.",
+    "link": "Sobre CutOut"
   },
   "about": {
     "title": "Herramientas abiertas\npara riders de PEV.",
