@@ -2,7 +2,7 @@
 
 ## Unlisted mobile downloads
 
-`downloads/index.html` is the source for the standalone `/downloads/` page. It is not part of the public website router and must not be added to the homepage or site navigation. The Nginx host serves `/var/lib/cutout-downloads/` directly; stage this page there as `index.html` alongside `cutout-alpha.apk`. The page includes `noindex, nofollow` metadata and English/Spanish copy.
+`downloads/index.html` is the source for the standalone `/downloads/` page. It is not part of the public website router and must not be added to the homepage or site navigation. On Tina, stage this page at `/var/lib/cutout-downloads/index.html` alongside `cutout-alpha.apk`. `/download` redirects to `/downloads/`; the HTML page must be served as a page, and only `/downloads/cutout-alpha.apk` is an attachment. The page includes `noindex, nofollow` metadata and English/Spanish copy.
 
 The Android link expects the ARM64 alpha APK at `cutout-alpha.apk` in that directory. The iOS button opens the current TestFlight invitation. Keep the install warnings and FarDriver/Bluetooth Captures instructions aligned with the APK being shared.
 
