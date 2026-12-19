@@ -30,7 +30,7 @@
     <string name="speed_unit">mph</string>
     <string name="speed_unit_metric">km/h</string>
     <string name="battery">Battery</string>
-    <string name="estimated_battery">Est. Battery</string>
+    <string name="estimated_battery">Est. battery</string>
     <string name="voltage">Pack</string>
     <string name="power">Power</string>
     <string name="pwm_headroom">PWM headroom</string>

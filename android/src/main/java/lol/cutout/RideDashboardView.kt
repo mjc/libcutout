@@ -1557,6 +1557,7 @@ class RideDashboardView(
             return
         }
 
+        root.setPadding(0, 0, 0, 0)
         createHorizonSurface(root, header, landscape, isDemo, palette)
     }
 
@@ -1757,11 +1758,12 @@ class RideDashboardView(
                 background = backdrop
                 minimumHeight = ui.dp(295)
             }.also { horizonHeroContainer = it }
+            val headerTop = horizonTopInsetPx + (12f * sy).roundToInt()
             horizonHeaderView = header
             heroContainer.addView(
                 header,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(44), Gravity.TOP).apply {
-                    topMargin = horizonTopInsetPx + (12f * sy).roundToInt()
+                    topMargin = headerTop
                 },
             )
             val maxSpeedWidth = (effectiveWidth - ui.dp(24)).coerceAtLeast(ui.dp(140))
@@ -1770,10 +1772,16 @@ class RideDashboardView(
                 .coerceIn(96, 154)
             val speedBlock = horizonSpeedBlock(maxTextWidthPx = maxSpeedWidth, maxPointSizeSp = speedPointSizeSp)
                 .also { horizonSpeedContainerView = it }
+            val demoBannerTop = headerTop + ui.dp(46)
+            val speedTop = if (isDemo) {
+                maxOf(horizonTopInsetPx + (108f * sy).roundToInt(), demoBannerTop + ui.dp(44))
+            } else {
+                horizonTopInsetPx + (62f * sy).roundToInt()
+            }
             heroContainer.addView(
                 speedBlock,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
-                    topMargin = horizonTopInsetPx + ((if (isDemo) 108f else 62f) * sy).roundToInt()
+                    topMargin = speedTop
                 },
             )
             if (isDemo) {
@@ -1782,7 +1790,7 @@ class RideDashboardView(
                     FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
                         leftMargin = ui.dp(16)
                         rightMargin = ui.dp(16)
-                        topMargin = horizonTopInsetPx + ui.dp(56)
+                        topMargin = demoBannerTop
                     },
                 )
             }
@@ -1829,16 +1837,28 @@ class RideDashboardView(
                 changed = true
             }
         }
+        val headerTop = horizonTopInsetPx + (12f * sy).roundToInt()
         (horizonHeaderView?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-            val targetTop = horizonTopInsetPx + (12f * sy).roundToInt()
-            if (params.topMargin != targetTop) {
-                params.topMargin = targetTop
+            if (params.topMargin != headerTop) {
+                params.topMargin = headerTop
                 horizonHeaderView?.layoutParams = params
                 changed = true
             }
         }
+        val demoBannerTop = headerTop + ui.dp(46)
+        (demoBannerView?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
+            if (params.topMargin != demoBannerTop) {
+                params.topMargin = demoBannerTop
+                demoBannerView?.layoutParams = params
+                changed = true
+            }
+        }
         (horizonSpeedContainerView?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-            val targetTop = horizonTopInsetPx + ((if (isDemo) 108f else 62f) * sy).roundToInt()
+            val targetTop = if (isDemo) {
+                maxOf(horizonTopInsetPx + (108f * sy).roundToInt(), demoBannerTop + ui.dp(44))
+            } else {
+                horizonTopInsetPx + (62f * sy).roundToInt()
+            }
             if (params.topMargin != targetTop) {
                 params.topMargin = targetTop
                 horizonSpeedContainerView?.layoutParams = params

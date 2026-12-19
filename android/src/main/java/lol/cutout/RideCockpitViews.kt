@@ -2481,7 +2481,7 @@ internal class HorizonBatteryView(
         gravity = Gravity.END or Gravity.BOTTOM
         includeFontPadding = false
         maxLines = 1
-        setSingleLine(true)
+        setHorizontallyScrolling(false)
         setAutoSizeTextTypeUniformWithConfiguration(24, 51, 1, TypedValue.COMPLEX_UNIT_SP)
     }
     private val trackView = BatteryTrackView(context)
@@ -2593,7 +2593,7 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
         gravity = Gravity.START or Gravity.BOTTOM
         includeFontPadding = false
         maxLines = 1
-        setSingleLine(true)
+        setHorizontallyScrolling(false)
         setAutoSizeTextTypeUniformWithConfiguration(24, 51, 1, TypedValue.COMPLEX_UNIT_SP)
     }
     private val track = HeadroomTrack(context)
@@ -2898,7 +2898,7 @@ class CockpitSessionStripView(context: Context) : LinearLayout(context) {
                 fontFeatureSettings = "tnum"
                 gravity = Gravity.CENTER
                 maxLines = 1
-                setSingleLine(true)
+                setHorizontallyScrolling(false)
                 setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, TypedValue.COMPLEX_UNIT_SP)
                 includeFontPadding = false
             }
