@@ -336,15 +336,16 @@ impl MobileFakeDemoDevice {
 
         let mut step =
             ingest_telemetry_for_frame(&self.session_state, &inner, &frame, monotonic_ms, false);
-        if inner.profile == DemoVehicleProfile::ElectricUnicycle
-            && step.result.error.is_none()
+        if step.result.error.is_none()
             && step.telemetry.speed_observed_at_ms
                 == Some(MobileMonotonicMillisDto {
                     milliseconds: monotonic_ms,
                 })
         {
-            // Veteran reports current magnitude without a reliable polarity. The simulator
-            // owns the signed direction, so use it for this successfully ingested demo sample.
+            // Protocol frames can expose battery-current magnitude without reliable polarity,
+            // and VESC frames do not carry a separately decoded power value. The simulator
+            // owns both signed current and power, so supplement this successfully ingested demo
+            // sample with the values from the same frame and observation time.
             let at = MobileMonotonicMillisDto {
                 milliseconds: monotonic_ms,
             };
@@ -1835,6 +1836,204 @@ mod tests {
                 .connection
                 .readiness,
             MobileConnectionReadinessDto::Verified
+        );
+    }
+
+    #[test]
+    fn eskate_draw_coast_regen_and_dropout_keep_typed_current_power_and_clocks() {
+        // The demo loop schedules draw at 10,000 ms, coast at 45,000 ms, regen at
+        // 52,000 ms, and resumed draw from 55,000 ms.
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricSkateboard);
+
+        let draw = device.step(10_000, 200);
+        let draw_at = Some(MobileMonotonicMillisDto {
+            milliseconds: device.monotonic_ms(),
+        });
+        let draw_current = draw
+            .telemetry
+            .battery_current
+            .expect("draw step should decode battery current")
+            .value;
+        assert!(
+            matches!(draw_current, BatteryCurrent::CurrentOut { milliamps } if milliamps > 0),
+            "draw must decode as outgoing current, got {draw_current:?}"
+        );
+        let draw_power = draw
+            .telemetry
+            .power
+            .expect("draw step should decode signed power")
+            .value
+            .value;
+        assert!(
+            draw_power > 0,
+            "draw power must be positive, got {draw_power}"
+        );
+        assert_eq!(
+            draw.telemetry.battery_current_observed_at_ms, draw_at,
+            "draw current observation should use the step timestamp"
+        );
+        assert_eq!(
+            draw.telemetry.power_observed_at_ms, draw_at,
+            "draw power observation should use the step timestamp"
+        );
+
+        let coast = device.step(45_000, 200);
+        let coast_at = Some(MobileMonotonicMillisDto {
+            milliseconds: device.monotonic_ms(),
+        });
+        assert_eq!(
+            coast
+                .telemetry
+                .battery_current
+                .expect("coast step should decode battery current")
+                .value,
+            BatteryCurrent::Zero,
+            "coast must decode as zero current, not missing data"
+        );
+        assert_eq!(
+            coast
+                .telemetry
+                .power
+                .expect("coast step should decode measured zero power")
+                .value
+                .value,
+            0,
+            "coast must decode as measured zero power"
+        );
+        assert_eq!(
+            coast.telemetry.battery_current_observed_at_ms, coast_at,
+            "coast current observation should use the step timestamp"
+        );
+        assert_eq!(
+            coast.telemetry.power_observed_at_ms, coast_at,
+            "coast power observation should use the step timestamp"
+        );
+
+        let regen = device.step(52_000, 200);
+        let regen_at = Some(MobileMonotonicMillisDto {
+            milliseconds: device.monotonic_ms(),
+        });
+        let regen_current = regen
+            .telemetry
+            .battery_current
+            .expect("regen step should decode battery current")
+            .value;
+        assert!(
+            matches!(regen_current, BatteryCurrent::CurrentIn { milliamps } if milliamps > 0),
+            "regen must decode as incoming current, got {regen_current:?}"
+        );
+        let regen_power = regen
+            .telemetry
+            .power
+            .expect("regen step should decode signed power")
+            .value
+            .value;
+        assert!(
+            regen_power < 0,
+            "regen power must be negative, got {regen_power}"
+        );
+        assert_eq!(
+            regen.telemetry.battery_current_observed_at_ms, regen_at,
+            "regen current observation should use the step timestamp"
+        );
+        assert_eq!(
+            regen.telemetry.power_observed_at_ms, regen_at,
+            "regen power observation should use the step timestamp"
+        );
+
+        let resumed = device.step(55_500, 200);
+        let resumed_at = Some(MobileMonotonicMillisDto {
+            milliseconds: device.monotonic_ms(),
+        });
+        let resumed_current = resumed
+            .telemetry
+            .battery_current
+            .expect("resumed draw step should decode battery current")
+            .value;
+        assert!(
+            matches!(resumed_current, BatteryCurrent::CurrentOut { milliamps } if milliamps > 0),
+            "resumed draw must decode as outgoing current, got {resumed_current:?}"
+        );
+        let resumed_power = resumed
+            .telemetry
+            .power
+            .expect("resumed draw step should decode signed power")
+            .value
+            .value;
+        assert!(
+            resumed_power > 0,
+            "resumed draw power must be positive, got {resumed_power}"
+        );
+        assert_eq!(
+            resumed.telemetry.battery_current_observed_at_ms, resumed_at,
+            "resumed draw current observation should use the step timestamp"
+        );
+        assert_eq!(
+            resumed.telemetry.power_observed_at_ms, resumed_at,
+            "resumed draw power observation should use the step timestamp"
+        );
+
+        // A tick inside a dropout must retain the last measured current/power and their clocks.
+        device.inject_dropout(58_000, 2_000);
+        let dropout = device.step(58_000, 200);
+        let dropout_at = Some(MobileMonotonicMillisDto {
+            milliseconds: device.monotonic_ms(),
+        });
+        assert_eq!(
+            dropout
+                .telemetry
+                .battery_current
+                .map(|current| current.value),
+            Some(resumed_current),
+            "dropout must retain the last measured battery current"
+        );
+        assert_eq!(
+            dropout.telemetry.power.map(|power| power.value.value),
+            Some(resumed_power),
+            "dropout must retain the last measured power"
+        );
+        assert_eq!(
+            dropout.telemetry.battery_current_observed_at_ms, resumed_at,
+            "dropout must not refresh the battery-current clock"
+        );
+        assert_eq!(
+            dropout.telemetry.power_observed_at_ms, resumed_at,
+            "dropout must not refresh the power clock"
+        );
+        assert_ne!(dropout.telemetry.battery_current_observed_at_ms, dropout_at);
+        assert_ne!(dropout.telemetry.power_observed_at_ms, dropout_at);
+
+        // The first real frame after the dropout window refreshes both clocks.
+        let recovered = device.step(60_000, 200);
+        let recovered_at = Some(MobileMonotonicMillisDto {
+            milliseconds: device.monotonic_ms(),
+        });
+        let recovered_current = recovered
+            .telemetry
+            .battery_current
+            .expect("recovered step should decode battery current")
+            .value;
+        assert!(
+            matches!(recovered_current, BatteryCurrent::CurrentOut { milliamps } if milliamps > 0),
+            "recovery draw must decode as outgoing current, got {recovered_current:?}"
+        );
+        let recovered_power = recovered
+            .telemetry
+            .power
+            .expect("recovered step should decode signed power")
+            .value
+            .value;
+        assert!(
+            recovered_power > 0,
+            "recovery draw power must be positive, got {recovered_power}"
+        );
+        assert_eq!(
+            recovered.telemetry.battery_current_observed_at_ms, recovered_at,
+            "recovery should refresh the battery-current clock"
+        );
+        assert_eq!(
+            recovered.telemetry.power_observed_at_ms, recovered_at,
+            "recovery should refresh the power clock"
         );
     }
 }
