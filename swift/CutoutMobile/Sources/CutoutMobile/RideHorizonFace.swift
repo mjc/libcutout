@@ -2617,7 +2617,7 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 ellipseIn: CGRect(
                                     x: center.x - radius, y: center.y - radius,
                                     width: radius * 2, height: radius * 2))
-                            let markerStroke = active ? cream : RideHorizonSceneColors.mutedInk
+                            let markerStroke = active ? cream : RideHorizonTheme.mutedInk
                             context.fill(
                                 circle,
                                 with: .color(
