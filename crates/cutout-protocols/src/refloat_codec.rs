@@ -475,6 +475,7 @@ impl RefloatMaskedRealtimeData {
                     refloat_ride_warning(self.sat, self.beep_reason)
                 }
             }),
+            refloat_fault_code: refloat_fault_code_update(has_state, self.fatal_error, None),
             ride_stop_reason: has_state.then_some(stop_reason),
             footpad: {
                 let contact = self.footpad_state.map(|state| FootpadContactObservation {
@@ -743,11 +744,11 @@ impl RefloatRealtimeData {
             } else {
                 refloat_ride_warning(self.sat, self.beep_reason)
             }),
-            refloat_fault_code: self
-                .firmware_fault_code
-                .map_or(cutout_core::TelemetryFieldUpdate::Unchanged, |raw_code| {
-                    cutout_core::TelemetryFieldUpdate::Set(raw_code)
-                }),
+            refloat_fault_code: refloat_fault_code_update(
+                true,
+                self.fatal_error,
+                self.firmware_fault_code,
+            ),
             ride_stop_reason: Some(stop_reason),
             footpad: Some(FootpadTelemetryPatch {
                 contact: Some(FootpadContactObservation {
@@ -815,6 +816,18 @@ const fn refloat_operating_mode(package_mode: u8, darkride: bool) -> RideOperati
         1 => RideOperatingMode::Handtest,
         2 => RideOperatingMode::Flywheel,
         _ => RideOperatingMode::Unknown,
+    }
+}
+
+fn refloat_fault_code_update(
+    state_observed: bool,
+    fatal_error: Option<RefloatFatalError>,
+    fault_code: Option<u8>,
+) -> cutout_core::TelemetryFieldUpdate<u8> {
+    match (state_observed, fatal_error, fault_code) {
+        (_, _, Some(raw_code)) => cutout_core::TelemetryFieldUpdate::Set(raw_code),
+        (true, None, None) => cutout_core::TelemetryFieldUpdate::Invalid,
+        (false, _, None) | (true, Some(_), None) => cutout_core::TelemetryFieldUpdate::Unchanged,
     }
 }
 
@@ -2542,6 +2555,115 @@ mod tests {
             active_alert_mask_high: None,
             firmware_fault_code: None,
         }
+    }
+
+    fn masked_realtime_data_fixture() -> RefloatMaskedRealtimeData {
+        RefloatMaskedRealtimeData {
+            control_flags: 0,
+            mask1: REFLOAT_RT_MASK1_STATE_FLAGS,
+            mask2: 0,
+            time_ticks: 0,
+            extra_flags: Some(0),
+            package_state: Some(3),
+            package_mode: Some(0),
+            footpad_state: Some(3),
+            charging: false,
+            fatal_error: None,
+            darkride: false,
+            wheelslip: false,
+            stop_condition: 0,
+            sat: 0,
+            beep_reason: 0,
+            speed_kmh: None,
+            current: None,
+            filt_current: None,
+            duty_cycle: None,
+            batt_voltage: None,
+            batt_current: None,
+            battery_soc: None,
+            mosfet_temp: None,
+            motor_temp: None,
+            pitch: None,
+            balance_pitch: None,
+            roll: None,
+            adc_left: None,
+            adc_right: None,
+            odometer_metres: None,
+            distance_abs_metres: None,
+        }
+    }
+
+    #[test]
+    fn realtime_state_clears_refloat_fault_code_only_when_fatal_state_is_clear() {
+        use cutout_core::{TelemetryFieldUpdate, TelemetrySnapshot};
+
+        let mut snapshot = TelemetrySnapshot::default();
+        let fault = parse_all_data(&[REFLOAT_ALLDATA_FAULT_MARKER, 0x35])
+            .expect("fault all-data decodes")
+            .to_delta(MonotonicTimestamp::from_milliseconds(1), false);
+        assert_eq!(fault.refloat_fault_code, TelemetryFieldUpdate::Set(0x35));
+        snapshot.apply_delta(fault);
+        assert_eq!(snapshot.refloat_fault_code(), Some(0x35));
+
+        let masked = masked_realtime_data_fixture();
+        let healthy_masked = masked.to_delta(MonotonicTimestamp::from_milliseconds(2), false);
+        assert_eq!(healthy_masked.refloat_warning, Some(RideWarning::None));
+        assert_eq!(
+            healthy_masked.refloat_fault_code,
+            TelemetryFieldUpdate::Invalid
+        );
+        snapshot.apply_delta(healthy_masked);
+        assert_eq!(snapshot.refloat_fault_code(), None);
+
+        let fault = TelemetryFieldUpdate::Set(0x42);
+        snapshot.apply_delta(TelemetryDelta {
+            refloat_warning: Some(RideWarning::Error),
+            refloat_fault_code: fault,
+            ..TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(3))
+        });
+        let mut active_masked = masked;
+        active_masked.fatal_error = Some(RefloatFatalError::FirmwareFault);
+        let active_masked = active_masked.to_delta(MonotonicTimestamp::from_milliseconds(4), false);
+        assert_eq!(
+            active_masked.refloat_fault_code,
+            TelemetryFieldUpdate::Unchanged
+        );
+        snapshot.apply_delta(active_masked);
+        assert_eq!(snapshot.refloat_fault_code(), Some(0x42));
+
+        let mut regular = realtime_data_fixture();
+        regular.fatal_error = Some(RefloatFatalError::FirmwareFault);
+        regular.firmware_fault_code = Some(0x51);
+        let active_regular = regular.to_delta(MonotonicTimestamp::from_milliseconds(5), false);
+        assert_eq!(
+            active_regular.refloat_fault_code,
+            TelemetryFieldUpdate::Set(0x51)
+        );
+        snapshot.apply_delta(active_regular);
+        assert_eq!(snapshot.refloat_fault_code(), Some(0x51));
+
+        regular.fatal_error = None;
+        regular.firmware_fault_code = None;
+        let healthy_regular = regular.to_delta(MonotonicTimestamp::from_milliseconds(6), false);
+        assert_eq!(
+            healthy_regular.refloat_fault_code,
+            TelemetryFieldUpdate::Invalid
+        );
+        snapshot.apply_delta(healthy_regular);
+        assert_eq!(snapshot.refloat_fault_code(), None);
+
+        regular.fatal_error = Some(RefloatFatalError::FirmwareFault);
+        let active_regular = regular.to_delta(MonotonicTimestamp::from_milliseconds(7), false);
+        assert_eq!(
+            active_regular.refloat_fault_code,
+            TelemetryFieldUpdate::Unchanged
+        );
+        snapshot.apply_delta(TelemetryDelta {
+            refloat_fault_code: TelemetryFieldUpdate::Set(0x61),
+            ..TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(8))
+        });
+        snapshot.apply_delta(active_regular);
+        assert_eq!(snapshot.refloat_fault_code(), Some(0x61));
     }
 
     #[test]

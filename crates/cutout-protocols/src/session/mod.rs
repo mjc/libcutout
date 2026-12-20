@@ -1,4 +1,4 @@
-use arrayvec::ArrayVec;
+use arrayvec::{ArrayString, ArrayVec};
 use core::{fmt, marker::PhantomData};
 use cutout_core::{
     BATTERY_TEMPERATURE_VALUES_PER_PAGE, BatteryCurrent, BatteryCurrentPolarity, BatteryInfo,
@@ -823,6 +823,119 @@ enum VescUserDrivetrain {
     Replay(cutout_core::VescDrivetrain),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct VescFirmwareVersion {
+    major: u8,
+    minor: u8,
+}
+
+impl VescFirmwareVersion {
+    const fn as_tuple(self) -> (u8, u8) {
+        (self.major, self.minor)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum FirmwareBuildEvidence<T> {
+    NotReported,
+    Reported(T),
+}
+
+impl<T: PartialEq> FirmwareBuildEvidence<T> {
+    fn conflicts_with(&self, incoming: &Self) -> bool {
+        match (self, incoming) {
+            (Self::Reported(previous), Self::Reported(next)) => previous != next,
+            (Self::NotReported, Self::NotReported)
+            | (Self::NotReported, Self::Reported(_))
+            | (Self::Reported(_), Self::NotReported) => false,
+        }
+    }
+}
+
+impl<T: Clone> FirmwareBuildEvidence<T> {
+    fn incorporate(&mut self, incoming: &Self) {
+        if let Self::Reported(value) = incoming {
+            *self = Self::Reported(value.clone());
+        }
+    }
+}
+
+/// Firmware identity retains optional build facts without treating omitted fields as changes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct VescFirmwareIdentity {
+    version: VescFirmwareVersion,
+    test_version: FirmwareBuildEvidence<u8>,
+    commit_hash: FirmwareBuildEvidence<ArrayString<{ crate::VESC_MAX_HASH_LEN }>>,
+    user_commit_hash: FirmwareBuildEvidence<ArrayString<{ crate::VESC_MAX_HASH_LEN }>>,
+}
+
+impl VescFirmwareIdentity {
+    fn from_reply(reply: &VescReadOnlyReply) -> Option<Self> {
+        let VescReadOnlyReply::FirmwareInfo {
+            major,
+            minor,
+            build,
+        } = reply
+        else {
+            return None;
+        };
+
+        // Preserve each field's wire presence: an omitted value cannot replace this identity,
+        // while an explicitly reported zero or empty hash remains comparable evidence.
+        Some(Self {
+            version: VescFirmwareVersion {
+                major: *major,
+                minor: *minor,
+            },
+            test_version: build.test_version_number.map_or(
+                FirmwareBuildEvidence::NotReported,
+                FirmwareBuildEvidence::Reported,
+            ),
+            commit_hash: build.commit_hash.clone().map_or(
+                FirmwareBuildEvidence::NotReported,
+                FirmwareBuildEvidence::Reported,
+            ),
+            user_commit_hash: build.user_commit_hash.clone().map_or(
+                FirmwareBuildEvidence::NotReported,
+                FirmwareBuildEvidence::Reported,
+            ),
+        })
+    }
+
+    fn conflicts_with(&self, incoming: &Self) -> bool {
+        self.version != incoming.version
+            || self.test_version.conflicts_with(&incoming.test_version)
+            || self.commit_hash.conflicts_with(&incoming.commit_hash)
+            || self
+                .user_commit_hash
+                .conflicts_with(&incoming.user_commit_hash)
+    }
+
+    fn incorporate(&mut self, incoming: &Self) {
+        self.test_version.incorporate(&incoming.test_version);
+        self.commit_hash.incorporate(&incoming.commit_hash);
+        self.user_commit_hash
+            .incorporate(&incoming.user_commit_hash);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum VescIdentityTransition {
+    NotObserved,
+    FirstObservation,
+    SameIdentity,
+    Replacement,
+}
+
+impl VescIdentityTransition {
+    const fn replaces_current(self) -> bool {
+        match self {
+            Self::Replacement => true,
+            Self::NotObserved | Self::FirstObservation | Self::SameIdentity => false,
+        }
+    }
+}
+
 /// Generic VESC notification decoder for read-only UART replies.
 #[allow(
     clippy::struct_excessive_bools,
@@ -864,7 +977,7 @@ pub struct VescNotificationDecoder {
     )>,
     motor_settings_generation: u64,
     app_settings_generation: u64,
-    firmware_version: Option<(u8, u8)>,
+    firmware_identity: Option<VescFirmwareIdentity>,
     controller_id: Option<u8>,
     refloat_stream_pending: bool,
     refloat_provisional_active: bool,
@@ -932,7 +1045,7 @@ impl VescNotificationDecoder {
             app_settings: None,
             motor_settings_generation: 0,
             app_settings_generation: 0,
-            firmware_version: None,
+            firmware_identity: None,
             controller_id: None,
             refloat_stream_pending: false,
             refloat_provisional_active: false,
@@ -1156,7 +1269,7 @@ impl ReadOnlyNotificationDecoder for VescNotificationDecoder {
         self.app_settings = None;
         self.motor_settings_generation = 0;
         self.app_settings_generation = 0;
-        self.firmware_version = None;
+        self.firmware_identity = None;
         self.controller_id = None;
         self.refloat_provisional_active = false;
         self.learned_board_profile = None;
@@ -1838,18 +1951,36 @@ impl VescNotificationDecoder {
         };
     }
 
-    fn replaces_current_identity(&self, reply: &VescReadOnlyReply) -> bool {
+    fn identity_transition(&self, reply: &VescReadOnlyReply) -> VescIdentityTransition {
         match reply {
-            VescReadOnlyReply::FirmwareInfo { major, minor, .. } => self
-                .firmware_version
-                .is_some_and(|version| version != (*major, *minor)),
+            VescReadOnlyReply::FirmwareInfo { .. } => {
+                let Some(incoming) = VescFirmwareIdentity::from_reply(reply) else {
+                    return VescIdentityTransition::NotObserved;
+                };
+                self.firmware_identity.as_ref().map_or(
+                    VescIdentityTransition::FirstObservation,
+                    |previous| {
+                        if previous.conflicts_with(&incoming) {
+                            VescIdentityTransition::Replacement
+                        } else {
+                            VescIdentityTransition::SameIdentity
+                        }
+                    },
+                )
+            }
             VescReadOnlyReply::Values(values)
                 if values
                     .present_fields
                     .contains(VescValuesMask::CONTROLLER_ID) =>
             {
                 self.controller_id
-                    .is_some_and(|previous| previous != values.controller_id.get())
+                    .map_or(VescIdentityTransition::FirstObservation, |previous| {
+                        if previous != values.controller_id.get() {
+                            VescIdentityTransition::Replacement
+                        } else {
+                            VescIdentityTransition::SameIdentity
+                        }
+                    })
             }
             VescReadOnlyReply::Values(_)
             | VescReadOnlyReply::MotorConfig(_)
@@ -1859,11 +1990,16 @@ impl VescNotificationDecoder {
             | VescReadOnlyReply::AppConfig(_)
             | VescReadOnlyReply::CustomConfig { .. }
             | VescReadOnlyReply::ConfigurationStored
-            | VescReadOnlyReply::CustomConfigDispatched => false,
+            | VescReadOnlyReply::CustomConfigDispatched => VescIdentityTransition::NotObserved,
         }
     }
 
-    fn observe_vesc_reply(&mut self, reply: &VescReadOnlyReply, monotonic_ms: MonotonicTimestamp) {
+    fn observe_vesc_reply(
+        &mut self,
+        reply: &VescReadOnlyReply,
+        monotonic_ms: MonotonicTimestamp,
+    ) -> VescIdentityTransition {
+        let identity_transition = self.identity_transition(reply);
         match reply {
             VescReadOnlyReply::MotorConfig(config) => {
                 self.motor_configuration = Some(config.configuration());
@@ -1896,11 +2032,8 @@ impl VescNotificationDecoder {
                         Some(VescBoardProfile::from_speed_geometry(*geometry));
                 }
             }
-            VescReadOnlyReply::FirmwareInfo { major, minor, .. } => {
-                if self
-                    .firmware_version
-                    .is_some_and(|version| version != (*major, *minor))
-                {
+            VescReadOnlyReply::FirmwareInfo { .. } => {
+                if identity_transition.replaces_current() {
                     self.refloat_package = None;
                     self.refloat_package_is_compatible = None;
                     self.refloat_config = None;
@@ -1919,7 +2052,17 @@ impl VescNotificationDecoder {
                     // telemetry already received from this controller.
                     self.controller_id = None;
                 }
-                self.firmware_version = Some((*major, *minor));
+                if let Some(incoming) = VescFirmwareIdentity::from_reply(reply) {
+                    if identity_transition == VescIdentityTransition::SameIdentity {
+                        if let Some(previous) = &mut self.firmware_identity {
+                            previous.incorporate(&incoming);
+                        } else {
+                            self.firmware_identity = Some(incoming);
+                        }
+                    } else {
+                        self.firmware_identity = Some(incoming);
+                    }
+                }
             }
             VescReadOnlyReply::Values(values) => {
                 if values
@@ -1927,7 +2070,7 @@ impl VescNotificationDecoder {
                     .contains(VescValuesMask::CONTROLLER_ID)
                 {
                     let id = values.controller_id.get();
-                    if self.controller_id.is_some_and(|previous| previous != id) {
+                    if identity_transition.replaces_current() {
                         self.refloat_package = None;
                         self.refloat_config = None;
                         self.refloat_masked_replies = 0;
@@ -1942,7 +2085,7 @@ impl VescNotificationDecoder {
                         self.retire_application_query_for_identity_replacement();
                         // The next firmware reply belongs to this replacement. Do not compare
                         // it with the previous controller's firmware baseline.
-                        self.firmware_version = None;
+                        self.firmware_identity = None;
                     }
                     self.controller_id = Some(id);
                 }
@@ -1967,6 +2110,7 @@ impl VescNotificationDecoder {
             | VescReadOnlyReply::CustomConfigDispatched
             | VescReadOnlyReply::Stats(_) => {}
         }
+        identity_transition
     }
 
     #[allow(
@@ -2000,9 +2144,8 @@ impl VescNotificationDecoder {
                     });
                 for reply in &replies {
                     let battery_profile = self.battery_estimation_profile();
-                    let identity_replaced = self.replaces_current_identity(reply);
-                    self.observe_vesc_reply(reply, monotonic_ms);
-                    if identity_replaced {
+                    let identity_transition = self.observe_vesc_reply(reply, monotonic_ms);
+                    if identity_transition.replaces_current() {
                         output.push(SessionOutput::Event(DeviceEvent::Telemetry(
                             cutout_core::TelemetryDelta {
                                 ride_warning: Some(cutout_core::RideWarning::None),
@@ -2147,13 +2290,15 @@ fn push_vesc_reply(
         VescReadOnlyReply::FirmwareInfo {
             major,
             minor,
-            test_version_number,
+            build,
             ..
         } => output.push(SessionOutput::Event(DeviceEvent::read_only_response(
             ReadOnlyResponse::Firmware(FirmwareInfo {
                 firmware_major: Some(Measured::reported(u16::from(*major))),
                 firmware_minor: Some(Measured::reported(u16::from(*minor))),
-                firmware_patch: Some(Measured::reported(u16::from(*test_version_number))),
+                firmware_patch: Some(Measured::reported(u16::from(
+                    build.test_version_number.unwrap_or(0),
+                ))),
                 ..FirmwareInfo::default()
             }),
         ))),
@@ -3189,7 +3334,11 @@ impl ReadOnlySession<VescGenericModel> {
             app_config: self.decoder.app_settings.clone(),
             motor_generation: self.decoder.motor_settings_generation,
             app_generation: self.decoder.app_settings_generation,
-            firmware: self.decoder.firmware_version,
+            firmware: self
+                .decoder
+                .firmware_identity
+                .as_ref()
+                .map(|identity| identity.version.as_tuple()),
             controller_id: self.decoder.controller_id,
         }
     }

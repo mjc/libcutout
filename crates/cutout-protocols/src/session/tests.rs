@@ -748,6 +748,21 @@ fn vesc_firmware_info_frame(major: u8, minor: u8) -> Vec<u8> {
     vesc_test_frame(&[0, major, minor, 0])
 }
 
+fn vesc_full_firmware_info_frame(
+    major: u8,
+    minor: u8,
+    test_version: u8,
+    commit_hash: &str,
+    user_commit_hash: &str,
+) -> Vec<u8> {
+    let mut payload = vec![157, major, minor, test_version];
+    payload.extend_from_slice(commit_hash.as_bytes());
+    payload.push(0);
+    payload.extend_from_slice(user_commit_hash.as_bytes());
+    payload.push(0);
+    vesc_test_frame(&payload)
+}
+
 fn vesc_fault_frame(fault_code: u8) -> Vec<u8> {
     let mut payload = vec![50];
     payload.extend_from_slice(&VescValuesMask::FAULT_CODE.bits().to_be_bytes());
@@ -1705,9 +1720,7 @@ fn application_query_submitted_or_expired_identity_replacement_requires_reconnec
             &VescReadOnlyReply::FirmwareInfo {
                 major: 7,
                 minor: 0,
-                test_version_number: 0,
-                commit_hash: arrayvec::ArrayString::new(),
-                user_commit_hash: arrayvec::ArrayString::new(),
+                build: crate::VescFirmwareBuildEvidence::default(),
             },
             ms(1),
         );
@@ -1731,9 +1744,7 @@ fn application_query_submitted_or_expired_identity_replacement_requires_reconnec
             &VescReadOnlyReply::FirmwareInfo {
                 major: 7,
                 minor: 1,
-                test_version_number: 0,
-                commit_hash: arrayvec::ArrayString::new(),
-                user_commit_hash: arrayvec::ArrayString::new(),
+                build: crate::VescFirmwareBuildEvidence::default(),
             },
             ms(2_002),
         );
@@ -2268,6 +2279,56 @@ fn generic_vesc_session_keeps_new_controller_fault_across_firmware_and_id_orderi
         assert_eq!(
             snapshot.ride_warning,
             Some(cutout_core::RideWarning::Unknown)
+        );
+    }
+}
+
+#[test]
+fn generic_vesc_session_compares_reported_firmware_build_identity_without_omission_clears() {
+    let original = vesc_full_firmware_info_frame(7, 1, 2, "abc123", "userhash");
+    let same = vesc_full_firmware_info_frame(7, 1, 2, "abc123", "userhash");
+    let changed_test = vesc_full_firmware_info_frame(7, 1, 3, "abc123", "userhash");
+    let released_test = vesc_full_firmware_info_frame(7, 1, 0, "abc123", "userhash");
+    let changed_hash = vesc_full_firmware_info_frame(7, 1, 2, "def456", "userhash");
+    let omitted_build_fields = vesc_firmware_info_frame(7, 1);
+    let fault = vesc_fault_frame(0x2a);
+
+    let same_signature = vesc_output_for_notification_chunks(&[
+        original.as_slice(),
+        fault.as_slice(),
+        same.as_slice(),
+    ]);
+    let omitted_fields = vesc_output_for_notification_chunks(&[
+        original.as_slice(),
+        fault.as_slice(),
+        omitted_build_fields.as_slice(),
+    ]);
+    for output in [same_signature, omitted_fields] {
+        let mut snapshot = cutout_core::TelemetrySnapshot::default();
+        for delta in telemetry_events(&output) {
+            snapshot.apply_delta(delta);
+        }
+        assert_eq!(
+            snapshot.vesc_fault_state().map(|state| state.raw_code),
+            Some(0x2a),
+            "same or omitted build evidence must retain current warning evidence"
+        );
+    }
+
+    for replacement in [changed_test, released_test, changed_hash] {
+        let output = vesc_output_for_notification_chunks(&[
+            original.as_slice(),
+            fault.as_slice(),
+            replacement.as_slice(),
+        ]);
+        let mut snapshot = cutout_core::TelemetrySnapshot::default();
+        for delta in telemetry_events(&output) {
+            snapshot.apply_delta(delta);
+        }
+        assert_eq!(
+            snapshot.vesc_fault_state(),
+            None,
+            "a changed reported build signature replaces the controller identity"
         );
     }
 }

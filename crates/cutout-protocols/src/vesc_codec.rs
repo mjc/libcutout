@@ -230,6 +230,19 @@ pub enum VescCanReadOnlyRequest {
     Stats(VescStatsMask),
 }
 
+/// Firmware build metadata reported by a VESC reply.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct VescFirmwareBuildEvidence {
+    /// Test-version number when this reply carries it.
+    pub test_version_number: Option<u8>,
+
+    /// Firmware commit hash when this reply carries it, including an explicitly empty hash.
+    pub commit_hash: Option<ArrayString<VESC_MAX_HASH_LEN>>,
+
+    /// User firmware commit hash when this reply carries it, including an explicitly empty hash.
+    pub user_commit_hash: Option<ArrayString<VESC_MAX_HASH_LEN>>,
+}
+
 /// Owned VESC read-only reply.
 #[derive(Clone, Debug, PartialEq)]
 pub enum VescReadOnlyReply {
@@ -254,14 +267,8 @@ pub enum VescReadOnlyReply {
         /// Minor firmware version.
         minor: u8,
 
-        /// Test version number.
-        test_version_number: u8,
-
-        /// Firmware commit hash.
-        commit_hash: ArrayString<VESC_MAX_HASH_LEN>,
-
-        /// User firmware commit hash.
-        user_commit_hash: ArrayString<VESC_MAX_HASH_LEN>,
+        /// Build fields with their source-presence evidence preserved.
+        build: VescFirmwareBuildEvidence,
     },
 
     /// Runtime values telemetry.
@@ -1394,17 +1401,21 @@ fn map_command_reply(reply: vesc::CommandReply) -> Result<VescReadOnlyReply, Ves
         vesc::CommandReply::FwInfo(info) => Ok(VescReadOnlyReply::FirmwareInfo {
             major: info.major,
             minor: info.minor,
-            test_version_number: info.test_version_number,
-            commit_hash: bounded_string(info.commit_hash().unwrap_or("")),
-            user_commit_hash: bounded_string(info.user_commit_hash().unwrap_or("")),
+            build: VescFirmwareBuildEvidence {
+                test_version_number: Some(info.test_version_number),
+                commit_hash: Some(bounded_string(info.commit_hash().unwrap_or(""))),
+                user_commit_hash: Some(bounded_string(info.user_commit_hash().unwrap_or(""))),
+            },
         }),
         vesc::CommandReply::GetStats(stats) => Ok(VescReadOnlyReply::Stats(stats.into())),
         vesc::CommandReply::FwVersion(info) => Ok(VescReadOnlyReply::FirmwareInfo {
             major: info.major,
             minor: info.minor,
-            test_version_number: info.test_version_number,
-            commit_hash: ArrayString::new(),
-            user_commit_hash: ArrayString::new(),
+            build: VescFirmwareBuildEvidence {
+                test_version_number: Some(info.test_version_number),
+                commit_hash: None,
+                user_commit_hash: None,
+            },
         }),
         vesc::CommandReply::GetValues(_)
         | vesc::CommandReply::GetValuesSelective(_)
@@ -1534,9 +1545,11 @@ fn decode_typed_reply(frame: &[u8]) -> Result<Option<VescReadOnlyReply>, VescCod
             Ok(Some(VescReadOnlyReply::FirmwareInfo {
                 major: hw.major,
                 minor: hw.minor,
-                test_version_number: hw.test_version_number.unwrap_or(0),
-                commit_hash: ArrayString::new(),
-                user_commit_hash: ArrayString::new(),
+                build: VescFirmwareBuildEvidence {
+                    test_version_number: hw.test_version_number,
+                    commit_hash: None,
+                    user_commit_hash: None,
+                },
             }))
         }
         93 => {
@@ -2263,9 +2276,11 @@ mod tests {
             VescReadOnlyReply::FirmwareInfo {
                 major: 7,
                 minor: 1,
-                test_version_number: 2,
-                commit_hash: bounded_string("abc123"),
-                user_commit_hash: bounded_string("userhash"),
+                build: VescFirmwareBuildEvidence {
+                    test_version_number: Some(2),
+                    commit_hash: Some(bounded_string("abc123")),
+                    user_commit_hash: Some(bounded_string("userhash")),
+                },
             }
         );
     }
