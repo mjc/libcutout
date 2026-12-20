@@ -665,6 +665,8 @@ mod tests {
             configured_vesc_drivetrains: Vec::new(),
             operating_state: RideOperatingState::Riding,
             vesc_operating_mode: None,
+            ebike_assist_level: None,
+            ebike_assist_level_observed_at_ms: None,
             vesc_warning: None,
             vesc_stop_reason: None,
             voltage: None,

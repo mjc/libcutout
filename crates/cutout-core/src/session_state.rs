@@ -1188,21 +1188,18 @@ mod tests {
     #[test]
     fn replacement_session_starts_without_retained_ebike_assist_level() {
         let mut previous = CutoutSessionState::default();
-        previous
-            .telemetry
-            .current
-            .apply_delta(crate::TelemetryDelta {
-                ebike_assist_level: Some(crate::Measured::reported(
-                    crate::EbikeAssistLevel::from_level(3),
-                )),
-                ..crate::TelemetryDelta::empty(crate::MonotonicTimestamp::new(90))
-            });
+        previous.telemetry.current.apply_delta(TelemetryDelta {
+            ebike_assist_level: Some(crate::Measured::reported(
+                crate::EbikeAssistLevel::from_level(3),
+            )),
+            ..TelemetryDelta::empty(MonotonicTimestamp::new(90))
+        });
         assert_eq!(
             previous
                 .telemetry
                 .current
                 .ebike_assist_level_observed_at_ms(),
-            Some(crate::MonotonicTimestamp::new(90))
+            Some(MonotonicTimestamp::new(90))
         );
 
         let replacement = CutoutSessionState::default();

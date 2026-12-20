@@ -13,7 +13,7 @@ use cutout_core::{
     HorizonRangeSlotDecision, HorizonRangeSlotInput, HorizonRideLayoutInput,
     HorizonRideLayoutProjection, HorizonRideMode, HorizonScenePreferences, HorizonSeason,
     HorizonSkyTime, HorizonWristMarginPolicy, HorizonWristMarginProjection, Power,
-    PowerMeasurementDomain, RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
+    RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
     RideOperatingState as CoreRideOperatingState, RideWarning, RiderPowerValue, VehicleKind,
     estimate_ride_efficiency, horizon_ride_mode, is_range_learning_eligible,
     is_thermal_ride_warning, project_horizon_footpad_ridge, project_horizon_footpad_ridge_input,
