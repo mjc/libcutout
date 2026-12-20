@@ -220,9 +220,12 @@ class LocalRideFreshnessProjectionTest {
 
         renderTelemetry(telemetry)
         val staleAggregateView = checkNotNull(privateField<HorizonPowerFlowView?>(ride, "horizonPowerFlowView"))
-        assertNull(powerFlowProjection(staleAggregateView))
+        val staleAggregateProjection = checkNotNull(powerFlowProjection(staleAggregateView))
+        assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, staleAggregateProjection.powerFreshness)
+        assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, staleAggregateProjection.currentFreshness)
         val staleAggregateDescription = staleAggregateView.contentDescription?.toString().orEmpty()
-        assertTrue(staleAggregateDescription.contains("—"))
+        assertFalse(staleAggregateDescription.contains("—"))
+        assertTrue(staleAggregateDescription.contains(" W"))
 
         renderTelemetry(
             telemetry.copy(
@@ -534,23 +537,26 @@ class LocalRideFreshnessProjectionTest {
         assertTrue(reattachNowMs - assistObservedAt > 2_000UL)
         assertTrue(reattachNowMs - aggregateAt <= 2_000UL)
 
-        // Refresh the live snapshot so aggregate freshness remains valid while only the
-        // separately timestamped assist context has expired at reattachment time.
+        activity.setContentView(ride)
+        layoutRide(ride)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // Refresh aggregate and main instrument timestamps after the reattached layout has
+        // settled. The older assist timestamp remains expired, so it cannot return to context.
+        val refreshedAtMs = MobileMonotonicMillisDto(systemNowMs())
         ride.render(
             verifiedVescPresentation(
                 vehicleKind = MobileVehicleKindDto.EBIKE,
                 vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
                 telemetry = telemetry.copy(
-                    atMs = MobileMonotonicMillisDto(reattachNowMs),
-                    speedObservedAtMs = MobileMonotonicMillisDto(reattachNowMs),
-                    powerObservedAtMs = MobileMonotonicMillisDto(reattachNowMs),
-                    batteryCurrentObservedAtMs = MobileMonotonicMillisDto(reattachNowMs),
-                    voltageObservedAtMs = MobileMonotonicMillisDto(reattachNowMs),
+                    atMs = refreshedAtMs,
+                    speedObservedAtMs = refreshedAtMs,
+                    powerObservedAtMs = refreshedAtMs,
+                    batteryCurrentObservedAtMs = refreshedAtMs,
+                    voltageObservedAtMs = refreshedAtMs,
                 ),
             ),
         )
-
-        activity.setContentView(ride)
         layoutRide(ride)
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
