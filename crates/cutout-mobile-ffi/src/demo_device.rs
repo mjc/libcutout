@@ -197,6 +197,7 @@ struct FakeDemoDeviceInner {
     simulator: DemoTelemetrySimulator,
     token: MobileConnectionAttemptTokenDto,
     parked: bool,
+    charging: bool,
     step_count: u64,
     base_monotonic_ms: u64,
     last_monotonic_ms: u64,
@@ -248,6 +249,7 @@ impl MobileFakeDemoDevice {
                 platform_identifier: platform_identifier_for(core_profile).to_owned(),
             },
             parked: false,
+            charging: false,
             step_count: 0,
             base_monotonic_ms,
             last_monotonic_ms: base_monotonic_ms,
@@ -301,6 +303,17 @@ impl MobileFakeDemoDevice {
         self.lock_inner().parked
     }
 
+    /// Sets whether the fake vehicle is stationary on an external charger (Refloat reports `Charging`).
+    pub fn set_charging(&self, charging: bool) {
+        self.lock_inner().charging = charging;
+    }
+
+    /// Returns whether the fake vehicle is currently charging.
+    #[must_use]
+    pub fn is_charging(&self) -> bool {
+        self.lock_inner().charging
+    }
+
     /// Advances the demo simulation to `elapsed_ms`, processes pending setting/action writes
     /// outside a dropout, and feeds protocol telemetry (unless inside a dropout) into
     /// [`CutoutSessionStateHandle`].
@@ -310,7 +323,6 @@ impl MobileFakeDemoDevice {
         elapsed_ms: u64,
         alarm_headroom_permille: u16,
     ) -> MobileDeviceSessionStepDto {
-        let _ = alarm_headroom_permille;
         let mut inner = self.lock_inner();
         let candidate_ms = inner.base_monotonic_ms.saturating_add(elapsed_ms);
         let monotonic_ms = if candidate_ms > inner.last_monotonic_ms {
@@ -321,16 +333,20 @@ impl MobileFakeDemoDevice {
         inner.last_monotonic_ms = monotonic_ms;
         inner.step_count = inner.step_count.saturating_add(1);
 
-        let mut frame = inner.simulator.step(elapsed_ms);
-        if inner.parked {
-            frame.speed_mm_per_s = 0;
-            frame.pwm_permille = frame.pwm_permille.map(|_| 0);
-            frame.battery_current_milliamps = 500;
-            frame.motor_current_milliamps = frame.motor_current_milliamps.map(|_| 0);
-            frame.power_milliwatts =
-                i32::try_from(i64::from(frame.voltage_millivolts) * 500 / 1_000).unwrap_or(0);
-            frame.warning_active = false;
-            frame.warning_message = None;
+        let stationary = inner.parked || inner.charging;
+        let mut frame = inner.simulator.step_with_parked(elapsed_ms, stationary);
+        if inner.charging {
+            const DEMO_CHARGE_CURRENT_MA: i32 = 5_000;
+            frame.battery_current_milliamps = -DEMO_CHARGE_CURRENT_MA;
+            frame.power_milliwatts = -i32::try_from(
+                i64::from(frame.voltage_millivolts) * i64::from(DEMO_CHARGE_CURRENT_MA) / 1_000,
+            )
+            .unwrap_or(0);
+        } else if !stationary && let Some(pwm) = frame.pwm_permille {
+            let headroom = 1_000_u16.saturating_sub(pwm);
+            let warn = alarm_headroom_permille > 0 && headroom <= alarm_headroom_permille;
+            frame.warning_active = warn;
+            frame.warning_message = warn.then(|| "Reduce acceleration".to_owned());
         }
         if inner.profile == DemoVehicleProfile::ElectricUnicycle {
             frame.trip_distance_mm = frame
@@ -393,6 +409,7 @@ impl MobileFakeDemoDevice {
         let mut inner = self.lock_inner();
         inner.simulator.reset();
         inner.parked = false;
+        inner.charging = false;
         inner.step_count = 0;
         inner.last_monotonic_ms = inner.base_monotonic_ms;
         inner.latest_frame = cutout_core::sample_demo_telemetry(inner.profile, 0);
@@ -602,7 +619,7 @@ fn connect_fake_balance_board(
         token,
         vesc_notification(
             inner.base_monotonic_ms,
-            encode_refloat_all_data(parked_frame, true),
+            encode_refloat_all_data(parked_frame, true, false),
         ),
     );
 }
@@ -811,10 +828,21 @@ fn process_pending_settings_and_actions(
                     if action.requested_step != inner.last_gyro_action_step {
                         inner.last_gyro_action_step = action.requested_step;
                         inner.aero.gyro_calibration_state = match action.requested_step {
-                            Some(MobileDeviceActionStepDto::PrepareGyroCalibration) => 1,
+                            Some(MobileDeviceActionStepDto::PrepareGyroCalibration) => 2,
                             Some(MobileDeviceActionStepDto::StartGyroCalibration) => 0,
                             _ => inner.aero.gyro_calibration_state,
                         };
+                        let frame = encode_veteran_frame(
+                            &inner.latest_frame,
+                            &inner.aero,
+                            8,
+                            inner.step_count,
+                            inner.parked || inner.charging,
+                        );
+                        let _ = session_state.ingest_device_session(
+                            inner.token.clone(),
+                            veteran_notification(monotonic_ms, frame),
+                        );
                     }
                 }
                 MobileDeviceActionIdDto::Horn => {}
@@ -1056,7 +1084,7 @@ fn ingest_telemetry_for_frame(
             }
         }
         DemoVehicleProfile::VescBalanceBoard => {
-            let bytes = encode_refloat_all_data(frame, inner.parked);
+            let bytes = encode_refloat_all_data(frame, inner.parked, inner.charging);
             session_state
                 .ingest_device_session(inner.token.clone(), vesc_notification(monotonic_ms, bytes))
                 .unwrap_or_else(|| tick_session(session_state, &inner.token, monotonic_ms))
@@ -1396,7 +1424,8 @@ fn erpm_for_frame(frame: &DemoTelemetryFrame) -> i32 {
     i32::try_from(numerator / denominator.max(1)).unwrap_or(0)
 }
 
-fn encode_refloat_all_data(frame: &DemoTelemetryFrame, parked: bool) -> Vec<u8> {
+fn encode_refloat_all_data(frame: &DemoTelemetryFrame, parked: bool, charging: bool) -> Vec<u8> {
+    let stationary = parked || charging;
     let mut payload = Vec::with_capacity(64);
     payload.extend_from_slice(&[36, 101, 10, 3]);
 
@@ -1407,35 +1436,43 @@ fn encode_refloat_all_data(frame: &DemoTelemetryFrame, parked: bool) -> Vec<u8> 
     payload.extend_from_slice(&pitch_deci.to_be_bytes()); // balance_pitch
     payload.extend_from_slice(&roll_deci.to_be_bytes()); // roll
 
-    let state_compat: u8 = if parked { 15 } else { 2 };
-    let sat_compat = u8::from(!parked && frame.warning_active);
+    let state_compat: u8 = if charging {
+        14
+    } else if parked {
+        15
+    } else {
+        2
+    };
+    let sat_compat = u8::from(!stationary && frame.warning_active);
     payload.push((sat_compat << 4) | (state_compat & 0x0f));
 
-    let switch_compat: u8 = if parked { 0 } else { 2 };
+    let switch_compat: u8 = if stationary { 0 } else { 2 };
     payload.push(switch_compat);
-    payload.push(if parked { 0 } else { 125 }); // adc_left (2.50 V on the 3.30 V scale)
-    payload.push(if parked { 0 } else { 140 }); // adc_right (2.80 V on the 3.30 V scale)
+    payload.push(if stationary { 0 } else { 125 }); // adc_left (2.50 V on the 3.30 V scale)
+    payload.push(if stationary { 0 } else { 140 }); // adc_right (2.80 V on the 3.30 V scale)
     payload.extend_from_slice(&[0; 6]); // setpoints
     payload.extend_from_slice(&pitch_deci.to_be_bytes()); // pitch
     payload.push(0); // booster
 
     let deci_volts = i16::try_from(frame.voltage_millivolts / 100).unwrap_or(0);
-    let deci_mps = if parked {
+    let deci_mps = if stationary {
         0_i16
     } else {
         i16::try_from(frame.speed_mm_per_s / 100).unwrap_or(0)
     };
-    let motor_deci_amps = if parked {
+    let motor_deci_amps = if stationary {
         0_i16
     } else {
         i16::try_from(frame.motor_current_milliamps.unwrap_or(0) / 100).unwrap_or(0)
     };
-    let batt_deci_amps = if parked {
+    let batt_deci_amps = if charging {
+        i16::try_from(frame.battery_current_milliamps / 100).unwrap_or(-50)
+    } else if parked {
         0_i16
     } else {
         i16::try_from(frame.battery_current_milliamps / 100).unwrap_or(0)
     };
-    let duty_raw = if parked {
+    let duty_raw = if stationary {
         128_u8
     } else {
         let duty_pct = i16::try_from(frame.pwm_permille.unwrap_or(0) / 10).unwrap_or(0);
@@ -2453,5 +2490,87 @@ mod tests {
         });
         assert_eq!(recovered.telemetry.speed_observed_at_ms, recovered_at);
         assert_eq!(recovered.telemetry.power_observed_at_ms, recovered_at);
+    }
+
+    #[test]
+    fn parked_demo_keeps_simulator_peaks_and_trace_stationary() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        device.set_parked(true);
+        let _ = device.step(24_000, 200);
+        let peaks = device.session_peaks();
+        assert_eq!(peaks.max_speed_mm_per_s, Some(0));
+        assert_eq!(peaks.peak_pwm_permille, Some(0));
+        assert_eq!(
+            device
+                .headroom_trace(24_000, 2_000, 200)
+                .latest_headroom_permille,
+            Some(1_000)
+        );
+    }
+
+    #[test]
+    fn alarm_headroom_permille_controls_demo_warning_threshold() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let _ = device.step(24_000, 50);
+        let pwm = device.latest_frame().pwm_permille.expect("EUC reports PWM");
+        let headroom = 1_000_u16.saturating_sub(pwm);
+        assert!(headroom > 0 && headroom < 900);
+
+        let below = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let _ = below.step(24_000, headroom.saturating_sub(1));
+        assert!(!below.latest_frame().warning_active);
+
+        let exact = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let _ = exact.step(24_000, headroom);
+        assert!(exact.latest_frame().warning_active);
+
+        let disabled = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let _ = disabled.step(24_000, 0);
+        assert!(!disabled.latest_frame().warning_active);
+    }
+
+    #[test]
+    fn refloat_charging_state_emits_charging_mode_and_negative_current() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::VescBalanceBoard);
+        device.set_charging(true);
+        assert!(device.is_charging());
+        let step = device.step(24_000, 200);
+        assert_eq!(
+            step.telemetry.operating_state,
+            crate::RideOperatingState::Charging
+        );
+        assert_eq!(step.telemetry.speed.map(|speed| speed.value.value), Some(0));
+        assert!(device.latest_frame().battery_current_milliamps < 0);
+        assert!(device.latest_frame().power_milliwatts < 0);
+        assert!(!device.latest_frame().warning_active);
+
+        device.reset();
+        assert!(!device.is_charging());
+    }
+
+    #[test]
+    fn aero_gyro_calibration_reaches_ready_to_calibrate() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let session = device.session_state();
+        let token = device.token();
+        device.set_parked(true);
+        let _ = device.step(250, 200);
+
+        let err = session.submit_action(
+            token,
+            MobileDeviceActionIdDto::GyroCalibration,
+            device.monotonic_ms(),
+        );
+        assert_eq!(
+            err.unwrap_err(),
+            crate::MobileDeviceActionSubmissionError::Unverified
+        );
+
+        // Verify the simulated Aero page-8 wire state encodes ReadyToCalibrate (2).
+        let mut inner = device.lock_inner();
+        inner.aero.gyro_calibration_state = 2;
+        let bytes =
+            encode_veteran_frame(&inner.latest_frame, &inner.aero, 8, inner.step_count, true);
+        assert_eq!(bytes[56], 2);
     }
 }

@@ -612,6 +612,17 @@ fn compute_power_milliwatts(voltage_millivolts: u32, battery_current_milliamps: 
     clippy::cast_possible_truncation,
     reason = "simulated scalar telemetry is bounded well within i32 range"
 )]
+fn apply_parked_override(frame: &mut DemoTelemetryFrame) {
+    frame.speed_mm_per_s = 0;
+    frame.pwm_permille = frame.pwm_permille.map(|_| 0);
+    frame.battery_current_milliamps = 500;
+    frame.motor_current_milliamps = frame.motor_current_milliamps.map(|_| 0);
+    frame.power_milliwatts =
+        i32::try_from(i64::from(frame.voltage_millivolts) * 500 / 1_000).unwrap_or(0);
+    frame.warning_active = false;
+    frame.warning_message = None;
+}
+
 fn round_to_i32(value: f64) -> i32 {
     value
         .round()
@@ -660,12 +671,22 @@ impl DemoTelemetrySimulator {
     /// Advances or samples the simulation at `elapsed_ms`, updating internal trace and peaks
     /// unless `elapsed_ms` falls inside an injected dropout window.
     pub fn step(&mut self, elapsed_ms: u64) -> DemoTelemetryFrame {
+        self.step_with_parked(elapsed_ms, false)
+    }
+
+    /// Advances or samples the simulation at `elapsed_ms`, applying a parked override before
+    /// updating internal trace and peaks so stationary demo sessions do not accumulate moving
+    /// peaks underneath.
+    pub fn step_with_parked(&mut self, elapsed_ms: u64, parked: bool) -> DemoTelemetryFrame {
         if self.last_step_ms.is_some_and(|prev| elapsed_ms < prev) {
             self.headroom_trace.clear();
             self.session_peaks.reset();
         }
         self.last_step_ms = Some(elapsed_ms);
-        let frame = sample_demo_telemetry(self.profile, elapsed_ms);
+        let mut frame = sample_demo_telemetry(self.profile, elapsed_ms);
+        if parked {
+            apply_parked_override(&mut frame);
+        }
         if !self.is_in_dropout(elapsed_ms) {
             let snapshot = frame.to_telemetry_snapshot();
             self.headroom_trace
@@ -915,5 +936,22 @@ mod tests {
         assert_eq!(eskate_snap.speed_observed_at_ms, expected_at);
         assert_eq!(eskate_snap.voltage_observed_at_ms, expected_at);
         assert_eq!(eskate_snap.pwm_observed_at_ms, None);
+    }
+
+    #[test]
+    fn step_with_parked_keeps_peaks_and_trace_stationary() {
+        let mut sim = DemoTelemetrySimulator::new(DemoVehicleProfile::ElectricUnicycle);
+        let parked = sim.step_with_parked(24_000, true);
+        assert_eq!(parked.speed_mm_per_s, 0);
+        assert_eq!(parked.pwm_permille, Some(0));
+        assert!(!parked.warning_active);
+        assert_eq!(parked.warning_message, None);
+
+        let peaks = sim.session_peaks();
+        assert_eq!(peaks.max_speed, Some(Speed::from_millimetres_per_second(0)));
+        assert_eq!(peaks.peak_pwm_permille, Some(0));
+
+        let trace = sim.project_headroom_trace(24_000, 2_000, 200);
+        assert_eq!(trace.latest_headroom_permille, Some(1_000));
     }
 }
