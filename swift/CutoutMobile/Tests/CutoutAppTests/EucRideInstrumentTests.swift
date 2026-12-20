@@ -215,7 +215,11 @@ final class EucRideInstrumentTests: XCTestCase {
         XCTAssertNil(ride.dutyHeadroom)
         XCTAssertNil(ride.boardAngle)
         let presentation = VescRideScreenPresentation(
-            snapshot: ride, phase: .live, now: core.now(), connectionStatusText: nil
+            snapshot: ride,
+            telemetry: model.displayState.telemetry,
+            phase: .live,
+            now: core.now(),
+            connectionStatusText: nil
         )
         XCTAssertEqual(presentation.standardEnergyTile.kind, .batteryLevel)
         XCTAssertEqual(presentation.standardEnergyTile.detail, localizedAppText("ride.detail.estimated"))
