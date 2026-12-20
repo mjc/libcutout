@@ -59,11 +59,6 @@
     <string name="ride_display_face_style">Estilo del panel</string>
     <string name="ride_face_horizon">Horizon</string>
     <string name="ride_face_horizon_description">Paisaje de atardecer con indicadores de margen y batería</string>
-    <string name="ride_display_palette">Paleta</string>
-    <string name="ride_palette_trail_pine">Pino de sendero</string>
-    <string name="ride_palette_graphite_signal">Señal grafito</string>
-    <string name="ride_palette_system_adaptive">Adaptativa del sistema</string>
-    <string name="ride_display_palette_horizon_note">Horizon usa su paleta ilustrada de atardecer; este ajuste se mantiene para otras vistas de recorrido.</string>
     <string name="ride_display_alarm_headroom">Indicador de margen</string>
     <string name="ride_display_alarm_headroom_value">%1$d%%</string>
     <string name="ride_display_session_strip">Mostrar barra de sesión en vivo</string>

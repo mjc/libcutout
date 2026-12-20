@@ -824,7 +824,8 @@ class LocalRideCockpitTest {
                 dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled
             })
             assertTrue(hasText(decor, activity.getString(R.string.ride_face_horizon)))
-            assertFalse(hasText(decor, activity.getString(R.string.ride_display_palette_horizon_note)))
+            assertFalse(hasText(decor, "Trail Pine"))
+            assertFalse(hasText(decor, "Graphite Signal"))
             assertFalse(children(decor).any { it.tag == "ride.display.palette.trail_pine" })
             assertNull(children(decor).firstOrNull { it.tag == "ride.display.envelope_ribbon" })
             tagged<View>(decor, "ride.display.face.horizon").performClick()

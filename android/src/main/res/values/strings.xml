@@ -61,11 +61,6 @@
     <string name="ride_display_face_style">Instrument face</string>
     <string name="ride_face_horizon">Horizon</string>
     <string name="ride_face_horizon_description">Sunset landscape with headroom and battery gauges</string>
-    <string name="ride_display_palette">Palette</string>
-    <string name="ride_palette_trail_pine">Trail Pine</string>
-    <string name="ride_palette_graphite_signal">Graphite Signal</string>
-    <string name="ride_palette_system_adaptive">System Adaptive</string>
-    <string name="ride_display_palette_horizon_note">Horizon uses its illustrated sunset palette; this setting is kept for other ride surfaces.</string>
     <string name="ride_display_alarm_headroom">Headroom indicator</string>
     <string name="ride_display_alarm_headroom_value">%1$d%%</string>
     <string name="ride_display_session_strip">Show live session strip</string>
