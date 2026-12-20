@@ -3489,7 +3489,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             .padding(.top, bannerTop)
             .offset(y: safeAreaContentOffset)
         }
-        .frame(height: scenicHeight)
+        .frame(height: scenicHeight, alignment: .top)
         .clipped()
         .background(alignment: .top) {
             ZStack {

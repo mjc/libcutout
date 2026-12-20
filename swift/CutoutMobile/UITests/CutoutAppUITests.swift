@@ -3772,8 +3772,17 @@ final class CutoutAppUITests: XCTestCase {
     func testFakeRustDeviceDemoDrivesProductionTabsAndDropout() throws {
         let picker = app.descendants(matching: .any)["device-picker.screen"]
         XCTAssertTrue(picker.waitForExistence(timeout: 10), app.debugDescription)
+        let demoSection = app.descendants(matching: .any)["demo.picker.section"]
+        scrollElementFrameIntoViewport(demoSection, in: picker, maxScrolls: 12)
+        XCTAssertTrue(demoSection.waitForExistence(timeout: 5), app.debugDescription)
+        let openDemo = demoSection.buttons["Try a demo"]
+        XCTAssertTrue(openDemo.waitForExistence(timeout: 5), app.debugDescription)
+        openDemo.tap()
+
+        let demoProfiles = app.descendants(matching: .any)["demo.picker.profiles"]
+        XCTAssertTrue(demoProfiles.waitForExistence(timeout: 5), app.debugDescription)
         let eucDemo = app.buttons["demo.picker.profile.euc"]
-        scrollElementFrameIntoViewport(eucDemo, in: picker, maxScrolls: 12)
+        scrollElementFrameIntoViewport(eucDemo, in: demoProfiles, maxScrolls: 12)
         XCTAssertTrue(eucDemo.waitForExistence(timeout: 5), app.debugDescription)
         eucDemo.tap()
 
@@ -3782,11 +3791,22 @@ final class CutoutAppUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["demo.strip"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.descendants(matching: .any)["demo.badge"].exists, app.debugDescription)
 
+        let demoStrip = app.descendants(matching: .any)["demo.strip"]
+        let topNavigation = app.descendants(matching: .any)["dashboard.top.navigation"]
+        XCTAssertTrue(topNavigation.exists, app.debugDescription)
+        let topNavigationGap = topNavigation.frame.minY - demoStrip.frame.maxY
+        XCTAssertGreaterThanOrEqual(topNavigationGap, -1, app.debugDescription)
+        XCTAssertLessThanOrEqual(
+            topNavigationGap,
+            16,
+            "Ride header is \(topNavigationGap)pt below the demo strip; \(String(describing: topNavigation.value)).\n\(app.debugDescription)"
+        )
+
         // The Horizon summary row must remain visible above the fixed Ride
         // navigation button before dropout changes the telemetry state.
         let rideTab = navigationTab("ride", title: "Ride")
         XCTAssertTrue(rideTab.waitForExistence(timeout: 5), app.debugDescription)
-        for label in ["Trip", "Power", "Temp"] {
+        for label in ["Trip", "Power", "Efficiency", "Est. range"] {
             let metric = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label == %@", label)).firstMatch
             XCTAssertTrue(metric.exists, "Missing Horizon summary metric: \(label)\n\(app.debugDescription)")
