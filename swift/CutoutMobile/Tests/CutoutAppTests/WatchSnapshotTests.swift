@@ -346,6 +346,26 @@ final class WatchSnapshotTests: XCTestCase {
             board: false,
             vehicleKind: .electricUnicycle)
         XCTAssertNil(euc.footpad)
+
+        var dropout = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let livePad = TelemetrySnapshot(
+            at: .init(4900),
+            operatingState: .riding,
+            footpad: FootpadTelemetry(state: 3, contactState: .both),
+            footpadContactObservedAt: .init(4900))
+        dropout.setTelemetry(
+            .init(telemetry: livePad), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertNotNil(dropout.footpad)
+
+        dropout.setTelemetry(
+            .init(telemetry: livePad),
+            now: .init(5100),
+            board: true,
+            vehicleKind: .onewheel,
+            isDemoTelemetryLost: true)
+        XCTAssertEqual(dropout.state, .delayed)
+        XCTAssertNil(dropout.footpad)
+        XCTAssertFalse(dropout.isBalancing)
     }
 
     func testEngagementAndParkedAreNeverSynthesizedFromZeroSpeedOrPressure() {
