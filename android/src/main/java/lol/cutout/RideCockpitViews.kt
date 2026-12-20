@@ -80,6 +80,9 @@ internal object HorizonTokens {
     const val MINT = 0xFF94E2D0.toInt()
     const val AMBER = 0xFFF5B731.toInt()
     const val CORAL = 0xFFFF6B6B.toInt()
+    // Warning edge/badge colors from Horizon Ride acceptance (distinct from wash tint).
+    const val WARNING_CAUTION = 0xFFFFC063.toInt()
+    const val WARNING_ALARM = 0xFFFF776D.toInt()
     const val THRESHOLD_TICK = 0xFFFF6657.toInt()
     const val STALE_BAND = 0xFFC1C6C9.toInt()
     const val BAND_INK = 0xFF18121B.toInt()
@@ -286,7 +289,7 @@ internal class HorizonWarningEdgeView(context: Context) : View(context) {
         val strokeDp = if (level == HorizonAlertLevel.ALARM) 5f else 2.5f
         val strokePx = strokeDp * density
         strokePaint.strokeWidth = strokePx
-        strokePaint.color = if (level == HorizonAlertLevel.ALARM) HorizonTokens.CORAL else HorizonTokens.AMBER
+        strokePaint.color = if (level == HorizonAlertLevel.ALARM) HorizonTokens.WARNING_ALARM else HorizonTokens.WARNING_CAUTION
         val inset = strokePx / 2f
         val radius = (29f * density - inset).coerceAtLeast(0f)
         canvas.drawRoundRect(RectF(inset, inset, w - inset, h - inset), radius, radius, strokePaint)
@@ -400,7 +403,7 @@ internal class HorizonBackdropDrawable(
         ColorMatrixColorFilter(matrix)
     }
     private val washDrawable: HorizonWarningWashDrawable? =
-        if (showWarningWash && context != null) HorizonWarningWashDrawable(context, includeBottomEdge = false) else null
+        if (showWarningWash && context != null) HorizonWarningWashDrawable(context, includeBottomEdge = true) else null
 
     private var alertLevel: HorizonAlertLevel = HorizonAlertLevel.NONE
     private var drawableAlpha: Int = 255
@@ -2462,8 +2465,8 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
             MobileHorizonPowerFlowStateDto.IDLE -> DRAW_COLOR
             MobileHorizonPowerFlowStateDto.STOPPED_ZERO,
             MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION,
+            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null,
             -> HorizonTokens.INK
-            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> HorizonTokens.MUTED
             else -> HorizonTokens.INK
         }
 
@@ -3024,10 +3027,10 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
 
     fun updateHorizon(message: String?, severity: MobileHorizonWarningSeverityDto?) {
         val backgroundColor = when (severity) {
-            MobileHorizonWarningSeverityDto.CAUTION -> HorizonTokens.AMBER
-            MobileHorizonWarningSeverityDto.CRITICAL -> HorizonTokens.CORAL
+            MobileHorizonWarningSeverityDto.CAUTION -> HorizonTokens.WARNING_CAUTION
+            MobileHorizonWarningSeverityDto.CRITICAL -> HorizonTokens.WARNING_ALARM
             null -> {
-                updateHorizon(null, HorizonTokens.AMBER)
+                updateHorizon(null, HorizonTokens.WARNING_CAUTION)
                 return
             }
         }

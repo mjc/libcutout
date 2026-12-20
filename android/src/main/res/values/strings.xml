@@ -81,6 +81,8 @@
     <string name="ride_display_save_failed">Could not save display preferences.</string>
     <string name="ride_cockpit_low_headroom">Low headroom</string>
     <string name="ride_cockpit_headroom_alarm">Headroom alarm</string>
+    <string name="ride_horizon_charge_power">Charge power</string>
+    <string name="ride_horizon_signal_restored">Signal restored</string>
     <string name="ride_horizon_more_readings">More readings</string>
     <string name="ride_horizon_hide_readings">Hide extra readings</string>
     <string name="ride_cockpit_telemetry_lost">Telemetry lost</string>

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.view.View
 import lol.cutout.CockpitWarningBanner
 import lol.cutout.HorizonAlertLevel
 import lol.cutout.HorizonBackdropDrawable
@@ -13,9 +14,9 @@ import lol.cutout.HorizonHeadroomView
 import lol.cutout.HorizonPowerFlowView
 import lol.cutout.HorizonTokens
 import lol.cutout.HorizonWarningEdgeView
-import lol.cutout.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,7 @@ import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
 import uniffi.cutout_mobile_ffi.MobileHorizonWarningSeverityDto
 import uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -46,7 +48,7 @@ class LocalHorizonCockpitComponentsTest {
         banner.updateHorizon("Controller hot · 89°C", Color.rgb(255, 118, 107))
         assertPill(banner, 17f * context.resources.displayMetrics.density)
         banner.updateHorizon(null, Color.TRANSPARENT)
-        assertEquals(android.view.View.GONE, banner.visibility)
+        assertEquals(View.GONE, banner.visibility)
 
         val edge = HorizonWarningEdgeView(context)
         edge.setAlertLevel(HorizonAlertLevel.CAUTION)
@@ -54,7 +56,7 @@ class LocalHorizonCockpitComponentsTest {
         edge.setAlertLevel(HorizonAlertLevel.ALARM)
         assertRoundedEdge(edge, HorizonAlertLevel.ALARM)
         edge.setAlertLevel(HorizonAlertLevel.NONE)
-        assertEquals(android.view.View.GONE, edge.visibility)
+        assertEquals(View.GONE, edge.visibility)
     }
 
     @Test
@@ -63,19 +65,47 @@ class LocalHorizonCockpitComponentsTest {
         val banner = CockpitWarningBanner(context)
 
         banner.updateHorizon("Controller warm · 72°C", MobileHorizonWarningSeverityDto.CAUTION)
-        assertEquals(HorizonTokens.AMBER, checkNotNull((banner.background as GradientDrawable).color).defaultColor)
-        assertEquals(android.view.View.VISIBLE, banner.visibility)
+        assertEquals(HorizonTokens.WARNING_CAUTION, checkNotNull((banner.background as GradientDrawable).color).defaultColor)
+        assertEquals(View.VISIBLE, banner.visibility)
 
         banner.updateHorizon("Controller hot · 89°C", MobileHorizonWarningSeverityDto.CRITICAL)
-        assertEquals(HorizonTokens.CORAL, checkNotNull((banner.background as GradientDrawable).color).defaultColor)
-        assertEquals(android.view.View.VISIBLE, banner.visibility)
+        assertEquals(HorizonTokens.WARNING_ALARM, checkNotNull((banner.background as GradientDrawable).color).defaultColor)
+        assertEquals(View.VISIBLE, banner.visibility)
 
         banner.updateHorizon(null, MobileHorizonWarningSeverityDto.CAUTION)
-        assertEquals(android.view.View.GONE, banner.visibility)
+        assertEquals(View.GONE, banner.visibility)
         banner.updateHorizon(" ", MobileHorizonWarningSeverityDto.CRITICAL)
-        assertEquals(android.view.View.GONE, banner.visibility)
+        assertEquals(View.GONE, banner.visibility)
         banner.updateHorizon("Stale warning input", null)
-        assertEquals(android.view.View.GONE, banner.visibility)
+        assertEquals(View.GONE, banner.visibility)
+    }
+
+    @Test
+    fun warningAccessibilityAndEdgeDecorativeSemanticsAreExplicit() {
+        val context = RuntimeEnvironment.getApplication()
+        val banner = CockpitWarningBanner(context)
+
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, banner.accessibilityLiveRegion)
+
+        banner.updateHorizon("Controller hot · 89°C", MobileHorizonWarningSeverityDto.CRITICAL)
+        assertEquals("Controller hot · 89°C", banner.contentDescription)
+        assertEquals(View.VISIBLE, banner.visibility)
+
+        banner.updateHorizon(null, MobileHorizonWarningSeverityDto.CRITICAL)
+        assertNull(banner.contentDescription)
+        assertEquals(View.GONE, banner.visibility)
+
+        val edge = HorizonWarningEdgeView(context)
+        assertFalse(edge.isClickable)
+        assertFalse(edge.isFocusable)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, edge.importantForAccessibility)
+        assertEquals(View.GONE, edge.visibility)
+
+        edge.setAlertLevel(HorizonAlertLevel.CAUTION)
+        assertEquals(View.VISIBLE, edge.visibility)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, edge.importantForAccessibility)
+        edge.setAlertLevel(HorizonAlertLevel.NONE)
+        assertEquals(View.GONE, edge.visibility)
     }
 
     @Test
@@ -101,7 +131,7 @@ class LocalHorizonCockpitComponentsTest {
         val charging = HorizonChargingArcView(context)
         charging.setProgress(68, "Cargando")
         assertEquals("Cargando, 68%", charging.contentDescription.toString())
-        assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES, charging.importantForAccessibility)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, charging.importantForAccessibility)
         charging.setProgress(null, "Cargando")
         assertEquals("Cargando, No disponible", charging.contentDescription.toString())
     }
@@ -159,11 +189,119 @@ class LocalHorizonCockpitComponentsTest {
         assertEquals("Power, 2.84 kW, Flow unavailable", flow.contentDescription.toString())
     }
 
+    @Test
+    fun powerFlowDrawIdleAndRegenExtendFromZeroInTheCorrectDirection() {
+        val context = RuntimeEnvironment.getApplication()
+        val density = context.resources.displayMetrics.density
+        val width = (96 * density).roundToInt()
+        val height = (96 * density).roundToInt()
+        val trackY = trackCenterY(height, density)
+        val leftX = (width * 0.25f).roundToInt()
+        val rightX = (width * 0.75f).roundToInt()
+        val centerX = width / 2
+
+        val draw = renderPowerFlow(
+            context = context,
+            width = width,
+            height = height,
+            value = powerFlow(MobileHorizonPowerFlowStateDto.DRAW, magnitudePermille = 700),
+            text = "420 W",
+        )
+        assertColorAt(draw.bitmap, rightX, trackY, DRAW_COLOR, "draw should extend right of zero")
+        assertColorAt(draw.bitmap, leftX, trackY, HorizonTokens.TRACK, "draw should not fill left of zero")
+        assertColorAt(draw.bitmap, centerX, trackY, HorizonTokens.INK, "draw should keep zero marker")
+
+        val idle = renderPowerFlow(
+            context = context,
+            width = width,
+            height = height,
+            value = powerFlow(MobileHorizonPowerFlowStateDto.IDLE, magnitudePermille = 700),
+            text = "120 W",
+        )
+        assertColorAt(idle.bitmap, rightX, trackY, DRAW_COLOR, "idle draw should extend right of zero")
+        assertColorAt(idle.bitmap, leftX, trackY, HorizonTokens.TRACK, "idle draw should not fill left of zero")
+        assertColorAt(idle.bitmap, centerX, trackY, HorizonTokens.INK, "idle draw should keep zero marker")
+
+        val regen = renderPowerFlow(
+            context = context,
+            width = width,
+            height = height,
+            value = powerFlow(MobileHorizonPowerFlowStateDto.REGEN, magnitudePermille = 700),
+            text = "−640 W",
+        )
+        assertColorAt(regen.bitmap, leftX, trackY, REGEN_COLOR, "regen should extend left of zero")
+        assertColorAt(regen.bitmap, rightX, trackY, HorizonTokens.TRACK, "regen should not fill right of zero")
+        assertColorAt(regen.bitmap, centerX, trackY, HorizonTokens.INK, "regen should keep zero marker")
+    }
+
+    @Test
+    fun powerFlowMeasuredZeroShowsOnlyMarkerAndUnavailableStatesDoNotFakeZero() {
+        val context = RuntimeEnvironment.getApplication()
+        val density = context.resources.displayMetrics.density
+        val width = (96 * density).roundToInt()
+        val height = (96 * density).roundToInt()
+        val trackY = trackCenterY(height, density)
+        val leftX = (width * 0.25f).roundToInt()
+        val rightX = (width * 0.75f).roundToInt()
+        val centerX = width / 2
+
+        val coasting = renderPowerFlow(
+            context = context,
+            width = width,
+            height = height,
+            value = powerFlow(MobileHorizonPowerFlowStateDto.COASTING, magnitudePermille = 0),
+            text = "0 W",
+        )
+        assertColorAt(coasting.bitmap, centerX, trackY, HorizonTokens.INK, "coasting should keep zero marker")
+        assertColorAt(coasting.bitmap, leftX, trackY, HorizonTokens.TRACK, "coasting should not fill left")
+        assertColorAt(coasting.bitmap, rightX, trackY, HorizonTokens.TRACK, "coasting should not fill right")
+
+        val stopped = renderPowerFlow(
+            context = context,
+            width = width,
+            height = height,
+            value = powerFlow(MobileHorizonPowerFlowStateDto.STOPPED_ZERO, magnitudePermille = 0),
+            text = "0 W",
+        )
+        assertColorAt(stopped.bitmap, centerX, trackY, HorizonTokens.INK, "stopped should keep zero marker")
+        assertColorAt(stopped.bitmap, leftX, trackY, HorizonTokens.TRACK, "stopped should not fill left")
+        assertColorAt(stopped.bitmap, rightX, trackY, HorizonTokens.TRACK, "stopped should not fill right")
+
+        val unknown = renderPowerFlow(
+            context = context,
+            width = width,
+            height = height,
+            value = powerFlow(MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION, magnitudePermille = 0),
+            text = "—",
+        )
+        assertMeasuredRailAbsent(unknown.bitmap, centerX, leftX, rightX, trackY, "unknown direction")
+
+        val unavailable = renderPowerFlow(
+            context = context,
+            width = width,
+            height = height,
+            value = powerFlow(MobileHorizonPowerFlowStateDto.UNAVAILABLE, magnitudePermille = 0),
+            text = "—",
+        )
+        assertMeasuredRailAbsent(unavailable.bitmap, centerX, leftX, rightX, trackY, "unavailable")
+
+        val lost = renderPowerFlow(
+            context = context,
+            width = width,
+            height = height,
+            value = null,
+            text = "—",
+            signalLost = true,
+        )
+        assertMeasuredRailAbsent(lost.bitmap, centerX, leftX, rightX, trackY, "signal lost")
+        assertEquals("Power, —, Signal lost", lost.view.contentDescription.toString())
+    }
+
     private fun assertPill(banner: CockpitWarningBanner, expectedRadius: Float) {
-        assertEquals(android.view.View.VISIBLE, banner.visibility)
+        assertEquals(View.VISIBLE, banner.visibility)
         assertTrue(banner.background is GradientDrawable)
         assertEquals(expectedRadius, (banner.background as GradientDrawable).cornerRadius, 0.1f)
-        assertEquals(android.view.View.GONE, (banner.getChildAt(0)).visibility)
+        assertEquals(View.GONE, (banner.getChildAt(0)).visibility)
         assertTrue(banner.contentDescription.toString().isNotBlank())
     }
 
@@ -176,7 +314,56 @@ class LocalHorizonCockpitComponentsTest {
         assertFalse("Expected the middle of the rounded top edge to be painted", bitmap.getPixel(50, 0) == Color.TRANSPARENT)
     }
 
-    private fun powerFlow(state: MobileHorizonPowerFlowStateDto) = MobileHorizonPowerFlowDto(
+    private fun assertMeasuredRailAbsent(
+        bitmap: Bitmap,
+        centerX: Int,
+        leftX: Int,
+        rightX: Int,
+        trackY: Int,
+        label: String,
+    ) {
+        val center = bitmap.getPixel(centerX, trackY)
+        val left = bitmap.getPixel(leftX, trackY)
+        val right = bitmap.getPixel(rightX, trackY)
+        assertNotEquals("Expected $label to avoid measured-zero center tick", HorizonTokens.INK, center)
+        assertNotEquals("Expected $label to avoid measured rail on left", HorizonTokens.TRACK, left)
+        assertNotEquals("Expected $label to avoid measured rail on right", HorizonTokens.TRACK, right)
+        assertNotEquals("Expected $label to avoid draw fill on right", DRAW_COLOR, right)
+        assertNotEquals("Expected $label to avoid regen fill on left", REGEN_COLOR, left)
+        assertNotEquals("Expected $label to avoid draw fill on left", DRAW_COLOR, left)
+        assertNotEquals("Expected $label to avoid regen fill on right", REGEN_COLOR, right)
+    }
+
+    private fun assertColorAt(bitmap: Bitmap, x: Int, y: Int, expected: Int, message: String) {
+        assertEquals(message, expected, bitmap.getPixel(x, y))
+    }
+
+    private fun renderPowerFlow(
+        context: android.content.Context,
+        width: Int,
+        height: Int,
+        value: MobileHorizonPowerFlowDto?,
+        text: String,
+        signalLost: Boolean = false,
+    ): RenderedPowerFlow {
+        val view = HorizonPowerFlowView(context)
+        view.update(value, text, signalLost = signalLost)
+        view.layout(0, 0, width, height)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        return RenderedPowerFlow(view, bitmap)
+    }
+
+    private fun trackCenterY(height: Int, density: Float): Int {
+        val paddingBottom = 4f * density
+        val trackAreaHeight = 18f * density
+        return (height - paddingBottom - trackAreaHeight / 2f).roundToInt()
+    }
+
+    private fun powerFlow(
+        state: MobileHorizonPowerFlowStateDto,
+        magnitudePermille: Int = 0,
+    ) = MobileHorizonPowerFlowDto(
         powerMilliwatts = null,
         powerSource = null,
         powerDomain = MobilePowerMeasurementDomainDto.UNKNOWN,
@@ -188,7 +375,7 @@ class LocalHorizonCockpitComponentsTest {
         powerFreshness = MobileHorizonPowerFlowFreshnessDto.UNAVAILABLE,
         currentFreshness = MobileHorizonPowerFlowFreshnessDto.UNAVAILABLE,
         displayUnit = null,
-        normalizedMagnitudePermille = 0u.toUShort(),
+        normalizedMagnitudePermille = magnitudePermille.toUShort(),
         scaleBasisMilliwatts = 0u,
         state = state,
     )
@@ -196,5 +383,15 @@ class LocalHorizonCockpitComponentsTest {
     private fun privateField(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name).let { field ->
         field.isAccessible = true
         field.get(target)
+    }
+
+    private data class RenderedPowerFlow(
+        val view: HorizonPowerFlowView,
+        val bitmap: Bitmap,
+    )
+
+    private companion object {
+        const val DRAW_COLOR = 0xFFFFAC76.toInt()
+        const val REGEN_COLOR = 0xFF69E7D0.toInt()
     }
 }

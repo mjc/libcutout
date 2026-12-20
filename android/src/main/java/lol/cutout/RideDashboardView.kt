@@ -752,10 +752,7 @@ class RideDashboardView(
         val liveBms = value.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveTelemetryFresh }
         val speedObservedAt = liveSnapshot?.speedObservedAtMs?.milliseconds
         val speedFresh = liveSnapshot?.speed != null &&
-            speedObservedAt?.let {
-                if (activeDemo != null) powerFlowSampleIsFresh(it, nowMs)
-                else telemetrySampleIsFresh(it, nowMs)
-            } == true
+            speedObservedAt?.let { telemetrySampleIsFresh(it, nowMs) } == true
 
         val flowSnapshot = snapshot.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
         val footpadSnapshot = flowSnapshot.takeIf { activeDemo?.inDropout != true }
@@ -964,11 +961,11 @@ class RideDashboardView(
             vehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN,
             isRefloatPackage = identity?.protocol == MobileProtocolFamilyDto.VESC &&
                 identity?.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT,
-            speedAvailable = speedFresh,
-            batteryAvailable = battery != null,
+            speedAvailable = snapshot?.speed != null,
+            batteryAvailable = (snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated) != null,
             headroomAvailable = false,
             powerAvailable = powerAvailable,
-            footpadAvailable = liveSnapshot?.footpad != null,
+            footpadAvailable = flowSnapshot?.footpad != null,
         )
         val classifiedLayout = mobileResolveHorizonRideLayout(rideLayoutInput)
         val headroom = if (headroomFresh && classifiedLayout.mode == MobileHorizonRideModeDto.BALANCE) {
@@ -2393,7 +2390,7 @@ class RideDashboardView(
             val rightCol = ui.column().apply {
                 gravity = Gravity.END
                 addView(
-                    ui.text("Charge power", 16f, false, HorizonTokens.MUTED).apply {
+                    ui.text(context.getString(R.string.ride_horizon_charge_power), 16f, false, HorizonTokens.MUTED).apply {
                         gravity = Gravity.END
                     }.also { horizonChargeRightLabelView = it },
                 )
@@ -2799,11 +2796,14 @@ class RideDashboardView(
                 }
                 MobileHorizonMarginSeverityDto.ALARM -> {
                     val alarmMsg = bannerWarning ?: context.getString(R.string.ride_cockpit_headroom_alarm)
-                    warningBanner?.updateHorizon(alarmMsg, HorizonTokens.CORAL)
+                    warningBanner?.updateHorizon(alarmMsg, HorizonTokens.WARNING_ALARM)
                     HorizonAlertLevel.ALARM
                 }
                 MobileHorizonMarginSeverityDto.CAUTION -> {
-                    warningBanner?.updateHorizon(context.getString(R.string.ride_cockpit_low_headroom), HorizonTokens.AMBER)
+                    warningBanner?.updateHorizon(
+                        context.getString(R.string.ride_cockpit_low_headroom),
+                        HorizonTokens.WARNING_CAUTION,
+                    )
                     HorizonAlertLevel.CAUTION
                 }
                 MobileHorizonMarginSeverityDto.HEALTHY,
@@ -2950,7 +2950,7 @@ class RideDashboardView(
         val contextText = when {
             effectiveMissing -> null
             bannerWarning != null || horizonLevel != HorizonAlertLevel.NONE -> null
-            restoredBannerVisible -> "Signal restored"
+            restoredBannerVisible -> context.getString(R.string.ride_horizon_signal_restored)
             contextVehicleKind == null -> null
             else -> when (contextVehicleKind) {
                 MobileVehicleKindDto.ELECTRIC_UNICYCLE -> controllerTemperatureText
@@ -2980,7 +2980,7 @@ class RideDashboardView(
                 horizonChargeRightBar?.visibility = VISIBLE
                 horizonChargeRightBar?.update(batteryPercent)
             } else {
-                horizonChargeRightLabelView?.text = "Charge power"
+                horizonChargeRightLabelView?.setText(R.string.ride_horizon_charge_power)
                 horizonChargeRightValueView?.text = "—"
                 horizonChargeRightSubtitleView?.visibility = VISIBLE
                 horizonChargeRightBar?.visibility = GONE

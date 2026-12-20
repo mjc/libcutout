@@ -77,6 +77,8 @@
     <string name="ride_display_save_failed">No se pudieron guardar las preferencias de pantalla.</string>
     <string name="ride_cockpit_low_headroom">Margen bajo</string>
     <string name="ride_cockpit_headroom_alarm">Alarma de margen</string>
+    <string name="ride_horizon_charge_power">Potencia de carga</string>
+    <string name="ride_horizon_signal_restored">Señal restaurada</string>
     <string name="ride_horizon_more_readings">Más lecturas</string>
     <string name="ride_horizon_hide_readings">Ocultar lecturas extra</string>
     <string name="ride_cockpit_telemetry_lost">Telemetría perdida</string>

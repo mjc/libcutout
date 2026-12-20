@@ -30,14 +30,19 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import uniffi.cutout_mobile_ffi.BatteryCurrent
+import uniffi.cutout_mobile_ffi.BatteryCurrentReading
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
+import uniffi.cutout_mobile_ffi.EbikeAssistLevel
+import uniffi.cutout_mobile_ffi.EbikeAssistLevelReading
 import uniffi.cutout_mobile_ffi.MobileFootpadContactState
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadContactSummaryDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowFreshnessDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
@@ -46,6 +51,7 @@ import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRiderPowerSourceDto
+import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
 import uniffi.cutout_mobile_ffi.MobileValueQualityDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
@@ -54,8 +60,6 @@ import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
-import uniffi.cutout_mobile_ffi.BatteryCurrentReading
-import uniffi.cutout_mobile_ffi.BatteryCurrent
 import uniffi.cutout_mobile_ffi.Power
 import uniffi.cutout_mobile_ffi.PowerReading
 import uniffi.cutout_mobile_ffi.RideOperatingState
@@ -124,50 +128,16 @@ class LocalRideFreshnessProjectionTest {
     @Test
     fun footpadDetailsRemainFreshAfterUnrelatedAggregateExpiry() = withRide { activity, ride ->
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
-        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(3_000L).toULong()
-        val base = productionReplayPresentation()
-        val session = checkNotNull(base.session)
-        val identity = checkNotNull(session.identity).copy(
-            protocol = MobileProtocolFamilyDto.VESC,
-            vehicleKind = MobileVehicleKindDto.ONEWHEEL,
-            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
-            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
-            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
-            vescApplicationQuery = null,
-        )
+        val nowMs = systemNowMs()
         val freshAt = MobileMonotonicMillisDto(nowMs)
-        val telemetry = checkNotNull(base.telemetry).copy(
-            atMs = MobileMonotonicMillisDto(nowMs - 2_001UL),
-            speed = SpeedReading(
-                Speed(8_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.SOURCE_VERIFIED,
-            ),
-            speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
-            operatingState = RideOperatingState.RIDING,
-            power = PowerReading(
-                Power(720_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
-            powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
-            powerObservedAtMs = freshAt,
-            batteryCurrent = BatteryCurrentReading(
-                BatteryCurrent.CurrentOut(100u),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
-            batteryCurrentObservedAtMs = freshAt,
-            voltage = VoltageReading(
-                Voltage(72_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
-            voltageObservedAtMs = freshAt,
+        val telemetry = verifiedVescTelemetry(
+            nowMs = nowMs,
+            atMs = nowMs - 2_001UL,
+            speedObservedAtMs = nowMs,
+            powerObservedAtMs = nowMs,
+            batteryCurrentObservedAtMs = nowMs,
+            voltageObservedAtMs = nowMs,
+        ).copy(
             footpad = MobileFootpadTelemetryDto(
                 state = 3u,
                 contactState = MobileFootpadContactState.BOTH,
@@ -181,14 +151,9 @@ class LocalRideFreshnessProjectionTest {
             footpadAdc2ObservedAtMs = freshAt,
         )
         ride.render(
-            base.copy(
-                session = session.copy(
-                    connection = session.connection.copy(
-                        readiness = MobileConnectionReadinessDto.VERIFIED,
-                        transport = MobileConnectionTransportStateDto.CONNECTED,
-                    ),
-                    identity = identity,
-                ),
+            verifiedVescPresentation(
+                vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
                 telemetry = telemetry,
             ),
         )
@@ -212,51 +177,17 @@ class LocalRideFreshnessProjectionTest {
     @Test
     fun aggregateExpiryHidesRenderedPowerButIndependentPowerProjectionStaysFresh() = withRide { _, ride ->
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
-        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(3_000L).toULong()
-        val base = productionReplayPresentation()
-        val session = checkNotNull(base.session)
-        val identity = checkNotNull(session.identity).copy(
-            protocol = MobileProtocolFamilyDto.VESC,
-            vehicleKind = MobileVehicleKindDto.SCOOTER,
-            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
-            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
-            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
-            vescApplicationQuery = null,
-        )
+        val nowMs = systemNowMs()
         val freshAt = MobileMonotonicMillisDto(nowMs)
-        val telemetry = checkNotNull(base.telemetry).copy(
-            atMs = MobileMonotonicMillisDto(nowMs - 2_001UL),
-            speed = SpeedReading(
-                Speed(8_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.SOURCE_VERIFIED,
-            ),
-            speedObservedAtMs = freshAt,
-            operatingState = RideOperatingState.RIDING,
-            power = PowerReading(
-                Power(720_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
-            powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
-            powerObservedAtMs = freshAt,
-            batteryCurrent = BatteryCurrentReading(
-                BatteryCurrent.CurrentOut(100u),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
-            batteryCurrentObservedAtMs = freshAt,
-            voltage = VoltageReading(
-                Voltage(72_000),
-                MobileValueSourceDto.REPORTED,
-                MobileValueQualityDto.KNOWN,
-                MobileVerificationStatusDto.HARDWARE_VERIFIED,
-            ),
-            voltageObservedAtMs = freshAt,
+        val telemetry = verifiedVescTelemetry(
+            nowMs = nowMs,
+            atMs = nowMs - 2_001UL,
+            speedObservedAtMs = nowMs,
+            powerObservedAtMs = nowMs,
+            batteryCurrentObservedAtMs = nowMs,
+            voltageObservedAtMs = nowMs,
         )
+
         val rustProjection = mobileProjectHorizonPowerFlow(
             MobileHorizonPowerFlowInputDto(
                 powerMilliwatts = 720_000,
@@ -276,16 +207,11 @@ class LocalRideFreshnessProjectionTest {
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, rustProjection.currentFreshness)
         assertEquals(MobileHorizonPowerFlowStateDto.DRAW, rustProjection.state)
 
-        fun renderTelemetry(snapshot: uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto) {
+        fun renderTelemetry(snapshot: MobileTelemetrySnapshotDto) {
             ride.render(
-                base.copy(
-                    session = session.copy(
-                        connection = session.connection.copy(
-                            readiness = MobileConnectionReadinessDto.VERIFIED,
-                            transport = MobileConnectionTransportStateDto.CONNECTED,
-                        ),
-                        identity = identity,
-                    ),
+                verifiedVescPresentation(
+                    vehicleKind = MobileVehicleKindDto.SCOOTER,
+                    vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
                     telemetry = snapshot,
                 ),
             )
@@ -294,9 +220,7 @@ class LocalRideFreshnessProjectionTest {
 
         renderTelemetry(telemetry)
         val staleAggregateView = checkNotNull(privateField<HorizonPowerFlowView?>(ride, "horizonPowerFlowView"))
-        assertNull(
-            privateField<uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto?>(staleAggregateView, "projection"),
-        )
+        assertNull(powerFlowProjection(staleAggregateView))
         val staleAggregateDescription = staleAggregateView.contentDescription?.toString().orEmpty()
         assertTrue(staleAggregateDescription.contains("—"))
 
@@ -313,9 +237,7 @@ class LocalRideFreshnessProjectionTest {
             ),
         )
         val currentAggregateView = checkNotNull(privateField<HorizonPowerFlowView?>(ride, "horizonPowerFlowView"))
-        val currentProjection = checkNotNull(
-            privateField<uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto?>(currentAggregateView, "projection"),
-        )
+        val currentProjection = checkNotNull(powerFlowProjection(currentAggregateView))
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, currentProjection.powerFreshness)
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, currentProjection.currentFreshness)
         assertEquals(MobileHorizonPowerFlowStateDto.DRAW, currentProjection.state)
@@ -367,6 +289,115 @@ class LocalRideFreshnessProjectionTest {
     }
 
     @Test
+    fun demoEbikesAssistContextExpiresOnDemoClockWithoutDropout() = withRide { activity, ride ->
+        val demo = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            demo.start(MobileDemoVehicleProfileDto.ELECTRIC_BIKE)
+            demo.pauseTicker()
+            val ebike = checkNotNull(demo.currentState())
+            val assist = checkNotNull(checkNotNull(ebike.presentation.telemetry).ebikeAssistLevel)
+            ride.renderDemo(ebike)
+            layoutRide(ride)
+
+            val context = tagged<TextView>(ride, "ride.hero.context")
+            assertEquals(
+                activity.getString(R.string.ride_horizon_ebike_assist_level, assist.value.value.toInt()),
+                context.text.toString(),
+            )
+
+            val expiredNow = ebike.monotonicNowMs + 2_001UL
+            val staleAssist = ebike.copy(monotonicNowMs = expiredNow)
+            ride.renderDemo(staleAssist)
+            layoutRide(ride)
+
+            assertFalse(staleAssist.inDropout)
+            val aggregateAt = checkNotNull(checkNotNull(staleAssist.presentation.telemetry).atMs).milliseconds
+            val assistAt = checkNotNull(checkNotNull(staleAssist.presentation.telemetry).ebikeAssistLevelObservedAtMs).milliseconds
+            assertTrue(aggregateAt <= expiredNow)
+            assertTrue(expiredNow - aggregateAt <= 2_000UL)
+            assertTrue(expiredNow - assistAt > 2_000UL)
+            assertTrue(context.visibility != View.VISIBLE || context.text.isNullOrBlank())
+        } finally {
+            demo.close()
+            (ride.parent as? ViewGroup)?.removeView(ride)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun footpadRidgeBecomesUnavailableWhenOnlyFootpadTimestampsExpire() = withRide { activity, ride ->
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+        val nowMs = systemNowMs()
+        val freshAt = MobileMonotonicMillisDto(nowMs)
+        val staleFootpadAt = MobileMonotonicMillisDto(nowMs - 2_001UL)
+        val baseTelemetry = verifiedVescTelemetry(
+            nowMs = nowMs,
+            atMs = nowMs,
+            speedObservedAtMs = nowMs,
+            powerObservedAtMs = nowMs,
+            batteryCurrentObservedAtMs = nowMs,
+            voltageObservedAtMs = nowMs,
+        ).copy(
+            footpad = MobileFootpadTelemetryDto(
+                state = 3u,
+                contactState = MobileFootpadContactState.BOTH,
+                adc1Milliunits = 3_100,
+                adc2Milliunits = 3_000,
+                adc1ScaleMaxMilliunits = 3_300u.toUShort(),
+                adc2ScaleMaxMilliunits = 3_300u.toUShort(),
+            ),
+            footpadContactObservedAtMs = freshAt,
+            footpadAdc1ObservedAtMs = freshAt,
+            footpadAdc2ObservedAtMs = freshAt,
+        )
+
+        ride.render(
+            verifiedVescPresentation(
+                vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                telemetry = baseTelemetry,
+            ),
+        )
+        layoutRide(ride)
+        val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
+        val activeRidge = checkNotNull(privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge"))
+        assertEquals(MobileHorizonFootpadRidgeModeDto.ANALOG, activeRidge.mode)
+        assertTrue(
+            checkNotNull(privateField<View?>(ride, "horizonBackdropAccessibilityHost")?.contentDescription?.toString())
+                .contains(CutoutUi(activity).label("footpad.contact.both")),
+        )
+
+        ride.render(
+            verifiedVescPresentation(
+                vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+                telemetry = baseTelemetry.copy(
+                    atMs = freshAt,
+                    speedObservedAtMs = freshAt,
+                    powerObservedAtMs = freshAt,
+                    batteryCurrentObservedAtMs = freshAt,
+                    voltageObservedAtMs = freshAt,
+                    footpadContactObservedAtMs = staleFootpadAt,
+                    footpadAdc1ObservedAtMs = staleFootpadAt,
+                    footpadAdc2ObservedAtMs = staleFootpadAt,
+                ),
+            ),
+        )
+        layoutRide(ride)
+
+        val expiredRidge = checkNotNull(privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge"))
+        assertEquals(MobileHorizonFootpadRidgeModeDto.UNAVAILABLE, expiredRidge.mode)
+        assertEquals(MobileHorizonFootpadContactSummaryDto.UNAVAILABLE, expiredRidge.contactSummary)
+        assertFalse(expiredRidge.leftContact)
+        assertFalse(expiredRidge.rightContact)
+        val accessibility = privateField<View?>(ride, "horizonBackdropAccessibilityHost")?.contentDescription?.toString().orEmpty()
+        assertTrue(accessibility.contains(activity.getString(R.string.ride_footpad_contact_unavailable)))
+        assertFalse(accessibility.contains(CutoutUi(activity).label("footpad.contact.both")))
+        val status = tagged<TextView>(ride, "ride.status")
+        assertNotEquals(activity.getString(R.string.ride_cockpit_telemetry_lost), status.text.toString())
+    }
+
+    @Test
     fun activeRideWarningUsesRustCautionAndCriticalSeverityColors() = withRide { _, ride ->
         val base = productionReplayPresentation()
         val session = checkNotNull(base.session)
@@ -378,7 +409,7 @@ class LocalRideFreshnessProjectionTest {
             vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
             vescApplicationQuery = null,
         )
-        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val nowMs = systemNowMs()
         val telemetry = checkNotNull(base.telemetry).copy(
             atMs = MobileMonotonicMillisDto(nowMs),
             vescWarning = MobileVescRideWarningDto.DUTY_PUSHBACK,
@@ -399,7 +430,7 @@ class LocalRideFreshnessProjectionTest {
         layoutRide(ride)
         val banner = tagged<View>(ride, "ride.cockpit.warning")
         assertEquals(View.VISIBLE, banner.visibility)
-        assertEquals(HorizonTokens.AMBER, (banner.background as GradientDrawable).color?.defaultColor)
+        assertEquals(HorizonTokens.WARNING_CAUTION, (banner.background as GradientDrawable).color?.defaultColor)
 
         ride.render(
             presentation.copy(
@@ -411,7 +442,7 @@ class LocalRideFreshnessProjectionTest {
         )
         layoutRide(ride)
         assertEquals(View.VISIBLE, banner.visibility)
-        assertEquals(HorizonTokens.CORAL, (banner.background as GradientDrawable).color?.defaultColor)
+        assertEquals(HorizonTokens.WARNING_ALARM, (banner.background as GradientDrawable).color?.defaultColor)
     }
 
     @Test
@@ -451,6 +482,75 @@ class LocalRideFreshnessProjectionTest {
             (ride.parent as? ViewGroup)?.removeView(ride)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
+    }
+
+    @Test
+    fun reattachmentRerendersWhenSeparatelyTimestampedAssistContextExpiresWhileDetached() = withRide { activity, ride ->
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+        val renderedNowMs = systemNowMs()
+        val assistObservedAt = renderedNowMs - 1_500UL
+        val aggregateAt = renderedNowMs
+        val telemetry = verifiedVescTelemetry(
+            nowMs = renderedNowMs,
+            atMs = aggregateAt,
+            speedObservedAtMs = aggregateAt,
+            powerObservedAtMs = aggregateAt,
+            batteryCurrentObservedAtMs = aggregateAt,
+            voltageObservedAtMs = aggregateAt,
+        ).copy(
+            ebikeAssistLevel = EbikeAssistLevelReading(
+                value = EbikeAssistLevel(value = 3u.toUByte()),
+                source = MobileValueSourceDto.REPORTED,
+                quality = MobileValueQualityDto.KNOWN,
+                verification = MobileVerificationStatusDto.SOURCE_VERIFIED,
+            ),
+            ebikeAssistLevelObservedAtMs = MobileMonotonicMillisDto(assistObservedAt),
+        )
+        ride.render(
+            verifiedVescPresentation(
+                vehicleKind = MobileVehicleKindDto.EBIKE,
+                vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+                telemetry = telemetry,
+            ),
+        )
+        layoutRide(ride)
+
+        val context = tagged<TextView>(ride, "ride.hero.context")
+        assertEquals(activity.getString(R.string.ride_horizon_ebike_assist_level, 3), context.text.toString())
+
+        val parent = ride.parent as ViewGroup
+        parent.removeView(ride)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(700))
+        val reattachNowMs = systemNowMs()
+        assertTrue(reattachNowMs - assistObservedAt > 2_000UL)
+        assertTrue(reattachNowMs - aggregateAt <= 2_000UL)
+
+        // Refresh the live snapshot so aggregate freshness remains valid while only the
+        // separately timestamped assist context has expired at reattachment time.
+        ride.render(
+            verifiedVescPresentation(
+                vehicleKind = MobileVehicleKindDto.EBIKE,
+                vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+                telemetry = telemetry.copy(
+                    atMs = MobileMonotonicMillisDto(reattachNowMs),
+                    speedObservedAtMs = MobileMonotonicMillisDto(reattachNowMs),
+                    powerObservedAtMs = MobileMonotonicMillisDto(reattachNowMs),
+                    batteryCurrentObservedAtMs = MobileMonotonicMillisDto(reattachNowMs),
+                    voltageObservedAtMs = MobileMonotonicMillisDto(reattachNowMs),
+                ),
+            ),
+        )
+
+        activity.setContentView(ride)
+        layoutRide(ride)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val reattachedContext = tagged<TextView>(ride, "ride.hero.context")
+        assertTrue(reattachedContext.visibility != View.VISIBLE || reattachedContext.text.isNullOrBlank())
+        val status = tagged<TextView>(ride, "ride.status")
+        assertNotEquals(activity.getString(R.string.ride_cockpit_telemetry_lost), status.text.toString())
     }
 
     private fun withRide(block: (Activity, RideDashboardView) -> Unit) {
@@ -505,4 +605,78 @@ class LocalRideFreshnessProjectionTest {
     @Suppress("UNCHECKED_CAST")
     private fun <T> privateField(target: Any, name: String): T =
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
+
+    private fun powerFlowProjection(view: HorizonPowerFlowView): MobileHorizonPowerFlowDto? =
+        privateField(view, "projection")
+
+    private fun systemNowMs(): ULong = SystemClock.elapsedRealtime().coerceAtLeast(3_000L).toULong()
+
+    private fun verifiedVescPresentation(
+        vehicleKind: MobileVehicleKindDto,
+        vescApplication: MobileVescApplicationDiscoveryDto,
+        telemetry: MobileTelemetrySnapshotDto,
+    ) = productionReplayPresentation().let { base ->
+        val session = checkNotNull(base.session)
+        base.copy(
+            session = session.copy(
+                connection = session.connection.copy(
+                    readiness = MobileConnectionReadinessDto.VERIFIED,
+                    transport = MobileConnectionTransportStateDto.CONNECTED,
+                ),
+                identity = checkNotNull(session.identity).copy(
+                    protocol = MobileProtocolFamilyDto.VESC,
+                    vehicleKind = vehicleKind,
+                    classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+                    classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                    vescApplication = vescApplication,
+                    vescApplicationQuery = null,
+                ),
+            ),
+            telemetry = telemetry,
+        )
+    }
+
+    private fun verifiedVescTelemetry(
+        nowMs: ULong,
+        atMs: ULong,
+        speedObservedAtMs: ULong,
+        powerObservedAtMs: ULong,
+        batteryCurrentObservedAtMs: ULong,
+        voltageObservedAtMs: ULong,
+    ): MobileTelemetrySnapshotDto {
+        val base = productionReplayPresentation()
+        return checkNotNull(base.telemetry).copy(
+            atMs = MobileMonotonicMillisDto(atMs),
+            speed = SpeedReading(
+                Speed(8_000),
+                MobileValueSourceDto.REPORTED,
+                MobileValueQualityDto.KNOWN,
+                MobileVerificationStatusDto.SOURCE_VERIFIED,
+            ),
+            speedObservedAtMs = MobileMonotonicMillisDto(speedObservedAtMs),
+            operatingState = RideOperatingState.RIDING,
+            power = PowerReading(
+                Power(720_000),
+                MobileValueSourceDto.REPORTED,
+                MobileValueQualityDto.KNOWN,
+                MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
+            powerObservedAtMs = MobileMonotonicMillisDto(powerObservedAtMs),
+            batteryCurrent = BatteryCurrentReading(
+                BatteryCurrent.CurrentOut(100u),
+                MobileValueSourceDto.REPORTED,
+                MobileValueQualityDto.KNOWN,
+                MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(batteryCurrentObservedAtMs),
+            voltage = VoltageReading(
+                Voltage(72_000),
+                MobileValueSourceDto.REPORTED,
+                MobileValueQualityDto.KNOWN,
+                MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            voltageObservedAtMs = MobileMonotonicMillisDto(voltageObservedAtMs),
+        )
+    }
 }
