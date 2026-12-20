@@ -41,6 +41,7 @@ import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
+import uniffi.cutout_mobile_ffi.MobileHorizonWarningSeverityDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
@@ -287,7 +288,8 @@ internal class HorizonWarningEdgeView(context: Context) : View(context) {
         strokePaint.strokeWidth = strokePx
         strokePaint.color = if (level == HorizonAlertLevel.ALARM) HorizonTokens.CORAL else HorizonTokens.AMBER
         val inset = strokePx / 2f
-        canvas.drawRect(inset, inset, w - inset, h - inset, strokePaint)
+        val radius = (29f * density - inset).coerceAtLeast(0f)
+        canvas.drawRoundRect(RectF(inset, inset, w - inset, h - inset), radius, radius, strokePaint)
     }
 }
 
@@ -504,12 +506,19 @@ internal class HorizonBackdropDrawable(
             if (!engaged) {
                 padGlowReveal = 1f
             } else if (!wasEngaged) {
-                if (ValueAnimator.areAnimatorsEnabled()) {
+                if (decorativeAnimationsAllowed()) {
                     padGlowReveal = 0f
                     padGlowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                         duration = 800L
                         interpolator = PathInterpolator(0f, 0f, .58f, 1f)
                         addUpdateListener { anim ->
+                            if (!decorativeAnimationsAllowed()) {
+                                padGlowAnimator?.cancel()
+                                padGlowAnimator = null
+                                padGlowReveal = 1f
+                                invalidateSelf()
+                                return@addUpdateListener
+                            }
                             padGlowReveal = anim.animatedValue as Float
                             invalidateSelf()
                         }
@@ -539,12 +548,19 @@ internal class HorizonBackdropDrawable(
             chargePercent = clampedPercent
             chargeAnimator?.cancel()
             chargeAnimator = null
-            if (charging && wasCharging && hadPercent && !offline && ValueAnimator.areAnimatorsEnabled()) {
+            if (charging && wasCharging && hadPercent && !offline && decorativeAnimationsAllowed()) {
                 val startFrac = animatedChargeFrac
                 chargeAnimator = ValueAnimator.ofFloat(startFrac, targetChargeFrac).apply {
                     duration = 450L
                     interpolator = DecelerateInterpolator()
                     addUpdateListener { anim ->
+                        if (!decorativeAnimationsAllowed()) {
+                            chargeAnimator?.cancel()
+                            chargeAnimator = null
+                            animatedChargeFrac = targetChargeFrac
+                            invalidateSelf()
+                            return@addUpdateListener
+                        }
                         animatedChargeFrac = anim.animatedValue as Float
                         invalidateSelf()
                     }
@@ -566,13 +582,21 @@ internal class HorizonBackdropDrawable(
         } else if (wasOffline || restoredTrigger) {
             saturationAnimator?.cancel()
             saturationAnimator = null
-            if (ValueAnimator.areAnimatorsEnabled()) {
+            if (decorativeAnimationsAllowed()) {
                 colorSaturation = 0.16f
                 syncColorFilters()
                 saturationAnimator = ValueAnimator.ofFloat(0.16f, 1f).apply {
                     duration = 450L
                     interpolator = DecelerateInterpolator()
                     addUpdateListener { anim ->
+                        if (!decorativeAnimationsAllowed()) {
+                            saturationAnimator?.cancel()
+                            saturationAnimator = null
+                            colorSaturation = 1f
+                            syncColorFilters()
+                            invalidateSelf()
+                            return@addUpdateListener
+                        }
                         colorSaturation = anim.animatedValue as Float
                         syncColorFilters()
                         invalidateSelf()
@@ -596,6 +620,33 @@ internal class HorizonBackdropDrawable(
         operatingCharging = charging
         chargeSparkActive = sparkActive
         if (changed) invalidateSelf()
+    }
+
+    /** Avoid starting or continuing decorative motion for an off-screen or detached image view. */
+    private fun decorativeAnimationsAllowed(): Boolean {
+        if (!ValueAnimator.areAnimatorsEnabled() || !isVisible) return false
+        val owner = callback as? View ?: return false
+        return owner.isAttachedToWindow && owner.isShown
+    }
+
+    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
+        val changed = super.setVisible(visible, restart)
+        if (!visible) stopDecorativeAnimations()
+        return changed
+    }
+
+    private fun stopDecorativeAnimations() {
+        padGlowAnimator?.cancel()
+        padGlowAnimator = null
+        chargeAnimator?.cancel()
+        chargeAnimator = null
+        saturationAnimator?.cancel()
+        saturationAnimator = null
+        if (operatingCharging) animatedChargeFrac = (chargePercent ?: 0) / 100f
+        if (isOfflineDesaturated) colorSaturation = 0.16f else colorSaturation = 1f
+        padGlowReveal = 1f
+        syncColorFilters()
+        invalidateSelf()
     }
 
     fun setAlertLevel(level: HorizonAlertLevel) {
@@ -2275,7 +2326,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
     private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val trackRect = RectF()
     private var projection: MobileHorizonPowerFlowDto? = null
-    private var summary = "Power"
+    private var summary = context.getString(R.string.ride_horizon_power_label)
     private var reading = "—"
     private var numberText = reading
     private var unitText = ""
@@ -2284,27 +2335,31 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
     private var flowPulseOpacity = 1f
     private var flowAnimator: ValueAnimator? = null
 
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
+
     fun update(value: MobileHorizonPowerFlowDto?, text: String, signalLost: Boolean = false) {
         projection = value
         this.signalLost = signalLost
-        summary = if (signalLost) "Power" else when (value?.state) {
-            MobileHorizonPowerFlowStateDto.DRAW -> "Power →"
-            MobileHorizonPowerFlowStateDto.COASTING -> "Coasting"
-            MobileHorizonPowerFlowStateDto.REGEN -> "← Regen"
-            MobileHorizonPowerFlowStateDto.CHARGING -> "Charging"
-            MobileHorizonPowerFlowStateDto.IDLE -> "Idle draw"
-            MobileHorizonPowerFlowStateDto.STOPPED_ZERO -> "Stopped"
-            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> "Power"
-            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Power"
+        summary = if (signalLost) context.getString(R.string.ride_horizon_power_label) else when (value?.state) {
+            MobileHorizonPowerFlowStateDto.DRAW -> context.getString(R.string.ride_horizon_power_draw)
+            MobileHorizonPowerFlowStateDto.COASTING -> context.getString(R.string.ride_horizon_power_coasting)
+            MobileHorizonPowerFlowStateDto.REGEN -> context.getString(R.string.ride_horizon_power_regen)
+            MobileHorizonPowerFlowStateDto.CHARGING -> context.getString(R.string.ride_horizon_power_charging)
+            MobileHorizonPowerFlowStateDto.IDLE -> context.getString(R.string.ride_horizon_power_idle_draw)
+            MobileHorizonPowerFlowStateDto.STOPPED_ZERO -> context.getString(R.string.ride_horizon_power_stopped)
+            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> context.getString(R.string.ride_horizon_power_label)
+            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> context.getString(R.string.ride_horizon_power_label)
         }
         reading = if (signalLost) "—" else text
         val splitAt = reading.lastIndexOf(' ')
         numberText = if (splitAt > 0) reading.substring(0, splitAt) else reading
         unitText = if (splitAt > 0) reading.substring(splitAt + 1) else ""
-        val stateDetail = if (signalLost) "Signal lost" else when (value?.state) {
-            MobileHorizonPowerFlowStateDto.CHARGING -> "External power"
-            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> "Flow unavailable"
-            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Flow unavailable"
+        val stateDetail = if (signalLost) context.getString(R.string.ride_horizon_power_signal_lost) else when (value?.state) {
+            MobileHorizonPowerFlowStateDto.CHARGING -> context.getString(R.string.ride_horizon_power_external)
+            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> context.getString(R.string.ride_horizon_power_flow_unavailable)
+            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> context.getString(R.string.ride_horizon_power_flow_unavailable)
             else -> null
         }
         contentDescription = if (stateDetail == null) "$summary, $reading" else "$summary, $reading, $stateDetail"
@@ -2355,6 +2410,13 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
             repeatCount = ValueAnimator.INFINITE
             interpolator = PathInterpolator(0.42f, 0f, 0.58f, 1f)
             addUpdateListener { animator ->
+                if (!isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
+                    stopFlowAnimator()
+                    flowPulseProgress = 1f
+                    flowPulseOpacity = 1f
+                    invalidate()
+                    return@addUpdateListener
+                }
                 val progress = (animator.animatedValue as Float).coerceIn(0f, 1f)
                 flowPulseProgress = 0.05f + 0.95f * progress
                 flowPulseOpacity = if (progress < 0.3f) {
@@ -2406,12 +2468,18 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         }
 
         // Top label aligned to the same 2dp top inset and 15.5sp muted/active scale as HorizonBatteryView.
-        labelPaint.textSize = 15.5f * spScale
+        labelPaint.textSize = fittedCanvasTextSize(
+            summary,
+            15.5f * spScale,
+            10f * density,
+            w,
+            (valueBottom - paddingTop).coerceAtLeast(1f) * 0.36f,
+        )
         labelPaint.color = labelColor
         val labelMetrics = labelPaint.fontMetrics
         val labelBaseline = paddingTop - labelMetrics.ascent
         val labelBottom = labelBaseline + labelMetrics.descent
-        canvas.drawText(summary, 0f, labelBaseline, labelPaint)
+        canvas.drawText(ellipsizeCanvasText(summary, labelPaint, w), 0f, labelBaseline, labelPaint)
 
         // Split display value into bold display numeral (46sp) and smaller inline unit (21sp).
         val baseNumSize = 46f * spScale
@@ -2427,7 +2495,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         val rawWidth = numPaint.measureText(numberText) +
             if (unitText.isNotEmpty()) unitGap + unitPaint.measureText(unitText) else 0f
         val wScale = if (rawWidth > w) w / rawWidth else 1f
-        val fitScale = minOf(hScale, wScale).coerceIn(0.35f, 1f)
+        val fitScale = minOf(hScale, wScale).coerceIn(0.01f, 1f)
 
         numPaint.textSize = baseNumSize * fitScale
         unitPaint.textSize = baseUnitSize * fitScale
@@ -2453,23 +2521,48 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
             state == MobileHorizonPowerFlowStateDto.IDLE
         val measuredZero = state == MobileHorizonPowerFlowStateDto.COASTING ||
             state == MobileHorizonPowerFlowStateDto.STOPPED_ZERO
-        val unavailableDetail = if (signalLost) "Signal lost" else when (state) {
-            MobileHorizonPowerFlowStateDto.CHARGING -> "External power"
-            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> "Flow unavailable"
-            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Flow unavailable"
+        val unavailableDetail = if (signalLost) context.getString(R.string.ride_horizon_power_signal_lost) else when (state) {
+            MobileHorizonPowerFlowStateDto.CHARGING -> context.getString(R.string.ride_horizon_power_external)
+            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> context.getString(R.string.ride_horizon_power_flow_unavailable)
+            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> context.getString(R.string.ride_horizon_power_flow_unavailable)
             else -> null
         }
 
         if (!signalLost && (activeFlow || measuredZero)) {
             drawMeasuredRail(canvas, state, magnitude, cx, halfSpan, trackY, radius, activeColor, density)
         } else if (unavailableDetail != null) {
-            labelPaint.textSize = 13f * spScale
+            labelPaint.textSize = fittedCanvasTextSize(unavailableDetail, 13f * spScale, 9f * density, w, trackAreaHeight * 0.78f)
             labelPaint.color = HorizonTokens.MUTED
             labelPaint.textAlign = Paint.Align.LEFT
             val metrics = labelPaint.fontMetrics
             val baseline = trackY - (metrics.ascent + metrics.descent) / 2f
-            canvas.drawText(unavailableDetail, 0f, baseline, labelPaint)
+            canvas.drawText(ellipsizeCanvasText(unavailableDetail, labelPaint, w), 0f, baseline, labelPaint)
         }
+    }
+
+    private fun fittedCanvasTextSize(
+        text: String,
+        requested: Float,
+        minimum: Float,
+        maxWidth: Float,
+        maxHeight: Float = Float.POSITIVE_INFINITY,
+    ): Float {
+        labelPaint.textSize = requested
+        val measuredWidth = labelPaint.measureText(text)
+        val metrics = labelPaint.fontMetrics
+        val measuredHeight = (metrics.descent - metrics.ascent).coerceAtLeast(1f)
+        val widthScale = if (measuredWidth > maxWidth && measuredWidth > 0f) maxWidth / measuredWidth else 1f
+        val heightScale = if (measuredHeight > maxHeight && measuredHeight > 0f) maxHeight / measuredHeight else 1f
+        return (requested * minOf(widthScale, heightScale)).coerceAtLeast(minimum)
+    }
+
+    private fun ellipsizeCanvasText(text: String, paint: Paint, maxWidth: Float): String {
+        if (paint.measureText(text) <= maxWidth) return text
+        val ellipsis = "…"
+        if (paint.measureText(ellipsis) >= maxWidth) return ""
+        var end = text.length
+        while (end > 0 && paint.measureText(text.substring(0, end) + ellipsis) > maxWidth) end--
+        return text.substring(0, end).trimEnd() + ellipsis
     }
 
     private fun drawMeasuredRail(
@@ -2761,6 +2854,7 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         setPadding(0, dp(context, 2), 0, dp(context, 4))
         tag = "euc.ride.headroom"
         addView(label, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -2790,8 +2884,19 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
         }
         value.setTextColor(color)
         track.update(available, thresholdPermille.coerceIn(0, 1_000), color, stale)
-        contentDescription = if (available == null) "${context.getString(R.string.pwm_headroom)} unavailable" else
-            "${context.getString(R.string.pwm_headroom)} ${value.text}, alarm at ${ridePermillePercentLabel(thresholdPermille.toLong()).text}%"
+        contentDescription = if (available == null) {
+            context.getString(
+                R.string.ride_horizon_headroom_unavailable,
+                context.getString(R.string.pwm_headroom),
+            )
+        } else {
+            context.getString(
+                R.string.ride_horizon_headroom_alarm_at,
+                context.getString(R.string.pwm_headroom),
+                value.text,
+                ridePermillePercentLabel(thresholdPermille.toLong()).text,
+            )
+        }
     }
 
     private class HeadroomTrack(context: Context) : View(context) {
@@ -2849,6 +2954,7 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
         includeFontPadding = false
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
+        setSingleLine(false)
     }
     private var horizonMode = false
 
@@ -2873,6 +2979,12 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
             horizonMode = false
             gravity = Gravity.CENTER_VERTICAL
             setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
+            glyphView.visibility = VISIBLE
+            textView.textSize = 14f
+            textView.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            textView.maxLines = 2
+            textView.setSingleLine(false)
+            textView.maxWidth = Int.MAX_VALUE
             textView.layoutParams = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val ink = cockpitContrastInk(palette.alert)
@@ -2894,14 +3006,32 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
             horizonMode = true
             gravity = Gravity.CENTER
             setPadding(ui.dp(16), ui.dp(7), ui.dp(16), ui.dp(7))
+            glyphView.visibility = GONE
+            textView.textSize = 16f
+            textView.gravity = Gravity.CENTER
+            textView.maxLines = 1
+            textView.setSingleLine(true)
+            textView.maxWidth = ui.dp(320)
             textView.layoutParams = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        setBackgroundColor(backgroundColor)
+        background = cockpitCardDrawable(context, backgroundColor, backgroundColor, radiusDp = 17f, strokeDp = 0f)
         glyphView.setTint(HorizonTokens.BAND_INK, backgroundColor)
         textView.setTextColor(HorizonTokens.BAND_INK)
         textView.text = message
         contentDescription = message
         visibility = VISIBLE
+    }
+
+    fun updateHorizon(message: String?, severity: MobileHorizonWarningSeverityDto?) {
+        val backgroundColor = when (severity) {
+            MobileHorizonWarningSeverityDto.CAUTION -> HorizonTokens.AMBER
+            MobileHorizonWarningSeverityDto.CRITICAL -> HorizonTokens.CORAL
+            null -> {
+                updateHorizon(null, HorizonTokens.AMBER)
+                return
+            }
+        }
+        updateHorizon(message, backgroundColor)
     }
 
     private class WarningGlyphView(context: Context) : View(context) {
@@ -3287,11 +3417,15 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
     private var lastWidth = 0
     private var lastHeight = 0
     private var percent: Int? = null
-    private var titleText = "Charging"
+    private var titleText = context.getString(R.string.ride_horizon_power_charging)
     private var arcProgressFraction = 0f
     private var progressAnimator: ValueAnimator? = null
     private var inkColor = HorizonTokens.INK
     private var isDay = false
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    }
 
     fun setSceneInk(ink: Int, day: Boolean) {
         if (inkColor != ink || isDay != day) {
@@ -3308,15 +3442,31 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
         if (!changed) return
         titleText = title
         percent = clamped
+        contentDescription = if (clamped == null) {
+            context.getString(
+                R.string.ride_horizon_charge_accessibility_unavailable,
+                titleText,
+                context.getString(R.string.ride_horizon_instrument_unavailable),
+            )
+        } else {
+            context.getString(R.string.ride_horizon_charge_accessibility_percent, titleText, clamped)
+        }
         val target = (clamped ?: 0) / 100f
         progressAnimator?.cancel()
         progressAnimator = null
-        if (hadPercent && ValueAnimator.areAnimatorsEnabled()) {
+        if (hadPercent && isAttachedToWindow && isShown && ValueAnimator.areAnimatorsEnabled()) {
             val start = arcProgressFraction
             progressAnimator = ValueAnimator.ofFloat(start, target).apply {
                 duration = 450L
                 interpolator = DecelerateInterpolator()
                 addUpdateListener { anim ->
+                    if (!isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
+                        progressAnimator?.cancel()
+                        progressAnimator = null
+                        arcProgressFraction = target
+                        invalidate()
+                        return@addUpdateListener
+                    }
                     arcProgressFraction = anim.animatedValue as Float
                     invalidate()
                 }
@@ -3332,7 +3482,28 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         progressAnimator?.cancel()
         progressAnimator = null
+        arcProgressFraction = (percent ?: 0) / 100f
         super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (!isShown) {
+            progressAnimator?.cancel()
+            progressAnimator = null
+            arcProgressFraction = (percent ?: 0) / 100f
+            invalidate()
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) {
+            progressAnimator?.cancel()
+            progressAnimator = null
+            arcProgressFraction = (percent ?: 0) / 100f
+            invalidate()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -3378,14 +3549,38 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
         val cx = w * 0.5f
         val pText = percent?.let { "$it%" } ?: "—"
         textPaint.color = inkColor
-        textPaint.textSize = (if (percent == 100) 86f else 98f) * scale
+        textPaint.textSize = (if (percent == 100) 86f else 98f) * scale * resources.configuration.fontScale
         textPaint.fontFeatureSettings = "tnum"
+        val percentWidth = w * 0.88f
+        val percentMetrics = textPaint.fontMetrics
+        val percentHeight = (percentMetrics.descent - percentMetrics.ascent).coerceAtLeast(1f)
+        val percentScale = minOf(
+            1f,
+            percentWidth / textPaint.measureText(pText).coerceAtLeast(1f),
+            (118f * scale - 3f * resources.displayMetrics.density).coerceAtLeast(1f) / percentHeight,
+        ).coerceAtLeast(0.01f)
+        textPaint.textSize *= percentScale
         canvas.drawText(pText, cx, 118f * scale, textPaint)
 
         titlePaint.color = inkColor
-        titlePaint.textSize = 21f * scale
+        val titleSize = 21f * scale * resources.configuration.fontScale
+        titlePaint.textSize = titleSize
+        val titleWidth = w * 0.9f
+        val titleMetrics = titlePaint.fontMetrics
+        val titleHeight = (titleMetrics.descent - titleMetrics.ascent).coerceAtLeast(1f)
+        val titleScale = minOf(
+            1f,
+            titleWidth / titlePaint.measureText(titleText).coerceAtLeast(1f),
+            ((154f - 118f) * scale * 0.9f) / titleHeight,
+        ).coerceAtLeast(0.01f)
+        titlePaint.textSize = (titleSize * titleScale).coerceAtLeast(10f * resources.displayMetrics.density)
         titlePaint.setShadowLayer(4f, 0f, 1.5f, 0x99161023.toInt())
-        canvas.drawText(titleText, cx, 154f * scale, titlePaint)
+        val title = if (titlePaint.measureText(titleText) <= titleWidth) titleText else {
+            var end = titleText.length
+            while (end > 0 && titlePaint.measureText(titleText.substring(0, end) + "…") > titleWidth) end--
+            titleText.substring(0, end).trimEnd() + "…"
+        }
+        canvas.drawText(title, cx, 154f * scale, titlePaint)
     }
 }
 
