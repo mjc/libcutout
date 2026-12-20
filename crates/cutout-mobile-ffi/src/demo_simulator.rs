@@ -2,9 +2,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use cutout_core::{
-    DemoTelemetryFrame, DemoTelemetrySimulator, DemoVehicleProfile, sample_demo_telemetry,
-};
+use cutout_core::{DemoTelemetryFrame, DemoTelemetrySimulator, DemoVehicleProfile};
 
 use crate::{MobileHeadroomTraceProjectionDto, MobileRideSessionPeaksDto, MobileVehicleKindDto};
 
@@ -52,8 +50,7 @@ impl From<DemoVehicleProfile> for MobileDemoVehicleProfileDto {
     }
 }
 
-/// One deterministic telemetry frame produced by [`mobile_sample_demo_telemetry`] or
-/// [`MobileDemoTelemetrySimulator::step`].
+/// One deterministic telemetry frame produced by [`MobileDemoTelemetrySimulator::step`].
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileDemoTelemetryFrameDto {
     /// Active demo vehicle profile.
@@ -128,16 +125,6 @@ impl From<DemoTelemetryFrame> for MobileDemoTelemetryFrameDto {
     }
 }
 
-/// Samples a deterministic telemetry frame for `profile` at `elapsed_ms` without simulator state.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_sample_demo_telemetry(
-    profile: MobileDemoVehicleProfileDto,
-    elapsed_ms: u64,
-) -> MobileDemoTelemetryFrameDto {
-    sample_demo_telemetry(profile.into(), elapsed_ms).into()
-}
-
 /// Stateful `UniFFI` Demo Mode telemetry simulator with rolling headroom trace, session peaks,
 /// and injectable telemetry dropouts.
 #[derive(Debug, uniffi::Object)]
@@ -208,42 +195,47 @@ impl MobileDemoTelemetrySimulator {
 mod tests {
     use super::*;
     use crate::MobileHeadroomTrendDto;
+    use cutout_core::sample_demo_telemetry;
 
     #[test]
-    fn stateless_demo_sampling_round_trips_all_profiles() {
-        let euc =
-            mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::ElectricUnicycle, 24_000);
+    fn simulator_step_round_trips_all_profiles() {
+        let euc = MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::ElectricUnicycle)
+            .step(24_000);
         assert_eq!(euc.display_name, "Demo EUC — Trail 134V");
         assert_eq!(euc.vehicle_kind, MobileVehicleKindDto::ElectricUnicycle);
         assert!(euc.warning_active);
         assert!(euc.is_demo_isolated);
 
-        let vesc =
-            mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::VescBalanceBoard, 24_000);
+        let vesc = MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::VescBalanceBoard)
+            .step(24_000);
         assert_eq!(vesc.display_name, "Demo Float Board");
         assert_eq!(vesc.vehicle_kind, MobileVehicleKindDto::Onewheel);
         assert!(vesc.pwm_permille.is_some());
 
         let eskate =
-            mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::ElectricSkateboard, 24_000);
+            MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::ElectricSkateboard)
+                .step(24_000);
         assert_eq!(eskate.display_name, "Demo E-Skate");
         assert_eq!(eskate.vehicle_kind, MobileVehicleKindDto::Eskate);
         assert_eq!(eskate.pwm_permille, None);
         assert!(!eskate.warning_active);
 
         let scooter =
-            mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::ElectricScooter, 24_000);
+            MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::ElectricScooter)
+                .step(24_000);
         assert_eq!(scooter.display_name, "Demo E-Scooter");
         assert_eq!(scooter.vehicle_kind, MobileVehicleKindDto::Scooter);
         assert!(scooter.pwm_permille.is_some());
 
-        let ebike = mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::ElectricBike, 24_000);
+        let ebike = MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::ElectricBike)
+            .step(24_000);
         assert_eq!(ebike.display_name, "Demo E-Bike");
         assert_eq!(ebike.vehicle_kind, MobileVehicleKindDto::Ebike);
         assert_eq!(ebike.pwm_permille, None);
 
         let emoto =
-            mobile_sample_demo_telemetry(MobileDemoVehicleProfileDto::ElectricMotorcycle, 24_000);
+            MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::ElectricMotorcycle)
+                .step(24_000);
         assert_eq!(emoto.display_name, "Demo E-Moto");
         assert_eq!(emoto.vehicle_kind, MobileVehicleKindDto::Emoto);
         assert!(emoto.pwm_permille.is_some());
@@ -295,10 +287,14 @@ mod tests {
             MobileDemoVehicleProfileDto::ElectricMotorcycle,
         ];
         for profile in profiles {
+            let sim = MobileDemoTelemetrySimulator::new(profile);
             for elapsed_ms in [0, 1_000, 24_000, 45_000, 52_000, 59_999, 60_000, 123_456] {
                 let core = sample_demo_telemetry(profile.into(), elapsed_ms);
-                let dto = mobile_sample_demo_telemetry(profile, elapsed_ms);
-                assert_eq!(dto, mobile_sample_demo_telemetry(profile, elapsed_ms));
+                let dto = sim.step(elapsed_ms);
+                assert_eq!(
+                    dto,
+                    MobileDemoTelemetrySimulator::new(profile).step(elapsed_ms)
+                );
                 assert_eq!(DemoVehicleProfile::from(dto.profile), core.profile);
                 assert_eq!(dto.display_name, core.display_name);
                 assert_eq!(

@@ -15,11 +15,11 @@ use cutout_core::{
     HorizonScenePreferences, HorizonSeason, HorizonSkyTime, HorizonWristMarginPolicy,
     HorizonWristMarginProjection, Power, RideEfficiencyProjection, RideEfficiencyStatus,
     RideEfficiencyTracker, RideOperatingState as CoreRideOperatingState, RideWarning,
-    RiderPowerValue, VehicleKind, estimate_ride_efficiency, horizon_ride_mode,
-    is_range_learning_eligible, is_thermal_ride_warning, project_horizon_footpad_ridge_input,
-    project_horizon_power_flow, resolve_horizon_connection_condition,
-    resolve_horizon_margin_severity, resolve_horizon_range_slot_decision,
-    resolve_horizon_ride_layout, resolve_horizon_vehicle_kind, resolve_horizon_wrist_margin,
+    RiderPowerValue, VehicleKind, horizon_ride_mode, is_range_learning_eligible,
+    is_thermal_ride_warning, project_horizon_footpad_ridge_input, project_horizon_power_flow,
+    resolve_horizon_connection_condition, resolve_horizon_margin_severity,
+    resolve_horizon_range_slot_decision, resolve_horizon_ride_layout, resolve_horizon_vehicle_kind,
+    resolve_horizon_wrist_margin,
 };
 
 use crate::{
@@ -1145,25 +1145,6 @@ pub fn mobile_project_horizon_footpad_ridge_timed(
 }
 
 #[uniffi::export]
-#[must_use]
-pub fn mobile_estimate_ride_efficiency(
-    energy_milliwatt_hours: u64,
-    distance_millimetres: u64,
-    remaining_battery_percent: Option<u8>,
-    pack_capacity_wh: Option<u32>,
-    is_stale: bool,
-) -> MobileRideEfficiencyProjectionDto {
-    estimate_ride_efficiency(
-        energy_milliwatt_hours,
-        distance_millimetres,
-        remaining_battery_percent,
-        pack_capacity_wh,
-        is_stale,
-    )
-    .into()
-}
-
-#[uniffi::export]
 impl RideDatabaseHandle {
     /// Loads the per-device Horizon scene, defaulting to Summer at Sunset.
     ///
@@ -2001,14 +1982,6 @@ mod tests {
         let stale_battery = tracker.projection(5_001, false);
         assert!(stale_battery.wh_per_km_tenths.is_some());
         assert_eq!(stale_battery.estimated_range_meters, None);
-        let projection =
-            mobile_estimate_ride_efficiency(50_000, 1_000_000, Some(50), Some(1_000), false);
-        assert_eq!(projection.status, MobileRideEfficiencyStatusDto::Ready);
-        assert_eq!(projection.estimated_range_meters, Some(10_000));
-        assert_eq!(
-            mobile_estimate_ride_efficiency(50_000, 1_000_000, None, None, true).status,
-            MobileRideEfficiencyStatusDto::Unavailable
-        );
         tracker.reset();
         assert_eq!(
             tracker.projection(5_000, false).status,
