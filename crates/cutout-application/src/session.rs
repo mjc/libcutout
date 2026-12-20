@@ -1256,6 +1256,11 @@ mod tests {
         }
     }
 
+    const VESC_REPLY: &[u8] = &[
+        2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,
+        38, 208, 3,
+    ];
+
     #[test]
     fn cockpit_observations_are_scoped_and_reset_with_attempt_lifecycle() {
         let mut session = ApplicationDeviceSession::default();
@@ -1314,6 +1319,64 @@ mod tests {
         let mut session = ApplicationDeviceSession::default();
         session.begin_attempt("board-a".to_owned(), MonotonicTimestamp::new(1));
         let token = attempt_token(&session);
+
+        session.connected(&token);
+        let _ = session.observe_for_attempt(
+            &token,
+            DeviceDetectionEvent::Notification { bytes: VESC_REPLY },
+        );
+        session.resolve(&token, false, MonotonicTimestamp::new(2));
+        assert_eq!(
+            session
+                .snapshot()
+                .identity
+                .expect("VESC detection should resolve an identity")
+                .vehicle_kind(),
+            cutout_core::VehicleKind::Unknown
+        );
+
+        let startup = session
+            .ingest(
+                &token,
+                &cutout_core::SessionInputDto::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds: 10 },
+                    max_write_len: None,
+                },
+            )
+            .expect("the verified VESC session should accept link-up");
+        let query = startup
+            .result
+            .outputs
+            .iter()
+            .find_map(|output| {
+                let cutout_core::SessionOutput::Transport(cutout_core::TransportAction::Write {
+                    bytes,
+                    ..
+                }) = output
+                else {
+                    return None;
+                };
+                bytes.application_query()
+            })
+            .expect("VESC startup should request application identification");
+        assert!(session.mark_application_query_transport(
+            &token,
+            query.id.get(),
+            0,
+            1,
+            cutout_core::ApplicationQueryTransportStatus::Submitted,
+            MonotonicTimestamp::new(10),
+        ));
+        let _ = session.tick_application_query_transport(&token, MonotonicTimestamp::new(3_000));
+        assert_eq!(
+            session
+                .snapshot()
+                .identity
+                .expect("VESC identity should remain present")
+                .vesc_application,
+            Some(cutout_protocols::VescApplicationDiscovery::Absent)
+        );
+
         session.observe_cockpit_snapshot(
             &token,
             &cockpit_snapshot(10, 700, 95),
@@ -1331,7 +1394,15 @@ mod tests {
             1
         );
 
-        session.set_cockpit_vehicle_kind(Some(cutout_core::VehicleKind::Scooter));
+        assert!(session.configure_vehicle_kind(&token, cutout_core::VehicleKind::Scooter));
+        assert_eq!(
+            session
+                .snapshot()
+                .identity
+                .expect("configured VESC should retain its identity")
+                .vehicle_kind(),
+            cutout_core::VehicleKind::Scooter
+        );
         assert_eq!(session.cockpit_session_peaks(), RideSessionPeaks::default());
         assert_eq!(
             session

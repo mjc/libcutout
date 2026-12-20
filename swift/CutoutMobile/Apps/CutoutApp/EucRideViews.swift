@@ -232,6 +232,8 @@ struct EucRideScreenView: View {
             rideLayoutProjection: rideLayoutProjection,
             vehicleContext: vehicleContext,
             powerMilliwatts: powerMilliwatts,
+            telemetry: telemetry,
+            now: now,
             speedMmPerS: speedMmPerS,
             isCharging: isCharging,
             scenePreferences: scenePreferences,

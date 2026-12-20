@@ -2506,7 +2506,8 @@ class RideDashboardView(
             uniffi.cutout_mobile_ffi.MobileFootpadContactState.BOTH,
         )
         val reportedPowerFallback = snapshot?.power?.takeIf {
-            it.source == MobileValueSourceDto.REPORTED
+            snapshot?.powerDomain == uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto.BATTERY_PACK &&
+                it.source == MobileValueSourceDto.REPORTED
         }
         val projectedPowerMetric = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
             ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
@@ -2656,6 +2657,8 @@ class RideDashboardView(
                 MobileHorizonPowerFlowInputDto(
                     powerMilliwatts = projectedPowerMw,
                     powerSource = projectedPowerMetric?.source,
+                    powerDomain = snapshot?.powerDomain
+                        ?: uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto.UNKNOWN,
                     powerObservedAtMs = snapshot?.powerObservedAtMs?.milliseconds,
                     reportedPowerFallbackMilliwatts = reportedPowerFallback?.value?.value,
                     reportedPowerFallbackObservedAtMs = reportedPowerFallback?.let {

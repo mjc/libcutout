@@ -84,6 +84,22 @@ public enum RideCockpitTelemetryFormatter {
         )
     }
 
+    /// Whether the selected power source still has a fresh observation.
+    public static func powerIsFresh(telemetry: TelemetrySnapshot?, now: MonotonicMilliseconds) -> Bool {
+        guard let telemetry else { return false }
+        let isMetricFresh: (MonotonicMilliseconds?) -> Bool = { observedAt in
+            RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt ?? telemetry.at ?? now, now: now)
+        }
+        return switch telemetry.powerPresentation {
+        case .calculatedPackCurrent(_):
+            isMetricFresh(telemetry.voltageObservedAt) && isMetricFresh(telemetry.batteryCurrentObservedAt)
+        case .calculated, .estimated, .reported:
+            isMetricFresh(telemetry.powerObservedAt)
+        case .unavailable:
+            false
+        }
+    }
+
     /// Converts directional controller speed to nonnegative ride distance speed without signed overflow.
     public static func unsignedSpeedMagnitude(from speedMmPerS: Int32) -> UInt32 {
         speedMmPerS.magnitude
@@ -261,7 +277,9 @@ public enum RideCockpitTelemetryFormatter {
                         )
                     }
                 case .power:
-                    if let power = telemetry?.powerPresentation.power ?? telemetry?.power {
+                    if RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now),
+                        let power = telemetry?.powerPresentation.power
+                    {
                         return availableReading(
                             kind: kind,
                             value: RideUnits.powerText(milliwatts: power.value),
@@ -386,7 +404,9 @@ public enum RideCockpitTelemetryFormatter {
                 unit: RideUnits.currentUnit
             )
         case .power:
-            guard let power = telemetry?.powerPresentation.power ?? telemetry?.power else {
+            guard RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now),
+                let power = telemetry?.powerPresentation.power
+            else {
                 return unavailableReading(kind: kind)
             }
             return availableReading(

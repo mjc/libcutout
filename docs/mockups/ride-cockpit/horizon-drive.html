@@ -48,7 +48,8 @@
         width: 116px;
         accent-color: #e88755;
       }
-      #sensors p {
+      #sensors p,
+      #resolve p {
         margin: 0;
         width: 100%;
         text-align: center;
@@ -131,6 +132,10 @@
         grid-template-columns: minmax(0, 390px);
         justify-content: center;
       }
+      main.single {
+        grid-template-columns: minmax(0, 390px);
+        justify-content: center;
+      }
       .zoom .phone {
         cursor: zoom-out;
       }
@@ -146,7 +151,7 @@
       }
       @media (max-width: 600px) {
         main {
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
           max-width: 390px;
           margin: auto;
         }
@@ -365,6 +370,11 @@
         <option value="unknown">Unknown contact</option>
       </select>
       <p>First screen only · Voltage controls the glow. Contact controls the L and R markers.</p>
+    </section>
+    <section id="resolve" aria-label="Vehicle classification" hidden>
+      <button id="resolveAction">Set vehicle type: Scooter</button>
+      <button id="resetAction" hidden>Back to pending type</button>
+      <p id="resolveStatus" role="status" aria-live="polite">Vehicle type pending · speed, battery and trip unchanged.</p>
     </section>
     <main aria-label="Simulated Ride screens"></main>
     <footer>Simulated readings · Select a screen to enlarge it</footer>
@@ -1080,12 +1090,13 @@
       const examples = {
         compare: ["Compare", ["wheel", "skate", "scooter/regen"]],
         vehicles: ["All six", ["euc", "wheel", "skate", "scooter", "bike", "moto"]],
+        unknown: ["Type pending", ["unknown"]],
         pressure: ["Pressure", ["wheel/light", "wheel/medium", "wheel/firm"]],
         pads: [
           "Footpads",
           ["wheel/custom", "wheel/left", "wheel/right", "wheel/clear", "wheel/digital", "wheel/stale"],
         ],
-        power: ["Power flow", ["skate", "skate/coast", "skate/regen"]],
+        power: ["Power flow", ["skate", "skate/coast", "skate/regen", "skate/direction"]],
         alerts: ["Warnings", ["wheel/low", "moto/hot", "scooter/limited"]],
         gaps: ["Missing data", ["bike/learning", "skate/unknown", "scooter/lost"]],
         idle: ["Stopped", ["skate/park", "euc/charge", "scooter/idle"]],
@@ -1109,15 +1120,19 @@
         limited: "Power limited",
         learning: "Learning",
         unknown: "Unknown flow",
+        direction: "Direction unknown",
         lost: "Signal lost",
         park: "Stopped",
         charge: "Charging",
         idle: "Idle draw",
       };
       const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+      // One shared session while the vehicle type is unresolved. Resolving keeps these readings.
+      const pendingSession = { mph: 18.2, battery: 62, trip: 6.4 };
       let paused = reduced.matches,
         metric = false,
         view = "compare",
+        resolution = null,
         zoom = -1,
         frame = 0,
         elapsed = 0,
@@ -1278,7 +1293,7 @@
       }
       function balanceRow(v, power, unit, distance, mult) {
         const data = [
-          ["Trip", (14.8 * mult).toFixed(1), distance],
+          ["Trip", ((v.trip ?? 14.8) * mult).toFixed(1), distance],
           ["Power", power, unit],
           ["Efficiency", (v.wh / mult).toFixed(1), "Wh/" + distance],
           ["Est. range", Math.round(v.range * mult), distance],
@@ -1300,12 +1315,13 @@
           balance = !!v.balance,
           charging = mode === "charge",
           unknown = mode === "unknown",
+          direction = mode === "direction",
           off = lost || unknown;
         const warn = ["hot", "limited", "low"].includes(mode),
           room = mode === "low" ? 16 : v.room;
         const col = mode === "hot" ? "#ff766b" : warn ? "#ffbd60" : ivory;
         const power = off ? null : watts;
-        const flow = off
+        const flow = off || direction
           ? "Power"
           : charging
             ? "Charging"
@@ -1318,7 +1334,7 @@
                 : speed === 0
                   ? "Idle draw"
                   : "Power →";
-        const active = off || power === 0 ? ivory : charging ? ivory : power < 0 ? aqua : peach;
+        const active = off || direction || power === 0 ? ivory : charging ? ivory : power < 0 ? aqua : peach;
         const [num, unit] = formatWatts(power);
         const pair = balance
           ? label(24, 493, "PWM headroom") +
@@ -1327,13 +1343,13 @@
             line(24 + 1.5 * marker, 568, 24 + 1.5 * marker, 586, "#ff7464", 2)
           : label(24, 493, flow, 17, active, "start", 620) +
             value(23, 550, num, unit, active, 47) +
-            (off || charging
+            (off || charging || direction
               ? label(24, 582, charging ? "External power" : lost ? "Signal lost" : "Flow unavailable", 14)
               : flowTrack(power));
         const distance = metric ? "km" : "mi",
           mult = metric ? 1.609344 : 1;
         const amount = lost ? null : v.battery;
-        const bottomLeft = tile(24, "Trip", (14.8 * mult).toFixed(1), distance);
+        const bottomLeft = tile(24, "Trip", ((v.trip ?? 14.8) * mult).toFixed(1), distance);
         const middle = tile(
           141,
           "Efficiency",
@@ -1432,6 +1448,60 @@
           "</svg>"
         );
       }
+      // An unresolved type keeps only shared readings and states that controls are unavailable.
+      function pendingInstruments(battery) {
+        const distance = metric ? "km" : "mi",
+          mult = metric ? 1.609344 : 1;
+        return (
+          label(24, 493, "Ride controls", 16, muted) +
+          label(24, 542, "Unavailable", 24, ivory, "start", 620) +
+          label(24, 568, "Vehicle type not confirmed", 14, muted) +
+          label(366, 493, "Battery", 16, muted, "end") +
+          value(366, 550, battery + "%", "", ivory, 51, "end") +
+          bar(216, battery, ivory) +
+          line(24, 609, 366, 609, base) +
+          tile(24, "Trip", (pendingSession.trip * mult).toFixed(1), distance)
+        );
+      }
+      function pendingSvg() {
+        const p = sceneColors(season, time);
+        return (
+          '<svg aria-hidden="true" viewBox="0 0 390 814">' +
+          landscape(season, time, p) +
+          logo(23, 24, p.day ? p.ink : p.accent) +
+          label(62, 44, "Vehicle", 19, p.ink, "start", 670) +
+          icon(5, 344, 24, p.ink, 1.08) +
+          txt(
+            190,
+            191,
+            (pendingSession.mph * (metric ? 1.609344 : 1)).toFixed(1),
+            139,
+            p.ink,
+            620,
+            "middle",
+            -9,
+            'class="speed"',
+          ) +
+          label(195, 223, metric ? "km/h" : "mph", 23, p.ink, "middle", 650) +
+          '<g class="instruments">' +
+          pendingInstruments(pendingSession.battery) +
+          "</g>" +
+          tabs(p.accent, muted) +
+          "</svg>"
+        );
+      }
+      function pendingFrame() {
+        if (resolution) {
+          const v = {
+            ...vehicles[resolution],
+            mph: pendingSession.mph,
+            battery: pendingSession.battery,
+            trip: pendingSession.trip,
+          };
+          return { svg: rideSvg(v, "ride"), caption: "Drive", state: "Scooter · Type confirmed" };
+        }
+        return { svg: pendingSvg(), caption: "Vehicle", state: "Type pending" };
+      }
       function phone(entry, i) {
         const { svg, caption, state } = view === "states" ? storyFrame(i) : exampleFrame(entry);
         const pfx = "ride" + i + "-";
@@ -1454,8 +1524,9 @@
         );
       }
       function exampleFrame(entry) {
-        const [key, mode = "ride"] = entry.split("/"),
-          v = vehicles[key];
+        const [key, mode = "ride"] = entry.split("/");
+        if (key === "unknown") return pendingFrame();
+        const v = vehicles[key];
         const svg = mode === "charge" ? stateSvg(key, mode, "live", v.battery) : rideSvg(v, mode);
         const caption = v.balance ? "Balance" : "Drive";
         const state = mode === "ride" && v.balance ? "Cruising" : scenario[mode];
@@ -1616,6 +1687,13 @@
           .querySelectorAll("nav button")
           .forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === view));
         $("sensors").hidden = view !== "pads" || zoom > 0;
+        $("resolve").hidden = view !== "unknown";
+        $("resolveAction").hidden = resolution !== null;
+        $("resetAction").hidden = resolution === null;
+        const status = resolution
+          ? "Scooter confirmed · speed, battery and trip unchanged."
+          : "Vehicle type pending · speed, battery and trip unchanged.";
+        if ($("resolveStatus").textContent !== status) $("resolveStatus").textContent = status;
         main.classList.toggle("zoom", zoom !== -1);
         const states = view === "states";
         $("states").hidden = !states;
@@ -1624,6 +1702,7 @@
         if (!frame) $("play").textContent = states ? "Play sequence" : "Play ride";
         $("amount").textContent = $("level").value + "%";
         const entries = states ? stories[story.value][1] : examples[view][1];
+        main.classList.toggle("single", zoom === -1 && entries.length === 1);
         $("progress").hidden = !states || ["lost", "stale", "reconnecting"].includes(condition.value) ||
           !(zoom === -1 ? entries.includes("charge") : entries[zoom] === "charge" || story.value === "interrupt");
         // Keep the sky and seasonal particles on one clock across scene changes.
@@ -1649,6 +1728,7 @@
       function change(next) {
         stop();
         view = next;
+        if (view === "unknown") resolution = null;
         if (view === "states") prepareStory("highlights");
         zoom = -1;
         elapsed = 0;
@@ -1716,6 +1796,18 @@
       }
       $("next").onclick = () => selectFrame((zoom + 1) % 3);
       $("all").onclick = () => selectFrame(-1);
+      $("resolveAction").onclick = () => {
+        resolution = "scooter";
+        render();
+        try { history.replaceState(null, "", "#unknown/scooter"); } catch {}
+        $("resetAction").focus();
+      };
+      $("resetAction").onclick = () => {
+        resolution = null;
+        render();
+        try { history.replaceState(null, "", "#unknown"); } catch {}
+        $("resolveAction").focus();
+      };
       story.onchange = () => {
         prepareStory(story.value);
         selectFrame(-1);
@@ -1802,6 +1894,7 @@
       function fromHash() {
         const [key, sequence] = location.hash.slice(1).split("/");
         if (key === "states") prepareStory(Object.hasOwn(stories, sequence) ? sequence : "highlights");
+        if (key === "unknown") resolution = sequence === "scooter" ? "scooter" : null;
         view = Object.hasOwn(examples, key) ? key : "compare";
         zoom = -1;
         stop();

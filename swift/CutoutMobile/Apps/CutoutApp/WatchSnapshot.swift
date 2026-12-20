@@ -226,6 +226,14 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         footpad != nil && footpad?.mode != .hidden
     }
 
+    var canShowHeadroomDetail: Bool {
+        rideMode == .balance
+    }
+
+    var canShowPowerDetail: Bool {
+        rideMode != .unavailable
+    }
+
     var isTrailFlowing: Bool {
         switch state {
         case .charging:

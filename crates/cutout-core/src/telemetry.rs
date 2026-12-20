@@ -890,6 +890,9 @@ pub struct TelemetryDelta {
     /// Electrical power in milliwatts.
     pub power: Option<Measured<Power>>,
 
+    /// Physical domain represented by `power`; provenance alone does not identify it.
+    pub power_domain: PowerMeasurementDomain,
+
     /// Controller temperature in millicelsius.
     pub controller_temperature: Option<Measured<Temperature>>,
 
@@ -917,8 +920,8 @@ pub struct TelemetryDelta {
     /// Roll in millidegrees.
     pub roll: Option<Measured<Angle>>,
 
-    /// Footpad/sensor state for single-wheel boards.
-    pub footpad: Option<FootpadTelemetry>,
+    /// Footpad/sensor state for single-wheel boards (partial patch; channels are independent).
+    pub footpad: Option<FootpadTelemetryPatch>,
 
     /// Battery level reported by the device.
     pub battery_level_reported: Option<Measured<BatteryLevel>>,
@@ -943,6 +946,7 @@ impl TelemetryDelta {
             ride_stop_reason: None,
             motor_current: None,
             power: None,
+            power_domain: PowerMeasurementDomain::Unknown,
             controller_temperature: None,
             motor_temperature: None,
             battery_temperature: None,
@@ -957,6 +961,20 @@ impl TelemetryDelta {
             battery_level_estimated: TelemetryFieldUpdate::Unchanged,
         }
     }
+}
+
+/// Physical domain represented by a power measurement.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PowerMeasurementDomain {
+    /// The source does not establish which physical power quantity is measured.
+    #[default]
+    Unknown,
+    /// Electrical power entering or leaving the battery pack.
+    BatteryPack,
+    /// Motor or phase electrical power.
+    Motor,
+    /// Rider power, such as power reported by a cycling sensor.
+    Rider,
 }
 
 /// Semantically decoded footpad contact state.
@@ -975,7 +993,51 @@ pub enum FootpadContactState {
     Both,
 }
 
-/// Latest known footpad sensor state.
+/// One footpad ADC reading with an optional trusted normalization scale.
+///
+/// `milliunits` preserves the protocol-reported value (scaled by 1000). `scale_max_milliunits` is
+/// the profile-validated full-scale used for normalization; when absent the reading is contact/
+/// diagnostic only and must not be projected as force/weight/percent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FootpadAdcReading {
+    /// Protocol-specific ADC reading in source units, scaled by 1000.
+    pub milliunits: i32,
+    /// Trusted full-scale for normalization, in the same milliunits. `None` means untrusted/unknown.
+    pub scale_max_milliunits: Option<u16>,
+}
+
+/// Decoded footpad contact observation (independent of ADC channel readings).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FootpadContactObservation {
+    /// Protocol-specific footpad state bitfield/nibble.
+    pub state: u8,
+    /// Semantically decoded contact state when the protocol defines one.
+    pub contact_state: Option<FootpadContactState>,
+}
+
+/// Partial footpad update carried by a telemetry delta.
+///
+/// Each field is independent: a packet may report contact only, one ADC channel, or any combination.
+/// Absent fields must not clear or refresh other channels.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FootpadTelemetryPatch {
+    /// Contact observation reported by this packet.
+    pub contact: Option<FootpadContactObservation>,
+    /// First (left) footpad ADC reading reported by this packet.
+    pub adc1: Option<FootpadAdcReading>,
+    /// Second (right) footpad ADC reading reported by this packet.
+    pub adc2: Option<FootpadAdcReading>,
+}
+
+impl FootpadTelemetryPatch {
+    /// Returns `true` when no field was reported.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.contact.is_none() && self.adc1.is_none() && self.adc2.is_none()
+    }
+}
+
+/// Latest known merged footpad sensor state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FootpadTelemetry {
     /// Protocol-specific footpad state bitfield/nibble.
@@ -984,11 +1046,11 @@ pub struct FootpadTelemetry {
     /// Semantically decoded contact state when the protocol defines one.
     pub contact_state: Option<FootpadContactState>,
 
-    /// First footpad ADC reading in protocol units, scaled by 1000.
-    pub adc1_milliunits: Option<i32>,
+    /// First (left) footpad ADC reading in protocol units, scaled by 1000.
+    pub adc1: Option<FootpadAdcReading>,
 
-    /// Second footpad ADC reading in protocol units, scaled by 1000.
-    pub adc2_milliunits: Option<i32>,
+    /// Second (right) footpad ADC reading in protocol units, scaled by 1000.
+    pub adc2: Option<FootpadAdcReading>,
 }
 
 /// Observation clocks added to a telemetry snapshot.
@@ -999,8 +1061,8 @@ pub struct FootpadTelemetry {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[doc(hidden)]
 pub struct TelemetryObservationTimestamps {
-    values: [MonotonicTimestamp; 6],
-    present: u8,
+    values: [MonotonicTimestamp; 9],
+    present: u16,
 }
 
 #[derive(Clone, Copy)]
@@ -1012,12 +1074,16 @@ pub(crate) enum TelemetryObservationClock {
     BatteryTemperature,
     BatteryLevelReported,
     BatteryLevelEstimated,
+    FootpadContact,
+    FootpadAdc1,
+    FootpadAdc2,
 }
 
 impl TelemetryObservationTimestamps {
     const fn get(self, clock: TelemetryObservationClock) -> Option<MonotonicTimestamp> {
         let index = clock as usize;
-        if self.present & (1 << index) == 0 {
+        let bit = 1_u16 << index;
+        if self.present & bit == 0 {
             None
         } else {
             Some(self.values[index])
@@ -1030,7 +1096,7 @@ impl TelemetryObservationTimestamps {
         value: Option<MonotonicTimestamp>,
     ) {
         let index = clock as usize;
-        let bit = 1 << index;
+        let bit = 1_u16 << index;
         if let Some(value) = value {
             self.values[index] = value;
             self.present |= bit;
@@ -1088,6 +1154,9 @@ pub struct TelemetrySnapshot {
 
     /// Latest known electrical power in milliwatts.
     pub power: Option<Measured<Power>>,
+
+    /// Physical domain represented by `power`.
+    pub power_domain: PowerMeasurementDomain,
 
     /// Compact timestamps for fields whose observation ages can differ from the latest delta.
     /// Private packed clocks kept public only so external `..Default::default()` struct updates
@@ -1175,6 +1244,27 @@ impl TelemetrySnapshot {
             .get(TelemetryObservationClock::BatteryLevelEstimated)
     }
 
+    /// Timestamp of the delta that last supplied a footpad contact observation.
+    #[must_use]
+    pub const fn footpad_contact_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::FootpadContact)
+    }
+
+    /// Timestamp of the delta that last supplied footpad ADC1.
+    #[must_use]
+    pub const fn footpad_adc1_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::FootpadAdc1)
+    }
+
+    /// Timestamp of the delta that last supplied footpad ADC2.
+    #[must_use]
+    pub const fn footpad_adc2_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::FootpadAdc2)
+    }
+
     /// Discards speed calculated from a configuration that no longer applies.
     /// Other values and their observation timestamps remain unchanged.
     pub fn invalidate_calculated_speed(&mut self) {
@@ -1232,6 +1322,7 @@ impl TelemetrySnapshot {
     const fn apply_electrical_delta(&mut self, delta: TelemetryDelta) {
         if delta.power.is_some() {
             self.power = delta.power;
+            self.power_domain = delta.power_domain;
             self.observation_timestamps
                 .set(TelemetryObservationClock::Power, Some(delta.at_ms));
         }
@@ -1285,8 +1376,33 @@ impl TelemetrySnapshot {
         if delta.roll.is_some() {
             self.roll = delta.roll;
         }
-        if delta.footpad.is_some() {
-            self.footpad = delta.footpad;
+        if let Some(patch) = delta.footpad {
+            let mut merged = match self.footpad {
+                Some(footpad) => footpad,
+                None => FootpadTelemetry {
+                    state: 0,
+                    contact_state: None,
+                    adc1: None,
+                    adc2: None,
+                },
+            };
+            if let Some(contact) = patch.contact {
+                merged.state = contact.state;
+                merged.contact_state = contact.contact_state;
+                self.observation_timestamps
+                    .set(TelemetryObservationClock::FootpadContact, Some(delta.at_ms));
+            }
+            if let Some(adc1) = patch.adc1 {
+                merged.adc1 = Some(adc1);
+                self.observation_timestamps
+                    .set(TelemetryObservationClock::FootpadAdc1, Some(delta.at_ms));
+            }
+            if let Some(adc2) = patch.adc2 {
+                merged.adc2 = Some(adc2);
+                self.observation_timestamps
+                    .set(TelemetryObservationClock::FootpadAdc2, Some(delta.at_ms));
+            }
+            self.footpad = Some(merged);
         }
     }
 

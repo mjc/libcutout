@@ -184,6 +184,17 @@ final class WatchSnapshotTests: XCTestCase {
         }
     }
 
+    func testDriveKeepsPowerDetailAndOmitsBalanceHeadroomDetail() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        frame.rideMode = .drive
+
+        XCTAssertTrue(frame.canShowPowerDetail)
+        XCTAssertFalse(frame.canShowHeadroomDetail)
+
+        frame.rideMode = .balance
+        XCTAssertTrue(frame.canShowHeadroomDetail)
+    }
+
     func testUnavailableRideModeRoundTripsOmitsMarginAndPreservesExplicitFault() throws {
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
         let telemetry = TelemetrySnapshot(
@@ -217,9 +228,9 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(decoded.rideMode, .unavailable)
         XCTAssertEqual(decoded, frame)
 
-        var driveFrame = frame
-        driveFrame.rideMode = .drive
-        XCTAssertTrue(driveFrame.complicationObservationChanged(comparedTo: frame))
+        var changedDriveFrame = frame
+        changedDriveFrame.rideMode = .drive
+        XCTAssertTrue(changedDriveFrame.complicationObservationChanged(comparedTo: frame))
 
         // Unavailable mode never selects the Balance footpad sky preset.
         var unavailableWithPad = frame
@@ -270,7 +281,10 @@ final class WatchSnapshotTests: XCTestCase {
         let analogTelemetry = TelemetrySnapshot(
             at: .init(4900),
             operatingState: .riding,
-            footpad: FootpadTelemetry(state: 0, contactState: nil, adc1Milliunits: 2880, adc2Milliunits: nil))
+            footpad: FootpadTelemetry(
+                state: 0, contactState: nil, adc1Milliunits: 2880, adc2Milliunits: nil,
+                adc1ScaleMaxMilliunits: 4095),
+            footpadAdc1ObservedAt: .init(4900))
         analogOnly.setTelemetry(
             .init(telemetry: analogTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
         XCTAssertEqual(analogOnly.footpad?.mode, .analog)
@@ -284,7 +298,8 @@ final class WatchSnapshotTests: XCTestCase {
         let contactTelemetry = TelemetrySnapshot(
             at: .init(4900),
             operatingState: .riding,
-            footpad: FootpadTelemetry(state: 1, contactState: .left, adc1Milliunits: nil, adc2Milliunits: nil))
+            footpad: FootpadTelemetry(state: 1, contactState: .left, adc1Milliunits: nil, adc2Milliunits: nil),
+            footpadContactObservedAt: .init(4900))
         contactOnly.setTelemetry(
             .init(telemetry: contactTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
         XCTAssertEqual(contactOnly.footpad?.mode, .contactOnly)
@@ -292,6 +307,25 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(contactOnly.footpad?.rightContact, false)
         XCTAssertNil(contactOnly.footpad?.leftIntensity)
         XCTAssertNil(contactOnly.footpad?.rightIntensity)
+
+        // Each channel expires independently; a stale right ADC cannot erase fresh left glow.
+        var independentlyStale = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let independentTelemetry = TelemetrySnapshot(
+            at: .init(10_000),
+            operatingState: .riding,
+            footpad: FootpadTelemetry(
+                state: 3, contactState: .both, adc1Milliunits: 2880, adc2Milliunits: 1680,
+                adc1ScaleMaxMilliunits: 4095, adc2ScaleMaxMilliunits: 4095),
+            footpadContactObservedAt: .init(9_900),
+            footpadAdc1ObservedAt: .init(9_900),
+            footpadAdc2ObservedAt: .init(0))
+        independentlyStale.setTelemetry(
+            .init(telemetry: independentTelemetry), now: .init(10_000), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(independentlyStale.footpad?.mode, .analog)
+        XCTAssertEqual(independentlyStale.footpad?.leftContact, true)
+        XCTAssertEqual(independentlyStale.footpad?.rightContact, true)
+        XCTAssertGreaterThan(independentlyStale.footpad?.leftIntensity ?? 0, 0)
+        XCTAssertEqual(independentlyStale.footpad?.rightIntensity, 0)
 
         // Pad-capable board without footpad telemetry is explicitly unavailable.
         var missingPad = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)

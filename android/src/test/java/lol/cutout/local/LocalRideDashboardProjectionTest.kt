@@ -59,6 +59,7 @@ import uniffi.cutout_mobile_ffi.MobileHorizonRideLayoutProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto
 import uniffi.cutout_mobile_ffi.MobileRiderPowerSourceDto
 import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
 import uniffi.cutout_mobile_ffi.MobileSessionOutputDto
@@ -729,6 +730,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 quality = MobileValueQualityDto.KNOWN,
                 verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
             ),
+            powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
             powerObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
         ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
@@ -742,6 +744,50 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.powerFreshness)
         assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.currentFreshness)
         assertEquals(MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION, flow.state)
+    }
+
+    @Test
+    fun nonPackReportedPowerDoesNotBecomePackFallback() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.SCOOTER,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+        )
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+
+        listOf(MobilePowerMeasurementDomainDto.UNKNOWN, MobilePowerMeasurementDomainDto.MOTOR).forEach { domain ->
+            val telemetry = checkNotNull(base.telemetry).copy(
+                atMs = MobileMonotonicMillisDto(nowMs),
+                speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
+                batteryCurrent = BatteryCurrentReading(
+                    value = BatteryCurrent.CurrentOut(100u),
+                    source = MobileValueSourceDto.REPORTED,
+                    quality = MobileValueQualityDto.KNOWN,
+                    verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
+                power = PowerReading(
+                    value = Power(640_000L),
+                    source = MobileValueSourceDto.REPORTED,
+                    quality = MobileValueQualityDto.KNOWN,
+                    verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                powerDomain = domain,
+                powerObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            )
+            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            layoutRide(ride)
+
+            val view = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
+            val flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(view, "projection"))
+            assertEquals(MobileHorizonPowerFlowStateDto.UNAVAILABLE, flow.state)
+            assertEquals(MobileHorizonPowerFlowFreshnessDto.UNAVAILABLE, flow.powerFreshness)
+        }
     }
 
     @Test

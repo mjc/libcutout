@@ -393,6 +393,7 @@ impl ReadOnlyProtocolCodec for BleCyclingSensorCodec {
             delta.power = Some(source_verified(Power::from_milliwatts(
                 i64::from(power.instantaneous_power_w).saturating_mul(1_000),
             )));
+            delta.power_domain = cutout_core::PowerMeasurementDomain::Rider;
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
             self.has_semantic_event = true;
         } else if channel == BLE_FTMS_INDOOR_BIKE_CHANNEL {
@@ -416,6 +417,7 @@ impl ReadOnlyProtocolCodec for BleCyclingSensorCodec {
                 delta.power = Some(source_verified(Power::from_milliwatts(
                     i64::from(watts).saturating_mul(1_000),
                 )));
+                delta.power_domain = cutout_core::PowerMeasurementDomain::Rider;
                 emit = true;
             }
             if emit {
@@ -521,7 +523,9 @@ mod tests {
         assert!(matches!(
             out.first(),
             Some(SessionOutput::Event(DeviceEvent::Telemetry(d)))
-                if d.power.map(|p| p.value.as_milliwatts()) == Some(240_000) && d.speed.is_some()
+                if d.power.map(|p| p.value.as_milliwatts()) == Some(240_000)
+                    && d.power_domain == cutout_core::PowerMeasurementDomain::Rider
+                    && d.speed.is_some()
         ));
 
         // When MoreData bit 0 == 1, speed is omitted even if power bit 6 == 1.

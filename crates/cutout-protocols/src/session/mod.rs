@@ -2394,6 +2394,9 @@ fn push_veteran_frame(
                     delta.power =
                         Power::from_pack_voltage_current(telemetry.voltage, combined_pack_current)
                             .map(Measured::calculated);
+                    if delta.power.is_some() {
+                        delta.power_domain = cutout_core::PowerMeasurementDomain::BatteryPack;
+                    }
                 } else {
                     delta.battery_current = None;
                     delta.power = None;

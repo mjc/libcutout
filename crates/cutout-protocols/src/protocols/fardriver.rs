@@ -432,6 +432,9 @@ impl ReadOnlyProtocolCodec for FarDriverCodec {
                     delta.power = voltage
                         .and_then(|v| Power::from_pack_voltage_current(v, line_current))
                         .map(Measured::calculated);
+                    if delta.power.is_some() {
+                        delta.power_domain = cutout_core::PowerMeasurementDomain::BatteryPack;
+                    }
                 }
                 FarDriverTelemetry::PhaseCurrents { phase_a, phase_c } => {
                     let max_ma = phase_a.as_milliamps().max(phase_c.as_milliamps());
@@ -527,6 +530,10 @@ mod tests {
         assert_eq!(
             delta.power.map(|p| p.value.as_milliwatts()),
             Some(2_896_000)
+        );
+        assert_eq!(
+            delta.power_domain,
+            cutout_core::PowerMeasurementDomain::BatteryPack
         );
         assert_eq!(
             delta.power.map(|p| p.source),

@@ -2,7 +2,8 @@ use super::crate_name;
 use crate::round_div_i32;
 use crate::{
     Angle, BatteryCurrent, BatteryLevel, Capacity, CellVoltage, ControlRefusalReason, Current,
-    DeviceCommand, DeviceEvent, Distance, Duration, DutyCycle, Energy, FootpadTelemetry,
+    DeviceCommand, DeviceEvent, Distance, Duration, DutyCycle, Energy, FootpadAdcReading,
+    FootpadContactObservation, FootpadContactState, FootpadTelemetry, FootpadTelemetryPatch,
     GattChannel, LightState, LinkInfo, Measured, MonotonicTimestamp, ParallelCount, PeakCurrent,
     PhaseCurrent, Power, ProtocolSession, SETTING_WRITE_CONFIRMATION_TIMEOUT, SeriesCount,
     SessionInput, SessionOutput, SettingState, Speed, TelemetryDelta, TelemetryDeltaDto,
@@ -364,13 +365,13 @@ fn parser_hot_path_types_remain_small() {
     assert!(size_of::<crate::NotificationEvidence>() <= 64);
     assert!(size_of::<crate::PayloadClassifier>() <= 4);
     assert!(size_of::<crate::ReservedPayloadEvidence>() <= 64);
-    assert!(size_of::<crate::TelemetryObservationTimestamps>() <= 56);
-    // Six additional observation clocks cost 56 bytes after packing, versus 96 bytes
-    // as independent `Option<MonotonicTimestamp>` fields. This keeps the copied hot-path
-    // snapshot at 312 bytes instead of the uncompressed 352-byte layout.
-    assert!(size_of::<TelemetrySnapshot>() <= 312);
+    assert!(size_of::<crate::TelemetryObservationTimestamps>() <= 80);
+    // Nine observation clocks cost 80 bytes after packing, versus 144 bytes as independent
+    // `Option<MonotonicTimestamp>` fields. The three independent footpad clocks add 24 bytes to
+    // the prior packed snapshot budget without expanding each timestamp to an optional field.
+    assert!(size_of::<TelemetrySnapshot>() <= 336);
     assert!(size_of::<crate::CaptureRecord>() <= 48);
-    assert!(size_of::<crate::HostSession<EchoSession>>() <= 352);
+    assert!(size_of::<crate::HostSession<EchoSession>>() <= 376);
 }
 
 #[test]
@@ -974,11 +975,19 @@ fn telemetry_delta_updates_footpad_without_clearing_other_fields() {
     });
     snapshot.apply_delta(TelemetryDelta {
         at_ms: ms(150),
-        footpad: Some(FootpadTelemetry {
-            state: 3,
-            contact_state: None,
-            adc1_milliunits: Some(1_250),
-            adc2_milliunits: Some(875),
+        footpad: Some(FootpadTelemetryPatch {
+            contact: Some(FootpadContactObservation {
+                state: 3,
+                contact_state: Some(FootpadContactState::Both),
+            }),
+            adc1: Some(FootpadAdcReading {
+                milliunits: 1_250,
+                scale_max_milliunits: Some(3_300),
+            }),
+            adc2: Some(FootpadAdcReading {
+                milliunits: 875,
+                scale_max_milliunits: Some(3_300),
+            }),
         }),
         ..TelemetryDelta::empty(ms(150))
     });
@@ -995,9 +1004,68 @@ fn telemetry_delta_updates_footpad_without_clearing_other_fields() {
         snapshot.footpad,
         Some(FootpadTelemetry {
             state: 3,
-            contact_state: None,
-            adc1_milliunits: Some(1_250),
-            adc2_milliunits: Some(875),
+            contact_state: Some(FootpadContactState::Both),
+            adc1: Some(FootpadAdcReading {
+                milliunits: 1_250,
+                scale_max_milliunits: Some(3_300),
+            }),
+            adc2: Some(FootpadAdcReading {
+                milliunits: 875,
+                scale_max_milliunits: Some(3_300),
+            }),
+        })
+    );
+}
+
+#[test]
+fn footpad_patch_preserves_independent_channel_timestamps_and_values() {
+    let mut snapshot = TelemetrySnapshot::default();
+    snapshot.apply_delta(TelemetryDelta {
+        at_ms: ms(100),
+        footpad: Some(FootpadTelemetryPatch {
+            contact: Some(FootpadContactObservation {
+                state: 1,
+                contact_state: Some(FootpadContactState::Left),
+            }),
+            adc1: Some(FootpadAdcReading {
+                milliunits: 0,
+                scale_max_milliunits: Some(4_095),
+            }),
+            adc2: None,
+        }),
+        ..TelemetryDelta::empty(ms(100))
+    });
+    snapshot.apply_delta(TelemetryDelta {
+        at_ms: ms(200),
+        footpad: Some(FootpadTelemetryPatch {
+            contact: None,
+            adc1: None,
+            adc2: Some(FootpadAdcReading {
+                milliunits: 2_048,
+                scale_max_milliunits: Some(4_095),
+            }),
+        }),
+        ..TelemetryDelta::empty(ms(200))
+    });
+
+    assert_eq!(snapshot.footpad_contact_observed_at_ms(), Some(ms(100)));
+    assert_eq!(snapshot.footpad_adc1_observed_at_ms(), Some(ms(100)));
+    assert_eq!(snapshot.footpad_adc2_observed_at_ms(), Some(ms(200)));
+    let footpad = snapshot.footpad.expect("footpad");
+    assert_eq!(footpad.contact_state, Some(FootpadContactState::Left));
+    assert_eq!(
+        footpad.adc1,
+        Some(FootpadAdcReading {
+            milliunits: 0,
+            scale_max_milliunits: Some(4_095),
+        }),
+        "valid zero and independent ADC1 must be preserved"
+    );
+    assert_eq!(
+        footpad.adc2,
+        Some(FootpadAdcReading {
+            milliunits: 2_048,
+            scale_max_milliunits: Some(4_095),
         })
     );
 }

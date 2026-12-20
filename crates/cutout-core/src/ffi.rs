@@ -6,17 +6,19 @@ use crate::{
     DeviceCommand, DeviceEvent, DeviceSettingValue, DiagnosticDetail, DiagnosticError,
     DiagnosticErrorKind, DiagnosticReadback, DiagnosticSeverity, Distance, DutyCycle, FaultCode,
     FaultHistoryAvailability, FaultHistoryEntry, FaultHistoryReadback, FirmwareInfo,
-    FootpadContactState, FootpadTelemetry, IgnoredNotificationEvidence, IgnoredNotificationReason,
-    LightState, Measured, MonotonicTimestamp, NotificationByteLen, NotificationEvidence,
+    FootpadAdcReading, FootpadContactObservation, FootpadContactState, FootpadTelemetry,
+    FootpadTelemetryPatch, IgnoredNotificationEvidence, IgnoredNotificationReason, LightState,
+    Measured, MonotonicTimestamp, NotificationByteLen, NotificationEvidence,
     NotificationIngestOutcome, ParserDiagnosticCount, ParserDiagnostics, ParserDroppedBytes,
     ParserError, ParserFrameLen, ParserGapEvidence, PayloadBodyLen, PedalMode, PhaseCurrent, Power,
-    ProtocolFamily, ProtocolId, ProtocolTag, RawFieldValue, RawTelemetryReadback, ReadOnlyResponse,
-    ReservedPayloadEvidence, RideOperatingMode, RideOperatingState, RideStopReason, RideWarning,
-    RollAngle, SafetyClass, SemanticEventCount, SessionInput, SessionOutput, SettingId,
-    SettingsEntry, SettingsReadback, SettingsReadbackAvailability, Speed, SpeedAlarmMode,
-    TelemetryDelta, TelemetryObservationClock, TelemetryObservationTimestamps, TelemetrySnapshot,
-    Temperature, TransportAction, TransportOperationId, TransportWriteLimit, ValueQuality,
-    ValueSource, VerificationStatus, Voltage, WriteMode,
+    PowerMeasurementDomain, ProtocolFamily, ProtocolId, ProtocolTag, RawFieldValue,
+    RawTelemetryReadback, ReadOnlyResponse, ReservedPayloadEvidence, RideOperatingMode,
+    RideOperatingState, RideStopReason, RideWarning, RollAngle, SafetyClass, SemanticEventCount,
+    SessionInput, SessionOutput, SettingId, SettingsEntry, SettingsReadback,
+    SettingsReadbackAvailability, Speed, SpeedAlarmMode, TelemetryDelta, TelemetryObservationClock,
+    TelemetryObservationTimestamps, TelemetrySnapshot, Temperature, TransportAction,
+    TransportOperationId, TransportWriteLimit, ValueQuality, ValueSource, VerificationStatus,
+    Voltage, WriteMode,
 };
 
 /// UniFFI-ready owned read-only output.
@@ -3412,6 +3414,8 @@ pub struct TelemetryDeltaDto {
 
     /// Electrical power in milliwatts.
     pub power: Option<PowerReadingDto>,
+    /// Physical domain represented by `power`.
+    pub power_domain: PowerMeasurementDomain,
 
     /// Controller temperature in millicelsius.
     pub controller_temperature: Option<TemperatureReadingDto>,
@@ -3449,8 +3453,8 @@ pub struct TelemetryDeltaDto {
     /// Roll in millidegrees.
     pub roll: Option<AngleReadingDto>,
 
-    /// Footpad/sensor state.
-    pub footpad: Option<FootpadTelemetryDto>,
+    /// Footpad/sensor state (partial patch; channels are independent).
+    pub footpad: Option<FootpadTelemetryPatchDto>,
 
     /// Battery level reported by the device.
     pub battery_level_reported: Option<BatteryLevelReadingDto>,
@@ -3471,6 +3475,7 @@ impl From<TelemetryDelta> for TelemetryDeltaDto {
             operating_mode: delta.operating_mode.map(Into::into),
             motor_current: delta.motor_current.map(Into::into),
             power: delta.power.map(Into::into),
+            power_domain: delta.power_domain,
             controller_temperature: delta.controller_temperature.map(Into::into),
             controller_temperature_observed_at_ms: delta
                 .controller_temperature
@@ -3534,6 +3539,33 @@ impl From<FootpadContactStateDto> for FootpadContactState {
     }
 }
 
+/// UniFFI-ready footpad ADC reading.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FootpadAdcReadingDto {
+    /// Protocol-specific ADC reading in source units, scaled by 1000.
+    pub milliunits: i32,
+    /// Trusted full-scale for normalization in the same milliunits. `None` means untrusted/unknown.
+    pub scale_max_milliunits: Option<u16>,
+}
+
+impl From<FootpadAdcReading> for FootpadAdcReadingDto {
+    fn from(value: FootpadAdcReading) -> Self {
+        Self {
+            milliunits: value.milliunits,
+            scale_max_milliunits: value.scale_max_milliunits,
+        }
+    }
+}
+
+impl From<FootpadAdcReadingDto> for FootpadAdcReading {
+    fn from(value: FootpadAdcReadingDto) -> Self {
+        Self {
+            milliunits: value.milliunits,
+            scale_max_milliunits: value.scale_max_milliunits,
+        }
+    }
+}
+
 /// UniFFI-ready footpad telemetry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FootpadTelemetryDto {
@@ -3543,11 +3575,11 @@ pub struct FootpadTelemetryDto {
     /// Semantically decoded contact state when the protocol defines one.
     pub contact_state: Option<FootpadContactStateDto>,
 
-    /// First footpad ADC reading in protocol units, scaled by 1000.
-    pub adc1_milliunits: Option<i32>,
+    /// First (left) footpad ADC reading.
+    pub adc1: Option<FootpadAdcReadingDto>,
 
-    /// Second footpad ADC reading in protocol units, scaled by 1000.
-    pub adc2_milliunits: Option<i32>,
+    /// Second (right) footpad ADC reading.
+    pub adc2: Option<FootpadAdcReadingDto>,
 }
 
 impl From<FootpadTelemetry> for FootpadTelemetryDto {
@@ -3555,8 +3587,8 @@ impl From<FootpadTelemetry> for FootpadTelemetryDto {
         Self {
             state: footpad.state,
             contact_state: footpad.contact_state.map(Into::into),
-            adc1_milliunits: footpad.adc1_milliunits,
-            adc2_milliunits: footpad.adc2_milliunits,
+            adc1: footpad.adc1.map(Into::into),
+            adc2: footpad.adc2.map(Into::into),
         }
     }
 }
@@ -3566,8 +3598,66 @@ impl From<FootpadTelemetryDto> for FootpadTelemetry {
         Self {
             state: footpad.state,
             contact_state: footpad.contact_state.map(Into::into),
-            adc1_milliunits: footpad.adc1_milliunits,
-            adc2_milliunits: footpad.adc2_milliunits,
+            adc1: footpad.adc1.map(Into::into),
+            adc2: footpad.adc2.map(Into::into),
+        }
+    }
+}
+
+/// UniFFI-ready decoded footpad contact observation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FootpadContactObservationDto {
+    /// Protocol-specific footpad state bitfield/nibble.
+    pub state: u8,
+    /// Semantically decoded contact state when the protocol defines one.
+    pub contact_state: Option<FootpadContactStateDto>,
+}
+
+impl From<FootpadContactObservation> for FootpadContactObservationDto {
+    fn from(value: FootpadContactObservation) -> Self {
+        Self {
+            state: value.state,
+            contact_state: value.contact_state.map(Into::into),
+        }
+    }
+}
+
+impl From<FootpadContactObservationDto> for FootpadContactObservation {
+    fn from(value: FootpadContactObservationDto) -> Self {
+        Self {
+            state: value.state,
+            contact_state: value.contact_state.map(Into::into),
+        }
+    }
+}
+
+/// UniFFI-ready partial footpad update.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FootpadTelemetryPatchDto {
+    /// Contact observation reported by this packet.
+    pub contact: Option<FootpadContactObservationDto>,
+    /// First (left) footpad ADC reading reported by this packet.
+    pub adc1: Option<FootpadAdcReadingDto>,
+    /// Second (right) footpad ADC reading reported by this packet.
+    pub adc2: Option<FootpadAdcReadingDto>,
+}
+
+impl From<FootpadTelemetryPatch> for FootpadTelemetryPatchDto {
+    fn from(value: FootpadTelemetryPatch) -> Self {
+        Self {
+            contact: value.contact.map(Into::into),
+            adc1: value.adc1.map(Into::into),
+            adc2: value.adc2.map(Into::into),
+        }
+    }
+}
+
+impl From<FootpadTelemetryPatchDto> for FootpadTelemetryPatch {
+    fn from(value: FootpadTelemetryPatchDto) -> Self {
+        Self {
+            contact: value.contact.map(Into::into),
+            adc1: value.adc1.map(Into::into),
+            adc2: value.adc2.map(Into::into),
         }
     }
 }
@@ -3619,6 +3709,8 @@ pub struct TelemetrySnapshotDto {
 
     /// Electrical power in milliwatts.
     pub power: Option<PowerReadingDto>,
+    /// Physical domain represented by `power`.
+    pub power_domain: PowerMeasurementDomain,
 
     /// Observation time of the retained power reading.
     pub power_observed_at_ms: Option<MonotonicMillisDto>,
@@ -3662,6 +3754,15 @@ pub struct TelemetrySnapshotDto {
     /// Footpad/sensor state.
     pub footpad: Option<FootpadTelemetryDto>,
 
+    /// Observation time of the retained footpad contact observation.
+    pub footpad_contact_observed_at_ms: Option<MonotonicMillisDto>,
+
+    /// Observation time of the retained left/ADC1 footpad reading.
+    pub footpad_adc1_observed_at_ms: Option<MonotonicMillisDto>,
+
+    /// Observation time of the retained right/ADC2 footpad reading.
+    pub footpad_adc2_observed_at_ms: Option<MonotonicMillisDto>,
+
     /// Battery level reported by the device.
     pub battery_level_reported: Option<BatteryLevelReadingDto>,
 
@@ -3701,6 +3802,7 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
             ride_stop_reason: snapshot.ride_stop_reason.map(Into::into),
             motor_current: snapshot.motor_current.map(Into::into),
             power: snapshot.power.map(Into::into),
+            power_domain: snapshot.power_domain,
             power_observed_at_ms: snapshot
                 .power_observed_at_ms()
                 .map(MonotonicMillisDto::from_core),
@@ -3723,6 +3825,15 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
             balance_angle: snapshot.balance_angle.map(Into::into),
             roll: snapshot.roll.map(Into::into),
             footpad: snapshot.footpad.map(Into::into),
+            footpad_contact_observed_at_ms: snapshot
+                .footpad_contact_observed_at_ms()
+                .map(MonotonicMillisDto::from_core),
+            footpad_adc1_observed_at_ms: snapshot
+                .footpad_adc1_observed_at_ms()
+                .map(MonotonicMillisDto::from_core),
+            footpad_adc2_observed_at_ms: snapshot
+                .footpad_adc2_observed_at_ms()
+                .map(MonotonicMillisDto::from_core),
             battery_level_reported: snapshot.battery_level_reported.map(Into::into),
             battery_level_reported_observed_at_ms: snapshot
                 .battery_level_reported_observed_at_ms()
@@ -3767,6 +3878,21 @@ impl From<TelemetrySnapshotDto> for TelemetrySnapshot {
             dto.battery_level_estimated_observed_at_ms
                 .map(MonotonicMillisDto::into_core),
         );
+        observation_timestamps.set(
+            TelemetryObservationClock::FootpadContact,
+            dto.footpad_contact_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::FootpadAdc1,
+            dto.footpad_adc1_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
+        observation_timestamps.set(
+            TelemetryObservationClock::FootpadAdc2,
+            dto.footpad_adc2_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
 
         Self {
             at_ms: dto.at_ms.map(MonotonicMillisDto::into_core),
@@ -3788,6 +3914,7 @@ impl From<TelemetrySnapshotDto> for TelemetrySnapshot {
             ride_stop_reason: dto.ride_stop_reason.map(Into::into),
             motor_current: dto.motor_current.map(Into::into),
             power: dto.power.map(Into::into),
+            power_domain: dto.power_domain,
             observation_timestamps,
             controller_temperature: dto.controller_temperature.map(Into::into),
             motor_temperature: dto.motor_temperature.map(Into::into),
@@ -4404,6 +4531,7 @@ mod tests {
             ride_stop_reason: Some(RideStopReason::Pitch),
             motor_current: Some(Measured::reported(PhaseCurrent::from_milliamps(-1_500))),
             power: Some(Measured::calculated(Power::from_milliwatts(600_000))),
+            power_domain: PowerMeasurementDomain::BatteryPack,
             observation_timestamps,
             controller_temperature: Some(Measured::reported(Temperature::from_millicelsius(
                 31_000,
@@ -4419,8 +4547,11 @@ mod tests {
             footpad: Some(FootpadTelemetry {
                 state: 2,
                 contact_state: None,
-                adc1_milliunits: Some(1_250),
-                adc2_milliunits: None,
+                adc1: Some(FootpadAdcReading {
+                    milliunits: 1_250,
+                    scale_max_milliunits: None,
+                }),
+                adc2: None,
             }),
             battery_level_reported: Some(Measured::reported(BatteryLevel::from_percent(85))),
             battery_level_estimated: Some(Measured::estimated(BatteryLevel::from_percent(80))),
@@ -4433,6 +4564,7 @@ mod tests {
         let dto = TelemetrySnapshotDto::from(snapshot);
 
         assert_eq!(dto.at_ms, Some(ms(42)));
+        assert_eq!(dto.power_domain, PowerMeasurementDomain::BatteryPack);
         assert_eq!(dto.power_observed_at_ms, Some(ms(0)));
         assert_eq!(dto.controller_temperature_observed_at_ms, Some(ms(42)));
         assert_eq!(dto.motor_temperature_observed_at_ms, Some(ms(43)));
@@ -4472,8 +4604,11 @@ mod tests {
             Some(FootpadTelemetryDto {
                 state: 2,
                 contact_state: None,
-                adc1_milliunits: Some(1_250),
-                adc2_milliunits: None,
+                adc1: Some(FootpadAdcReadingDto {
+                    milliunits: 1_250,
+                    scale_max_milliunits: None,
+                }),
+                adc2: None,
             })
         );
         assert_eq!(dto.battery_level_estimated.expect("level").value, 80);

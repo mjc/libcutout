@@ -220,7 +220,7 @@ private struct WristDashboard: View {
                         reduceMotion: reduceMotion
                     )
                     .tag(0)
-                    if frame.rideMode != .unavailable {
+                    if frame.canShowHeadroomDetail {
                         ScrollView { WatchHorizonHeadroomDetailView(frame: frame) }.tag(1)
                     }
                     ScrollView { WatchHorizonBatteryDetailView(frame: frame) }.tag(2)
@@ -230,7 +230,7 @@ private struct WristDashboard: View {
                             samples: link.samples.compactMap(\.speed)
                         )
                     }.tag(3)
-                    if frame.rideMode != .unavailable {
+                    if frame.canShowPowerDetail {
                         ScrollView {
                             WatchHorizonPowerDetailView(
                                 frame: frame,

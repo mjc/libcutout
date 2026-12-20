@@ -995,11 +995,12 @@ struct VescRideRouteView: View {
                     let now = model.currentMonotonicTime
                     let snapshot = rideSnapshot(at: now)
                     let identity = sessionSnapshot?.identity
+                    let telemetry = model.displayState.telemetry
                     let telemetryFresh =
                         !model.isDemoTelemetryLost
                         && model.device.phase == .live
                         && RideDisplayPolicy.telemetryIsFresh(
-                            observedAt: snapshot?.telemetry?.at ?? model.displayState.lastUpdate,
+                            observedAt: telemetry?.at ?? model.displayState.lastUpdate,
                             now: now
                         )
                     let rideLayoutProjection = mobileResolveHorizonRideLayout(
@@ -1008,18 +1009,15 @@ struct VescRideRouteView: View {
                             vehicleKind: identity?.vehicleKind ?? .unknown,
                             isRefloatPackage: identity?.vescApplication == .refloat,
                             speedAvailable: telemetryFresh
-                                && (snapshot?.boardSpeed != nil || snapshot?.telemetry?.speed != nil),
+                                && (snapshot?.boardSpeed != nil || telemetry?.speed != nil),
                             batteryAvailable: telemetryFresh
                                 && (snapshot?.batteryLevelReported != nil
                                     || snapshot?.batteryLevelEstimated != nil
-                                    || snapshot?.telemetry?.batteryLevelReported != nil
-                                    || snapshot?.telemetry?.batteryLevelEstimated != nil),
+                                    || telemetry?.batteryLevelReported != nil
+                                    || telemetry?.batteryLevelEstimated != nil),
                             headroomAvailable: snapshot?.dutyHeadroom != nil && telemetryFresh,
                             powerAvailable: telemetryFresh
-                                && (snapshot?.batteryCurrent != nil && snapshot?.batteryVoltage != nil
-                                    || snapshot?.powerFlow != nil
-                                    || snapshot?.telemetry?.powerPresentation.power != nil
-                                    || snapshot?.telemetry?.power != nil),
+                                && RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now),
                             footpadAvailable: snapshot?.footpad != nil && telemetryFresh
                         )
                     )
@@ -1044,7 +1042,7 @@ struct VescRideRouteView: View {
                                 try await model.selectVehicleKind(kind, token: token)
                             },
                             phoneDrive: model.phoneDrive,
-                            telemetry: model.displayState.telemetry,
+                            telemetry: telemetry,
                             bmsSnapshot: model.bmsSnapshot,
                             phoneLocationReadback: model.device.phoneLocationReadback,
                             displayPreferences: model.rideDisplayPreferences,
@@ -1055,7 +1053,6 @@ struct VescRideRouteView: View {
                                 isStale: !telemetryFresh
                             ),
                             operatingProjection: {
-                                let telemetry = model.displayState.telemetry
                                 let stale = !telemetryFresh
                                 let battery =
                                     (snapshot?.batteryLevelReported ?? snapshot?.batteryLevelEstimated
@@ -1066,10 +1063,12 @@ struct VescRideRouteView: View {
                                     vehicleKind: resolvedVehicleKind,
                                     telemetry: telemetry,
                                     batteryPercent: battery,
-                                    footpad: snapshot?.footpad,
+                                    footpad: rideLayoutProjection.footpadAvailable && telemetryFresh
+                                        ? snapshot?.footpad : nil,
                                     isRefloatPackage: snapshot?.application == .refloat,
                                     isStale: stale,
-                                    connectionPhase: model.device.phase
+                                    connectionPhase: model.device.phase,
+                                    freshReadingsAt: now
                                 )
                             }(),
                             vescMotorConfiguration: model.device.vescMotorConfiguration,

@@ -202,7 +202,7 @@ extension WatchSnapshot {
             }
         showsWarningRing = wristProjection.showsWarningRing
         if state == .live {
-            footpad = Self.projectFootpad(t.footpad, vehicleKind: resolvedKind)
+            footpad = Self.projectFootpad(t, vehicleKind: resolvedKind, now: now)
             isBalancing = projection.label == .balancing
             let warning = Self.resolveWarning(
                 telemetry: t,
@@ -231,9 +231,11 @@ extension WatchSnapshot {
     }
 
     private static func projectFootpad(
-        _ footpad: FootpadTelemetry?,
-        vehicleKind: MobileVehicleKindDto
+        _ telemetry: TelemetrySnapshot,
+        vehicleKind: MobileVehicleKindDto,
+        now: MonotonicMilliseconds
     ) -> Footpad? {
+        let footpad = telemetry.footpad
         let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
             switch state {
             case .none: .none
@@ -243,15 +245,33 @@ extension WatchSnapshot {
             }
         }
         let dto = footpad.map {
-            MobileFootpadTelemetryDto(
+            MobileFootpadTelemetryV2Dto(
                 state: $0.state,
                 contactState: contact,
-                adc1Milliunits: $0.adc1Milliunits,
-                adc2Milliunits: $0.adc2Milliunits
+                adc1: $0.adc1Milliunits.map {
+                    MobileFootpadAdcReadingDto(
+                        milliunits: $0,
+                        scaleMaxMilliunits: footpad?.adc1ScaleMaxMilliunits
+                    )
+                },
+                adc2: $0.adc2Milliunits.map {
+                    MobileFootpadAdcReadingDto(
+                        milliunits: $0,
+                        scaleMaxMilliunits: footpad?.adc2ScaleMaxMilliunits
+                    )
+                }
             )
         }
-        let ridge = mobileProjectHorizonFootpadRidge(
-            vehicleKind: vehicleKind, footpad: dto, isStale: false)
+        let ridge = mobileProjectHorizonFootpadRidgeTimed(
+            input: MobileHorizonFootpadRidgeInputDto(
+                vehicleKind: vehicleKind,
+                footpad: dto,
+                contactObservedAtMs: telemetry.footpadContactObservedAt?.rawValue,
+                adc1ObservedAtMs: telemetry.footpadAdc1ObservedAt?.rawValue,
+                adc2ObservedAtMs: telemetry.footpadAdc2ObservedAt?.rawValue,
+                nowMs: now.rawValue
+            )
+        )
         switch ridge.mode {
         case .hidden:
             return nil

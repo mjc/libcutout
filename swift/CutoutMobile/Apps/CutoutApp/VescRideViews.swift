@@ -364,7 +364,13 @@ struct VescRideScreenView: View {
             return base
         }()
 
-        let cockpitPowerMilliwatts: Int64? = telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
+        let cockpitPowerMilliwatts: Int64? = {
+            guard !isTelemetryStale,
+                rideLayoutProjection?.powerAvailable != false,
+                RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now)
+            else { return nil }
+            return telemetry?.powerPresentation.power?.value
+        }()
         let cockpitSpeedMmPerS: UInt32? = telemetry?.speed.map { $0.value.magnitude } ?? freshSnapshotSpeedMmPerS
         let rangeEligible = RideCockpitTelemetryFormatter.rangeLearningEligible(
             telemetry: telemetry,
@@ -405,6 +411,8 @@ struct VescRideScreenView: View {
             speedActionTitle: speedActionTitleValue,
             onSpeedAction: speedActionHandler,
             powerMilliwatts: cockpitPowerMilliwatts,
+            telemetry: telemetry,
+            now: now,
             speedMmPerS: cockpitSpeedMmPerS,
             isCharging: horizonCharging,
             scenePreferences: scenePreferences,

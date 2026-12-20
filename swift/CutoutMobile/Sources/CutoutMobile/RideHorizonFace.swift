@@ -2240,7 +2240,7 @@ private struct HorizonPowerFlowInstrument: View {
         case .regen:
             guard let mw = projection.powerMilliwatts, mw != 0 else { return Self.ivory }
             return Self.aqua
-        case .coasting, .idle, .charging, .unavailable:
+        case .coasting, .idle, .charging, .stoppedZero, .unknownDirection, .unavailable:
             return Self.ivory
         }
     }
@@ -2253,7 +2253,8 @@ private struct HorizonPowerFlowInstrument: View {
         case .charging: "Charging"
         case .idle:
             (projection.powerMilliwatts ?? 0) == 0 ? "Stopped" : "Idle draw"
-        case .unavailable: "Power"
+        case .stoppedZero: "Stopped"
+        case .unknownDirection, .unavailable: "Power"
         }
     }
 
@@ -2397,13 +2398,14 @@ private struct HorizonPowerFlowInstrument: View {
 private struct HorizonFootpadRidgeOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let vehicleKind: MobileVehicleKindDto
-    let footpad: FootpadTelemetry?
-    let isStale: Bool
+    let telemetry: TelemetrySnapshot?
+    let now: MonotonicMilliseconds?
     var scene: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
     var padGlowEngaged: Bool = false
     @State private var glowRevealFraction: Double = 1.0
 
     private var projection: MobileHorizonFootpadRidgeDto {
+        let footpad = telemetry?.footpad
         let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
             switch state {
             case .none: .none
@@ -2413,14 +2415,33 @@ private struct HorizonFootpadRidgeOverlay: View {
             }
         }
         let dto = footpad.map {
-            MobileFootpadTelemetryDto(
+            MobileFootpadTelemetryV2Dto(
                 state: $0.state,
                 contactState: contact,
-                adc1Milliunits: $0.adc1Milliunits,
-                adc2Milliunits: $0.adc2Milliunits
+                adc1: $0.adc1Milliunits.map {
+                    MobileFootpadAdcReadingDto(
+                        milliunits: $0,
+                        scaleMaxMilliunits: footpad?.adc1ScaleMaxMilliunits
+                    )
+                },
+                adc2: $0.adc2Milliunits.map {
+                    MobileFootpadAdcReadingDto(
+                        milliunits: $0,
+                        scaleMaxMilliunits: footpad?.adc2ScaleMaxMilliunits
+                    )
+                }
             )
         }
-        return mobileProjectHorizonFootpadRidge(vehicleKind: vehicleKind, footpad: dto, isStale: isStale)
+        return mobileProjectHorizonFootpadRidgeTimed(
+            input: MobileHorizonFootpadRidgeInputDto(
+                vehicleKind: vehicleKind,
+                footpad: dto,
+                contactObservedAtMs: telemetry?.footpadContactObservedAt?.rawValue,
+                adc1ObservedAtMs: telemetry?.footpadAdc1ObservedAt?.rawValue,
+                adc2ObservedAtMs: telemetry?.footpadAdc2ObservedAt?.rawValue,
+                nowMs: now?.rawValue ?? UInt64(ProcessInfo.processInfo.systemUptime * 1_000)
+            )
+        )
     }
 
     var body: some View {
@@ -2663,6 +2684,19 @@ private struct HorizonChargingArcView: View {
     }
 }
 
+extension TelemetryPowerPresentation {
+    /// FFI source for the selected signed power, or nil when no power is available.
+    fileprivate var horizonPowerSource: MobileRiderPowerSourceDto? {
+        switch self {
+        case .calculatedPackCurrent: .calculatedPackCurrent
+        case .reported: .reported
+        case .calculated: .calculated
+        case .estimated: .estimated
+        case .unavailable: nil
+        }
+    }
+}
+
 public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
@@ -2676,6 +2710,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let speedActionTitle: String?
     let onSpeedAction: (() -> Void)?
     let powerMilliwatts: Int64?
+    let telemetry: TelemetrySnapshot?
+    let now: MonotonicMilliseconds?
     let speedMmPerS: UInt32?
     let isCharging: Bool
     let projection: MobileHeadroomTraceProjectionDto
@@ -2730,6 +2766,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         speedActionTitle: String? = nil,
         onSpeedAction: (() -> Void)? = nil,
         powerMilliwatts: Int64? = nil,
+        telemetry: TelemetrySnapshot? = nil,
+        now: MonotonicMilliseconds? = nil,
         speedMmPerS: UInt32? = nil,
         isCharging: Bool = false,
         scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
@@ -2773,6 +2811,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.speedActionTitle = speedActionTitle
         self.onSpeedAction = onSpeedAction
         self.powerMilliwatts = powerMilliwatts
+        self.telemetry = telemetry
+        self.now = now
         self.speedMmPerS = speedMmPerS
         self.isCharging = isCharging
         self.scenePreferences = scenePreferences
@@ -2821,7 +2861,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     speedAvailable: !heroSpeed.isUnavailableOrStale,
                     batteryAvailable: batteryPercent != nil,
                     headroomAvailable: projection.latestHeadroomPermille != nil && !projection.isStale,
-                    powerAvailable: powerMilliwatts != nil,
+                    powerAvailable: powerMilliwatts != nil || telemetry?.powerPresentation.power != nil,
                     footpadAvailable: footpad != nil
                 )
             )
@@ -2852,6 +2892,55 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     var activePowerMilliwatts: Int64? {
         commonStale || !rideLayout.showsPowerFlow || !rideLayout.powerAvailable ? nil : powerMilliwatts
+    }
+
+    /// Typed input for Rust's signed power-flow projection.
+    ///
+    /// With `telemetry` and `now` the projection owns source selection, per-signal freshness,
+    /// flow direction, unit and scale. Scalar-only callers keep the numeric power reading,
+    /// treated as reported at the current monotonic time, but withhold direction until physical
+    /// battery current is supplied.
+    func powerFlowInput(activeCharging: Bool) -> MobileHorizonPowerFlowInputDto {
+        let resolvedNow = now ?? telemetry?.at ?? MonotonicMilliseconds(0)
+        guard let telemetry else {
+            let hasPower = activePowerMilliwatts != nil
+            return MobileHorizonPowerFlowInputDto(
+                powerMilliwatts: activePowerMilliwatts,
+                powerSource: hasPower ? .reported : nil,
+                powerDomain: .unknown,
+                powerObservedAtMs: hasPower ? resolvedNow.rawValue : nil,
+                reportedPowerFallbackMilliwatts: nil,
+                reportedPowerFallbackObservedAtMs: nil,
+                batteryCurrent: nil,
+                batteryCurrentObservedAtMs: nil,
+                voltageObservedAtMs: nil,
+                operatingState: activeCharging ? .charging : .unknown,
+                speedMmPerS: commonStale ? nil : speedMmPerS,
+                speedObservedAtMs: nil,
+                nowMs: resolvedNow.rawValue
+            )
+        }
+        let presentation = telemetry.powerPresentation
+        let isLive = !commonStale && rideLayout.showsPowerFlow
+        let telemetrySpeed = telemetry.speed.map { $0.value.magnitude }
+        return MobileHorizonPowerFlowInputDto(
+            powerMilliwatts: isLive ? presentation.power?.value : nil,
+            powerSource: isLive ? presentation.horizonPowerSource : nil,
+            powerDomain: telemetry.powerDomain,
+            powerObservedAtMs: isLive ? telemetry.powerObservedAt?.rawValue : nil,
+            reportedPowerFallbackMilliwatts: isLive && telemetry.powerDomain == .batteryPack
+                ? telemetry.reportedPowerFallback?.value : nil,
+            reportedPowerFallbackObservedAtMs: isLive
+                && telemetry.powerDomain == .batteryPack
+                ? telemetry.reportedPowerFallbackObservedAt?.rawValue : nil,
+            batteryCurrent: isLive ? telemetry.batteryCurrent : nil,
+            batteryCurrentObservedAtMs: isLive ? telemetry.batteryCurrentObservedAt?.rawValue : nil,
+            voltageObservedAtMs: isLive ? telemetry.voltageObservedAt?.rawValue : nil,
+            operatingState: activeCharging ? .charging : telemetry.operatingState,
+            speedMmPerS: isLive ? (telemetrySpeed ?? speedMmPerS) : nil,
+            speedObservedAtMs: isLive && telemetrySpeed != nil ? telemetry.speedObservedAt?.rawValue : nil,
+            nowMs: resolvedNow.rawValue
+        )
     }
 
     var activeHeadroomPermille: Int? {
@@ -3068,8 +3157,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         return ZStack(alignment: .top) {
             HorizonFootpadRidgeOverlay(
                 vehicleKind: vehicleKind,
-                footpad: footpad,
-                isStale: commonStale,
+                telemetry: telemetry,
+                now: now,
                 scene: scenePreferences,
                 padGlowEngaged: operatingProjection?.padGlowEngaged ?? false
             )
@@ -3403,10 +3492,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 let activeCharging = (operatingProjection?.usesChargeHero ?? isCharging) && !commonStale
                 let powerColumn = HorizonPowerFlowInstrument(
                     projection: mobileProjectHorizonPowerFlow(
-                        powerMilliwatts: activePowerMilliwatts,
-                        speedMmPerS: commonStale ? nil : speedMmPerS,
-                        isCharging: activeCharging,
-                        isStale: commonStale
+                        input: powerFlowInput(activeCharging: activeCharging)
                     ),
                     isStale: commonStale,
                     compact: compact,
@@ -4033,6 +4119,8 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         speedActionTitle: String? = nil,
         onSpeedAction: (() -> Void)? = nil,
         powerMilliwatts: Int64? = nil,
+        telemetry: TelemetrySnapshot? = nil,
+        now: MonotonicMilliseconds? = nil,
         speedMmPerS: UInt32? = nil,
         isCharging: Bool = false,
         scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
@@ -4076,6 +4164,8 @@ extension RideHorizonCockpitView where Footer == EmptyView {
             speedActionTitle: speedActionTitle,
             onSpeedAction: onSpeedAction,
             powerMilliwatts: powerMilliwatts,
+            telemetry: telemetry,
+            now: now,
             speedMmPerS: speedMmPerS,
             isCharging: isCharging,
             scenePreferences: scenePreferences,

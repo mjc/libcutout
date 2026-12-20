@@ -17,6 +17,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import lol.cutout.CutoutApplication
 import lol.cutout.CutoutUi
+import lol.cutout.DemoModeController
+import lol.cutout.HorizonPowerFlowView
 import lol.cutout.HorizonTokens
 import lol.cutout.MainActivity
 import lol.cutout.PersonalRecordChipsView
@@ -60,6 +62,8 @@ import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
+import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
+import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoordinateDto
 import uniffi.cutout_mobile_ffi.MobileSettingIdDto
 import uniffi.cutout_mobile_ffi.MobileSettingStatusDto
@@ -838,6 +842,106 @@ class LocalPhase2AnalyticsAndDemoTest {
     }
 
     @Test
+    fun eskateDemoPowerFlowTransitionsDrawCoastRegenAndRecoversFromDropout() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val ride = RideDashboardView(activity, {}, {})
+        val demo = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            activity.setContentView(ride)
+            activityController.visible()
+            layoutAtPhoneSize(activity, ride)
+            demo.start(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD)
+            demo.pauseTicker()
+
+            // Align Robolectric's clock with the fake device's monotonic base, then move both
+            // in lockstep so ingested samples stay fresh at every step.
+            val firstTelemetry = checkNotNull(demo.currentState()?.presentation?.telemetry)
+            val deviceNowMs = firstTelemetry.atMs?.milliseconds
+                ?: firstTelemetry.speedObservedAtMs?.milliseconds
+                ?: error("Demo telemetry has no observation timestamp")
+            val shadowNowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+            if (deviceNowMs > shadowNowMs) {
+                ShadowSystemClock.advanceBy(Duration.ofMillis((deviceNowMs - shadowNowMs).toLong()))
+            }
+
+            fun advanceTo(targetMs: ULong) {
+                val deltaMs = targetMs - demo.currentElapsedMs()
+                ShadowSystemClock.advanceBy(Duration.ofMillis(deltaMs.toLong()))
+                demo.stepTo(targetMs)
+                ride.renderDemo(checkNotNull(demo.currentState()))
+            }
+
+            fun powerFlow(): HorizonPowerFlowView = checkNotNull(
+                privateField<HorizonPowerFlowView?>(ride, "horizonPowerFlowView"),
+            ) { "Horizon power-flow instrument is not mounted for the E-Skate drive layout" }
+
+            fun powerState(): MobileHorizonPowerFlowStateDto? =
+                privateField<MobileHorizonPowerFlowDto?>(powerFlow(), "projection")?.state
+
+            fun assertSpeedMoving() {
+                val speedText = tagged<TextView>(ride, "ride.hero.speed").text.toString()
+                assertNotEquals(activity.getString(R.string.unavailable), speedText)
+                val speed = speedText.toDoubleOrNull()
+                assertNotNull("Expected numeric speed text, got '$speedText'", speed)
+                assertTrue("Expected moving speed, got '$speedText'", checkNotNull(speed) > 0.0)
+            }
+
+            advanceTo(10_000uL)
+            assertSpeedMoving()
+            assertEquals(MobileHorizonPowerFlowStateDto.DRAW, powerState())
+            val firstDraw = powerFlow().contentDescription?.toString().orEmpty()
+            assertTrue("Expected draw description, got '$firstDraw'", firstDraw.startsWith("Power →, "))
+            assertFalse(firstDraw, firstDraw.contains("Regen"))
+
+            advanceTo(45_000uL)
+            assertSpeedMoving()
+            assertEquals(MobileHorizonPowerFlowStateDto.COASTING, powerState())
+            assertEquals("Coasting, 0 W", powerFlow().contentDescription?.toString())
+
+            advanceTo(52_000uL)
+            assertSpeedMoving()
+            assertEquals(MobileHorizonPowerFlowStateDto.REGEN, powerState())
+            val regen = powerFlow().contentDescription?.toString().orEmpty()
+            assertTrue("Expected regen description, got '$regen'", regen.startsWith("← Regen, −"))
+            assertTrue("Expected a watt reading, got '$regen'", regen.endsWith(" W"))
+
+            advanceTo(56_000uL)
+            assertSpeedMoving()
+            assertEquals(MobileHorizonPowerFlowStateDto.DRAW, powerState())
+            val resumedDraw = powerFlow().contentDescription?.toString().orEmpty()
+            assertTrue("Expected resumed draw description, got '$resumedDraw'", resumedDraw.startsWith("Power →, "))
+            assertNotEquals(firstDraw, resumedDraw)
+
+            // Bounded dropout/recovery: extend the window past the 5 s freshness bound so the
+            // live marker and trail clear, then recover on the next ingested frame.
+            ShadowSystemClock.advanceBy(Duration.ofMillis(2_500))
+            demo.triggerDropout(8_000uL)
+            ride.renderDemo(checkNotNull(demo.currentState()))
+            assertTrue(checkNotNull(demo.currentState()).inDropout)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(4_000))
+            demo.stepBy(4_000uL)
+            ride.renderDemo(checkNotNull(demo.currentState()))
+            assertTrue(checkNotNull(demo.currentState()).inDropout)
+            assertEquals(MobileHorizonPowerFlowStateDto.UNAVAILABLE, powerState())
+            assertEquals("Power, —", powerFlow().contentDescription?.toString())
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(2_000))
+            demo.stepBy(2_000uL)
+            ride.renderDemo(checkNotNull(demo.currentState()))
+            assertFalse(checkNotNull(demo.currentState()).inDropout)
+            assertEquals(MobileHorizonPowerFlowStateDto.DRAW, powerState())
+            assertTrue(powerFlow().contentDescription.toString().startsWith("Power →, "))
+            assertSpeedMoving()
+        } finally {
+            demo.close()
+            (ride.parent as? ViewGroup)?.removeView(ride)
+            shadowOf(activity.mainLooper).idle()
+            activityController.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun phase2RoundOneRegressionsAreGuarded() {
         val segmented = buildThumbnailInputPointsFromTimeline(
             listOf(
@@ -1188,6 +1292,10 @@ class LocalPhase2AnalyticsAndDemoTest {
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         findTag(root, tag) as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> privateField(target: Any, name: String): T =
+        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
 
     private class RecordingRideMapSurface(context: Context) : FrameLayout(context), RideMapSurface {
         var lastSpeedSegments: List<SpeedColoredRouteSegment> = emptyList()

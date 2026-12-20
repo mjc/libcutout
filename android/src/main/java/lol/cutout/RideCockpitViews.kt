@@ -2257,6 +2257,8 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
             MobileHorizonPowerFlowStateDto.REGEN -> "← Regen"
             MobileHorizonPowerFlowStateDto.CHARGING -> "Charging"
             MobileHorizonPowerFlowStateDto.IDLE -> "Idle"
+            MobileHorizonPowerFlowStateDto.STOPPED_ZERO -> "Stopped"
+            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> "Power"
             MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Power"
         }
         reading = text
@@ -2290,6 +2292,9 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         val labelColor = when (state) {
             MobileHorizonPowerFlowStateDto.DRAW -> DRAW_COLOR
             MobileHorizonPowerFlowStateDto.REGEN -> REGEN_COLOR
+            MobileHorizonPowerFlowStateDto.STOPPED_ZERO,
+            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION,
+            -> HorizonTokens.INK
             MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> HorizonTokens.MUTED
             else -> HorizonTokens.INK
         }
@@ -2341,6 +2346,8 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         canvas.drawRoundRect(trackRect, radius, radius, railPaint)
 
         val magnitude = (projection?.normalizedMagnitudePermille?.toFloat()?.div(1000f) ?: 0f).coerceIn(0f, 1f)
+        // Only a known Draw/Regen direction extends the rail; stopped zero and unknown
+        // direction stay on the centered zero tick with no orb.
         val endX = when (state) {
             MobileHorizonPowerFlowStateDto.DRAW -> cx + halfSpan * magnitude
             MobileHorizonPowerFlowStateDto.REGEN -> cx - halfSpan * magnitude

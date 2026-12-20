@@ -5376,6 +5376,62 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
+    func testRustBackedESkateDemoDeliversSignedPowerCurrentAndObservationClocks() throws {
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+
+        model.startDemoSession(profile: .electricSkateboard, baseMonotonicMs: 50_000)
+        XCTAssertTrue(model.isDemoActive)
+        XCTAssertEqual(model.device.phase, .live)
+        XCTAssertEqual(model.currentCockpitVehicleKind, .eskate)
+
+        func step(to elapsedMs: UInt64) throws -> TelemetrySnapshot {
+            model.demoStep(toMs: elapsedMs)
+            let clock = MonotonicMilliseconds(50_000 + elapsedMs)
+            let telemetry = try XCTUnwrap(model.displayState.telemetry)
+            XCTAssertEqual(telemetry.at, clock)
+            XCTAssertEqual(telemetry.batteryCurrentObservedAt, clock)
+            XCTAssertEqual(telemetry.voltageObservedAt, clock)
+            return telemetry
+        }
+
+        // 10,000 ms: moving draw. The VESC wire path quantizes milliamps to centiamps.
+        let draw = try step(to: 10_000)
+        XCTAssertEqual(draw.batteryCurrent, BatteryCurrent.currentOut(milliamps: 25_390))
+        XCTAssertEqual(draw.powerFlow, PowerFlowDirection.discharge)
+        XCTAssertGreaterThan(try XCTUnwrap(draw.powerPresentation.power).value, 0)
+
+        // 45,000 ms: free rolling. Zero current is a measured zero, not missing data.
+        let coast = try step(to: 45_000)
+        XCTAssertEqual(coast.batteryCurrent, BatteryCurrent.zero)
+        XCTAssertEqual(coast.powerFlow, PowerFlowDirection.zero)
+        XCTAssertEqual(coast.powerPresentation.power, Power(value: 0))
+
+        // 52,000 ms: regenerative braking. Incoming current must keep its negative power.
+        let regen = try step(to: 52_000)
+        XCTAssertEqual(regen.batteryCurrent, BatteryCurrent.currentIn(milliamps: 8_220))
+        XCTAssertEqual(regen.powerFlow, PowerFlowDirection.regeneration)
+        XCTAssertLessThan(try XCTUnwrap(regen.powerPresentation.power).value, 0)
+
+        // 56,000 ms: draw resumes after the 55,000 ms phase boundary.
+        let resumedDraw = try step(to: 56_000)
+        XCTAssertEqual(resumedDraw.batteryCurrent, BatteryCurrent.currentOut(milliamps: 19_880))
+        XCTAssertEqual(resumedDraw.powerFlow, PowerFlowDirection.discharge)
+        XCTAssertGreaterThan(try XCTUnwrap(resumedDraw.powerPresentation.power).value, 0)
+
+        model.exitDemoSession()
+        XCTAssertFalse(model.isDemoActive)
+        XCTAssertNil(model.demoDriver)
+        XCTAssertEqual(model.device.connectionState, .picker)
+        XCTAssertNil(model.displayState.telemetry)
+
+        // The retired demo driver no longer advances app-model telemetry.
+        model.demoStep(toMs: 60_000)
+        XCTAssertNil(model.displayState.telemetry)
+    }
+
+    @MainActor
     func testRustSessionCockpitTrackingReadsPeaksAndHeadroomFromDriverState() throws {
         let fakeDevice = MobileFakeDemoDevice.withBaseMs(profile: .electricUnicycle, baseMonotonicMs: 50_000)
         _ = fakeDevice.step(elapsedMs: 24_000, alarmHeadroomPermille: 200)
@@ -5747,5 +5803,112 @@ extension CutoutAppModelTests {
         // Selected connection route must not substitute for live verified session vehicle identity.
         XCTAssertEqual(model.currentCockpitVehicleKind, .unknown)
         XCTAssertEqual(model.watchFrame().rideMode, .unavailable)
+    }
+
+    @MainActor
+    func testCurrentCockpitVehicleKindTracksSameAttemptIdentitySettlement() throws {
+        let selected = CutoutUITestSessionFixture.vesc.candidate
+        let driver = SessionDriverSpy(rows: [selected.pickerRow])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+        XCTAssertTrue(model.pair(platformIdentifier: selected.platformIdentifier))
+
+        let token = try XCTUnwrap(
+            driver.rideSessionStateHandle.beginConnectionAttempt(
+                platformIdentifier: selected.platformIdentifier, nowMs: 1
+            ).token
+        )
+        _ = driver.rideSessionStateHandle.connectionLinkEstablished(token: token)
+        _ = driver.rideSessionStateHandle.observeConnectionNotification(
+            token: token,
+            bytes: Data([
+                2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208,
+                3,
+            ])
+        )
+        let verifiedUnknown = driver.rideSessionStateHandle.resolveDeviceSession(
+            token: token, identificationComplete: false, nowMs: 2
+        )
+        let unknownIdentity = try XCTUnwrap(verifiedUnknown.identity)
+        XCTAssertEqual(verifiedUnknown.connection.readiness, .verified)
+        XCTAssertEqual(unknownIdentity.vehicleKind, .unknown)
+        XCTAssertEqual(unknownIdentity.classificationRequirement, .userSelectionRequired)
+        driver.onDeviceSessionSnapshotChange?(verifiedUnknown)
+        driver.emitPhase(.subscribing)
+        driver.emitPhase(.live)
+
+        func rideLayout(for kind: MobileVehicleKindDto) -> MobileHorizonRideLayoutProjectionDto {
+            mobileResolveHorizonRideLayout(
+                input: MobileHorizonRideLayoutInputDto(
+                    connectionGeneration: verifiedUnknown.connection.generation,
+                    vehicleKind: kind,
+                    isRefloatPackage: false,
+                    speedAvailable: true,
+                    batteryAvailable: true,
+                    headroomAvailable: true,
+                    powerAvailable: true,
+                    footpadAvailable: true
+                )
+            )
+        }
+
+        XCTAssertEqual(model.phase, .live)
+        XCTAssertEqual(model.currentCockpitVehicleKind, .unknown)
+        XCTAssertEqual(rideLayout(for: model.currentCockpitVehicleKind).rideMode, .unavailable)
+        XCTAssertEqual(model.device.deviceSessionSnapshot?.connection.token, token)
+
+        driver.nowValue = 40_000
+        let staleAt = MonotonicMilliseconds(1_000)
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                speed: SpeedReadout(millimetersPerSecond: 12_000),
+                telemetry: TelemetrySnapshot(
+                    at: staleAt,
+                    speed: Speed(value: 12_000),
+                    speedObservedAt: staleAt,
+                    operatingState: .riding,
+                    pwm: DutyCycle(permille: 900),
+                    pwmObservedAt: staleAt,
+                    footpad: FootpadTelemetry(state: 3, contactState: .both)
+                ),
+                lastUpdate: staleAt
+            )
+        )
+
+        let pendingLayout = rideLayout(for: model.currentCockpitVehicleKind)
+        XCTAssertEqual(pendingLayout.rideMode, .unavailable)
+        XCTAssertEqual(model.watchFrame().state, .delayed)
+
+        let resolvedScooter = MobileDeviceSessionSnapshotDto(
+            connection: verifiedUnknown.connection,
+            identity: MobileDeviceIdentityDto(
+                protocol: unknownIdentity.protocol,
+                vehicleKind: .scooter,
+                classificationProvenance: .userProvided,
+                classificationRequirement: .resolved,
+                vescApplication: unknownIdentity.vescApplication,
+                vescApplicationQuery: unknownIdentity.vescApplicationQuery,
+                model: unknownIdentity.model
+            ),
+            vescMotorConfigurationRevision: verifiedUnknown.vescMotorConfigurationRevision
+        )
+        driver.onDeviceSessionSnapshotChange?(resolvedScooter)
+
+        XCTAssertEqual(model.currentCockpitVehicleKind, .scooter)
+        let resolvedLayout = rideLayout(for: model.currentCockpitVehicleKind)
+        XCTAssertEqual(resolvedLayout.rideMode, .drive)
+        XCTAssertEqual(resolvedScooter.connection.readiness, .verified)
+        XCTAssertEqual(resolvedScooter.connection.generation, verifiedUnknown.connection.generation)
+        XCTAssertEqual(model.device.deviceSessionSnapshot?.connection.token, token)
+        XCTAssertEqual(driver.rideSessionStateHandle.connectionAttemptSnapshot().token, token)
+        XCTAssertEqual(driver.pairedPlatformIdentifiers, [selected.platformIdentifier])
+        XCTAssertEqual(driver.disconnectCount, 0)
+
+        let resolvedFrame = model.watchFrame()
+        XCTAssertEqual(resolvedFrame.rideMode, .drive)
+        XCTAssertEqual(resolvedFrame.state, .delayed)
+        XCTAssertNil(resolvedFrame.speed, "The stale pre-settlement display signal must stay hidden")
+        XCTAssertNil(resolvedFrame.footpad)
+        XCTAssertNil(resolvedFrame.duty)
     }
 }

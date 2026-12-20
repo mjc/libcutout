@@ -3,20 +3,23 @@
 use std::sync::{Arc, Mutex};
 
 use cutout_core::{
-    ChargeMode, FootpadContactState, FootpadTelemetry, HeadroomTrend, HorizonBatteryReading,
-    HorizonConnectionCondition, HorizonConnectionState, HorizonFootpadContactSummary,
-    HorizonFootpadRidgeMode, HorizonMarginInput, HorizonMarginSeverity, HorizonOperatingInput,
-    HorizonOperatingLabel, HorizonOperatingProjection, HorizonOperatingTracker,
-    HorizonPowerFlowState, HorizonRangeLearningInput, HorizonRangeSlotDecision,
-    HorizonRangeSlotInput, HorizonRideLayoutInput, HorizonRideLayoutProjection, HorizonRideMode,
-    HorizonScenePreferences, HorizonSeason, HorizonSkyTime, HorizonWristMarginPolicy,
-    HorizonWristMarginProjection, RideEfficiencyProjection, RideEfficiencyStatus,
-    RideEfficiencyTracker, RideOperatingState as CoreRideOperatingState, RideWarning, VehicleKind,
+    ChargeMode, FootpadAdcReading, FootpadContactState, FootpadTelemetry, HeadroomTrend,
+    HorizonBatteryReading, HorizonConnectionCondition, HorizonConnectionState,
+    HorizonFootpadContactSummary, HorizonFootpadRidgeInput, HorizonFootpadRidgeMode,
+    HorizonFootpadRidgeProjection, HorizonMarginInput, HorizonMarginSeverity,
+    HorizonOperatingInput, HorizonOperatingLabel, HorizonOperatingProjection,
+    HorizonOperatingTracker, HorizonPowerDisplayUnit, HorizonPowerFlowFreshness,
+    HorizonPowerFlowInput, HorizonPowerFlowState, HorizonPowerSource, HorizonRangeLearningInput,
+    HorizonRangeSlotDecision, HorizonRangeSlotInput, HorizonRideLayoutInput,
+    HorizonRideLayoutProjection, HorizonRideMode, HorizonScenePreferences, HorizonSeason,
+    HorizonSkyTime, HorizonWristMarginPolicy, HorizonWristMarginProjection, Power,
+    RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
+    RideOperatingState as CoreRideOperatingState, RideWarning, RiderPowerValue, VehicleKind,
     estimate_ride_efficiency, horizon_ride_mode, is_range_learning_eligible,
-    is_thermal_ride_warning, project_horizon_footpad_ridge, project_horizon_power_flow,
-    resolve_horizon_connection_condition, resolve_horizon_margin_severity,
-    resolve_horizon_range_slot_decision, resolve_horizon_ride_layout, resolve_horizon_vehicle_kind,
-    resolve_horizon_wrist_margin,
+    is_thermal_ride_warning, project_horizon_footpad_ridge, project_horizon_footpad_ridge_input,
+    project_horizon_power_flow, resolve_horizon_connection_condition,
+    resolve_horizon_margin_severity, resolve_horizon_range_slot_decision,
+    resolve_horizon_ride_layout, resolve_horizon_vehicle_kind, resolve_horizon_wrist_margin,
 };
 
 use crate::{
@@ -49,6 +52,8 @@ pub enum MobileHorizonPowerFlowStateDto {
     Regen,
     Charging,
     Idle,
+    StoppedZero,
+    UnknownDirection,
     Unavailable,
 }
 
@@ -60,17 +65,117 @@ impl From<HorizonPowerFlowState> for MobileHorizonPowerFlowStateDto {
             HorizonPowerFlowState::Regen => Self::Regen,
             HorizonPowerFlowState::Charging => Self::Charging,
             HorizonPowerFlowState::Idle => Self::Idle,
+            HorizonPowerFlowState::StoppedZero => Self::StoppedZero,
+            HorizonPowerFlowState::UnknownDirection => Self::UnknownDirection,
             HorizonPowerFlowState::Unavailable => Self::Unavailable,
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonPowerFlowFreshnessDto {
+    Fresh,
+    Stale,
+    Unavailable,
+}
+
+impl From<HorizonPowerFlowFreshness> for MobileHorizonPowerFlowFreshnessDto {
+    fn from(v: HorizonPowerFlowFreshness) -> Self {
+        match v {
+            HorizonPowerFlowFreshness::Fresh => Self::Fresh,
+            HorizonPowerFlowFreshness::Stale => Self::Stale,
+            HorizonPowerFlowFreshness::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileHorizonPowerDisplayUnitDto {
+    Watts,
+    Kilowatts,
+}
+
+impl From<HorizonPowerDisplayUnit> for MobileHorizonPowerDisplayUnitDto {
+    fn from(v: HorizonPowerDisplayUnit) -> Self {
+        match v {
+            HorizonPowerDisplayUnit::Watts => Self::Watts,
+            HorizonPowerDisplayUnit::Kilowatts => Self::Kilowatts,
+        }
+    }
+}
+
+impl From<HorizonPowerSource> for crate::MobileRiderPowerSourceDto {
+    fn from(v: HorizonPowerSource) -> Self {
+        match v {
+            HorizonPowerSource::CalculatedPackCurrent => Self::CalculatedPackCurrent,
+            HorizonPowerSource::Reported => Self::Reported,
+            HorizonPowerSource::Calculated => Self::Calculated,
+            HorizonPowerSource::Estimated => Self::Estimated,
+        }
+    }
+}
+
+/// Typed power and independently timestamped inputs for Horizon flow projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonPowerFlowInputDto {
+    /// Signed battery power in milliwatts, selected by the shared rider dashboard.
+    pub power_milliwatts: Option<i64>,
+    /// Source of `power_milliwatts`; absent means there is no usable power value.
+    pub power_source: Option<crate::MobileRiderPowerSourceDto>,
+    /// Physical domain represented by `power_milliwatts` and its reported fallback.
+    pub power_domain: crate::MobilePowerMeasurementDomainDto,
+    /// Observation time for directly reported or domain-calculated power.
+    ///
+    /// Calculated pack power derives its effective time from current and voltage independently.
+    pub power_observed_at_ms: Option<u64>,
+    /// Fresh directly-reported power fallback used when calculated pack-current dependencies are stale.
+    #[uniffi(default = None)]
+    pub reported_power_fallback_milliwatts: Option<i64>,
+    /// Observation time for `reported_power_fallback_milliwatts`.
+    #[uniffi(default = None)]
+    pub reported_power_fallback_observed_at_ms: Option<u64>,
+    /// Physical battery-current polarity, including measured zero and unknown direction.
+    pub battery_current: Option<crate::BatteryCurrent>,
+    /// Observation time for battery current, not callback receipt time.
+    pub battery_current_observed_at_ms: Option<u64>,
+    /// Observation time for pack voltage, not callback receipt time.
+    pub voltage_observed_at_ms: Option<u64>,
+    /// Resolved operating state from currently admitted evidence.
+    pub operating_state: RideOperatingState,
+    /// Speed in millimetres per second, when available.
+    pub speed_mm_per_s: Option<u32>,
+    /// Observation time for speed, not callback receipt time.
+    pub speed_observed_at_ms: Option<u64>,
+    /// Current monotonic time in milliseconds.
+    pub now_ms: u64,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileHorizonPowerFlowDto {
-    /// Signed electrical power: positive draws energy and negative indicates regeneration.
+    /// Signed battery power in milliwatts. Direction is supplied independently by `state`.
     pub power_milliwatts: Option<i64>,
+    /// Original source of the selected signed power value.
+    pub power_source: Option<crate::MobileRiderPowerSourceDto>,
+    /// Effective power observation time; calculated pack power uses the older dependency time.
+    pub power_observed_at_ms: Option<u64>,
+    /// Independent battery-current observation time.
+    pub battery_current_observed_at_ms: Option<u64>,
+    /// Physical battery-current polarity used for flow classification.
+    pub battery_current: Option<crate::BatteryCurrent>,
+    /// Independent pack-voltage observation time.
+    pub voltage_observed_at_ms: Option<u64>,
+    /// Independent speed observation time.
+    pub speed_observed_at_ms: Option<u64>,
+    /// Freshness of the selected signed power value.
+    pub power_freshness: MobileHorizonPowerFlowFreshnessDto,
+    /// Freshness of physical battery current and its direction.
+    pub current_freshness: MobileHorizonPowerFlowFreshnessDto,
+    /// Unit chosen for the numeric value.
+    pub display_unit: Option<MobileHorizonPowerDisplayUnitDto>,
     /// Square-root illustrative track magnitude, clamped to `0..=1000`.
     pub normalized_magnitude_permille: u16,
+    /// Fixed full-scale basis for the track, in milliwatts.
+    pub scale_basis_milliwatts: u32,
     /// Display state.
     pub state: MobileHorizonPowerFlowStateDto,
 }
@@ -867,38 +972,114 @@ pub fn mobile_resolve_horizon_range_slot_decision(
 #[uniffi::export]
 #[must_use]
 pub fn mobile_project_horizon_power_flow(
-    power_milliwatts: Option<i64>,
-    speed_mm_per_s: Option<u32>,
-    is_charging: bool,
-    is_stale: bool,
+    input: MobileHorizonPowerFlowInputDto,
 ) -> MobileHorizonPowerFlowDto {
-    let v = project_horizon_power_flow(power_milliwatts, speed_mm_per_s, is_charging, is_stale);
+    let v = project_horizon_power_flow(HorizonPowerFlowInput {
+        power: core_horizon_power_value(input.power_milliwatts, input.power_source),
+        power_domain: input.power_domain.into(),
+        power_observed_at_ms: input.power_observed_at_ms,
+        reported_power_fallback: input
+            .reported_power_fallback_milliwatts
+            .map(Power::from_milliwatts),
+        reported_power_fallback_observed_at_ms: input.reported_power_fallback_observed_at_ms,
+        battery_current: input.battery_current.map(cutout_core::BatteryCurrent::from),
+        battery_current_observed_at_ms: input.battery_current_observed_at_ms,
+        voltage_observed_at_ms: input.voltage_observed_at_ms,
+        operating_state: core_operating_state(input.operating_state),
+        speed_mm_per_s: input.speed_mm_per_s,
+        speed_observed_at_ms: input.speed_observed_at_ms,
+        now_ms: input.now_ms,
+    });
     MobileHorizonPowerFlowDto {
         power_milliwatts: v.power_milliwatts,
+        power_source: v.power_source.map(Into::into),
+        power_observed_at_ms: v.power_observed_at_ms,
+        battery_current_observed_at_ms: v.battery_current_observed_at_ms,
+        battery_current: v.battery_current.map(Into::into),
+        voltage_observed_at_ms: v.voltage_observed_at_ms,
+        speed_observed_at_ms: v.speed_observed_at_ms,
+        power_freshness: v.power_freshness.into(),
+        current_freshness: v.current_freshness.into(),
+        display_unit: v.display_unit.map(Into::into),
         normalized_magnitude_permille: v.normalized_magnitude_permille,
+        scale_basis_milliwatts: v.scale_basis_milliwatts,
         state: v.state.into(),
     }
 }
 
-#[uniffi::export]
-#[must_use]
-pub fn mobile_project_horizon_footpad_ridge(
-    vehicle_kind: MobileVehicleKindDto,
-    footpad: Option<MobileFootpadTelemetryDto>,
-    is_stale: bool,
-) -> MobileHorizonFootpadRidgeDto {
-    let core_footpad = footpad.map(|v| FootpadTelemetry {
-        state: v.state,
-        contact_state: v.contact_state.map(|contact| match contact {
+fn core_horizon_power_value(
+    power_milliwatts: Option<i64>,
+    source: Option<crate::MobileRiderPowerSourceDto>,
+) -> RiderPowerValue {
+    let Some(power_milliwatts) = power_milliwatts else {
+        return RiderPowerValue::Unavailable;
+    };
+    let power = Power::from_milliwatts(power_milliwatts);
+    match source {
+        Some(crate::MobileRiderPowerSourceDto::CalculatedPackCurrent) => {
+            RiderPowerValue::CalculatedPackCurrent(power)
+        }
+        Some(crate::MobileRiderPowerSourceDto::Reported) => RiderPowerValue::Reported(power),
+        Some(crate::MobileRiderPowerSourceDto::Calculated) => {
+            RiderPowerValue::Measured(cutout_core::Measured::calculated(power))
+        }
+        Some(crate::MobileRiderPowerSourceDto::Estimated) => {
+            RiderPowerValue::Measured(cutout_core::Measured::estimated(power))
+        }
+        None => RiderPowerValue::Unavailable,
+    }
+}
+
+/// Mobile footpad ADC reading with optional trusted normalization scale.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileFootpadAdcReadingDto {
+    pub milliunits: i32,
+    pub scale_max_milliunits: Option<u16>,
+}
+
+/// Mobile footpad telemetry with trusted ADC scale metadata.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileFootpadTelemetryV2Dto {
+    pub state: u8,
+    pub contact_state: Option<crate::MobileFootpadContactState>,
+    pub adc1: Option<MobileFootpadAdcReadingDto>,
+    pub adc2: Option<MobileFootpadAdcReadingDto>,
+}
+
+/// Typed input for footpad ridge projection with independent observation times.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonFootpadRidgeInputDto {
+    pub vehicle_kind: MobileVehicleKindDto,
+    pub footpad: Option<MobileFootpadTelemetryV2Dto>,
+    pub contact_observed_at_ms: Option<u64>,
+    pub adc1_observed_at_ms: Option<u64>,
+    pub adc2_observed_at_ms: Option<u64>,
+    pub now_ms: u64,
+}
+
+fn core_footpad_from_legacy_dto(footpad: MobileFootpadTelemetryDto) -> FootpadTelemetry {
+    FootpadTelemetry {
+        state: footpad.state,
+        contact_state: footpad.contact_state.map(|contact| match contact {
             crate::MobileFootpadContactState::None => FootpadContactState::None,
             crate::MobileFootpadContactState::Left => FootpadContactState::Left,
             crate::MobileFootpadContactState::Right => FootpadContactState::Right,
             crate::MobileFootpadContactState::Both => FootpadContactState::Both,
         }),
-        adc1_milliunits: v.adc1_milliunits,
-        adc2_milliunits: v.adc2_milliunits,
-    });
-    let v = project_horizon_footpad_ridge(VehicleKind::from(vehicle_kind), core_footpad, is_stale);
+        adc1: footpad.adc1_milliunits.map(|milliunits| FootpadAdcReading {
+            milliunits,
+            scale_max_milliunits: footpad.adc1_scale_max_milliunits,
+        }),
+        adc2: footpad.adc2_milliunits.map(|milliunits| FootpadAdcReading {
+            milliunits,
+            scale_max_milliunits: footpad.adc2_scale_max_milliunits,
+        }),
+    }
+}
+
+fn horizon_footpad_ridge_to_mobile(
+    v: HorizonFootpadRidgeProjection,
+) -> MobileHorizonFootpadRidgeDto {
     MobileHorizonFootpadRidgeDto {
         mode: match v.mode {
             HorizonFootpadRidgeMode::Hidden => MobileHorizonFootpadRidgeModeDto::Hidden,
@@ -928,6 +1109,51 @@ pub fn mobile_project_horizon_footpad_ridge(
         left_glow_permille: v.left_glow_permille,
         right_glow_permille: v.right_glow_permille,
     }
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_project_horizon_footpad_ridge(
+    vehicle_kind: MobileVehicleKindDto,
+    footpad: Option<MobileFootpadTelemetryDto>,
+    is_stale: bool,
+) -> MobileHorizonFootpadRidgeDto {
+    let core_footpad = footpad.map(core_footpad_from_legacy_dto);
+    let v = project_horizon_footpad_ridge(VehicleKind::from(vehicle_kind), core_footpad, is_stale);
+    horizon_footpad_ridge_to_mobile(v)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_project_horizon_footpad_ridge_timed(
+    input: MobileHorizonFootpadRidgeInputDto,
+) -> MobileHorizonFootpadRidgeDto {
+    let footpad = input.footpad.map(|v| FootpadTelemetry {
+        state: v.state,
+        contact_state: v.contact_state.map(|contact| match contact {
+            crate::MobileFootpadContactState::None => FootpadContactState::None,
+            crate::MobileFootpadContactState::Left => FootpadContactState::Left,
+            crate::MobileFootpadContactState::Right => FootpadContactState::Right,
+            crate::MobileFootpadContactState::Both => FootpadContactState::Both,
+        }),
+        adc1: v.adc1.map(|r| FootpadAdcReading {
+            milliunits: r.milliunits,
+            scale_max_milliunits: r.scale_max_milliunits,
+        }),
+        adc2: v.adc2.map(|r| FootpadAdcReading {
+            milliunits: r.milliunits,
+            scale_max_milliunits: r.scale_max_milliunits,
+        }),
+    });
+    let v = project_horizon_footpad_ridge_input(HorizonFootpadRidgeInput {
+        vehicle_kind: VehicleKind::from(input.vehicle_kind),
+        footpad,
+        contact_observed_at_ms: input.contact_observed_at_ms,
+        adc1_observed_at_ms: input.adc1_observed_at_ms,
+        adc2_observed_at_ms: input.adc2_observed_at_ms,
+        now_ms: input.now_ms,
+    });
+    horizon_footpad_ridge_to_mobile(v)
 }
 
 #[uniffi::export]
@@ -1025,40 +1251,346 @@ mod tests {
         }
     }
 
+    fn power_flow_input() -> MobileHorizonPowerFlowInputDto {
+        MobileHorizonPowerFlowInputDto {
+            power_milliwatts: Some(900_000),
+            power_source: Some(crate::MobileRiderPowerSourceDto::Reported),
+            power_domain: crate::MobilePowerMeasurementDomainDto::BatteryPack,
+            power_observed_at_ms: Some(9_000),
+            reported_power_fallback_milliwatts: None,
+            reported_power_fallback_observed_at_ms: None,
+            battery_current: Some(crate::BatteryCurrent::CurrentOut { milliamps: 100 }),
+            battery_current_observed_at_ms: Some(9_000),
+            voltage_observed_at_ms: Some(9_000),
+            operating_state: RideOperatingState::Riding,
+            speed_mm_per_s: Some(5_000),
+            speed_observed_at_ms: Some(9_000),
+            now_ms: 10_000,
+        }
+    }
+
     #[test]
-    fn power_flow_covers_every_state_and_scale() {
+    fn contradictory_reported_power_sign_withholds_direction_and_track() {
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(-1_250_000);
+        let draw = mobile_project_horizon_power_flow(input);
+        assert_eq!(draw.state, MobileHorizonPowerFlowStateDto::UnknownDirection);
+        assert_eq!(draw.power_milliwatts, Some(-1_250_000));
         assert_eq!(
-            mobile_project_horizon_power_flow(Some(1_250_000), Some(5_000), false, false).state,
-            MobileHorizonPowerFlowStateDto::Draw
+            draw.power_source,
+            Some(crate::MobileRiderPowerSourceDto::Reported)
         );
         assert_eq!(
-            mobile_project_horizon_power_flow(Some(5), Some(5_000), false, false)
-                .normalized_magnitude_permille,
-            1
+            draw.power_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Fresh
         );
         assert_eq!(
-            mobile_project_horizon_power_flow(Some(0), Some(5_000), false, false).state,
+            draw.current_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Fresh
+        );
+        assert_eq!(
+            draw.display_unit,
+            Some(MobileHorizonPowerDisplayUnitDto::Kilowatts)
+        );
+        assert_eq!(draw.normalized_magnitude_permille, 0);
+        assert_eq!(draw.scale_basis_milliwatts, 5_000_000);
+        assert_eq!(draw.power_observed_at_ms, Some(9_000));
+        assert_eq!(draw.battery_current_observed_at_ms, Some(9_000));
+
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(5);
+        let tiny = mobile_project_horizon_power_flow(input);
+        assert_eq!(tiny.normalized_magnitude_permille, 1);
+        assert_eq!(
+            tiny.display_unit,
+            Some(MobileHorizonPowerDisplayUnitDto::Watts)
+        );
+        assert_eq!(tiny.state, MobileHorizonPowerFlowStateDto::Draw);
+
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(999_999);
+        assert_eq!(
+            mobile_project_horizon_power_flow(input).display_unit,
+            Some(MobileHorizonPowerDisplayUnitDto::Watts)
+        );
+        input.power_milliwatts = Some(1_000_000);
+        assert_eq!(
+            mobile_project_horizon_power_flow(input).display_unit,
+            Some(MobileHorizonPowerDisplayUnitDto::Kilowatts)
+        );
+    }
+
+    #[test]
+    fn power_flow_distinguishes_coasting_regen_charging_idle_and_measured_zero() {
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(0);
+        input.battery_current = Some(crate::BatteryCurrent::Zero);
+        assert_eq!(
+            mobile_project_horizon_power_flow(input).state,
             MobileHorizonPowerFlowStateDto::Coasting
         );
+
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(-640_000);
+        input.battery_current = Some(crate::BatteryCurrent::CurrentIn { milliamps: 100 });
         assert_eq!(
-            mobile_project_horizon_power_flow(Some(-1_250_000), Some(5_000), false, false).state,
+            mobile_project_horizon_power_flow(input).state,
             MobileHorizonPowerFlowStateDto::Regen
         );
+
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(-640_000);
+        input.battery_current = Some(crate::BatteryCurrent::CurrentIn { milliamps: 100 });
+        input.operating_state = RideOperatingState::Charging;
+        let charging = mobile_project_horizon_power_flow(input);
+        assert_eq!(charging.state, MobileHorizonPowerFlowStateDto::Charging);
+        assert_eq!(charging.normalized_magnitude_permille, 0);
+
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(18_000);
+        input.battery_current = Some(crate::BatteryCurrent::CurrentOut { milliamps: 100 });
+        input.operating_state = RideOperatingState::Standing;
+        input.speed_mm_per_s = Some(0);
+        let idle = mobile_project_horizon_power_flow(input);
+        assert_eq!(idle.state, MobileHorizonPowerFlowStateDto::Idle);
+        assert_ne!(idle.normalized_magnitude_permille, 0);
+
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(0);
+        input.battery_current = Some(crate::BatteryCurrent::Zero);
+        input.operating_state = RideOperatingState::Standing;
+        input.speed_mm_per_s = Some(0);
+        let stopped = mobile_project_horizon_power_flow(input);
+        assert_eq!(stopped.state, MobileHorizonPowerFlowStateDto::StoppedZero);
+        assert_eq!(stopped.normalized_magnitude_permille, 0);
+    }
+
+    #[test]
+    fn charging_state_does_not_override_battery_current_flow_direction() {
+        let mut input = power_flow_input();
+        input.operating_state = RideOperatingState::Charging;
+        input.battery_current = Some(crate::BatteryCurrent::CurrentOut { milliamps: 100 });
         assert_eq!(
-            mobile_project_horizon_power_flow(Some(500_000), Some(0), true, false).state,
+            mobile_project_horizon_power_flow(input).state,
+            MobileHorizonPowerFlowStateDto::Draw
+        );
+
+        input.battery_current = Some(crate::BatteryCurrent::Unknown { milliamps: 100 });
+        assert_eq!(
+            mobile_project_horizon_power_flow(input).state,
+            MobileHorizonPowerFlowStateDto::UnknownDirection
+        );
+
+        input.power_milliwatts = Some(0);
+        input.battery_current = Some(crate::BatteryCurrent::Zero);
+        assert_eq!(
+            mobile_project_horizon_power_flow(input).state,
+            MobileHorizonPowerFlowStateDto::Coasting
+        );
+
+        input.power_milliwatts = Some(-640_000);
+        input.battery_current = Some(crate::BatteryCurrent::CurrentIn { milliamps: 100 });
+        assert_eq!(
+            mobile_project_horizon_power_flow(input).state,
             MobileHorizonPowerFlowStateDto::Charging
         );
+
+        input.battery_current_observed_at_ms = Some(4_999);
         assert_eq!(
-            mobile_project_horizon_power_flow(Some(500_000), Some(0), false, false).state,
-            MobileHorizonPowerFlowStateDto::Idle
+            mobile_project_horizon_power_flow(input).state,
+            MobileHorizonPowerFlowStateDto::UnknownDirection
+        );
+    }
+
+    #[test]
+    fn power_flow_preserves_unknown_direction_value_and_clears_stale_track() {
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(-500_000);
+        input.battery_current = Some(crate::BatteryCurrent::Unknown { milliamps: 100 });
+        let unknown = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            unknown.state,
+            MobileHorizonPowerFlowStateDto::UnknownDirection
+        );
+        assert_eq!(unknown.power_milliwatts, Some(-500_000));
+        assert_eq!(
+            unknown.current_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Fresh
+        );
+        assert_eq!(unknown.normalized_magnitude_permille, 0);
+
+        let mut input = power_flow_input();
+        input.battery_current_observed_at_ms = Some(4_999);
+        let stale_current = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            stale_current.state,
+            MobileHorizonPowerFlowStateDto::UnknownDirection
+        );
+        assert_eq!(stale_current.power_milliwatts, Some(900_000));
+        assert_eq!(
+            stale_current.current_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Stale
+        );
+        assert_eq!(stale_current.normalized_magnitude_permille, 0);
+
+        let mut input = power_flow_input();
+        input.power_observed_at_ms = Some(4_999);
+        let stale_power = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            stale_power.state,
+            MobileHorizonPowerFlowStateDto::Unavailable
+        );
+        assert_eq!(stale_power.power_milliwatts, None);
+        assert_eq!(
+            stale_power.power_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Stale
+        );
+        assert_eq!(stale_power.normalized_magnitude_permille, 0);
+
+        let mut input = power_flow_input();
+        input.power_observed_at_ms = Some(10_001);
+        let future_power = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            future_power.state,
+            MobileHorizonPowerFlowStateDto::Unavailable
         );
         assert_eq!(
-            mobile_project_horizon_power_flow(Some(0), Some(0), false, false).state,
-            MobileHorizonPowerFlowStateDto::Idle
+            future_power.power_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Stale
         );
-        let stale = mobile_project_horizon_power_flow(Some(900_000), Some(5_000), false, true);
-        assert_eq!(stale.state, MobileHorizonPowerFlowStateDto::Unavailable);
-        assert_eq!(stale.power_milliwatts, None);
+        assert_eq!(future_power.normalized_magnitude_permille, 0);
+    }
+
+    #[test]
+    fn calculated_power_uses_both_dependency_timestamps_and_fallback_source() {
+        let mut input = power_flow_input();
+        input.power_source = Some(crate::MobileRiderPowerSourceDto::CalculatedPackCurrent);
+        input.power_observed_at_ms = None;
+        input.battery_current_observed_at_ms = Some(8_000);
+        input.voltage_observed_at_ms = Some(9_500);
+        let calculated = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            calculated.power_source,
+            Some(crate::MobileRiderPowerSourceDto::CalculatedPackCurrent)
+        );
+        assert_eq!(calculated.power_observed_at_ms, Some(8_000));
+        assert_eq!(
+            calculated.power_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Fresh
+        );
+
+        input.battery_current_observed_at_ms = Some(4_999);
+        let stale_dependency = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            stale_dependency.power_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Stale
+        );
+        assert_eq!(stale_dependency.power_milliwatts, None);
+        assert_eq!(stale_dependency.normalized_magnitude_permille, 0);
+
+        let mut fallback = power_flow_input();
+        fallback.power_source = Some(crate::MobileRiderPowerSourceDto::Estimated);
+        fallback.power_observed_at_ms = Some(9_500);
+        fallback.battery_current = Some(crate::BatteryCurrent::Unknown { milliamps: 100 });
+        let fallback = mobile_project_horizon_power_flow(fallback);
+        assert_eq!(
+            fallback.power_source,
+            Some(crate::MobileRiderPowerSourceDto::Estimated)
+        );
+        assert_eq!(fallback.power_milliwatts, Some(900_000));
+        assert_eq!(
+            fallback.state,
+            MobileHorizonPowerFlowStateDto::UnknownDirection
+        );
+    }
+
+    #[test]
+    fn stale_calculated_pack_power_fallback_rejects_sign_conflict() {
+        let mut input = power_flow_input();
+        input.power_milliwatts = Some(1_250_000);
+        input.power_source = Some(crate::MobileRiderPowerSourceDto::CalculatedPackCurrent);
+        input.power_observed_at_ms = Some(9_900);
+        input.reported_power_fallback_milliwatts = Some(-640_000);
+        input.reported_power_fallback_observed_at_ms = Some(9_800);
+        input.battery_current = Some(crate::BatteryCurrent::CurrentOut { milliamps: 100 });
+        input.battery_current_observed_at_ms = Some(4_999);
+        input.voltage_observed_at_ms = Some(9_500);
+
+        let fallback = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            fallback.power_source,
+            Some(crate::MobileRiderPowerSourceDto::Reported)
+        );
+        assert_eq!(fallback.power_milliwatts, Some(-640_000));
+        assert_eq!(fallback.power_observed_at_ms, Some(9_800));
+        assert_eq!(
+            fallback.power_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Fresh
+        );
+        assert_eq!(
+            fallback.current_freshness,
+            MobileHorizonPowerFlowFreshnessDto::Stale
+        );
+        assert_eq!(
+            fallback.state,
+            MobileHorizonPowerFlowStateDto::UnknownDirection
+        );
+        assert_eq!(fallback.normalized_magnitude_permille, 0);
+
+        input.battery_current_observed_at_ms = Some(9_000);
+        input.voltage_observed_at_ms = Some(4_999);
+        let directed = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            directed.state,
+            MobileHorizonPowerFlowStateDto::UnknownDirection
+        );
+        assert_eq!(directed.normalized_magnitude_permille, 0);
+
+        input.reported_power_fallback_observed_at_ms = Some(4_999);
+        let stale_fallback = mobile_project_horizon_power_flow(input);
+        assert_eq!(
+            stale_fallback.state,
+            MobileHorizonPowerFlowStateDto::Unavailable
+        );
+        assert_eq!(stale_fallback.power_milliwatts, None);
+    }
+
+    #[test]
+    fn reported_power_is_only_a_pack_fallback_for_battery_pack_domain() {
+        for domain in [
+            crate::MobilePowerMeasurementDomainDto::Unknown,
+            crate::MobilePowerMeasurementDomainDto::Motor,
+            crate::MobilePowerMeasurementDomainDto::Rider,
+        ] {
+            let mut input = power_flow_input();
+            input.power_domain = domain;
+            input.power_milliwatts = Some(700_000);
+            input.power_source = Some(crate::MobileRiderPowerSourceDto::Reported);
+            input.power_observed_at_ms = Some(9_000);
+            input.reported_power_fallback_milliwatts = Some(700_000);
+            input.reported_power_fallback_observed_at_ms = Some(9_000);
+            input.battery_current = None;
+            input.battery_current_observed_at_ms = None;
+            input.voltage_observed_at_ms = None;
+
+            let projected = mobile_project_horizon_power_flow(input);
+            assert_eq!(projected.power_milliwatts, None, "domain {domain:?}");
+        }
+
+        let mut pack = power_flow_input();
+        pack.power_domain = crate::MobilePowerMeasurementDomainDto::BatteryPack;
+        pack.power_milliwatts = Some(700_000);
+        pack.power_source = Some(crate::MobileRiderPowerSourceDto::Reported);
+        pack.power_observed_at_ms = Some(9_000);
+        pack.battery_current = None;
+        pack.battery_current_observed_at_ms = None;
+        pack.voltage_observed_at_ms = None;
+        let projected = mobile_project_horizon_power_flow(pack);
+        assert_eq!(projected.power_milliwatts, Some(700_000));
+        assert_eq!(
+            projected.power_source,
+            Some(crate::MobileRiderPowerSourceDto::Reported)
+        );
     }
 
     #[test]
@@ -1076,10 +1608,12 @@ mod tests {
                 contact_state: None,
                 adc1_milliunits: Some(3300),
                 adc2_milliunits: Some(1650),
+                adc1_scale_max_milliunits: None,
+                adc2_scale_max_milliunits: None,
             }),
             false,
         );
-        assert_eq!(ridge.mode, MobileHorizonFootpadRidgeModeDto::Analog);
+        assert_eq!(ridge.mode, MobileHorizonFootpadRidgeModeDto::Unavailable);
         assert_eq!(
             ridge.contact_summary,
             MobileHorizonFootpadContactSummaryDto::Unavailable
@@ -1087,7 +1621,8 @@ mod tests {
         assert!(!ridge.left_contact && !ridge.right_contact);
         assert_eq!(
             (ridge.left_glow_permille, ridge.right_glow_permille),
-            (1000, 500)
+            (0, 0),
+            "legacy DTO has no trusted scale, so no analog glow"
         );
         let unknown_with_pad = mobile_project_horizon_footpad_ridge(
             MobileVehicleKindDto::Unknown,
@@ -1096,6 +1631,8 @@ mod tests {
                 contact_state: None,
                 adc1_milliunits: Some(3300),
                 adc2_milliunits: Some(1650),
+                adc1_scale_max_milliunits: None,
+                adc2_scale_max_milliunits: None,
             }),
             false,
         );
@@ -1119,6 +1656,8 @@ mod tests {
             contact_state: Some(crate::MobileFootpadContactState::Both),
             adc1_milliunits: None,
             adc2_milliunits: None,
+            adc1_scale_max_milliunits: None,
+            adc2_scale_max_milliunits: None,
         };
         assert_eq!(
             mobile_project_horizon_footpad_ridge(
@@ -1139,13 +1678,17 @@ mod tests {
             Some(analog),
             false,
         );
-        assert_eq!(projection.mode, MobileHorizonFootpadRidgeModeDto::Analog);
+        assert_eq!(
+            projection.mode,
+            MobileHorizonFootpadRidgeModeDto::ContactOnly,
+            "legacy DTO has no trusted scale"
+        );
         assert_eq!(
             (
                 projection.left_glow_permille,
                 projection.right_glow_permille
             ),
-            (1000, 500)
+            (0, 0)
         );
         assert_eq!(
             mobile_project_horizon_footpad_ridge(
@@ -1156,6 +1699,37 @@ mod tests {
             .mode,
             MobileHorizonFootpadRidgeModeDto::Unavailable
         );
+    }
+
+    #[test]
+    fn footpad_projection_timed_uses_independent_observation_times_and_trusted_scale() {
+        let projection =
+            mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                vehicle_kind: MobileVehicleKindDto::Onewheel,
+                footpad: Some(MobileFootpadTelemetryV2Dto {
+                    state: 3,
+                    contact_state: Some(crate::MobileFootpadContactState::Both),
+                    adc1: Some(MobileFootpadAdcReadingDto {
+                        milliunits: 0,
+                        scale_max_milliunits: Some(4095),
+                    }),
+                    adc2: Some(MobileFootpadAdcReadingDto {
+                        milliunits: 2048,
+                        scale_max_milliunits: Some(4095),
+                    }),
+                }),
+                contact_observed_at_ms: Some(10_000),
+                adc1_observed_at_ms: Some(10_000),
+                adc2_observed_at_ms: Some(7_999),
+                now_ms: 10_000,
+            });
+        assert_eq!(projection.mode, MobileHorizonFootpadRidgeModeDto::Analog);
+        assert_eq!(projection.left_glow_permille, 0);
+        assert_eq!(
+            projection.right_glow_permille, 0,
+            "stale ADC2 loses only its own glow"
+        );
+        assert!(projection.left_contact && projection.right_contact);
     }
 
     #[test]

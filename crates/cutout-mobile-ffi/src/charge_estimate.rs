@@ -820,6 +820,7 @@ pub(crate) mod tests {
             }),
             motor_current: None,
             power: None,
+            power_domain: crate::MobilePowerMeasurementDomainDto::Unknown,
             power_flow: Some(power_flow),
             voltage_sag: None,
             controller_temperature: None,
@@ -838,6 +839,9 @@ pub(crate) mod tests {
             balance_angle: None,
             roll: None,
             footpad: None,
+            footpad_contact_observed_at_ms: None,
+            footpad_adc1_observed_at_ms: None,
+            footpad_adc2_observed_at_ms: None,
             battery_level_reported: Some(BatteryLevelReading {
                 value: BatteryLevel { value: 50 },
                 source: MobileValueSourceDto::Reported,

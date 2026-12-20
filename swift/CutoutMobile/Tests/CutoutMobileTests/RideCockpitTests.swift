@@ -275,6 +275,288 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(lost.temperature.accessibilityValue, "unavailable")
     }
 
+    func testPowerAvailabilityRequiresFreshPowerSourceSamplesWhenSnapshotIsFresh() {
+        let now = MonotonicMilliseconds(5_000)
+        let staleReportedPower = TelemetrySnapshot(
+            at: now,
+            power: Power(value: 1_400_000),
+            powerObservedAt: MonotonicMilliseconds(1_000)
+        )
+        XCTAssertFalse(RideCockpitTelemetryFormatter.powerIsFresh(telemetry: staleReportedPower, now: now))
+
+        let staleCalculatedPower = TelemetrySnapshot(
+            at: now,
+            voltage: Voltage(value: 60_000),
+            batteryCurrent: BatteryCurrent.currentOut(milliamps: 10_000),
+            batteryCurrentObservedAt: MonotonicMilliseconds(1_000),
+            voltageObservedAt: MonotonicMilliseconds(4_900)
+        )
+        guard case .calculatedPackCurrent(_) = staleCalculatedPower.powerPresentation else {
+            return XCTFail("Pack-current power should use its voltage and current source timestamps")
+        }
+        XCTAssertFalse(RideCockpitTelemetryFormatter.powerIsFresh(telemetry: staleCalculatedPower, now: now))
+
+        let freshCalculatedPower = TelemetrySnapshot(
+            at: now,
+            voltage: Voltage(value: 60_000),
+            batteryCurrent: BatteryCurrent.currentOut(milliamps: 10_000),
+            batteryCurrentObservedAt: MonotonicMilliseconds(4_900),
+            voltageObservedAt: MonotonicMilliseconds(4_900)
+        )
+        XCTAssertTrue(RideCockpitTelemetryFormatter.powerIsFresh(telemetry: freshCalculatedPower, now: now))
+    }
+
+    private func horizonPowerFlowInput(
+        powerMilliwatts: Int64? = 900_000,
+        powerSource: MobileRiderPowerSourceDto? = MobileRiderPowerSourceDto.reported,
+        powerDomain: MobilePowerMeasurementDomainDto = .batteryPack,
+        powerObservedAtMs: UInt64? = 9_000,
+        batteryCurrent: BatteryCurrent? = BatteryCurrent.currentOut(milliamps: 100),
+        batteryCurrentObservedAtMs: UInt64? = 9_000,
+        voltageObservedAtMs: UInt64? = 9_000,
+        operatingState: RideOperatingState = .riding,
+        speedMmPerS: UInt32? = 5_000,
+        speedObservedAtMs: UInt64? = 9_000,
+        nowMs: UInt64 = 10_000
+    ) -> MobileHorizonPowerFlowInputDto {
+        MobileHorizonPowerFlowInputDto(
+            powerMilliwatts: powerMilliwatts,
+            powerSource: powerSource,
+            powerDomain: powerDomain,
+            powerObservedAtMs: powerObservedAtMs,
+            batteryCurrent: batteryCurrent,
+            batteryCurrentObservedAtMs: batteryCurrentObservedAtMs,
+            voltageObservedAtMs: voltageObservedAtMs,
+            operatingState: operatingState,
+            speedMmPerS: speedMmPerS,
+            speedObservedAtMs: speedObservedAtMs,
+            nowMs: nowMs
+        )
+    }
+
+    func testHorizonPowerFlowClassifiesFromTypedCurrentPolarityNotSignedWattage() {
+        // Negative reported wattage with outgoing current is still a draw.
+        let draw = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: -1_250_000,
+                batteryCurrent: .currentOut(milliamps: 12_500)
+            )
+        )
+        XCTAssertEqual(draw.state, .draw)
+        XCTAssertEqual(draw.powerSource, MobileRiderPowerSourceDto.reported)
+        XCTAssertEqual(draw.powerMilliwatts, -1_250_000)
+        XCTAssertEqual(draw.powerFreshness, .fresh)
+        XCTAssertEqual(draw.currentFreshness, .fresh)
+        XCTAssertEqual(draw.batteryCurrent, BatteryCurrent.currentOut(milliamps: 12_500))
+        XCTAssertEqual(draw.normalizedMagnitudePermille, 500)
+        XCTAssertEqual(draw.scaleBasisMilliwatts, 5_000_000)
+
+        // Positive reported wattage with incoming current while riding is regen.
+        let regen = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: 1_250_000,
+                batteryCurrent: .currentIn(milliamps: 6_400)
+            )
+        )
+        XCTAssertEqual(regen.state, .regen)
+        XCTAssertEqual(regen.powerSource, MobileRiderPowerSourceDto.reported)
+        XCTAssertEqual(regen.powerFreshness, .fresh)
+        XCTAssertEqual(regen.currentFreshness, .fresh)
+        XCTAssertEqual(regen.normalizedMagnitudePermille, 500)
+
+        let coasting = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: 0,
+                batteryCurrent: .zero
+            )
+        )
+        XCTAssertEqual(coasting.state, .coasting)
+        XCTAssertEqual(coasting.powerSource, MobileRiderPowerSourceDto.reported)
+        XCTAssertEqual(coasting.powerFreshness, .fresh)
+        XCTAssertEqual(coasting.currentFreshness, .fresh)
+        XCTAssertEqual(coasting.normalizedMagnitudePermille, 0)
+
+        // The same incoming current is charging only with a resolved charging state.
+        let charging = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: -640_000,
+                batteryCurrent: .currentIn(milliamps: 6_400),
+                operatingState: .charging
+            )
+        )
+        XCTAssertEqual(charging.state, .charging)
+        XCTAssertEqual(charging.powerSource, MobileRiderPowerSourceDto.reported)
+        XCTAssertEqual(charging.powerFreshness, .fresh)
+        XCTAssertEqual(charging.currentFreshness, .fresh)
+        XCTAssertEqual(charging.normalizedMagnitudePermille, 0)
+    }
+
+    func testHorizonPowerFlowRejectsUnknownStaleAndFutureCurrentAndSpeed() {
+        let scalarWithoutDomain = mobileProjectHorizonPowerFlow(
+            input: MobileHorizonPowerFlowInputDto(
+                powerMilliwatts: 900_000,
+                powerSource: .reported,
+                powerObservedAtMs: 9_000,
+                batteryCurrent: .currentOut(milliamps: 100),
+                batteryCurrentObservedAtMs: 9_000,
+                voltageObservedAtMs: 9_000,
+                operatingState: .riding,
+                speedMmPerS: 5_000,
+                speedObservedAtMs: 9_000,
+                nowMs: 10_000
+            )
+        )
+        XCTAssertEqual(scalarWithoutDomain.state, .unavailable)
+        XCTAssertEqual(scalarWithoutDomain.powerDomain, .unknown)
+
+        for domain in [MobilePowerMeasurementDomainDto.motor, .unknown, .rider] {
+            let nonPackReported = mobileProjectHorizonPowerFlow(
+                input: horizonPowerFlowInput(powerDomain: domain)
+            )
+            XCTAssertEqual(nonPackReported.state, .unavailable, "domain=\(domain)")
+            XCTAssertEqual(nonPackReported.currentFreshness, .fresh, "domain=\(domain)")
+            XCTAssertEqual(nonPackReported.powerDomain, domain)
+        }
+
+        let unknown = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: -500_000,
+                batteryCurrent: .unknown(milliamps: 5_000)
+            )
+        )
+        XCTAssertEqual(unknown.state, .unknownDirection)
+        XCTAssertEqual(unknown.powerSource, MobileRiderPowerSourceDto.reported)
+        XCTAssertEqual(unknown.powerMilliwatts, -500_000)
+        XCTAssertEqual(unknown.powerFreshness, .fresh)
+        XCTAssertEqual(unknown.currentFreshness, .fresh)
+        XCTAssertEqual(unknown.normalizedMagnitudePermille, 0)
+
+        // 4_999 is outside the 5_000 ms freshness window; 10_001 is future-dated.
+        for observedAt in [UInt64(4_999), UInt64(10_001)] {
+            let rejected = mobileProjectHorizonPowerFlow(
+                input: horizonPowerFlowInput(batteryCurrentObservedAtMs: observedAt)
+            )
+            XCTAssertEqual(rejected.state, .unknownDirection, "observedAt=\(observedAt)")
+            XCTAssertEqual(rejected.currentFreshness, .stale, "observedAt=\(observedAt)")
+            XCTAssertEqual(rejected.powerFreshness, .fresh, "observedAt=\(observedAt)")
+            XCTAssertEqual(rejected.powerMilliwatts, 900_000, "observedAt=\(observedAt)")
+            XCTAssertEqual(rejected.normalizedMagnitudePermille, 0, "observedAt=\(observedAt)")
+        }
+
+        let missingCurrentClock = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(batteryCurrentObservedAtMs: nil)
+        )
+        XCTAssertEqual(missingCurrentClock.state, .unknownDirection)
+        XCTAssertEqual(missingCurrentClock.currentFreshness, .unavailable)
+
+        // A stale speed value is not used for motion classification; riding state is.
+        let staleSpeed = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: 0,
+                batteryCurrent: .zero,
+                speedMmPerS: 0,
+                speedObservedAtMs: 4_999
+            )
+        )
+        XCTAssertEqual(staleSpeed.state, .coasting)
+        XCTAssertEqual(staleSpeed.powerFreshness, .fresh)
+        XCTAssertEqual(staleSpeed.currentFreshness, .fresh)
+
+        let futureSpeed = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: 0,
+                batteryCurrent: .zero,
+                speedMmPerS: 0,
+                speedObservedAtMs: 10_001
+            )
+        )
+        XCTAssertEqual(futureSpeed.state, .coasting)
+
+        let freshStoppedSpeed = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: 0,
+                batteryCurrent: .zero,
+                speedMmPerS: 0
+            )
+        )
+        XCTAssertEqual(freshStoppedSpeed.state, .stoppedZero)
+
+        for observedAt in [UInt64(4_999), UInt64(10_001)] {
+            let stalePower = mobileProjectHorizonPowerFlow(
+                input: horizonPowerFlowInput(powerObservedAtMs: observedAt)
+            )
+            XCTAssertEqual(stalePower.state, .unavailable, "observedAt=\(observedAt)")
+            XCTAssertEqual(stalePower.powerFreshness, .stale, "observedAt=\(observedAt)")
+            XCTAssertEqual(
+                stalePower.powerSource, MobileRiderPowerSourceDto.reported,
+                "observedAt=\(observedAt)")
+            XCTAssertNil(stalePower.powerMilliwatts, "observedAt=\(observedAt)")
+            XCTAssertEqual(stalePower.powerObservedAtMs, observedAt, "observedAt=\(observedAt)")
+        }
+    }
+
+    func testHorizonCalculatedPackPowerRequiresFreshIndependentCurrentAndVoltageClocks() {
+        let fresh = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerSource: .calculatedPackCurrent,
+                powerObservedAtMs: nil,
+                batteryCurrentObservedAtMs: 8_000,
+                voltageObservedAtMs: 9_500
+            )
+        )
+        XCTAssertEqual(fresh.powerSource, MobileRiderPowerSourceDto.calculatedPackCurrent)
+        XCTAssertEqual(fresh.state, .draw)
+        XCTAssertEqual(fresh.powerFreshness, .fresh)
+        XCTAssertEqual(fresh.currentFreshness, .fresh)
+        XCTAssertEqual(fresh.powerMilliwatts, 900_000)
+        // Calculated pack power is timestamped by its older dependency.
+        XCTAssertEqual(fresh.powerObservedAtMs, 8_000)
+        XCTAssertEqual(fresh.batteryCurrentObservedAtMs, 8_000)
+        XCTAssertEqual(fresh.voltageObservedAtMs, 9_500)
+
+        // A fresh power clock cannot renew a stale current or voltage dependency.
+        for (currentAt, voltageAt) in [(UInt64(4_999), UInt64(9_500)), (UInt64(9_500), UInt64(4_999))] {
+            let staleDependency = mobileProjectHorizonPowerFlow(
+                input: horizonPowerFlowInput(
+                    powerSource: .calculatedPackCurrent,
+                    powerObservedAtMs: 9_000,
+                    batteryCurrentObservedAtMs: currentAt,
+                    voltageObservedAtMs: voltageAt
+                )
+            )
+            XCTAssertEqual(staleDependency.powerSource, MobileRiderPowerSourceDto.calculatedPackCurrent)
+            XCTAssertEqual(staleDependency.state, .unavailable)
+            XCTAssertEqual(staleDependency.powerFreshness, .stale)
+            XCTAssertNil(staleDependency.powerMilliwatts)
+            XCTAssertEqual(staleDependency.powerObservedAtMs, 4_999)
+            XCTAssertEqual(staleDependency.normalizedMagnitudePermille, 0)
+        }
+
+        let futureVoltage = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerSource: .calculatedPackCurrent,
+                batteryCurrentObservedAtMs: 9_000,
+                voltageObservedAtMs: 10_001
+            )
+        )
+        XCTAssertEqual(futureVoltage.state, .unavailable)
+        XCTAssertEqual(futureVoltage.powerFreshness, .stale)
+        XCTAssertEqual(futureVoltage.powerObservedAtMs, 9_000)
+
+        let missingVoltageClock = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerSource: .calculatedPackCurrent,
+                batteryCurrentObservedAtMs: 9_000,
+                voltageObservedAtMs: nil
+            )
+        )
+        XCTAssertEqual(missingVoltageClock.powerSource, MobileRiderPowerSourceDto.calculatedPackCurrent)
+        XCTAssertEqual(missingVoltageClock.state, .unavailable)
+        XCTAssertEqual(missingVoltageClock.powerFreshness, .unavailable)
+        XCTAssertEqual(missingVoltageClock.currentFreshness, .fresh)
+        XCTAssertNil(missingVoltageClock.powerObservedAtMs)
+    }
+
     func testHorizonRangeSlotUsesPreferenceAndPreservesThermalWarningPriority() {
         let range = RideHorizonSummaryMetric(
             label: "Est. range", value: "—", unit: "", accessibilityValue: "unavailable"
@@ -1302,13 +1584,16 @@ final class RideCockpitTests: XCTestCase {
             maxPowerMilliwatts: 2_840_000, maxTemperatureMillicelsius: 62_000
         )
         let padLight = FootpadTelemetry(
-            state: 0x03, contactState: .both, adc1Milliunits: 2_250, adc2Milliunits: 2_180
+            state: 0x03, contactState: .both, adc1Milliunits: 2_250, adc2Milliunits: 2_180,
+            adc1ScaleMaxMilliunits: 4_095, adc2ScaleMaxMilliunits: 4_095
         )
         let padMedium = FootpadTelemetry(
-            state: 0x03, contactState: .both, adc1Milliunits: 2_880, adc2Milliunits: 1_680
+            state: 0x03, contactState: .both, adc1Milliunits: 2_880, adc2Milliunits: 1_680,
+            adc1ScaleMaxMilliunits: 4_095, adc2ScaleMaxMilliunits: 4_095
         )
         let padFirm = FootpadTelemetry(
-            state: 0x03, contactState: .both, adc1Milliunits: 3_250, adc2Milliunits: 3_200
+            state: 0x03, contactState: .both, adc1Milliunits: 3_250, adc2Milliunits: 3_200,
+            adc1ScaleMaxMilliunits: 4_095, adc2ScaleMaxMilliunits: 4_095
         )
         let padDigital = FootpadTelemetry(
             state: 0x01, contactState: .left, adc1Milliunits: nil, adc2Milliunits: nil
@@ -1447,6 +1732,15 @@ final class RideCockpitTests: XCTestCase {
         }
 
         for spec in specs {
+            let telemetry = spec.footpad.map { footpad in
+                TelemetrySnapshot(
+                    at: .init(10_000),
+                    footpad: footpad,
+                    footpadContactObservedAt: footpad.contactState == nil ? nil : .init(10_000),
+                    footpadAdc1ObservedAt: footpad.adc1Milliunits == nil ? nil : .init(10_000),
+                    footpadAdc2ObservedAt: footpad.adc2Milliunits == nil ? nil : .init(10_000)
+                )
+            }
             let effProj: MobileRideEfficiencyProjectionDto? = spec.effWhPerMiTenths.map { whMi in
                 MobileRideEfficiencyProjectionDto(
                     status: .ready,
@@ -1474,6 +1768,8 @@ final class RideCockpitTests: XCTestCase {
                 vehicleKind: spec.vehicleKind,
                 vehicleContext: spec.context,
                 powerMilliwatts: spec.powerMw,
+                telemetry: telemetry,
+                now: .init(10_000),
                 speedMmPerS: spec.speedMmPerS,
                 isCharging: spec.operating?.usesChargeHero == true,
                 efficiencyProjection: effProj,

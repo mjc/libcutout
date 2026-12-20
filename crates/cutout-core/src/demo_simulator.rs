@@ -4,15 +4,48 @@ use std::f64::consts::{PI, TAU};
 
 use crate::{
     BatteryCurrent, BatteryLevel, DutyCycle, HeadroomTraceBuffer, HeadroomTraceProjection,
-    Measured, MonotonicTimestamp, Power, RideSessionPeaks, RideSessionPeaksTracker, Speed,
-    TelemetryObservationClock, TelemetryObservationTimestamps, TelemetrySnapshot, Temperature,
-    VehicleKind, Voltage,
+    Measured, MonotonicTimestamp, Power, PowerMeasurementDomain, RideSessionPeaks,
+    RideSessionPeaksTracker, Speed, TelemetryObservationClock, TelemetryObservationTimestamps,
+    TelemetrySnapshot, Temperature, VehicleKind, Voltage,
 };
 
 const LOOP_MS: u64 = 60_000;
 const SURGE_CENTER_MS: f64 = 24_000.0;
 const SURGE_HALF_WIDTH_MS: f64 = 3_500.0;
 const WARNING_PWM_THRESHOLD_PERMILLE: u16 = 820;
+
+/// Repeating E-Skate power phases within one [`LOOP_MS`] demo loop.
+///
+/// Moving draw starts at 10,000 ms, zero-current coasting at 45,000 ms, regenerative braking
+/// (negative battery current) at 52,000 ms, and moving draw resumes at 55,000 ms through the
+/// loop boundary. Before 10,000 ms the board keeps drawing from the previous loop's resumed draw.
+const ESKATE_POWER_PHASE_BOUNDARIES: [(u64, EskatePowerPhase); 4] = [
+    (10_000, EskatePowerPhase::Draw),
+    (45_000, EskatePowerPhase::Coast),
+    (52_000, EskatePowerPhase::Regen),
+    (55_000, EskatePowerPhase::Draw),
+];
+
+/// E-Skate electrical power phase for a point in the demo loop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EskatePowerPhase {
+    /// Motor draw: positive battery current.
+    Draw,
+    /// Free rolling: zero battery current.
+    Coast,
+    /// Regenerative braking: negative battery current.
+    Regen,
+}
+
+/// Classifies `elapsed_ms` into the repeating E-Skate power phases.
+fn eskate_power_phase(elapsed_ms: u64) -> EskatePowerPhase {
+    let cycle_ms = elapsed_ms % LOOP_MS;
+    ESKATE_POWER_PHASE_BOUNDARIES
+        .iter()
+        .rev()
+        .find(|(start_ms, _)| cycle_ms >= *start_ms)
+        .map_or(EskatePowerPhase::Draw, |(_, phase)| *phase)
+}
 
 /// Vehicle preset simulated in isolated Demo Mode.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -140,6 +173,7 @@ impl DemoTelemetryFrame {
             power: Some(Measured::reported(Power::from_milliwatts(i64::from(
                 self.power_milliwatts,
             )))),
+            power_domain: PowerMeasurementDomain::BatteryPack,
             observation_timestamps,
             controller_temperature: Some(Measured::reported(Temperature::from_millicelsius(
                 self.temperature_millicelsius,
@@ -348,19 +382,30 @@ fn sample_eskate_frame(
     latitude_e7: i32,
     longitude_e7: i32,
 ) -> DemoTelemetryFrame {
+    // Speed stays positive through all phases: the lowest baseline is 8,500 - 2,200 mm/s.
     let speed_mm_per_s = round_to_i32(8_500.0 + 2_200.0 * theta.sin() + 3_200.0 * surge);
     let battery_percent = 85_u8.saturating_sub(drain_steps);
-    let battery_current_milliamps =
-        round_to_i32(15_000.0 + 12_000.0 * theta.sin().abs() + 24_000.0 * surge);
+    let (battery_current_milliamps, motor_current_milliamps) = match eskate_power_phase(elapsed_ms)
+    {
+        EskatePowerPhase::Draw => {
+            let battery_current =
+                round_to_i32(15_000.0 + 12_000.0 * theta.sin().abs() + 24_000.0 * surge);
+            let motor_current = battery_current
+                .saturating_add(10_000)
+                .saturating_add(round_to_i32(15_000.0 * surge));
+            (battery_current, Some(motor_current))
+        }
+        EskatePowerPhase::Coast => (0, Some(0)),
+        EskatePowerPhase::Regen => {
+            let battery_current = -round_to_i32(6_000.0 + 3_000.0 * theta.sin().abs());
+            (battery_current, Some(battery_current))
+        }
+    };
     let resting_mv = 41_000_u32.saturating_add(u32::from(battery_percent).saturating_mul(94));
     let sag_mv = u32::try_from((battery_current_milliamps / 1_000).max(0) * 50).unwrap_or(0);
     let voltage_millivolts = resting_mv.saturating_sub(sag_mv).max(36_000);
+    // Power always follows voltage times the signed battery current, including regen.
     let power_milliwatts = compute_power_milliwatts(voltage_millivolts, battery_current_milliamps);
-    let motor_current_milliamps = Some(
-        battery_current_milliamps
-            .saturating_add(10_000)
-            .saturating_add(round_to_i32(15_000.0 * surge)),
-    );
     let temperature_millicelsius =
         34_000 + round_to_i32(6_000.0 * surge + 2_500.0 * theta.sin().abs());
     let trip_distance_mm = elapsed_ms.saturating_mul(9);
@@ -792,16 +837,81 @@ mod tests {
     }
 
     #[test]
+    fn eskate_power_phases_repeat_with_consistent_signed_power() {
+        fn eskate(elapsed_ms: u64) -> DemoTelemetryFrame {
+            sample_demo_telemetry(DemoVehicleProfile::ElectricSkateboard, elapsed_ms)
+        }
+
+        // Explicit phase boundaries: draw at 10,000 ms, coast at 45,000 ms, regen at 52,000 ms,
+        // and draw again at 55,000 ms.
+        let draw = eskate(10_000);
+        assert!(draw.battery_current_milliamps > 0);
+        assert!(draw.power_milliwatts > 0);
+
+        assert!(eskate(44_999).battery_current_milliamps > 0);
+        let coast = eskate(45_000);
+        assert_eq!(coast.battery_current_milliamps, 0);
+        assert_eq!(coast.power_milliwatts, 0);
+        assert_eq!(eskate(51_999).battery_current_milliamps, 0);
+
+        let regen = eskate(52_000);
+        assert!(regen.battery_current_milliamps < 0);
+        assert!(regen.power_milliwatts < 0);
+        assert!(eskate(54_999).battery_current_milliamps < 0);
+
+        let draw_again = eskate(55_000);
+        assert!(draw_again.battery_current_milliamps > 0);
+        assert!(draw_again.power_milliwatts > 0);
+
+        // Speed remains positive while coasting and regenerating.
+        assert!(coast.speed_mm_per_s > 0);
+        assert!(regen.speed_mm_per_s > 0);
+
+        // Every phase reports power as voltage times its signed battery current.
+        for frame in [draw, coast, regen, draw_again] {
+            assert_eq!(
+                frame.power_milliwatts,
+                compute_power_milliwatts(frame.voltage_millivolts, frame.battery_current_milliamps)
+            );
+        }
+
+        // The same timestamp yields an identical frame, and each phase repeats every loop.
+        // Power can change between loops as the simulated pack drains and voltage falls.
+        for elapsed_ms in [10_000, 45_000, 52_000, 55_000] {
+            let frame = eskate(elapsed_ms);
+            assert_eq!(frame, eskate(elapsed_ms));
+            let next_loop = eskate(elapsed_ms + LOOP_MS);
+            assert_eq!(
+                frame.battery_current_milliamps,
+                next_loop.battery_current_milliamps
+            );
+            assert_eq!(frame.speed_mm_per_s, next_loop.speed_mm_per_s);
+            assert_eq!(
+                next_loop.power_milliwatts,
+                compute_power_milliwatts(
+                    next_loop.voltage_millivolts,
+                    next_loop.battery_current_milliamps
+                )
+            );
+        }
+    }
+
+    #[test]
     fn demo_telemetry_snapshot_populates_per_field_observation_timestamps() {
         let expected_at = Some(MonotonicTimestamp::from_milliseconds(12_500));
         let euc_frame = sample_demo_telemetry(DemoVehicleProfile::ElectricUnicycle, 12_500);
         let euc_snap = euc_frame.to_telemetry_snapshot();
+        assert_eq!(euc_snap.power_domain, PowerMeasurementDomain::BatteryPack);
         assert_eq!(euc_snap.speed_observed_at_ms, expected_at);
         assert_eq!(euc_snap.voltage_observed_at_ms, expected_at);
         assert_eq!(euc_snap.pwm_observed_at_ms, expected_at);
 
         let eskate_frame = sample_demo_telemetry(DemoVehicleProfile::ElectricSkateboard, 12_500);
         let eskate_snap = eskate_frame.to_telemetry_snapshot();
+        assert_eq!(
+            eskate_snap.power_domain,
+            PowerMeasurementDomain::BatteryPack
+        );
         assert_eq!(eskate_snap.speed_observed_at_ms, expected_at);
         assert_eq!(eskate_snap.voltage_observed_at_ms, expected_at);
         assert_eq!(eskate_snap.pwm_observed_at_ms, None);

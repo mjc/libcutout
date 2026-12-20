@@ -2,7 +2,9 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use cutout_core::{DemoTelemetryFrame, DemoTelemetrySimulator, DemoVehicleProfile};
+use cutout_core::{
+    DemoTelemetryFrame, DemoTelemetrySimulator, DemoVehicleProfile, RIDE_SESSION_STALE_AFTER,
+};
 use cutout_protocols::{VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
 
 use crate::{
@@ -199,6 +201,8 @@ struct FakeDemoDeviceInner {
     base_monotonic_ms: u64,
     last_monotonic_ms: u64,
     latest_frame: DemoTelemetryFrame,
+    last_supplemented_frame: Option<DemoTelemetryFrame>,
+    last_supplemented_at_ms: Option<u64>,
     aero: AeroDemoState,
     vesc_configs: VescConfigImages,
     last_gyro_action_step: Option<MobileDeviceActionStepDto>,
@@ -244,6 +248,8 @@ impl MobileFakeDemoDevice {
             base_monotonic_ms,
             last_monotonic_ms: base_monotonic_ms,
             latest_frame: initial_frame,
+            last_supplemented_frame: None,
+            last_supplemented_at_ms: None,
             aero: AeroDemoState::default(),
             vesc_configs: VescConfigImages::default(),
             last_gyro_action_step: None,
@@ -331,7 +337,19 @@ impl MobileFakeDemoDevice {
         process_pending_settings_and_actions(&self.session_state, &mut inner, monotonic_ms);
 
         if in_dropout {
-            return tick_session(&self.session_state, &inner.token, monotonic_ms);
+            let mut step = tick_session(&self.session_state, &inner.token, monotonic_ms);
+            if let (Some(frame), Some(observed_at_ms)) = (
+                inner.last_supplemented_frame.as_ref(),
+                inner.last_supplemented_at_ms,
+            ) {
+                supplement_demo_power(&mut step, frame, observed_at_ms);
+                if monotonic_ms.saturating_sub(observed_at_ms)
+                    > RIDE_SESSION_STALE_AFTER.as_milliseconds()
+                {
+                    step.telemetry.power_flow = None;
+                }
+            }
+            return step;
         }
 
         let mut step =
@@ -346,43 +364,9 @@ impl MobileFakeDemoDevice {
             // and VESC frames do not carry a separately decoded power value. The simulator
             // owns both signed current and power, so supplement this successfully ingested demo
             // sample with the values from the same frame and observation time.
-            let at = MobileMonotonicMillisDto {
-                milliseconds: monotonic_ms,
-            };
-            let milliamps = frame.battery_current_milliamps;
-            let value = match milliamps.cmp(&0) {
-                std::cmp::Ordering::Greater => BatteryCurrent::CurrentOut {
-                    milliamps: milliamps.unsigned_abs(),
-                },
-                std::cmp::Ordering::Less => BatteryCurrent::CurrentIn {
-                    milliamps: milliamps.unsigned_abs(),
-                },
-                std::cmp::Ordering::Equal => BatteryCurrent::Zero,
-            };
-            step.telemetry.battery_current = Some(BatteryCurrentReading {
-                value,
-                source: MobileValueSourceDto::Reported,
-                quality: MobileValueQualityDto::Known,
-                verification: MobileVerificationStatusDto::Unverified,
-            });
-            step.telemetry.battery_current_observed_at_ms = Some(at);
-            step.telemetry.power = Some(PowerReading {
-                value: Power {
-                    value: i64::from(frame.power_milliwatts),
-                },
-                source: MobileValueSourceDto::Reported,
-                quality: MobileValueQualityDto::Known,
-                verification: MobileVerificationStatusDto::Unverified,
-            });
-            step.telemetry.power_observed_at_ms = Some(at);
-            step.telemetry.power_flow = Some(match milliamps.cmp(&0) {
-                std::cmp::Ordering::Greater => PowerFlowDirection::Discharge,
-                std::cmp::Ordering::Less if frame.speed_mm_per_s > 0 => {
-                    PowerFlowDirection::Regeneration
-                }
-                std::cmp::Ordering::Less => PowerFlowDirection::Unknown,
-                std::cmp::Ordering::Equal => PowerFlowDirection::Zero,
-            });
+            supplement_demo_power(&mut step, &frame, monotonic_ms);
+            inner.last_supplemented_frame = Some(frame.clone());
+            inner.last_supplemented_at_ms = Some(monotonic_ms);
         }
         step
     }
@@ -402,6 +386,8 @@ impl MobileFakeDemoDevice {
         inner.step_count = 0;
         inner.last_monotonic_ms = inner.base_monotonic_ms;
         inner.latest_frame = cutout_core::sample_demo_telemetry(inner.profile, 0);
+        inner.last_supplemented_frame = None;
+        inner.last_supplemented_at_ms = None;
         inner.aero = AeroDemoState::default();
         inner.vesc_configs = VescConfigImages::default();
         inner.last_gyro_action_step = None;
@@ -446,6 +432,49 @@ impl MobileFakeDemoDevice {
     fn lock_inner(&self) -> std::sync::MutexGuard<'_, FakeDemoDeviceInner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn supplement_demo_power(
+    step: &mut MobileDeviceSessionStepDto,
+    frame: &DemoTelemetryFrame,
+    observed_at_ms: u64,
+) {
+    let at = MobileMonotonicMillisDto {
+        milliseconds: observed_at_ms,
+    };
+    let milliamps = frame.battery_current_milliamps;
+    let value = match milliamps.cmp(&0) {
+        std::cmp::Ordering::Greater => BatteryCurrent::CurrentOut {
+            milliamps: milliamps.unsigned_abs(),
+        },
+        std::cmp::Ordering::Less => BatteryCurrent::CurrentIn {
+            milliamps: milliamps.unsigned_abs(),
+        },
+        std::cmp::Ordering::Equal => BatteryCurrent::Zero,
+    };
+    step.telemetry.battery_current = Some(BatteryCurrentReading {
+        value,
+        source: MobileValueSourceDto::Reported,
+        quality: MobileValueQualityDto::Known,
+        verification: MobileVerificationStatusDto::Unverified,
+    });
+    step.telemetry.battery_current_observed_at_ms = Some(at);
+    step.telemetry.power = Some(PowerReading {
+        value: Power {
+            value: i64::from(frame.power_milliwatts),
+        },
+        source: MobileValueSourceDto::Reported,
+        quality: MobileValueQualityDto::Known,
+        verification: MobileVerificationStatusDto::Unverified,
+    });
+    step.telemetry.power_domain = crate::MobilePowerMeasurementDomainDto::BatteryPack;
+    step.telemetry.power_observed_at_ms = Some(at);
+    step.telemetry.power_flow = Some(match milliamps.cmp(&0) {
+        std::cmp::Ordering::Greater => PowerFlowDirection::Discharge,
+        std::cmp::Ordering::Less if frame.speed_mm_per_s > 0 => PowerFlowDirection::Regeneration,
+        std::cmp::Ordering::Less => PowerFlowDirection::Unknown,
+        std::cmp::Ordering::Equal => PowerFlowDirection::Zero,
+    });
 }
 
 const fn platform_identifier_for(profile: DemoVehicleProfile) -> &'static str {
@@ -1357,8 +1386,8 @@ fn encode_refloat_all_data(frame: &DemoTelemetryFrame, parked: bool) -> Vec<u8> 
 
     let switch_compat: u8 = if parked { 0 } else { 2 };
     payload.push(switch_compat);
-    payload.push(if parked { 0 } else { 175 }); // adc_left
-    payload.push(if parked { 0 } else { 175 }); // adc_right
+    payload.push(if parked { 0 } else { 125 }); // adc_left (2.50 V on the 3.30 V scale)
+    payload.push(if parked { 0 } else { 140 }); // adc_right (2.80 V on the 3.30 V scale)
     payload.extend_from_slice(&[0; 6]); // setpoints
     payload.extend_from_slice(&pitch_deci.to_be_bytes()); // pitch
     payload.push(0); // booster
@@ -1837,6 +1866,101 @@ mod tests {
                 .readiness,
             MobileConnectionReadinessDto::Verified
         );
+    }
+
+    #[test]
+    fn engaged_refloat_demo_projects_trusted_analog_ridge_values() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::VescBalanceBoard);
+        let step = device.step(10_000, 200);
+        let observed_at = device.monotonic_ms();
+        let footpad = step
+            .telemetry
+            .footpad
+            .expect("engaged Refloat demo should report footpad telemetry");
+        let projection = crate::mobile_project_horizon_footpad_ridge_timed(
+            crate::MobileHorizonFootpadRidgeInputDto {
+                vehicle_kind: MobileVehicleKindDto::Onewheel,
+                footpad: Some(crate::MobileFootpadTelemetryV2Dto {
+                    state: footpad.state,
+                    contact_state: footpad.contact_state,
+                    adc1: footpad.adc1_milliunits.map(|milliunits| {
+                        crate::MobileFootpadAdcReadingDto {
+                            milliunits,
+                            scale_max_milliunits: footpad.adc1_scale_max_milliunits,
+                        }
+                    }),
+                    adc2: footpad.adc2_milliunits.map(|milliunits| {
+                        crate::MobileFootpadAdcReadingDto {
+                            milliunits,
+                            scale_max_milliunits: footpad.adc2_scale_max_milliunits,
+                        }
+                    }),
+                }),
+                contact_observed_at_ms: step
+                    .telemetry
+                    .footpad_contact_observed_at_ms
+                    .map(|at| at.milliseconds),
+                adc1_observed_at_ms: step
+                    .telemetry
+                    .footpad_adc1_observed_at_ms
+                    .map(|at| at.milliseconds),
+                adc2_observed_at_ms: step
+                    .telemetry
+                    .footpad_adc2_observed_at_ms
+                    .map(|at| at.milliseconds),
+                now_ms: observed_at,
+            },
+        );
+
+        assert_eq!(
+            projection.mode,
+            crate::MobileHorizonFootpadRidgeModeDto::Analog
+        );
+        assert!(projection.left_contact && projection.right_contact);
+        assert!(projection.left_glow_permille > 0);
+        assert!(projection.right_glow_permille > 0);
+        assert!(footpad.adc1_milliunits.is_some_and(|value| value <= 3_300));
+        assert!(footpad.adc2_milliunits.is_some_and(|value| value <= 3_300));
+    }
+
+    #[test]
+    fn stale_regen_dropout_retains_samples_and_clears_power_flow() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricSkateboard);
+        let regen = device.step(52_000, 200);
+        let regen_at = regen.telemetry.power_observed_at_ms;
+        let regen_power = regen.telemetry.power.map(|power| power.value.value);
+        let regen_current = regen.telemetry.battery_current.map(|current| current.value);
+        assert_eq!(
+            regen.telemetry.power_domain,
+            crate::MobilePowerMeasurementDomainDto::BatteryPack
+        );
+        assert_eq!(
+            regen.telemetry.power_flow,
+            Some(PowerFlowDirection::Regeneration)
+        );
+
+        device.inject_dropout(53_000, 4_000);
+        let stale = device.step(54_001, 200);
+        assert_eq!(stale.telemetry.power, regen.telemetry.power);
+        assert_eq!(stale.telemetry.power_domain, regen.telemetry.power_domain);
+        assert_eq!(
+            stale.telemetry.battery_current,
+            regen.telemetry.battery_current
+        );
+        assert_eq!(stale.telemetry.power_observed_at_ms, regen_at);
+        assert_eq!(
+            stale.telemetry.battery_current_observed_at_ms,
+            regen.telemetry.battery_current_observed_at_ms
+        );
+        assert_eq!(
+            stale.telemetry.power.map(|power| power.value.value),
+            regen_power
+        );
+        assert_eq!(
+            stale.telemetry.battery_current.map(|current| current.value),
+            regen_current
+        );
+        assert_eq!(stale.telemetry.power_flow, None);
     }
 
     #[test]

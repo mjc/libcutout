@@ -11,6 +11,7 @@ const demoCatalog = {
       ["Balance and Drive","ride-cockpit/horizon-drive.html#compare"],
       ["Operating states","ride-cockpit/horizon-drive.html#states"],
       ["All six vehicles","ride-cockpit/horizon-drive.html#vehicles"],
+      ["Type pending","ride-cockpit/horizon-drive.html#unknown"],
       ["Skateboard controls","ride-cockpit/horizon-app.html#app/skateboard"],
       ["Pressure","ride-cockpit/horizon-drive.html#pressure"],
       ["Footpads","ride-cockpit/horizon-drive.html#pads"],

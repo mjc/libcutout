@@ -15,9 +15,9 @@
 //! - Strictly read-only: NEVER writes to `f311` (handshake), `f302` (ride mode), or `f30c`.
 
 use cutout_core::{
-    Angle, BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, FootpadContactState,
-    FootpadTelemetry, GattChannel, MonotonicTimestamp, SessionOutput, TelemetryDelta, Temperature,
-    VehicleKind, Voltage,
+    Angle, BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, FootpadContactObservation,
+    FootpadContactState, FootpadTelemetryPatch, GattChannel, MonotonicTimestamp, SessionOutput,
+    TelemetryDelta, Temperature, VehicleKind, Voltage,
 };
 
 use crate::protocols::{ProtocolEndpointRole, ReadOnlyProtocolCodec, source_verified, wire};
@@ -375,11 +375,13 @@ impl OnewheelFmCodec {
                 (false, true) => Some(FootpadContactState::Right),
                 (true, true) => Some(FootpadContactState::Both),
             };
-            delta.footpad = Some(FootpadTelemetry {
-                state: status,
-                contact_state,
-                adc1_milliunits: None,
-                adc2_milliunits: None,
+            delta.footpad = Some(FootpadTelemetryPatch {
+                contact: Some(FootpadContactObservation {
+                    state: status,
+                    contact_state,
+                }),
+                adc1: None,
+                adc2: None,
             });
             return Some(delta);
         }

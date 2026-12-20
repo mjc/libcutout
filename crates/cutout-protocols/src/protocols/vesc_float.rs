@@ -8,9 +8,10 @@
 
 use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
-    Angle, Capabilities, DeviceEvent, DutyCycle, FirmwareInfo, FootpadContactState,
-    FootpadTelemetry, GattChannel, Measured, MonotonicTimestamp, ReadOnlyResponse, SessionOutput,
-    Speed, TelemetryDelta, TelemetryFieldUpdate, VehicleKind, Voltage,
+    Angle, Capabilities, DeviceEvent, DutyCycle, FirmwareInfo, FootpadAdcReading,
+    FootpadContactObservation, FootpadContactState, FootpadTelemetryPatch, GattChannel, Measured,
+    MonotonicTimestamp, ReadOnlyResponse, SessionOutput, Speed, TelemetryDelta,
+    TelemetryFieldUpdate, VehicleKind, Voltage,
 };
 
 use crate::protocols::{
@@ -159,13 +160,13 @@ pub struct FloatRealtimeData {
 }
 
 impl FloatRealtimeData {
-    /// Derives [`FootpadTelemetry`] from `switch_state` and footpad ADC voltages.
+    /// Derives a footpad telemetry patch from `switch_state` and footpad ADC voltages.
     #[must_use]
     #[allow(
         clippy::cast_possible_truncation,
         reason = "bounded footpad ADC voltages rounded into integer milliunits"
     )]
-    pub fn footpad_telemetry(&self) -> FootpadTelemetry {
+    pub fn footpad_telemetry(&self) -> FootpadTelemetryPatch {
         let left = self.adc1_v >= FOOTPAD_ENGAGED_THRESHOLD_V;
         let right = self.adc2_v >= FOOTPAD_ENGAGED_THRESHOLD_V;
         let contact_state = match (self.switch_state, left, right) {
@@ -175,11 +176,19 @@ impl FloatRealtimeData {
             (_, false, true) => Some(FootpadContactState::Right),
             _ => None,
         };
-        FootpadTelemetry {
-            state: self.switch_state,
-            contact_state,
-            adc1_milliunits: Some((self.adc1_v.clamp(-100.0, 100.0) * 1_000.0).round() as i32),
-            adc2_milliunits: Some((self.adc2_v.clamp(-100.0, 100.0) * 1_000.0).round() as i32),
+        FootpadTelemetryPatch {
+            contact: Some(FootpadContactObservation {
+                state: self.switch_state,
+                contact_state,
+            }),
+            adc1: Some(FootpadAdcReading {
+                milliunits: (self.adc1_v.clamp(-100.0, 100.0) * 1_000.0).round() as i32,
+                scale_max_milliunits: None,
+            }),
+            adc2: Some(FootpadAdcReading {
+                milliunits: (self.adc2_v.clamp(-100.0, 100.0) * 1_000.0).round() as i32,
+                scale_max_milliunits: None,
+            }),
         }
     }
 }
@@ -573,7 +582,10 @@ mod tests {
         };
         assert_eq!(delta.voltage.map(|v| v.value.as_millivolts()), Some(74_800));
         assert_eq!(
-            delta.footpad.and_then(|f| f.contact_state),
+            delta
+                .footpad
+                .and_then(|patch| patch.contact)
+                .and_then(|contact| contact.contact_state),
             Some(FootpadContactState::Both)
         );
     }

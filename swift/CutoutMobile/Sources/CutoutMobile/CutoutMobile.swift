@@ -1435,7 +1435,11 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let pwmObservedAt: MonotonicMilliseconds?
     public let motorCurrent: PhaseCurrent?
     public let power: Power?
+    public let powerDomain: MobilePowerMeasurementDomainDto
     public let powerObservedAt: MonotonicMilliseconds?
+    /// Raw controller-reported power kept separate from a calculated dashboard candidate.
+    public let reportedPowerFallback: Power?
+    public let reportedPowerFallbackObservedAt: MonotonicMilliseconds?
     public let powerFlow: PowerFlowDirection?
     public let voltageSag: VoltageDelta?
     public let controllerTemperature: Temperature?
@@ -1452,6 +1456,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let balanceAngle: Angle?
     public let roll: Angle?
     public let footpad: FootpadTelemetry?
+    public let footpadContactObservedAt: MonotonicMilliseconds?
+    public let footpadAdc1ObservedAt: MonotonicMilliseconds?
+    public let footpadAdc2ObservedAt: MonotonicMilliseconds?
     public let packCapacityWh: UInt32?
     public let batteryLevelReported: BatteryLevel?
     public let batteryLevelReportedObservedAt: MonotonicMilliseconds?
@@ -1478,7 +1485,10 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         pwmObservedAt: MonotonicMilliseconds? = nil,
         motorCurrent: PhaseCurrent? = nil,
         power: Power? = nil,
+        powerDomain: MobilePowerMeasurementDomainDto = .unknown,
         powerObservedAt: MonotonicMilliseconds? = nil,
+        reportedPowerFallback: Power? = nil,
+        reportedPowerFallbackObservedAt: MonotonicMilliseconds? = nil,
         powerFlow: PowerFlowDirection? = nil,
         voltageSag: VoltageDelta? = nil,
         controllerTemperature: Temperature? = nil,
@@ -1495,6 +1505,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         balanceAngle: Angle? = nil,
         roll: Angle? = nil,
         footpad: FootpadTelemetry? = nil,
+        footpadContactObservedAt: MonotonicMilliseconds? = nil,
+        footpadAdc1ObservedAt: MonotonicMilliseconds? = nil,
+        footpadAdc2ObservedAt: MonotonicMilliseconds? = nil,
         packCapacityWh: UInt32? = nil,
         batteryLevelReported: BatteryLevel? = nil,
         batteryLevelReportedObservedAt: MonotonicMilliseconds? = nil,
@@ -1520,7 +1533,10 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.pwmObservedAt = pwmObservedAt
         self.motorCurrent = motorCurrent
         self.power = power
+        self.powerDomain = powerDomain
         self.powerObservedAt = powerObservedAt
+        self.reportedPowerFallback = reportedPowerFallback
+        self.reportedPowerFallbackObservedAt = reportedPowerFallbackObservedAt
         self.powerFlow = powerFlow
         self.voltageSag = voltageSag
         self.controllerTemperature = controllerTemperature
@@ -1537,6 +1553,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.balanceAngle = balanceAngle
         self.roll = roll
         self.footpad = footpad
+        self.footpadContactObservedAt = footpadContactObservedAt
+        self.footpadAdc1ObservedAt = footpadAdc1ObservedAt
+        self.footpadAdc2ObservedAt = footpadAdc2ObservedAt
         self.packCapacityWh = packCapacityWh
         self.batteryLevelReported = batteryLevelReported
         self.batteryLevelReportedObservedAt = batteryLevelReportedObservedAt
@@ -1592,9 +1611,15 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             },
             motorCurrent: dto.motorCurrent?.value,
             power: dto.power?.value,
+            powerDomain: dto.powerDomain,
             powerObservedAt: dto.powerObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
+            reportedPowerFallback: dto.power.flatMap {
+                dto.powerDomain == .batteryPack && $0.source == .reported ? $0.value : nil
+            },
+            reportedPowerFallbackObservedAt: dto.powerDomain == .batteryPack && dto.power?.source == .reported
+                ? dto.powerObservedAtMs.map { MonotonicMilliseconds($0.milliseconds) } : nil,
             powerFlow: dto.powerFlow,
             voltageSag: chargeEstimate?.voltageSag.map {
                 VoltageDelta(value: $0.deltaMillivolts)
@@ -1619,6 +1644,15 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             balanceAngle: dto.balanceAngle?.value,
             roll: dto.roll?.value,
             footpad: dto.footpad.map(FootpadTelemetry.init),
+            footpadContactObservedAt: dto.footpadContactObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
+            footpadAdc1ObservedAt: dto.footpadAdc1ObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
+            footpadAdc2ObservedAt: dto.footpadAdc2ObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             packCapacityWh: dto.packCapacityWh,
             batteryLevelReported: dto.batteryLevelReported?.value,
             batteryLevelReportedObservedAt: dto.batteryLevelReportedObservedAtMs.map {
@@ -1766,17 +1800,23 @@ public struct FootpadTelemetry: Equatable, Hashable, Sendable {
     public let contactState: FootpadContactState?
     public let adc1Milliunits: Int32?
     public let adc2Milliunits: Int32?
+    public let adc1ScaleMaxMilliunits: UInt16?
+    public let adc2ScaleMaxMilliunits: UInt16?
 
     public init(
         state: UInt8,
         contactState: FootpadContactState? = nil,
         adc1Milliunits: Int32? = nil,
-        adc2Milliunits: Int32? = nil
+        adc2Milliunits: Int32? = nil,
+        adc1ScaleMaxMilliunits: UInt16? = nil,
+        adc2ScaleMaxMilliunits: UInt16? = nil
     ) {
         self.state = state
         self.contactState = contactState
         self.adc1Milliunits = adc1Milliunits
         self.adc2Milliunits = adc2Milliunits
+        self.adc1ScaleMaxMilliunits = adc1ScaleMaxMilliunits
+        self.adc2ScaleMaxMilliunits = adc2ScaleMaxMilliunits
     }
 
     fileprivate init(_ dto: MobileFootpadTelemetryDto) {
@@ -1784,7 +1824,9 @@ public struct FootpadTelemetry: Equatable, Hashable, Sendable {
             state: dto.state,
             contactState: dto.contactState.map(FootpadContactState.init),
             adc1Milliunits: dto.adc1Milliunits,
-            adc2Milliunits: dto.adc2Milliunits
+            adc2Milliunits: dto.adc2Milliunits,
+            adc1ScaleMaxMilliunits: dto.adc1ScaleMaxMilliunits,
+            adc2ScaleMaxMilliunits: dto.adc2ScaleMaxMilliunits
         )
     }
 }

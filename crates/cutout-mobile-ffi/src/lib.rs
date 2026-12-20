@@ -5533,6 +5533,42 @@ impl From<CoreSettingValueSource> for MobileSettingValueSourceDto {
     }
 }
 
+/// Physical domain represented by a power measurement.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Enum, serde::Serialize)]
+pub enum MobilePowerMeasurementDomainDto {
+    /// The source does not establish which physical power quantity is measured.
+    #[default]
+    Unknown,
+    /// Electrical power entering or leaving the battery pack.
+    BatteryPack,
+    /// Motor or phase electrical power.
+    Motor,
+    /// Rider power, such as power reported by a cycling sensor.
+    Rider,
+}
+
+impl From<cutout_core::PowerMeasurementDomain> for MobilePowerMeasurementDomainDto {
+    fn from(domain: cutout_core::PowerMeasurementDomain) -> Self {
+        match domain {
+            cutout_core::PowerMeasurementDomain::Unknown => Self::Unknown,
+            cutout_core::PowerMeasurementDomain::BatteryPack => Self::BatteryPack,
+            cutout_core::PowerMeasurementDomain::Motor => Self::Motor,
+            cutout_core::PowerMeasurementDomain::Rider => Self::Rider,
+        }
+    }
+}
+
+impl From<MobilePowerMeasurementDomainDto> for cutout_core::PowerMeasurementDomain {
+    fn from(domain: MobilePowerMeasurementDomainDto) -> Self {
+        match domain {
+            MobilePowerMeasurementDomainDto::Unknown => Self::Unknown,
+            MobilePowerMeasurementDomainDto::BatteryPack => Self::BatteryPack,
+            MobilePowerMeasurementDomainDto::Motor => Self::Motor,
+            MobilePowerMeasurementDomainDto::Rider => Self::Rider,
+        }
+    }
+}
+
 /// Mobile telemetry snapshot DTO.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record, serde::Serialize)]
 pub struct MobileTelemetrySnapshotDto {
@@ -5559,6 +5595,9 @@ pub struct MobileTelemetrySnapshotDto {
 
     /// Reported or calculated speed.
     pub speed: Option<SpeedReading>,
+
+    /// Physical domain represented by `power`.
+    pub power_domain: MobilePowerMeasurementDomainDto,
 
     /// Effective local VESC geometry copied atomically with this snapshot.
     /// Missing context in older captures remains unknown, never today's profile.
@@ -5646,6 +5685,21 @@ pub struct MobileTelemetrySnapshotDto {
 
     /// Footpad/sensor state.
     pub footpad: Option<MobileFootpadTelemetryDto>,
+
+    /// Timestamp of the most recent delta that supplied the footpad contact observation.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footpad_contact_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
+    /// Timestamp of the most recent delta that supplied footpad ADC1.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footpad_adc1_observed_at_ms: Option<MobileMonotonicMillisDto>,
+
+    /// Timestamp of the most recent delta that supplied footpad ADC2.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footpad_adc2_observed_at_ms: Option<MobileMonotonicMillisDto>,
 
     /// Reported battery level.
     pub battery_level_reported: Option<BatteryLevelReading>,
@@ -5816,6 +5870,18 @@ pub struct MobileFootpadTelemetryDto {
 
     /// Second footpad ADC reading in protocol units, scaled by 1000.
     pub adc2_milliunits: Option<i32>,
+
+    /// Trusted full-scale for ADC1 normalization in the same milliunits.
+    /// `None` means untrusted/unknown; do not project as force/weight/percent.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adc1_scale_max_milliunits: Option<u16>,
+
+    /// Trusted full-scale for ADC2 normalization in the same milliunits.
+    /// `None` means untrusted/unknown; do not project as force/weight/percent.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adc2_scale_max_milliunits: Option<u16>,
 }
 
 /// Raw phone location sample forwarded by the mobile platform.
@@ -16658,6 +16724,7 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
                 .pwm_observed_at_ms
                 .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             speed: snapshot.speed.map(Into::into),
+            power_domain: snapshot.power_domain.into(),
             // Bare telemetry has no persisted profile or connection identity. The
             // connection-aware step/snapshot owners attach their canonical context.
             vesc_drivetrain_context: None,
@@ -16716,6 +16783,15 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             balance_angle: snapshot.balance_angle.map(Into::into),
             roll: snapshot.roll.map(Into::into),
             footpad: snapshot.footpad.map(Into::into),
+            footpad_contact_observed_at_ms: snapshot
+                .footpad_contact_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+            footpad_adc1_observed_at_ms: snapshot
+                .footpad_adc1_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
+            footpad_adc2_observed_at_ms: snapshot
+                .footpad_adc2_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             battery_level_reported: snapshot.battery_level_reported.map(Into::into),
             battery_level_reported_observed_at_ms: snapshot
                 .battery_level_reported_observed_at_ms
@@ -16748,8 +16824,16 @@ impl From<FootpadTelemetryDto> for MobileFootpadTelemetryDto {
         Self {
             state: footpad.state,
             contact_state: footpad.contact_state.map(Into::into),
-            adc1_milliunits: footpad.adc1_milliunits,
-            adc2_milliunits: footpad.adc2_milliunits,
+            adc1_milliunits: footpad.adc1.as_ref().map(|reading| reading.milliunits),
+            adc2_milliunits: footpad.adc2.as_ref().map(|reading| reading.milliunits),
+            adc1_scale_max_milliunits: footpad
+                .adc1
+                .as_ref()
+                .and_then(|reading| reading.scale_max_milliunits),
+            adc2_scale_max_milliunits: footpad
+                .adc2
+                .as_ref()
+                .and_then(|reading| reading.scale_max_milliunits),
         }
     }
 }
@@ -21984,6 +22068,8 @@ mod tests {
                 contact_state: Some(MobileFootpadContactState::Both),
                 adc1_milliunits: Some(1_250),
                 adc2_milliunits: Some(875),
+                adc1_scale_max_milliunits: Some(3_300),
+                adc2_scale_max_milliunits: Some(3_300),
             })
         );
 

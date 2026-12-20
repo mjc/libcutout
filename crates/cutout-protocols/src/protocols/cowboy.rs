@@ -181,6 +181,9 @@ impl ReadOnlyProtocolCodec for CowboyCodec {
         let mut delta = TelemetryDelta::empty(monotonic_ms);
         delta.speed = update.speed.map(source_verified);
         delta.power = update.power.map(source_verified);
+        if delta.power.is_some() {
+            delta.power_domain = cutout_core::PowerMeasurementDomain::Motor;
+        }
         delta.battery_level_reported = update.battery_level.map(source_verified);
         delta.trip_distance = update.trip_distance.map(source_verified);
         delta.distance = update.odometer.map(source_verified);

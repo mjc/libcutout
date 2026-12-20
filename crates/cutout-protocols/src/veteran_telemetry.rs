@@ -621,6 +621,11 @@ impl VeteranTelemetry {
             battery_current: Some(Measured::reported(battery_current)),
             charge_mode: Some(Measured::reported(self.charge_mode)),
             power: power.map(Measured::calculated),
+            power_domain: if power.is_some() {
+                cutout_core::PowerMeasurementDomain::BatteryPack
+            } else {
+                cutout_core::PowerMeasurementDomain::Unknown
+            },
             controller_temperature: Some(Measured::reported(self.mosfet_temperature)),
             pwm: cutout_core::TelemetryFieldUpdate::Set(Measured::reported(self.hardware_pwm)),
             distance: Some(Measured::reported(Distance::from_millimetres(
@@ -1567,6 +1572,10 @@ mod tests {
         assert_eq!(
             delta.power,
             Some(Measured::calculated(Power::from_milliwatts(0)))
+        );
+        assert_eq!(
+            delta.power_domain,
+            cutout_core::PowerMeasurementDomain::BatteryPack
         );
         assert_eq!(
             delta.pwm,

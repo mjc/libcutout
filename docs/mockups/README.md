@@ -10,7 +10,7 @@ Horizon is the only Ride design. Open the **current interactive HTML on main** a
 
 | Surface | Interactive reference | What to follow |
 | --- | --- | --- |
-| Ride | [All six vehicles](ride-cockpit/horizon-drive.html#vehicles) · [Pressure](ride-cockpit/horizon-drive.html#pressure) · [Footpads](ride-cockpit/horizon-drive.html#pads) | Balance and Drive layouts, vehicle context and sensor states |
+| Ride | [All six vehicles](ride-cockpit/horizon-drive.html#vehicles) · [Type pending](ride-cockpit/horizon-drive.html#unknown) · [Pressure](ride-cockpit/horizon-drive.html#pressure) · [Footpads](ride-cockpit/horizon-drive.html#pads) | Balance and Drive layouts, vehicle context and sensor states |
 | Skateboard controls | [Disabled, Buttons and Screen area](ride-cockpit/horizon-app.html#app/skateboard) · [Settings](ride-cockpit/horizon-app.html#app/screen-remote) | Use this walkthrough for the Ride gear, illuminated Brake and Throttle ridges in Screen area, hold feedback, release and cancellation on eligible connections. Use Horizon Ride for the underlying instruments |
 | Operating states | [Interactive sequences](ride-cockpit/horizon-drive.html#states) · [Vehicle and transition matrix](ride-cockpit/operating-states.md) | Use the live examples for balancing, charging, dismount, parked, stopping and signal recovery |
 | Ride transitions | [Power flow](ride-cockpit/horizon-drive.html#power) · [Warnings](ride-cockpit/horizon-drive.html#alerts) · [Missing data](ride-cockpit/horizon-drive.html#gaps) · [Stopped](ride-cockpit/horizon-drive.html#idle) | Run Play ride, change season and time, compare normal and reduced motion |

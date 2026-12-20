@@ -1,9 +1,9 @@
 use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
-    Angle, BatteryCurrentPolarity, BatteryLevel, Distance, DutyCycle, FootpadContactState,
-    FootpadTelemetry, Measured, MonotonicTimestamp, PhaseCurrent, ReportedBatteryCurrent,
-    RideOperatingMode, RideOperatingState, RideStopReason, RideWarning, Speed, TelemetryDelta,
-    Temperature, Voltage,
+    Angle, BatteryCurrentPolarity, BatteryLevel, Distance, DutyCycle, FootpadAdcReading,
+    FootpadContactObservation, FootpadContactState, FootpadTelemetryPatch, Measured,
+    MonotonicTimestamp, PhaseCurrent, ReportedBatteryCurrent, RideOperatingMode,
+    RideOperatingState, RideStopReason, RideWarning, Speed, TelemetryDelta, Temperature, Voltage,
 };
 use thiserror::Error;
 
@@ -459,18 +459,21 @@ impl RefloatMaskedRealtimeData {
                 }
             }),
             ride_stop_reason: has_state.then_some(stop_reason),
-            footpad: self.footpad_state.map(|state| FootpadTelemetry {
-                state,
-                contact_state: refloat_footpad_contact_state(state),
-                adc1_milliunits: self
-                    .adc_left
-                    .filter(|value| value.is_finite())
-                    .map(milliscale),
-                adc2_milliunits: self
-                    .adc_right
-                    .filter(|value| value.is_finite())
-                    .map(milliscale),
-            }),
+            footpad: {
+                let contact = self.footpad_state.map(|state| FootpadContactObservation {
+                    state,
+                    contact_state: refloat_footpad_contact_state(state),
+                });
+                let adc1 = self.adc_left.and_then(refloat_adc_reading);
+                let adc2 = self.adc_right.and_then(refloat_adc_reading);
+                (contact.is_some() || adc1.is_some() || adc2.is_some()).then_some(
+                    FootpadTelemetryPatch {
+                        contact,
+                        adc1,
+                        adc2,
+                    },
+                )
+            },
             battery_level_reported: self
                 .battery_soc
                 .and_then(battery_soc_ratio_to_percent)
@@ -639,17 +642,13 @@ impl RefloatAllData {
             operating_mode: Some(operating_mode),
             ride_warning: Some(ride_warning),
             ride_stop_reason: Some(stop_reason),
-            footpad: Some(FootpadTelemetry {
-                state: footpad_state,
-                contact_state: footpad_contact,
-                adc1_milliunits: self
-                    .adc_left
-                    .filter(|value| value.is_finite())
-                    .map(milliscale),
-                adc2_milliunits: self
-                    .adc_right
-                    .filter(|value| value.is_finite())
-                    .map(milliscale),
+            footpad: Some(FootpadTelemetryPatch {
+                contact: Some(FootpadContactObservation {
+                    state: footpad_state,
+                    contact_state: footpad_contact,
+                }),
+                adc1: self.adc_left.and_then(refloat_adc_reading),
+                adc2: self.adc_right.and_then(refloat_adc_reading),
             }),
             battery_level_reported: self
                 .battery_percent
@@ -728,15 +727,17 @@ impl RefloatRealtimeData {
                 refloat_ride_warning(self.sat, self.beep_reason)
             }),
             ride_stop_reason: Some(stop_reason),
-            footpad: Some(FootpadTelemetry {
-                state: self.footpad_state,
-                contact_state: refloat_footpad_contact_state(self.footpad_state),
-                adc1_milliunits: self
+            footpad: Some(FootpadTelemetryPatch {
+                contact: Some(FootpadContactObservation {
+                    state: self.footpad_state,
+                    contact_state: refloat_footpad_contact_state(self.footpad_state),
+                }),
+                adc1: self
                     .value_with_legacy("adc_left", "footpad.adc1")
-                    .map(milliscale),
-                adc2_milliunits: self
+                    .and_then(refloat_adc_reading),
+                adc2: self
                     .value_with_legacy("adc_right", "footpad.adc2")
-                    .map(milliscale),
+                    .and_then(refloat_adc_reading),
             }),
             ..TelemetryDelta::empty(at_ms)
         }
@@ -753,6 +754,24 @@ impl RefloatRealtimeData {
     fn value_with_legacy(&self, current: &str, legacy: &str) -> Option<f32> {
         self.value(current).or_else(|| self.value(legacy))
     }
+}
+
+/// Refloat/VESC ADC channels report 0..3.3 V (see SensorsAdcchannel1/2 schema).
+/// Only this Refloat source is trusted; out-of-range readings keep no scale.
+const REFLOAT_ADC_SCALE_MAX_MILLIUNITS: u16 = 3300;
+
+fn refloat_adc_reading(volts: f32) -> Option<FootpadAdcReading> {
+    if !volts.is_finite() {
+        return None;
+    }
+    let milliunits = milliscale(volts);
+    let scale_max_milliunits = (0..=i32::from(REFLOAT_ADC_SCALE_MAX_MILLIUNITS))
+        .contains(&milliunits)
+        .then_some(REFLOAT_ADC_SCALE_MAX_MILLIUNITS);
+    Some(FootpadAdcReading {
+        milliunits,
+        scale_max_milliunits,
+    })
 }
 
 const fn refloat_footpad_contact_state(state: u8) -> Option<FootpadContactState> {
@@ -2159,8 +2178,8 @@ mod tests {
             ("pitch", -1.5),
             ("balance_pitch", 0.5),
             ("roll", 2.0),
-            ("adc_left", 10.0),
-            ("adc_right", 11.0),
+            ("adc_left", 3.12),
+            ("adc_right", 3.08),
         ] {
             values.push(RefloatRealtimeValue {
                 id: field_id(id),
@@ -2205,8 +2224,11 @@ mod tests {
             delta.pitch.map(|value| value.value.as_millidegrees()),
             Some(-1_500)
         );
-        assert_eq!(delta.footpad.unwrap().adc1_milliunits, Some(10_000));
-        assert_eq!(delta.footpad.unwrap().adc2_milliunits, Some(11_000));
+        let footpad = delta.footpad.unwrap();
+        assert_eq!(footpad.adc1.unwrap().milliunits, 3_120);
+        assert_eq!(footpad.adc2.unwrap().milliunits, 3_080);
+        assert_eq!(footpad.adc1.unwrap().scale_max_milliunits, Some(3300));
+        assert_eq!(footpad.adc2.unwrap().scale_max_milliunits, Some(3300));
     }
 
     #[test]
@@ -2330,11 +2352,19 @@ mod tests {
         );
         assert_eq!(
             delta.footpad,
-            Some(FootpadTelemetry {
-                state: 3,
-                contact_state: Some(FootpadContactState::Both),
-                adc1_milliunits: Some(1_250),
-                adc2_milliunits: Some(875),
+            Some(FootpadTelemetryPatch {
+                contact: Some(FootpadContactObservation {
+                    state: 3,
+                    contact_state: Some(FootpadContactState::Both),
+                }),
+                adc1: Some(FootpadAdcReading {
+                    milliunits: 1_250,
+                    scale_max_milliunits: Some(3300),
+                }),
+                adc2: Some(FootpadAdcReading {
+                    milliunits: 875,
+                    scale_max_milliunits: Some(3300),
+                }),
             })
         );
         assert_eq!(delta.operating_state, Some(RideOperatingState::Riding));
@@ -2952,8 +2982,54 @@ mod tests {
             41_200
         );
         assert_eq!(
-            delta.footpad.unwrap().contact_state,
+            delta.footpad.unwrap().contact.unwrap().contact_state,
             Some(FootpadContactState::Both)
+        );
+    }
+
+    #[test]
+    fn masked_realtime_adc_only_reply_refreshes_only_reported_channel() {
+        let mut app_data = ArrayVec::<u8, 64>::new();
+        app_data.push(REFLOAT_PACKAGE_INTERFACE_ID);
+        app_data.push(REFLOAT_COMMAND_REALTIME_DATA_MASKED);
+        app_data.push(REFLOAT_RT_CONTROL_FLOAT32);
+        app_data
+            .try_extend_from_slice(&REFLOAT_RT_MASK1_ADC_LEFT.to_be_bytes())
+            .expect("mask1 fits");
+        app_data
+            .try_extend_from_slice(&0_u32.to_be_bytes())
+            .expect("mask2 fits");
+        app_data
+            .try_extend_from_slice(&7_u32.to_be_bytes())
+            .expect("time fits");
+        app_data
+            .try_extend_from_slice(&2.75_f32.to_bits().to_be_bytes())
+            .expect("ADC1 fits");
+
+        let mut frame = ArrayVec::new();
+        encode_custom_app_frame(&app_data, &mut frame).expect("ADC-only reply encodes");
+
+        let mut decoder = RefloatStreamDecoder::new();
+        let (_, replies) = feed_captured(&mut decoder, &frame).expect("ADC-only reply decodes");
+        assert_eq!(replies.len(), 1);
+        let CapturedReply::RealtimeDataMasked(masked) = &replies[0] else {
+            panic!("expected masked realtime reply");
+        };
+        assert_eq!(masked.footpad_state, None);
+        assert_eq!(masked.adc_left, Some(2.75));
+        assert_eq!(masked.adc_right, None);
+
+        let delta = masked.to_delta(MonotonicTimestamp::new(7_000), true);
+        assert_eq!(
+            delta.footpad,
+            Some(FootpadTelemetryPatch {
+                contact: None,
+                adc1: Some(FootpadAdcReading {
+                    milliunits: 2_750,
+                    scale_max_milliunits: Some(3300),
+                }),
+                adc2: None,
+            })
         );
     }
 
@@ -3069,9 +3145,30 @@ mod tests {
         );
         assert_eq!(delta.operating_state, Some(RideOperatingState::Riding));
         assert_eq!(
-            delta.footpad.unwrap().contact_state,
+            delta.footpad.unwrap().contact.unwrap().contact_state,
             Some(FootpadContactState::Both)
         );
+    }
+
+    #[test]
+    fn refloat_adc_scale_is_only_attached_for_in_range_volts() {
+        let in_range = refloat_adc_reading(3.3).unwrap();
+        assert_eq!(in_range.milliunits, 3_300);
+        assert_eq!(in_range.scale_max_milliunits, Some(3300));
+
+        let zero = refloat_adc_reading(0.0).unwrap();
+        assert_eq!(zero.milliunits, 0);
+        assert_eq!(zero.scale_max_milliunits, Some(3300));
+
+        let out_of_range = refloat_adc_reading(10.0).unwrap();
+        assert_eq!(out_of_range.milliunits, 10_000);
+        assert_eq!(out_of_range.scale_max_milliunits, None);
+
+        let negative = refloat_adc_reading(-0.1).unwrap();
+        assert_eq!(negative.milliunits, -100);
+        assert_eq!(negative.scale_max_milliunits, None);
+
+        assert!(refloat_adc_reading(f32::NAN).is_none());
     }
 
     fn concat_chunks<const N: usize>(chunks: &[&[u8]; N]) -> ArrayVec<u8, REFLOAT_MAX_FRAME_LEN> {
