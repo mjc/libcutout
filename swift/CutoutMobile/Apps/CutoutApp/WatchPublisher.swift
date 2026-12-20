@@ -56,6 +56,8 @@ extension WatchSnapshot {
         margin = nil
         marginText = nil
         duty = nil
+        footpad = nil
+        isBalancing = false
         if isDemoTelemetryLost {
             state = .delayed
             return
@@ -129,10 +131,14 @@ extension WatchSnapshot {
         if let operatingProjection {
             projection = operatingProjection
         } else {
+            let footpadContactFresh = include(t.footpadContactObservedAt)
+            _ = include(t.footpadAdc1ObservedAt)
+            _ = include(t.footpadAdc2ObservedAt)
             let footpadActive =
-                t.footpad?.contactState == .left
-                || t.footpad?.contactState == .right
-                || t.footpad?.contactState == .both
+                footpadContactFresh
+                && (t.footpad?.contactState == .left
+                    || t.footpad?.contactState == .right
+                    || t.footpad?.contactState == .both)
             let speedMmPerS = freshSpeedRaw.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
             projection = mobileProjectHorizonOperatingState(
                 input: makeHorizonOperatingInput(
