@@ -358,7 +358,7 @@ impl ApplicationDeviceSession {
             .protocol
             .snapshot()
             .identity
-            .map(|identity| identity.vehicle_kind());
+            .map(cutout_protocols::DeviceSessionIdentity::vehicle_kind);
         self.set_cockpit_vehicle_kind(vehicle_kind);
     }
 
