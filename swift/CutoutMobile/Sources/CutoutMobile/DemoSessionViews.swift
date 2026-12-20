@@ -192,17 +192,23 @@ public struct DemoSessionHeaderStrip: View {
 
     public let isParked: Bool
     public let onToggleParked: (() -> Void)?
+    public let isCharging: Bool
+    public let onToggleCharging: (() -> Void)?
     public let onInjectDropout: (() -> Void)?
     public let onExit: () -> Void
 
     public init(
         isParked: Bool = false,
         onToggleParked: (() -> Void)? = nil,
+        isCharging: Bool = false,
+        onToggleCharging: (() -> Void)? = nil,
         onInjectDropout: (() -> Void)? = nil,
         onExit: @escaping () -> Void
     ) {
         self.isParked = isParked
         self.onToggleParked = onToggleParked
+        self.isCharging = isCharging
+        self.onToggleCharging = onToggleCharging
         self.onInjectDropout = onInjectDropout
         self.onExit = onExit
     }
@@ -257,6 +263,7 @@ public struct DemoSessionHeaderStrip: View {
     private var controlsRow: some View {
         HStack(spacing: 8) {
             parkedButton
+            chargingButton
             dropoutButton
             exitButton
         }
@@ -265,6 +272,7 @@ public struct DemoSessionHeaderStrip: View {
     private var controlsWithoutExit: some View {
         HStack(spacing: 8) {
             parkedButton
+            chargingButton
             dropoutButton
         }
     }
@@ -272,6 +280,7 @@ public struct DemoSessionHeaderStrip: View {
     private var compactControlsRow: some View {
         HStack(spacing: 4) {
             parkedButton(horizontalPadding: 5)
+            chargingButton(horizontalPadding: 5)
             dropoutButton(horizontalPadding: 5)
             exitButton(horizontalPadding: 6)
         }
@@ -312,6 +321,33 @@ public struct DemoSessionHeaderStrip: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("demo.parked")
+        }
+    }
+
+    @ViewBuilder
+    private var chargingButton: some View {
+        chargingButton(horizontalPadding: 10)
+    }
+
+    @ViewBuilder
+    private func chargingButton(horizontalPadding: CGFloat) -> some View {
+        if let onToggleCharging {
+            Button(action: onToggleCharging) {
+                Label(
+                    isCharging ? "Charging" : "Charge",
+                    systemImage: isCharging ? "bolt.fill" : "bolt"
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isCharging ? RideHorizonTheme.bannerInk : RideHorizonTheme.ink)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, horizontalPadding)
+                .frame(minHeight: 34)
+                .background(Capsule().fill(isCharging ? RideHorizonTheme.peach : RideHorizonTheme.secondaryButtonFill))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("demo.charging")
         }
     }
 

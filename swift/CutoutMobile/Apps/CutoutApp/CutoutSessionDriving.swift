@@ -526,6 +526,7 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
     private(set) var displayState = RideDisplayState()
     private(set) var isTelemetryLost = false
     private(set) var isParked = false
+    private(set) var isCharging = false
 
     var alarmHeadroomPermille: UInt16 {
         didSet {
@@ -683,6 +684,17 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
         stepSimulation()
     }
 
+    var supportsCharging: Bool {
+        profile == .vescBalanceBoard
+    }
+
+    func setCharging(_ charging: Bool) {
+        guard supportsCharging else { return }
+        fakeDevice.setCharging(charging: charging)
+        isCharging = fakeDevice.isCharging()
+        stepSimulation()
+    }
+
     func injectDropout(durationMs: UInt64 = DemoFakeSessionDriver.defaultDropoutDurationMs) {
         guard durationMs > 0 else { return }
         let startMs = elapsedMs
@@ -701,7 +713,11 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
         fakeDevice.reset()
         dropoutWindows.removeAll()
         isParked = false
+        isCharging = false
         fakeDevice.setParked(parked: false)
+        if supportsCharging {
+            fakeDevice.setCharging(charging: false)
+        }
         displayState = RideDisplayState()
         step(toMs: 0)
     }

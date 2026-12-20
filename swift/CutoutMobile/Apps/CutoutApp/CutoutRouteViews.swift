@@ -316,6 +316,9 @@ struct EucRideRouteView: View {
                     DemoSessionHeaderStrip(
                         isParked: model.isDemoParked,
                         onToggleParked: { model.setDemoParked(!model.isDemoParked) },
+                        isCharging: model.isDemoCharging,
+                        onToggleCharging: model.demoSupportsCharging
+                            ? { model.setDemoCharging(!model.isDemoCharging) } : nil,
                         onInjectDropout: { model.demoInjectDropout() },
                         onExit: { model.exitDemoSession() }
                     )
@@ -634,6 +637,9 @@ struct DeviceTuneRouteView: View {
                 DemoSessionHeaderStrip(
                     isParked: model.isDemoParked,
                     onToggleParked: { model.setDemoParked(!model.isDemoParked) },
+                    isCharging: model.isDemoCharging,
+                    onToggleCharging: model.demoSupportsCharging
+                        ? { model.setDemoCharging(!model.isDemoCharging) } : nil,
                     onInjectDropout: { model.demoInjectDropout() },
                     onExit: { model.exitDemoSession() }
                 )
@@ -1109,6 +1115,9 @@ struct VescRideRouteView: View {
                     DemoSessionHeaderStrip(
                         isParked: model.isDemoParked,
                         onToggleParked: { model.setDemoParked(!model.isDemoParked) },
+                        isCharging: model.isDemoCharging,
+                        onToggleCharging: model.demoSupportsCharging
+                            ? { model.setDemoCharging(!model.isDemoCharging) } : nil,
                         onInjectDropout: { model.demoInjectDropout() },
                         onExit: { model.exitDemoSession() }
                     )

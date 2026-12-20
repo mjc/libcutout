@@ -71,6 +71,8 @@ final class CutoutAppModel {
     var isDemoActive: Bool { demoDriver != nil }
     var isDemoTelemetryLost: Bool { demoDriver?.isTelemetryLost ?? false }
     var isDemoParked: Bool { demoDriver?.isParked ?? false }
+    var isDemoCharging: Bool { demoDriver?.isCharging ?? false }
+    var demoSupportsCharging: Bool { demoDriver?.supportsCharging ?? false }
     @ObservationIgnored private var lastLivePhase = SessionConnectionPhase.starting
     private(set) var rideDisplayPreferences: MobileRideDisplayPreferencesDto
     private(set) var horizonScenePreferences = MobileHorizonScenePreferencesDto(season: .summer, skyTime: .sunset)
@@ -991,6 +993,10 @@ final class CutoutAppModel {
 
     func setDemoParked(_ parked: Bool) {
         demoDriver?.setParked(parked)
+    }
+
+    func setDemoCharging(_ charging: Bool) {
+        demoDriver?.setCharging(charging)
     }
 
     private static func demoProtocolFamily(
