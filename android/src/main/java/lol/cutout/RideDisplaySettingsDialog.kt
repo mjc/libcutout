@@ -163,6 +163,7 @@ object RideDisplaySettingsDialog {
         private var originalScenePreferences = initialOriginalScenePreferences ?: sceneDraft
         private var sceneReady = initialScenePreferences != null
         private var previewSwatch: HorizonPreviewSwatch? = null
+        private val facePreviewSwatches = mutableListOf<HorizonPreviewSwatch>()
         private var previewSpeed: TextView? = null
         private var activeDialog: AlertDialog? = null
         private var previewButton: Button? = null
@@ -261,7 +262,7 @@ object RideDisplaySettingsDialog {
             MobileRideFaceStyleDto.entries.forEach { face ->
                 val label = faceLabel(face)
                 val description = faceDescription(face)
-                val swatch = HorizonPreviewSwatch(context)
+                val swatch = HorizonPreviewSwatch(context).also { facePreviewSwatches += it }
                 val titleView = ui.text(label, 15.5f, true, HorizonChromeColors.INK)
                 val descriptionView = ui.text(description, 12.5f, false, HorizonChromeColors.MUTED_INK).apply {
                     maxLines = 2
@@ -304,13 +305,7 @@ object RideDisplaySettingsDialog {
                 setPadding(0, ui.dp(16), 0, ui.dp(12))
                 HorizonScreenChrome.applyBottomHairline(this)
             }
-            val alarmHeader = ui.row()
-            alarmHeader.addView(
-                ui.text(ui.label("ride_display_alarm_headroom"), 14f, true, HorizonChromeColors.PEACH),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-            alarmValueLabel = ui.text("", 15f, true, HorizonChromeColors.PEACH).also(alarmHeader::addView)
-            alarmSection.addView(alarmHeader)
+            alarmValueLabel = ui.text("", 13.5f, true, HorizonChromeColors.PEACH).also { alarmSection.addView(it) }
             alarmSeekBar = SeekBar(context).apply {
                 max = 45
                 tag = "ride.display.alarm_seekbar"
@@ -323,7 +318,7 @@ object RideDisplaySettingsDialog {
                         if (binding || !readyToEdit || saving) return
                         val pct = (progress + 5).coerceIn(5, 50)
                         draft = draft.copy(alarmHeadroomPermille = (pct * 10).toUShort())
-                        alarmValueLabel.text = context.getString(R.string.ride_display_alarm_headroom_value, pct)
+                        alarmValueLabel.text = alarmIndicatorLabel(pct)
                     }
                     override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
                     override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
@@ -446,8 +441,7 @@ object RideDisplaySettingsDialog {
                 val chip = buildPaletteChip(label, accentFor(item)) {
                     if (!readyToEdit || !sceneReady || saving) return@buildPaletteChip
                     onSelect(item)
-                    previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
-                    previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
+                    refreshPreviewScene()
                     refreshUi()
                 }
                 chips[item] = chip
@@ -549,11 +543,9 @@ object RideDisplaySettingsDialog {
             if (initialPreferences == null) {
                 startLoad()
             }
+            refreshPreviewScene()
             if (initialScenePreferences == null) {
                 startLoadScene()
-            } else {
-                previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
-                previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
             }
             return dialog
         }
@@ -579,8 +571,7 @@ object RideDisplaySettingsDialog {
                 result.onSuccess { loaded ->
                     sceneDraft = loaded
                     originalScenePreferences = loaded
-                    previewSwatch?.setScene(loaded.season, loaded.skyTime)
-                    previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
+                    refreshPreviewScene()
                     sceneReady = true
                     sceneLoadFailed = false
                     if (!prefsLoadFailed) {
@@ -601,11 +592,11 @@ object RideDisplaySettingsDialog {
             if (saving) return
             loadGeneration += 1
             readyToEdit = true
-            if (originalPreferencesKnown) prefsLoadFailed = false
-            if (!loadFailed) {
+            prefsLoadFailed = false
+            if (!sceneLoadFailed) {
                 statusMessage.visibility = View.GONE
             }
-            draft = mobileDefaultRideDisplayPreferences(vehicleKind)
+            draft = mobileNormalizeRideDisplayPreferences(mobileDefaultRideDisplayPreferences(vehicleKind))
             refreshUi()
         }
 
@@ -624,8 +615,9 @@ object RideDisplaySettingsDialog {
             }) { result ->
                 if (dismissed || currentGen != loadGeneration) return@withDatabase
                 result.onSuccess { loaded ->
-                    if (replaceDraftOnSuccess) draft = loaded
-                    originalPreferences = loaded
+                    val normalized = mobileNormalizeRideDisplayPreferences(loaded)
+                    if (replaceDraftOnSuccess) draft = normalized
+                    originalPreferences = normalized
                     originalPreferencesKnown = true
                     readyToEdit = true
                     prefsLoadFailed = false
@@ -765,7 +757,7 @@ object RideDisplaySettingsDialog {
                 row.checkView.visibility = if (selected) View.VISIBLE else View.INVISIBLE
             }
             val alarmPct = ((draft.alarmHeadroomPermille.toInt() + 5) / 10).coerceIn(5, 50)
-            alarmValueLabel.text = context.getString(R.string.ride_display_alarm_headroom_value, alarmPct)
+            alarmValueLabel.text = alarmIndicatorLabel(alarmPct)
             alarmSeekBar.progress = alarmPct - 5
             alarmSeekBar.isEnabled = interactive
             sessionStripSwitch.isChecked = draft.showSessionStrip
@@ -790,6 +782,17 @@ object RideDisplaySettingsDialog {
             retryButton.visibility = if (loadFailed && !saving) View.VISIBLE else View.GONE
             rebuildTileRows()
             binding = false
+        }
+
+        private fun alarmIndicatorLabel(pct: Int): String =
+            "${context.getString(R.string.ride_display_alarm_headroom)} · ${context.getString(R.string.ride_display_alarm_headroom_value, pct)}"
+
+        private fun refreshPreviewScene() {
+            val season = sceneDraft.season
+            val sky = sceneDraft.skyTime
+            previewSwatch?.setScene(season, sky)
+            previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
+            facePreviewSwatches.forEach { it.setScene(season, sky) }
         }
 
         private fun refreshPreviewSpeed() {

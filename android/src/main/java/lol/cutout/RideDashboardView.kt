@@ -2127,10 +2127,14 @@ class RideDashboardView(
                 )
             }
             warning.minimumHeight = (34f * sy).roundToInt()
+            val warningTop = maxOf(
+                horizonTopInsetPx + (240f * sy).roundToInt(),
+                speedTop + ui.dp(speedPointSizeSp + 72),
+            )
             heroContainer.addView(
                 warning,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
-                    topMargin = horizonTopInsetPx + (240f * sy).roundToInt()
+                    topMargin = warningTop
                 },
             )
             content.addView(heroContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heroHeightPx))
@@ -2185,20 +2189,27 @@ class RideDashboardView(
                 changed = true
             }
         }
+        val effectiveWidth = (widthPx - ui.dp(32)).coerceAtLeast(ui.dp(140))
+        val speedPointSizeSp = ((effectiveWidth / resources.displayMetrics.density) * 0.382f)
+            .roundToInt()
+            .coerceIn(96, 154)
+        val speedTop = if (isDemo) {
+            maxOf(horizonTopInsetPx + (108f * sy).roundToInt(), demoBannerTop + ui.dp(44))
+        } else {
+            horizonTopInsetPx + (62f * sy).roundToInt()
+        }
         (horizonSpeedContainerView?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-            val targetTop = if (isDemo) {
-                maxOf(horizonTopInsetPx + (108f * sy).roundToInt(), demoBannerTop + ui.dp(44))
-            } else {
-                horizonTopInsetPx + (62f * sy).roundToInt()
-            }
-            if (params.topMargin != targetTop) {
-                params.topMargin = targetTop
+            if (params.topMargin != speedTop) {
+                params.topMargin = speedTop
                 horizonSpeedContainerView?.layoutParams = params
                 changed = true
             }
         }
         (warningBanner?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-            val targetTop = horizonTopInsetPx + (240f * sy).roundToInt()
+            val targetTop = maxOf(
+                horizonTopInsetPx + (240f * sy).roundToInt(),
+                speedTop + ui.dp(speedPointSizeSp + 72),
+            )
             if (params.topMargin != targetTop) {
                 params.topMargin = targetTop
                 warningBanner?.layoutParams = params
@@ -2213,7 +2224,7 @@ class RideDashboardView(
         val safeW = widthPx.coerceAtLeast(ui.dp(320))
         val safeH = (heightPx - horizonTopInsetPx).coerceAtLeast(ui.dp(460))
         val naturalHeroHeight = (safeW * (470f / 390f)).roundToInt()
-        val maxShare = if (isDemo) 0.55f else 0.625f
+        val maxShare = if (isDemo) 0.66f else 0.625f
         return horizonTopInsetPx + minOf(naturalHeroHeight, (safeH * maxShare).roundToInt()).coerceAtLeast(ui.dp(300))
     }
 

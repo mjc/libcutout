@@ -66,7 +66,7 @@
     <string name="ride_palette_graphite_signal">Graphite Signal</string>
     <string name="ride_palette_system_adaptive">System Adaptive</string>
     <string name="ride_display_palette_horizon_note">Horizon uses its illustrated sunset palette; this setting is kept for other ride surfaces.</string>
-    <string name="ride_display_alarm_headroom">Alarm headroom threshold</string>
+    <string name="ride_display_alarm_headroom">Headroom indicator</string>
     <string name="ride_display_alarm_headroom_value">%1$d%%</string>
     <string name="ride_display_session_strip">Show live session strip</string>
     <string name="ride_display_estimated_range">Show estimated range</string>
