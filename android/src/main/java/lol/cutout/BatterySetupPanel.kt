@@ -52,6 +52,7 @@ class BatterySetupPanel(
     private var estimatorPreferences: MobileBatteryEstimatorPreferencesDto? = null
     private var estimatorObservationToken: MobileConnectionAttemptTokenDto? = null
     private var estimatorObservation: AutoCloseable? = null
+    private var estimatorObservationId = 0L
     private var estimatorGeneration: ULong? = null
     private var estimatorSummaryRevision: ULong? = null
     private var estimatorDetailsRevision: ULong? = null
@@ -309,6 +310,7 @@ class BatterySetupPanel(
         val tokenChanged = token != nextToken
         val previousSetup = setup
         if (tokenChanged) {
+            stopEstimatorObservation()
             token = nextToken
             setup = null
             estimatorSummary = null
@@ -366,29 +368,39 @@ class BatterySetupPanel(
         if (estimatorObservationToken == nextToken && estimatorObservation != null) return
         stopEstimatorObservation()
         if (nextToken == null) return
+        val observationId = ++estimatorObservationId
         estimatorObservationToken = nextToken
         estimatorObservation = observeEstimator(nextToken) { snapshot ->
-            if (token != nextToken || estimatorObservationToken != nextToken) return@observeEstimator
+            if (observationId != estimatorObservationId ||
+                token != nextToken ||
+                estimatorObservationToken != nextToken
+            ) return@observeEstimator
             acceptEstimatorSnapshot(snapshot)
         }
     }
 
     private fun acceptEstimatorSnapshot(snapshot: MobileBatteryEstimatorProjectionSnapshotDto) {
-        if (estimatorGeneration != snapshot.generation) {
+        val currentToken = token ?: return
+        if (snapshot.generation != currentToken.generation) return
+        val previousGeneration = estimatorGeneration
+        if (previousGeneration != null && snapshot.generation < previousGeneration) return
+        if (previousGeneration != snapshot.generation) {
             estimatorGeneration = snapshot.generation
             estimatorSummaryRevision = null
             estimatorDetailsRevision = null
             estimatorSummary = null
             estimatorDetails = null
         }
-        if (estimatorSummaryRevision != snapshot.summaryRevision) {
+        val previousSummaryRevision = estimatorSummaryRevision
+        if (previousSummaryRevision == null || snapshot.summaryRevision > previousSummaryRevision) {
             estimatorSummaryRevision = snapshot.summaryRevision
             estimatorSummary = snapshot.summary
             val current = setup
             val known = current?.capacityWh != null || current?.automaticWh != null || current?.savedWh != null
             renderEstimatorSummary(current, known, current?.canEdit == true)
         }
-        if (estimatorDetailsRevision != snapshot.detailsRevision) {
+        val previousDetailsRevision = estimatorDetailsRevision
+        if (previousDetailsRevision == null || snapshot.detailsRevision > previousDetailsRevision) {
             estimatorDetailsRevision = snapshot.detailsRevision
             estimatorDetails = snapshot.details
             renderEstimatorDetails()
@@ -396,6 +408,7 @@ class BatterySetupPanel(
     }
 
     private fun stopEstimatorObservation() {
+        estimatorObservationId += 1
         estimatorObservation?.close()
         estimatorObservation = null
         estimatorObservationToken = null

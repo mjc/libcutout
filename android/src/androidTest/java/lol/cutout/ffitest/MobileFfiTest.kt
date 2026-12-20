@@ -661,46 +661,66 @@ class MobileFfiTest {
     @Test
     fun batteryEstimatorSessionEligibilityAndRevisionedObserver() = runBlocking {
         CutoutSessionStateHandle().use { state ->
-            val initial = state.observeDeviceBatteryEstimatorProjection(
-                afterGeneration = null,
-                afterSummaryRevision = null,
-                afterDetailsRevision = null,
-                nowMs = 0UL,
-            )
-            assertFalse(initial.summary.eligibility.showInSettings)
-            assertFalse(initial.summary.active)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.esrStatus)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.coulombStatus)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.ocvStatus)
+            val observer = state.createBatteryEstimatorObserver()
+            try {
+                val initial = checkNotNull(
+                    observer.next(
+                        afterGeneration = null,
+                        afterSummaryRevision = null,
+                        afterDetailsRevision = null,
+                        nowMs = 0UL,
+                    ),
+                )
+                assertFalse(initial.summary.eligibility.showInSettings)
+                assertFalse(initial.summary.active)
+                assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.esrStatus)
+                assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.coulombStatus)
+                assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.ocvStatus)
 
-            val preferences = MobileBatteryEstimatorPreferencesDto(
-                enabled = true,
-                mode = MobileBatteryEstimatorModeDto.COULOMB,
-                chemistryOverride = MobileBatteryEstimatorChemistryDto.LI_PO,
-                esrOverrideMilliohms = 120U,
-                ocvLearningEnabled = true,
-                updatedAtMs = 1_700_000_000_000UL,
-            )
-            state.applyDeviceBatteryEstimatorPreferences(preferences)
-            val updated = state.observeDeviceBatteryEstimatorProjection(
-                afterGeneration = initial.generation,
-                afterSummaryRevision = initial.summaryRevision,
-                afterDetailsRevision = initial.detailsRevision,
-                nowMs = 0UL,
-            )
-            assertTrue(updated.summary.enabled)
-            assertFalse(updated.summary.active)
-            assertEquals(MobileBatteryEstimatorModeDto.COULOMB, updated.summary.activeMode)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, updated.summary.esrStatus)
-            assertEquals(initial.summaryRevision + 1UL, updated.summaryRevision)
-            assertEquals(initial.detailsRevision, updated.detailsRevision)
-            assertEquals(
-                preferences.copy(updatedAtMs = 0UL),
-                state.deviceBatteryEstimatorPreferences(),
-            )
+                val preferences = MobileBatteryEstimatorPreferencesDto(
+                    enabled = true,
+                    mode = MobileBatteryEstimatorModeDto.COULOMB,
+                    chemistryOverride = MobileBatteryEstimatorChemistryDto.LI_PO,
+                    esrOverrideMilliohms = 120U,
+                    ocvLearningEnabled = true,
+                    updatedAtMs = 1_700_000_000_000UL,
+                )
+                state.applyDeviceBatteryEstimatorPreferences(preferences)
+                val updated = checkNotNull(
+                    observer.next(
+                        afterGeneration = initial.generation,
+                        afterSummaryRevision = initial.summaryRevision,
+                        afterDetailsRevision = initial.detailsRevision,
+                        nowMs = 0UL,
+                    ),
+                )
+                assertTrue(updated.summary.enabled)
+                assertFalse(updated.summary.active)
+                assertEquals(MobileBatteryEstimatorModeDto.COULOMB, updated.summary.activeMode)
+                assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, updated.summary.esrStatus)
+                assertEquals(initial.summaryRevision + 1UL, updated.summaryRevision)
+                assertEquals(initial.detailsRevision, updated.detailsRevision)
+                assertEquals(
+                    preferences.copy(updatedAtMs = 0UL),
+                    state.deviceBatteryEstimatorPreferences(),
+                )
 
-            state.resetDeviceBatteryEstimator()
-            assertFalse(state.anchorDeviceBatteryEstimatorFullCharge())
+                state.resetDeviceBatteryEstimator()
+                assertFalse(state.anchorDeviceBatteryEstimatorFullCharge())
+
+                observer.cancel()
+                assertEquals(
+                    null,
+                    observer.next(
+                        afterGeneration = null,
+                        afterSummaryRevision = null,
+                        afterDetailsRevision = null,
+                        nowMs = 0UL,
+                    ),
+                )
+            } finally {
+                observer.cancel()
+            }
         }
     }
 

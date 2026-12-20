@@ -380,6 +380,182 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
         }
     }
 
+    func testObserverCancellationAndStaleGenerationCannotOverwriteNewSession() async throws {
+        let defaults = try makeIsolatedDefaults(label: "observer-fence")
+        defer { defaults.domainCleanup() }
+
+        let session = CutoutSessionStateHandle()
+        let driver = BatteryEstimatorDriverSpy(rideSessionStateHandle: session)
+        let model = CutoutAppModel(
+            core: driver,
+            selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults.defaults),
+            garageDatabase: nil
+        )
+        let gate = AsyncSnapshotGate()
+        driver.observeHandler = { _ in
+            await gate.next()
+        }
+
+        model.startBatteryEstimatorObservationIfNeeded()
+        await gate.waitForWaiterCount(1)
+
+        // Disconnecting cancels the previous observer task and clears estimator state.
+        let disconnected = await model.disconnectTransport()
+        XCTAssertTrue(disconnected)
+        XCTAssertNil(model.batteryEstimatorSummary)
+        XCTAssertNil(model.batteryEstimatorDetails)
+
+        // Resuming the cancelled waiter with a stale snapshot must not repopulate the model.
+        let staleSnapshot = makeEstimatorSnapshot(
+            generation: 0,
+            summaryRevision: 5,
+            detailsRevision: 5,
+            enabled: true,
+            observedVoltageMv: 50_000
+        )
+        await gate.resumeOldest(with: staleSnapshot)
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertNil(model.batteryEstimatorSummary)
+        XCTAssertNil(model.batteryEstimatorDetails)
+
+        // Start observing a fresh session and verify backwards generation and regressing revisions
+        // are ignored while details-only updates leave summary untouched.
+        let freshGate = AsyncSnapshotGate()
+        let otherSession = CutoutSessionStateHandle()
+        let otherDriver = BatteryEstimatorDriverSpy(rideSessionStateHandle: otherSession)
+        otherDriver.observeHandler = { _ in
+            await freshGate.next()
+        }
+        let isolatedModel = CutoutAppModel(
+            core: otherDriver,
+            selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults.defaults),
+            garageDatabase: nil
+        )
+        isolatedModel.startBatteryEstimatorObservationIfNeeded()
+        await freshGate.waitForWaiterCount(1)
+        let gen2 = makeEstimatorSnapshot(
+            generation: 2,
+            summaryRevision: 3,
+            detailsRevision: 4,
+            enabled: true,
+            observedVoltageMv: 76_000
+        )
+        await freshGate.resumeOldest(with: gen2)
+        await freshGate.waitForWaiterCount(1)
+        XCTAssertEqual(isolatedModel.batteryEstimatorSummary?.enabled, true)
+        XCTAssertEqual(isolatedModel.batteryEstimatorDetails?.observedVoltageMv, 76_000)
+
+        // Backwards generation must be ignored.
+        await freshGate.resumeOldest(
+            with: makeEstimatorSnapshot(
+                generation: 1,
+                summaryRevision: 99,
+                detailsRevision: 99,
+                enabled: false,
+                observedVoltageMv: 10_000
+            )
+        )
+        await freshGate.waitForWaiterCount(1)
+        XCTAssertEqual(isolatedModel.batteryEstimatorSummary?.enabled, true)
+        XCTAssertEqual(isolatedModel.batteryEstimatorDetails?.observedVoltageMv, 76_000)
+
+        // Detail-only revision advances details without mutating summary.
+        await freshGate.resumeOldest(
+            with: makeEstimatorSnapshot(
+                generation: 2,
+                summaryRevision: 3,
+                detailsRevision: 5,
+                enabled: false,  // ignored because summaryRevision did not advance
+                observedVoltageMv: 77_500
+            )
+        )
+        await freshGate.waitForWaiterCount(1)
+        XCTAssertEqual(isolatedModel.batteryEstimatorSummary?.enabled, true)
+        XCTAssertEqual(isolatedModel.batteryEstimatorDetails?.observedVoltageMv, 77_500)
+
+        // Regressing revision on same generation must be ignored.
+        await freshGate.resumeOldest(
+            with: makeEstimatorSnapshot(
+                generation: 2,
+                summaryRevision: 2,
+                detailsRevision: 4,
+                enabled: false,
+                observedVoltageMv: 60_000
+            )
+        )
+        await freshGate.waitForWaiterCount(1)
+        XCTAssertEqual(isolatedModel.batteryEstimatorSummary?.enabled, true)
+        XCTAssertEqual(isolatedModel.batteryEstimatorDetails?.observedVoltageMv, 77_500)
+
+        // Disconnect to cancel the waiting task cleanly before deinit.
+        _ = await isolatedModel.disconnectTransport()
+        await freshGate.resumeOldest(with: gen2)
+    }
+
+    private func makeEstimatorSnapshot(
+        generation: UInt64,
+        summaryRevision: UInt64,
+        detailsRevision: UInt64,
+        enabled: Bool,
+        observedVoltageMv: UInt32?
+    ) -> MobileBatteryEstimatorProjectionSnapshotDto {
+        let missing = MobileBatteryEstimatorMissingInputsDto(
+            seriesCells: false,
+            chemistry: false,
+            ratedCapacity: false
+        )
+        let eligibility = MobileBatteryEstimatorEligibilityDto(
+            showInSettings: true,
+            maxSupportedTier: .fullHybridWithOcvLearning,
+            resolvedChemistry: .liIon,
+            missingForVoltageSoc: missing,
+            missingForCoulomb: missing,
+            supportsOcvLearning: true
+        )
+        let summary = MobileBatteryEstimatorSummaryDto(
+            enabled: enabled,
+            active: enabled,
+            eligibility: eligibility,
+            activeMode: .esr,
+            needsPackReview: false,
+            esrStatus: enabled ? .active : .inactive,
+            coulombStatus: enabled ? .active : .inactive,
+            ocvStatus: enabled ? .learning : .inactive,
+            reportedSocPercent: 68,
+            selectedSocPercent: 70,
+            selectedSocSource: .esrCompensatedVoltage
+        )
+        let details = MobileBatteryEstimatorDetailsDto(
+            esrStatus: enabled ? .active : .inactive,
+            coulombStatus: enabled ? .active : .inactive,
+            ocvStatus: enabled ? .learning : .inactive,
+            observedVoltageMv: observedVoltageMv,
+            compensatedVoltageMv: nil,
+            learnedEsrMilliohms: nil,
+            esrRSquaredPermille: nil,
+            esrFitAgeMs: nil,
+            esrStatusFlags: 0,
+            esrVoltageSocPercent: nil,
+            coulombSocPercent: nil,
+            coulombAhRemainingMilliampHours: nil,
+            coulombWhRemainingMilliwattHours: nil,
+            coulombAnchor: .unanchored,
+            coulombUnavailable: nil,
+            ocvCoveragePermille: 0,
+            ocvCurveActive: false,
+            ocvUpdateCount: 0,
+            safetyEffectiveResistanceMilliohms: nil,
+            safetyResistanceProvenance: .unavailable
+        )
+        return MobileBatteryEstimatorProjectionSnapshotDto(
+            generation: generation,
+            summaryRevision: summaryRevision,
+            detailsRevision: detailsRevision,
+            summary: summary,
+            details: details
+        )
+    }
+
     private func waitForBatteryEstimatorSummary(
         _ model: CutoutAppModel,
         label: String = "battery estimator summary",
@@ -577,9 +753,30 @@ private final class BatteryEstimatorDriverSpy: CutoutSessionDriving {
     var electricUnicycleModel: ElectricUnicycleModel?
     var settings: DeviceSettings { rideSessionStateHandle.settings() }
     var nowValue: UInt64 = 0
+    var observeHandler:
+        ((MobileBatteryEstimatorProjectionSnapshotDto?) async -> MobileBatteryEstimatorProjectionSnapshotDto)?
 
     init(rideSessionStateHandle: CutoutSessionStateHandle) {
         self.rideSessionStateHandle = rideSessionStateHandle
+    }
+
+    func observeBatteryEstimatorProjection(
+        after snapshot: MobileBatteryEstimatorProjectionSnapshotDto?,
+        using observer: MobileBatteryEstimatorObserver
+    ) async -> MobileBatteryEstimatorProjectionSnapshotDto? {
+        if let observeHandler {
+            return await observeHandler(snapshot)
+        }
+        return await withTaskCancellationHandler {
+            await observer.next(
+                afterGeneration: snapshot?.generation,
+                afterSummaryRevision: snapshot?.summaryRevision,
+                afterDetailsRevision: snapshot?.detailsRevision,
+                nowMs: now().rawValue
+            )
+        } onCancel: {
+            observer.cancel()
+        }
     }
 
     func start() {}
@@ -682,5 +879,39 @@ private final class BatteryEstimatorDriverSpy: CutoutSessionDriving {
 
     func discardRideMap(expected _: MobileRideMapCommandTokenDto) async throws -> MobileRideMapSnapshotDto {
         throw NSError(domain: "BatteryEstimatorDriverSpy", code: 1)
+    }
+}
+
+private actor AsyncSnapshotGate {
+    private var waiters: [CheckedContinuation<MobileBatteryEstimatorProjectionSnapshotDto, Never>] = []
+    private var countWaiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    func next() async -> MobileBatteryEstimatorProjectionSnapshotDto {
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+            flushCountWaiters()
+        }
+    }
+
+    func waitForWaiterCount(_ target: Int) async {
+        if waiters.count >= target {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            countWaiters.append((target: target, continuation: continuation))
+        }
+    }
+
+    func resumeOldest(with snapshot: MobileBatteryEstimatorProjectionSnapshotDto) {
+        guard !waiters.isEmpty else { return }
+        waiters.removeFirst().resume(returning: snapshot)
+    }
+
+    private func flushCountWaiters() {
+        let ready = countWaiters.filter { waiters.count >= $0.target }
+        countWaiters.removeAll { waiters.count >= $0.target }
+        for waiter in ready {
+            waiter.continuation.resume()
+        }
     }
 }

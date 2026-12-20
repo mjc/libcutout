@@ -752,6 +752,165 @@ class LocalBatteryEstimatorSettingsTest {
         }
     }
 
+    @Test
+    fun observerLifecycleClosesOnDetachAndIgnoresLateCallbacksAndWrongGeneration() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val token = requireNotNull(productionReplayPresentation().session?.connection?.token)
+            val callbacks = mutableListOf<(MobileBatteryEstimatorProjectionSnapshotDto) -> Unit>()
+            var closeCount = 0
+            val panel = BatterySetupPanel(
+                context = activity,
+                save = { _, _, _ -> },
+                reset = { _, _, _ -> },
+                onClose = {},
+                observeEstimator = { _, observer ->
+                    callbacks += observer
+                    AutoCloseable { closeCount += 1 }
+                },
+            )
+            activity.setContentView(panel)
+            panel.bind(token, baseSetup(), nextEstimatorPreferences = preferences(enabled = true))
+            assertEquals(1, callbacks.size)
+
+            val firstObserver = callbacks.first()
+            val initial = projection(
+                showInSettings = true,
+                enabled = true,
+                active = true,
+                esrStatus = MobileBatteryEstimatorSubsystemStatusDto.ACTIVE,
+                coulombStatus = MobileBatteryEstimatorSubsystemStatusDto.ACTIVE,
+                ocvStatus = MobileBatteryEstimatorSubsystemStatusDto.LEARNING,
+                reportedSocPercent = 68u.toUByte(),
+                selectedSocPercent = 72u.toUByte(),
+                observedVoltageMv = 76_000u,
+                generation = token.generation,
+            )
+            firstObserver(initial)
+            assertEquals("72%", panel.findViewWithTag<TextView>("battery.estimator.summary.estimated").text.toString())
+
+            // Wrong-generation snapshot must be ignored.
+            firstObserver(
+                initial.copy(
+                    generation = token.generation + 1UL,
+                    summaryRevision = initial.summaryRevision + 1UL,
+                    summary = initial.summary.copy(selectedSocPercent = 12u.toUByte()),
+                ),
+            )
+            assertEquals("72%", panel.findViewWithTag<TextView>("battery.estimator.summary.estimated").text.toString())
+
+            // Detach closes the observer; reattach creates a new observer for the same token and
+            // fences late callbacks from the closed observer.
+            val parent = panel.parent as ViewGroup
+            parent.removeView(panel)
+            assertEquals(1, closeCount)
+
+            parent.addView(panel)
+            assertEquals(2, callbacks.size)
+            val secondObserver = callbacks.last()
+            val fresh = projection(
+                showInSettings = true,
+                enabled = true,
+                active = true,
+                esrStatus = MobileBatteryEstimatorSubsystemStatusDto.ACTIVE,
+                coulombStatus = MobileBatteryEstimatorSubsystemStatusDto.ACTIVE,
+                ocvStatus = MobileBatteryEstimatorSubsystemStatusDto.LEARNING,
+                reportedSocPercent = 70u.toUByte(),
+                selectedSocPercent = 75u.toUByte(),
+                observedVoltageMv = 77_000u,
+                generation = token.generation,
+            )
+            secondObserver(fresh)
+            assertEquals("75%", panel.findViewWithTag<TextView>("battery.estimator.summary.estimated").text.toString())
+
+            // Late callback from first closed observer must not overwrite newer snapshot.
+            firstObserver(
+                fresh.copy(
+                    summaryRevision = fresh.summaryRevision + 5UL,
+                    summary = fresh.summary.copy(selectedSocPercent = 33u.toUByte()),
+                ),
+            )
+            assertEquals("75%", panel.findViewWithTag<TextView>("battery.estimator.summary.estimated").text.toString())
+
+            // Replacing token closes old observer and isolates state.
+            val replacedToken = token.copy(generation = token.generation + 1UL, platformIdentifier = "vehicle-b")
+            panel.bind(replacedToken, baseSetup(), nextEstimatorPreferences = preferences(enabled = false))
+            assertEquals(2, closeCount)
+            assertEquals(3, callbacks.size)
+            callbacks.last()(
+                projection(
+                    showInSettings = true,
+                    enabled = false,
+                    generation = replacedToken.generation,
+                ),
+            )
+            assertFalse(panel.findViewWithTag<Switch>("battery.estimator.toggle").isChecked)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun observerIsolatesDetailsUpdatesAndIgnoresRegressingRevisions() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val token = requireNotNull(productionReplayPresentation().session?.connection?.token)
+            val observer = EstimatorObserverHarness()
+            val panel = BatterySetupPanel(
+                context = activity,
+                save = { _, _, _ -> },
+                reset = { _, _, _ -> },
+                onClose = {},
+                observeEstimator = observer::observe,
+            )
+            activity.setContentView(panel)
+            panel.bind(token, baseSetup(), nextEstimatorPreferences = preferences(enabled = true))
+
+            val initial = projection(
+                showInSettings = true,
+                enabled = true,
+                active = true,
+                esrStatus = MobileBatteryEstimatorSubsystemStatusDto.ACTIVE,
+                coulombStatus = MobileBatteryEstimatorSubsystemStatusDto.ACTIVE,
+                ocvStatus = MobileBatteryEstimatorSubsystemStatusDto.LEARNING,
+                reportedSocPercent = 68u.toUByte(),
+                selectedSocPercent = 72u.toUByte(),
+                observedVoltageMv = 76_000u,
+                generation = token.generation,
+            )
+            observer.emit(initial)
+            assertTrue(panel.findViewWithTag<View>("battery.estimator.how-it-works").performClick())
+            assertEquals("72%", panel.findViewWithTag<TextView>("battery.estimator.summary.estimated").text.toString())
+            assertTrue(allText(panel.findViewWithTag("battery.estimator.how-it-works.body")).contains("76.0 V"))
+
+            // Details-only revision updates detail voltage without mutating summary.
+            val detailsOnly = initial.copy(
+                detailsRevision = initial.detailsRevision + 1UL,
+                summary = initial.summary.copy(selectedSocPercent = 11u.toUByte()),
+                details = initial.details.copy(observedVoltageMv = 77_500u),
+            )
+            observer.emit(detailsOnly)
+            assertEquals("72%", panel.findViewWithTag<TextView>("battery.estimator.summary.estimated").text.toString())
+            assertTrue(allText(panel.findViewWithTag("battery.estimator.how-it-works.body")).contains("77.5 V"))
+
+            // Regressing revisions on the same generation are ignored.
+            observer.emit(
+                initial.copy(
+                    summaryRevision = initial.summaryRevision - 1UL,
+                    detailsRevision = initial.detailsRevision - 1UL,
+                    summary = initial.summary.copy(selectedSocPercent = 5u.toUByte()),
+                    details = initial.details.copy(observedVoltageMv = 50_000u),
+                ),
+            )
+            assertEquals("72%", panel.findViewWithTag<TextView>("battery.estimator.summary.estimated").text.toString())
+            assertTrue(allText(panel.findViewWithTag("battery.estimator.how-it-works.body")).contains("77.5 V"))
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
     private fun baseSetup(): MobileBatterySetupDto = MobileBatterySetupDto(
         revision = 1UL,
         source = MobileBatteryCapacitySourceDto.RIDER,
@@ -795,6 +954,12 @@ class LocalBatteryEstimatorSettingsTest {
         }
     }
 
+    private var revisionGeneration: ULong? = null
+    private var summaryRevisionCounter = 0UL
+    private var detailsRevisionCounter = 0UL
+    private var lastProjectedSummary: MobileBatteryEstimatorSummaryDto? = null
+    private var lastProjectedDetails: MobileBatteryEstimatorDetailsDto? = null
+
     private fun projection(
         showInSettings: Boolean,
         enabled: Boolean,
@@ -819,6 +984,7 @@ class LocalBatteryEstimatorSettingsTest {
             chemistry = false,
             ratedCapacity = false,
         ),
+        generation: ULong = 1UL,
     ): MobileBatteryEstimatorProjectionSnapshotDto {
         val eligibility = MobileBatteryEstimatorEligibilityDto(
             showInSettings = showInSettings,
@@ -871,10 +1037,25 @@ class LocalBatteryEstimatorSettingsTest {
             safetyEffectiveResistanceMilliohms = null,
             safetyResistanceProvenance = MobileResistanceProvenanceDto.UNAVAILABLE,
         )
+        if (revisionGeneration != generation) {
+            revisionGeneration = generation
+            summaryRevisionCounter = 0UL
+            detailsRevisionCounter = 0UL
+            lastProjectedSummary = null
+            lastProjectedDetails = null
+        }
+        if (lastProjectedSummary != summary) {
+            summaryRevisionCounter += 1UL
+            lastProjectedSummary = summary
+        }
+        if (lastProjectedDetails != details) {
+            detailsRevisionCounter += 1UL
+            lastProjectedDetails = details
+        }
         return MobileBatteryEstimatorProjectionSnapshotDto(
-            generation = 1UL,
-            summaryRevision = summary.hashCode().toUInt().toULong(),
-            detailsRevision = details.hashCode().toUInt().toULong(),
+            generation = generation,
+            summaryRevision = summaryRevisionCounter,
+            detailsRevision = detailsRevisionCounter,
             summary = summary,
             details = details,
         )

@@ -935,8 +935,13 @@ impl CutoutSessionStateHandle {
         token: MobileConnectionAttemptTokenDto,
         profile: crate::VescBoardProfile,
     ) -> bool {
-        self.lock_inner()
-            .configure_vesc_board_profile(&token.into(), profile.into())
+        let configured = self
+            .lock_inner()
+            .configure_vesc_board_profile(&token.into(), profile.into());
+        if configured {
+            self.signal_battery_estimator_projection_changed();
+        }
+        configured
     }
 
     /// Associates a physical type with this attempt without asserting a model or authorizing writes.
@@ -1006,13 +1011,17 @@ impl CutoutSessionStateHandle {
         identification_complete: bool,
         now_ms: u64,
     ) -> MobileDeviceSessionSnapshotDto {
-        let mut inner = self.lock_inner();
-        inner.resolve(
-            &token.into(),
-            identification_complete,
-            crate::MonotonicTimestamp::new(now_ms),
-        );
-        inner.snapshot().into()
+        let snapshot = {
+            let mut inner = self.lock_inner();
+            inner.resolve(
+                &token.into(),
+                identification_complete,
+                crate::MonotonicTimestamp::new(now_ms),
+            );
+            inner.snapshot().into()
+        };
+        self.signal_battery_estimator_projection_changed();
+        snapshot
     }
 
     /// Computes the complete Rust-owned admission candidate from retained evidence.

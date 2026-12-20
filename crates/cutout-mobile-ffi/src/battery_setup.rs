@@ -173,10 +173,13 @@ impl CutoutSessionStateHandle {
             revision: 0,
             draft: None,
         });
-        self.lock_inner()
+        let applied = self
+            .lock_inner()
             .apply_battery_setup(&token, saved)
             .map(Into::into)
-            .ok_or(MobileBatterySetupError::Stale)
+            .ok_or(MobileBatterySetupError::Stale)?;
+        self.signal_battery_estimator_projection_changed();
+        Ok(applied)
     }
 
     /// In-memory projection only, including new controller and BMS evidence.
@@ -261,9 +264,12 @@ impl CutoutSessionStateHandle {
         } else {
             return Err(MobileBatterySetupError::Storage);
         };
-        self.lock_inner()
+        let applied = self
+            .lock_inner()
             .apply_battery_setup(token, saved)
             .map(Into::into)
-            .ok_or(MobileBatterySetupError::Stale)
+            .ok_or(MobileBatterySetupError::Stale)?;
+        self.signal_battery_estimator_projection_changed();
+        Ok(applied)
     }
 }

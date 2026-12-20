@@ -73,8 +73,9 @@ protocol CutoutSessionDriving: AnyObject {
     func resetTripMeterForNewRide(token: ConnectionAttemptToken) -> Bool
 
     func observeBatteryEstimatorProjection(
-        after snapshot: MobileBatteryEstimatorProjectionSnapshotDto?
-    ) async -> MobileBatteryEstimatorProjectionSnapshotDto
+        after snapshot: MobileBatteryEstimatorProjectionSnapshotDto?,
+        using observer: MobileBatteryEstimatorObserver
+    ) async -> MobileBatteryEstimatorProjectionSnapshotDto?
     func batteryEstimatorPreferences() -> MobileBatteryEstimatorPreferencesDto?
     func syncBatteryEstimator(deviceIdentity: String) throws
     func saveBatteryEstimatorPreferences(
@@ -100,14 +101,19 @@ protocol CutoutSessionDriving: AnyObject {
 
 extension CutoutSessionDriving {
     func observeBatteryEstimatorProjection(
-        after snapshot: MobileBatteryEstimatorProjectionSnapshotDto?
-    ) async -> MobileBatteryEstimatorProjectionSnapshotDto {
-        await rideSessionStateHandle.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: snapshot?.generation,
-            afterSummaryRevision: snapshot?.summaryRevision,
-            afterDetailsRevision: snapshot?.detailsRevision,
-            nowMs: now().rawValue
-        )
+        after snapshot: MobileBatteryEstimatorProjectionSnapshotDto?,
+        using observer: MobileBatteryEstimatorObserver
+    ) async -> MobileBatteryEstimatorProjectionSnapshotDto? {
+        await withTaskCancellationHandler {
+            await observer.next(
+                afterGeneration: snapshot?.generation,
+                afterSummaryRevision: snapshot?.summaryRevision,
+                afterDetailsRevision: snapshot?.detailsRevision,
+                nowMs: now().rawValue
+            )
+        } onCancel: {
+            observer.cancel()
+        }
     }
 }
 

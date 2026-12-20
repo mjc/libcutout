@@ -97,6 +97,7 @@ final class CutoutAppModel {
     @ObservationIgnored private var batteryEstimatorSyncedToken: ConnectionAttemptToken?
     @ObservationIgnored private var batteryEstimatorSyncTask: Task<Void, Never>?
     @ObservationIgnored private var batteryEstimatorObservationTask: Task<Void, Never>?
+    @ObservationIgnored private var batteryEstimatorObserver: MobileBatteryEstimatorObserver?
     @ObservationIgnored private var batteryEstimatorObservationHandle: ObjectIdentifier?
     @ObservationIgnored private var batteryEstimatorObservationGeneration: UInt64 = 0
     @ObservationIgnored private var batteryEstimatorSyncGeneration: UInt64 = 0
@@ -640,6 +641,8 @@ final class CutoutAppModel {
         batteryEstimatorMutationGeneration &+= 1
         batteryEstimatorSyncTask?.cancel()
         batteryEstimatorSyncTask = nil
+        batteryEstimatorObserver?.cancel()
+        batteryEstimatorObserver = nil
         batteryEstimatorObservationTask?.cancel()
         batteryEstimatorObservationTask = nil
         batteryEstimatorObservationHandle = nil
@@ -703,26 +706,46 @@ final class CutoutAppModel {
                 || batteryEstimatorObservationTask == nil
         else { return }
 
+        batteryEstimatorObserver?.cancel()
+        batteryEstimatorObserver = nil
         batteryEstimatorObservationTask?.cancel()
         batteryEstimatorObservationGeneration &+= 1
         let generation = batteryEstimatorObservationGeneration
+        let observer = driver.rideSessionStateHandle.createBatteryEstimatorObserver()
+        batteryEstimatorObserver = observer
         batteryEstimatorObservationHandle = handleIdentifier
-        batteryEstimatorObservationTask = Task { @MainActor [weak self, driver] in
+        batteryEstimatorObservationTask = Task { @MainActor [weak self, driver, observer] in
+            defer { observer.cancel() }
             var cursor: MobileBatteryEstimatorProjectionSnapshotDto?
             while !Task.isCancelled {
-                let snapshot = await driver.observeBatteryEstimatorProjection(after: cursor)
+                guard let snapshot = await driver.observeBatteryEstimatorProjection(after: cursor, using: observer)
+                else { return }
                 guard let self, !Task.isCancelled,
                     self.batteryEstimatorObservationGeneration == generation,
                     self.batteryEstimatorObservationHandle == handleIdentifier
                 else { return }
-                let generationChanged = cursor?.generation != snapshot.generation
-                if generationChanged || cursor?.summaryRevision != snapshot.summaryRevision {
+                let generationChanged: Bool
+                if let previous = cursor {
+                    if snapshot.generation < previous.generation {
+                        continue
+                    }
+                    generationChanged = snapshot.generation > previous.generation
+                } else {
+                    generationChanged = true
+                }
+                let summaryAdvanced =
+                    generationChanged || snapshot.summaryRevision > (cursor?.summaryRevision ?? 0)
+                let detailsAdvanced =
+                    generationChanged || snapshot.detailsRevision > (cursor?.detailsRevision ?? 0)
+                if summaryAdvanced {
                     self.batteryEstimatorSummary = snapshot.summary
                 }
-                if generationChanged || cursor?.detailsRevision != snapshot.detailsRevision {
+                if detailsAdvanced {
                     self.batteryEstimatorDetails = snapshot.details
                 }
-                cursor = snapshot
+                if summaryAdvanced || detailsAdvanced {
+                    cursor = snapshot
+                }
             }
         }
     }
@@ -1822,6 +1845,7 @@ final class CutoutAppModel {
 
     isolated deinit {
         demoDriver?.stop()
+        batteryEstimatorObserver?.cancel()
         batteryEstimatorObservationTask?.cancel()
         batteryEstimatorSyncTask?.cancel()
         rideMapRestoreTask?.cancel()

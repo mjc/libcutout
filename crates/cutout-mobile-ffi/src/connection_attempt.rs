@@ -165,14 +165,20 @@ impl CutoutSessionStateHandle {
         now_ms: u64,
         jitter_permille: u16,
     ) -> MobileConnectionRetryDecisionDto {
-        let mut inner = self.lock_inner();
-        inner
-            .request_retry(
-                &token.into(),
-                MonotonicTimestamp::new(now_ms),
-                jitter_permille,
-            )
-            .into()
+        let decision: MobileConnectionRetryDecisionDto = {
+            let mut inner = self.lock_inner();
+            inner
+                .request_retry(
+                    &token.into(),
+                    MonotonicTimestamp::new(now_ms),
+                    jitter_permille,
+                )
+                .into()
+        };
+        if !matches!(decision, MobileConnectionRetryDecisionDto::Rejected) {
+            self.signal_battery_estimator_projection_changed();
+        }
+        decision
     }
 
     /// Admits a timer only after its Rust-owned monotonic deadline.
@@ -181,12 +187,14 @@ impl CutoutSessionStateHandle {
         token: u64,
         now_ms: u64,
     ) -> Option<MobileConnectionAttemptSnapshotDto> {
-        let mut inner = self.lock_inner();
-        let admitted = inner.admit_retry(
-            cutout_core::ConnectionRetryToken::new(token),
-            MonotonicTimestamp::new(now_ms),
-        );
-        let snapshot = admitted.map(|_| inner.session_state().connection.snapshot().into());
+        let snapshot = {
+            let mut inner = self.lock_inner();
+            let admitted = inner.admit_retry(
+                cutout_core::ConnectionRetryToken::new(token),
+                MonotonicTimestamp::new(now_ms),
+            );
+            admitted.map(|_| inner.session_state().connection.snapshot().into())
+        };
         if snapshot.is_some() {
             self.signal_battery_estimator_projection_changed();
         }
@@ -212,9 +220,11 @@ impl CutoutSessionStateHandle {
         &self,
         token: MobileConnectionAttemptTokenDto,
     ) -> MobileConnectionAttemptSnapshotDto {
-        let mut inner = self.lock_inner();
-        inner.connected(&token.into());
-        let snapshot = inner.session_state().connection.snapshot().into();
+        let snapshot = {
+            let mut inner = self.lock_inner();
+            inner.connected(&token.into());
+            inner.session_state().connection.snapshot().into()
+        };
         self.signal_battery_estimator_projection_changed();
         snapshot
     }
@@ -224,9 +234,11 @@ impl CutoutSessionStateHandle {
         &self,
         token: MobileConnectionAttemptTokenDto,
     ) -> MobileConnectionAttemptSnapshotDto {
-        let mut inner = self.lock_inner();
-        inner.link_down(&token.into());
-        let snapshot = inner.session_state().connection.snapshot().into();
+        let snapshot = {
+            let mut inner = self.lock_inner();
+            inner.link_down(&token.into());
+            inner.session_state().connection.snapshot().into()
+        };
         self.signal_battery_estimator_projection_changed();
         snapshot
     }
@@ -238,9 +250,11 @@ impl CutoutSessionStateHandle {
         now_ms: u64,
     ) -> MobileConnectionAttemptSnapshotDto {
         self.clear_bms_snapshot();
-        let mut inner = self.lock_inner();
-        inner.begin_attempt(platform_identifier, MonotonicTimestamp::new(now_ms));
-        let snapshot = inner.session_state().connection.snapshot().into();
+        let snapshot = {
+            let mut inner = self.lock_inner();
+            inner.begin_attempt(platform_identifier, MonotonicTimestamp::new(now_ms));
+            inner.session_state().connection.snapshot().into()
+        };
         self.signal_battery_estimator_projection_changed();
         snapshot
     }
@@ -419,9 +433,11 @@ impl CutoutSessionStateHandle {
         token: MobileConnectionAttemptTokenDto,
         now_ms: u64,
     ) -> MobileConnectionAttemptSnapshotDto {
-        let mut inner = self.lock_inner();
-        inner.expire_attempt(&token.into(), MonotonicTimestamp::new(now_ms));
-        let snapshot = inner.session_state().connection.snapshot().into();
+        let snapshot = {
+            let mut inner = self.lock_inner();
+            inner.expire_attempt(&token.into(), MonotonicTimestamp::new(now_ms));
+            inner.session_state().connection.snapshot().into()
+        };
         self.signal_battery_estimator_projection_changed();
         snapshot
     }
@@ -429,9 +445,11 @@ impl CutoutSessionStateHandle {
     /// Invalidates before native cancellation so queued consumers reject old work.
     pub fn disconnect_connection_attempt(&self) -> MobileConnectionAttemptSnapshotDto {
         self.clear_bms_snapshot();
-        let mut inner = self.lock_inner();
-        inner.disconnect();
-        let snapshot = inner.session_state().connection.snapshot().into();
+        let snapshot = {
+            let mut inner = self.lock_inner();
+            inner.disconnect();
+            inner.session_state().connection.snapshot().into()
+        };
         self.signal_battery_estimator_projection_changed();
         snapshot
     }
@@ -441,9 +459,11 @@ impl CutoutSessionStateHandle {
         &self,
         token: MobileConnectionAttemptTokenDto,
     ) -> MobileConnectionAttemptSnapshotDto {
-        let mut inner = self.lock_inner();
-        inner.transport_failed(&token.into());
-        let snapshot = inner.session_state().connection.snapshot().into();
+        let snapshot = {
+            let mut inner = self.lock_inner();
+            inner.transport_failed(&token.into());
+            inner.session_state().connection.snapshot().into()
+        };
         self.signal_battery_estimator_projection_changed();
         snapshot
     }

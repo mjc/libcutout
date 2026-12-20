@@ -104,14 +104,11 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         }
 
         let session = CutoutSessionStateHandle.withDatabase(database: database)
+        let observer = session.createBatteryEstimatorObserver()
+        defer { observer.cancel() }
 
         // Unconnected session is ineligible and reports unsupported statuses.
-        let initialSnapshot = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: nil,
-            afterSummaryRevision: nil,
-            afterDetailsRevision: nil,
-            nowMs: 0
-        )
+        let initialSnapshot = try await requireNext(observer, nowMs: 0)
         let initialProjection = initialSnapshot.summary
         XCTAssertFalse(initialProjection.eligibility.showInSettings)
         XCTAssertEqual(initialProjection.eligibility.maxSupportedTier, .ineligible)
@@ -136,12 +133,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 100
         )
-        let ineligibleProjection = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: nil,
-            afterSummaryRevision: nil,
-            afterDetailsRevision: nil,
-            nowMs: 100
-        ).summary
+        let ineligibleProjection = try await requireNext(observer, nowMs: 100).summary
         XCTAssertFalse(ineligibleProjection.eligibility.showInSettings)
         XCTAssertEqual(ineligibleProjection.eligibility.maxSupportedTier, .ineligible)
         XCTAssertEqual(ineligibleProjection.esrStatus, .unsupported)
@@ -153,12 +145,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             profile: makeVescProfile(reportsBatteryCurrent: true, includeChargeProfile: true),
             atMs: 200
         )
-        let eligibleSnapshot = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: nil,
-            afterSummaryRevision: nil,
-            afterDetailsRevision: nil,
-            nowMs: 200
-        )
+        let eligibleSnapshot = try await requireNext(observer, nowMs: 200)
         XCTAssertTrue(eligibleSnapshot.summary.eligibility.showInSettings)
 
         let defaultSessionPrefs = session.deviceBatteryEstimatorPreferences()
@@ -173,12 +160,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 300
         )
-        let inactiveSnapshot = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: nil,
-            afterSummaryRevision: nil,
-            afterDetailsRevision: nil,
-            nowMs: 300
-        )
+        let inactiveSnapshot = try await requireNext(observer, nowMs: 300)
         let inactiveProjection = inactiveSnapshot.summary
         XCTAssertFalse(inactiveProjection.enabled)
         XCTAssertFalse(inactiveProjection.active)
@@ -197,12 +179,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             updatedAtMs: 0
         )
         session.applyDeviceBatteryEstimatorPreferences(preferences: enabledPrefs)
-        let afterApply = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: inactiveSnapshot.generation,
-            afterSummaryRevision: inactiveSnapshot.summaryRevision,
-            afterDetailsRevision: inactiveSnapshot.detailsRevision,
-            nowMs: 300
-        )
+        let afterApply = try await requireNext(observer, after: inactiveSnapshot, nowMs: 300)
         let afterApplySummary = afterApply.summary
         XCTAssertTrue(afterApplySummary.enabled)
         XCTAssertEqual(afterApplySummary.activeMode, .coulomb)
@@ -216,12 +193,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 400
         )
-        let activeSnapshot = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: afterApply.generation,
-            afterSummaryRevision: afterApply.summaryRevision,
-            afterDetailsRevision: afterApply.detailsRevision,
-            nowMs: 400
-        )
+        let activeSnapshot = try await requireNext(observer, after: afterApply, nowMs: 400)
         let activeProjection = activeSnapshot.summary
         XCTAssertTrue(activeProjection.enabled)
         XCTAssertTrue(activeProjection.active)
@@ -231,12 +203,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         XCTAssertEqual(activeProjection.ocvStatus, .learning)
 
         // Stale telemetry pauses all active subsystems.
-        let staleSnapshot = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: activeSnapshot.generation,
-            afterSummaryRevision: activeSnapshot.summaryRevision,
-            afterDetailsRevision: activeSnapshot.detailsRevision,
-            nowMs: 2_401
-        )
+        let staleSnapshot = try await requireNext(observer, after: activeSnapshot, nowMs: 2_401)
         let staleProjection = staleSnapshot.summary
         XCTAssertEqual(staleProjection.esrStatus, .paused)
         XCTAssertEqual(staleProjection.coulombStatus, .paused)
@@ -249,12 +216,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             updatedAtMs: 1_700_000_006_000
         )
         session.resetDeviceBatteryEstimator()
-        let resetSnapshot = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: nil,
-            afterSummaryRevision: nil,
-            afterDetailsRevision: nil,
-            nowMs: 2_401
-        )
+        let resetSnapshot = try await requireNext(observer, nowMs: 2_401)
 
         let persistedPrefs = MobileBatteryEstimatorPreferencesDto(
             enabled: true,
@@ -272,12 +234,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         try session.syncDeviceBatteryEstimatorFromDatabase(
             deviceIdentity: "vesc-with-i"
         )
-        let syncedSnapshot = await session.observeDeviceBatteryEstimatorProjection(
-            afterGeneration: resetSnapshot.generation,
-            afterSummaryRevision: resetSnapshot.summaryRevision,
-            afterDetailsRevision: resetSnapshot.detailsRevision,
-            nowMs: 2_401
-        )
+        let syncedSnapshot = try await requireNext(observer, after: resetSnapshot, nowMs: 2_401)
         let synced = syncedSnapshot.summary
         XCTAssertTrue(synced.enabled)
         XCTAssertEqual(synced.activeMode, .coulomb)
@@ -309,6 +266,91 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         ) { error in
             XCTAssertEqual(error as? MobileRideDatabaseError, .StorageFailure)
         }
+    }
+
+    func testObserveDeviceBatteryEstimatorProjectionCancellationAndReplacementFencing() async throws {
+        let session = CutoutSessionStateHandle()
+        let observer = session.createBatteryEstimatorObserver()
+        let initial = try await requireNext(observer, nowMs: 0)
+
+        let cancelledObserver = session.createBatteryEstimatorObserver()
+        let pending = Task {
+            await withTaskCancellationHandler {
+                await cancelledObserver.next(
+                    afterGeneration: initial.generation,
+                    afterSummaryRevision: initial.summaryRevision,
+                    afterDetailsRevision: initial.detailsRevision,
+                    nowMs: 0
+                )
+            } onCancel: {
+                cancelledObserver.cancel()
+            }
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        pending.cancel()
+        let cancelledResult = await pending.value
+        XCTAssertNil(cancelledResult)
+
+        // Calling next() on a cancelled observer returns nil immediately.
+        let afterCancel = await cancelledObserver.next(
+            afterGeneration: nil,
+            afterSummaryRevision: nil,
+            afterDetailsRevision: nil,
+            nowMs: 0
+        )
+        XCTAssertNil(afterCancel)
+
+        let prefs = session.deviceBatteryEstimatorPreferences()
+        session.applyDeviceBatteryEstimatorPreferences(
+            preferences: MobileBatteryEstimatorPreferencesDto(
+                enabled: true,
+                mode: .voltage,
+                chemistryOverride: prefs.chemistryOverride,
+                esrOverrideMilliohms: prefs.esrOverrideMilliohms,
+                ocvLearningEnabled: prefs.ocvLearningEnabled,
+                updatedAtMs: 0
+            )
+        )
+        session.applyDeviceBatteryEstimatorPreferences(
+            preferences: MobileBatteryEstimatorPreferencesDto(
+                enabled: true,
+                mode: .esr,
+                chemistryOverride: prefs.chemistryOverride,
+                esrOverrideMilliohms: prefs.esrOverrideMilliohms,
+                ocvLearningEnabled: prefs.ocvLearningEnabled,
+                updatedAtMs: 0
+            )
+        )
+
+        let coalesced = try await requireNext(observer, after: initial, nowMs: 0)
+        XCTAssertTrue(coalesced.summary.enabled)
+        XCTAssertEqual(coalesced.summary.activeMode, .esr)
+        XCTAssertEqual(coalesced.summaryRevision, initial.summaryRevision + 1)
+        XCTAssertEqual(coalesced.detailsRevision, initial.detailsRevision)
+
+        let first = session.beginConnectionAttempt(platformIdentifier: "alpha", nowMs: 10)
+        let second = session.beginConnectionAttempt(platformIdentifier: "beta", nowMs: 20)
+        XCTAssertNotEqual(first.generation, second.generation)
+
+        let replaced = try await requireNext(observer, after: coalesced, nowMs: 20)
+        XCTAssertEqual(replaced.generation, second.generation)
+        XCTAssertEqual(replaced.summaryRevision, 1)
+        XCTAssertEqual(replaced.detailsRevision, 1)
+        observer.cancel()
+    }
+
+    private func requireNext(
+        _ observer: MobileBatteryEstimatorObserver,
+        after snapshot: MobileBatteryEstimatorProjectionSnapshotDto? = nil,
+        nowMs: UInt64
+    ) async throws -> MobileBatteryEstimatorProjectionSnapshotDto {
+        let next = await observer.next(
+            afterGeneration: snapshot?.generation,
+            afterSummaryRevision: snapshot?.summaryRevision,
+            afterDetailsRevision: snapshot?.detailsRevision,
+            nowMs: nowMs
+        )
+        return try XCTUnwrap(next)
     }
 
     private func openTempDatabase(label: String) throws -> (URL, RideDatabaseHandle) {

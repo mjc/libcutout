@@ -39,6 +39,7 @@ import uniffi.cutout_mobile_ffi.DeviceConnectionIntentDto
 import uniffi.cutout_mobile_ffi.DiscoveryCandidate
 import uniffi.cutout_mobile_ffi.MobileApplicationQueryWriteDto
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorObserver
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
@@ -128,6 +129,7 @@ class AndroidBleClient(
         val token: MobileConnectionAttemptTokenDto,
         val callback: (MobileBatteryEstimatorProjectionSnapshotDto) -> Unit,
         val active: AtomicBoolean = AtomicBoolean(true),
+        @Volatile var observer: MobileBatteryEstimatorObserver? = null,
         @Volatile var job: Job? = null,
     )
     private val batteryEstimatorObserverScope = CoroutineScope(
@@ -266,22 +268,27 @@ class AndroidBleClient(
         val id = batteryEstimatorObservationIds.incrementAndGet()
         val observation = BatteryEstimatorObservation(token, callback)
         val accepted = postOnOwner {
-            if (!state.connectionAttemptIsCurrent(token)) {
+            if (!observation.active.get() || !state.connectionAttemptIsCurrent(token)) {
                 observation.active.set(false)
                 return@postOnOwner
             }
+            val observer = state.createBatteryEstimatorObserver()
+            observation.observer = observer
             batteryEstimatorObservations[id] = observation
             observation.job = batteryEstimatorObserverScope.launch {
                 var cursor: MobileBatteryEstimatorProjectionSnapshotDto? = null
                 try {
                     while (isActive && observation.active.get()) {
-                        val snapshot = state.observeDeviceBatteryEstimatorProjection(
+                        val snapshot = observer.next(
                             afterGeneration = cursor?.generation,
                             afterSummaryRevision = cursor?.summaryRevision,
                             afterDetailsRevision = cursor?.detailsRevision,
                             nowMs = now(),
-                        )
-                        if (!observation.active.get() || !state.connectionAttemptIsCurrent(token)) {
+                        ) ?: break
+                        if (!observation.active.get() ||
+                            !state.connectionAttemptIsCurrent(token) ||
+                            snapshot.generation != token.generation
+                        ) {
                             break
                         }
                         cursor = snapshot
@@ -296,6 +303,7 @@ class AndroidBleClient(
                         Log.w("CutoutBle", "Battery estimator observation ended", error)
                     }
                 } finally {
+                    observer.cancel()
                     observation.active.set(false)
                     owner.post { batteryEstimatorObservations.remove(id) }
                 }
@@ -304,8 +312,12 @@ class AndroidBleClient(
         if (!accepted) observation.active.set(false)
         return AutoCloseable {
             if (observation.active.compareAndSet(true, false)) {
+                observation.observer?.cancel()
                 postOnOwner {
-                    batteryEstimatorObservations.remove(id)?.job?.cancel()
+                    batteryEstimatorObservations.remove(id)?.let {
+                        it.observer?.cancel()
+                        it.job?.cancel()
+                    }
                 }
             }
         }
@@ -315,6 +327,7 @@ class AndroidBleClient(
         val cancelled = batteryEstimatorObservations.filterValues { token == null || it.token == token }
         cancelled.forEach { (id, observation) ->
             observation.active.set(false)
+            observation.observer?.cancel()
             observation.job?.cancel()
             batteryEstimatorObservations.remove(id)
         }

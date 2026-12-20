@@ -718,12 +718,12 @@ impl BatteryEstimatorProjectionRevisionState {
     }
 }
 
-fn battery_estimator_telemetry_is_stale(
+fn battery_estimator_freshness(
     telemetry: Option<TelemetrySnapshotDto>,
     now_ms: u64,
-) -> bool {
+) -> (bool, Option<u64>) {
     let Some(telemetry) = telemetry else {
-        return true;
+        return (true, None);
     };
     let fallback_at = telemetry.at_ms.map(|timestamp| timestamp.milliseconds);
     let voltage_at = telemetry
@@ -734,9 +734,29 @@ fn battery_estimator_telemetry_is_stale(
         .battery_current_observed_at_ms
         .map(|timestamp| timestamp.milliseconds)
         .or(fallback_at);
-    !telemetry_sample_is_fresh(voltage_at, now_ms) || !telemetry_sample_is_fresh(current_at, now_ms)
+    let is_stale = !telemetry_sample_is_fresh(voltage_at, now_ms)
+        || !telemetry_sample_is_fresh(current_at, now_ms);
+    if is_stale {
+        return (true, None);
+    }
+    let next_stale_at_ms = voltage_at.zip(current_at).map(|(voltage_at, current_at)| {
+        voltage_at
+            .min(current_at)
+            .saturating_add(cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS)
+            .saturating_add(1)
+    });
+    (false, next_stale_at_ms)
 }
 
+#[cfg(test)]
+fn battery_estimator_telemetry_is_stale(
+    telemetry: Option<TelemetrySnapshotDto>,
+    now_ms: u64,
+) -> bool {
+    battery_estimator_freshness(telemetry, now_ms).0
+}
+
+#[cfg(test)]
 fn battery_estimator_next_stale_at_ms(telemetry: Option<TelemetrySnapshotDto>) -> Option<u64> {
     let telemetry = telemetry?;
     let fallback_at = telemetry.at_ms.map(|timestamp| timestamp.milliseconds);
@@ -970,63 +990,59 @@ impl RideDatabaseHandle {
     }
 }
 
+/// Cancellable observer for revisioned battery estimator projections from one session handle.
+#[derive(Debug, uniffi::Object)]
+pub struct MobileBatteryEstimatorObserver {
+    session: std::sync::Arc<CutoutSessionStateHandle>,
+    cancel: tokio::sync::watch::Sender<bool>,
+}
+
 #[uniffi::export(async_runtime = "tokio")]
-impl CutoutSessionStateHandle {
-    /// Waits for a changed latest projection, returning an initial snapshot immediately.
+impl MobileBatteryEstimatorObserver {
+    /// Cancels any active wait immediately and prevents further snapshots. Idempotent.
+    pub fn cancel(&self) {
+        self.cancel.send_replace(true);
+    }
+
+    /// Waits for the initial snapshot (when cursor fields are omitted) or the next changed
+    /// latest snapshot. Returns `None` once [`Self::cancel`] has been called.
     ///
-    /// The watch is bounded and coalesces intermediate revisions. Passing the last returned
-    /// generation and both revisions blocks until the latest projection changes. Rust also wakes
-    /// the observer when the newest required telemetry sample crosses its freshness deadline.
-    pub async fn observe_device_battery_estimator_projection(
+    /// The watch is bounded and coalesces intermediate revisions. Rust also wakes the observer
+    /// when the newest required telemetry sample crosses its freshness deadline.
+    pub async fn next(
         &self,
         after_generation: Option<u64>,
         after_summary_revision: Option<u64>,
         after_details_revision: Option<u64>,
         now_ms: u64,
-    ) -> MobileBatteryEstimatorProjectionSnapshotDto {
-        let mut changes = self.battery_estimator_projection_changes.subscribe();
-        let observation_started = Instant::now();
-        let Some((generation, summary_revision, details_revision)) = after_generation
-            .zip(after_summary_revision)
-            .zip(after_details_revision)
-            .map(|((generation, summary_revision), details_revision)| {
-                (generation, summary_revision, details_revision)
-            })
-        else {
-            return self.device_battery_estimator_projection_at(now_ms).0;
-        };
-
-        loop {
-            let observer_now_ms = now_ms.saturating_add(
-                u64::try_from(observation_started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            );
-            let (snapshot, telemetry) =
-                self.device_battery_estimator_projection_at(observer_now_ms);
-            if snapshot.generation != generation
-                || snapshot.summary_revision != summary_revision
-                || snapshot.details_revision != details_revision
-            {
-                return snapshot;
-            }
-
-            let next_stale_at_ms = battery_estimator_next_stale_at_ms(telemetry);
-            if let Some(deadline) = next_stale_at_ms
-                && deadline > observer_now_ms
-            {
-                tokio::select! {
-                    changed = changes.changed() => {
-                        if changed.is_err() {
-                            return snapshot;
-                        }
-                    }
-                    () = tokio::time::sleep(Duration::from_millis(deadline - observer_now_ms)) => {}
-                }
-            } else {
-                if changes.changed().await.is_err() {
-                    return snapshot;
-                }
-            }
+    ) -> Option<MobileBatteryEstimatorProjectionSnapshotDto> {
+        let mut cancelled = self.cancel.subscribe();
+        if *cancelled.borrow() {
+            return None;
         }
+        self.session
+            .observe_device_battery_estimator_projection_until_cancelled(
+                after_generation,
+                after_summary_revision,
+                after_details_revision,
+                now_ms,
+                &mut cancelled,
+            )
+            .await
+    }
+}
+
+#[uniffi::export]
+impl CutoutSessionStateHandle {
+    /// Creates a cancellable observer for this session's battery estimator projection.
+    #[must_use]
+    pub fn create_battery_estimator_observer(
+        self: std::sync::Arc<Self>,
+    ) -> std::sync::Arc<MobileBatteryEstimatorObserver> {
+        std::sync::Arc::new(MobileBatteryEstimatorObserver {
+            session: self,
+            cancel: tokio::sync::watch::channel(false).0,
+        })
     }
 
     /// Returns the battery estimator preferences currently applied to the in-memory session.
@@ -1183,21 +1199,108 @@ impl CutoutSessionStateHandle {
 }
 
 impl CutoutSessionStateHandle {
+    async fn observe_device_battery_estimator_projection_until_cancelled(
+        &self,
+        after_generation: Option<u64>,
+        after_summary_revision: Option<u64>,
+        after_details_revision: Option<u64>,
+        now_ms: u64,
+        cancelled: &mut tokio::sync::watch::Receiver<bool>,
+    ) -> Option<MobileBatteryEstimatorProjectionSnapshotDto> {
+        let mut changes = self.battery_estimator_projection_changes.subscribe();
+        let observation_started = Instant::now();
+        let Some((generation, summary_revision, details_revision)) = after_generation
+            .zip(after_summary_revision)
+            .zip(after_details_revision)
+            .map(|((generation, summary_revision), details_revision)| {
+                (generation, summary_revision, details_revision)
+            })
+        else {
+            return Some(self.device_battery_estimator_projection_at(now_ms).0);
+        };
+
+        loop {
+            if *cancelled.borrow() {
+                return None;
+            }
+            let observer_now_ms = now_ms.saturating_add(
+                u64::try_from(observation_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            );
+            let (snapshot, next_stale_at_ms) =
+                self.device_battery_estimator_projection_at(observer_now_ms);
+            if snapshot.generation != generation
+                || snapshot.summary_revision != summary_revision
+                || snapshot.details_revision != details_revision
+            {
+                return Some(snapshot);
+            }
+
+            if let Some(deadline) = next_stale_at_ms
+                && deadline > observer_now_ms
+            {
+                tokio::select! {
+                    stop = cancelled.changed() => {
+                        if stop.is_err() || *cancelled.borrow() {
+                            return None;
+                        }
+                    }
+                    changed = changes.changed() => {
+                        if changed.is_err() {
+                            return Some(snapshot);
+                        }
+                    }
+                    () = tokio::time::sleep(Duration::from_millis(deadline - observer_now_ms)) => {}
+                }
+            } else {
+                tokio::select! {
+                    stop = cancelled.changed() => {
+                        if stop.is_err() || *cancelled.borrow() {
+                            return None;
+                        }
+                    }
+                    changed = changes.changed() => {
+                        if changed.is_err() {
+                            return Some(snapshot);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    async fn observe_device_battery_estimator_projection(
+        &self,
+        after_generation: Option<u64>,
+        after_summary_revision: Option<u64>,
+        after_details_revision: Option<u64>,
+        now_ms: u64,
+    ) -> MobileBatteryEstimatorProjectionSnapshotDto {
+        let (_tx, mut rx) = tokio::sync::watch::channel(false);
+        self.observe_device_battery_estimator_projection_until_cancelled(
+            after_generation,
+            after_summary_revision,
+            after_details_revision,
+            now_ms,
+            &mut rx,
+        )
+        .await
+        .expect("uncancelled test observer returns a snapshot")
+    }
+
     fn device_battery_estimator_projection_at(
         &self,
         now_ms: u64,
-    ) -> (
-        MobileBatteryEstimatorProjectionSnapshotDto,
-        Option<TelemetrySnapshotDto>,
-    ) {
+    ) -> (MobileBatteryEstimatorProjectionSnapshotDto, Option<u64>) {
         let session = self.lock_inner();
         let generation = session.session_state().connection.snapshot().generation;
         let projection = session.battery_estimator_projection();
         let needs_pack_review = session.battery_estimator_needs_pack_review();
         let telemetry = session.telemetry_snapshot();
+        let (is_stale, next_stale_at_ms) = battery_estimator_freshness(telemetry, now_ms);
         let projection = BatteryEstimatorProjectionView::from_projection(
             &projection,
-            battery_estimator_telemetry_is_stale(telemetry, now_ms),
+            is_stale,
             needs_pack_review,
         );
         let snapshot = self
@@ -1206,7 +1309,7 @@ impl CutoutSessionStateHandle {
             .unwrap_or_else(PoisonError::into_inner)
             .observe(generation, projection);
         drop(session);
-        (snapshot, telemetry)
+        (snapshot, next_stale_at_ms)
     }
 
     fn apply_and_restore_battery_estimator(
@@ -1527,6 +1630,411 @@ mod tests {
         assert_eq!(
             stale.summary.esr_status,
             MobileBatteryEstimatorSubsystemStatusDto::Paused
+        );
+    }
+
+    #[tokio::test]
+    async fn projection_observer_cancellation_does_not_lose_subsequent_updates() {
+        let session = CutoutSessionStateHandle::new();
+        let observer = Arc::clone(&session).create_battery_estimator_observer();
+        let initial = observer
+            .next(None, None, None, 0)
+            .await
+            .expect("initial snapshot");
+
+        let cancelled = Arc::clone(&session).create_battery_estimator_observer();
+        let cancel_handle = Arc::clone(&cancelled);
+        let waiter = tokio::spawn(async move {
+            cancelled
+                .next(
+                    Some(initial.generation),
+                    Some(initial.summary_revision),
+                    Some(initial.details_revision),
+                    0,
+                )
+                .await
+        });
+        tokio::task::yield_now().await;
+        cancel_handle.cancel();
+        let cancelled_result = tokio::time::timeout(Duration::from_millis(100), waiter)
+            .await
+            .expect("explicit cancel wakes pending observer")
+            .expect("observer task joins");
+        assert!(cancelled_result.is_none());
+        assert!(cancel_handle.next(None, None, None, 0).await.is_none());
+
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(20),
+            observer.next(
+                Some(initial.generation),
+                Some(initial.summary_revision),
+                Some(initial.details_revision),
+                0,
+            ),
+        )
+        .await;
+        assert!(dropped.is_err(), "unchanged observer must stay pending");
+
+        let prefs = MobileBatteryEstimatorPreferencesDto {
+            enabled: true,
+            mode: MobileBatteryEstimatorModeDto::Voltage,
+            ..session.device_battery_estimator_preferences()
+        };
+        session.apply_device_battery_estimator_preferences(prefs);
+
+        let next = tokio::time::timeout(
+            Duration::from_millis(100),
+            observer.next(
+                Some(initial.generation),
+                Some(initial.summary_revision),
+                Some(initial.details_revision),
+                0,
+            ),
+        )
+        .await
+        .expect("subsequent observer receives update after prior future is dropped")
+        .expect("uncancelled observer returns snapshot");
+        assert!(next.summary.enabled);
+        assert_eq!(
+            next.summary.active_mode,
+            MobileBatteryEstimatorModeDto::Voltage
+        );
+        assert_eq!(next.summary_revision, initial.summary_revision + 1);
+        assert_eq!(next.details_revision, initial.details_revision);
+    }
+
+    #[tokio::test]
+    async fn projection_observer_wakes_on_profile_resolve_and_battery_setup_changes() {
+        let session = CutoutSessionStateHandle::new_demo_in_memory();
+
+        let token = session
+            .begin_connection_attempt("vesc-observer".to_owned(), 1)
+            .token
+            .unwrap();
+        let initial = session
+            .observe_device_battery_estimator_projection(None, None, None, 1)
+            .await;
+        assert!(!initial.summary.eligibility.show_in_settings);
+
+        session.connection_link_established(token.clone());
+        let profile = crate::VescBoardProfile {
+            motor_pole_pairs: 15,
+            gear_ratio_milli: 1_000,
+            wheel_circumference: crate::Distance { value: 2_100 },
+            battery_type: crate::VescBatteryType::LiIon,
+            battery_cells: 20,
+            battery_parallel_cells: 4,
+            battery_cell_model: crate::VescBatteryCellModel::Unknown,
+            charge_profile: Some(crate::MobileChargeProfileDto {
+                session_id: 1,
+                profile_id: 1,
+                capacity_milliamp_hours: 15_000,
+                capacity_source: crate::MobileChargeCapacitySourceDto::HardwareMeasured,
+                verification: crate::MobileVerificationStatusDto::HardwareVerified,
+                charge_flow_verification: crate::MobileVerificationStatusDto::HardwareVerified,
+            }),
+            reports_battery_current: true,
+        };
+        assert!(session.configure_connection_vesc_profile(token.clone(), profile));
+        session.observe_connection_notification(
+            token.clone(),
+            vec![
+                2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115,
+                104, 0, 38, 208, 3,
+            ],
+        );
+
+        let waiter_session = Arc::clone(&session);
+        let resolve_waiter = tokio::spawn(async move {
+            waiter_session
+                .observe_device_battery_estimator_projection(
+                    Some(initial.generation),
+                    Some(initial.summary_revision),
+                    Some(initial.details_revision),
+                    2,
+                )
+                .await
+        });
+        tokio::task::yield_now().await;
+        session.resolve_device_session(token.clone(), false, 2);
+
+        let resolved = tokio::time::timeout(Duration::from_millis(250), resolve_waiter)
+            .await
+            .expect("resolve_device_session wakes pending observer")
+            .expect("observer task joins");
+        assert!(resolved.summary.eligibility.show_in_settings);
+        assert_eq!(resolved.generation, token.generation);
+
+        session
+            .ingest_device_session(
+                token.clone(),
+                MobileSessionInputDto {
+                    service: Vec::new(),
+                    kind: crate::MobileSessionInputKindDto::LinkUp,
+                    monotonic_ms: crate::MobileMonotonicMillisDto { milliseconds: 3 },
+                    max_write_len: None,
+                    channel: Vec::new(),
+                    bytes: Vec::new(),
+                },
+            )
+            .expect("linked VESC accepts link-up");
+        // Fresh zero motor speed marks the vehicle stopped so battery setup edits are admitted.
+        session
+            .ingest_device_session(
+                token.clone(),
+                MobileSessionInputDto {
+                    service: Vec::new(),
+                    kind: crate::MobileSessionInputKindDto::Notification,
+                    monotonic_ms: crate::MobileMonotonicMillisDto { milliseconds: 4 },
+                    max_write_len: None,
+                    channel: cutout_protocols::VESC_NOTIFY_CHANNEL.as_bytes().to_vec(),
+                    bytes: vec![2, 9, 50, 0, 0, 0, 128, 0, 0, 0, 0, 16, 181, 3],
+                },
+            )
+            .expect("stationary speed frame accepted");
+
+        // Enable estimator with a chemistry override so saving rider Wh changes derived capacity
+        // / pack eligibility or fingerprint and wakes the observer.
+        let mut prefs = session.device_battery_estimator_preferences();
+        prefs.enabled = true;
+        prefs.chemistry_override = Some(MobileBatteryEstimatorChemistryDto::Unknown);
+        session.apply_device_battery_estimator_preferences(prefs);
+        let after_enable = session
+            .observe_device_battery_estimator_projection(
+                Some(resolved.generation),
+                Some(resolved.summary_revision),
+                Some(resolved.details_revision),
+                4,
+            )
+            .await;
+
+        let setup_before = session
+            .connection_battery_setup(token.clone())
+            .expect("verified session has battery setup");
+        assert!(setup_before.can_edit);
+        let saved_setup = session
+            .save_connection_battery_setup(
+                token.clone(),
+                crate::MobileBatteryDraftDto {
+                    expected_revision: setup_before.revision,
+                    watt_hours: "900".to_owned(),
+                    amp_hours: String::new(),
+                    nominal_volts: String::new(),
+                    variant_id: None,
+                    confirm_conflict: false,
+                },
+            )
+            .expect("save battery setup succeeds");
+        assert_eq!(saved_setup.capacity_wh, Some(900));
+
+        // Resetting battery setup must also signal the observer when derived state changes.
+        let reset_waiter_session = Arc::clone(&session);
+        let reset_before = session
+            .observe_device_battery_estimator_projection(None, None, None, 4)
+            .await;
+        let reset_waiter = tokio::spawn(async move {
+            reset_waiter_session
+                .observe_device_battery_estimator_projection(
+                    Some(reset_before.generation),
+                    Some(reset_before.summary_revision),
+                    Some(reset_before.details_revision),
+                    4,
+                )
+                .await
+        });
+        tokio::task::yield_now().await;
+        let _ = session
+            .reset_connection_battery_setup(token, saved_setup.revision)
+            .expect("reset battery setup succeeds");
+        assert!(reset_before.summary_revision >= after_enable.summary_revision);
+        let _ = tokio::time::timeout(Duration::from_millis(50), reset_waiter).await;
+    }
+
+    #[tokio::test]
+    async fn projection_observer_coalesces_replacement_and_ignores_unchanged_signals() {
+        let session = CutoutSessionStateHandle::new();
+        let initial = session
+            .observe_device_battery_estimator_projection(None, None, None, 0)
+            .await;
+
+        // Signaling without any state mutation must not wake a pending observer.
+        let unchanged_session = Arc::clone(&session);
+        let unchanged = tokio::spawn(async move {
+            unchanged_session
+                .observe_device_battery_estimator_projection(
+                    Some(initial.generation),
+                    Some(initial.summary_revision),
+                    Some(initial.details_revision),
+                    0,
+                )
+                .await
+        });
+        tokio::task::yield_now().await;
+        session.signal_battery_estimator_projection_changed();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), unchanged)
+                .await
+                .is_err(),
+            "unchanged signal must not advance revisions or wake observer"
+        );
+
+        // Rapid A -> B -> disconnect coalesces to the disconnected latest generation.
+        let _a = session.begin_connection_attempt("wheel-a".to_owned(), 10);
+        let _b = session.begin_connection_attempt("wheel-b".to_owned(), 20);
+        let disconnected = session.disconnect_connection_attempt();
+
+        let latest = tokio::time::timeout(
+            Duration::from_millis(100),
+            session.observe_device_battery_estimator_projection(
+                Some(initial.generation),
+                Some(initial.summary_revision),
+                Some(initial.details_revision),
+                20,
+            ),
+        )
+        .await
+        .expect("coalesced replacement wakes observer immediately");
+        assert_eq!(latest.generation, disconnected.generation);
+        assert_eq!(latest.summary_revision, 1);
+        assert_eq!(latest.details_revision, 1);
+        assert!(!latest.summary.eligibility.show_in_settings);
+    }
+
+    #[tokio::test]
+    async fn projection_observer_preserves_lead_acid_policy_and_pauses_on_expiry() {
+        let session = CutoutSessionStateHandle::new();
+        let token = session
+            .begin_connection_attempt("lead-acid-wheel".to_owned(), 0)
+            .token
+            .unwrap();
+        session.connection_link_established(token.clone());
+        let profile = crate::VescBoardProfile {
+            motor_pole_pairs: 15,
+            gear_ratio_milli: 1_000,
+            wheel_circumference: crate::Distance { value: 2_100 },
+            battery_type: crate::VescBatteryType::LeadAcid,
+            battery_cells: 20,
+            battery_parallel_cells: 1,
+            battery_cell_model: crate::VescBatteryCellModel::Unknown,
+            charge_profile: Some(crate::MobileChargeProfileDto {
+                session_id: 1,
+                profile_id: 1,
+                capacity_milliamp_hours: 15_000,
+                capacity_source: crate::MobileChargeCapacitySourceDto::HardwareMeasured,
+                verification: crate::MobileVerificationStatusDto::HardwareVerified,
+                charge_flow_verification: crate::MobileVerificationStatusDto::HardwareVerified,
+            }),
+            reports_battery_current: true,
+        };
+        assert!(session.configure_connection_vesc_profile(token.clone(), profile));
+        session.observe_connection_notification(
+            token.clone(),
+            vec![
+                2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115,
+                104, 0, 38, 208, 3,
+            ],
+        );
+        session.resolve_device_session(token.clone(), false, 1);
+        session
+            .ingest_device_session(
+                token.clone(),
+                MobileSessionInputDto {
+                    service: Vec::new(),
+                    kind: crate::MobileSessionInputKindDto::LinkUp,
+                    monotonic_ms: crate::MobileMonotonicMillisDto { milliseconds: 2 },
+                    max_write_len: None,
+                    channel: Vec::new(),
+                    bytes: Vec::new(),
+                },
+            )
+            .expect("linked VESC accepts link-up");
+        session
+            .ingest_device_session(
+                token,
+                MobileSessionInputDto {
+                    service: Vec::new(),
+                    kind: crate::MobileSessionInputKindDto::Notification,
+                    monotonic_ms: crate::MobileMonotonicMillisDto {
+                        milliseconds: 3_001,
+                    },
+                    max_write_len: None,
+                    channel: cutout_protocols::VESC_NOTIFY_CHANNEL.as_bytes().to_vec(),
+                    bytes: vec![2, 11, 50, 0, 0, 1, 8, 0, 0, 4, 216, 1, 244, 17, 228, 3],
+                },
+            )
+            .expect("VESC telemetry accepted");
+
+        session.apply_device_battery_estimator_preferences(MobileBatteryEstimatorPreferencesDto {
+            enabled: true,
+            chemistry_override: Some(MobileBatteryEstimatorChemistryDto::LeadAcid),
+            ..session.device_battery_estimator_preferences()
+        });
+
+        let fresh = session
+            .observe_device_battery_estimator_projection(None, None, None, 5_000)
+            .await;
+        assert_eq!(
+            fresh.summary.eligibility.resolved_chemistry,
+            MobileBatteryEstimatorChemistryDto::LeadAcid
+        );
+        assert_eq!(
+            fresh.summary.esr_status,
+            MobileBatteryEstimatorSubsystemStatusDto::CollectingData
+        );
+        assert_eq!(
+            fresh.summary.coulomb_status,
+            MobileBatteryEstimatorSubsystemStatusDto::Inactive
+        );
+        assert_eq!(
+            fresh.summary.ocv_status,
+            MobileBatteryEstimatorSubsystemStatusDto::Inactive
+        );
+
+        let paused = tokio::time::timeout(
+            Duration::from_millis(250),
+            session.observe_device_battery_estimator_projection(
+                Some(fresh.generation),
+                Some(fresh.summary_revision),
+                Some(fresh.details_revision),
+                5_000,
+            ),
+        )
+        .await
+        .expect("Lead Acid projection pauses on telemetry expiry");
+        assert_eq!(
+            paused.summary.esr_status,
+            MobileBatteryEstimatorSubsystemStatusDto::Paused
+        );
+        assert_eq!(
+            paused.summary.coulomb_status,
+            MobileBatteryEstimatorSubsystemStatusDto::Paused
+        );
+        assert_eq!(
+            paused.summary.ocv_status,
+            MobileBatteryEstimatorSubsystemStatusDto::Paused
+        );
+    }
+
+    #[test]
+    fn freshness_treats_future_timestamp_as_stale_without_scheduling_sleep() {
+        let future: TelemetrySnapshotDto = TelemetrySnapshot {
+            voltage_observed_at_ms: Some(MonotonicTimestamp::new(5_000)),
+            battery_current_observed_at_ms: Some(MonotonicTimestamp::new(5_000)),
+            ..TelemetrySnapshot::default()
+        }
+        .into();
+
+        assert_eq!(
+            battery_estimator_freshness(Some(future), 3_000),
+            (true, None)
+        );
+        assert_eq!(
+            battery_estimator_freshness(Some(future), 5_000),
+            (false, Some(7_001))
+        );
+        assert_eq!(
+            battery_estimator_freshness(Some(future), 7_001),
+            (true, None)
         );
     }
 
