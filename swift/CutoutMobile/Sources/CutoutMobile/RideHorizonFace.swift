@@ -3157,7 +3157,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         return ZStack(alignment: .top) {
             HorizonFootpadRidgeOverlay(
                 vehicleKind: vehicleKind,
-                telemetry: telemetry,
+                telemetry: commonStale ? nil : telemetry,
                 now: now,
                 scene: scenePreferences,
                 padGlowEngaged: operatingProjection?.padGlowEngaged ?? false
