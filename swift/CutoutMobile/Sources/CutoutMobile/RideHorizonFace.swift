@@ -236,8 +236,7 @@ public enum RideHorizonTheme {
     public static let alarmTick = Color(red: 0xFF / 255.0, green: 0x66 / 255.0, blue: 0x57 / 255.0)
     public static let divider = Color(red: 0x38 / 255.0, green: 0x2E / 255.0, blue: 0x3B / 255.0)
 
-    /// Palette tokens aligned with Horizon's sunset surface for nested shared components
-    /// (`RideCockpitTileDeck`, `RideCockpitSessionStrip`, `RideCockpitFootpadBar`).
+    /// Palette tokens aligned with Horizon's sunset surface for nested shared cockpit components.
     public static let cockpitPalette = RideCockpitPaletteTokens(
         palette: .graphiteSignal,
         colorScheme: .dark,
