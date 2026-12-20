@@ -4089,28 +4089,6 @@ impl CutoutSessionStateHandle {
     }
 }
 
-/// Notify characteristics a host may subscribe to before a protocol frame arrives.
-///
-/// The result is limited to characteristics the Rust session can observe passively.
-#[must_use]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "UniFFI exports owned sequences"
-)]
-#[uniffi::export]
-pub fn mobile_passive_observation_channels(
-    fingerprints: Vec<MobileGattFingerprintDto>,
-) -> Vec<Vec<u8>> {
-    let fingerprints = fingerprints
-        .into_iter()
-        .map(GattFingerprint::from)
-        .collect::<Vec<_>>();
-    cutout_protocols::passive_observation_channels(&fingerprints)
-        .into_iter()
-        .map(|channel| channel.as_bytes().to_vec())
-        .collect()
-}
-
 /// Characteristics Android may enable before a protocol frame arrives.
 ///
 /// F1F0 is limited to a notifying F1F2. The older discovery services still

@@ -2103,6 +2103,26 @@ mod tests {
     }
 
     #[test]
+    fn stale_speed_uses_operating_state_for_power_flow_context() {
+        let mut input = power_flow_input();
+        input.power = RiderPowerValue::Reported(Power::from_milliwatts(0));
+        input.battery_current = Some(BatteryCurrent::Zero);
+        input.speed_observed_at_ms = Some(4_999);
+
+        input.operating_state = RideOperatingState::Riding;
+        assert_eq!(
+            project_horizon_power_flow(input).state,
+            HorizonPowerFlowState::Coasting
+        );
+
+        input.operating_state = RideOperatingState::Standing;
+        assert_eq!(
+            project_horizon_power_flow(input).state,
+            HorizonPowerFlowState::StoppedZero
+        );
+    }
+
+    #[test]
     fn charging_state_does_not_override_battery_current_flow_direction() {
         let mut input = power_flow_input();
         input.operating_state = RideOperatingState::Charging;
@@ -2762,6 +2782,53 @@ mod tests {
                 .label,
             HorizonOperatingLabel::IdleDraw
         );
+    }
+
+    #[test]
+    fn standing_at_zero_speed_projects_stopped_for_balance_and_drive() {
+        for vehicle_kind in [VehicleKind::Onewheel, VehicleKind::Eskate] {
+            let mut tracker = HorizonOperatingTracker::new();
+            let projection = tracker.update(HorizonOperatingInput {
+                condition: HorizonConnectionCondition::Live,
+                vehicle_kind,
+                operating_state: Some(RideOperatingState::Standing),
+                speed_mm_per_s: Some(0),
+                ..HorizonOperatingInput::default()
+            });
+            assert_eq!(
+                projection.label,
+                HorizonOperatingLabel::Stopped,
+                "{vehicle_kind:?}: zero speed alone leaves engagement unknown"
+            );
+            assert!(!projection.pad_glow_engaged);
+            assert!(!projection.is_moving);
+        }
+    }
+
+    #[test]
+    fn data_stale_reports_a_single_restored_transition() {
+        let mut tracker = HorizonOperatingTracker::new();
+        let stale = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::DataStale,
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(stale.label, HorizonOperatingLabel::DataStale);
+        assert!(stale.is_missing);
+        assert!(!stale.is_restored_transition);
+
+        let live = HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::Eskate,
+            operating_state: Some(RideOperatingState::Riding),
+            speed_mm_per_s: Some(5_000),
+            power_milliwatts: Some(120_000),
+            ..HorizonOperatingInput::default()
+        };
+        let restored = tracker.update(live);
+        assert!(restored.is_restored_transition);
+        assert_eq!(restored.label, HorizonOperatingLabel::Riding);
+
+        assert!(!tracker.update(live).is_restored_transition);
     }
 
     #[test]
