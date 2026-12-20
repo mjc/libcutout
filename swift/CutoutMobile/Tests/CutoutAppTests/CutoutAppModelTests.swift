@@ -5396,9 +5396,10 @@ extension CutoutAppModelTests {
             return telemetry
         }
 
-        // 10,000 ms: moving draw. The VESC wire path quantizes milliamps to centiamps.
+        // The Rust supplement preserves the simulator's signed milliamp sample after VESC ingestion.
+        // 10,000 ms: moving draw.
         let draw = try step(to: 10_000)
-        XCTAssertEqual(draw.batteryCurrent, BatteryCurrent.currentOut(milliamps: 25_390))
+        XCTAssertEqual(draw.batteryCurrent, BatteryCurrent.currentOut(milliamps: 25_392))
         XCTAssertEqual(draw.powerFlow, PowerFlowDirection.discharge)
         XCTAssertGreaterThan(try XCTUnwrap(draw.powerPresentation.power).value, 0)
 
@@ -5410,13 +5411,13 @@ extension CutoutAppModelTests {
 
         // 52,000 ms: regenerative braking. Incoming current must keep its negative power.
         let regen = try step(to: 52_000)
-        XCTAssertEqual(regen.batteryCurrent, BatteryCurrent.currentIn(milliamps: 8_220))
+        XCTAssertEqual(regen.batteryCurrent, BatteryCurrent.currentIn(milliamps: 8_229))
         XCTAssertEqual(regen.powerFlow, PowerFlowDirection.regeneration)
         XCTAssertLessThan(try XCTUnwrap(regen.powerPresentation.power).value, 0)
 
         // 56,000 ms: draw resumes after the 55,000 ms phase boundary.
         let resumedDraw = try step(to: 56_000)
-        XCTAssertEqual(resumedDraw.batteryCurrent, BatteryCurrent.currentOut(milliamps: 19_880))
+        XCTAssertEqual(resumedDraw.batteryCurrent, BatteryCurrent.currentOut(milliamps: 19_881))
         XCTAssertEqual(resumedDraw.powerFlow, PowerFlowDirection.discharge)
         XCTAssertGreaterThan(try XCTUnwrap(resumedDraw.powerPresentation.power).value, 0)
 
@@ -5505,7 +5506,8 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(2_000),
                 speed: Speed(value: 0),
-                operatingState: .riding
+                operatingState: .riding,
+                footpadContactObservedAt: MonotonicMilliseconds(2_000)
             ),
             batteryPercent: 72,
             footpad: footpadBoth,
@@ -5516,6 +5518,24 @@ extension CutoutAppModelTests {
         XCTAssertEqual(balancing.label, .balancing)
         XCTAssertFalse(balancing.isMoving)
         XCTAssertTrue(balancing.padGlowEngaged)
+
+        let parkedAfterContactExpires = model.resolveHorizonOperatingProjection(
+            vehicleKind: .onewheel,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(9_000),
+                speed: Speed(value: 0),
+                speedObservedAt: MonotonicMilliseconds(9_000),
+                operatingState: .parked,
+                footpadContactObservedAt: MonotonicMilliseconds(2_000)
+            ),
+            batteryPercent: 72,
+            footpad: footpadBoth,
+            isRefloatPackage: true,
+            isStale: false,
+            connectionPhase: .live,
+            freshReadingsAt: MonotonicMilliseconds(9_000)
+        )
+        XCTAssertEqual(parkedAfterContactExpires.label, .parked)
 
         let parked = model.resolveHorizonOperatingProjection(
             vehicleKind: .onewheel,
@@ -5639,6 +5659,119 @@ extension CutoutAppModelTests {
         )
         XCTAssertEqual(freshReady.label, .ready)
         XCTAssertFalse(freshReady.isRestoredTransition)
+    }
+
+    @MainActor
+    func testHorizonOperatingSubtitleRequiresTrustedPowerDirection() {
+        let model = CutoutAppModel(core: SessionDriverSpy(rows: []))
+        let drawAt = MonotonicMilliseconds(10_000)
+        let contradictoryRegen = model.resolveHorizonOperatingProjection(
+            vehicleKind: .scooter,
+            telemetry: TelemetrySnapshot(
+                at: drawAt,
+                speed: Speed(value: 4_500),
+                speedObservedAt: drawAt,
+                operatingState: .riding,
+                batteryCurrent: .currentOut(milliamps: 12_000),
+                batteryCurrentObservedAt: drawAt,
+                power: Power(value: -640_000),
+                powerDomain: .batteryPack,
+                powerObservedAt: drawAt
+            ),
+            batteryPercent: 72,
+            footpad: nil,
+            isRefloatPackage: false,
+            isStale: false,
+            connectionPhase: .live,
+            freshReadingsAt: drawAt
+        )
+        XCTAssertEqual(contradictoryRegen.label, .riding)
+        XCTAssertTrue(contradictoryRegen.isMoving)
+
+        let regenAt = MonotonicMilliseconds(11_000)
+        let trustedRegen = model.resolveHorizonOperatingProjection(
+            vehicleKind: .scooter,
+            telemetry: TelemetrySnapshot(
+                at: regenAt,
+                speed: Speed(value: 4_500),
+                speedObservedAt: regenAt,
+                operatingState: .riding,
+                batteryCurrent: .currentIn(milliamps: 6_400),
+                batteryCurrentObservedAt: regenAt,
+                power: Power(value: -640_000),
+                powerDomain: .batteryPack,
+                powerObservedAt: regenAt
+            ),
+            batteryPercent: 72,
+            footpad: nil,
+            isRefloatPackage: false,
+            isStale: false,
+            connectionPhase: .live,
+            freshReadingsAt: regenAt
+        )
+        XCTAssertEqual(trustedRegen.label, .regen)
+    }
+
+    @MainActor
+    func testRideEfficiencyDoesNotIntegratePowerOutsideBatteryPackDomain() {
+        func modelForRide() -> (CutoutAppModel, SessionDriverSpy) {
+            let driver = SessionDriverSpy(rows: [])
+            let model = CutoutAppModel(core: driver)
+            model.start()
+            driver.emitPhase(.live)
+            return (model, driver)
+        }
+
+        func sendMovingSample(
+            to model: CutoutAppModel,
+            driver: SessionDriverSpy,
+            timestamp: UInt64,
+            powerDomain: MobilePowerMeasurementDomainDto
+        ) {
+            driver.nowValue = timestamp
+            let at = MonotonicMilliseconds(timestamp)
+            let telemetry = TelemetrySnapshot(
+                at: at,
+                speed: Speed(value: 10_000),
+                speedObservedAt: at,
+                operatingState: .riding,
+                power: Power(value: 800_000),
+                powerDomain: powerDomain,
+                powerObservedAt: at
+            )
+            driver.onDisplayStateChange?(
+                RideDisplayState(
+                    speed: SpeedReadout(millimetersPerSecond: 10_000),
+                    telemetry: telemetry,
+                    lastUpdate: at
+                )
+            )
+        }
+
+        let (unknownDomainModel, unknownDomainDriver) = modelForRide()
+        sendMovingSample(
+            to: unknownDomainModel,
+            driver: unknownDomainDriver,
+            timestamp: 20_000,
+            powerDomain: .unknown
+        )
+        sendMovingSample(
+            to: unknownDomainModel,
+            driver: unknownDomainDriver,
+            timestamp: 50_000,
+            powerDomain: .unknown
+        )
+        let unknownDomainEfficiency = unknownDomainModel.rideEfficiencyTracker.projection(
+            nowMs: 50_000, isStale: false)
+        XCTAssertEqual(unknownDomainEfficiency.status, .unavailable)
+        XCTAssertNil(unknownDomainEfficiency.whPerKmTenths)
+
+        let (packModel, packDriver) = modelForRide()
+        sendMovingSample(to: packModel, driver: packDriver, timestamp: 20_000, powerDomain: .batteryPack)
+        sendMovingSample(to: packModel, driver: packDriver, timestamp: 50_000, powerDomain: .batteryPack)
+        let packEfficiency = packModel.rideEfficiencyTracker.projection(nowMs: 50_000, isStale: false)
+        XCTAssertEqual(packEfficiency.status, .ready)
+        XCTAssertNotNil(packEfficiency.whPerKmTenths)
     }
 
     @MainActor
@@ -5826,13 +5959,31 @@ extension CutoutAppModelTests {
                 3,
             ])
         )
-        let verifiedUnknown = driver.rideSessionStateHandle.resolveDeviceSession(
+        _ = driver.rideSessionStateHandle.resolveDeviceSession(
             token: token, identificationComplete: false, nowMs: 2
         )
+        let linked = try XCTUnwrap(
+            driver.rideSessionStateHandle.ingestDeviceSession(
+                token: token,
+                input: MobileSessionInputDto(
+                    kind: .linkUp, monotonicMs: .init(milliseconds: 2), maxWriteLen: nil,
+                    channel: Data(), bytes: Data())))
+        let query = try XCTUnwrap(linked.result.outputs.compactMap(\.applicationQuery).first)
+        XCTAssertTrue(
+            driver.rideSessionStateHandle.markApplicationQueryTransport(
+                token: token, queryId: query.queryId, fragmentIndex: 0, fragmentCount: 1,
+                status: .submitted, monotonicMs: 2))
+        _ = driver.rideSessionStateHandle.ingestDeviceSession(
+            token: token,
+            input: MobileSessionInputDto(
+                kind: .tick, monotonicMs: .init(milliseconds: 3_000), maxWriteLen: nil,
+                channel: Data(), bytes: Data()))
+        let verifiedUnknown = driver.rideSessionStateHandle.deviceSessionSnapshot()
         let unknownIdentity = try XCTUnwrap(verifiedUnknown.identity)
         XCTAssertEqual(verifiedUnknown.connection.readiness, .verified)
         XCTAssertEqual(unknownIdentity.vehicleKind, .unknown)
         XCTAssertEqual(unknownIdentity.classificationRequirement, .userSelectionRequired)
+        XCTAssertEqual(unknownIdentity.vescApplication, .absent)
         driver.onDeviceSessionSnapshotChange?(verifiedUnknown)
         driver.emitPhase(.subscribing)
         driver.emitPhase(.live)
@@ -5879,19 +6030,12 @@ extension CutoutAppModelTests {
         XCTAssertEqual(pendingLayout.mode, .unavailable)
         XCTAssertEqual(model.watchFrame().state, .delayed)
 
-        let resolvedScooter = MobileDeviceSessionSnapshotDto(
-            connection: verifiedUnknown.connection,
-            identity: MobileDeviceIdentityDto(
-                protocol: unknownIdentity.protocol,
-                vehicleKind: .scooter,
-                classificationProvenance: .userProvided,
-                classificationRequirement: .resolved,
-                vescApplication: unknownIdentity.vescApplication,
-                vescApplicationQuery: unknownIdentity.vescApplicationQuery,
-                model: unknownIdentity.model
-            ),
-            vescMotorConfigurationRevision: verifiedUnknown.vescMotorConfigurationRevision
-        )
+        XCTAssertTrue(
+            driver.rideSessionStateHandle.configureConnectionVehicleKind(token: token, kind: .scooter))
+        let resolvedScooter = driver.rideSessionStateHandle.deviceSessionSnapshot()
+        XCTAssertEqual(resolvedScooter.connection.generation, verifiedUnknown.connection.generation)
+        XCTAssertEqual(resolvedScooter.identity?.classificationRequirement, .resolved)
+        XCTAssertEqual(resolvedScooter.identity?.classificationProvenance, .userProvided)
         driver.onDeviceSessionSnapshotChange?(resolvedScooter)
 
         XCTAssertEqual(model.currentCockpitVehicleKind, .scooter)

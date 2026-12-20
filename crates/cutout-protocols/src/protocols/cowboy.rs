@@ -181,9 +181,6 @@ impl ReadOnlyProtocolCodec for CowboyCodec {
         let mut delta = TelemetryDelta::empty(monotonic_ms);
         delta.speed = update.speed.map(source_verified);
         delta.power = update.power.map(source_verified);
-        if delta.power.is_some() {
-            delta.power_domain = cutout_core::PowerMeasurementDomain::Motor;
-        }
         delta.battery_level_reported = update.battery_level.map(source_verified);
         delta.trip_distance = update.trip_distance.map(source_verified);
         delta.distance = update.odometer.map(source_verified);
@@ -252,6 +249,11 @@ mod tests {
                 .power
                 .map(|p| p.value.as_milliwatts()),
             Some(180_000)
+        );
+        assert_eq!(
+            host.session_state().telemetry().current.power_domain,
+            cutout_core::PowerMeasurementDomain::Unknown,
+            "the wire field says motor/rider power without enough detail to prove either domain"
         );
         assert_eq!(
             host.session_state()

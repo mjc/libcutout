@@ -1278,37 +1278,33 @@ final class CutoutAppModel {
             isRefloatPackage: isRefloatPackage,
             hasFootpad: footpad != nil
         )
-        let footpadActive =
-            footpad?.contactState == .left
-            || footpad?.contactState == .right
-            || footpad?.contactState == .both
         let isMetricFresh: (MonotonicMilliseconds?) -> Bool = { stamp in
             guard let freshReadingsAt, let fallback = telemetry?.at ?? freshReadingsAt as MonotonicMilliseconds? else {
                 return true
             }
             return RideDisplayPolicy.telemetryIsFresh(observedAt: stamp ?? fallback, now: freshReadingsAt)
         }
+        let footpadActive =
+            telemetry?.footpadContactObservedAt != nil
+            && isMetricFresh(telemetry?.footpadContactObservedAt)
+            && (footpad?.contactState == .left
+                || footpad?.contactState == .right
+                || footpad?.contactState == .both)
         let speedMmPerS =
             isMetricFresh(telemetry?.speedObservedAt)
             ? telemetry?.speed.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
             : nil
-        let powerMw: Int64? =
-            switch telemetry?.powerPresentation {
-            case .calculatedPackCurrent(let raw):
-                (isMetricFresh(telemetry?.voltageObservedAt) && isMetricFresh(telemetry?.batteryCurrentObservedAt))
-                    ? raw.value : nil
-            case .calculated(let raw), .estimated(let raw), .reported(let raw):
-                isMetricFresh(telemetry?.powerObservedAt) ? raw.value : nil
-            case .unavailable, .none:
-                nil
-            }
+        let operatingPowerMw = resolvedHorizonOperatingPower(
+            telemetry: telemetry,
+            now: freshReadingsAt ?? telemetry?.at ?? core.now()
+        )
         let input = makeHorizonOperatingInput(
             condition: condition,
             vehicleKind: resolvedKind,
             operatingState: telemetry?.operatingState,
             chargeMode: telemetry?.chargeMode,
             speedMmPerS: speedMmPerS,
-            powerMilliwatts: powerMw,
+            powerMilliwatts: operatingPowerMw,
             batteryPercent: batteryPercent.map { UInt8(clamping: max(0, min(100, $0))) },
             isRefloatPackage: isRefloatPackage,
             footpadActive: footpadActive
@@ -1320,6 +1316,49 @@ final class CutoutAppModel {
         lastHorizonOperatingInput = input
         horizonOperatingProjection = next
         return next
+    }
+
+    /// Uses the same freshness, domain and current-sign checks as the Horizon power rail before
+    /// allowing signed watts to influence the operating-state subtitle.
+    private func resolvedHorizonOperatingPower(
+        telemetry: TelemetrySnapshot?,
+        now: MonotonicMilliseconds
+    ) -> Int64? {
+        guard let telemetry else { return nil }
+        let presentation = telemetry.powerPresentation
+        let source: MobileRiderPowerSourceDto?
+        switch presentation {
+        case .calculatedPackCurrent: source = .calculatedPackCurrent
+        case .calculated: source = .calculated
+        case .estimated: source = .estimated
+        case .reported: source = .reported
+        case .unavailable: source = nil
+        }
+        let projection = mobileProjectHorizonPowerFlow(
+            MobileHorizonPowerFlowInputDto(
+                powerMilliwatts: presentation.power?.value,
+                powerSource: source,
+                powerDomain: telemetry.powerDomain,
+                powerObservedAtMs: telemetry.powerObservedAt?.rawValue,
+                reportedPowerFallbackMilliwatts: telemetry.reportedPowerFallback?.value,
+                reportedPowerFallbackObservedAtMs: telemetry.reportedPowerFallbackObservedAt?.rawValue,
+                batteryCurrent: telemetry.batteryCurrent,
+                batteryCurrentObservedAtMs: telemetry.batteryCurrentObservedAt?.rawValue,
+                voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue,
+                operatingState: telemetry.operatingState,
+                speedMmPerS: telemetry.speed.map {
+                    RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value)
+                },
+                speedObservedAtMs: telemetry.speedObservedAt?.rawValue,
+                nowMs: now.rawValue
+            )
+        )
+        return switch projection.state {
+        case .draw, .coasting, .regen, .charging, .idle, .stoppedZero:
+            projection.powerMilliwatts
+        case .unknownDirection, .unavailable:
+            nil
+        }
     }
 
     private func observeCockpitTelemetry(from displayState: RideDisplayState) {
@@ -1342,10 +1381,18 @@ final class CutoutAppModel {
             )
         }
 
-        let power = telemetry.powerPresentation.power ?? telemetry.power
+        let powerPresentation = telemetry.powerPresentation
+        let isCalculatedPackCurrent: Bool
+        if case .calculatedPackCurrent = powerPresentation {
+            isCalculatedPackCurrent = true
+        } else {
+            isCalculatedPackCurrent = false
+        }
+        let isBatteryPackPower = telemetry.powerDomain == .batteryPack || isCalculatedPackCurrent
+        let power = isBatteryPackPower ? (powerPresentation.power ?? telemetry.power) : nil
         let powerObservedAt: MonotonicMilliseconds?
         let powerIsFresh: Bool
-        switch telemetry.powerPresentation {
+        switch powerPresentation {
         case .calculatedPackCurrent:
             if let currentAt = telemetry.batteryCurrentObservedAt,
                 let voltageAt = telemetry.voltageObservedAt
@@ -1359,12 +1406,18 @@ final class CutoutAppModel {
                 powerIsFresh = false
             }
         case .calculated, .estimated, .reported:
-            powerObservedAt = telemetry.powerObservedAt
-            powerIsFresh = RideDisplayPolicy.telemetryIsFresh(observedAt: powerObservedAt, now: snapshotAt)
+            if isBatteryPackPower {
+                powerObservedAt = telemetry.powerObservedAt
+                powerIsFresh = RideDisplayPolicy.telemetryIsFresh(observedAt: powerObservedAt, now: snapshotAt)
+            } else {
+                powerObservedAt = nil
+                powerIsFresh = false
+            }
         case .unavailable:
-            powerObservedAt = telemetry.power == nil ? nil : telemetry.powerObservedAt
+            powerObservedAt = !isBatteryPackPower || telemetry.power == nil ? nil : telemetry.powerObservedAt
             powerIsFresh =
-                telemetry.power != nil
+                isBatteryPackPower
+                && telemetry.power != nil
                 && RideDisplayPolicy.telemetryIsFresh(observedAt: powerObservedAt, now: snapshotAt)
         }
         let speedObservedAt = telemetry.speedObservedAt
