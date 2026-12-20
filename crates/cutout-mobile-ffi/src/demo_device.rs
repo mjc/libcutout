@@ -1964,6 +1964,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "asserts one complete draw coast regen and dropout demo sequence"
+    )]
     fn eskate_draw_coast_regen_and_dropout_keep_typed_current_power_and_clocks() {
         // The demo loop schedules draw at 10,000 ms, coast at 45,000 ms, regen at
         // 52,000 ms, and resumed draw from 55,000 ms.

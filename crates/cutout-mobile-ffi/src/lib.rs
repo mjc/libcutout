@@ -16710,6 +16710,10 @@ impl From<cutout_core::RiderSafetyMetricDescriptor> for MobileRiderSafetyMetricD
 }
 
 impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "keeps the exhaustive telemetry FFI mapping visible in one place"
+    )]
     fn from(snapshot: TelemetrySnapshotDto) -> Self {
         let now = snapshot
             .at_ms
