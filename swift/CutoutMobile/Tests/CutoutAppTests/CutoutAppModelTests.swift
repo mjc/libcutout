@@ -5854,7 +5854,7 @@ extension CutoutAppModelTests {
 
         XCTAssertEqual(model.phase, .live)
         XCTAssertEqual(model.currentCockpitVehicleKind, .unknown)
-        XCTAssertEqual(rideLayout(for: model.currentCockpitVehicleKind).rideMode, .unavailable)
+        XCTAssertEqual(rideLayout(for: model.currentCockpitVehicleKind).mode, .unavailable)
         XCTAssertEqual(model.device.deviceSessionSnapshot?.connection.token, token)
 
         driver.nowValue = 40_000
@@ -5867,8 +5867,8 @@ extension CutoutAppModelTests {
                     speed: Speed(value: 12_000),
                     speedObservedAt: staleAt,
                     operatingState: .riding,
-                    pwm: DutyCycle(permille: 900),
                     pwmObservedAt: staleAt,
+                    pwm: DutyCycle(permille: 900),
                     footpad: FootpadTelemetry(state: 3, contactState: .both)
                 ),
                 lastUpdate: staleAt
@@ -5876,7 +5876,7 @@ extension CutoutAppModelTests {
         )
 
         let pendingLayout = rideLayout(for: model.currentCockpitVehicleKind)
-        XCTAssertEqual(pendingLayout.rideMode, .unavailable)
+        XCTAssertEqual(pendingLayout.mode, .unavailable)
         XCTAssertEqual(model.watchFrame().state, .delayed)
 
         let resolvedScooter = MobileDeviceSessionSnapshotDto(
@@ -5896,7 +5896,7 @@ extension CutoutAppModelTests {
 
         XCTAssertEqual(model.currentCockpitVehicleKind, .scooter)
         let resolvedLayout = rideLayout(for: model.currentCockpitVehicleKind)
-        XCTAssertEqual(resolvedLayout.rideMode, .drive)
+        XCTAssertEqual(resolvedLayout.mode, .drive)
         XCTAssertEqual(resolvedScooter.connection.readiness, .verified)
         XCTAssertEqual(resolvedScooter.connection.generation, verifiedUnknown.connection.generation)
         XCTAssertEqual(model.device.deviceSessionSnapshot?.connection.token, token)
