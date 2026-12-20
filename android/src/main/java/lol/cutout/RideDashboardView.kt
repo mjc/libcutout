@@ -813,7 +813,7 @@ class RideDashboardView(
             powerFlow.powerDomain == uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto.BATTERY_PACK &&
             acceptedPowerSource && flowDirectionResolved
         val efficiencyInputsFresh = !charging && speedFresh && flowStateCanIntegrate &&
-            powerFlow.powerMilliwatts != null && liveSnapshot?.speed != null
+            powerFlow.powerMilliwatts != null
         val efficiencyTrackerForFrame = if (activeDemo != null) {
             demoEfficiencyTracker
         } else {
@@ -961,7 +961,7 @@ class RideDashboardView(
             connectionGeneration = token?.generation ?: 0uL,
             vehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN,
             isRefloatPackage = identity?.protocol == MobileProtocolFamilyDto.VESC &&
-                identity?.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT,
+                identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT,
             speedAvailable = speedFresh,
             batteryAvailable = (snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated) != null,
             headroomAvailable = false,
@@ -1060,7 +1060,7 @@ class RideDashboardView(
         } ?: unavailable
         val footpadTelemetry = footpadSnapshot?.footpad
         val footpadContactFresh = footpadTelemetry != null &&
-            footpadSnapshot?.footpadContactObservedAtMs?.milliseconds?.let { telemetrySampleIsFresh(it, nowMs) } == true
+            footpadSnapshot.footpadContactObservedAtMs?.milliseconds?.let { telemetrySampleIsFresh(it, nowMs) } == true
         val footpadText = when {
             footpadTelemetry == null -> ""
             footpadContactFresh && footpadTelemetry.contactState != null -> footpadText(footpadTelemetry)
@@ -2748,7 +2748,7 @@ class RideDashboardView(
                 powerObservedAtMs = snapshot?.powerObservedAtMs?.milliseconds,
                 reportedPowerFallbackMilliwatts = reportedPowerFallback?.value?.value,
                 reportedPowerFallbackObservedAtMs = reportedPowerFallback?.let {
-                    snapshot?.powerObservedAtMs?.milliseconds
+                    snapshot.powerObservedAtMs?.milliseconds
                 },
                 batteryCurrent = snapshot?.batteryCurrent?.value,
                 batteryCurrentObservedAtMs = snapshot?.batteryCurrentObservedAtMs?.milliseconds,
@@ -2974,13 +2974,13 @@ class RideDashboardView(
         val controllerTemperature = snapshot?.controllerTemperature?.takeIf { reading ->
             reading.source == MobileValueSourceDto.REPORTED &&
                 reading.quality == MobileValueQualityDto.KNOWN &&
-                snapshot?.controllerTemperatureObservedAtMs?.milliseconds
+                snapshot.controllerTemperatureObservedAtMs?.milliseconds
                     ?.let { observed -> telemetrySampleIsFresh(observed, nowMs) } == true
         }
         val motorTemperature = snapshot?.motorTemperature?.takeIf { reading ->
             reading.source == MobileValueSourceDto.REPORTED &&
                 reading.quality == MobileValueQualityDto.KNOWN &&
-                snapshot?.motorTemperatureObservedAtMs?.milliseconds
+                snapshot.motorTemperatureObservedAtMs?.milliseconds
                     ?.let { observed -> telemetrySampleIsFresh(observed, nowMs) } == true
         }
         val controllerTemperatureText = controllerTemperature?.value?.value?.let {
@@ -2993,7 +2993,7 @@ class RideDashboardView(
             snapshot?.ebikeAssistLevel?.takeIf { reading ->
                 reading.source == MobileValueSourceDto.REPORTED &&
                     reading.quality == MobileValueQualityDto.KNOWN &&
-                    snapshot?.ebikeAssistLevelObservedAtMs?.milliseconds
+                    snapshot.ebikeAssistLevelObservedAtMs?.milliseconds
                         ?.let { observed -> telemetrySampleIsFresh(observed, nowMs) } == true
             }?.value?.value?.toInt()
         } else null
@@ -3012,7 +3012,6 @@ class RideDashboardView(
                 MobileVehicleKindDto.ESKATE,
                 MobileVehicleKindDto.SCOOTER,
                 MobileVehicleKindDto.UNKNOWN,
-                null,
                 -> null
             }
         }

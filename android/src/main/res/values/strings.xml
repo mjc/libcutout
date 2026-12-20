@@ -201,8 +201,6 @@
     <string name="demo_profile_vesc">Demo Float Board</string>
     <string name="demo_profile_eskate">Demo E-Skate</string>
     <string name="demo_banner_badge">DEMO</string>
-    <string name="demo_banner_message">Simulated telemetry — not saved</string>
-    <string name="demo_trigger_dropout">Test dropout</string>
     <string name="demo_exit_button">Exit demo</string>
     <string name="demo_riding">Riding</string>
     <string name="demo_parked">Parked</string>

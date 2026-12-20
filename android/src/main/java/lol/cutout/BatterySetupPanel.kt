@@ -338,20 +338,28 @@ class BatterySetupPanel(
         setup = nextSetup
         estimatorPreferences = nextEstimatorPreferences
         if (tokenChanged || setupChanged || preferencesChanged) {
-            if (selectedVariant == null) selectedVariant = nextSetup?.selectedVariantId
-            if (nextSetup?.candidates.isNullOrEmpty() && inputMode == "variant") inputMode = "wh"
-            val needsAutoOpen = nextSetup != null && nextSetup.canEdit &&
-                (nextSetup.needsReview || (nextSetup.capacityWh == null && nextSetup.automaticWh == null))
-            val transitionedIntoAutoOpen = tokenChanged ||
-                previousSetup == null ||
-                previousSetup.canEdit != true ||
-                previousSetup.needsReview != nextSetup?.needsReview ||
-                ((previousSetup.capacityWh != null || previousSetup.automaticWh != null) &&
-                    nextSetup?.capacityWh == null && nextSetup?.automaticWh == null)
-            if (needsAutoOpen && transitionedIntoAutoOpen) {
+            val ns = nextSetup
+            if (selectedVariant == null) selectedVariant = ns?.selectedVariantId
+            if ((ns == null || ns.candidates.isEmpty()) && inputMode == "variant") inputMode = "wh"
+            val needsAutoOpen = ns != null && ns.canEdit &&
+                (ns.needsReview || (ns.capacityWh == null && ns.automaticWh == null))
+            val transitionedIntoAutoOpen = if (ns == null) {
+                tokenChanged ||
+                    previousSetup == null ||
+                    !previousSetup.canEdit ||
+                    (previousSetup.capacityWh != null || previousSetup.automaticWh != null)
+            } else {
+                tokenChanged ||
+                    previousSetup == null ||
+                    !previousSetup.canEdit ||
+                    previousSetup.needsReview != ns.needsReview ||
+                    ((previousSetup.capacityWh != null || previousSetup.automaticWh != null) &&
+                        ns.capacityWh == null && ns.automaticWh == null)
+            }
+            if (ns != null && needsAutoOpen && transitionedIntoAutoOpen) {
                 editing = true
                 userInitiatedEdit = false
-                inputMode = if (nextSetup?.candidates?.isNotEmpty() == true) "variant" else "wh"
+                inputMode = if (ns.candidates.isNotEmpty()) "variant" else "wh"
             }
             render()
         }
@@ -569,7 +577,7 @@ class BatterySetupPanel(
         saveButton.text = if (confirm) label("battery.setup.conflict.confirm_action", "Confirm battery")
             else label("battery.setup.save", "Save battery capacity")
         saveButton.isEnabled = available && (inputMode != "variant" || selectedVariant != null)
-        resetButton.visibility = if (canEdit && current?.savedWh != null) View.VISIBLE else View.GONE
+        resetButton.visibility = if (current != null && canEdit && current.savedWh != null) View.VISIBLE else View.GONE
         resetButton.isEnabled = available
         cancelButton.visibility = if (editing) View.VISIBLE else View.GONE
         status.text = when {

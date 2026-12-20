@@ -108,8 +108,14 @@ class RideMapRuntime internal constructor(context: Context, private val database
                     restored
                 } catch (error: Exception) {
                     databaseReady.completeExceptionally(error)
-                    runCatching { openedCore?.close() }
-                    runCatching { openedDatabase?.close() }
+                    try {
+                        openedCore?.close()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        openedDatabase?.close()
+                    } catch (_: Throwable) {
+                    }
                     throw error
                 }
             },

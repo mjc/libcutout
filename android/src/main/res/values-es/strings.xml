@@ -197,8 +197,6 @@
     <string name="demo_profile_vesc">Tabla Float de prueba</string>
     <string name="demo_profile_eskate">Monopatín eléctrico de prueba</string>
     <string name="demo_banner_badge">DEMO</string>
-    <string name="demo_banner_message">Telemetría simulada — no se guarda</string>
-    <string name="demo_trigger_dropout">Probar corte</string>
     <string name="demo_exit_button">Salir de demo</string>
     <string name="demo_riding">En marcha</string>
     <string name="demo_parked">Estacionado</string>
