@@ -16,17 +16,15 @@ use cutout_core::{
     HorizonWristMarginProjection, Power, RideEfficiencyProjection, RideEfficiencyStatus,
     RideEfficiencyTracker, RideOperatingState as CoreRideOperatingState, RideWarning,
     RiderPowerValue, VehicleKind, estimate_ride_efficiency, horizon_ride_mode,
-    is_range_learning_eligible, is_thermal_ride_warning, project_horizon_footpad_ridge,
-    project_horizon_footpad_ridge_input, project_horizon_power_flow,
-    resolve_horizon_connection_condition, resolve_horizon_margin_severity,
-    resolve_horizon_range_slot_decision, resolve_horizon_ride_layout, resolve_horizon_vehicle_kind,
-    resolve_horizon_wrist_margin,
+    is_range_learning_eligible, is_thermal_ride_warning, project_horizon_footpad_ridge_input,
+    project_horizon_power_flow, resolve_horizon_connection_condition,
+    resolve_horizon_margin_severity, resolve_horizon_range_slot_decision,
+    resolve_horizon_ride_layout, resolve_horizon_vehicle_kind, resolve_horizon_wrist_margin,
 };
 
 use crate::{
-    MobileChargeModeDto, MobileFootpadTelemetryDto, MobileHeadroomTrendDto,
-    MobileRideDatabaseError, MobileVehicleKindDto, MobileVescRideWarningDto, RideDatabaseHandle,
-    RideOperatingState, map_ride_database_error,
+    MobileChargeModeDto, MobileHeadroomTrendDto, MobileRideDatabaseError, MobileVehicleKindDto,
+    MobileVescRideWarningDto, RideDatabaseHandle, RideOperatingState, map_ride_database_error,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -1079,26 +1077,6 @@ pub struct MobileHorizonFootpadRidgeInputDto {
     pub now_ms: u64,
 }
 
-fn core_footpad_from_legacy_dto(footpad: MobileFootpadTelemetryDto) -> FootpadTelemetry {
-    FootpadTelemetry {
-        state: footpad.state,
-        contact_state: footpad.contact_state.map(|contact| match contact {
-            crate::MobileFootpadContactState::None => FootpadContactState::None,
-            crate::MobileFootpadContactState::Left => FootpadContactState::Left,
-            crate::MobileFootpadContactState::Right => FootpadContactState::Right,
-            crate::MobileFootpadContactState::Both => FootpadContactState::Both,
-        }),
-        adc1: footpad.adc1_milliunits.map(|milliunits| FootpadAdcReading {
-            milliunits,
-            scale_max_milliunits: footpad.adc1_scale_max_milliunits,
-        }),
-        adc2: footpad.adc2_milliunits.map(|milliunits| FootpadAdcReading {
-            milliunits,
-            scale_max_milliunits: footpad.adc2_scale_max_milliunits,
-        }),
-    }
-}
-
 fn horizon_footpad_ridge_to_mobile(
     v: HorizonFootpadRidgeProjection,
 ) -> MobileHorizonFootpadRidgeDto {
@@ -1131,18 +1109,6 @@ fn horizon_footpad_ridge_to_mobile(
         left_glow_permille: v.left_glow_permille,
         right_glow_permille: v.right_glow_permille,
     }
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn mobile_project_horizon_footpad_ridge(
-    vehicle_kind: MobileVehicleKindDto,
-    footpad: Option<MobileFootpadTelemetryDto>,
-    is_stale: bool,
-) -> MobileHorizonFootpadRidgeDto {
-    let core_footpad = footpad.map(core_footpad_from_legacy_dto);
-    let v = project_horizon_footpad_ridge(VehicleKind::from(vehicle_kind), core_footpad, is_stale);
-    horizon_footpad_ridge_to_mobile(v)
 }
 
 #[uniffi::export]
@@ -1647,114 +1613,6 @@ mod tests {
     }
 
     #[test]
-    fn footpad_projection_preserves_adc_without_inventing_contact() {
-        let hidden = mobile_project_horizon_footpad_ridge(
-            MobileVehicleKindDto::ElectricUnicycle,
-            None,
-            false,
-        );
-        assert_eq!(hidden.mode, MobileHorizonFootpadRidgeModeDto::Hidden);
-        let ridge = mobile_project_horizon_footpad_ridge(
-            MobileVehicleKindDto::Onewheel,
-            Some(MobileFootpadTelemetryDto {
-                state: 0,
-                contact_state: None,
-                adc1_milliunits: Some(3300),
-                adc2_milliunits: Some(1650),
-                adc1_scale_max_milliunits: None,
-                adc2_scale_max_milliunits: None,
-            }),
-            false,
-        );
-        assert_eq!(ridge.mode, MobileHorizonFootpadRidgeModeDto::Unavailable);
-        assert_eq!(
-            ridge.contact_summary,
-            MobileHorizonFootpadContactSummaryDto::Unavailable
-        );
-        assert!(!ridge.left_contact && !ridge.right_contact);
-        assert_eq!(
-            (ridge.left_glow_permille, ridge.right_glow_permille),
-            (0, 0),
-            "legacy DTO has no trusted scale, so no analog glow"
-        );
-        let unknown_with_pad = mobile_project_horizon_footpad_ridge(
-            MobileVehicleKindDto::Unknown,
-            Some(MobileFootpadTelemetryDto {
-                state: 0,
-                contact_state: None,
-                adc1_milliunits: Some(3300),
-                adc2_milliunits: Some(1650),
-                adc1_scale_max_milliunits: None,
-                adc2_scale_max_milliunits: None,
-            }),
-            false,
-        );
-        assert_eq!(
-            unknown_with_pad.mode,
-            MobileHorizonFootpadRidgeModeDto::Hidden
-        );
-    }
-
-    #[test]
-    fn footpad_projection_covers_hidden_unavailable_contact_and_analog() {
-        let hidden =
-            mobile_project_horizon_footpad_ridge(MobileVehicleKindDto::Eskate, None, false);
-        assert_eq!(hidden.mode, MobileHorizonFootpadRidgeModeDto::Hidden);
-        assert_eq!(
-            mobile_project_horizon_footpad_ridge(MobileVehicleKindDto::Onewheel, None, false).mode,
-            MobileHorizonFootpadRidgeModeDto::Unavailable
-        );
-        let contact = MobileFootpadTelemetryDto {
-            state: 0,
-            contact_state: Some(crate::MobileFootpadContactState::Both),
-            adc1_milliunits: None,
-            adc2_milliunits: None,
-            adc1_scale_max_milliunits: None,
-            adc2_scale_max_milliunits: None,
-        };
-        assert_eq!(
-            mobile_project_horizon_footpad_ridge(
-                MobileVehicleKindDto::Onewheel,
-                Some(contact),
-                false
-            )
-            .mode,
-            MobileHorizonFootpadRidgeModeDto::ContactOnly
-        );
-        let analog = MobileFootpadTelemetryDto {
-            adc1_milliunits: Some(3300),
-            adc2_milliunits: Some(1650),
-            ..contact
-        };
-        let projection = mobile_project_horizon_footpad_ridge(
-            MobileVehicleKindDto::Onewheel,
-            Some(analog),
-            false,
-        );
-        assert_eq!(
-            projection.mode,
-            MobileHorizonFootpadRidgeModeDto::ContactOnly,
-            "legacy DTO has no trusted scale"
-        );
-        assert_eq!(
-            (
-                projection.left_glow_permille,
-                projection.right_glow_permille
-            ),
-            (0, 0)
-        );
-        assert_eq!(
-            mobile_project_horizon_footpad_ridge(
-                MobileVehicleKindDto::Onewheel,
-                Some(analog),
-                true
-            )
-            .mode,
-            MobileHorizonFootpadRidgeModeDto::Unavailable
-        );
-    }
-
-    #[test]
     fn footpad_projection_timed_uses_independent_observation_times_and_trusted_scale() {
         let projection =
             mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
@@ -1941,6 +1799,42 @@ mod tests {
             (0, 0)
         );
         assert!(untrusted.left_contact && untrusted.right_contact);
+
+        let untrusted_without_contact =
+            mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                footpad: Some(MobileFootpadTelemetryV2Dto {
+                    state: 0,
+                    contact_state: None,
+                    adc1: Some(MobileFootpadAdcReadingDto {
+                        milliunits: 3_300,
+                        scale_max_milliunits: None,
+                    }),
+                    adc2: Some(MobileFootpadAdcReadingDto {
+                        milliunits: 1_650,
+                        scale_max_milliunits: None,
+                    }),
+                }),
+                ..timed_footpad_input()
+            });
+        assert_eq!(
+            untrusted_without_contact.mode,
+            MobileHorizonFootpadRidgeModeDto::Unavailable,
+            "untrusted ADC without contact is neither analog nor a contact surface"
+        );
+        assert_eq!(
+            untrusted_without_contact.contact_summary,
+            MobileHorizonFootpadContactSummaryDto::Unavailable
+        );
+        assert!(
+            !untrusted_without_contact.left_contact && !untrusted_without_contact.right_contact
+        );
+        assert_eq!(
+            (
+                untrusted_without_contact.left_glow_permille,
+                untrusted_without_contact.right_glow_permille
+            ),
+            (0, 0)
+        );
 
         let zero = mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
             footpad: Some(MobileFootpadTelemetryV2Dto {
