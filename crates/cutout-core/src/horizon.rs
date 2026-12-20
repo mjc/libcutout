@@ -180,6 +180,8 @@ pub struct HorizonPowerFlowProjection {
     pub power_milliwatts: Option<i64>,
     /// Original source of the selected power metric.
     pub power_source: Option<HorizonPowerSource>,
+    /// Physical domain declared for the selected power metric.
+    pub power_domain: PowerMeasurementDomain,
     /// Effective power observation time. Calculated pack power uses the older dependency time.
     pub power_observed_at_ms: Option<u64>,
     /// Independent battery-current observation time.
@@ -1311,6 +1313,7 @@ pub fn project_horizon_power_flow(input: HorizonPowerFlowInput) -> HorizonPowerF
     HorizonPowerFlowProjection {
         power_milliwatts,
         power_source: selected_power_source,
+        power_domain: input.power_domain,
         power_observed_at_ms: selected_power_observed_at_ms,
         battery_current_observed_at_ms: input.battery_current_observed_at_ms,
         battery_current: input.battery_current,

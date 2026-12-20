@@ -13,7 +13,7 @@ use cutout_core::{
     HorizonRangeSlotDecision, HorizonRangeSlotInput, HorizonRideLayoutInput,
     HorizonRideLayoutProjection, HorizonRideMode, HorizonScenePreferences, HorizonSeason,
     HorizonSkyTime, HorizonWristMarginPolicy, HorizonWristMarginProjection, Power,
-    RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
+    PowerMeasurementDomain, RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
     RideOperatingState as CoreRideOperatingState, RideWarning, RiderPowerValue, VehicleKind,
     estimate_ride_efficiency, horizon_ride_mode, is_range_learning_eligible,
     is_thermal_ride_warning, project_horizon_footpad_ridge, project_horizon_footpad_ridge_input,
@@ -156,6 +156,8 @@ pub struct MobileHorizonPowerFlowDto {
     pub power_milliwatts: Option<i64>,
     /// Original source of the selected signed power value.
     pub power_source: Option<crate::MobileRiderPowerSourceDto>,
+    /// Physical domain declared for the selected power metric.
+    pub power_domain: crate::MobilePowerMeasurementDomainDto,
     /// Effective power observation time; calculated pack power uses the older dependency time.
     pub power_observed_at_ms: Option<u64>,
     /// Independent battery-current observation time.
@@ -993,6 +995,7 @@ pub fn mobile_project_horizon_power_flow(
     MobileHorizonPowerFlowDto {
         power_milliwatts: v.power_milliwatts,
         power_source: v.power_source.map(Into::into),
+        power_domain: v.power_domain.into(),
         power_observed_at_ms: v.power_observed_at_ms,
         battery_current_observed_at_ms: v.battery_current_observed_at_ms,
         battery_current: v.battery_current.map(Into::into),

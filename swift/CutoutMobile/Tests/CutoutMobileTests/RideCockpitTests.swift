@@ -396,6 +396,7 @@ final class RideCockpitTests: XCTestCase {
             input: MobileHorizonPowerFlowInputDto(
                 powerMilliwatts: 900_000,
                 powerSource: .reported,
+                powerDomain: .unknown,
                 powerObservedAtMs: 9_000,
                 batteryCurrent: .currentOut(milliamps: 100),
                 batteryCurrentObservedAtMs: 9_000,
