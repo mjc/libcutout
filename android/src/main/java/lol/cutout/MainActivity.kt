@@ -1947,20 +1947,16 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             minimumHeight = ui.dp(72)
             setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12))
-            background = RippleDrawable(
-                ColorStateList.valueOf(0x22FFFFFF),
-                HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f),
-                null,
+            background = HorizonScreenChrome.clickableBackground(
+                this@MainActivity,
+                HorizonChromeColors.INFO_CARD_FILL,
+                radiusDp = 14f,
+                rippleColor = 0x22FFFFFF,
             )
             isClickable = true
             isFocusable = true
             contentDescription = label
-            accessibilityDelegate = object : View.AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Button::class.java.name
-                }
-            }
+            accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
             addView(ui.icon(spec.symbol, HorizonChromeColors.PEACH, 22))
             addView(ui.space(8))
@@ -1987,16 +1983,11 @@ class MainActivity : Activity() {
                 null,
                 null,
             )
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, resources.displayMetrics.density)
+            HorizonScreenChrome.applyBottomHairline(this)
             isClickable = true
             isFocusable = true
             contentDescription = title
-            accessibilityDelegate = object : View.AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Button::class.java.name
-                }
-            }
+            accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
             addView(ui.icon(spec.symbol, HorizonChromeColors.PEACH, 22))
             val labels = ui.column().apply {
@@ -2167,7 +2158,7 @@ class MainActivity : Activity() {
                     }.apply {
                         tag = "music.restore"
                         setPadding(0, ui.dp(13), 0, ui.dp(13))
-                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, resources.displayMetrics.density)
+                        HorizonScreenChrome.applyBottomHairline(this)
                     }.also { primaryList.addView(it) }
                     updateMusicRestoreAction()
                 }
@@ -2208,10 +2199,12 @@ class MainActivity : Activity() {
         }
 
         if (matchingTiles.isEmpty() && matchingPrimary.isEmpty() && !matchesPhonePreferences && matchingSecondary.isEmpty()) {
-            val emptyCard = ui.column().apply {
-                tag = "more.search.empty"
-                background = HorizonScreenChrome.roundedDrawable(this@MainActivity, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
-                setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
+            val emptyCard = HorizonScreenChrome.buildCard(
+                this@MainActivity,
+                radiusDp = 16f,
+                verticalPaddingDp = 16,
+                tag = "more.search.empty",
+            ).apply {
                 addView(ui.text(getString(R.string.more_no_matching_tools, query), 15f, color = HorizonChromeColors.MUTED_INK))
                 addView(ui.space(12))
                 addView(

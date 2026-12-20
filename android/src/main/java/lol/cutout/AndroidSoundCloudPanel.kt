@@ -12,7 +12,6 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -56,7 +55,7 @@ class AndroidSoundCloudPanel(
         tag = "music.soundcloud.search-button"
         contentDescription = context.getString(R.string.music_soundcloud_search)
         setOnClickListener { searchCurrentQuery() }
-        accessibilityDelegate = buttonRole()
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
     }
     private val searchSpinner = ProgressBar(context).apply {
         isIndeterminate = true
@@ -89,7 +88,7 @@ class AndroidSoundCloudPanel(
         tag = "music.soundcloud.track-link"
         isClickable = true
         isFocusable = true
-        accessibilityDelegate = buttonRole()
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         setOnClickListener { openTrackLink() }
     }
     private val controls = ui.row().apply {
@@ -295,7 +294,7 @@ class AndroidSoundCloudPanel(
         isFocusable = true
         tag = "music.soundcloud.track.${track.urn}"
         contentDescription = context.getString(R.string.music_soundcloud_select_track, track.title, track.uploader)
-        accessibilityDelegate = buttonRole()
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         val metadata = ui.column()
         metadata.addView(ui.text(track.title, 16f, true), LayoutParams(-1, -2))
         metadata.addView(ui.text(track.uploader, 14f, color = HorizonChromeColors.MUTED_INK), LayoutParams(-1, -2))
@@ -329,7 +328,7 @@ class AndroidSoundCloudPanel(
         background = ripple()
         contentDescription = label
         tag = tagValue
-        accessibilityDelegate = buttonRole()
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         addView(ImageView(context).apply {
             setImageResource(icon)
             imageTintList = ColorStateList.valueOf(HorizonChromeColors.INK)
@@ -373,13 +372,6 @@ class AndroidSoundCloudPanel(
         null,
         null,
     )
-
-    private fun buttonRole() = object : View.AccessibilityDelegate() {
-        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-            super.onInitializeAccessibilityNodeInfo(host, info)
-            info.className = android.widget.Button::class.java.name
-        }
-    }
 
     fun dispose() {
         observation?.close()

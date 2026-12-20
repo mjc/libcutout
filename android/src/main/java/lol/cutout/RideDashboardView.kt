@@ -18,8 +18,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -1461,12 +1459,7 @@ class RideDashboardView(
                 tag = "ride.customize-display"
                 isClickable = true
                 isFocusable = true
-                accessibilityDelegate = object : AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        info.className = Button::class.java.name
-                    }
-                }
+                accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
                 setOnClickListener { onOpenDisplaySettings.invoke() }
             }.also { header.addView(it, LinearLayout.LayoutParams(ui.dp(44), ui.dp(44))) }
         } else {
@@ -1494,12 +1487,7 @@ class RideDashboardView(
             tag = "dashboard.disconnect"
             isClickable = true
             isFocusable = true
-            accessibilityDelegate = object : AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Button::class.java.name
-                }
-            }
+            accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
             setOnClickListener {
                 val activeDemo = demoState
                 when {

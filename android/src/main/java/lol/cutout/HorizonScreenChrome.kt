@@ -565,7 +565,7 @@ internal object HorizonScreenChrome {
             minimumHeight = context.dp(minHeightDp).roundToInt()
             setPadding(0, context.dp(verticalPaddingDp).roundToInt(), 0, context.dp(verticalPaddingDp).roundToInt())
             if (rowTag != null) tag = rowTag
-            if (showBottomDivider) foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, context.dp(1f))
+            if (showBottomDivider) applyBottomHairline(this)
         }
         if (leadingIcon != null) {
             row.addView(ImageView(context).apply {
@@ -669,7 +669,7 @@ internal object HorizonScreenChrome {
                 }
             })
         }
-        if (showBottomDivider) row.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, context.dp(1f))
+        if (showBottomDivider) applyBottomHairline(row)
         return row
     }
 
@@ -730,11 +730,84 @@ internal object HorizonScreenChrome {
         background = roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
     }
 
-    fun buildInputField(context: Context, hint: String, initialValue: String = "", tag: String? = null): EditText = EditText(context).apply {
+    fun applyBottomHairline(
+        view: View,
+        color: Int = HorizonChromeColors.DIVIDER,
+        thicknessDp: Float = 1f,
+    ) {
+        view.foreground = BottomHairlineDrawable(color, view.context.dp(thicknessDp))
+    }
+
+    fun applyChipStyle(
+        view: TextView,
+        fillColor: Int = HorizonChromeColors.INFO_CARD_FILL,
+        textColor: Int = HorizonChromeColors.PEACH,
+        radiusDp: Float = 18f,
+        horizontalPaddingDp: Int = 12,
+        verticalPaddingDp: Int = 8,
+    ) {
+        view.setTextColor(textColor)
+        view.background = roundedDrawable(view.context, fillColor, radiusDp = radiusDp)
+        view.setPadding(
+            view.context.dp(horizontalPaddingDp).roundToInt(),
+            view.context.dp(verticalPaddingDp).roundToInt(),
+            view.context.dp(horizontalPaddingDp).roundToInt(),
+            view.context.dp(verticalPaddingDp).roundToInt(),
+        )
+    }
+
+    fun buildPairRow(
+        context: Context,
+        label: String,
+        value: String,
+        valueColor: Int = HorizonChromeColors.PEACH,
+        valueBold: Boolean = true,
+        minHeightDp: Int = 50,
+        showBottomDivider: Boolean = true,
+        tag: String? = null,
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = context.dp(minHeightDp).roundToInt()
+        setPadding(0, context.dp(10).roundToInt(), 0, context.dp(10).roundToInt())
+        if (tag != null) this.tag = tag
+        if (showBottomDivider) applyBottomHairline(this)
+        addView(
+            TextView(context).apply {
+                text = label
+                textSize = 15f
+                setTextColor(HorizonChromeColors.MUTED_INK)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = context.dp(12).roundToInt()
+            },
+        )
+        addView(
+            TextView(context).apply {
+                text = value
+                textSize = 15f
+                setTextColor(valueColor)
+                if (valueBold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            },
+        )
+    }
+
+    fun buildInputField(
+        context: Context,
+        hint: String,
+        initialValue: String = "",
+        tag: String? = null,
+        verticalPaddingDp: Int = 0,
+        singleLine: Boolean = true,
+        radiusDp: Float = 12f,
+    ): EditText = EditText(context).apply {
         this.hint = hint; setText(initialValue); this.tag = tag
         setTextColor(HorizonChromeColors.INK); setHintTextColor(0xFF9B8FA3.toInt()); textSize = 16f
-        minHeight = context.dp(48).toInt(); setPadding(context.dp(14).toInt(), 0, context.dp(14).toInt(), 0)
-        background = roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
+        isSingleLine = singleLine
+        minHeight = context.dp(48).toInt()
+        val vp = context.dp(verticalPaddingDp).roundToInt()
+        setPadding(context.dp(14).toInt(), vp, context.dp(14).toInt(), vp)
+        background = roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, radiusDp, 1f)
     }
 
     fun buildSegmentedBar(context: Context, items: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit): LinearLayout {
@@ -858,6 +931,14 @@ internal object HorizonScreenChrome {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(host, info)
             info.className = Button::class.java.name
+        }
+    }
+
+    internal fun buttonRoleDelegate(selected: Boolean): View.AccessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = Button::class.java.name
+            info.isSelected = selected
         }
     }
 

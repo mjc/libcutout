@@ -11,8 +11,6 @@ import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
@@ -200,12 +198,7 @@ internal class PermissionsPanel(
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
         isFocusable = true
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = Button::class.java.name
-            }
-        }
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         setOnClickListener { onClick() }
         val title = context.getString(titleRes)

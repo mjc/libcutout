@@ -2,11 +2,8 @@ package lol.cutout
 
 import android.content.Context
 import android.graphics.Typeface
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Button
 import android.widget.LinearLayout
 
 /** Phone-scoped recording, alarm, and Ride display entry points. */
@@ -58,18 +55,40 @@ internal class PhonePreferencesPanel(
             topMargin = ui.dp(18)
         })
         body.addView(recordRow.row)
-        body.addView(buildNavigationRow(
-            context.getString(R.string.phone_alarm_title),
-            context.getString(R.string.phone_preferences_alarm_summary),
-            "phone.preferences.alarms",
-            onPhoneAlarms,
-        ))
-        body.addView(buildNavigationRow(
-            context.getString(R.string.ride_display_settings),
-            context.getString(R.string.phone_preferences_display_summary),
-            "phone.preferences.ride_display",
-            onRideDisplay,
-        ))
+        body.addView(
+            HorizonScreenChrome.buildFlatRow(
+                context = context,
+                title = context.getString(R.string.phone_alarm_title),
+                subtitle = context.getString(R.string.phone_preferences_alarm_summary),
+                leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
+                showChevron = true,
+                tag = "phone.preferences.alarms",
+                onClick = onPhoneAlarms,
+            ).apply {
+                minimumHeight = ui.dp(64)
+                setPadding(0, ui.dp(12), 0, ui.dp(12))
+                contentDescription = "${context.getString(R.string.phone_alarm_title)}. ${context.getString(R.string.phone_preferences_alarm_summary)}"
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+        )
+        body.addView(
+            HorizonScreenChrome.buildFlatRow(
+                context = context,
+                title = context.getString(R.string.ride_display_settings),
+                subtitle = context.getString(R.string.phone_preferences_display_summary),
+                leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
+                showChevron = true,
+                tag = "phone.preferences.ride_display",
+                onClick = onRideDisplay,
+            ).apply {
+                minimumHeight = ui.dp(64)
+                setPadding(0, ui.dp(12), 0, ui.dp(12))
+                contentDescription = "${context.getString(R.string.ride_display_settings)}. ${context.getString(R.string.phone_preferences_display_summary)}"
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+        )
         setRecordOnConnect(initialRecordOnConnect, initialBusy)
     }
 
@@ -84,37 +103,5 @@ internal class PhonePreferencesPanel(
         } finally {
             bindingRecordSwitch = false
         }
-    }
-
-    private fun buildNavigationRow(title: String, subtitle: String, tagName: String, action: () -> Unit): View = row(tagName).apply {
-        isClickable = true
-        isFocusable = true
-        contentDescription = "$title. $subtitle"
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = Button::class.java.name
-            }
-        }
-        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        addView(ui.icon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH, 22))
-        addView(ui.column().apply {
-            setPadding(ui.dp(12), 0, ui.dp(8), 0)
-            addView(ui.text(title, 16f, true))
-            addView(ui.text(subtitle, 13.5f, color = HorizonChromeColors.MUTED_INK))
-        }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16))
-        for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        setOnClickListener { action() }
-    }
-
-    private fun row(tagName: String) = LinearLayout(context).apply {
-        tag = tagName
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = ui.dp(64)
-        setPadding(0, ui.dp(12), 0, ui.dp(12))
-        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-        background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
     }
 }

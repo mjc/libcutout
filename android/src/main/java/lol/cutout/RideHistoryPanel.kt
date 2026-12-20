@@ -20,7 +20,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.LinearLayout
@@ -115,16 +114,13 @@ class RideHistoryPanel(
         textSize = 22f
         contentDescription = context.getString(R.string.ride_map_clear_filters)
     }
-    private val search = EditText(context).apply {
-        tag = "ride_map_search"
-        hint = context.getString(R.string.ride_map_search)
-        textSize = 16f
-        setTextColor(HorizonChromeColors.INK)
+    private val search = HorizonScreenChrome.buildInputField(
+        context,
+        hint = context.getString(R.string.ride_map_search),
+        tag = "ride_map_search",
+        verticalPaddingDp = 12,
+    ).apply {
         setHintTextColor(HorizonChromeColors.MUTED_INK)
-        setSingleLine(true)
-        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-        minimumHeight = ui.dp(48)
         contentDescription = context.getString(R.string.ride_map_search)
     }
     private val emptyStateCard = ui.column().apply {
@@ -741,8 +737,8 @@ class RideHistoryPanel(
         val card = ui.column().apply {
             tag = "ride_history_${ride.id.bytes.contentHashCode()}"
             setPadding(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(8))
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            setBackgroundColor(HorizonChromeColors.CANVAS)
+            HorizonScreenChrome.applyBottomHairline(this)
             isClickable = true
             isFocusable = true
             minimumHeight = ui.dp(76)
@@ -859,7 +855,7 @@ class RideHistoryPanel(
 
         val summaryCard = ui.column().apply {
             tag = "ride_detail_summary_card"
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+            setBackgroundColor(HorizonChromeColors.CANVAS)
             setPadding(0, ui.dp(10), 0, ui.dp(10))
         }
         val statsRow = ui.row()
@@ -1140,22 +1136,14 @@ class RideHistoryPanel(
         timeline: uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto,
         uri: Uri,
     ) {
-        val offset = EditText(context).apply {
+        val offset = HorizonScreenChrome.buildInputField(
+            context,
+            hint = context.getString(R.string.ride_video_offset_hint),
+            initialValue = "0",
+            verticalPaddingDp = 10,
+        ).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
-            setText("0")
-            hint = context.getString(R.string.ride_video_offset_hint)
             contentDescription = context.getString(R.string.ride_video_offset_label)
-            setTextColor(HorizonChromeColors.INK)
-            setHintTextColor(0xFF9B8FA3.toInt())
-            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-            minimumHeight = ui.dp(48)
-            background = HorizonScreenChrome.roundedDrawable(
-                context,
-                HorizonChromeColors.INPUT_FILL,
-                HorizonChromeColors.INPUT_BORDER,
-                radiusDp = 12f,
-                strokeDp = 1f,
-            )
         }
         val preview = ImageView(context).apply {
             contentDescription = context.getString(R.string.ride_video_preview)

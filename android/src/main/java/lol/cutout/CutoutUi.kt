@@ -16,7 +16,6 @@ import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -196,12 +195,7 @@ class CutoutUi(val context: Context) {
         isFocusable = true
         contentDescription = title
         setOnClickListener { onClick() }
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = Button::class.java.name
-            }
-        }
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }

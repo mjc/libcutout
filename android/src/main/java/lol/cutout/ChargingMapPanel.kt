@@ -17,7 +17,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -255,15 +254,7 @@ class ChargingMapPanel(
         isClickable = true
         isFocusable = true
         setOnClickListener { onJumpToLiveMap() }
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(
-                host: View,
-                info: android.view.accessibility.AccessibilityNodeInfo,
-            ) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = android.widget.Button::class.java.name
-            }
-        }
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
     }
     private val drawerAddButton = ui.gloveButton(
@@ -1016,9 +1007,12 @@ class ChargingMapPanel(
         }
         val free = cost == MobileChargingCostDto.FREE
         badge.text = context.getString(if (free) R.string.charging_cost_free else R.string.charging_cost_paid)
-        badge.setTextColor(if (free) HorizonChromeColors.MINT else HorizonChromeColors.PEACH)
-        badge.background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 18f)
-        badge.setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5))
+        HorizonScreenChrome.applyChipStyle(
+            badge,
+            textColor = if (free) HorizonChromeColors.MINT else HorizonChromeColors.PEACH,
+            horizontalPaddingDp = 9,
+            verticalPaddingDp = 5,
+        )
         badge.visibility = View.VISIBLE
     }
 
@@ -1063,11 +1057,13 @@ class ChargingMapPanel(
             }
         }
         controller.state.blockedOperations.forEach { conflict ->
-            val card = ui.column().apply {
-                tag = "charging_conflict_card_${conflict.operationId}"
-                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
-                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-            }
+            val card = HorizonScreenChrome.buildCard(
+                context,
+                radiusDp = 16f,
+                horizontalPaddingDp = 14,
+                verticalPaddingDp = 12,
+                tag = "charging_conflict_card_${conflict.operationId}",
+            )
             val title = conflict.input?.name?.takeIf(String::isNotBlank)
                 ?: conflict.remoteInput?.name?.takeIf(String::isNotBlank)
                 ?: context.getString(R.string.charging_unknown)
@@ -1346,9 +1342,8 @@ class ChargingMapPanel(
         val row = ui.row().apply {
             tag = "charging_spot_row_${spot.id}"
             setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-            background = HorizonScreenChrome.roundedDrawable(context,
-                if (selected) HorizonChromeColors.INFO_CARD_FILL else HorizonChromeColors.CANVAS, radiusDp = 0f)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            setBackgroundColor(if (selected) HorizonChromeColors.INFO_CARD_FILL else HorizonChromeColors.CANVAS)
+            HorizonScreenChrome.applyBottomHairline(this)
             minimumHeight = ui.dp(60)
             isClickable = true
             isFocusable = true
@@ -1390,8 +1385,8 @@ class ChargingMapPanel(
         return ui.row().apply {
             tag = "charging_review_row"
             setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            setBackgroundColor(HorizonChromeColors.CANVAS)
+            HorizonScreenChrome.applyBottomHairline(this)
             minimumHeight = ui.dp(52)
             isClickable = true
             isFocusable = true
@@ -1859,16 +1854,18 @@ class ChargingMapPanel(
     private fun promptReport(spot: MobileChargingSpotDto) {
         val remoteId = spot.remoteId ?: return
         val retainedMessage = client.pendingReportMessage(remoteId)
-        val message = EditText(context).apply {
-            hint = context.getString(R.string.charging_report_details)
-            setText(retainedMessage.orEmpty())
+        val message = HorizonScreenChrome.buildInputField(
+            context,
+            hint = context.getString(R.string.charging_report_details),
+            initialValue = retainedMessage.orEmpty(),
+            verticalPaddingDp = 10,
+            singleLine = false,
+            radiusDp = 14f,
+        ).apply {
             isEnabled = retainedMessage == null
             minHeight = ui.dp(96)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            setTextColor(HorizonChromeColors.INK)
             setHintTextColor(HorizonChromeColors.MUTED_INK)
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 14f, 1f)
-            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
         }
         val state = ui.text("", 14f, false, HorizonChromeColors.MUTED_INK)
         val form = ui.column().apply {

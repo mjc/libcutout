@@ -96,7 +96,7 @@ class PhoneAlarmPanel(
         minimumHeight = ui.dp(56)
         setPadding(0, ui.dp(12), 0, ui.dp(12))
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        HorizonScreenChrome.applyBottomHairline(this)
         isClickable = true
         isFocusable = true
         setOnClickListener { recoverNotificationsPermission() }
@@ -118,10 +118,10 @@ class PhoneAlarmPanel(
         resolveString(context, "phone_alarm_preview_button", "Preview alarm"),
         "phone-alarm.preview",
     ) { showPreview() }
-    private val previewCard = ui.column().apply {
-        tag = "phone-alarm.preview-card"
-        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-        setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+    private val previewCard = HorizonScreenChrome.buildCard(
+        context,
+        tag = "phone-alarm.preview-card",
+    ).apply {
         visibility = GONE
     }
     private val previewTitle = ui.text("", 16f, true, HorizonChromeColors.PEACH)
@@ -144,7 +144,7 @@ class PhoneAlarmPanel(
     private val thresholdSection = ui.column().apply {
         setBackgroundColor(HorizonChromeColors.CANVAS)
         setPadding(0, ui.dp(16), 0, ui.dp(16))
-        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        HorizonScreenChrome.applyBottomHairline(this)
     }
     private val error = ui.text("", 14f, color = ui.red)
     private var latest: PhoneAlarmPresentation = client.currentPresentation()
@@ -173,7 +173,7 @@ class PhoneAlarmPanel(
         configured.setPadding(0, ui.dp(6), 0, 0)
         body.addView(configured)
 
-        enabled.foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        HorizonScreenChrome.applyBottomHairline(enabled)
         configured.addView(enabled, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         thresholdSection.addView(dutyTitle)
@@ -319,10 +319,10 @@ class PhoneAlarmPanel(
             val needsRecovery = value.permissionRequestAvailable ||
                 value.authorization == AndroidPhoneAlarmAuthorization.DISABLED
             notificationsRow.isClickable = needsRecovery
-            notificationsRow.background = if (needsRecovery) {
-                HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
+            if (needsRecovery) {
+                notificationsRow.background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
             } else {
-                HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+                notificationsRow.setBackgroundColor(HorizonChromeColors.CANVAS)
             }
             notificationsChevron.visibility = if (needsRecovery) VISIBLE else GONE
             requestPermission.visibility = if (value.permissionRequestAvailable) VISIBLE else GONE

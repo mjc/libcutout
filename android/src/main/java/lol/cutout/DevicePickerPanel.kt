@@ -198,17 +198,12 @@ class DevicePickerPanel(
         gravity = Gravity.CENTER_VERTICAL
         setPadding(0, ui.dp(10), 0, ui.dp(10))
         background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
-        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        HorizonScreenChrome.applyBottomHairline(this)
         minimumHeight = ui.dp(60)
         isClickable = true
         isFocusable = true
         visibility = View.GONE
-        accessibilityDelegate = object : AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = Button::class.java.name
-            }
-        }
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         setOnClickListener { lastSavedRide?.let { onOpenLastRide?.invoke(it) } }
     }
@@ -318,7 +313,7 @@ class DevicePickerPanel(
         minimumHeight = ui.dp(54)
         setPadding(0, ui.dp(10), 0, ui.dp(10))
         setBackgroundColor(HorizonChromeColors.CANVAS)
-        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        HorizonScreenChrome.applyBottomHairline(this)
         addView(
             ui.text(appContext.getString(R.string.picker_auto_connect), 16f, false, HorizonChromeColors.INK).apply {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -797,7 +792,7 @@ class DevicePickerPanel(
         val showsActivity = value.scanning || connecting
         spinner.visibility = if (showsActivity) View.VISIBLE else View.GONE
         statusGlyph.visibility = if (showsActivity || hideRedundantScanText) View.GONE else View.VISIBLE
-        status.foreground = if (hideRedundantScanText) null else BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        if (hideRedundantScanText) status.foreground = null else HorizonScreenChrome.applyBottomHairline(status)
         status.minimumHeight = ui.dp(if (hideRedundantScanText) 28 else 36)
 
         val garageIds = garageVehicles.mapTo(hashSetOf()) { it.platformIdentifier.lowercase(Locale.US) }
@@ -1004,25 +999,50 @@ class DevicePickerPanel(
             setLineSpacing(ui.dp(3).toFloat(), 1f)
         }
 
-    private fun buildPairRow(label: String, value: String, showDivider: Boolean = true): LinearLayout =
-        ui.row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = ui.dp(50)
-            setPadding(0, ui.dp(10), 0, ui.dp(10))
-            setBackgroundColor(HorizonChromeColors.CANVAS)
-            if (showDivider) {
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+    private fun bindGarageStatusBadge(badge: TextView, state: GarageActionState) {
+        when (state) {
+            GarageActionState.CONNECT -> badge.visibility = View.GONE
+            GarageActionState.CONNECTING -> {
+                badge.text = appContext.getString(R.string.garage_connecting)
+                HorizonScreenChrome.applyChipStyle(
+                    badge,
+                    fillColor = HorizonChromeColors.SECONDARY_BUTTON_FILL,
+                    textColor = HorizonChromeColors.MUTED_INK,
+                    radiusDp = 12f,
+                    horizontalPaddingDp = 10,
+                    verticalPaddingDp = 5,
+                )
+                badge.visibility = View.VISIBLE
             }
-            addView(
-                ui.text(label, 15f, false, HorizonChromeColors.INK),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(12) },
-            )
-            addView(
-                ui.text(value, 15f, false, HorizonChromeColors.PEACH).apply {
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    gravity = Gravity.END
-                },
-            )
+            GarageActionState.RETRY -> {
+                badge.text = appContext.getString(R.string.garage_retry)
+                HorizonScreenChrome.applyChipStyle(
+                    badge,
+                    fillColor = HorizonChromeColors.PEACH,
+                    textColor = HorizonChromeColors.BANNER_INK,
+                    radiusDp = 12f,
+                    horizontalPaddingDp = 10,
+                    verticalPaddingDp = 5,
+                )
+                badge.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun buildPairRow(label: String, value: String, showDivider: Boolean = true): LinearLayout =
+        HorizonScreenChrome.buildPairRow(
+            appContext,
+            label = label,
+            value = value,
+            valueBold = false,
+            showBottomDivider = showDivider,
+        ).apply {
+            setBackgroundColor(HorizonChromeColors.CANVAS)
+            (getChildAt(0) as TextView).setTextColor(HorizonChromeColors.INK)
+            (getChildAt(1) as TextView).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.END
+            }
         }
 
     private fun buildDemoVehicleRow(spec: DemoProfileButtonSpec, index: Int, label: String): LinearLayout {
@@ -1033,17 +1053,12 @@ class DevicePickerPanel(
             minimumHeight = ui.dp(60)
             setPadding(0, ui.dp(10), 0, ui.dp(10))
             background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            HorizonScreenChrome.applyBottomHairline(this)
             isClickable = true
             isFocusable = true
             contentDescription = "$label, $kindText"
             setOnClickListener { onStartDemo(spec.profile) }
-            accessibilityDelegate = object : AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Button::class.java.name
-                }
-            }
+            accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             addView(
                 GarageVehicleIcon(appContext).apply {
@@ -1469,7 +1484,7 @@ class DevicePickerPanel(
             minimumHeight = ui.dp(64)
             setPadding(0, ui.dp(10), 0, ui.dp(10))
             background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            HorizonScreenChrome.applyBottomHairline(this)
             accessibilityDelegate = object : AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
@@ -1510,12 +1525,7 @@ class DevicePickerPanel(
                 minimumWidth = ui.dp(40)
                 minimumHeight = ui.dp(40)
                 contentDescription = appContext.getString(R.string.picker_details)
-                accessibilityDelegate = object : AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        info.className = Button::class.java.name
-                    }
-                }
+                accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
                 descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 val circle = FrameLayout(appContext).apply {
                     isDuplicateParentStateEnabled = true
@@ -1602,28 +1612,14 @@ class DevicePickerPanel(
                     }
                 }
                 actionState == GarageActionState.CONNECTING -> {
-                    statusBadge.text = appContext.getString(R.string.garage_connecting)
-                    statusBadge.setTextColor(HorizonChromeColors.MUTED_INK)
-                    statusBadge.background = HorizonScreenChrome.roundedDrawable(
-                        appContext,
-                        HorizonChromeColors.SECONDARY_BUTTON_FILL,
-                        radiusDp = 12f,
-                    )
-                    statusBadge.visibility = View.VISIBLE
+                    bindGarageStatusBadge(statusBadge, actionState)
                     isClickable = false
                     isFocusable = false
                     contentDescription = appContext.getString(R.string.garage_connecting)
                     setOnClickListener(null)
                 }
                 actionState == GarageActionState.RETRY -> {
-                    statusBadge.text = appContext.getString(R.string.garage_retry)
-                    statusBadge.setTextColor(HorizonChromeColors.BANNER_INK)
-                    statusBadge.background = HorizonScreenChrome.roundedDrawable(
-                        appContext,
-                        HorizonChromeColors.PEACH,
-                        radiusDp = 12f,
-                    )
-                    statusBadge.visibility = View.VISIBLE
+                    bindGarageStatusBadge(statusBadge, actionState)
                     isClickable = true
                     isFocusable = true
                     contentDescription = "${appContext.getString(R.string.garage_retry)} ${candidate.displayName}"
@@ -1745,15 +1741,7 @@ class DevicePickerPanel(
                 FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.CENTER),
             )
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            accessibilityDelegate = object : AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(
-                    host: View,
-                    info: AccessibilityNodeInfo,
-                ) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Button::class.java.name
-                }
-            }
+            accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         }
         private val rowContent = ui.row().apply {
             tag = "picker_garage_row:$platformId"
@@ -1761,15 +1749,10 @@ class DevicePickerPanel(
             minimumHeight = ui.dp(64)
             setPadding(0, ui.dp(10), 0, ui.dp(10))
             background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            HorizonScreenChrome.applyBottomHairline(this)
             isClickable = true
             isFocusable = true
-            accessibilityDelegate = object : AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Button::class.java.name
-                }
-            }
+            accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         }
         private var currentVehicle: MobileGarageVehicleDto? = null
         private var currentActionState: GarageActionState = GarageActionState.CONNECT
@@ -1903,25 +1886,11 @@ class DevicePickerPanel(
                     rowContent.contentDescription = if (summarySuffix.isEmpty()) base else "$base, $summarySuffix"
                 }
                 GarageActionState.CONNECTING -> {
-                    statusBadge.text = appContext.getString(R.string.garage_connecting)
-                    statusBadge.setTextColor(HorizonChromeColors.MUTED_INK)
-                    statusBadge.background = HorizonScreenChrome.roundedDrawable(
-                        appContext,
-                        HorizonChromeColors.SECONDARY_BUTTON_FILL,
-                        radiusDp = 12f,
-                    )
-                    statusBadge.visibility = View.VISIBLE
+                    bindGarageStatusBadge(statusBadge, actionState)
                     rowContent.contentDescription = appContext.getString(R.string.garage_connecting)
                 }
                 GarageActionState.RETRY -> {
-                    statusBadge.text = appContext.getString(R.string.garage_retry)
-                    statusBadge.setTextColor(HorizonChromeColors.BANNER_INK)
-                    statusBadge.background = HorizonScreenChrome.roundedDrawable(
-                        appContext,
-                        HorizonChromeColors.PEACH,
-                        radiusDp = 12f,
-                    )
-                    statusBadge.visibility = View.VISIBLE
+                    bindGarageStatusBadge(statusBadge, actionState)
                     val base = "${appContext.getString(R.string.garage_retry)} $primaryLabel"
                     rowContent.contentDescription = if (summarySuffix.isEmpty()) base else "$base, $summarySuffix"
                 }
@@ -2058,12 +2027,7 @@ class DevicePickerPanel(
                             isClickable = true
                             isFocusable = true
                             background = HorizonScreenChrome.clickableBackground(appContext, Color.TRANSPARENT, 12f)
-                            accessibilityDelegate = object : AccessibilityDelegate() {
-                                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                                    super.onInitializeAccessibilityNodeInfo(host, info)
-                                    info.className = Button::class.java.name
-                                }
-                            }
+                            accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
                             setOnClickListener { dialog?.dismiss() }
                         },
                         LinearLayout.LayoutParams(

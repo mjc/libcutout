@@ -10,7 +10,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
@@ -199,8 +198,30 @@ object RideDisplaySettingsDialog {
 
             body.addView(statusMessage, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(8) })
 
-            body.addView(buildSeasonRow(), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-            body.addView(buildSkyRow(), LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+            body.addView(
+                buildChipStripRow(
+                    title = "Season",
+                    stripTag = "ride.display.horizon.season",
+                    stripDescription = "Season",
+                    items = MobileHorizonSeasonDto.entries,
+                    chips = seasonChips,
+                    accentFor = ::seasonAccent,
+                    onSelect = { season -> sceneDraft = MobileHorizonScenePreferencesDto(season, sceneDraft.skyTime) },
+                ),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            body.addView(
+                buildChipStripRow(
+                    title = "Sky",
+                    stripTag = "ride.display.horizon.sky_time",
+                    stripDescription = "Sky time",
+                    items = MobileHorizonSkyTimeDto.entries,
+                    chips = skyChips,
+                    accentFor = ::skyAccent,
+                    onSelect = { sky -> sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, sky) },
+                ),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
 
             body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_face_style)))
             MobileRideFaceStyleDto.entries.forEach { face ->
@@ -226,17 +247,12 @@ object RideDisplaySettingsDialog {
                     setPadding(0, ui.dp(10), 0, ui.dp(10))
                     minimumHeight = ui.dp(58)
                     setBackgroundColor(HorizonChromeColors.CANVAS)
-                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                    HorizonScreenChrome.applyBottomHairline(this)
                     tag = "ride.display.face.${face.name.lowercase()}"
                     contentDescription = "$label, $description"
                     isClickable = true
                     isFocusable = true
-                    accessibilityDelegate = object : View.AccessibilityDelegate() {
-                        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                            super.onInitializeAccessibilityNodeInfo(host, info)
-                            info.className = Button::class.java.name
-                        }
-                    }
+                    accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
                     setOnClickListener {
                         if (!readyToEdit || saving) return@setOnClickListener
                         draft = draft.copy(faceStyle = face)
@@ -252,7 +268,7 @@ object RideDisplaySettingsDialog {
 
             val alarmSection = ui.column().apply {
                 setPadding(0, ui.dp(16), 0, ui.dp(12))
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                HorizonScreenChrome.applyBottomHairline(this)
             }
             val alarmHeader = ui.row()
             alarmHeader.addView(
@@ -361,27 +377,35 @@ object RideDisplaySettingsDialog {
             )
         }
 
-        private fun buildSeasonRow(): LinearLayout {
+        private fun <T : Enum<T>> buildChipStripRow(
+            title: String,
+            stripTag: String,
+            stripDescription: String,
+            items: List<T>,
+            chips: MutableMap<T, ChipBinding>,
+            accentFor: (T) -> Int,
+            onSelect: (T) -> Unit,
+        ): LinearLayout {
             val section = ui.column().apply {
                 setPadding(0, ui.dp(10), 0, ui.dp(12))
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                HorizonScreenChrome.applyBottomHairline(this)
             }
-            section.addView(ui.text("Season", 13.5f, true, HorizonChromeColors.PEACH))
+            section.addView(ui.text(title, 13.5f, true, HorizonChromeColors.PEACH))
             section.addView(ui.space(8))
             val strip = ui.row().apply {
-                tag = "ride.display.horizon.season"
-                contentDescription = "Season"
+                tag = stripTag
+                contentDescription = stripDescription
             }
-            MobileHorizonSeasonDto.entries.forEachIndexed { index, season ->
-                val label = season.name.lowercase().replaceFirstChar(Char::uppercase)
-                val chip = buildPaletteChip(label, seasonAccent(season)) {
+            items.forEachIndexed { index, item ->
+                val label = item.name.lowercase().replaceFirstChar(Char::uppercase)
+                val chip = buildPaletteChip(label, accentFor(item)) {
                     if (!readyToEdit || !sceneReady || saving) return@buildPaletteChip
-                    sceneDraft = MobileHorizonScenePreferencesDto(season, sceneDraft.skyTime)
+                    onSelect(item)
                     previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
                     previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
                     refreshUi()
                 }
-                seasonChips[season] = chip
+                chips[item] = chip
                 strip.addView(
                     chip.container,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -393,43 +417,7 @@ object RideDisplaySettingsDialog {
                 isHorizontalScrollBarEnabled = false
                 addView(strip)
             }
-            section.addView(scroller, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-            return section
-        }
-
-        private fun buildSkyRow(): LinearLayout {
-            val section = ui.column().apply {
-                setPadding(0, ui.dp(10), 0, ui.dp(12))
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-            }
-            section.addView(ui.text("Sky", 13.5f, true, HorizonChromeColors.PEACH))
-            section.addView(ui.space(8))
-            val strip = ui.row().apply {
-                tag = "ride.display.horizon.sky_time"
-                contentDescription = "Sky time"
-            }
-            MobileHorizonSkyTimeDto.entries.forEachIndexed { index, sky ->
-                val label = sky.name.lowercase().replaceFirstChar(Char::uppercase)
-                val chip = buildPaletteChip(label, skyAccent(sky)) {
-                    if (!readyToEdit || !sceneReady || saving) return@buildPaletteChip
-                    sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, sky)
-                    previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
-                    previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
-                    refreshUi()
-                }
-                skyChips[sky] = chip
-                strip.addView(
-                    chip.container,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        if (index > 0) marginStart = ui.dp(8)
-                    },
-                )
-            }
-            val scroller = HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(strip)
-            }
-            section.addView(scroller, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+            section.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             return section
         }
 
@@ -446,12 +434,7 @@ object RideDisplaySettingsDialog {
                 isClickable = true
                 isFocusable = true
                 contentDescription = label
-                accessibilityDelegate = object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        info.className = Button::class.java.name
-                    }
-                }
+                accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
                 addView(dot, LinearLayout.LayoutParams(ui.dp(10), ui.dp(10)).apply { marginEnd = ui.dp(7) })
                 addView(textView)
                 setOnClickListener { onClick() }
@@ -463,7 +446,7 @@ object RideDisplaySettingsDialog {
             HorizonScreenChrome.buildSwitch(context, label = label, tag = tagValue, minHeightDp = 52).apply {
                 textSize = 15.5f
                 setPadding(0, ui.dp(10), 0, ui.dp(10))
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                HorizonScreenChrome.applyBottomHairline(this)
                 setOnCheckedChangeListener { _, checked -> onChanged(checked) }
             }
 
@@ -744,7 +727,7 @@ object RideDisplaySettingsDialog {
                     minimumHeight = ui.dp(50)
                     setPadding(0, ui.dp(6), 0, ui.dp(6))
                     setBackgroundColor(HorizonChromeColors.CANVAS)
-                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                    HorizonScreenChrome.applyBottomHairline(this)
                 }
                 val check = CheckBox(context).apply {
                     text = label

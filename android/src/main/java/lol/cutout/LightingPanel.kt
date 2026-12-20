@@ -17,9 +17,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Button
-import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -76,20 +73,13 @@ class LightingPanel(
     private val presetsCard = card().apply { visibility = View.GONE }
     private val presetsList = ui.column()
     private val presetsFooter = ui.column()
-    private val presetNameInput = EditText(context).apply {
-        hint = ui.label("lighting.preset.name")
-        setTextColor(HorizonChromeColors.INK)
+    private val presetNameInput = HorizonScreenChrome.buildInputField(
+        context,
+        hint = ui.label("lighting.preset.name"),
+        verticalPaddingDp = 12,
+    ).apply {
         setHintTextColor(HorizonChromeColors.MUTED_INK)
-        setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
         minimumHeight = ui.dp(48)
-        background = HorizonScreenChrome.roundedDrawable(
-            context,
-            HorizonChromeColors.INPUT_FILL,
-            HorizonChromeColors.INPUT_BORDER,
-            radiusDp = 12f,
-            strokeDp = 1f,
-        )
-        setSingleLine(true)
         contentDescription = ui.label("lighting.preset.name")
     }
     private var observation: AutoCloseable? = null
@@ -658,10 +648,12 @@ class LightingPanel(
         if (anyPending) {
             mainCard.addView(ui.space(12))
             mainCard.addView(
-                ui.column().apply {
-                    tag = "lighting.preview_notice"
-                    background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-                    setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
+                HorizonScreenChrome.buildCard(
+                    context,
+                    horizontalPaddingDp = 12,
+                    verticalPaddingDp = 10,
+                    tag = "lighting.preview_notice",
+                ).apply {
                     val notice = if (commandStatus == MobileMelkLightingCommandStatusDto.UNCONFIRMED) {
                         context.getString(R.string.lighting_unconfirmed_note)
                     } else {
@@ -696,7 +688,7 @@ class LightingPanel(
         minimumHeight = ui.dp(48)
         isClickable = true
         isFocusable = true
-        accessibilityDelegate = buttonRole(false)
+        accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate(false)
         addView(
             ui.column().apply {
                 addView(ui.text(ui.label("lighting.controls"), 15f, true))
@@ -767,14 +759,11 @@ class LightingPanel(
                 if (index > 0) quickRow.addView(View(context), LinearLayout.LayoutParams(ui.dp(6), 1))
                 quickRow.addView(ui.text(pattern.name, 13f, true, color = HorizonChromeColors.PEACH).apply {
                     tag = "lighting.effect.quick.${pattern.id}"
-                    setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
+                    HorizonScreenChrome.applyChipStyle(this)
                     minHeight = ui.dp(44)
-                    background = HorizonScreenChrome.roundedDrawable(
-                        context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 18f,
-                    )
                     isClickable = true
                     isFocusable = true
-                    accessibilityDelegate = buttonRole(activePattern?.id == pattern.id)
+                    accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate(activePattern?.id == pattern.id)
                     setOnClickListener {
                         selectedMode = LightingMode.EFFECTS
                         client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, playback?.speed ?: 0u))
@@ -995,7 +984,7 @@ class LightingPanel(
                     setColor(Color.rgb(swatch.red, swatch.green, swatch.blue))
                     setStroke(ui.dp(if (selected) 2 else 1).coerceAtLeast(1), if (selected) Color.WHITE else HorizonChromeColors.INPUT_BORDER)
                 }
-                accessibilityDelegate = buttonRole(selected)
+                accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate(selected)
                 setOnClickListener { client.setSolidColor(swatch.red, swatch.green, swatch.blue) }
             }
             addView(circle)
@@ -1053,7 +1042,7 @@ class LightingPanel(
                 minimumHeight = ui.dp(48)
                 isClickable = true
                 isFocusable = true
-                accessibilityDelegate = buttonRole(showScheduleEditor)
+                accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate(showScheduleEditor)
                 addView(
                     ui.column().apply {
                         addView(ui.text(context.getString(R.string.lighting_schedule_title), 16f, true))
@@ -1072,11 +1061,12 @@ class LightingPanel(
         )
         if (!showScheduleEditor) return
 
-        val editor = ui.column().apply {
-            tag = "lighting.schedule.editor"
-            setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-        }
+        val editor = HorizonScreenChrome.buildCard(
+            context,
+            horizontalPaddingDp = 12,
+            verticalPaddingDp = 10,
+            tag = "lighting.schedule.editor",
+        )
         editor.addView(ui.text(context.getString(R.string.lighting_schedule_new_draft_note), 12f, color = ui.muted))
         editor.addView(ui.space(8))
         editor.addView(
@@ -1150,8 +1140,14 @@ class LightingPanel(
                         tag = "lighting.schedule.day.$bit"
                         gravity = Gravity.CENTER
                         minHeight = ui.dp(48)
-                        background = HorizonScreenChrome.roundedDrawable(context, if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.ELEVATED_SURFACE, radiusDp = 8f)
-                        setTextColor(if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
+                        HorizonScreenChrome.applyChipStyle(
+                            this,
+                            fillColor = if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.ELEVATED_SURFACE,
+                            textColor = if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK,
+                            radiusDp = 8f,
+                            horizontalPaddingDp = 0,
+                            verticalPaddingDp = 0,
+                        )
                         isClickable = true
                         isFocusable = true
                         setOnClickListener {
@@ -1273,7 +1269,7 @@ class LightingPanel(
                     )
                     true
                 }
-                accessibilityDelegate = buttonRole(false)
+                accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate(false)
             }
             presetsList.addView(
                 row,
@@ -1301,7 +1297,7 @@ class LightingPanel(
 
     private fun card(): LinearLayout = ui.column().apply {
         setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
-        background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
+        setBackgroundColor(HorizonChromeColors.CANVAS)
         addView(ui.space(2))
     }
 
@@ -1345,21 +1341,13 @@ class LightingPanel(
             showPairing()
             return
         }
-        val name = EditText(context).apply {
-            setSingleLine(true)
-            hint = ui.label("lighting.alias.placeholder")
-            setText(presentation.alias.orEmpty())
-            setTextColor(HorizonChromeColors.INK)
-            setHintTextColor(0xFF9B8FA3.toInt())
-            setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
+        val name = HorizonScreenChrome.buildInputField(
+            context,
+            hint = ui.label("lighting.alias.placeholder"),
+            initialValue = presentation.alias.orEmpty(),
+            verticalPaddingDp = 10,
+        ).apply {
             minimumHeight = ui.dp(48)
-            background = HorizonScreenChrome.roundedDrawable(
-                context,
-                HorizonChromeColors.INPUT_FILL,
-                HorizonChromeColors.INPUT_BORDER,
-                radiusDp = 12f,
-                strokeDp = 1f,
-            )
         }
         val content = ui.column().apply {
             setPadding(ui.dp(12), ui.dp(4), ui.dp(12), 0)
@@ -1453,14 +1441,6 @@ class LightingPanel(
             R.string.lighting_preset_solid_summary,
             requested.brightness.toInt(),
         )
-    }
-
-    private fun buttonRole(selected: Boolean): View.AccessibilityDelegate = object : View.AccessibilityDelegate() {
-        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-            super.onInitializeAccessibilityNodeInfo(host, info)
-            info.className = Button::class.java.name
-            info.isSelected = selected
-        }
     }
 
     private companion object {

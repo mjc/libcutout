@@ -20,7 +20,6 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.BaseAdapter
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
@@ -460,20 +459,18 @@ class DiagnosticCapturePanel(
                 leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
                 trailingText = "Remove", showBottomDivider = true, tag = "reports.capture.remove") {
                 reportAttachedCapture = null; reportObservationCount = 0; render()
-            }.apply { setPadding(0, ui.dp(11), 0, ui.dp(11)) })
+            })
         } ?: run {
             body.addView(HorizonScreenChrome.buildFlatRow(context, "Record a Bluetooth capture", "Works with unknown devices",
                 leadingIcon = CutoutIcon(CutoutSymbol.BLUETOOTH, HorizonChromeColors.PEACH),
-                showChevron = true, tag = "reports.capture.record") { beginReportCapture() }.apply {
-                setPadding(0, ui.dp(11), 0, ui.dp(11))
-            })
+                showChevron = true, tag = "reports.capture.record") { beginReportCapture() })
             body.addView(HorizonScreenChrome.buildFlatRow(context, "Choose a saved capture",
                 leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
                 showChevron = true, showBottomDivider = false, tag = "reports.capture.saved") {
                 bluetooth.diagnostics.refreshHistory()
                 screenMode = ScreenMode.REPORT_SAVED_CAPTURES
                 render()
-            }.apply { setPadding(0, ui.dp(11), 0, ui.dp(11)) })
+            })
         }
         reportCaptureRequiredMessage?.let { body.addView(ui.text(it, 13f, color = HorizonChromeColors.PEACH).apply { tag = "reports.error" }) }
         body.addView(ui.space(16))
@@ -493,21 +490,23 @@ class DiagnosticCapturePanel(
         val column = ui.column()
         column.addView(ui.text(label, 14f, true))
         column.addView(ui.space(6))
-        val input = EditText(context).apply {
-            tag = tagValue
+        val input = HorizonScreenChrome.buildInputField(
+            context = context,
             hint = when (tagValue) {
                 "reports.description" -> if (reportSupport) "Make, model or what you saw on the display" else "Describe what happened"
                 else -> "I expected to see Ride."
-            }
-            setTextColor(HorizonChromeColors.INK)
+            },
+            initialValue = value,
+            tag = tagValue,
+            verticalPaddingDp = 10,
+            singleLine = !multiLine,
+        ).apply {
             setHintTextColor(HorizonChromeColors.MUTED_INK)
-            background = HorizonScreenChrome.roundedDrawable(context, 0xFF221C2D.toInt(), 0xFF3B3147.toInt(), 12f, 1f)
             setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                 (if (multiLine) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
             minLines = if (multiLine) 3 else 1
             maxLines = if (multiLine) 5 else 2
-            setText(value)
             setSelection(text.length)
         }
         column.addView(input)
@@ -548,16 +547,14 @@ class DiagnosticCapturePanel(
             "$device · Read only",
             onBack = { handleBack() },
         ).body
-        val card = ui.column().apply {
-            tag = "reports.recording.card"
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
+        val card = HorizonScreenChrome.buildCard(context, radiusDp = 16f, tag = "reports.recording.card").apply {
             setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(14))
         }
         card.addView(ui.text("●  Recording on this phone", 14f, true, HorizonChromeColors.MINT))
         card.addView(ui.space(14))
         val metrics = ui.row().apply {
             setPadding(0, 0, 0, ui.dp(14))
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            HorizonScreenChrome.applyBottomHairline(this)
         }
         val elapsed = ui.text(formatElapsed(activeElapsedSeconds()), 24f, true, HorizonChromeColors.PEACH).apply { tag = "reports.recording.elapsed" }
         activeTimeLabel = elapsed
@@ -584,7 +581,7 @@ class DiagnosticCapturePanel(
             settingsReturnMode = ScreenMode.REPORT_CAPTURE
             screenMode = ScreenMode.RECORD_SETTINGS_WORKSHEET
             render()
-        }.apply { setPadding(0, ui.dp(11), 0, ui.dp(11)) })
+        })
         body.addView(ui.space(12))
         body.addView(HorizonScreenChrome.buildInfoBox(context, "Stop when you’ve captured the behavior. You can review the file before attaching it."))
         body.addView(ui.space(16))
@@ -659,8 +656,6 @@ class DiagnosticCapturePanel(
                 reportObservationCount = 0
                 screenMode = ScreenMode.REPORT_FORM
                 render()
-            }.apply {
-                setPadding(0, ui.dp(11), 0, ui.dp(11))
             })
         }
         captureState.nextCursor?.let { cursor ->
@@ -689,15 +684,11 @@ class DiagnosticCapturePanel(
         listOf("App and system" to "Included", "Bluetooth traffic" to if (reportAttachedCapture == null) "None" else "Included",
             "Location" to if (reportAttachedCapture == null) "Not included" else "See capture details",
             "Settings observations" to if (reportObservationCount == 0) "None" else "$reportObservationCount saved").forEach { (label, value) ->
-            body.addView(HorizonScreenChrome.buildFlatRow(context, label, trailingText = value, trailingColor = HorizonChromeColors.PEACH, tag = "reports.review.${label.lowercase().replace(' ', '_')}").apply {
-                setPadding(0, ui.dp(11), 0, ui.dp(11))
-            })
+            body.addView(HorizonScreenChrome.buildFlatRow(context, label, trailingText = value, trailingColor = HorizonChromeColors.PEACH, tag = "reports.review.${label.lowercase().replace(' ', '_')}"))
         }
         reportAttachedCapture?.let { entry ->
             body.addView(ui.space(12))
-            body.addView(ui.column().apply {
-                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
+            body.addView(HorizonScreenChrome.buildCard(context, horizontalPaddingDp = 14, verticalPaddingDp = 12).apply {
                 addView(ui.text("Bluetooth capture · PEVCAP", 13f, true, HorizonChromeColors.PEACH))
                 addView(ui.text("${entry.recording?.advertisedName ?: entry.platformIdentifier} · ${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", 13f, color = HorizonChromeColors.MUTED_INK))
             })
@@ -784,11 +775,12 @@ class DiagnosticCapturePanel(
         val attempt = lifecycle.attempt
         val hasActiveAttempt = attempt != null && attempt.stage !in setOf(MobileCaptureStageDto.SAVED, MobileCaptureStageDto.FAILED)
         if (hasActiveAttempt && attempt != null) {
-            val activeSheet = ui.column().apply {
-                tag = "captures.active.card"
-                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 16f)
-                setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16))
-            }
+            val activeSheet = HorizonScreenChrome.buildCard(
+                context,
+                radiusDp = 16f,
+                verticalPaddingDp = 16,
+                tag = "captures.active.card",
+            )
             val stage = stageLabel(attempt.stage)
             val isRecording = attempt.stage == MobileCaptureStageDto.RECORDING
             activeSheet.addView(
@@ -807,7 +799,7 @@ class DiagnosticCapturePanel(
             activeSheet.addView(
                 ui.row().apply {
                     setPadding(0, 0, 0, ui.dp(14))
-                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                    HorizonScreenChrome.applyBottomHairline(this)
                     addView(
                         ui.column().apply {
                             addView(ui.text(context.getString(R.string.capture_time_label), 12f, color = HorizonChromeColors.MUTED_INK))
@@ -994,7 +986,7 @@ class DiagnosticCapturePanel(
                 captureState.sessionArtifacts.asReversed().forEach { artifact ->
                     val artifactRow = ui.column().apply {
                         setPadding(0, ui.dp(12), 0, ui.dp(12))
-                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                        HorizonScreenChrome.applyBottomHairline(this)
                     }
                     artifactRow.addView(
                         ui.text(
@@ -1086,7 +1078,7 @@ class DiagnosticCapturePanel(
             minimumHeight = ui.dp(54)
             setPadding(0, ui.dp(12), 0, ui.dp(12))
             background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            HorizonScreenChrome.applyBottomHairline(this)
             isClickable = true
             isFocusable = true
             setOnClickListener {
@@ -1121,32 +1113,20 @@ class DiagnosticCapturePanel(
         }
         body.addView(ui.space(14))
 
-        val noteInput = EditText(context).apply {
-            tag = "captures.worksheet.note"
-            hint = context.getString(R.string.capture_description)
-            setTextColor(HorizonChromeColors.INK)
+        val noteInput = HorizonScreenChrome.buildInputField(
+            context = context,
+            hint = context.getString(R.string.capture_description),
+            initialValue = draftNote,
+            tag = "captures.worksheet.note",
+            verticalPaddingDp = 12,
+            singleLine = false,
+        ).apply {
             setHintTextColor(HorizonChromeColors.MUTED_INK)
-            background = HorizonScreenChrome.roundedDrawable(
-                context,
-                HorizonChromeColors.INPUT_FILL,
-                HorizonChromeColors.INPUT_BORDER,
-                radiusDp = 12f,
-                strokeDp = 1f,
-            )
-            setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 2
             maxLines = 4
-            setText(draftNote)
             setSelection(text.length)
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    draftNote = s?.toString().orEmpty()
-                }
-
-                override fun afterTextChanged(s: Editable?) = Unit
-            })
+            addTextChangedListener(reportWatcher { draftNote = it })
         }
         body.addView(noteInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         worksheetError?.let { err ->
@@ -1191,27 +1171,15 @@ class DiagnosticCapturePanel(
             settingsProfileIndex = settingsProfileIndex.coerceIn(0, catalogs.lastIndex)
             body.addView(ui.text(context.getString(R.string.capture_settings_profile_label), 13f, color = HorizonChromeColors.MUTED_INK))
             body.addView(ui.space(6))
-            val profileSpinner = Spinner(context).apply {
-                tag = "captures.settings.profile"
-                background = HorizonScreenChrome.roundedDrawable(
-                    context,
-                    HorizonChromeColors.INPUT_FILL,
-                    HorizonChromeColors.INPUT_BORDER,
-                    radiusDp = 12f,
-                    strokeDp = 1f,
-                )
-                setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
-                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, catalogs.map { it.model })
-                setSelection(settingsProfileIndex)
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                        if (settingsProfileIndex != position) {
-                            settingsProfileIndex = position
-                            settingsFieldIndex = 0
-                            render()
-                        }
-                    }
+            val profileSpinner = styledSpinner(
+                tagValue = "captures.settings.profile",
+                items = catalogs.map { it.model },
+                selectedIndex = settingsProfileIndex,
+            ) { position ->
+                if (settingsProfileIndex != position) {
+                    settingsProfileIndex = position
+                    settingsFieldIndex = 0
+                    render()
                 }
             }
             body.addView(profileSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1223,24 +1191,12 @@ class DiagnosticCapturePanel(
                 settingsFieldIndex = settingsFieldIndex.coerceIn(0, fieldLabels.lastIndex)
                 body.addView(ui.text(context.getString(R.string.capture_settings_setting_label), 13f, color = HorizonChromeColors.MUTED_INK))
                 body.addView(ui.space(6))
-                val fieldSpinner = Spinner(context).apply {
-                    tag = "captures.settings.field"
-                    background = HorizonScreenChrome.roundedDrawable(
-                        context,
-                        HorizonChromeColors.INPUT_FILL,
-                        HorizonChromeColors.INPUT_BORDER,
-                        radiusDp = 12f,
-                        strokeDp = 1f,
-                    )
-                    setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
-                    adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, fieldLabels)
-                    setSelection(settingsFieldIndex)
-                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                            settingsFieldIndex = position
-                        }
-                    }
+                val fieldSpinner = styledSpinner(
+                    tagValue = "captures.settings.field",
+                    items = fieldLabels,
+                    selectedIndex = settingsFieldIndex,
+                ) { position ->
+                    settingsFieldIndex = position
                 }
                 body.addView(fieldSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 body.addView(ui.space(12))
@@ -1250,28 +1206,12 @@ class DiagnosticCapturePanel(
         val sources = MobileCaptureObservationSourceDto.values().toList()
         body.addView(ui.text(context.getString(R.string.capture_settings_source_label), 13f, color = HorizonChromeColors.MUTED_INK))
         body.addView(ui.space(6))
-        val sourceSpinner = Spinner(context).apply {
-            tag = "captures.settings.source"
-            background = HorizonScreenChrome.roundedDrawable(
-                context,
-                HorizonChromeColors.INPUT_FILL,
-                HorizonChromeColors.INPUT_BORDER,
-                radiusDp = 12f,
-                strokeDp = 1f,
-            )
-            setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
-            adapter = ArrayAdapter(
-                context,
-                android.R.layout.simple_spinner_dropdown_item,
-                sources.map(::observationSourceLabel),
-            )
-            setSelection(sources.indexOf(settingsSource).coerceAtLeast(0))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    settingsSource = sources[position]
-                }
-            }
+        val sourceSpinner = styledSpinner(
+            tagValue = "captures.settings.source",
+            items = sources.map(::observationSourceLabel),
+            selectedIndex = sources.indexOf(settingsSource).coerceAtLeast(0),
+        ) { position ->
+            settingsSource = sources[position]
         }
         body.addView(sourceSpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         body.addView(ui.space(12))
@@ -1279,30 +1219,16 @@ class DiagnosticCapturePanel(
         body.addView(ui.text(context.getString(R.string.capture_settings_observed_value_label), 13f, color = HorizonChromeColors.MUTED_INK))
         body.addView(ui.space(6))
         body.addView(
-            EditText(context).apply {
-                tag = "captures.settings.value"
-                hint = context.getString(R.string.capture_settings_observed_value_label)
-                setTextColor(HorizonChromeColors.INK)
+            HorizonScreenChrome.buildInputField(
+                context = context,
+                hint = context.getString(R.string.capture_settings_observed_value_label),
+                initialValue = settingsObservedValue,
+                tag = "captures.settings.value",
+                verticalPaddingDp = 12,
+            ).apply {
                 setHintTextColor(HorizonChromeColors.MUTED_INK)
-                background = HorizonScreenChrome.roundedDrawable(
-                    context,
-                    HorizonChromeColors.INPUT_FILL,
-                    HorizonChromeColors.INPUT_BORDER,
-                    radiusDp = 12f,
-                    strokeDp = 1f,
-                )
-                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-                setSingleLine(true)
-                setText(settingsObservedValue)
                 setSelection(text.length)
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        settingsObservedValue = s?.toString().orEmpty()
-                    }
-
-                    override fun afterTextChanged(s: Editable?) = Unit
-                })
+                addTextChangedListener(reportWatcher { settingsObservedValue = it })
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
@@ -1311,32 +1237,20 @@ class DiagnosticCapturePanel(
         body.addView(ui.text(context.getString(R.string.capture_settings_notes_label), 13f, color = HorizonChromeColors.MUTED_INK))
         body.addView(ui.space(6))
         body.addView(
-            EditText(context).apply {
-                tag = "captures.settings.notes"
-                hint = context.getString(R.string.capture_settings_notes_label)
-                setTextColor(HorizonChromeColors.INK)
+            HorizonScreenChrome.buildInputField(
+                context = context,
+                hint = context.getString(R.string.capture_settings_notes_label),
+                initialValue = settingsNotes,
+                tag = "captures.settings.notes",
+                verticalPaddingDp = 12,
+                singleLine = false,
+            ).apply {
                 setHintTextColor(HorizonChromeColors.MUTED_INK)
-                background = HorizonScreenChrome.roundedDrawable(
-                    context,
-                    HorizonChromeColors.INPUT_FILL,
-                    HorizonChromeColors.INPUT_BORDER,
-                    radiusDp = 12f,
-                    strokeDp = 1f,
-                )
-                setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 minLines = 2
                 maxLines = 4
-                setText(settingsNotes)
                 setSelection(text.length)
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        settingsNotes = s?.toString().orEmpty()
-                    }
-
-                    override fun afterTextChanged(s: Editable?) = Unit
-                })
+                addTextChangedListener(reportWatcher { settingsNotes = it })
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
@@ -1525,10 +1439,33 @@ class DiagnosticCapturePanel(
         bottomPaddingDp = 52,
     ).also { insetTracker.track(it.header) }
 
+    private fun styledSpinner(
+        tagValue: String,
+        items: List<String>,
+        selectedIndex: Int,
+        onSelected: (Int) -> Unit,
+    ): Spinner = Spinner(context).apply {
+        tag = tagValue
+        background = HorizonScreenChrome.roundedDrawable(
+            context,
+            HorizonChromeColors.INPUT_FILL,
+            HorizonChromeColors.INPUT_BORDER,
+            radiusDp = 12f,
+            strokeDp = 1f,
+        )
+        setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
+        adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, items)
+        setSelection(selectedIndex)
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = onSelected(position)
+        }
+    }
+
     private fun pairRow(label: String, value: String): View = ui.row().apply {
         minimumHeight = ui.dp(48)
         setPadding(0, ui.dp(10), 0, ui.dp(10))
-        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        HorizonScreenChrome.applyBottomHairline(this)
         addView(ui.text(label, 15f, color = HorizonChromeColors.INK), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(ui.text(value, 14f, true, HorizonChromeColors.PEACH))
     }
@@ -1557,8 +1494,8 @@ class DiagnosticCapturePanel(
     internal fun historyRow(entry: MobileLiveCaptureHistoryEntryDto): View {
         val row = ui.column().apply {
             setPadding(0, ui.dp(12), 0, ui.dp(12))
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            setBackgroundColor(HorizonChromeColors.CANVAS)
+            HorizonScreenChrome.applyBottomHairline(this)
         }
         val started = Date(entry.startedAtMilliseconds.toLong())
         val formattedDate = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(started)

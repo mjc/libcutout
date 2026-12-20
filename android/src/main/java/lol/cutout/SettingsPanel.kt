@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -208,26 +207,34 @@ class SettingsPanel(
     }
     private val batterySetupRow = ui.column().apply { tag = "settings.open-battery-setup.container" }
     private var bindingRecordOnConnect = false
-    private val recordOnConnectSwitch = HorizonScreenChrome.buildSwitch(
+    private val recordOnConnectRow = HorizonScreenChrome.buildToggleRow(
         context,
-        tag = "settings_record_on_connect",
+        title = context.getString(R.string.picker_record_on_connect),
+        leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
+        rowTag = "settings.record-on-connect",
+        switchTag = "settings_record_on_connect",
+        switchContentDescription = context.getString(R.string.picker_record_on_connect),
+        titleBold = true,
+        minHeightDp = 56,
+        verticalPaddingDp = 12,
     ).apply {
-        contentDescription = context.getString(R.string.picker_record_on_connect)
-        isEnabled = false
-        setOnCheckedChangeListener { _, checked ->
+        row.setBackgroundColor(HorizonChromeColors.CANVAS)
+        toggle.isEnabled = false
+        toggle.setOnCheckedChangeListener { _, checked ->
             if (bindingRecordOnConnect) return@setOnCheckedChangeListener
-            val toggle = onToggleRecordOnConnect ?: return@setOnCheckedChangeListener
-            isEnabled = false
-            toggle(checked) { result ->
+            val onToggle = onToggleRecordOnConnect ?: return@setOnCheckedChangeListener
+            toggle.isEnabled = false
+            onToggle(checked) { result ->
                 if (result.isFailure) {
                     bindingRecordOnConnect = true
-                    isChecked = !checked
+                    toggle.isChecked = !checked
                     bindingRecordOnConnect = false
                 }
-                isEnabled = true
+                toggle.isEnabled = true
             }
         }
     }
+    private val recordOnConnectSwitch get() = recordOnConnectRow.toggle
     private val batterySetupPanel = BatterySetupPanel(
         context,
         saveBatterySetup,
@@ -419,24 +426,8 @@ class SettingsPanel(
             },
         ))
         list.addView(batterySetupRow)
-        list.addView(buildRecordOnConnectRow())
+        list.addView(recordOnConnectRow.row)
         onThisPhoneSection.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-    }
-
-    private fun buildRecordOnConnectRow(): LinearLayout = ui.row().apply {
-        tag = "settings.record-on-connect"
-        gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = ui.dp(56)
-        setPadding(0, ui.dp(12), 0, ui.dp(12))
-        setBackgroundColor(HorizonChromeColors.CANVAS)
-        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-        addView(ui.icon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH, 22))
-        val textCol = ui.column().apply {
-            setPadding(ui.dp(12), 0, ui.dp(8), 0)
-            addView(ui.text(context.getString(R.string.picker_record_on_connect), 16f, true, HorizonChromeColors.INK))
-        }
-        addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(recordOnConnectSwitch)
     }
 
     /** Extends the root, subpage, and battery-setup header backdrops into the status-bar inset. */
@@ -1050,10 +1041,7 @@ class SettingsPanel(
         }
 
         if (searching && !anyMatch && currentDescriptors.isNotEmpty()) {
-            val emptySearch = ui.column().apply {
-                tag = "settings.search.empty"
-                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-                setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+            val emptySearch = HorizonScreenChrome.buildCard(context, tag = "settings.search.empty").apply {
                 addView(ui.text(
                     resolveString(context, "tune_search_no_matches", "No settings match \"%1\$s\".").let { pattern ->
                         if (pattern.contains("%1\$s")) String.format(pattern, query) else "No settings match \"$query\"."
@@ -1158,17 +1146,15 @@ class SettingsPanel(
         }
         subpageView.addView(content, LinearLayout.LayoutParams(-1, -2))
 
-        val subSearch = EditText(context).apply {
-            tag = "settings.group.search"
-            hint = resolveString(context, "tune_search_settings", "Search settings")
-            setText(searchQuery)
-            textSize = 16f
-            setTextColor(HorizonChromeColors.INK)
+        val subSearch = HorizonScreenChrome.buildInputField(
+            context,
+            hint = resolveString(context, "tune_search_settings", "Search settings"),
+            initialValue = searchQuery,
+            tag = "settings.group.search",
+            verticalPaddingDp = 11,
+        ).apply {
             setHintTextColor(HorizonChromeColors.MUTED_INK)
-            background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
-            setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11))
             minHeight = ui.dp(46)
-            setSingleLine(true)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -1202,9 +1188,7 @@ class SettingsPanel(
             it.group in groupRoute.filterGroups && matchesSearch(it, searchQuery)
         }
         if (matching.isEmpty()) {
-            val emptyBox = ui.column().apply {
-                background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INFO_CARD_FILL, radiusDp = 14f)
-                setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14))
+            val emptyBox = HorizonScreenChrome.buildCard(context).apply {
                 addView(ui.text(resolveString(context, "tune_search_no_matches_simple", "No matching settings."), 14.5f, color = HorizonChromeColors.MUTED_INK))
                 if (searchQuery.isNotBlank()) {
                     addView(ui.space(12))
@@ -1232,7 +1216,7 @@ class SettingsPanel(
                 minimumHeight = ui.dp(56)
                 setPadding(0, ui.dp(12), 0, ui.dp(12))
                 background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                HorizonScreenChrome.applyBottomHairline(this)
                 isClickable = true
                 isFocusable = true
                 val texts = ui.column().apply {
@@ -1276,26 +1260,25 @@ class SettingsPanel(
         }
         subpageView.addView(content, LinearLayout.LayoutParams(-1, -2))
 
-        val currentRow = ui.row().apply {
-            minimumHeight = ui.dp(50)
+        val currentValText = if (row.currentSnapshot()?.current == null) {
+            resolveString(context, "tune_waiting_for_data", "Waiting for data")
+        } else {
+            row.currentSummaryText()
+        }
+        val currentRow = HorizonScreenChrome.buildPairRow(
+            context,
+            label = resolveString(context, "tune_current_value", "Current value"),
+            value = currentValText,
+        ).apply {
             setPadding(0, ui.dp(12), 0, ui.dp(12))
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-            addView(ui.text(
-                resolveString(context, "tune_current_value", "Current value"),
-                15.5f,
-                color = HorizonChromeColors.INK,
-            ), LinearLayout.LayoutParams(0, -2, 1f))
-            val currentValText = if (row.currentSnapshot()?.current == null) {
-                resolveString(context, "tune_waiting_for_data", "Waiting for data")
-            } else {
-                row.currentSummaryText()
+            (getChildAt(0) as TextView).apply {
+                textSize = 15.5f
+                setTextColor(HorizonChromeColors.INK)
             }
-            addView(ui.text(
-                currentValText,
-                16f,
-                true,
-                HorizonChromeColors.PEACH,
-            ).apply { tag = "settings.detail.current-value" })
+            (getChildAt(1) as TextView).apply {
+                textSize = 16f
+                tag = "settings.detail.current-value"
+            }
         }
         content.addView(currentRow, LinearLayout.LayoutParams(-1, -2))
 
@@ -1304,13 +1287,18 @@ class SettingsPanel(
             st == MobileSettingStatusDto.WAITING_FOR_CONFIRMATION || st == MobileSettingStatusDto.SENT_WITHOUT_CONFIRMATION
         }
         if (requested != null) {
-            content.addView(ui.row().apply {
-                minimumHeight = ui.dp(46)
-                setPadding(0, ui.dp(10), 0, ui.dp(10))
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-                addView(ui.text(ui.label("settings.value.requested"), 14.5f, color = HorizonChromeColors.MUTED_INK), LinearLayout.LayoutParams(0, -2, 1f))
-                addView(ui.text(row.formatValue(requested), 15.5f, true, HorizonChromeColors.PEACH))
-            }, LinearLayout.LayoutParams(-1, -2))
+            content.addView(
+                HorizonScreenChrome.buildPairRow(
+                    context,
+                    label = ui.label("settings.value.requested"),
+                    value = row.formatValue(requested),
+                    minHeightDp = 46,
+                ).apply {
+                    (getChildAt(0) as TextView).textSize = 14.5f
+                    (getChildAt(1) as TextView).textSize = 15.5f
+                },
+                LinearLayout.LayoutParams(-1, -2),
+            )
         }
         content.addView(ui.space(16))
 
@@ -1378,13 +1366,21 @@ class SettingsPanel(
 
         when (val shape = descriptor.control) {
             is MobileSettingControlDto.ReadOnly -> {
-                content.addView(ui.row().apply {
-                    minimumHeight = ui.dp(50)
-                    setPadding(0, ui.dp(12), 0, ui.dp(12))
-                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-                    addView(ui.text("Access", 15.5f, color = HorizonChromeColors.INK), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(ui.text(context.getString(R.string.read_only), 15.5f, true, HorizonChromeColors.PEACH))
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                content.addView(
+                    HorizonScreenChrome.buildPairRow(
+                        context,
+                        label = "Access",
+                        value = context.getString(R.string.read_only),
+                    ).apply {
+                        setPadding(0, ui.dp(12), 0, ui.dp(12))
+                        (getChildAt(0) as TextView).apply {
+                            textSize = 15.5f
+                            setTextColor(HorizonChromeColors.INK)
+                        }
+                        (getChildAt(1) as TextView).textSize = 15.5f
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
                 content.addView(ui.space(12))
                 content.addView(
                     HorizonScreenChrome.buildInfoBox(context, "This field is read only for this configuration."),
@@ -1402,19 +1398,19 @@ class SettingsPanel(
                 }
                 content.addView(ui.text(newLabel, 14f, true, HorizonChromeColors.MUTED_INK))
                 content.addView(ui.space(6))
-                val editBox = EditText(context).apply {
-                    tag = "settings.detail.editor"
+                val activeNum = (row.currentDraft() as? MobileSettingValueDto.Number)
+                    ?: (row.currentSnapshot()?.current as? MobileSettingValueDto.Number)
+                val editBox = HorizonScreenChrome.buildInputField(
+                    context,
+                    hint = "",
+                    initialValue = activeNum?.let { formatFixed(it.value, shape.precision.toInt()) }.orEmpty(),
+                    tag = "settings.detail.editor",
+                    verticalPaddingDp = 12,
+                ).apply {
                     textSize = 18f
-                    setTextColor(HorizonChromeColors.INK)
                     setHintTextColor(HorizonChromeColors.MUTED_INK)
-                    background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.INPUT_FILL, HorizonChromeColors.INPUT_BORDER, 12f, 1f)
-                    setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
                     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
-                    setSingleLine(true)
                     isEnabled = canEdit
-                    val activeNum = (row.currentDraft() as? MobileSettingValueDto.Number)
-                        ?: (row.currentSnapshot()?.current as? MobileSettingValueDto.Number)
-                    setText(activeNum?.let { formatFixed(it.value, shape.precision.toInt()) }.orEmpty())
                     addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -1448,7 +1444,7 @@ class SettingsPanel(
                         minimumHeight = ui.dp(52)
                         setPadding(0, ui.dp(12), 0, ui.dp(12))
                         background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
-                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                        HorizonScreenChrome.applyBottomHairline(this)
                         isClickable = canEdit
                         isEnabled = canEdit
                         isSelected = picked
@@ -1536,8 +1532,8 @@ class SettingsPanel(
         tag = tagValue
         minimumHeight = ui.dp(56)
         setPadding(0, ui.dp(12), 0, ui.dp(12))
-        background = RippleDrawable(ColorStateList.valueOf(0x22FFF5E8), HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 0f), null)
-        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+        background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
+        HorizonScreenChrome.applyBottomHairline(this)
         addView(ui.icon(symbol, HorizonChromeColors.PEACH, 22))
         val textCol = ui.column().apply {
             setPadding(ui.dp(12), 0, ui.dp(8), 0)
@@ -1576,7 +1572,7 @@ class SettingsPanel(
         val root = ui.column().apply {
             tag = "settings.action.${descriptor.id.name.lowercase()}"
             setPadding(0, ui.dp(12), 0, ui.dp(12))
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            HorizonScreenChrome.applyBottomHairline(this)
         }
         private val button = horizonButton(ui.label(descriptor.labelKey), primary = false, minHeightDp = 48) { invoke() }
         private val help = ui.text(ui.label(descriptor.helpKey), 13.5f, color = HorizonChromeColors.MUTED_INK).apply {
@@ -1702,7 +1698,7 @@ class SettingsPanel(
         val root = ui.column().apply {
             tag = descriptor.id
             setPadding(0, ui.dp(12), 0, ui.dp(12))
-            foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+            HorizonScreenChrome.applyBottomHairline(this)
         }
         private val title = ui.text(ui.label(descriptor.labelKey), 16f, true, HorizonChromeColors.INK)
         private val summary = ui.text(
@@ -1941,13 +1937,7 @@ class SettingsPanel(
             isClickable = true
             isFocusable = true
             setOnClickListener { }
-            accessibilityDelegate = object : View.AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Button::class.java.name
-                    info.isClickable = true
-                }
-            }
+            accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         }
 
         private fun createNumberEditor(shape: MobileSettingControlDto.Number) = EditText(context).apply {

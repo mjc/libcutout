@@ -333,7 +333,7 @@ class MusicPanel(
                     val eventRow = ui.row().apply {
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(0, ui.dp(10), 0, ui.dp(10))
-                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                        HorizonScreenChrome.applyBottomHairline(this)
                         val eventMetadata = ui.column()
                         eventMetadata.addView(
                             ui.text(titleText, 15f, true, HorizonChromeColors.INK),
@@ -574,16 +574,20 @@ private class MusicSettingsContent(
     private val providerRows = linkedMapOf<MobileMusicProviderDto, ProviderRowViews>()
     private var bindingHistorySwitch = false
     private var lastActivePolicy = MobileMusicHistoryPolicyDto.HUMAN_READABLE
-    private val historySwitch = HorizonScreenChrome.buildSwitch(
+    private val historyRow = HorizonScreenChrome.buildToggleRow(
         context = context,
-        tag = "music.history.switch",
-    ).apply {
-        contentDescription = context.getString(R.string.music_ride_listening_history)
-        setOnCheckedChangeListener { _, checked ->
-            if (bindingHistorySwitch) return@setOnCheckedChangeListener
+        title = context.getString(R.string.music_ride_listening_history),
+        switchTag = "music.history.switch",
+        switchContentDescription = context.getString(R.string.music_ride_listening_history),
+        minHeightDp = 52,
+        verticalPaddingDp = 10,
+        showBottomDivider = true,
+    ) { checked ->
+        if (!bindingHistorySwitch) {
             client.setHistoryPolicy(if (checked) lastActivePolicy else MobileMusicHistoryPolicyDto.DISABLED)
         }
     }
+    private val historySwitch = historyRow.toggle
     private val historyPolicies = ui.column()
     private val historyStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
     private val historyExplanation = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
@@ -674,16 +678,7 @@ private class MusicSettingsContent(
         body.addView(
             section(R.string.music_privacy_heading) {
                 addView(
-                    ui.row().apply {
-                        minimumHeight = ui.dp(52)
-                        setPadding(0, ui.dp(10), 0, ui.dp(10))
-                        foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
-                        addView(
-                            ui.text(context.getString(R.string.music_ride_listening_history), 16f, false, HorizonChromeColors.INK),
-                            LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                        )
-                        addView(historySwitch)
-                    },
+                    historyRow.row,
                     LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
                 addView(
@@ -778,7 +773,7 @@ private class MusicSettingsContent(
                     minimumHeight = ui.dp(54)
                     setPadding(0, ui.dp(11), 0, ui.dp(11))
                     background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
-                    foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                    HorizonScreenChrome.applyBottomHairline(this)
                     isClickable = true
                     isFocusable = true
                     setOnClickListener { client.selectProvider(provider) }
@@ -845,7 +840,7 @@ private class MusicSettingsContent(
                 elevation = 0f
                 stateListAnimator = null
                 background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, radiusDp = 0f)
-                foreground = BottomHairlineDrawable(HorizonChromeColors.DIVIDER, ui.dp(1).toFloat())
+                HorizonScreenChrome.applyBottomHairline(this)
                 tag = "music.history.policy.${policy.name.lowercase()}"
                 setOnClickListener { client.setHistoryPolicy(policy) }
             }
