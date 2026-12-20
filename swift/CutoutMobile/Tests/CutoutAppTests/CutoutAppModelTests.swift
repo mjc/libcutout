@@ -5729,4 +5729,36 @@ extension CutoutAppModelTests {
         XCTAssertEqual(expiredBatteryCharging.state, .charging)
         XCTAssertNil(expiredBatteryCharging.battery)
     }
+
+    @MainActor
+    func testCurrentCockpitVehicleKindStaysUnknownWithoutVerifiedSessionIdentity() async throws {
+        let suiteName = "CutoutAppModelTests.unknownKind.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let selected = CutoutUITestSessionFixture.euc.candidate
+        let driver = SessionDriverSpy(rows: [selected.pickerRow])
+        let model = CutoutAppModel(
+            core: driver,
+            selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults)
+        )
+        model.start()
+        XCTAssertTrue(model.pair(platformIdentifier: selected.platformIdentifier))
+        XCTAssertEqual(model.selectedConnectionRoute, .electricUnicycle)
+        // Selected connection route must not substitute for live verified session vehicle identity.
+        XCTAssertEqual(model.currentCockpitVehicleKind, .unknown)
+
+        driver.nowValue = 10_000
+        driver.emitPhase(.live)
+        driver.onDisplayStateChange?(
+            RideDisplayState(
+                telemetry: TelemetrySnapshot(
+                    at: .init(9_900),
+                    speed: .init(value: 5_000),
+                    speedObservedAt: .init(9_900)
+                ),
+                lastUpdate: .init(9_900)
+            )
+        )
+        XCTAssertEqual(model.watchFrame().rideMode, .unavailable)
+    }
 }

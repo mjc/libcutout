@@ -1423,7 +1423,7 @@ class MainActivity : Activity() {
     }
 
     private fun phoneAlarmSupportsBalance(presentation: BlePresentation = activePresentation()): Boolean {
-        val kind = presentation.session?.identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
+        val kind = resolveHorizonVehicleKind(presentation.session?.identity) ?: return false
         return mobileHorizonRideMode(kind) == MobileHorizonRideModeDto.BALANCE
     }
 

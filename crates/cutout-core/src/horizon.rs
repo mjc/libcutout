@@ -583,17 +583,127 @@ pub const fn horizon_ride_mode(kind: VehicleKind) -> HorizonRideMode {
     }
 }
 
-/// Resolves the effective Horizon vehicle kind, treating Refloat or footpad-reporting
-/// `Unknown` VESC sessions as Onewheel balance boards without platform-side overrides.
+/// Resolves the effective Horizon vehicle kind, treating identified Refloat `Unknown`
+/// VESC sessions as Onewheel balance boards without promoting from footpad presence alone.
+///
+/// `has_footpad` is retained for signature compatibility and ignored.
 #[must_use]
 pub const fn resolve_horizon_vehicle_kind(
     kind: VehicleKind,
     is_refloat_package: bool,
     has_footpad: bool,
 ) -> VehicleKind {
+    let _ = has_footpad;
     match kind {
-        VehicleKind::Unknown if is_refloat_package || has_footpad => VehicleKind::Onewheel,
+        VehicleKind::Unknown if is_refloat_package => VehicleKind::Onewheel,
         other => other,
+    }
+}
+
+/// Generation-bound inputs for resolving Horizon's layout mode and field availability.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonRideLayoutInput {
+    /// Connection generation identifier bound to this projection.
+    pub connection_generation: u64,
+    /// Raw classified vehicle kind for the connection.
+    pub vehicle_kind: VehicleKind,
+    /// True when the active package is identified as Refloat.
+    pub is_refloat_package: bool,
+    /// True when fresh speed telemetry is available.
+    pub speed_available: bool,
+    /// True when fresh battery telemetry is available.
+    pub battery_available: bool,
+    /// True when fresh headroom telemetry is available.
+    pub headroom_available: bool,
+    /// True when fresh power telemetry is available.
+    pub power_available: bool,
+    /// True when fresh footpad telemetry is available.
+    pub footpad_available: bool,
+}
+
+/// Generation-bound Horizon layout visibility and availability projection.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HorizonRideLayoutProjection {
+    /// Connection generation echoed from the input so callers can discard stale projections.
+    pub connection_generation: u64,
+    /// Effective vehicle kind after applying Refloat resolution without footpad promotion.
+    pub resolved_vehicle_kind: VehicleKind,
+    /// Resolved Horizon instrument layout mode.
+    pub mode: HorizonRideMode,
+    /// True when fresh speed telemetry is available (independent of headroom).
+    pub speed_available: bool,
+    /// True when fresh battery telemetry is available (independent of headroom).
+    pub battery_available: bool,
+    /// True when the layout displays the balance headroom instrument.
+    pub shows_headroom: bool,
+    /// True when the layout displays the drive power-flow instrument.
+    pub shows_power_flow: bool,
+    /// True when the layout displays footpad surfaces.
+    pub shows_footpad: bool,
+    /// True when headroom-derived warnings are allowed for this layout.
+    pub allows_headroom_warnings: bool,
+    /// True when efficiency and range slots are shown for this layout.
+    pub shows_efficiency_and_range: bool,
+    /// True when the trip summary is shown.
+    pub shows_trip: bool,
+    /// True when headroom telemetry is both available and permitted by this layout.
+    pub headroom_available: bool,
+    /// True when power telemetry is both available and permitted by this layout.
+    pub power_available: bool,
+    /// True when footpad telemetry is both available and permitted by this layout.
+    pub footpad_available: bool,
+}
+
+/// Resolves Horizon's generation-bound layout visibility and availability projection.
+#[must_use]
+pub const fn resolve_horizon_ride_layout(
+    input: HorizonRideLayoutInput,
+) -> HorizonRideLayoutProjection {
+    let resolved_vehicle_kind =
+        resolve_horizon_vehicle_kind(input.vehicle_kind, input.is_refloat_package, false);
+    let mode = horizon_ride_mode(resolved_vehicle_kind);
+    let shows_headroom = match mode {
+        HorizonRideMode::Balance => true,
+        HorizonRideMode::Drive | HorizonRideMode::Unavailable => false,
+    };
+    let allows_headroom_warnings = shows_headroom;
+    let shows_power_flow = match mode {
+        HorizonRideMode::Drive => true,
+        HorizonRideMode::Balance | HorizonRideMode::Unavailable => false,
+    };
+    let shows_footpad = shows_headroom
+        && match resolved_vehicle_kind {
+            VehicleKind::Onewheel => true,
+            VehicleKind::ElectricUnicycle
+            | VehicleKind::Eskate
+            | VehicleKind::Scooter
+            | VehicleKind::Ebike
+            | VehicleKind::Emoto
+            | VehicleKind::Unknown => false,
+        };
+    let shows_efficiency_and_range = match mode {
+        HorizonRideMode::Balance | HorizonRideMode::Drive => true,
+        HorizonRideMode::Unavailable => false,
+    };
+    let shows_trip = true;
+
+    HorizonRideLayoutProjection {
+        connection_generation: input.connection_generation,
+        resolved_vehicle_kind,
+        mode,
+        speed_available: input.speed_available,
+        battery_available: input.battery_available,
+        shows_headroom,
+        shows_power_flow,
+        shows_footpad,
+        allows_headroom_warnings,
+        shows_efficiency_and_range,
+        shows_trip,
+        headroom_available: shows_headroom && input.headroom_available,
+        power_available: shows_power_flow && input.power_available,
+        footpad_available: shows_footpad && input.footpad_available,
     }
 }
 
@@ -1333,11 +1443,8 @@ impl HorizonOperatingTracker {
         let explicitly_engaged =
             moving || input.operating_state == Some(RideOperatingState::Riding);
 
-        let effective_kind = resolve_horizon_vehicle_kind(
-            input.vehicle_kind,
-            input.is_refloat_package,
-            input.footpad_active,
-        );
+        let effective_kind =
+            resolve_horizon_vehicle_kind(input.vehicle_kind, input.is_refloat_package, false);
         let label = if explicitly_charging {
             self.was_charging = true;
             if input.battery_percent == Some(100) {
@@ -1777,14 +1884,14 @@ mod tests {
     }
 
     #[test]
-    fn unknown_refloat_resolves_to_balance_and_connection_conditions_follow_priority() {
+    fn unknown_refloat_resolves_to_balance_and_footpad_alone_stays_unknown() {
         assert_eq!(
             resolve_horizon_vehicle_kind(VehicleKind::Unknown, true, false),
             VehicleKind::Onewheel
         );
         assert_eq!(
             resolve_horizon_vehicle_kind(VehicleKind::Unknown, false, true),
-            VehicleKind::Onewheel
+            VehicleKind::Unknown
         );
         assert_eq!(
             resolve_horizon_vehicle_kind(VehicleKind::Ebike, true, true),
@@ -1804,6 +1911,181 @@ mod tests {
                 .label,
             HorizonOperatingLabel::Balancing
         );
+
+        let mut unknown_tracker = HorizonOperatingTracker::new();
+        let parked = unknown_tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::Unknown,
+            operating_state: Some(RideOperatingState::Parked),
+            speed_mm_per_s: Some(0),
+            is_refloat_package: false,
+            footpad_active: true,
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(parked.label, HorizonOperatingLabel::Parked);
+        assert!(!parked.pad_glow_engaged);
+
+        let stationary_riding = unknown_tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::Unknown,
+            operating_state: Some(RideOperatingState::Riding),
+            speed_mm_per_s: Some(0),
+            is_refloat_package: false,
+            footpad_active: true,
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(stationary_riding.label, HorizonOperatingLabel::Stopped);
+        assert!(!stationary_riding.pad_glow_engaged);
+    }
+
+    #[test]
+    fn ride_layout_covers_all_vehicle_kinds_refloat_and_availability_independence() {
+        let base = HorizonRideLayoutInput {
+            connection_generation: 7,
+            vehicle_kind: VehicleKind::Unknown,
+            is_refloat_package: false,
+            speed_available: true,
+            battery_available: true,
+            headroom_available: true,
+            power_available: true,
+            footpad_available: true,
+        };
+
+        // Footpad-only Unknown stays Unavailable and gates balance/drive instruments off.
+        let unknown = resolve_horizon_ride_layout(base);
+        assert_eq!(
+            unknown,
+            HorizonRideLayoutProjection {
+                connection_generation: 7,
+                resolved_vehicle_kind: VehicleKind::Unknown,
+                mode: HorizonRideMode::Unavailable,
+                speed_available: true,
+                battery_available: true,
+                shows_headroom: false,
+                shows_power_flow: false,
+                shows_footpad: false,
+                allows_headroom_warnings: false,
+                shows_efficiency_and_range: false,
+                shows_trip: true,
+                headroom_available: false,
+                power_available: false,
+                footpad_available: false,
+            }
+        );
+
+        // Unknown -> Scooter on the same connection generation switches to Drive cleanly.
+        let scooter = resolve_horizon_ride_layout(HorizonRideLayoutInput {
+            vehicle_kind: VehicleKind::Scooter,
+            ..base
+        });
+        assert_eq!(scooter.connection_generation, 7);
+        assert_eq!(scooter.resolved_vehicle_kind, VehicleKind::Scooter);
+        assert_eq!(scooter.mode, HorizonRideMode::Drive);
+        assert!(!scooter.shows_headroom);
+        assert!(!scooter.allows_headroom_warnings);
+        assert!(scooter.shows_power_flow);
+        assert!(!scooter.shows_footpad);
+        assert!(scooter.shows_efficiency_and_range);
+        assert!(scooter.shows_trip);
+        assert!(!scooter.headroom_available);
+        assert!(scooter.power_available);
+        assert!(!scooter.footpad_available);
+
+        // Unknown with Refloat promotes to Onewheel Balance layout.
+        let refloat = resolve_horizon_ride_layout(HorizonRideLayoutInput {
+            is_refloat_package: true,
+            ..base
+        });
+        assert_eq!(refloat.resolved_vehicle_kind, VehicleKind::Onewheel);
+        assert_eq!(refloat.mode, HorizonRideMode::Balance);
+        assert!(refloat.shows_headroom);
+        assert!(refloat.allows_headroom_warnings);
+        assert!(!refloat.shows_power_flow);
+        assert!(refloat.shows_footpad);
+        assert!(refloat.shows_efficiency_and_range);
+        assert!(refloat.shows_trip);
+        assert!(refloat.headroom_available);
+        assert!(!refloat.power_available);
+        assert!(refloat.footpad_available);
+    }
+
+    #[test]
+    fn ride_layout_covers_all_six_vehicle_kinds_with_independent_availability() {
+        let base = HorizonRideLayoutInput {
+            connection_generation: 7,
+            vehicle_kind: VehicleKind::Unknown,
+            is_refloat_package: false,
+            speed_available: true,
+            battery_available: true,
+            headroom_available: false,
+            power_available: true,
+            footpad_available: true,
+        };
+        // All six concrete vehicle kinds match expected modes and instrument gates.
+        for (kind, mode, shows_headroom, shows_power_flow, shows_footpad) in [
+            (
+                VehicleKind::Onewheel,
+                HorizonRideMode::Balance,
+                true,
+                false,
+                true,
+            ),
+            (
+                VehicleKind::ElectricUnicycle,
+                HorizonRideMode::Balance,
+                true,
+                false,
+                false,
+            ),
+            (
+                VehicleKind::Eskate,
+                HorizonRideMode::Drive,
+                false,
+                true,
+                false,
+            ),
+            (
+                VehicleKind::Scooter,
+                HorizonRideMode::Drive,
+                false,
+                true,
+                false,
+            ),
+            (
+                VehicleKind::Ebike,
+                HorizonRideMode::Drive,
+                false,
+                true,
+                false,
+            ),
+            (
+                VehicleKind::Emoto,
+                HorizonRideMode::Drive,
+                false,
+                true,
+                false,
+            ),
+        ] {
+            let layout = resolve_horizon_ride_layout(HorizonRideLayoutInput {
+                vehicle_kind: kind,
+                headroom_available: false,
+                ..base
+            });
+            assert_eq!(layout.resolved_vehicle_kind, kind);
+            assert_eq!(layout.mode, mode);
+            assert_eq!(layout.shows_headroom, shows_headroom);
+            assert_eq!(layout.allows_headroom_warnings, shows_headroom);
+            assert_eq!(layout.shows_power_flow, shows_power_flow);
+            assert_eq!(layout.shows_footpad, shows_footpad);
+            assert!(layout.shows_efficiency_and_range);
+            assert!(layout.shows_trip);
+            // Speed and battery remain available independently of headroom.
+            assert!(layout.speed_available);
+            assert!(layout.battery_available);
+            assert!(!layout.headroom_available);
+            assert_eq!(layout.power_available, shows_power_flow);
+            assert_eq!(layout.footpad_available, shows_footpad);
+        }
     }
 
     #[test]

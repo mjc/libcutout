@@ -10,6 +10,84 @@ import XCTest
 
 @MainActor
 final class RideCockpitTests: XCTestCase {
+    func testSharedRustRideLayoutProjectionControlsCockpitMode() {
+        let peaks = MobileRideSessionPeaksDto(
+            maxSpeedMmPerS: nil,
+            minHeadroomPermille: nil,
+            peakPwmPermille: nil,
+            startBatteryPercent: nil,
+            latestBatteryPercent: nil,
+            batteryUsedPercent: nil,
+            maxPowerMilliwatts: nil,
+            maxTemperatureMillicelsius: nil
+        )
+        let trip = RideHorizonSummaryMetric(label: "Trip", value: "1.0", unit: "mi", accessibilityValue: "1.0 mi")
+        let power = RideHorizonSummaryMetric(label: "Power", value: "500", unit: "W", accessibilityValue: "500 W")
+        let temperature = RideHorizonSummaryMetric(
+            label: "Temperature", value: "41", unit: "°C", accessibilityValue: "41 °C")
+        func screen(_ layout: MobileHorizonRideLayoutProjectionDto) -> RideHorizonCockpitView<EmptyView, EmptyView> {
+            RideHorizonCockpitView(
+                heroSpeed: RideCockpitHeroSpeed(
+                    valueText: "18.0",
+                    unitText: "mph",
+                    captionText: "Speed",
+                    accessibilityValue: "18 mph"
+                ),
+                vehicleKind: layout.resolvedVehicleKind,
+                rideLayoutProjection: layout,
+                projection: makeSampleProjection(permille: 580, trend: .steady, isStale: false),
+                isStale: false,
+                warningTitle: nil,
+                headroomLabel: "PWM headroom",
+                headroomAccessibilityValue: "58%",
+                batteryPercent: 78,
+                isBatteryEstimated: false,
+                packVoltageText: "84.0",
+                cellSpreadMillivolts: nil,
+                tripMetric: trip,
+                powerMetric: power,
+                temperatureMetric: temperature,
+                additionalTiles: [],
+                showSessionStrip: false,
+                rideDistanceMillimetres: 1_609_344,
+                sessionPeaks: peaks,
+                topBar: { EmptyView() },
+                footer: { EmptyView() }
+            )
+        }
+        func layout(_ kind: MobileVehicleKindDto, refloat: Bool = false) -> MobileHorizonRideLayoutProjectionDto {
+            mobileResolveHorizonRideLayout(
+                input: MobileHorizonRideLayoutInputDto(
+                    connectionGeneration: 7,
+                    vehicleKind: kind,
+                    isRefloatPackage: refloat,
+                    speedAvailable: true,
+                    batteryAvailable: true,
+                    headroomAvailable: true,
+                    powerAvailable: true,
+                    footpadAvailable: true
+                )
+            )
+        }
+
+        let unknown = screen(layout(.unknown))
+        XCTAssertEqual(unknown.rideMode, .unavailable)
+        XCTAssertFalse(unknown.rideLayout.showsHeadroom)
+        XCTAssertFalse(unknown.rideLayout.showsPowerFlow)
+        XCTAssertTrue(unknown.rideLayout.showsTrip)
+        XCTAssertEqual(unknown.rideLayout.connectionGeneration, 7)
+
+        let refloat = screen(layout(.unknown, refloat: true))
+        XCTAssertEqual(refloat.rideMode, .balance)
+        XCTAssertEqual(refloat.rideLayout.resolvedVehicleKind, .onewheel)
+        XCTAssertTrue(refloat.rideLayout.allowsHeadroomWarnings)
+
+        let scooter = screen(layout(.scooter))
+        XCTAssertEqual(scooter.rideMode, .drive)
+        XCTAssertTrue(scooter.rideLayout.showsPowerFlow)
+        XCTAssertFalse(scooter.rideLayout.allowsHeadroomWarnings)
+    }
+
     func testHorizonCockpitScreenRendersPortraitLandscapeAndPreservesTripOnStale() throws {
         let telemetry = TelemetrySnapshot(
             at: MonotonicMilliseconds(5_000),
@@ -449,7 +527,7 @@ final class RideCockpitTests: XCTestCase {
         )
 
         let balanceMissing = RideHorizonCockpitView<EmptyView, EmptyView>.resolveSecondaryMetrics(
-            balance: true,
+            mode: .balance,
             isOperatingMissing: true,
             tripMetric: trip,
             powerMetric: power,
@@ -461,7 +539,7 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(balanceMissing.first?.unit, "mi")
 
         let driveMissing = RideHorizonCockpitView<EmptyView, EmptyView>.resolveSecondaryMetrics(
-            balance: false,
+            mode: .drive,
             isOperatingMissing: true,
             tripMetric: trip,
             powerMetric: power,
@@ -473,8 +551,7 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(driveMissing.first?.unit, "mi")
 
         let unknown = RideHorizonCockpitView<EmptyView, EmptyView>.resolveSecondaryMetrics(
-            balance: false,
-            unavailable: true,
+            mode: .unavailable,
             isOperatingMissing: false,
             tripMetric: trip,
             powerMetric: power,
@@ -482,6 +559,116 @@ final class RideCockpitTests: XCTestCase {
             lastMetric: range
         )
         XCTAssertEqual(unknown, [trip])
+    }
+
+    func testStaleHeadroomPreservesDrivePowerAndBatteryAndGatesHeadroomWarningsOnBalance() throws {
+        let emptyPeaks = MobileRideSessionPeaksDto(
+            maxSpeedMmPerS: nil,
+            minHeadroomPermille: nil,
+            peakPwmPermille: nil,
+            startBatteryPercent: nil,
+            latestBatteryPercent: nil,
+            batteryUsedPercent: nil,
+            maxPowerMilliwatts: nil,
+            maxTemperatureMillicelsius: nil
+        )
+        let trip = RideHorizonSummaryMetric(label: "Trip", value: "2.3", unit: "mi", accessibilityValue: "2.3 mi")
+        let power = RideHorizonSummaryMetric(label: "Power", value: "1.42", unit: "kW", accessibilityValue: "1.42 kW")
+        let temp = RideHorizonSummaryMetric(label: "Controller", value: "41", unit: "°C", accessibilityValue: "41 °C")
+        func makeCockpit(
+            vehicleKind: MobileVehicleKindDto,
+            isStale: Bool = false,
+            projection: MobileHeadroomTraceProjectionDto,
+            warningTitle: String? = nil
+        ) -> RideHorizonCockpitView<RideHorizonTopBar, EmptyView> {
+            RideHorizonCockpitView(
+                heroSpeed: RideCockpitHeroSpeed(
+                    valueText: "18",
+                    unitText: "mph",
+                    captionText: "Speed",
+                    accessibilityValue: "18 mph"
+                ),
+                vehicleKind: vehicleKind,
+                powerMilliwatts: 1_420_000,
+                speedMmPerS: 8_000,
+                projection: projection,
+                isStale: isStale,
+                warningTitle: warningTitle,
+                headroomLabel: "Duty headroom",
+                headroomAccessibilityValue: "12%",
+                batteryPercent: 78,
+                isBatteryEstimated: false,
+                packVoltageText: "84.0",
+                cellSpreadMillivolts: nil,
+                tripMetric: trip,
+                powerMetric: power,
+                temperatureMetric: temp,
+                additionalTiles: [],
+                showSessionStrip: false,
+                rideDistanceMillimetres: 3_700_000,
+                sessionPeaks: emptyPeaks
+            ) {
+                RideHorizonTopBar(title: "Board", statusText: "Riding")
+            }
+        }
+
+        let staleTrace = makeSampleProjection(permille: 120, trend: .dipping, isStale: true)
+        let lowFreshTrace = makeSampleProjection(permille: 120, trend: .dipping, isStale: false)
+
+        // Drive with a stale headroom trace keeps fresh battery and power visible.
+        let driveStaleHeadroom = makeCockpit(vehicleKind: .scooter, projection: staleTrace)
+        XCTAssertFalse(driveStaleHeadroom.commonStale)
+        XCTAssertTrue(driveStaleHeadroom.headroomStale)
+        XCTAssertEqual(driveStaleHeadroom.activeBatteryPercent, 78)
+        XCTAssertEqual(driveStaleHeadroom.activePowerMilliwatts, 1_420_000)
+        XCTAssertNil(driveStaleHeadroom.activeHeadroomPermille)
+        XCTAssertEqual(driveStaleHeadroom.statusState, .unavailable)
+
+        let renderer = ImageRenderer(content: driveStaleHeadroom.frame(width: 390, height: 844))
+        renderer.scale = 1
+        XCTAssertGreaterThan(try XCTUnwrap(renderer.cgImage).width, 0)
+
+        // Drive ignores presentation-derived headroom severity/trend but preserves explicit faults.
+        let driveLowHeadroom = makeCockpit(vehicleKind: .eskate, projection: lowFreshTrace)
+        XCTAssertNil(driveLowHeadroom.activeHeadroomPermille)
+        XCTAssertEqual(driveLowHeadroom.statusState, .unavailable)
+        let driveFault = makeCockpit(vehicleKind: .eskate, projection: lowFreshTrace, warningTitle: "Controller hot")
+        XCTAssertEqual(driveFault.statusState, .alarm(title: "Controller hot"))
+
+        // Unavailable ignores presentation-derived headroom severity/trend but preserves explicit faults.
+        let unknownLowHeadroom = makeCockpit(vehicleKind: .unknown, projection: lowFreshTrace)
+        XCTAssertNil(unknownLowHeadroom.activeHeadroomPermille)
+        XCTAssertEqual(unknownLowHeadroom.statusState, .unavailable)
+        let unknownFault = makeCockpit(vehicleKind: .unknown, projection: staleTrace, warningTitle: "Low voltage")
+        XCTAssertEqual(unknownFault.statusState, .alarm(title: "Low voltage"))
+
+        // Balance retains headroom severity when fresh, dims only headroom on stale trace, and clears on common stale.
+        let balanceLowHeadroom = makeCockpit(vehicleKind: .onewheel, projection: lowFreshTrace)
+        XCTAssertEqual(balanceLowHeadroom.activeHeadroomPermille, 120)
+        if case .alarm = balanceLowHeadroom.statusState {
+            // Expected headroom alarm in Balance mode.
+        } else {
+            XCTFail("Expected Balance headroom alarm, got \(balanceLowHeadroom.statusState)")
+        }
+
+        let balanceStaleHeadroom = makeCockpit(vehicleKind: .onewheel, projection: staleTrace)
+        XCTAssertFalse(balanceStaleHeadroom.commonStale)
+        XCTAssertTrue(balanceStaleHeadroom.headroomStale)
+        XCTAssertEqual(balanceStaleHeadroom.activeBatteryPercent, 78)
+        XCTAssertNil(balanceStaleHeadroom.activeHeadroomPermille)
+        XCTAssertEqual(balanceStaleHeadroom.headroomState, .stale)
+        XCTAssertEqual(balanceStaleHeadroom.statusState, .unavailable)
+
+        let balanceStaleHeadroomFault = makeCockpit(
+            vehicleKind: .onewheel, projection: staleTrace, warningTitle: "Motor hot")
+        XCTAssertEqual(balanceStaleHeadroomFault.statusState, .alarm(title: "Motor hot"))
+
+        let balanceCommonStale = makeCockpit(vehicleKind: .onewheel, isStale: true, projection: lowFreshTrace)
+        XCTAssertTrue(balanceCommonStale.commonStale)
+        XCTAssertNil(balanceCommonStale.activeBatteryPercent)
+        XCTAssertNil(balanceCommonStale.activePowerMilliwatts)
+        XCTAssertNil(balanceCommonStale.activeHeadroomPermille)
+        XCTAssertEqual(balanceCommonStale.statusState, .stale)
     }
 
     func testHorizonBackdropGeometryIsDeterministic() throws {

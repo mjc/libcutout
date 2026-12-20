@@ -15,6 +15,7 @@ struct EucRideScreenView: View {
     var bmsSnapshot: BmsSnapshot? = nil
     var displayPreferences: MobileRideDisplayPreferencesDto? = nil
     var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
+    var rideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = nil
     var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
     var operatingProjection: MobileHorizonOperatingProjectionDto? = nil
     var headroomProjection: MobileHeadroomTraceProjectionDto? = nil
@@ -37,6 +38,10 @@ struct EucRideScreenView: View {
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
     var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
 
+    private var allowsHeadroomWarnings: Bool {
+        rideLayoutProjection?.allowsHeadroomWarnings ?? true
+    }
+
     private var speedReadout: RideHeroReadout {
         .euc(state: rideState, now: now, useMetricUnits: effectivePreferences.useMetricUnits)
     }
@@ -50,7 +55,7 @@ struct EucRideScreenView: View {
                 return pevLocalizedText("euc.status.charging")
             }
         }
-        if !headroomIsStale, rideState.warningState.severity == .reduceAcceleration {
+        if allowsHeadroomWarnings, !headroomIsStale, rideState.warningState.severity == .reduceAcceleration {
             return rideState.warningState.title
         }
         return rideState.operatingState == .unknown
@@ -63,12 +68,12 @@ struct EucRideScreenView: View {
 
     var statusTone: RideStatusTone {
         guard let rideState, rideState.phase == .live else { return .warning }
-        return (!headroomIsStale && rideState.warningState.severity == .reduceAcceleration)
+        return (allowsHeadroomWarnings && !headroomIsStale && rideState.warningState.severity == .reduceAcceleration)
             ? .warning : .eucRide
     }
 
     private var warningState: EucRideWarningState? {
-        guard let rideState else {
+        guard allowsHeadroomWarnings, let rideState else {
             return nil
         }
         return rideState.warningState
@@ -127,6 +132,7 @@ struct EucRideScreenView: View {
 
     private var warningTitle: String? {
         guard let rideState, rideState.phase == .live,
+            allowsHeadroomWarnings,
             !headroomIsStale,
             rideState.warningState.severity == .reduceAcceleration
         else { return nil }
@@ -222,7 +228,8 @@ struct EucRideScreenView: View {
 
         RideHorizonCockpitView(
             heroSpeed: heroSpeed,
-            vehicleKind: .electricUnicycle,
+            vehicleKind: rideLayoutProjection?.resolvedVehicleKind ?? .electricUnicycle,
+            rideLayoutProjection: rideLayoutProjection,
             vehicleContext: vehicleContext,
             powerMilliwatts: powerMilliwatts,
             speedMmPerS: speedMmPerS,

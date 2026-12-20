@@ -220,7 +220,9 @@ private struct WristDashboard: View {
                         reduceMotion: reduceMotion
                     )
                     .tag(0)
-                    ScrollView { WatchHorizonHeadroomDetailView(frame: frame) }.tag(1)
+                    if frame.rideMode != .unavailable {
+                        ScrollView { WatchHorizonHeadroomDetailView(frame: frame) }.tag(1)
+                    }
                     ScrollView { WatchHorizonBatteryDetailView(frame: frame) }.tag(2)
                     ScrollView {
                         WatchHorizonRecordingDetailView(
@@ -228,13 +230,15 @@ private struct WristDashboard: View {
                             samples: link.samples.compactMap(\.speed)
                         )
                     }.tag(3)
-                    ScrollView {
-                        WatchHorizonPowerDetailView(
-                            frame: frame,
-                            samples: link.samples.compactMap(\.watts),
-                            onAlerts: { settings = true }
-                        )
-                    }.tag(4)
+                    if frame.rideMode != .unavailable {
+                        ScrollView {
+                            WatchHorizonPowerDetailView(
+                                frame: frame,
+                                samples: link.samples.compactMap(\.watts),
+                                onAlerts: { settings = true }
+                            )
+                        }.tag(4)
+                    }
                     AlertSettings(link: link).tag(5)
                 }
                 .tabViewStyle(.page)
@@ -457,31 +461,43 @@ struct WatchHorizonRideView: View {
         let batteryColor = frame.battery == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green
 
         HStack(spacing: 0) {
-            if frame.isParked || frame.rideMode == .drive {
+            if frame.isParked {
                 let powerValue = frame.wristPowerText ?? "—"
-                let powerColor =
-                    frame.isParked
-                    ? (frame.wristPowerText == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.ink)
-                    : (frame.wristPowerText == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                let powerColor = frame.wristPowerText == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.ink
                 pairColumn(value: powerValue, label: "Power", color: powerColor, u: u)
+                pairDivider(u: u)
             } else {
-                let marginValue = frame.marginText ?? "—"
-                pairColumn(
-                    value: marginValue,
-                    label: "\(frame.marginName) margin",
-                    color: frame.margin == nil ? WatchHorizonPalette.mutedInk : marginColor,
-                    u: u
-                )
+                switch frame.rideMode {
+                case .drive:
+                    let powerValue = frame.wristPowerText ?? "—"
+                    let powerColor =
+                        frame.wristPowerText == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold
+                    pairColumn(value: powerValue, label: "Power", color: powerColor, u: u)
+                    pairDivider(u: u)
+                case .balance:
+                    let marginValue = frame.marginText ?? "—"
+                    pairColumn(
+                        value: marginValue,
+                        label: "\(frame.marginName) margin",
+                        color: frame.margin == nil ? WatchHorizonPalette.mutedInk : marginColor,
+                        u: u
+                    )
+                    pairDivider(u: u)
+                case .unavailable:
+                    EmptyView()
+                }
             }
-
-            Rectangle()
-                .fill(Color.white.opacity(0.22))
-                .frame(width: 1, height: 28 * u)
-                .accessibilityHidden(true)
 
             pairColumn(value: batteryValue, label: "Battery", color: batteryColor, u: u)
         }
         .padding(.horizontal, 14 * u)
+    }
+
+    private func pairDivider(u: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.22))
+            .frame(width: 1, height: 28 * u)
+            .accessibilityHidden(true)
     }
 
     private func pairColumn(value: String, label: String, color: Color, u: CGFloat) -> some View {

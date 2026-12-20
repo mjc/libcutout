@@ -2671,6 +2671,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     let heroSpeed: RideCockpitHeroSpeed
     let vehicleKind: MobileVehicleKindDto
+    let rideLayoutProjection: MobileHorizonRideLayoutProjectionDto?
     let vehicleContext: String?
     let speedActionTitle: String?
     let onSpeedAction: (() -> Void)?
@@ -2724,6 +2725,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     public init(
         heroSpeed: RideCockpitHeroSpeed,
         vehicleKind: MobileVehicleKindDto = .unknown,
+        rideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = nil,
         vehicleContext: String? = nil,
         speedActionTitle: String? = nil,
         onSpeedAction: (() -> Void)? = nil,
@@ -2766,6 +2768,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     ) {
         self.heroSpeed = heroSpeed
         self.vehicleKind = vehicleKind
+        self.rideLayoutProjection = rideLayoutProjection
         self.vehicleContext = vehicleContext
         self.speedActionTitle = speedActionTitle
         self.onSpeedAction = onSpeedAction
@@ -2808,22 +2811,80 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         self.hasFooter = Footer.self != EmptyView.self
     }
 
-    private var isOperatingMissing: Bool {
+    var rideLayout: MobileHorizonRideLayoutProjectionDto {
+        rideLayoutProjection
+            ?? mobileResolveHorizonRideLayout(
+                input: MobileHorizonRideLayoutInputDto(
+                    connectionGeneration: 0,
+                    vehicleKind: vehicleKind,
+                    isRefloatPackage: false,
+                    speedAvailable: !heroSpeed.isUnavailableOrStale,
+                    batteryAvailable: batteryPercent != nil,
+                    headroomAvailable: projection.latestHeadroomPermille != nil && !projection.isStale,
+                    powerAvailable: powerMilliwatts != nil,
+                    footpadAvailable: footpad != nil
+                )
+            )
+    }
+
+    var rideMode: MobileHorizonRideModeDto {
+        rideLayout.mode
+    }
+
+    var isOperatingMissing: Bool {
         operatingProjection?.isMissing ?? false
     }
 
-    private var effectivelyStale: Bool {
-        isStale || projection.isStale || isOperatingMissing
+    /// Common session/telemetry freshness, decoupled from headroom trace staleness so a stale
+    /// headroom trace never erases fresh battery, charging, or Drive power readings.
+    var commonStale: Bool {
+        isStale || isOperatingMissing
     }
 
-    private var activeHeadroomPermille: Int? {
-        guard !effectivelyStale else { return nil }
+    /// Headroom trace freshness, scoped to Balance headroom readouts and presentation-derived severity.
+    var headroomStale: Bool {
+        commonStale || projection.isStale
+    }
+
+    var activeBatteryPercent: Int? {
+        commonStale || !rideLayout.batteryAvailable ? nil : batteryPercent.map { max(0, min(100, $0)) }
+    }
+
+    var activePowerMilliwatts: Int64? {
+        commonStale || !rideLayout.showsPowerFlow || !rideLayout.powerAvailable ? nil : powerMilliwatts
+    }
+
+    var activeHeadroomPermille: Int? {
+        guard rideLayout.allowsHeadroomWarnings, rideLayout.headroomAvailable, !headroomStale else { return nil }
         return projection.latestHeadroomPermille.map(Int.init)
     }
 
-    private var statusState: RideHorizonStatusState {
-        RideHorizonStatusState.resolve(
-            isStale: effectivelyStale,
+    static func resolveStatusState(
+        mode: MobileHorizonRideModeDto,
+        commonStale: Bool,
+        headroomStale: Bool,
+        warningTitle: String?,
+        headroomPermille: Int?,
+        trend: MobileHeadroomTrendDto,
+        alarmThresholdPermille: UInt16
+    ) -> RideHorizonStatusState {
+        // Gate presentation-derived headroom severity, trend, and guidance strictly on Balance.
+        // Explicit faults, configured user alarms, and common staleness remain active in all modes.
+        let usesHeadroom = mode == .balance && !headroomStale
+        return RideHorizonStatusState.resolve(
+            isStale: commonStale,
+            warningTitle: warningTitle,
+            headroomPermille: usesHeadroom ? headroomPermille : nil,
+            trend: usesHeadroom ? trend : .unavailable,
+            alarmThresholdPermille: alarmThresholdPermille
+        )
+    }
+
+    var statusState: RideHorizonStatusState {
+        Self.resolveStatusState(
+            mode: rideMode,
+            commonStale: commonStale,
+            headroomStale: headroomStale,
             warningTitle: warningTitle,
             headroomPermille: activeHeadroomPermille,
             trend: projection.trend,
@@ -2831,12 +2892,12 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         )
     }
 
-    private var headroomState: RideHorizonStatusState {
+    var headroomState: RideHorizonStatusState {
         RideHorizonStatusState.resolve(
-            isStale: effectivelyStale,
+            isStale: headroomStale,
             warningTitle: nil,
             headroomPermille: activeHeadroomPermille,
-            trend: projection.trend,
+            trend: headroomStale ? .unavailable : projection.trend,
             alarmThresholdPermille: projection.alarmThresholdPermille
         )
     }
@@ -3002,13 +3063,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         topSafeAreaInset: CGFloat = 0
     ) -> some View {
         let bannerTop = (scenicHeight * (244.0 / 470.0)).rounded()
-        let activeChargingHero = (operatingProjection?.usesChargeHero ?? isCharging) && !effectivelyStale
+        let activeChargingHero = (operatingProjection?.usesChargeHero ?? isCharging) && !commonStale
         let isMoving = operatingProjection?.isMoving ?? (!isCharging && (speedMmPerS ?? 0) > 0)
         return ZStack(alignment: .top) {
             HorizonFootpadRidgeOverlay(
                 vehicleKind: vehicleKind,
                 footpad: footpad,
-                isStale: effectivelyStale,
+                isStale: commonStale,
                 scene: scenePreferences,
                 padGlowEngaged: operatingProjection?.padGlowEngaged ?? false
             )
@@ -3052,7 +3113,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                             .background(Self.contextPillFill, in: Capsule())
                             .lineLimit(1)
                             .accessibilityIdentifier("ride.horizon.restored")
-                    } else if let vehicleContext, !vehicleContext.isEmpty, !effectivelyStale {
+                    } else if let vehicleContext, !vehicleContext.isEmpty, !commonStale {
                         Text(vehicleContext)
                             .font(.system(size: compact ? 14 : 16, weight: .semibold))
                             .tracking(-0.3)
@@ -3084,7 +3145,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .background(alignment: .top) {
             ZStack {
                 RideHorizonBackdrop(
-                    isStale: effectivelyStale,
+                    isStale: commonStale,
                     scene: scenePreferences,
                     isMoving: isMoving,
                     isCharging: activeChargingHero,
@@ -3104,7 +3165,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     private func chargingHeroReadout(compact: Bool) -> some View {
-        let palette = RideHorizonSceneColors.resolve(scenePreferences, isStale: effectivelyStale)
+        let palette = RideHorizonSceneColors.resolve(scenePreferences, isStale: commonStale)
         let heroInk = palette.ink
         let arcColor =
             palette.isDay
@@ -3207,7 +3268,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         labelRowHeight: CGFloat,
         valueRowHeight: CGFloat
     ) -> some View {
-        let activeBattery = effectivelyStale ? nil : batteryPercent.map { max(0, min(100, $0)) }
+        let activeBattery = activeBatteryPercent
         let batteryPercentText =
             activeBattery.map { "\(RideUnits.percentText($0))%" }
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
@@ -3332,47 +3393,53 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     @ViewBuilder
     private func primaryInstrumentPair(compact: Bool) -> some View {
-        if operatingProjection?.usesChargePanel == true && !effectivelyStale {
+        if operatingProjection?.usesChargePanel == true && !commonStale {
             chargingInstrumentPair(compact: compact)
-        } else if mobileHorizonRideMode(vehicleKind: vehicleKind) == .drive {
-            let labelRowHeight: CGFloat = compact ? 18 : 22
-            let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
-            let activeCharging = (operatingProjection?.usesChargeHero ?? isCharging) && !effectivelyStale
-            let powerColumn = HorizonPowerFlowInstrument(
-                projection: mobileProjectHorizonPowerFlow(
-                    powerMilliwatts: effectivelyStale ? nil : powerMilliwatts,
-                    speedMmPerS: effectivelyStale ? nil : speedMmPerS,
-                    isCharging: activeCharging,
-                    isStale: effectivelyStale
-                ),
-                isStale: effectivelyStale,
-                compact: compact,
-                labelRowHeight: labelRowHeight,
-                valueRowHeight: valueRowHeight
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+        } else {
+            switch rideMode {
+            case .drive:
+                let labelRowHeight: CGFloat = compact ? 18 : 22
+                let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
+                let activeCharging = (operatingProjection?.usesChargeHero ?? isCharging) && !commonStale
+                let powerColumn = HorizonPowerFlowInstrument(
+                    projection: mobileProjectHorizonPowerFlow(
+                        powerMilliwatts: activePowerMilliwatts,
+                        speedMmPerS: commonStale ? nil : speedMmPerS,
+                        isCharging: activeCharging,
+                        isStale: commonStale
+                    ),
+                    isStale: commonStale,
+                    compact: compact,
+                    labelRowHeight: labelRowHeight,
+                    valueRowHeight: valueRowHeight
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
 
-            HStack(alignment: .top, spacing: compact ? 18 : 24) {
-                if let onOpenReadings {
-                    Button(action: onOpenReadings) {
+                HStack(alignment: .top, spacing: compact ? 18 : 24) {
+                    if let onOpenReadings {
+                        Button(action: onOpenReadings) {
+                            powerColumn
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(pevLocalizedText("ride.readings.open"))
+                    } else {
                         powerColumn
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(pevLocalizedText("ride.readings.open"))
-                } else {
-                    powerColumn
-                }
 
-                batteryColumnView(compact: compact, labelRowHeight: labelRowHeight, valueRowHeight: valueRowHeight)
+                    batteryColumnView(compact: compact, labelRowHeight: labelRowHeight, valueRowHeight: valueRowHeight)
+                }
+            case .unavailable:
+                HStack(alignment: .top) {
+                    batteryColumnView(
+                        compact: compact,
+                        labelRowHeight: compact ? 18 : 22,
+                        valueRowHeight: dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
+                    )
+                }
+            case .balance:
+                headroomBatteryPair(compact: compact)
             }
-        } else if mobileHorizonRideMode(vehicleKind: vehicleKind) == .unavailable {
-            HStack(alignment: .top) {
-                batteryColumnView(
-                    compact: compact, labelRowHeight: compact ? 18 : 22, valueRowHeight: compact ? 46 : 58)
-            }
-        } else {
-            headroomBatteryPair(compact: compact)
         }
     }
 
@@ -3380,11 +3447,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let labelRowHeight: CGFloat = compact ? 18 : 22
         let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
         let valuePointSize: CGFloat = dynamicTypeSize.isAccessibilitySize ? 30 : (compact ? 38 : 47)
-        let activePackVoltageText = effectivelyStale ? nil : packVoltageText
-        let activeChargePowerWattsText = effectivelyStale ? nil : chargePowerWattsText
+        let activePackVoltageText = commonStale ? nil : packVoltageText
+        let activeChargePowerWattsText = commonStale ? nil : chargePowerWattsText
         let voltageNumber = activePackVoltageText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
         let ended = operatingProjection?.label == .chargingStopped
-        let activeBattery = effectivelyStale ? nil : batteryPercent.map { max(0, min(100, $0)) }
+        let activeBattery = activeBatteryPercent
         let batteryPercentText =
             activeBattery.map { "\(RideUnits.percentText($0))%" }
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
@@ -3472,10 +3539,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 parts.append(pevLocalizedText("ride.cockpit.estimated"))
             }
         }
-        if let packVoltageText, !effectivelyStale {
+        if let packVoltageText, !commonStale {
             parts.append("\(packVoltageText) \(RideUnits.voltageUnit)")
         }
-        if let cellSpreadMillivolts, !effectivelyStale {
+        if let cellSpreadMillivolts, !commonStale {
             parts.append("\(cellSpreadMillivolts) mV")
         }
         guard !parts.isEmpty else {
@@ -3490,8 +3557,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 showEstimatedRange: showEstimatedRange,
                 warning: hasThermalWarning ? .temperaturePushback : nil,
                 learning: MobileHorizonRangeLearningInputDto(
-                    isLive: !effectivelyStale,
-                    isStale: effectivelyStale,
+                    isLive: !commonStale,
+                    isStale: commonStale,
                     operatingState: nil,
                     chargeMode: nil,
                     packCapacityWh: rangeLearningEligible ? 1 : nil,
@@ -3511,35 +3578,41 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     static func resolveSecondaryMetrics(
-        balance: Bool,
-        unavailable: Bool = false,
+        mode: MobileHorizonRideModeDto,
         isOperatingMissing: Bool,
         tripMetric: RideHorizonSummaryMetric,
         powerMetric: RideHorizonSummaryMetric,
         efficiencyMetric: RideHorizonSummaryMetric,
         lastMetric: RideHorizonSummaryMetric
     ) -> [RideHorizonSummaryMetric] {
-        if unavailable {
+        switch mode {
+        case .unavailable:
             return [tripMetric]
+        case .balance:
+            if isOperatingMissing {
+                let unavailablePower = RideHorizonSummaryMetric(
+                    label: powerMetric.label, value: "—", unit: "", accessibilityValue: "—")
+                let unavailableEfficiency = RideHorizonSummaryMetric(
+                    label: efficiencyMetric.label, value: "—", unit: "", accessibilityValue: "—")
+                let unavailableLast = RideHorizonSummaryMetric(
+                    label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—")
+                return [tripMetric, unavailablePower, unavailableEfficiency, unavailableLast]
+            }
+            return [tripMetric, powerMetric, efficiencyMetric, lastMetric]
+        case .drive:
+            if isOperatingMissing {
+                let unavailableEfficiency = RideHorizonSummaryMetric(
+                    label: efficiencyMetric.label, value: "—", unit: "", accessibilityValue: "—")
+                let unavailableLast = RideHorizonSummaryMetric(
+                    label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—")
+                return [tripMetric, unavailableEfficiency, unavailableLast]
+            }
+            return [tripMetric, efficiencyMetric, lastMetric]
         }
-        if isOperatingMissing {
-            let unavailablePower = RideHorizonSummaryMetric(
-                label: powerMetric.label, value: "—", unit: "", accessibilityValue: "—")
-            let unavailableEfficiency = RideHorizonSummaryMetric(
-                label: efficiencyMetric.label, value: "—", unit: "", accessibilityValue: "—")
-            let unavailableLast = RideHorizonSummaryMetric(
-                label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—")
-            return balance
-                ? [tripMetric, unavailablePower, unavailableEfficiency, unavailableLast]
-                : [tripMetric, unavailableEfficiency, unavailableLast]
-        }
-        return balance
-            ? [tripMetric, powerMetric, efficiencyMetric, lastMetric]
-            : [tripMetric, efficiencyMetric, lastMetric]
     }
 
     private func secondaryMetricsRow(compact: Bool) -> some View {
-        let mode = mobileHorizonRideMode(vehicleKind: vehicleKind)
+        let mode = rideMode
         let balance = mode == .balance
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         let efficiency = efficiencyMetric(distanceUnit: distanceUnit)
@@ -3552,8 +3625,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             decision: decision
         )
         let metrics = Self.resolveSecondaryMetrics(
-            balance: balance,
-            unavailable: mode == .unavailable,
+            mode: mode,
             isOperatingMissing: isOperatingMissing,
             tripMetric: tripMetric,
             powerMetric: powerMetric,
@@ -3596,7 +3668,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let value: String
         let accessible: String
         var unit = ""
-        if effectivelyStale || projection == nil || projection?.status == .unavailable {
+        if commonStale || projection == nil || projection?.status == .unavailable {
             value = "—"
             accessible = pevLocalizedText("ride.horizon.unavailable")
         } else if projection?.status == .recovering {
@@ -3956,6 +4028,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
     public init(
         heroSpeed: RideCockpitHeroSpeed,
         vehicleKind: MobileVehicleKindDto = .unknown,
+        rideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = nil,
         vehicleContext: String? = nil,
         speedActionTitle: String? = nil,
         onSpeedAction: (() -> Void)? = nil,
@@ -3998,6 +4071,7 @@ extension RideHorizonCockpitView where Footer == EmptyView {
         self.init(
             heroSpeed: heroSpeed,
             vehicleKind: vehicleKind,
+            rideLayoutProjection: rideLayoutProjection,
             vehicleContext: vehicleContext,
             speedActionTitle: speedActionTitle,
             onSpeedAction: onSpeedAction,

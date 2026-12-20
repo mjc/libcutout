@@ -66,7 +66,7 @@ extension WatchSnapshot {
         let resolvedKind = mobileResolveHorizonVehicleKind(
             vehicleKind: vehicleKind,
             isRefloatPackage: isRefloatPackage,
-            hasFootpad: t.footpad != nil
+            hasFootpad: false
         )
         let freshSpeedRaw = (t.speed != nil && include(t.speedObservedAt)) ? t.speed : nil
         if let raw = freshSpeedRaw {
@@ -133,7 +133,11 @@ extension WatchSnapshot {
             )
         }
         state = projection.usesChargeHero ? .charging : .live
-        rideMode = mobileHorizonRideMode(vehicleKind: resolvedKind) == .balance ? .balance : .drive
+        switch mobileHorizonRideMode(vehicleKind: resolvedKind) {
+        case .unavailable: rideMode = .unavailable
+        case .balance: rideMode = .balance
+        case .drive: rideMode = .drive
+        }
         operatingState = Self.mapProjectionLabel(projection.label)
         isParkedState = (state == .live && projection.label == .parked)
         isMovingState = state == .charging ? projection.chargeSparkActive : projection.isMoving
@@ -167,7 +171,7 @@ extension WatchSnapshot {
                 .legacyDutyLimit(alarmLimitPercent: legacyAlarmLimitPercent)
             }
         let headroomPermille =
-            freshPwm
+            (rideMode == .balance && freshPwm)
             ? ride.pwmHeadroomPermille.map { UInt16(clamping: max(0, $0)) }
             : nil
         let wristProjection = mobileResolveHorizonWristMargin(
@@ -339,6 +343,7 @@ extension RideOperatingState {
         private var lastSent = Date.distantPast
         private var lastContext = Date.distantPast
         private var lastState: WatchSnapshot.State?
+        private var lastRideMode: WatchSnapshot.RideMode?
         private var lastOperatingState: WatchSnapshot.OperatingState?
         private var lastIsParked: Bool?
         private var lastIsBalancing: Bool?
@@ -362,6 +367,7 @@ extension RideOperatingState {
             let contextDue = now.timeIntervalSince(lastContext) >= 15
             let changed =
                 lastState != frame.state
+                || lastRideMode != frame.rideMode
                 || lastOperatingState != frame.operatingState
                 || lastIsParked != frame.isParked
                 || lastIsBalancing != frame.isBalancing
@@ -375,6 +381,7 @@ extension RideOperatingState {
                     try session.updateApplicationContext([WatchSnapshot.key: try JSONEncoder().encode(frame)])
                     lastContext = now
                     lastState = frame.state
+                    lastRideMode = frame.rideMode
                     lastOperatingState = frame.operatingState
                     lastIsParked = frame.isParked
                     lastIsBalancing = frame.isBalancing

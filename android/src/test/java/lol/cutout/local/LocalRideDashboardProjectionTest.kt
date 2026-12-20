@@ -1,28 +1,69 @@
 package lol.cutout.local
 
+import android.app.Activity
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import lol.cutout.BlePresentation
+import lol.cutout.DemoModeController
+import lol.cutout.HorizonBackdropDrawable
+import lol.cutout.NativePhase
 import lol.cutout.PevSession
+import lol.cutout.R
+import lol.cutout.RideDashboardView
 import lol.cutout.ffitest.RideDashboardProjectionTest
+import lol.cutout.resolveHorizonVehicleKind
 import lol.cutout.smoke.eucReplayGatt
 import lol.cutout.smoke.eucReplayInputs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.Distance
+import uniffi.cutout_mobile_ffi.DistanceReading
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileFootpadContactState
+import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
 import uniffi.cutout_mobile_ffi.MobileGattRoleDto
+import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonOperatingInputDto
+import uniffi.cutout_mobile_ffi.MobileHorizonRideLayoutProjectionDto
+import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
+import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
 import uniffi.cutout_mobile_ffi.MobileSessionOutputDto
 import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
+import uniffi.cutout_mobile_ffi.MobileValueQualityDto
+import uniffi.cutout_mobile_ffi.MobileValueSourceDto
+import uniffi.cutout_mobile_ffi.MobileVehicleClassificationProvenanceDto
+import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
+import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
+import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
+import uniffi.cutout_mobile_ffi.MobileVescRideOperatingModeDto
+import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
+import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
+import uniffi.cutout_mobile_ffi.RideOperatingState
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
@@ -224,5 +265,410 @@ class LocalPackCapacitySessionTest {
             assertEquals(14.toUShort(), bms?.topology?.seriesGroupCount)
             assertEquals(null, projection.telemetry?.packCapacityWh)
         }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LocalHorizonClassificationAndInvalidationTest {
+    private fun freshAeroPresentation(
+        platformIdentifier: String = "ui-replay",
+        generation: ULong = 1UL,
+    ): BlePresentation = CutoutSessionStateHandle().use { state ->
+        val harness = openVeteranSession(state, platformIdentifier)
+        replayAeroCapture(harness)
+        val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong())
+        val baseSession = checkNotNull(harness.projection.session)
+        val token = MobileConnectionAttemptTokenDto(generation = generation, platformIdentifier = platformIdentifier)
+        val baseTelemetry = checkNotNull(harness.projection.telemetry)
+        BlePresentation(
+            phase = NativePhase.IDENTIFYING,
+            session = baseSession.copy(
+                connection = baseSession.connection.copy(
+                    generation = generation,
+                    token = token,
+                    readiness = MobileConnectionReadinessDto.VERIFIED,
+                    transport = MobileConnectionTransportStateDto.CONNECTED,
+                ),
+            ),
+            telemetry = baseTelemetry.copy(
+                atMs = now,
+                speedObservedAtMs = baseTelemetry.speedObservedAtMs?.let { now },
+            ),
+        )
+    }
+
+    private fun layoutRide(ride: RideDashboardView, width: Int = 1080, height: Int = 2200) {
+        ride.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        ride.layout(0, 0, width, height)
+    }
+
+    private fun footpadBothActive(): MobileFootpadTelemetryDto = MobileFootpadTelemetryDto(
+        state = 3u,
+        contactState = MobileFootpadContactState.BOTH,
+        adc1Milliunits = 3_100,
+        adc2Milliunits = 3_100,
+    )
+
+    private fun distanceMm(millimetres: ULong): DistanceReading = DistanceReading(
+        Distance(millimetres),
+        MobileValueSourceDto.REPORTED,
+        MobileValueQualityDto.KNOWN,
+        MobileVerificationStatusDto.SOURCE_VERIFIED,
+    )
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> privateField(target: Any, name: String): T =
+        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
+
+    private fun findTag(root: View, tag: String): View? {
+        if (root.tag == tag) return root
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                findTag(root.getChildAt(index), tag)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun withRide(block: (Activity, RideDashboardView) -> Unit) {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        val ride = RideDashboardView(activity, {}, {})
+        try {
+            activity.setContentView(ride)
+            controller.visible()
+            block(activity, ride)
+        } finally {
+            (ride.parent as? ViewGroup)?.removeView(ride)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun unknownVehicleWithFootpadWithoutRefloatStaysUnavailable() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.UNKNOWN,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.UNKNOWN,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+            model = null,
+        )
+        assertEquals(MobileVehicleKindDto.UNKNOWN, resolveHorizonVehicleKind(identity))
+
+        ride.render(
+            base.copy(
+                session = session.copy(identity = identity),
+                telemetry = checkNotNull(base.telemetry).copy(
+                    operatingState = RideOperatingState.RIDING,
+                    vescOperatingMode = MobileVescRideOperatingModeDto.NORMAL,
+                    vescWarning = MobileVescRideWarningDto.NONE,
+                    vescStopReason = MobileVescRideStopReasonDto.NONE,
+                    footpad = footpadBothActive(),
+                ),
+            ),
+        )
+        layoutRide(ride)
+
+        assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, privateField<MobileHorizonRideModeDto>(ride, "horizonRideMode"))
+        assertEquals(MobileVehicleKindDto.UNKNOWN, privateField<MobileVehicleKindDto>(ride, "resolvedVehicleKind"))
+        val layout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
+        assertEquals(session.connection.token?.generation, layout?.connectionGeneration)
+        assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, layout?.mode)
+        assertFalse(layout?.showsHeadroom == true)
+        assertFalse(layout?.showsPowerFlow == true)
+        assertTrue(layout?.showsTrip == true)
+        val opInput = privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")
+        assertEquals(MobileVehicleKindDto.UNKNOWN, opInput?.vehicleKind)
+        val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
+        val ridge = privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge")
+        assertEquals(MobileHorizonFootpadRidgeModeDto.HIDDEN, ridge?.mode)
+        assertNotNull(findTag(ride, "ride.hero.speed"))
+        assertNotNull(findTag(ride, "ride.readings.open"))
+        assertNull(privateField<View?>(ride, "horizonHeadroomView"))
+        assertNull(privateField<View?>(ride, "horizonPowerFlowView"))
+    }
+
+    @Test
+    fun unverifiedPendingIdentityKeepsCommonRideInstrumentsMounted() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.UNKNOWN,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.UNKNOWN,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.PENDING,
+            vescApplication = MobileVescApplicationDiscoveryDto.PENDING,
+            vescApplicationQuery = null,
+            model = null,
+        )
+        ride.render(
+            base.copy(
+                session = session.copy(
+                    connection = session.connection.copy(readiness = MobileConnectionReadinessDto.PENDING),
+                    identity = identity,
+                ),
+            ),
+        )
+        layoutRide(ride)
+
+        val layout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
+        assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, layout?.mode)
+        assertFalse(layout?.speedAvailable == true)
+        assertFalse(layout?.batteryAvailable == true)
+        assertNotNull(findTag(ride, "ride.hero.speed"))
+        assertNotNull(findTag(ride, "ride.readings.open"))
+        assertNotNull(privateField<View?>(ride, "horizonBatteryView"))
+        assertNull(privateField<View?>(ride, "horizonHeadroomView"))
+        assertNull(privateField<View?>(ride, "horizonPowerFlowView"))
+    }
+
+    @Test
+    fun unknownVehicleWithRefloatResolvesConsistentlyToOnewheelBalance() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.UNKNOWN,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+            vescApplicationQuery = null,
+            model = null,
+        )
+        assertEquals(MobileVehicleKindDto.ONEWHEEL, resolveHorizonVehicleKind(identity))
+
+        ride.render(
+            base.copy(
+                session = session.copy(identity = identity),
+                telemetry = checkNotNull(base.telemetry).copy(
+                    operatingState = RideOperatingState.RIDING,
+                    vescOperatingMode = MobileVescRideOperatingModeDto.NORMAL,
+                    vescWarning = MobileVescRideWarningDto.NONE,
+                    vescStopReason = MobileVescRideStopReasonDto.NONE,
+                    footpad = footpadBothActive(),
+                ),
+            ),
+        )
+        layoutRide(ride)
+
+        assertEquals(MobileHorizonRideModeDto.BALANCE, privateField<MobileHorizonRideModeDto>(ride, "horizonRideMode"))
+        assertEquals(MobileVehicleKindDto.ONEWHEEL, privateField<MobileVehicleKindDto>(ride, "resolvedVehicleKind"))
+        val layout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
+        assertEquals(session.connection.token?.generation, layout?.connectionGeneration)
+        assertEquals(MobileVehicleKindDto.ONEWHEEL, layout?.resolvedVehicleKind)
+        assertTrue(layout?.allowsHeadroomWarnings == true)
+        assertFalse(layout?.showsPowerFlow == true)
+        assertTrue(layout?.showsFootpad == true)
+        val opInput = privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")
+        assertEquals(MobileVehicleKindDto.ONEWHEEL, opInput?.vehicleKind)
+        assertEquals(true, opInput?.isRefloatPackage)
+        assertNotNull(privateField<View?>(ride, "horizonHeadroomView"))
+        val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
+        val ridge = privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge")
+        assertNotNull(ridge)
+        assertTrue(ridge?.mode != MobileHorizonFootpadRidgeModeDto.HIDDEN)
+    }
+
+    @Test
+    fun driveAndUnavailableDoNotEmitLowHeadroomWarningFromTrace() = withRide { _, ride ->
+        val demoController = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            demoController.start(MobileDemoVehicleProfileDto.ELECTRIC_SCOOTER)
+            val baseDemo = checkNotNull(demoController.currentState())
+            val lowDippingTrace = baseDemo.traceProjection.copy(
+                latestHeadroomPermille = 150u,
+                trend = MobileHeadroomTrendDto.DIPPING,
+                isStale = false,
+                alarmThresholdPermille = 200u,
+            )
+            val session = checkNotNull(baseDemo.presentation.session)
+            val identity = checkNotNull(session.identity)
+            val cleanFrame = baseDemo.frame.copy(warningActive = false, warningMessage = null)
+
+            // DRIVE mode ignores low/dipping headroom trace when there is no explicit warning.
+            val driveState = baseDemo.copy(
+                frame = cleanFrame,
+                traceProjection = lowDippingTrace,
+                inDropout = false,
+                presentation = baseDemo.presentation.copy(
+                    session = session.copy(
+                        identity = identity.copy(
+                            vehicleKind = MobileVehicleKindDto.SCOOTER,
+                            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+                            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                        ),
+                    ),
+                    telemetry = baseDemo.presentation.telemetry?.copy(
+                        vescWarning = MobileVescRideWarningDto.NONE,
+                        vescStopReason = MobileVescRideStopReasonDto.NONE,
+                    ),
+                ),
+            )
+            ride.renderDemo(driveState)
+            layoutRide(ride)
+            assertEquals(MobileHorizonRideModeDto.DRIVE, privateField<MobileHorizonRideModeDto>(ride, "horizonRideMode"))
+            val driveBanner = checkNotNull(privateField<View?>(ride, "warningBanner"))
+            assertTrue(driveBanner.visibility != View.VISIBLE)
+
+            // Explicit controller/frame warning remains intact on DRIVE.
+            ride.renderDemo(driveState.copy(frame = cleanFrame.copy(warningActive = true, warningMessage = "Controller fault")))
+            layoutRide(ride)
+            val faultBanner = checkNotNull(privateField<View?>(ride, "warningBanner"))
+            assertEquals(View.VISIBLE, faultBanner.visibility)
+            assertTrue(faultBanner.contentDescription?.toString()?.contains("Controller fault") == true)
+
+            // UNAVAILABLE mode with pending classification ignores headroom trace and keeps common instruments mounted.
+            val unavailableState = driveState.copy(
+                presentation = driveState.presentation.copy(
+                    session = session.copy(
+                        identity = identity.copy(
+                            vehicleKind = MobileVehicleKindDto.UNKNOWN,
+                            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+                            classificationRequirement = MobileVehicleClassificationRequirementDto.PENDING,
+                        ),
+                    ),
+                ),
+            )
+            ride.renderDemo(unavailableState)
+            layoutRide(ride)
+            assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, privateField<MobileHorizonRideModeDto>(ride, "horizonRideMode"))
+            val unavailableBanner = checkNotNull(privateField<View?>(ride, "warningBanner"))
+            assertTrue(unavailableBanner.visibility != View.VISIBLE)
+            assertNotNull(findTag(ride, "ride.hero.speed"))
+            assertNotNull(findTag(ride, "ride.readings.open"))
+        } finally {
+            demoController.close()
+        }
+    }
+
+    @Test
+    fun tokenChangeOnSamePlatformClearsTripCacheAndRestoredBanner() = withRide { activity, ride ->
+        val gen1 = freshAeroPresentation(platformIdentifier = "same-board", generation = 1UL)
+        val gen1Session = checkNotNull(gen1.session)
+        val gen1Telemetry = checkNotNull(gen1.telemetry).copy(tripDistance = distanceMm(5_000UL))
+
+        // Populate trip cache on generation 1.
+        ride.render(gen1.copy(telemetry = gen1Telemetry))
+        layoutRide(ride)
+        assertEquals(5_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
+        val speedBefore = checkNotNull(findTag(ride, "ride.hero.speed"))
+
+        // Trigger signal loss (phase = IDLE -> Disconnected/SignalLost) then restoration on generation 1 so restored banner becomes visible.
+        ride.render(
+            gen1.copy(
+                phase = NativePhase.IDLE,
+                session = gen1Session.copy(
+                    connection = gen1Session.connection.copy(
+                        readiness = MobileConnectionReadinessDto.DISCONNECTED,
+                        transport = MobileConnectionTransportStateDto.DISCONNECTED,
+                    ),
+                ),
+                telemetry = gen1Telemetry,
+            ),
+        )
+        layoutRide(ride)
+        ride.render(gen1.copy(telemetry = gen1Telemetry))
+        layoutRide(ride)
+        assertTrue(privateField(ride, "restoredBannerVisible"))
+        assertEquals("Signal restored", (findTag(ride, "ride.hero.context") as? TextView)?.text?.toString())
+
+        // Switch to generation 2 on the same platform identifier without trip distance.
+        val gen2Token = MobileConnectionAttemptTokenDto(generation = 2UL, platformIdentifier = "same-board")
+        val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong())
+        ride.render(
+            gen1.copy(
+                session = gen1Session.copy(
+                    connection = gen1Session.connection.copy(
+                        generation = 2UL,
+                        token = gen2Token,
+                        readiness = MobileConnectionReadinessDto.VERIFIED,
+                        transport = MobileConnectionTransportStateDto.CONNECTED,
+                    ),
+                ),
+                telemetry = gen1Telemetry.copy(
+                    atMs = now,
+                    speedObservedAtMs = gen1Telemetry.speedObservedAtMs?.let { now },
+                    tripDistance = null,
+                ),
+            ),
+        )
+        layoutRide(ride)
+
+        assertNull(privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
+        assertFalse(privateField(ride, "restoredBannerVisible"))
+        val speedAfter = checkNotNull(findTag(ride, "ride.hero.speed"))
+        assertNotSame(speedBefore, speedAfter)
+        val tripText = (findTag(ride, "ride.horizon.metric.trip") as? TextView)?.text?.toString()
+        assertEquals(activity.getString(R.string.unavailable), tripText)
+        assertTrue((findTag(ride, "ride.hero.context") as? TextView)?.text?.toString() != "Signal restored")
+    }
+
+    @Test
+    fun sameTokenUnknownToScooterTransitionsHorizonRideModeFromUnavailableToDrive() = withRide { _, ride ->
+        val base = freshAeroPresentation(platformIdentifier = "vesc-1", generation = 1UL)
+        val session = checkNotNull(base.session)
+        val baseIdentity = checkNotNull(session.identity)
+        val telemetryWithTrip = checkNotNull(base.telemetry).copy(tripDistance = distanceMm(2_000UL))
+
+        ride.render(
+            base.copy(
+                session = session.copy(
+                    identity = baseIdentity.copy(
+                        protocol = MobileProtocolFamilyDto.VESC,
+                        vehicleKind = MobileVehicleKindDto.UNKNOWN,
+                        classificationProvenance = MobileVehicleClassificationProvenanceDto.UNKNOWN,
+                        classificationRequirement = MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED,
+                        vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+                        vescApplicationQuery = null,
+                    ),
+                ),
+                telemetry = telemetryWithTrip,
+            ),
+        )
+        layoutRide(ride)
+
+        assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, privateField<MobileHorizonRideModeDto>(ride, "horizonRideMode"))
+        val unknownLayout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
+        assertEquals(1UL, unknownLayout?.connectionGeneration)
+        assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, unknownLayout?.mode)
+        assertEquals(2_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
+        assertNotNull(findTag(ride, "ride.hero.speed"))
+        assertNotNull(findTag(ride, "ride.readings.open"))
+
+        // Resolve classification on the exact same connection token/generation.
+        ride.render(
+            base.copy(
+                session = session.copy(
+                    identity = baseIdentity.copy(
+                        protocol = MobileProtocolFamilyDto.VESC,
+                        vehicleKind = MobileVehicleKindDto.SCOOTER,
+                        classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+                        classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                        vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+                        vescApplicationQuery = null,
+                    ),
+                ),
+                telemetry = telemetryWithTrip.copy(tripDistance = null),
+            ),
+        )
+        layoutRide(ride)
+
+        assertEquals(MobileHorizonRideModeDto.DRIVE, privateField<MobileHorizonRideModeDto>(ride, "horizonRideMode"))
+        val scooterLayout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
+        assertEquals(1UL, scooterLayout?.connectionGeneration)
+        assertEquals(MobileHorizonRideModeDto.DRIVE, scooterLayout?.mode)
+        assertNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
+        assertNull(privateField<View?>(ride, "horizonHeadroomView"))
+        assertEquals(2_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
     }
 }

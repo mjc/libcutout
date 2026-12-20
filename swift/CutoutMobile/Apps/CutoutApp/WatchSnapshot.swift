@@ -9,7 +9,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     }
 
     enum RideMode: String, Codable, Equatable, Sendable {
-        case balance, drive
+        case unavailable, balance, drive
     }
 
     enum OperatingState: String, Codable, Equatable, Sendable {
@@ -180,6 +180,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         sent = try c.decode(Date.self, forKey: .sent)
         expires = try c.decode(Date.self, forKey: .expires)
         state = try c.decode(State.self, forKey: .state)
+        // Legacy ride.v1 frames omitted rideMode; decode missing values as .balance for backward compatibility.
+        // Live publishers always emit an explicit .unavailable, .balance, or .drive mode.
         rideMode = try c.decodeIfPresent(RideMode.self, forKey: .rideMode) ?? .balance
         operatingState = try c.decodeIfPresent(OperatingState.self, forKey: .operatingState)
         footpad = try c.decodeIfPresent(Footpad.self, forKey: .footpad)
@@ -278,7 +280,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     func hasComplicationReading(for instrument: ComplicationInstrument) -> Bool {
         switch instrument {
         case .battery: battery != nil
-        case .margin: margin != nil
+        case .margin: rideMode != .unavailable && margin != nil
         case .speed: speed != nil
         case .time: duration != nil
         }
@@ -291,6 +293,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     func complicationObservationChanged(comparedTo previous: Self?) -> Bool {
         guard let previous else { return true }
         return previous.state != state
+            || previous.rideMode != rideMode
             || previous.unit != unit
             || previous.speed != speed
             || previous.battery != battery

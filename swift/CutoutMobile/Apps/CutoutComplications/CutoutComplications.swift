@@ -318,17 +318,26 @@ private struct ComplicationView: View {
                         Text("Pack \(frame.voltage ?? "—")")
                             .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
                             .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
-                    } else if frame.isParked || frame.rideMode == .drive {
+                    } else if frame.isParked {
                         Text("Power \(frame.wristPowerText ?? "—")")
                             .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
                             .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
                     } else {
-                        Text("\(frame.marginName) \(Instrument.margin.value(frame))")
-                            .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
-                            .foregroundStyle(
-                                quiet
-                                    ? WatchHorizonPalette.mutedInk
-                                    : WatchHorizonPalette.headroomColor(for: frame))
+                        switch frame.rideMode {
+                        case .drive:
+                            Text("Power \(frame.wristPowerText ?? "—")")
+                                .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
+                                .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                        case .balance:
+                            Text("\(frame.marginName) \(Instrument.margin.value(frame))")
+                                .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
+                                .foregroundStyle(
+                                    quiet
+                                        ? WatchHorizonPalette.mutedInk
+                                        : WatchHorizonPalette.headroomColor(for: frame))
+                        case .unavailable:
+                            EmptyView()
+                        }
                     }
                     Spacer()
                     Text(Instrument.battery.value(frame))

@@ -8,14 +8,15 @@ use cutout_core::{
     HorizonFootpadRidgeMode, HorizonMarginInput, HorizonMarginSeverity, HorizonOperatingInput,
     HorizonOperatingLabel, HorizonOperatingProjection, HorizonOperatingTracker,
     HorizonPowerFlowState, HorizonRangeLearningInput, HorizonRangeSlotDecision,
-    HorizonRangeSlotInput, HorizonRideMode, HorizonScenePreferences, HorizonSeason, HorizonSkyTime,
-    HorizonWristMarginPolicy, HorizonWristMarginProjection, RideEfficiencyProjection,
-    RideEfficiencyStatus, RideEfficiencyTracker, RideOperatingState as CoreRideOperatingState,
-    RideWarning, VehicleKind, estimate_ride_efficiency, horizon_ride_mode,
-    is_range_learning_eligible, is_thermal_ride_warning, project_horizon_footpad_ridge,
-    project_horizon_power_flow, resolve_horizon_connection_condition,
-    resolve_horizon_margin_severity, resolve_horizon_range_slot_decision,
-    resolve_horizon_vehicle_kind, resolve_horizon_wrist_margin,
+    HorizonRangeSlotInput, HorizonRideLayoutInput, HorizonRideLayoutProjection, HorizonRideMode,
+    HorizonScenePreferences, HorizonSeason, HorizonSkyTime, HorizonWristMarginPolicy,
+    HorizonWristMarginProjection, RideEfficiencyProjection, RideEfficiencyStatus,
+    RideEfficiencyTracker, RideOperatingState as CoreRideOperatingState, RideWarning, VehicleKind,
+    estimate_ride_efficiency, horizon_ride_mode, is_range_learning_eligible,
+    is_thermal_ride_warning, project_horizon_footpad_ridge, project_horizon_power_flow,
+    resolve_horizon_connection_condition, resolve_horizon_margin_severity,
+    resolve_horizon_range_slot_decision, resolve_horizon_ride_layout, resolve_horizon_vehicle_kind,
+    resolve_horizon_wrist_margin,
 };
 
 use crate::{
@@ -702,6 +703,76 @@ pub fn mobile_horizon_ride_mode(vehicle_kind: MobileVehicleKindDto) -> MobileHor
     horizon_ride_mode(VehicleKind::from(vehicle_kind)).into()
 }
 
+/// Generation-bound inputs for resolving Horizon's layout mode and field availability.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonRideLayoutInputDto {
+    pub connection_generation: u64,
+    pub vehicle_kind: MobileVehicleKindDto,
+    pub is_refloat_package: bool,
+    pub speed_available: bool,
+    pub battery_available: bool,
+    pub headroom_available: bool,
+    pub power_available: bool,
+    pub footpad_available: bool,
+}
+
+impl From<MobileHorizonRideLayoutInputDto> for HorizonRideLayoutInput {
+    fn from(v: MobileHorizonRideLayoutInputDto) -> Self {
+        Self {
+            connection_generation: v.connection_generation,
+            vehicle_kind: VehicleKind::from(v.vehicle_kind),
+            is_refloat_package: v.is_refloat_package,
+            speed_available: v.speed_available,
+            battery_available: v.battery_available,
+            headroom_available: v.headroom_available,
+            power_available: v.power_available,
+            footpad_available: v.footpad_available,
+        }
+    }
+}
+
+/// Generation-bound Horizon layout visibility and availability projection.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonRideLayoutProjectionDto {
+    pub connection_generation: u64,
+    pub resolved_vehicle_kind: MobileVehicleKindDto,
+    pub mode: MobileHorizonRideModeDto,
+    pub speed_available: bool,
+    pub battery_available: bool,
+    pub shows_headroom: bool,
+    pub shows_power_flow: bool,
+    pub shows_footpad: bool,
+    pub allows_headroom_warnings: bool,
+    pub shows_efficiency_and_range: bool,
+    pub shows_trip: bool,
+    pub headroom_available: bool,
+    pub power_available: bool,
+    pub footpad_available: bool,
+}
+
+impl From<HorizonRideLayoutProjection> for MobileHorizonRideLayoutProjectionDto {
+    fn from(v: HorizonRideLayoutProjection) -> Self {
+        Self {
+            connection_generation: v.connection_generation,
+            resolved_vehicle_kind: v.resolved_vehicle_kind.into(),
+            mode: v.mode.into(),
+            speed_available: v.speed_available,
+            battery_available: v.battery_available,
+            shows_headroom: v.shows_headroom,
+            shows_power_flow: v.shows_power_flow,
+            shows_footpad: v.shows_footpad,
+            allows_headroom_warnings: v.allows_headroom_warnings,
+            shows_efficiency_and_range: v.shows_efficiency_and_range,
+            shows_trip: v.shows_trip,
+            headroom_available: v.headroom_available,
+            power_available: v.power_available,
+            footpad_available: v.footpad_available,
+        }
+    }
+}
+
 #[uniffi::export]
 #[must_use]
 pub fn mobile_resolve_horizon_vehicle_kind(
@@ -715,6 +786,15 @@ pub fn mobile_resolve_horizon_vehicle_kind(
         has_footpad,
     )
     .into()
+}
+
+/// Resolves Horizon's generation-bound layout visibility and availability projection in Rust.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_resolve_horizon_ride_layout(
+    input: MobileHorizonRideLayoutInputDto,
+) -> MobileHorizonRideLayoutProjectionDto {
+    resolve_horizon_ride_layout(input.into()).into()
 }
 
 /// Resolves Horizon connection readiness from a structured [`MobileHorizonConnectionStateDto`].
@@ -1209,7 +1289,7 @@ mod tests {
         );
         assert_eq!(
             mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, false, true),
-            MobileVehicleKindDto::Onewheel
+            MobileVehicleKindDto::Unknown
         );
         assert_eq!(
             mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Eskate, true, true),
@@ -1335,6 +1415,170 @@ mod tests {
             MobileHorizonMarginSeverityDto::Caution
         );
         assert!(!wear_caution_no_ring.shows_warning_ring);
+    }
+
+    #[test]
+    fn ride_layout_exports_through_ffi_for_all_vehicles_and_generation_transitions() {
+        let base = MobileHorizonRideLayoutInputDto {
+            connection_generation: 42,
+            vehicle_kind: MobileVehicleKindDto::Unknown,
+            is_refloat_package: false,
+            speed_available: true,
+            battery_available: true,
+            headroom_available: true,
+            power_available: true,
+            footpad_available: true,
+        };
+
+        let unknown = mobile_resolve_horizon_ride_layout(base);
+        assert_eq!(
+            unknown,
+            MobileHorizonRideLayoutProjectionDto {
+                connection_generation: 42,
+                resolved_vehicle_kind: MobileVehicleKindDto::Unknown,
+                mode: MobileHorizonRideModeDto::Unavailable,
+                speed_available: true,
+                battery_available: true,
+                shows_headroom: false,
+                shows_power_flow: false,
+                shows_footpad: false,
+                allows_headroom_warnings: false,
+                shows_efficiency_and_range: false,
+                shows_trip: true,
+                headroom_available: false,
+                power_available: false,
+                footpad_available: false,
+            }
+        );
+
+        let refloat = mobile_resolve_horizon_ride_layout(MobileHorizonRideLayoutInputDto {
+            is_refloat_package: true,
+            ..base
+        });
+        assert_eq!(
+            refloat.resolved_vehicle_kind,
+            MobileVehicleKindDto::Onewheel
+        );
+        assert_eq!(refloat.mode, MobileHorizonRideModeDto::Balance);
+        assert!(refloat.shows_headroom);
+        assert!(refloat.shows_footpad);
+        assert!(!refloat.shows_power_flow);
+        assert!(refloat.headroom_available);
+        assert!(!refloat.power_available);
+        assert!(refloat.footpad_available);
+
+        let scooter = mobile_resolve_horizon_ride_layout(MobileHorizonRideLayoutInputDto {
+            vehicle_kind: MobileVehicleKindDto::Scooter,
+            ..base
+        });
+        assert_eq!(scooter.connection_generation, 42);
+        assert_eq!(scooter.resolved_vehicle_kind, MobileVehicleKindDto::Scooter);
+        assert_eq!(scooter.mode, MobileHorizonRideModeDto::Drive);
+        assert!(!scooter.shows_headroom);
+        assert!(!scooter.allows_headroom_warnings);
+        assert!(scooter.shows_power_flow);
+        assert!(!scooter.shows_footpad);
+        assert!(scooter.shows_efficiency_and_range);
+        assert!(scooter.shows_trip);
+        assert!(!scooter.headroom_available);
+        assert!(scooter.power_available);
+        assert!(!scooter.footpad_available);
+    }
+
+    #[test]
+    fn ride_layout_ffi_covers_all_six_vehicle_kinds_and_unknown_footpad_operating_state() {
+        let base = MobileHorizonRideLayoutInputDto {
+            connection_generation: 42,
+            vehicle_kind: MobileVehicleKindDto::Unknown,
+            is_refloat_package: false,
+            speed_available: true,
+            battery_available: true,
+            headroom_available: false,
+            power_available: true,
+            footpad_available: true,
+        };
+
+        for (kind, mode, shows_headroom, shows_power_flow, shows_footpad) in [
+            (
+                MobileVehicleKindDto::Onewheel,
+                MobileHorizonRideModeDto::Balance,
+                true,
+                false,
+                true,
+            ),
+            (
+                MobileVehicleKindDto::ElectricUnicycle,
+                MobileHorizonRideModeDto::Balance,
+                true,
+                false,
+                false,
+            ),
+            (
+                MobileVehicleKindDto::Eskate,
+                MobileHorizonRideModeDto::Drive,
+                false,
+                true,
+                false,
+            ),
+            (
+                MobileVehicleKindDto::Scooter,
+                MobileHorizonRideModeDto::Drive,
+                false,
+                true,
+                false,
+            ),
+            (
+                MobileVehicleKindDto::Ebike,
+                MobileHorizonRideModeDto::Drive,
+                false,
+                true,
+                false,
+            ),
+            (
+                MobileVehicleKindDto::Emoto,
+                MobileHorizonRideModeDto::Drive,
+                false,
+                true,
+                false,
+            ),
+        ] {
+            let layout = mobile_resolve_horizon_ride_layout(MobileHorizonRideLayoutInputDto {
+                vehicle_kind: kind,
+                headroom_available: false,
+                ..base
+            });
+            assert_eq!(layout.resolved_vehicle_kind, kind);
+            assert_eq!(layout.mode, mode);
+            assert_eq!(layout.shows_headroom, shows_headroom);
+            assert_eq!(layout.allows_headroom_warnings, shows_headroom);
+            assert_eq!(layout.shows_power_flow, shows_power_flow);
+            assert_eq!(layout.shows_footpad, shows_footpad);
+            assert!(layout.shows_efficiency_and_range);
+            assert!(layout.shows_trip);
+            assert!(layout.speed_available);
+            assert!(layout.battery_available);
+            assert!(!layout.headroom_available);
+            assert_eq!(layout.power_available, shows_power_flow);
+            assert_eq!(layout.footpad_available, shows_footpad);
+        }
+
+        let operating_unknown =
+            mobile_project_horizon_operating_state(MobileHorizonOperatingInputDto {
+                condition: MobileHorizonConnectionConditionDto::Live,
+                vehicle_kind: MobileVehicleKindDto::Unknown,
+                operating_state: Some(RideOperatingState::Riding),
+                charge_mode: None,
+                speed_mm_per_s: Some(0),
+                power_milliwatts: None,
+                battery_percent: None,
+                is_refloat_package: false,
+                footpad_active: true,
+            });
+        assert_eq!(
+            operating_unknown.label,
+            MobileHorizonOperatingLabelDto::Stopped
+        );
+        assert!(!operating_unknown.pad_glow_engaged);
     }
 
     #[test]

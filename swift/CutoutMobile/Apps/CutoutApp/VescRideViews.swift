@@ -176,6 +176,7 @@ struct VescRideScreenView: View {
     )
     var displayPreferences: MobileRideDisplayPreferencesDto? = nil
     var scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
+    var rideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = nil
     var efficiencyProjection: MobileRideEfficiencyProjectionDto? = nil
     var operatingProjection: MobileHorizonOperatingProjectionDto? = nil
     var vescMotorConfiguration: MobileVescMotorConfigurationDto? = nil
@@ -203,7 +204,10 @@ struct VescRideScreenView: View {
     @State private var drivetrainEditor: VescDrivetrainEditor?
 
     private var effectiveVehicleKind: MobileVehicleKindDto {
-        mobileResolveHorizonVehicleKind(
+        if let rideLayoutProjection {
+            return rideLayoutProjection.resolvedVehicleKind
+        }
+        return mobileResolveHorizonVehicleKind(
             vehicleKind: liveSnapshot?.vehicleKind ?? .unknown,
             isRefloatPackage: liveSnapshot?.application == .refloat,
             hasFootpad: liveSnapshot?.footpad != nil
@@ -398,6 +402,7 @@ struct VescRideScreenView: View {
         let cockpit = RideHorizonCockpitView(
             heroSpeed: heroSpeed,
             vehicleKind: effectiveVehicleKind,
+            rideLayoutProjection: rideLayoutProjection,
             vehicleContext: controllerContext,
             speedActionTitle: speedActionTitleValue,
             onSpeedAction: speedActionHandler,

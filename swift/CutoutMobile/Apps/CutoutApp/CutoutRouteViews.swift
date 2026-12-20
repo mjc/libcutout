@@ -242,6 +242,13 @@ struct DevicePickerRouteView: View {
     }
 }
 
+private struct HorizonCockpitIdentityKey: Hashable {
+    let connectionGeneration: UInt64?
+    let vehicleIdentifier: String?
+    let rideMode: MobileHorizonRideModeDto
+    let isDemo: Bool
+}
+
 struct EucRideRouteView: View {
     let model: CutoutAppModel
     var disconnect: (() -> Void)? = nil
@@ -274,6 +281,23 @@ struct EucRideRouteView: View {
             let now = model.currentMonotonicTime
             let currentState = rideState(at: now)
             let projection = resolvedProjection(for: currentState, at: now)
+            let session = model.device.deviceSessionSnapshot
+            let identity = session?.identity
+            let rideLayoutProjection = mobileResolveHorizonRideLayout(
+                input: MobileHorizonRideLayoutInputDto(
+                    connectionGeneration: session?.connection.token?.generation ?? 0,
+                    vehicleKind: identity?.vehicleKind ?? .unknown,
+                    isRefloatPackage: identity?.vescApplication == .refloat,
+                    speedAvailable: currentState?.telemetry?.speed != nil && !model.isDemoTelemetryLost,
+                    batteryAvailable: !model.isDemoTelemetryLost
+                        && (currentState?.telemetry?.batteryLevelReported != nil
+                            || currentState?.telemetry?.batteryLevelEstimated != nil
+                            || currentState?.controllerOnlyEstimatePercent != nil),
+                    headroomAvailable: projection.latestHeadroomPermille != nil && !projection.isStale,
+                    powerAvailable: currentState?.telemetry?.power != nil && !model.isDemoTelemetryLost,
+                    footpadAvailable: currentState?.telemetry?.footpad != nil && !model.isDemoTelemetryLost
+                )
+            )
             VStack(spacing: 0) {
                 if model.isDemoActive {
                     DemoSessionHeaderStrip(
@@ -294,6 +318,7 @@ struct EucRideRouteView: View {
                     bmsSnapshot: model.bmsSnapshot,
                     displayPreferences: model.rideDisplayPreferences,
                     scenePreferences: model.horizonScenePreferences,
+                    rideLayoutProjection: rideLayoutProjection,
                     efficiencyProjection: model.rideEfficiencyTracker.projection(
                         nowMs: now.rawValue,
                         isStale: model.isDemoTelemetryLost
@@ -306,13 +331,13 @@ struct EucRideRouteView: View {
                             } ?? true
                     ),
                     operatingProjection: model.resolveHorizonOperatingProjection(
-                        vehicleKind: .electricUnicycle,
+                        vehicleKind: rideLayoutProjection.resolvedVehicleKind,
                         telemetry: currentState?.telemetry,
                         batteryPercent: (currentState?.telemetry?.batteryLevelReported
                             ?? currentState?.telemetry?.batteryLevelEstimated
                             ?? currentState?.controllerOnlyEstimatePercent).map { Int($0.value) },
                         footpad: nil,
-                        isRefloatPackage: false,
+                        isRefloatPackage: identity?.vescApplication == .refloat,
                         isStale: model.isDemoTelemetryLost
                             || currentState.map {
                                 $0.phase != .live
@@ -340,6 +365,14 @@ struct EucRideRouteView: View {
                     onSaveScenePreferences: { [targetIdentity = model.effectiveRideDisplayDeviceIdentity] updated in
                         model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
                     }
+                )
+                .id(
+                    HorizonCockpitIdentityKey(
+                        connectionGeneration: model.device.deviceSessionSnapshot?.connection.token?.generation,
+                        vehicleIdentifier: model.currentCockpitDeviceIdentity,
+                        rideMode: rideLayoutProjection.mode,
+                        isDemo: model.isDemoActive
+                    )
                 )
             }
             .accessibilityElement(children: .contain)
@@ -875,6 +908,7 @@ struct VescRideRouteView: View {
     let model: CutoutAppModel
     var disconnect: (() -> Void)? = nil
     var showsOwnHeaderDisconnect: Bool = true
+    @State private var showsVehicleKindChoice = false
 
     private func rideSnapshot(at now: MonotonicMilliseconds) -> VescRideSnapshot? {
         #if DEBUG && targetEnvironment(simulator)
@@ -883,30 +917,76 @@ struct VescRideRouteView: View {
         return model.vescRideSnapshot
     }
 
-    private var applicationDiscoveryStatus: some View {
-        VStack(spacing: 16) {
-            switch model.device.deviceSessionSnapshot?.identity?.vescApplicationQuery {
-            case .knownUnsent?, .partialUncertain?:
-                Image(systemName: "exclamationmark.circle").font(.title)
-                Text(localizedAppText("device.type.discovery_failed"))
-                    .multilineTextAlignment(.center)
-                if let disconnect {
-                    HorizonPrimaryButton(localizedAppText("device.type.back_to_connect"), action: disconnect)
+    private var applicationDiscoveryFailed: Bool {
+        switch model.device.deviceSessionSnapshot?.identity?.vescApplicationQuery {
+        case .knownUnsent?, .partialUncertain?: true
+        case .notRequested?, .queued?, .awaitingResponse?, .responseExpired?, .resolved?, nil: false
+        }
+    }
+
+    private var applicationDiscoveryBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                if applicationDiscoveryFailed {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(RideHorizonTheme.amber)
+                    Text(localizedAppText("device.type.discovery_failed"))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(RideHorizonTheme.ink)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(localizedAppText("device.type.discovery_pending"))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(RideHorizonTheme.ink)
                 }
-            case .notRequested?, .queued?, .awaitingResponse?, .responseExpired?, .resolved?, nil:
-                ProgressView()
-                Text(localizedAppText("device.type.discovery_pending"))
+                Spacer(minLength: 0)
+            }
+            if applicationDiscoveryFailed, let disconnect {
+                HorizonPrimaryButton(localizedAppText("device.type.back_to_connect"), action: disconnect)
             }
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RideHorizonTheme.elevatedSurface)
         .foregroundStyle(RideHorizonTheme.ink)
-        .horizonScreenCanvas()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("device.type.application-check")
     }
 
+    private var classificationActionBanner: some View {
+        Button {
+            showsVehicleKindChoice = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "tag")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(RideHorizonTheme.peach)
+                Text(localizedAppText("device.type.choose"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(RideHorizonTheme.ink)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RideHorizonTheme.elevatedSurface)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("device.type.choose")
+    }
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
+        let sessionSnapshot = model.device.deviceSessionSnapshot
+        let classification = sessionSnapshot?.identity?.classificationRequirement
+        let connectionGeneration = sessionSnapshot?.connection.token?.generation
+        return TimelineView(.periodic(from: .now, by: 1)) { _ in
             VStack(spacing: 0) {
                 if model.isDemoActive {
                     DemoSessionHeaderStrip(
@@ -917,17 +997,26 @@ struct VescRideRouteView: View {
                     )
                 }
                 Group {
-                    switch model.device.deviceSessionSnapshot?.identity?.classificationRequirement {
-                    case .pending?:
-                        applicationDiscoveryStatus
-                    case .userSelectionRequired?:
-                        if let token = model.device.deviceSessionSnapshot?.connection.token {
-                            DeviceVehicleKindChoiceView(token: token, select: model.selectVehicleKind)
-                                .id(token.generation)
-                        }
-                    case .resolved?, nil:
-                        let now = model.currentMonotonicTime
-                        let snapshot = rideSnapshot(at: now)
+                    let now = model.currentMonotonicTime
+                    let snapshot = rideSnapshot(at: now)
+                    let identity = sessionSnapshot?.identity
+                    let rideLayoutProjection = mobileResolveHorizonRideLayout(
+                        input: MobileHorizonRideLayoutInputDto(
+                            connectionGeneration: connectionGeneration ?? 0,
+                            vehicleKind: identity?.vehicleKind ?? .unknown,
+                            isRefloatPackage: identity?.vescApplication == .refloat,
+                            speedAvailable: snapshot?.boardSpeed != nil && !model.isDemoTelemetryLost,
+                            batteryAvailable: !model.isDemoTelemetryLost
+                                && (snapshot?.batteryLevelReported != nil || snapshot?.batteryLevelEstimated != nil),
+                            headroomAvailable: snapshot?.dutyHeadroom != nil && !model.isDemoTelemetryLost,
+                            powerAvailable: !model.isDemoTelemetryLost
+                                && (snapshot?.batteryCurrent != nil && snapshot?.batteryVoltage != nil
+                                    || snapshot?.powerFlow != nil),
+                            footpadAvailable: snapshot?.footpad != nil && !model.isDemoTelemetryLost
+                        )
+                    )
+                    let resolvedVehicleKind = rideLayoutProjection.resolvedVehicleKind
+                    VStack(spacing: 0) {
                         VescRideScreenView(
                             liveSnapshot: snapshot,
                             phase: model.device.phase,
@@ -952,11 +1041,13 @@ struct VescRideRouteView: View {
                             phoneLocationReadback: model.device.phoneLocationReadback,
                             displayPreferences: model.rideDisplayPreferences,
                             scenePreferences: model.horizonScenePreferences,
+                            rideLayoutProjection: rideLayoutProjection,
                             efficiencyProjection: model.rideEfficiencyTracker.projection(
                                 nowMs: now.rawValue,
                                 isStale: model.isDemoTelemetryLost || model.device.phase != .live
                                     || !RideDisplayPolicy.telemetryIsFresh(
-                                        observedAt: model.displayState.telemetry?.at ?? model.displayState.lastUpdate,
+                                        observedAt: model.displayState.telemetry?.at
+                                            ?? model.displayState.lastUpdate,
                                         now: now
                                     )
                             ),
@@ -968,18 +1059,13 @@ struct VescRideRouteView: View {
                                         observedAt: telemetry?.at ?? model.displayState.lastUpdate,
                                         now: now
                                     )
-                                let vehicleKind = mobileResolveHorizonVehicleKind(
-                                    vehicleKind: snapshot?.vehicleKind ?? .unknown,
-                                    isRefloatPackage: snapshot?.application == .refloat,
-                                    hasFootpad: snapshot?.footpad != nil
-                                )
                                 let battery =
                                     (snapshot?.batteryLevelReported ?? snapshot?.batteryLevelEstimated
                                     ?? telemetry?.batteryLevelReported ?? telemetry?.batteryLevelEstimated).map {
                                         Int($0.value)
                                     }
                                 return model.resolveHorizonOperatingProjection(
-                                    vehicleKind: vehicleKind,
+                                    vehicleKind: resolvedVehicleKind,
                                     telemetry: telemetry,
                                     batteryPercent: battery,
                                     footpad: snapshot?.footpad,
@@ -1009,12 +1095,45 @@ struct VescRideRouteView: View {
                                 model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
                             }
                         )
+                        .id(
+                            HorizonCockpitIdentityKey(
+                                connectionGeneration: connectionGeneration,
+                                vehicleIdentifier: model.currentCockpitDeviceIdentity,
+                                rideMode: rideLayoutProjection.mode,
+                                isDemo: model.isDemoActive
+                            )
+                        )
+
+                        if classification == .pending {
+                            applicationDiscoveryBanner
+                        } else if classification == .userSelectionRequired,
+                            sessionSnapshot?.connection.token != nil
+                        {
+                            classificationActionBanner
+                        }
                     }
                 }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("dashboard.screen.vescRide")
             .rideUITestEnvironmentReadback()
+        }
+        .sheet(isPresented: $showsVehicleKindChoice) {
+            if let token = model.device.deviceSessionSnapshot?.connection.token {
+                DeviceVehicleKindChoiceView(token: token) { kind, selectedToken in
+                    try await model.selectVehicleKind(kind, token: selectedToken)
+                    showsVehicleKindChoice = false
+                }
+                .id(token.generation)
+            }
+        }
+        .onChange(of: connectionGeneration) { _, _ in
+            showsVehicleKindChoice = false
+        }
+        .onChange(of: classification) { _, updated in
+            if updated != .userSelectionRequired {
+                showsVehicleKindChoice = false
+            }
         }
     }
 

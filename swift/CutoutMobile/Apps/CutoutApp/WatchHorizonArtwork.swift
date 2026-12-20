@@ -149,9 +149,11 @@ enum WatchHorizonSkyPreset: String, CaseIterable, Sendable {
         if dimmed { return .night }
         if frame.state == .charging { return .dusk }
         if frame.isParked { return .amber }
-        if frame.rideMode == .drive { return .alpine }
-        if frame.hasPadSurface { return .dawn }
-        return .sunset
+        switch frame.rideMode {
+        case .drive: return .alpine
+        case .balance: return frame.hasPadSurface ? .dawn : .sunset
+        case .unavailable: return .sunset
+        }
     }
 }
 

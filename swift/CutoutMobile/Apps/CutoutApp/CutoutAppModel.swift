@@ -476,8 +476,14 @@ final class CutoutAppModel {
         refreshRideDisplayPreferencesForActiveDevice()
     }
 
+    /// Verified vehicle kind from the active device session identity; `.unknown` when absent or unclassified.
     var currentCockpitVehicleKind: MobileVehicleKindDto {
-        Self.cockpitVehicleKind(
+        Self.verifiedSessionVehicleKind(sessionSnapshot: device.deviceSessionSnapshot)
+    }
+
+    /// Vehicle kind for default/saved ride-display preference lookup, permitting route fallback before classification settles.
+    private var rideDisplayPreferenceLookupVehicleKind: MobileVehicleKindDto {
+        Self.preferenceLookupVehicleKind(
             sessionSnapshot: device.deviceSessionSnapshot,
             connectionRoute: device.selectedConnectionRoute
         )
@@ -1047,9 +1053,9 @@ final class CutoutAppModel {
         let saveGeneration = (rideDisplayPreferencesSaveGenerations[identity] ?? 0) &+ 1
         rideDisplayPreferencesSaveGenerations[identity] = saveGeneration
         activeCockpitDeviceIdentity = identity
-        activeCockpitVehicleKind = currentCockpitVehicleKind
+        activeCockpitVehicleKind = rideDisplayPreferenceLookupVehicleKind
         rideDisplayPreferencesSavingIdentity = identity
-        let vehicleKindAtSave = currentCockpitVehicleKind
+        let vehicleKindAtSave = rideDisplayPreferenceLookupVehicleKind
         let overrideDatabase = garageDatabaseOverride
         let usesDefaultStore = usesDefaultPersistenceStore
 
@@ -1134,7 +1140,7 @@ final class CutoutAppModel {
             return
         }
         let identity = effectiveRideDisplayDeviceIdentity
-        let kind = currentCockpitVehicleKind
+        let kind = rideDisplayPreferenceLookupVehicleKind
         guard force || identity != activeCockpitDeviceIdentity || kind != activeCockpitVehicleKind else { return }
 
         let previousIdentity = activeCockpitDeviceIdentity
@@ -1578,12 +1584,22 @@ final class CutoutAppModel {
         garageTask = task
     }
 
-    private static func cockpitVehicleKind(
+    private static func verifiedSessionVehicleKind(
+        sessionSnapshot: MobileDeviceSessionSnapshotDto?
+    ) -> MobileVehicleKindDto {
+        guard let kind = sessionSnapshot?.identity?.vehicleKind, kind != .unknown else {
+            return .unknown
+        }
+        return kind
+    }
+
+    private static func preferenceLookupVehicleKind(
         sessionSnapshot: MobileDeviceSessionSnapshotDto?,
         connectionRoute: DevicePickerConnectionRoute?
     ) -> MobileVehicleKindDto {
-        if let kind = sessionSnapshot?.identity?.vehicleKind, kind != .unknown {
-            return kind
+        let verified = verifiedSessionVehicleKind(sessionSnapshot: sessionSnapshot)
+        if verified != .unknown {
+            return verified
         }
         switch connectionRoute {
         case .electricUnicycle?: return .electricUnicycle
@@ -1911,7 +1927,7 @@ final class CutoutAppModel {
         device.protocolIdentityCandidate = core.protocolIdentityCandidate
         let initialSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
         device.deviceSessionSnapshot = initialSessionSnapshot
-        let initialVehicleKind = Self.cockpitVehicleKind(
+        let initialVehicleKind = Self.preferenceLookupVehicleKind(
             sessionSnapshot: initialSessionSnapshot,
             connectionRoute: device.selectedConnectionRoute
         )

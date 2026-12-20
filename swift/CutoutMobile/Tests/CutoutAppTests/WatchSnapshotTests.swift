@@ -169,7 +169,8 @@ final class WatchSnapshotTests: XCTestCase {
     func testHorizonRideModeSelectsBalanceForEucAndOnewheelAndDriveForBoards() {
         let telemetry = TelemetrySnapshot(at: .init(4900), speed: .init(value: 8000), speedObservedAt: .init(4900))
         for (kind, expected) in [
-            (MobileVehicleKindDto.electricUnicycle, WatchSnapshot.RideMode.balance),
+            (MobileVehicleKindDto.unknown, WatchSnapshot.RideMode.unavailable),
+            (.electricUnicycle, .balance),
             (.onewheel, .balance),
             (.eskate, .drive),
             (.scooter, .drive),
@@ -181,6 +182,50 @@ final class WatchSnapshotTests: XCTestCase {
                 .init(telemetry: telemetry), now: .init(5000), board: kind != .electricUnicycle, vehicleKind: kind)
             XCTAssertEqual(frame.rideMode, expected, "Unexpected ride mode for \(kind)")
         }
+    }
+
+    func testUnavailableRideModeRoundTripsOmitsMarginAndPreservesExplicitFault() throws {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let telemetry = TelemetrySnapshot(
+            at: .init(4900),
+            speed: .init(value: 6_000),
+            speedObservedAt: .init(4900),
+            pwmObservedAt: .init(4900),
+            batteryLevelReported: .init(value: 74),
+            batteryLevelReportedObservedAt: .init(4900),
+            pwm: .init(permille: 900)
+        )
+        frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: true, vehicleKind: .unknown)
+        XCTAssertEqual(frame.rideMode, .unavailable)
+        XCTAssertNil(frame.margin)
+        XCTAssertNil(frame.marginText)
+        XCTAssertNil(frame.resolvedHeadroomSeverity)
+        XCTAssertFalse(frame.hasComplicationReading(for: .margin))
+        XCTAssertTrue(frame.hasComplicationReading(for: .battery))
+        XCTAssertTrue(frame.hasComplicationReading(for: .speed))
+        XCTAssertNil(frame.activeWarning)
+
+        let decoded = try JSONDecoder().decode(WatchSnapshot.self, from: JSONEncoder().encode(frame))
+        XCTAssertEqual(decoded.rideMode, .unavailable)
+        XCTAssertEqual(decoded, frame)
+
+        var driveFrame = frame
+        driveFrame.rideMode = .drive
+        XCTAssertTrue(driveFrame.complicationObservationChanged(comparedTo: frame))
+
+        // Unavailable mode never selects the Balance footpad sky preset.
+        var unavailableWithPad = frame
+        unavailableWithPad.footpad = .init(
+            mode: .contactOnly, leftContact: true, rightContact: true, leftIntensity: nil, rightIntensity: nil)
+        XCTAssertEqual(WatchHorizonSkyPreset.resolve(for: unavailableWithPad, dimmed: false), .sunset)
+
+        // Explicit controller faults stay active even when vehicle classification is unavailable.
+        var faultFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let faultTelemetry = TelemetrySnapshot(at: .init(4900), vescWarning: .mosfetTemperature)
+        faultFrame.setTelemetry(.init(telemetry: faultTelemetry), now: .init(5000), board: true, vehicleKind: .unknown)
+        XCTAssertEqual(faultFrame.rideMode, .unavailable)
+        XCTAssertEqual(faultFrame.activeWarning?.title, "Controller hot")
+        XCTAssertEqual(faultFrame.activeWarning?.critical, true)
     }
 
     func testMetricUnitsUpdateWatchSpeedDistanceAndAverage() {

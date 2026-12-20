@@ -600,9 +600,12 @@ open class RideDashboardProjectionTest {
                 val height = (760 * context.resources.displayMetrics.density).toInt()
                 for ((w, h) in listOf(width to height, height to width)) {
                     layout(ride, w, h)
-                    check(children(ride).none { it.tag == "ride.hero.speed" ||
-                        it.tag == "ride.horizon.more_readings" || it.tag == "ride.customize-display" }) {
-                        "$requirement exposed Ride instruments before Rust resolved vehicle classification"
+                    check(children(ride).any { it.tag == "ride.hero.speed" }) {
+                        "$requirement hid common Ride speed surface during verified pending classification"
+                    }
+                    check(children(ride).none { it.tag == "ride.horizon.more_readings" ||
+                        it.tag == "ride.customize-display" }) {
+                        "$requirement exposed vehicle-specific Ride controls before Rust resolved vehicle classification"
                     }
                 }
                 if (requirement == MobileVehicleClassificationRequirementDto.PENDING) {
