@@ -437,4 +437,91 @@ mod tests {
             MobileRideSpeedEvidenceDto::GpsCorroborated
         ));
     }
+
+    fn incoming_observation(
+        elapsed_ms: u64,
+        milliamps: u32,
+        charging: bool,
+    ) -> MobileRideMeasurementDto {
+        let mut sample = observation(elapsed_ms);
+        sample.battery_current = Some(BatteryCurrentReading {
+            value: BatteryCurrent::CurrentIn { milliamps },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        sample.operating_state = if charging {
+            RideOperatingState::Charging
+        } else {
+            RideOperatingState::Riding
+        };
+        sample.charger_connected = Some(charging);
+        sample
+    }
+
+    #[test]
+    fn regen_and_plugged_recharge_keep_separate_energy_totals_and_charge_stops() {
+        let result = mobile_analyze_ride_measurements(vec![
+            incoming_observation(0, 2_000, false),
+            incoming_observation(1_000, 2_000, false),
+            incoming_observation(2_000, 2_000, false),
+            incoming_observation(3_000, 4_000, true),
+            incoming_observation(4_000, 4_000, true),
+        ]);
+        let totals = result.energy.clone().unwrap();
+        // 50 V * 2 A for 2 s, then 50 V * 4 A for 1 s, in micro-watt-hours.
+        assert_eq!(totals.used_uwh, 0);
+        assert_eq!(totals.regenerated_uwh, 55_555);
+        assert_eq!(totals.recharged_uwh, 55_555);
+        assert_eq!(totals.net_change_uwh, 111_110);
+        assert_eq!(result.qualified_intervals, 3);
+        // The riding-to-charging interval changes flow direction and is withheld.
+        assert_eq!(result.excluded_intervals.ambiguous_flow, 1);
+        assert_eq!(result.recharge_stops.len(), 1);
+        assert_eq!(result.recharge_stops[0].start_ms, 3_000);
+        assert_eq!(result.recharge_stops[0].end_ms, 4_000);
+        assert_eq!(result.recharge_stops[0].recharged_uwh, Some(55_555));
+        assert_eq!(
+            mobile_classify_ride_measurement_quality(result),
+            MobileRideMeasurementQualityDto::Mixed {
+                qualified_intervals: 3,
+                excluded_intervals: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_time_pack_change_and_missing_current_land_in_distinct_gap_buckets() {
+        let mut swapped = observation(2_000);
+        swapped.pack_id = Some(2);
+        let mut missing = observation(3_000);
+        missing.pack_id = Some(2);
+        missing.battery_current = None;
+        let result = mobile_analyze_ride_measurements(vec![
+            observation(0),
+            observation(1_000),
+            // Duplicate then reversed timestamps are both invalid intervals.
+            observation(1_000),
+            observation(500),
+            swapped,
+            missing,
+        ]);
+        let totals = result.energy.clone().unwrap();
+        assert_eq!(totals.used_uwh, 27_777);
+        assert_eq!(result.qualified_intervals, 1);
+        assert_eq!(result.excluded_intervals.invalid_time, 2);
+        assert_eq!(result.excluded_intervals.pack_changed_or_unknown, 1);
+        assert_eq!(result.excluded_intervals.missing_or_untrusted, 1);
+        assert_eq!(
+            mobile_ride_measurements_excluded_count(result.excluded_intervals.clone()),
+            4
+        );
+        assert_eq!(
+            mobile_classify_ride_measurement_quality(result),
+            MobileRideMeasurementQualityDto::Mixed {
+                qualified_intervals: 1,
+                excluded_intervals: 4,
+            }
+        );
+    }
 }

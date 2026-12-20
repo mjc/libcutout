@@ -176,7 +176,7 @@ impl MobileDemoTelemetrySimulator {
         inner.inject_dropout(start_ms, duration_ms);
     }
 
-    /// Projects the rolling 10-second headroom trace ending at `now_ms`.
+    /// Projects the rolling 10-second headroom trace ending at `now_ms` in demo elapsed time.
     #[must_use]
     pub fn project_headroom_trace(
         &self,
@@ -282,5 +282,120 @@ mod tests {
             Vec::new()
         );
         assert_eq!(sim.session_peaks().max_speed_mm_per_s, None);
+    }
+
+    #[test]
+    fn ffi_sampling_matches_core_for_all_profiles_and_keeps_units_consistent() {
+        let profiles = [
+            MobileDemoVehicleProfileDto::ElectricUnicycle,
+            MobileDemoVehicleProfileDto::VescBalanceBoard,
+            MobileDemoVehicleProfileDto::ElectricSkateboard,
+            MobileDemoVehicleProfileDto::ElectricScooter,
+            MobileDemoVehicleProfileDto::ElectricBike,
+            MobileDemoVehicleProfileDto::ElectricMotorcycle,
+        ];
+        for profile in profiles {
+            for elapsed_ms in [0, 1_000, 24_000, 45_000, 52_000, 59_999, 60_000, 123_456] {
+                let core = sample_demo_telemetry(profile.into(), elapsed_ms);
+                let dto = mobile_sample_demo_telemetry(profile, elapsed_ms);
+                assert_eq!(dto, mobile_sample_demo_telemetry(profile, elapsed_ms));
+                assert_eq!(DemoVehicleProfile::from(dto.profile), core.profile);
+                assert_eq!(dto.display_name, core.display_name);
+                assert_eq!(
+                    dto.vehicle_kind,
+                    MobileVehicleKindDto::from(core.vehicle_kind)
+                );
+                assert_eq!(dto.elapsed_ms, core.elapsed_ms);
+                assert_eq!(dto.speed_mm_per_s, core.speed_mm_per_s);
+                assert_eq!(dto.pwm_permille, core.pwm_permille);
+                assert_eq!(dto.battery_percent, core.battery_percent);
+                assert_eq!(dto.voltage_millivolts, core.voltage_millivolts);
+                assert_eq!(
+                    dto.battery_current_milliamps,
+                    core.battery_current_milliamps
+                );
+                assert_eq!(dto.motor_current_milliamps, core.motor_current_milliamps);
+                assert_eq!(dto.power_milliwatts, core.power_milliwatts);
+                assert_eq!(dto.temperature_millicelsius, core.temperature_millicelsius);
+                assert_eq!(dto.pitch_millidegrees, core.pitch_millidegrees);
+                assert_eq!(dto.roll_millidegrees, core.roll_millidegrees);
+                assert_eq!(dto.trip_distance_mm, core.trip_distance_mm);
+                assert_eq!(dto.odometer_mm, core.odometer_mm);
+                assert_eq!(dto.latitude_e7, core.latitude_e7);
+                assert_eq!(dto.longitude_e7, core.longitude_e7);
+                assert_eq!(dto.warning_active, core.warning_active);
+                assert_eq!(dto.warning_message, core.warning_message);
+                assert!(dto.is_demo_isolated);
+
+                assert!(dto.speed_mm_per_s > 0, "{profile:?} at {elapsed_ms}");
+                assert!(dto.battery_percent <= 100, "{profile:?} at {elapsed_ms}");
+                assert!(dto.voltage_millivolts > 0, "{profile:?} at {elapsed_ms}");
+                assert!(
+                    dto.pwm_permille.is_none_or(|pwm| pwm <= 1_000),
+                    "{profile:?} at {elapsed_ms}"
+                );
+                assert_eq!(
+                    dto.warning_active,
+                    dto.pwm_permille.is_some_and(|pwm| pwm >= 820),
+                    "{profile:?} warning at {elapsed_ms}"
+                );
+                assert_eq!(dto.warning_message.is_some(), dto.warning_active);
+                assert_eq!(
+                    i64::from(dto.power_milliwatts),
+                    i64::from(dto.voltage_millivolts)
+                        .saturating_mul(i64::from(dto.battery_current_milliamps))
+                        / 1_000,
+                    "{profile:?} power at {elapsed_ms}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dropout_window_freezes_peaks_and_trace_until_recovery() {
+        let sim = MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        for elapsed_ms in [0, 500, 1_000] {
+            let _ = sim.step(elapsed_ms);
+        }
+        let peaks_before = sim.session_peaks();
+        assert!(peaks_before.max_speed_mm_per_s.is_some());
+
+        sim.inject_dropout(1_500, 1_500);
+        for elapsed_ms in [1_500, 2_000, 2_500] {
+            let _ = sim.step(elapsed_ms);
+        }
+        assert_eq!(
+            sim.session_peaks(),
+            peaks_before,
+            "dropout must not advance session peaks"
+        );
+        let stale = sim.project_headroom_trace(2_500, 1_000, 200);
+        assert!(stale.is_stale);
+        assert_eq!(stale.trend, MobileHeadroomTrendDto::Unavailable);
+
+        let _ = sim.step(3_000);
+        let recovered = sim.project_headroom_trace(3_000, 1_000, 200);
+        assert!(!recovered.is_stale);
+        assert!(recovered.latest_headroom_permille.is_some());
+        assert!(
+            recovered
+                .points
+                .iter()
+                .skip(1)
+                .any(|point| !point.connected_to_previous),
+            "recovery must surface the dropout gap"
+        );
+    }
+
+    #[test]
+    fn zero_duration_dropout_keeps_samples_live() {
+        let sim = MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::VescBalanceBoard);
+        sim.inject_dropout(1_000, 0);
+        let _ = sim.step(1_000);
+
+        let trace = sim.project_headroom_trace(1_000, 100, 200);
+        assert!(!trace.is_stale);
+        assert!(trace.latest_headroom_permille.is_some());
+        assert!(sim.session_peaks().max_speed_mm_per_s.is_some());
     }
 }

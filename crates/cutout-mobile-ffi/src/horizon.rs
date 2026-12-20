@@ -1273,6 +1273,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn vehicle_kind_resolution_preserves_all_six_kinds_and_promotes_only_identified_refloat() {
+        for kind in [
+            MobileVehicleKindDto::ElectricUnicycle,
+            MobileVehicleKindDto::Onewheel,
+            MobileVehicleKindDto::Eskate,
+            MobileVehicleKindDto::Scooter,
+            MobileVehicleKindDto::Ebike,
+            MobileVehicleKindDto::Emoto,
+        ] {
+            for is_refloat_package in [false, true] {
+                for has_footpad in [false, true] {
+                    assert_eq!(
+                        mobile_resolve_horizon_vehicle_kind(kind, is_refloat_package, has_footpad),
+                        kind,
+                        "{kind:?} must keep its classification"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, true, false),
+            MobileVehicleKindDto::Onewheel
+        );
+        assert_eq!(
+            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, false, true),
+            MobileVehicleKindDto::Unknown,
+            "footpad presence alone never classifies a vehicle"
+        );
+    }
+
     fn power_flow_input() -> MobileHorizonPowerFlowInputDto {
         MobileHorizonPowerFlowInputDto {
             power_milliwatts: Some(900_000),
@@ -1754,6 +1785,248 @@ mod tests {
         assert!(projection.left_contact && projection.right_contact);
     }
 
+    fn timed_footpad_input() -> MobileHorizonFootpadRidgeInputDto {
+        MobileHorizonFootpadRidgeInputDto {
+            vehicle_kind: MobileVehicleKindDto::Onewheel,
+            footpad: Some(MobileFootpadTelemetryV2Dto {
+                state: 3,
+                contact_state: Some(crate::MobileFootpadContactState::Left),
+                adc1: Some(MobileFootpadAdcReadingDto {
+                    milliunits: 1_650,
+                    scale_max_milliunits: Some(3_300),
+                }),
+                adc2: Some(MobileFootpadAdcReadingDto {
+                    milliunits: 3_300,
+                    scale_max_milliunits: Some(3_300),
+                }),
+            }),
+            contact_observed_at_ms: Some(10_000),
+            adc1_observed_at_ms: Some(10_000),
+            adc2_observed_at_ms: Some(10_000),
+            now_ms: 10_000,
+        }
+    }
+
+    #[test]
+    fn footpad_ridge_timed_hides_for_every_kind_that_is_not_a_onewheel() {
+        for kind in [
+            MobileVehicleKindDto::Unknown,
+            MobileVehicleKindDto::ElectricUnicycle,
+            MobileVehicleKindDto::Eskate,
+            MobileVehicleKindDto::Scooter,
+            MobileVehicleKindDto::Ebike,
+            MobileVehicleKindDto::Emoto,
+        ] {
+            let projection =
+                mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                    vehicle_kind: kind,
+                    ..timed_footpad_input()
+                });
+            assert_eq!(
+                projection.mode,
+                MobileHorizonFootpadRidgeModeDto::Hidden,
+                "{kind:?} must not render a footpad surface"
+            );
+            assert_eq!(
+                projection.contact_summary,
+                MobileHorizonFootpadContactSummaryDto::Unavailable
+            );
+            assert_eq!(
+                (
+                    projection.left_glow_permille,
+                    projection.right_glow_permille
+                ),
+                (0, 0)
+            );
+            assert!(!projection.left_contact && !projection.right_contact);
+        }
+    }
+
+    #[test]
+    fn footpad_ridge_timed_expires_each_channel_at_the_staleness_boundary() {
+        let at_boundary =
+            mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                now_ms: 12_000,
+                ..timed_footpad_input()
+            });
+        assert_eq!(at_boundary.mode, MobileHorizonFootpadRidgeModeDto::Analog);
+        assert_eq!(
+            (
+                at_boundary.left_glow_permille,
+                at_boundary.right_glow_permille
+            ),
+            (500, 1_000)
+        );
+
+        let expired =
+            mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                now_ms: 12_001,
+                ..timed_footpad_input()
+            });
+        assert_eq!(expired.mode, MobileHorizonFootpadRidgeModeDto::Unavailable);
+        assert_eq!(
+            expired.contact_summary,
+            MobileHorizonFootpadContactSummaryDto::Unavailable
+        );
+        assert_eq!(
+            (expired.left_glow_permille, expired.right_glow_permille),
+            (0, 0)
+        );
+
+        let future_adc1 =
+            mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                adc1_observed_at_ms: Some(10_001),
+                ..timed_footpad_input()
+            });
+        assert_eq!(future_adc1.mode, MobileHorizonFootpadRidgeModeDto::Analog);
+        assert_eq!(
+            future_adc1.left_glow_permille, 0,
+            "future ADC1 is not fresh"
+        );
+        assert_eq!(future_adc1.right_glow_permille, 1_000);
+        assert!(future_adc1.left_contact, "contact stays independent");
+    }
+
+    #[test]
+    fn footpad_ridge_timed_clamps_trusted_readings_and_keeps_zero_valid() {
+        let clamped =
+            mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                footpad: Some(MobileFootpadTelemetryV2Dto {
+                    state: 3,
+                    contact_state: Some(crate::MobileFootpadContactState::Right),
+                    adc1: Some(MobileFootpadAdcReadingDto {
+                        milliunits: -500,
+                        scale_max_milliunits: Some(4_000),
+                    }),
+                    adc2: Some(MobileFootpadAdcReadingDto {
+                        milliunits: 8_000,
+                        scale_max_milliunits: Some(4_000),
+                    }),
+                }),
+                ..timed_footpad_input()
+            });
+        assert_eq!(clamped.mode, MobileHorizonFootpadRidgeModeDto::Analog);
+        assert_eq!(
+            clamped.contact_summary,
+            MobileHorizonFootpadContactSummaryDto::RightOnly
+        );
+        assert!(!clamped.left_contact && clamped.right_contact);
+        assert_eq!(
+            (clamped.left_glow_permille, clamped.right_glow_permille),
+            (0, 1_000)
+        );
+
+        let untrusted =
+            mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                footpad: Some(MobileFootpadTelemetryV2Dto {
+                    state: 3,
+                    contact_state: Some(crate::MobileFootpadContactState::Both),
+                    adc1: Some(MobileFootpadAdcReadingDto {
+                        milliunits: 1_234,
+                        scale_max_milliunits: None,
+                    }),
+                    adc2: Some(MobileFootpadAdcReadingDto {
+                        milliunits: 1_234,
+                        scale_max_milliunits: Some(0),
+                    }),
+                }),
+                ..timed_footpad_input()
+            });
+        assert_eq!(
+            untrusted.mode,
+            MobileHorizonFootpadRidgeModeDto::ContactOnly
+        );
+        assert_eq!(
+            (untrusted.left_glow_permille, untrusted.right_glow_permille),
+            (0, 0)
+        );
+        assert!(untrusted.left_contact && untrusted.right_contact);
+
+        let zero = mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+            footpad: Some(MobileFootpadTelemetryV2Dto {
+                state: 3,
+                contact_state: None,
+                adc1: Some(MobileFootpadAdcReadingDto {
+                    milliunits: 0,
+                    scale_max_milliunits: Some(3_300),
+                }),
+                adc2: None,
+            }),
+            ..timed_footpad_input()
+        });
+        assert_eq!(
+            zero.mode,
+            MobileHorizonFootpadRidgeModeDto::Analog,
+            "zero with a trusted scale is a real analog reading"
+        );
+        assert_eq!((zero.left_glow_permille, zero.right_glow_permille), (0, 0));
+        assert_eq!(
+            zero.contact_summary,
+            MobileHorizonFootpadContactSummaryDto::Unavailable
+        );
+    }
+
+    #[test]
+    fn footpad_ridge_timed_maps_every_contact_state_and_missing_sensor() {
+        let missing =
+            mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                footpad: None,
+                ..timed_footpad_input()
+            });
+        assert_eq!(missing.mode, MobileHorizonFootpadRidgeModeDto::Unavailable);
+        assert_eq!(
+            missing.contact_summary,
+            MobileHorizonFootpadContactSummaryDto::Unavailable
+        );
+
+        for (contact, summary, left, right) in [
+            (
+                crate::MobileFootpadContactState::None,
+                MobileHorizonFootpadContactSummaryDto::NoContact,
+                false,
+                false,
+            ),
+            (
+                crate::MobileFootpadContactState::Left,
+                MobileHorizonFootpadContactSummaryDto::LeftOnly,
+                true,
+                false,
+            ),
+            (
+                crate::MobileFootpadContactState::Right,
+                MobileHorizonFootpadContactSummaryDto::RightOnly,
+                false,
+                true,
+            ),
+            (
+                crate::MobileFootpadContactState::Both,
+                MobileHorizonFootpadContactSummaryDto::BothActive,
+                true,
+                true,
+            ),
+        ] {
+            let projection =
+                mobile_project_horizon_footpad_ridge_timed(MobileHorizonFootpadRidgeInputDto {
+                    footpad: Some(MobileFootpadTelemetryV2Dto {
+                        state: 3,
+                        contact_state: Some(contact),
+                        adc1: None,
+                        adc2: None,
+                    }),
+                    ..timed_footpad_input()
+                });
+            assert_eq!(
+                projection.mode,
+                MobileHorizonFootpadRidgeModeDto::ContactOnly
+            );
+            assert_eq!(projection.contact_summary, summary);
+            assert_eq!(
+                (projection.left_contact, projection.right_contact),
+                (left, right)
+            );
+        }
+    }
+
     #[test]
     fn efficiency_pause_prevents_integration_across_unusable_inputs() {
         let tracker = MobileRideEfficiencyTrackerHandle::new();
@@ -1959,6 +2232,104 @@ mod tests {
             ),
             MobileHorizonConnectionConditionDto::Live
         );
+    }
+
+    fn operating_input(kind: MobileVehicleKindDto) -> MobileHorizonOperatingInputDto {
+        MobileHorizonOperatingInputDto {
+            condition: MobileHorizonConnectionConditionDto::Live,
+            vehicle_kind: kind,
+            operating_state: Some(RideOperatingState::Riding),
+            charge_mode: None,
+            speed_mm_per_s: Some(0),
+            power_milliwatts: None,
+            battery_percent: Some(50),
+            is_refloat_package: false,
+            footpad_active: false,
+        }
+    }
+
+    #[test]
+    fn operating_header_uses_balance_semantics_only_for_balance_kinds() {
+        for kind in [
+            MobileVehicleKindDto::Onewheel,
+            MobileVehicleKindDto::ElectricUnicycle,
+        ] {
+            let projection = mobile_project_horizon_operating_state(operating_input(kind));
+            assert_eq!(
+                projection.label,
+                MobileHorizonOperatingLabelDto::Balancing,
+                "{kind:?}"
+            );
+            assert_eq!(projection.display_text, "Balancing");
+            assert!(projection.pad_glow_engaged);
+        }
+        for kind in [
+            MobileVehicleKindDto::Eskate,
+            MobileVehicleKindDto::Scooter,
+            MobileVehicleKindDto::Ebike,
+            MobileVehicleKindDto::Emoto,
+            MobileVehicleKindDto::Unknown,
+        ] {
+            let projection = mobile_project_horizon_operating_state(operating_input(kind));
+            assert_eq!(
+                projection.label,
+                MobileHorizonOperatingLabelDto::Stopped,
+                "{kind:?}"
+            );
+            assert_eq!(projection.display_text, "Stopped");
+            assert!(!projection.pad_glow_engaged);
+        }
+        let refloat_unknown =
+            mobile_project_horizon_operating_state(MobileHorizonOperatingInputDto {
+                is_refloat_package: true,
+                ..operating_input(MobileVehicleKindDto::Unknown)
+            });
+        assert_eq!(
+            refloat_unknown.label,
+            MobileHorizonOperatingLabelDto::Balancing
+        );
+    }
+
+    #[test]
+    fn operating_header_clears_missing_data_and_tracks_refloat_ready_and_parked() {
+        let stale = mobile_project_horizon_operating_state(MobileHorizonOperatingInputDto {
+            condition: MobileHorizonConnectionConditionDto::DataStale,
+            ..operating_input(MobileVehicleKindDto::Onewheel)
+        });
+        assert_eq!(stale.label, MobileHorizonOperatingLabelDto::DataStale);
+        assert_eq!(stale.display_text, "Data stale");
+        assert!(stale.is_missing);
+        assert!(stale.is_offline_desaturated);
+        assert!(!stale.pad_glow_engaged);
+
+        let tracker = MobileHorizonOperatingTrackerHandle::new();
+        let ready = tracker.update(MobileHorizonOperatingInputDto {
+            operating_state: Some(RideOperatingState::Parked),
+            is_refloat_package: true,
+            ..operating_input(MobileVehicleKindDto::Onewheel)
+        });
+        assert_eq!(ready.label, MobileHorizonOperatingLabelDto::Ready);
+
+        let riding = tracker.update(MobileHorizonOperatingInputDto {
+            speed_mm_per_s: Some(2_000),
+            ..operating_input(MobileVehicleKindDto::Onewheel)
+        });
+        assert_eq!(riding.label, MobileHorizonOperatingLabelDto::Riding);
+
+        let parked = tracker.update(MobileHorizonOperatingInputDto {
+            operating_state: Some(RideOperatingState::Parked),
+            is_refloat_package: true,
+            ..operating_input(MobileVehicleKindDto::Onewheel)
+        });
+        assert_eq!(parked.label, MobileHorizonOperatingLabelDto::Parked);
+
+        let contact = tracker.update(MobileHorizonOperatingInputDto {
+            operating_state: Some(RideOperatingState::Parked),
+            is_refloat_package: true,
+            footpad_active: true,
+            ..operating_input(MobileVehicleKindDto::Onewheel)
+        });
+        assert_eq!(contact.label, MobileHorizonOperatingLabelDto::Ready);
     }
 
     #[test]

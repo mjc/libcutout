@@ -206,6 +206,7 @@ struct FakeDemoDeviceInner {
     aero: AeroDemoState,
     vesc_configs: VescConfigImages,
     last_gyro_action_step: Option<MobileDeviceActionStepDto>,
+    trip_reset_handled: bool,
 }
 
 /// Real in-memory fake Rust device backed by [`CutoutSessionStateHandle`] for Demo Mode.
@@ -228,6 +229,9 @@ impl MobileFakeDemoDevice {
     }
 
     /// Creates and connects a new isolated fake device anchored to `base_monotonic_ms`.
+    ///
+    /// Values below the initial base anchor are raised to it so the fixed connection
+    /// handshake timestamps never land after the first simulated step.
     #[uniffi::constructor]
     #[must_use]
     pub fn with_base_ms(profile: MobileDemoVehicleProfileDto, base_monotonic_ms: u64) -> Arc<Self> {
@@ -253,6 +257,7 @@ impl MobileFakeDemoDevice {
             aero: AeroDemoState::default(),
             vesc_configs: VescConfigImages::default(),
             last_gyro_action_step: None,
+            trip_reset_handled: false,
         };
         connect_fake_peripheral(&session_state, &mut state);
         Arc::new(Self {
@@ -296,8 +301,9 @@ impl MobileFakeDemoDevice {
         self.lock_inner().parked
     }
 
-    /// Advances the demo simulation to `elapsed_ms`, processes pending setting/action writes,
-    /// and feeds protocol telemetry (unless inside a dropout) into [`CutoutSessionStateHandle`].
+    /// Advances the demo simulation to `elapsed_ms`, processes pending setting/action writes
+    /// outside a dropout, and feeds protocol telemetry (unless inside a dropout) into
+    /// [`CutoutSessionStateHandle`].
     #[must_use]
     pub fn step(
         &self,
@@ -334,7 +340,11 @@ impl MobileFakeDemoDevice {
         let in_dropout = inner.simulator.is_in_dropout(elapsed_ms);
         inner.latest_frame = frame.clone();
 
-        process_pending_settings_and_actions(&self.session_state, &mut inner, monotonic_ms);
+        // A telemetry dropout also silences settings/action replies: processing them would
+        // ingest fresh protocol frames and refresh live values in the middle of the outage.
+        if !in_dropout {
+            process_pending_settings_and_actions(&self.session_state, &mut inner, monotonic_ms);
+        }
 
         if in_dropout {
             let mut step = tick_session(&self.session_state, &inner.token, monotonic_ms);
@@ -391,10 +401,11 @@ impl MobileFakeDemoDevice {
         inner.aero = AeroDemoState::default();
         inner.vesc_configs = VescConfigImages::default();
         inner.last_gyro_action_step = None;
+        inner.trip_reset_handled = false;
         connect_fake_peripheral(&self.session_state, &mut inner);
     }
 
-    /// Projects the rolling 10-second headroom trace ending at `now_ms`.
+    /// Projects the rolling 10-second headroom trace ending at `now_ms` in demo elapsed time.
     #[must_use]
     pub fn headroom_trace(
         &self,
@@ -493,7 +504,8 @@ fn connect_fake_peripheral(
     inner: &mut FakeDemoDeviceInner,
 ) {
     let platform_id = platform_identifier_for(inner.profile).to_owned();
-    let attempt = session_state.begin_connection_attempt(platform_id, 0);
+    // Anchor the attempt (and its deadline) to the same monotonic domain as every step.
+    let attempt = session_state.begin_connection_attempt(platform_id, inner.base_monotonic_ms);
     let Some(token) = attempt.token else {
         return;
     };
@@ -776,9 +788,23 @@ fn process_pending_settings_and_actions(
             match action.id {
                 MobileDeviceActionIdDto::ResetTripMeter => {
                     if action.status == crate::MobileDeviceActionStatusDto::SentWithoutConfirmation
-                        && inner.aero.trip_reset_offset_mm != inner.latest_frame.trip_distance_mm
                     {
-                        inner.aero.trip_reset_offset_mm = inner.latest_frame.trip_distance_mm;
+                        // The reported trip already had the previous offset removed, so add it
+                        // back to recover the raw counter before storing the new baseline.
+                        // Apply once: the protocol has no completion acknowledgement, so a
+                        // second request is indistinguishable while the status stays
+                        // SentWithoutConfirmation and must not keep moving the baseline.
+                        if !inner.trip_reset_handled {
+                            let raw_trip_mm = inner
+                                .latest_frame
+                                .trip_distance_mm
+                                .saturating_add(inner.aero.trip_reset_offset_mm);
+                            inner.aero.trip_reset_offset_mm = raw_trip_mm;
+                            inner.latest_frame.trip_distance_mm = 0;
+                            inner.trip_reset_handled = true;
+                        }
+                    } else {
+                        inner.trip_reset_handled = false;
                     }
                 }
                 MobileDeviceActionIdDto::GyroCalibration => {
@@ -851,6 +877,7 @@ fn process_vesc_setting_handshake(
         }
     }
 
+    // Advance both the queued write frame and the queued verification readback frame.
     let _ = session_state.mark_setting_transport(
         inner.token.clone(),
         id,
@@ -1619,6 +1646,11 @@ mod tests {
                 "{profile:?} should produce live voltage telemetry"
             );
             assert_eq!(step.telemetry.pwm.is_some(), has_pwm);
+            assert_eq!(
+                step.telemetry.footpad.is_some(),
+                profile == MobileDemoVehicleProfileDto::VescBalanceBoard,
+                "{profile:?} must only report footpads for the Refloat balance board"
+            );
             if profile == MobileDemoVehicleProfileDto::ElectricUnicycle {
                 let frame = device.latest_frame();
                 assert!(
@@ -2163,5 +2195,263 @@ mod tests {
             recovered.telemetry.power_observed_at_ms, recovered_at,
             "recovery should refresh the power clock"
         );
+        assert_eq!(
+            recovered.telemetry.power_flow,
+            Some(PowerFlowDirection::Discharge),
+            "recovery should restore a known power-flow direction"
+        );
+    }
+
+    const ALL_PROFILES: [MobileDemoVehicleProfileDto; 6] = [
+        MobileDemoVehicleProfileDto::ElectricUnicycle,
+        MobileDemoVehicleProfileDto::VescBalanceBoard,
+        MobileDemoVehicleProfileDto::ElectricSkateboard,
+        MobileDemoVehicleProfileDto::ElectricScooter,
+        MobileDemoVehicleProfileDto::ElectricBike,
+        MobileDemoVehicleProfileDto::ElectricMotorcycle,
+    ];
+
+    #[test]
+    fn demo_frames_are_deterministic_across_base_anchors_for_all_profiles() {
+        for profile in ALL_PROFILES {
+            let early = MobileFakeDemoDevice::with_base_ms(profile, 5_000);
+            let late = MobileFakeDemoDevice::with_base_ms(profile, 90_000);
+            for elapsed_ms in [0, 1_000, 24_000, 45_000, 52_000, 59_999] {
+                let _ = early.step(elapsed_ms, 200);
+                let _ = late.step(elapsed_ms, 200);
+                assert_eq!(
+                    early.latest_frame(),
+                    late.latest_frame(),
+                    "{profile:?} frame at {elapsed_ms} ms must not depend on the base anchor"
+                );
+                assert_eq!(
+                    early.session_peaks(),
+                    late.session_peaks(),
+                    "{profile:?} peaks at {elapsed_ms} ms must not depend on the base anchor"
+                );
+                assert_eq!(
+                    early.headroom_trace(elapsed_ms, 2_000, 200),
+                    late.headroom_trace(elapsed_ms, 2_000, 200),
+                    "{profile:?} trace at {elapsed_ms} ms must not depend on the base anchor"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn parked_toggle_stops_motion_and_clears_warnings_for_all_profiles() {
+        for profile in ALL_PROFILES {
+            let device = MobileFakeDemoDevice::new(profile);
+            let riding = device.step(24_000, 200);
+            assert!(
+                riding
+                    .telemetry
+                    .speed
+                    .is_some_and(|speed| speed.value.value > 0),
+                "{profile:?} should be moving before parking"
+            );
+            let warns_while_riding = matches!(
+                profile,
+                MobileDemoVehicleProfileDto::ElectricUnicycle
+                    | MobileDemoVehicleProfileDto::VescBalanceBoard
+            );
+            assert_eq!(
+                device.latest_frame().warning_active,
+                warns_while_riding,
+                "{profile:?} warning state during the 24 s surge"
+            );
+
+            device.set_parked(true);
+            assert!(device.is_parked());
+            let parked = device.step(24_050, 200);
+            assert_eq!(
+                parked.telemetry.speed.map(|speed| speed.value.value),
+                Some(0),
+                "{profile:?} parked speed"
+            );
+            assert!(
+                parked.telemetry.pwm.is_none_or(|pwm| pwm.permille == 0),
+                "{profile:?} parked duty must be zero when reported"
+            );
+            assert!(!device.latest_frame().warning_active, "{profile:?}");
+            assert_eq!(device.latest_frame().warning_message, None, "{profile:?}");
+
+            device.set_parked(false);
+            assert!(!device.is_parked());
+            let resumed = device.step(24_100, 200);
+            assert!(
+                resumed
+                    .telemetry
+                    .speed
+                    .is_some_and(|speed| speed.value.value > 0),
+                "{profile:?} should move again after unparking"
+            );
+            assert_eq!(
+                device.latest_frame().warning_active,
+                warns_while_riding,
+                "{profile:?} warning should return while riding the surge"
+            );
+        }
+    }
+
+    #[test]
+    fn trip_reset_applies_once_and_keeps_reported_trip_monotonic() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let session = device.session_state();
+        let token = device.token();
+
+        let _ = device.step(1_000, 200);
+        let before_reset = device.latest_frame().trip_distance_mm;
+        assert!(before_reset > 0);
+
+        device.set_parked(true);
+        let _ = device.step(1_250, 200);
+        session
+            .submit_action(
+                token,
+                MobileDeviceActionIdDto::ResetTripMeter,
+                device.monotonic_ms(),
+            )
+            .expect("trip reset should be accepted while parked");
+        let _ = device.step(1_500, 200);
+        assert_eq!(
+            device.latest_frame().trip_distance_mm,
+            0,
+            "the reset step should clear the reported trip"
+        );
+
+        let mut previous = 0;
+        for elapsed_ms in (1_750..=3_500).step_by(250) {
+            let _ = device.step(elapsed_ms, 200);
+            let trip = device.latest_frame().trip_distance_mm;
+            assert!(
+                trip >= previous,
+                "trip must not oscillate after a reset: {trip} after {previous}"
+            );
+            previous = trip;
+        }
+        assert!(previous > 0, "trip should advance after the reset");
+    }
+
+    #[test]
+    fn settings_wait_for_dropout_recovery_before_applying() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let session = device.session_state();
+        let token = device.token();
+        device.set_parked(true);
+        let _ = device.step(250, 200);
+        session
+            .submit_setting(
+                token,
+                MobileSettingIdDto::PedalHardness,
+                MobileSettingValueDto::Number { value: 77 },
+                device.monotonic_ms(),
+            )
+            .expect("stationary PedalHardness write should be accepted");
+
+        device.inject_dropout(500, 1_000);
+        let _ = device.step(500, 200);
+        let during = session
+            .settings()
+            .settings
+            .into_iter()
+            .find(|item| item.id == MobileSettingIdDto::PedalHardness)
+            .expect("PedalHardness state present");
+        assert_eq!(
+            during.status,
+            MobileSettingStatusDto::WaitingForConfirmation,
+            "a dropout must not confirm settings from a fresh readback"
+        );
+
+        let _ = device.step(1_500, 200);
+        let after = session
+            .settings()
+            .settings
+            .into_iter()
+            .find(|item| item.id == MobileSettingIdDto::PedalHardness)
+            .expect("PedalHardness state present");
+        assert_eq!(after.status, MobileSettingStatusDto::Confirmed);
+        assert_eq!(
+            after.current,
+            Some(MobileSettingValueDto::Number { value: 77 })
+        );
+    }
+
+    #[test]
+    fn reset_clears_parked_dropout_and_trip_state() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let _ = device.step(1_000, 200);
+        device.set_parked(true);
+        let _ = device.step(1_250, 200);
+        device.inject_dropout(2_000, 10_000);
+        let _ = device.step(2_000, 200);
+
+        device.reset();
+        assert!(!device.is_parked());
+        assert_eq!(device.monotonic_ms(), 5_000);
+        assert_eq!(device.headroom_trace(2_000, 2_000, 200).points.len(), 0);
+
+        let _ = device.step(6_500, 200);
+        let recovered = device.headroom_trace(6_500, 100, 200);
+        assert!(
+            recovered.latest_headroom_permille.is_some(),
+            "reset must clear injected dropouts"
+        );
+
+        let reference = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        let _ = reference.step(6_500, 200);
+        assert_eq!(
+            device.latest_frame(),
+            reference.latest_frame(),
+            "reset must restore the uncorrected deterministic frame"
+        );
+    }
+
+    #[test]
+    fn demo_devices_do_not_share_in_memory_state() {
+        let first = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricSkateboard);
+        let second = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricSkateboard);
+
+        let saved = first
+            .session_state()
+            .save_connection_vesc_drivetrain(
+                first.token(),
+                MobileVescDrivetrainDraft {
+                    wheel_diameter_mm: "120".to_owned(),
+                    motor_pole_pairs: "14".to_owned(),
+                    motor_to_wheel_ratio: "3.0".to_owned(),
+                },
+                10,
+            )
+            .expect("in-memory drivetrain save should succeed");
+        assert_eq!(first.drivetrain_draft(), Some(saved));
+        assert_eq!(
+            second.drivetrain_draft(),
+            Some(MobileVescDrivetrainDraft {
+                wheel_diameter_mm: "90".to_owned(),
+                motor_pole_pairs: "7".to_owned(),
+                motor_to_wheel_ratio: "2.5".to_owned(),
+            }),
+            "a second demo device must keep its own default drivetrain"
+        );
+    }
+
+    #[test]
+    fn dropout_before_first_sample_keeps_old_clocks_and_recovers() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::ElectricUnicycle);
+        device.inject_dropout(0, 2_000);
+        let step = device.step(500, 200);
+        let during_at = Some(MobileMonotonicMillisDto {
+            milliseconds: device.monotonic_ms(),
+        });
+        assert_ne!(step.telemetry.speed_observed_at_ms, during_at);
+        assert_ne!(step.telemetry.power_observed_at_ms, during_at);
+
+        let recovered = device.step(2_500, 200);
+        let recovered_at = Some(MobileMonotonicMillisDto {
+            milliseconds: device.monotonic_ms(),
+        });
+        assert_eq!(recovered.telemetry.speed_observed_at_ms, recovered_at);
+        assert_eq!(recovered.telemetry.power_observed_at_ms, recovered_at);
     }
 }

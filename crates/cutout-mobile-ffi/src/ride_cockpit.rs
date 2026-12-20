@@ -362,6 +362,32 @@ pub fn mobile_all_ride_telemetry_tiles() -> Vec<MobileRideTelemetryTileKindDto> 
 struct RideCockpitTrackerState {
     headroom_trace: HeadroomTraceBuffer,
     session_peaks: RideSessionPeaksTracker,
+    latest_pwm_at_ms: Option<u64>,
+}
+
+impl RideCockpitTrackerState {
+    fn observe(&mut self, snapshot: &TelemetrySnapshot, fallback_at: MonotonicTimestamp) {
+        self.headroom_trace.observe_snapshot(snapshot, fallback_at);
+        let pwm_at_ms = snapshot
+            .pwm_observed_at_ms
+            .or(snapshot.at_ms)
+            .unwrap_or(fallback_at)
+            .as_milliseconds();
+        let pwm_is_stale = self
+            .latest_pwm_at_ms
+            .is_some_and(|latest| pwm_at_ms < latest);
+        self.latest_pwm_at_ms = Some(
+            self.latest_pwm_at_ms
+                .map_or(pwm_at_ms, |latest| latest.max(pwm_at_ms)),
+        );
+        // Peaks share the snapshot clock, so a retained older PWM must not raise them.
+        let mut peaks_snapshot = *snapshot;
+        if pwm_is_stale {
+            peaks_snapshot.pwm = None;
+        }
+        self.session_peaks
+            .observe_with_fallback(&peaks_snapshot, fallback_at);
+    }
 }
 
 /// Compact live telemetry values for feeding [`MobileRideCockpitTracker`] from native wrappers.
@@ -403,11 +429,12 @@ impl MobileRideCockpitTracker {
         })
     }
 
-    /// Clears retained rolling trace samples and session peaks.
+    /// Clears retained rolling trace samples, session peaks, and the PWM freshness watermark.
     pub fn reset(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.headroom_trace.clear();
         state.session_peaks.reset();
+        state.latest_pwm_at_ms = None;
     }
 
     /// Observes one mobile telemetry snapshot at the given monotonic timestamp.
@@ -419,12 +446,7 @@ impl MobileRideCockpitTracker {
         let core_snapshot = core_snapshot_for_cockpit(&snapshot);
         let fallback_at = MonotonicTimestamp::from_milliseconds(observed_at_ms);
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state
-            .headroom_trace
-            .observe_snapshot(&core_snapshot, fallback_at);
-        state
-            .session_peaks
-            .observe_with_fallback(&core_snapshot, fallback_at);
+        state.observe(&core_snapshot, fallback_at);
     }
 
     /// Observes compact live telemetry values at the given monotonic timestamp.
@@ -469,12 +491,7 @@ impl MobileRideCockpitTracker {
         };
         let fallback_at = MonotonicTimestamp::from_milliseconds(observed_at_ms);
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state
-            .headroom_trace
-            .observe_snapshot(&core_snapshot, fallback_at);
-        state
-            .session_peaks
-            .observe_with_fallback(&core_snapshot, fallback_at);
+        state.observe(&core_snapshot, fallback_at);
     }
 
     /// Projects the rolling 10-second headroom trace ending at `now_ms`.
@@ -820,6 +837,49 @@ mod tests {
     }
 
     #[test]
+    fn session_peaks_ignore_pwm_older_than_the_last_pwm_observation() {
+        let tracker = MobileRideCockpitTracker::new();
+        let mut first = empty_snapshot();
+        first.at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 1_000,
+        });
+        first.pwm_observed_at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 1_000,
+        });
+        first.pwm = Some(DutyCycle { permille: 800 });
+        tracker.observe_snapshot(first, 1_000);
+        assert_eq!(tracker.session_peaks().peak_pwm_permille, Some(800));
+
+        // A newer packet retaining an older PWM reading updates only non-PWM peaks.
+        let mut stale = empty_snapshot();
+        stale.at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 2_000,
+        });
+        stale.pwm_observed_at_ms = Some(MobileMonotonicMillisDto { milliseconds: 500 });
+        stale.pwm = Some(DutyCycle { permille: 900 });
+        stale.speed = Some(SpeedReading {
+            value: Speed { value: 20_000 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        tracker.observe_snapshot(stale, 2_000);
+        let peaks = tracker.session_peaks();
+        assert_eq!(peaks.peak_pwm_permille, Some(800));
+        assert_eq!(peaks.min_headroom_permille, Some(200));
+        assert_eq!(peaks.max_speed_mm_per_s, Some(20_000));
+
+        // Reset clears the watermark so a new session accepts early PWM again.
+        tracker.reset();
+        let mut replay = empty_snapshot();
+        replay.at_ms = Some(MobileMonotonicMillisDto { milliseconds: 500 });
+        replay.pwm_observed_at_ms = Some(MobileMonotonicMillisDto { milliseconds: 500 });
+        replay.pwm = Some(DutyCycle { permille: 900 });
+        tracker.observe_snapshot(replay, 500);
+        assert_eq!(tracker.session_peaks().peak_pwm_permille, Some(900));
+    }
+
+    #[test]
     fn defaults_and_normalization_round_trip_through_ffi_dtos() {
         let euc_defaults =
             mobile_default_ride_display_preferences(MobileVehicleKindDto::ElectricUnicycle);
@@ -868,6 +928,189 @@ mod tests {
     }
 
     #[test]
+    fn vehicle_defaults_are_deduplicated_known_tiles_that_normalize_unchanged() {
+        let all = mobile_all_ride_telemetry_tiles();
+        for kind in [
+            MobileVehicleKindDto::Unknown,
+            MobileVehicleKindDto::ElectricUnicycle,
+            MobileVehicleKindDto::Onewheel,
+            MobileVehicleKindDto::Scooter,
+            MobileVehicleKindDto::Eskate,
+            MobileVehicleKindDto::Ebike,
+            MobileVehicleKindDto::Emoto,
+        ] {
+            let defaults = mobile_default_ride_display_preferences(kind);
+            assert_eq!(defaults.face_style, MobileRideFaceStyleDto::Horizon);
+            assert_eq!(defaults.palette, MobileRidePaletteDto::TrailPine);
+            assert!(defaults.show_session_strip);
+            assert!(defaults.show_estimated_range);
+            assert!(!defaults.use_metric_units);
+            assert_eq!(defaults.alarm_headroom_permille, 200);
+            assert!(!defaults.tiles.is_empty());
+            let mut seen = Vec::new();
+            for tile in &defaults.tiles {
+                assert!(
+                    all.contains(tile),
+                    "{kind:?} default contains an unknown tile"
+                );
+                assert!(!seen.contains(tile), "{kind:?} default repeats a tile");
+                seen.push(*tile);
+            }
+            assert_eq!(
+                mobile_normalize_ride_display_preferences(defaults.clone()),
+                defaults
+            );
+        }
+    }
+
+    #[test]
+    fn display_preference_round_trip_preserves_fields_and_clamps_alarm_gate() {
+        let ordered = vec![
+            MobileRideTelemetryTileKindDto::GpsSpeed,
+            MobileRideTelemetryTileKindDto::Power,
+            MobileRideTelemetryTileKindDto::PackVoltage,
+        ];
+        for (raw, expected) in [
+            (0_u16, 50_u16),
+            (49, 50),
+            (50, 50),
+            (200, 200),
+            (500, 500),
+            (501, 500),
+            (u16::MAX, 500),
+        ] {
+            let normalized =
+                mobile_normalize_ride_display_preferences(MobileRideDisplayPreferencesDto {
+                    face_style: MobileRideFaceStyleDto::Horizon,
+                    palette: MobileRidePaletteDto::SystemAdaptive,
+                    tiles: ordered.clone(),
+                    show_session_strip: false,
+                    show_estimated_range: false,
+                    use_metric_units: true,
+                    alarm_headroom_permille: raw,
+                });
+            assert_eq!(normalized.alarm_headroom_permille, expected);
+            assert_eq!(normalized.face_style, MobileRideFaceStyleDto::Horizon);
+            assert_eq!(normalized.palette, MobileRidePaletteDto::SystemAdaptive);
+            assert_eq!(normalized.tiles, ordered);
+            assert!(!normalized.show_session_strip);
+            assert!(!normalized.show_estimated_range);
+            assert!(normalized.use_metric_units);
+        }
+
+        // The full 13-tile catalog exceeds MAX_RIDE_TELEMETRY_TILES (12); order is preserved.
+        let all = mobile_all_ride_telemetry_tiles();
+        let capped = mobile_normalize_ride_display_preferences(MobileRideDisplayPreferencesDto {
+            tiles: all.clone(),
+            ..mobile_default_ride_display_preferences(MobileVehicleKindDto::ElectricUnicycle)
+        });
+        assert_eq!(capped.tiles, all[..12].to_vec());
+    }
+
+    #[test]
+    fn cockpit_values_reject_out_of_order_samples_and_reset_all_state() {
+        let tracker = MobileRideCockpitTracker::new();
+        tracker.observe_values(
+            MobileRideCockpitValuesDto {
+                speed_mm_per_s: Some(10_000),
+                pwm_permille: Some(300),
+                pwm_observed_at_ms: Some(1_000),
+                battery_percent: Some(88),
+                voltage_millivolts: Some(100_000),
+                battery_current_milliamps: Some(20_000),
+                power_milliwatts: None,
+                temperature_millicelsius: Some(40_000),
+            },
+            1_000,
+        );
+        let peaks = tracker.session_peaks();
+        assert_eq!(peaks.max_speed_mm_per_s, Some(10_000));
+        assert_eq!(peaks.peak_pwm_permille, Some(300));
+        assert_eq!(peaks.min_headroom_permille, Some(700));
+        assert_eq!(peaks.battery_used_percent, Some(0));
+        assert_eq!(peaks.max_power_milliwatts, Some(2_000_000));
+
+        let low_alarm = tracker.project_headroom_trace(1_100, 3_000, 0);
+        assert_eq!(low_alarm.alarm_threshold_permille, 50);
+        assert_eq!(low_alarm.latest_headroom_permille, Some(700));
+
+        // Older callback with larger values must not move peaks or the trace.
+        tracker.observe_values(
+            MobileRideCockpitValuesDto {
+                speed_mm_per_s: Some(99_000),
+                pwm_permille: Some(900),
+                pwm_observed_at_ms: Some(500),
+                battery_percent: Some(10),
+                voltage_millivolts: Some(50_000),
+                battery_current_milliamps: Some(50_000),
+                power_milliwatts: Some(9_999_999),
+                temperature_millicelsius: Some(90_000),
+            },
+            500,
+        );
+        assert_eq!(tracker.session_peaks(), peaks);
+        let high_alarm = tracker.project_headroom_trace(1_100, 3_000, 1_000);
+        assert_eq!(high_alarm.alarm_threshold_permille, 500);
+        assert_eq!(high_alarm.latest_headroom_permille, Some(700));
+        assert_eq!(high_alarm.points.len(), 1);
+
+        tracker.reset();
+        assert_eq!(
+            tracker.session_peaks(),
+            MobileRideSessionPeaksDto::default()
+        );
+        let reset = tracker.project_headroom_trace(1_100, 3_000, 200);
+        assert!(reset.points.is_empty());
+        assert_eq!(reset.latest_headroom_permille, None);
+        assert_eq!(reset.trend, MobileHeadroomTrendDto::Unavailable);
+        assert_eq!(reset.alarm_threshold_permille, 200);
+    }
+
+    #[test]
+    fn cockpit_values_keep_peak_magnitudes_for_regen_zero_and_clamped_inputs() {
+        let tracker = MobileRideCockpitTracker::new();
+        tracker.observe_values(
+            MobileRideCockpitValuesDto {
+                speed_mm_per_s: Some(-12_000),
+                pwm_permille: Some(-900),
+                pwm_observed_at_ms: Some(1_000),
+                battery_percent: Some(250),
+                voltage_millivolts: Some(100_000),
+                battery_current_milliamps: Some(-18_000),
+                power_milliwatts: None,
+                temperature_millicelsius: Some(35_000),
+            },
+            1_000,
+        );
+        let peaks = tracker.session_peaks();
+        assert_eq!(peaks.max_speed_mm_per_s, Some(12_000));
+        assert_eq!(peaks.peak_pwm_permille, Some(900));
+        assert_eq!(peaks.min_headroom_permille, Some(100));
+        assert_eq!(peaks.start_battery_percent, Some(100));
+        assert_eq!(peaks.latest_battery_percent, Some(100));
+        assert_eq!(peaks.battery_used_percent, Some(0));
+        assert_eq!(peaks.max_power_milliwatts, Some(1_800_000));
+        assert_eq!(peaks.max_temperature_millicelsius, Some(35_000));
+
+        tracker.observe_values(
+            MobileRideCockpitValuesDto {
+                pwm_permille: Some(0),
+                pwm_observed_at_ms: Some(2_000),
+                voltage_millivolts: Some(100_000),
+                battery_current_milliamps: Some(0),
+                ..MobileRideCockpitValuesDto::default()
+            },
+            2_000,
+        );
+        let after_zero = tracker.session_peaks();
+        assert_eq!(after_zero.peak_pwm_permille, Some(900));
+        assert_eq!(after_zero.min_headroom_permille, Some(100));
+        assert_eq!(after_zero.max_power_milliwatts, Some(1_800_000));
+        let live = tracker.project_headroom_trace(2_100, 3_000, 200);
+        assert_eq!(live.latest_headroom_permille, Some(1_000));
+    }
+
+    #[test]
     fn ride_display_preferences_validate_target_and_round_trip_through_database_handle() {
         let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
             .lock()
@@ -907,6 +1150,65 @@ mod tests {
             )
             .unwrap();
         assert_eq!(loaded_for_new, saved_default);
+
+        db.shutdown().unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn ride_display_preferences_are_scoped_per_vehicle_with_capability_defaults() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let path = std::env::temp_dir().join(format!(
+            "cutout-ride-display-scope-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ));
+        let db = crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+
+        // No saved row for a new vehicle: use that vehicle class's defaults.
+        assert_eq!(
+            db.ride_display_preferences("wheel-a".to_owned(), MobileVehicleKindDto::Onewheel)
+                .unwrap(),
+            mobile_default_ride_display_preferences(MobileVehicleKindDto::Onewheel)
+        );
+
+        let metric = MobileRideDisplayPreferencesDto {
+            palette: MobileRidePaletteDto::SystemAdaptive,
+            show_session_strip: false,
+            use_metric_units: true,
+            alarm_headroom_permille: 350,
+            ..mobile_default_ride_display_preferences(MobileVehicleKindDto::ElectricUnicycle)
+        };
+        let saved_a = db
+            .save_ride_display_preferences("wheel-a".to_owned(), metric)
+            .unwrap();
+        let saved_b = db
+            .save_ride_display_preferences(
+                "wheel-b".to_owned(),
+                mobile_default_ride_display_preferences(MobileVehicleKindDto::Scooter),
+            )
+            .unwrap();
+
+        // A vehicle's row is independent of the kind supplied for fallback defaults.
+        assert_eq!(
+            db.ride_display_preferences("wheel-a".to_owned(), MobileVehicleKindDto::Scooter)
+                .unwrap(),
+            saved_a
+        );
+        assert_eq!(
+            db.ride_display_preferences(
+                "wheel-b".to_owned(),
+                MobileVehicleKindDto::ElectricUnicycle
+            )
+            .unwrap(),
+            saved_b
+        );
+        assert_eq!(
+            db.ride_display_preferences("wheel-c".to_owned(), MobileVehicleKindDto::Eskate)
+                .unwrap(),
+            mobile_default_ride_display_preferences(MobileVehicleKindDto::Eskate)
+        );
 
         db.shutdown().unwrap();
         let _ = std::fs::remove_file(path);
