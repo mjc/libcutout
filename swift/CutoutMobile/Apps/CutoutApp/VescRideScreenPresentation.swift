@@ -3,10 +3,24 @@ import CutoutMobileFFI
 
 struct VescRideScreenPresentation {
     let snapshot: VescRideSnapshot?
-    let telemetry: TelemetrySnapshot? = nil
+    let telemetry: TelemetrySnapshot?
     let phase: SessionConnectionPhase
     let now: MonotonicMilliseconds
     let connectionStatusText: String?
+
+    init(
+        snapshot: VescRideSnapshot?,
+        telemetry: TelemetrySnapshot? = nil,
+        phase: SessionConnectionPhase,
+        now: MonotonicMilliseconds,
+        connectionStatusText: String?
+    ) {
+        self.snapshot = snapshot
+        self.telemetry = telemetry
+        self.phase = phase
+        self.now = now
+        self.connectionStatusText = connectionStatusText
+    }
 
     /// Resolved VESC Ride (Refloat or Standard VESC) owns its Horizon header. Discovery and setup retain the app shell.
     static func usesOwnHeader(
