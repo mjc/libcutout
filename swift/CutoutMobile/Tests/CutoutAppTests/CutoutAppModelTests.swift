@@ -5433,6 +5433,43 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
+    func testDemoChargingToggleIsVescBalanceBoardOnlyAndResetsOnExit() {
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+
+        model.startDemoSession(profile: .electricUnicycle, baseMonotonicMs: 50_000)
+        XCTAssertTrue(model.isDemoActive)
+        XCTAssertFalse(model.demoSupportsCharging)
+        XCTAssertFalse(model.isDemoCharging)
+        model.setDemoCharging(true)
+        XCTAssertFalse(model.isDemoCharging, "Non-balance demo profiles must ignore charging toggles")
+
+        model.exitDemoSession()
+        XCTAssertFalse(model.isDemoActive)
+
+        model.startDemoSession(profile: .electricSkateboard, baseMonotonicMs: 50_000)
+        XCTAssertFalse(model.demoSupportsCharging)
+        model.exitDemoSession()
+
+        model.startDemoSession(profile: .vescBalanceBoard, baseMonotonicMs: 50_000)
+        XCTAssertTrue(model.isDemoActive)
+        XCTAssertTrue(model.demoSupportsCharging)
+        XCTAssertFalse(model.isDemoCharging)
+        model.setDemoCharging(true)
+        XCTAssertTrue(model.isDemoCharging)
+        model.setDemoCharging(false)
+        XCTAssertFalse(model.isDemoCharging)
+
+        model.setDemoCharging(true)
+        XCTAssertTrue(model.isDemoCharging)
+        model.exitDemoSession()
+        XCTAssertFalse(model.isDemoActive)
+        XCTAssertFalse(model.isDemoCharging)
+        XCTAssertFalse(model.demoSupportsCharging)
+    }
+
+    @MainActor
     func testRustBackedESkateDemoDeliversSignedPowerCurrentAndObservationClocks() throws {
         let driver = SessionDriverSpy(rows: [])
         let model = CutoutAppModel(core: driver)

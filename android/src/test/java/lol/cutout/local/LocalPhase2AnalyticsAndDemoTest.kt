@@ -847,6 +847,46 @@ class LocalPhase2AnalyticsAndDemoTest {
     }
 
     @Test
+    fun demoChargingToggleIsOnlySupportedForVescBalanceBoard() {
+        val demo = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            demo.start(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE)
+            demo.pauseTicker()
+            assertFalse(checkNotNull(demo.currentState()).supportsCharging)
+            assertFalse(demo.isCharging())
+            demo.setCharging(true)
+            assertFalse("Non-balance demo profiles must ignore charging toggles", demo.isCharging())
+            assertFalse(checkNotNull(demo.currentState()).charging)
+
+            demo.start(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD)
+            demo.pauseTicker()
+            assertFalse(checkNotNull(demo.currentState()).supportsCharging)
+            assertFalse(demo.isCharging())
+            demo.setCharging(true)
+            assertFalse(demo.isCharging())
+
+            demo.start(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD)
+            demo.pauseTicker()
+            assertTrue(checkNotNull(demo.currentState()).supportsCharging)
+            assertFalse(demo.isCharging())
+            demo.setCharging(true)
+            assertTrue(demo.isCharging())
+            assertTrue(checkNotNull(demo.currentState()).charging)
+            demo.setCharging(false)
+            assertFalse(demo.isCharging())
+            assertFalse(checkNotNull(demo.currentState()).charging)
+
+            demo.setCharging(true)
+            assertTrue(demo.isCharging())
+            demo.stop()
+            assertFalse(demo.isCharging())
+            assertNull(demo.currentState())
+        } finally {
+            demo.close()
+        }
+    }
+
+    @Test
     fun eskateDemoPowerFlowTransitionsDrawCoastRegenAndRecoversFromDropout() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()

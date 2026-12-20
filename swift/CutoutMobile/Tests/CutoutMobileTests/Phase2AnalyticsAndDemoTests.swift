@@ -536,6 +536,41 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         XCTAssertEqual(historyCountAfter, historyCountBefore)
     }
 
+    func testDemoSessionHeaderStripShowsChargingControlOnlyWhenProvided() throws {
+        // EUC's 3-control row (parked, dropout, exit) must remain intact with no charging control.
+        let withoutCharging = DemoSessionHeaderStrip(
+            isParked: false,
+            onToggleParked: {},
+            onInjectDropout: {},
+            onExit: {}
+        )
+        .frame(width: 360)
+        try assertRendersNonEmptyImage(withoutCharging)
+
+        // VESC balance board adds the demo.charging control as a 4th action.
+        let withChargingOff = DemoSessionHeaderStrip(
+            isParked: false,
+            onToggleParked: {},
+            isCharging: false,
+            onToggleCharging: {},
+            onInjectDropout: {},
+            onExit: {}
+        )
+        .frame(width: 360)
+        try assertRendersNonEmptyImage(withChargingOff)
+
+        let withChargingOn = DemoSessionHeaderStrip(
+            isParked: false,
+            onToggleParked: {},
+            isCharging: true,
+            onToggleCharging: {},
+            onInjectDropout: {},
+            onExit: {}
+        )
+        .frame(width: 360)
+        try assertRendersNonEmptyImage(withChargingOn)
+    }
+
     func testPhase2LocalizationKeysResolveInEnglish() {
         let keys = [
             "ride_analytics.weekly.title",
