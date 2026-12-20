@@ -207,6 +207,8 @@
     <string name="demo_exit_button">Salir de demo</string>
     <string name="demo_riding">En marcha</string>
     <string name="demo_parked">Estacionado</string>
+    <string name="demo_charge">Cargar</string>
+    <string name="demo_charging">Cargando</string>
     <string name="demo_signal_dropout">Pérdida de señal</string>
     <string name="demo_status_active">Demo en vivo</string>
     <string name="watches_title">Relojes</string>

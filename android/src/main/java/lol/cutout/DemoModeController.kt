@@ -42,8 +42,11 @@ data class DemoDashboardState(
     val monotonicNowMs: ULong,
     val inDropout: Boolean,
     val parked: Boolean,
+    val charging: Boolean = false,
+    val supportsCharging: Boolean = false,
     val onTriggerDropout: () -> Unit,
     val onSetParked: (Boolean) -> Unit,
+    val onSetCharging: (Boolean) -> Unit = {},
     val onExitDemo: () -> Unit,
 )
 
@@ -104,6 +107,15 @@ class DemoModeController(
     fun setParked(parked: Boolean) {
         val device = fakeDevice ?: return
         device.setParked(parked)
+        stepBy(0uL)
+    }
+
+    fun isCharging(): Boolean = fakeDevice?.isCharging() == true
+
+    fun setCharging(charging: Boolean) {
+        val device = fakeDevice ?: return
+        if (device.profile() != MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD) return
+        device.setCharging(charging)
         stepBy(0uL)
     }
 
@@ -399,6 +411,7 @@ class DemoModeController(
             chargeEstimate = null,
             phoneDrive = phoneDriveSnapshot,
         )
+        val supportsCharging = frame.profile == MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD
         val published = DemoDashboardState(
             profile = frame.profile,
             frame = frame,
@@ -411,8 +424,11 @@ class DemoModeController(
             monotonicNowMs = device.monotonicMs(),
             inDropout = inDropout,
             parked = device.isParked(),
+            charging = supportsCharging && device.isCharging(),
+            supportsCharging = supportsCharging,
             onTriggerDropout = { triggerDropout() },
             onSetParked = ::setParked,
+            onSetCharging = ::setCharging,
             onExitDemo = { stop() },
         )
         latestState = published

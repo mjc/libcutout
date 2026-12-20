@@ -295,6 +295,7 @@ class RideDashboardView(
     private var demoDropoutButton: TextView? = null
     private var demoExitButton: TextView? = null
     private var demoParkedButton: TextView? = null
+    private var demoChargingButton: TextView? = null
 
     private enum class DisplayKind { EUC, STANDARD_VESC, VESC, UNKNOWN }
 
@@ -1718,6 +1719,7 @@ class RideDashboardView(
         demoDropoutButton = null
         demoExitButton = null
         demoParkedButton = null
+        demoChargingButton = null
         lastSceneInk = null
         lastSceneLogoColor = null
         lastDemoBannerStyled = false
@@ -1910,6 +1912,18 @@ class RideDashboardView(
             minHeight = ui.dp(34)
             setPadding(ui.dp(9), 0, ui.dp(9), 0)
         }.also { demoParkedButton = it }
+        val charging = ui.action("", primary = false) {
+            demoState?.onSetCharging?.invoke(demoState?.charging != true)
+        }.apply {
+            tag = "demo.charging"
+            textSize = 11.5f
+            setSingleLine(true)
+            maxLines = 1
+            includeFontPadding = false
+            minimumHeight = ui.dp(34)
+            minHeight = ui.dp(34)
+            setPadding(ui.dp(9), 0, ui.dp(9), 0)
+        }.also { demoChargingButton = it }
         val dropout = ui.action(context.getString(R.string.demo_signal_dropout), primary = false) {
             demoState?.onTriggerDropout?.invoke()
         }.apply {
@@ -1936,6 +1950,7 @@ class RideDashboardView(
         }.also { demoExitButton = it }
         banner.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
         banner.addView(parked, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
+        banner.addView(charging, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
         banner.addView(dropout, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(5) })
         banner.addView(exit, LinearLayout.LayoutParams(-2, -2))
         styleDemoBanner(palette)
@@ -1954,6 +1969,20 @@ class RideDashboardView(
                 contentDescription = expectedDescription
             }
         }
+        val supportsCharging = demoState?.supportsCharging == true
+        val chargingLabel = context.getString(
+            if (demoState?.charging == true) R.string.demo_charging else R.string.demo_charge,
+        )
+        demoChargingButton?.apply {
+            visibility = if (supportsCharging) View.VISIBLE else View.GONE
+            if (text.toString() != chargingLabel) {
+                text = chargingLabel
+            }
+            val expectedDescription = "Vehicle state: $chargingLabel. Tap to change."
+            if (contentDescription?.toString() != expectedDescription) {
+                contentDescription = expectedDescription
+            }
+        }
         if (lastDemoBannerStyled) return
         lastDemoBannerStyled = true
         demoBannerView?.background = null
@@ -1962,6 +1991,16 @@ class RideDashboardView(
             setTextColor(HorizonChromeColors.BANNER_INK)
         }
         demoParkedButton?.apply {
+            setTextColor(HorizonChromeColors.INK)
+            background = cockpitCardDrawable(
+                context,
+                HorizonChromeColors.ELEVATED_SURFACE,
+                HorizonChromeColors.DIVIDER,
+                radiusDp = 17f,
+                strokeDp = 1f,
+            )
+        }
+        demoChargingButton?.apply {
             setTextColor(HorizonChromeColors.INK)
             background = cockpitCardDrawable(
                 context,

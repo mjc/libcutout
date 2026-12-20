@@ -211,6 +211,8 @@
     <string name="demo_exit_button">Exit demo</string>
     <string name="demo_riding">Riding</string>
     <string name="demo_parked">Parked</string>
+    <string name="demo_charge">Charge</string>
+    <string name="demo_charging">Charging</string>
     <string name="demo_signal_dropout">Signal dropout</string>
     <string name="demo_status_active">Demo live</string>
     <string name="watches_title">Watches</string>
