@@ -210,7 +210,7 @@ class LocalRideCockpitTest {
     }
 
     @Test
-    fun thermalWarningsTemporarilyReplaceRangeWithTheHottestFreshReading() {
+    fun thermalWarningsTemporarilyReplaceRangeWithComponentOrHottestFreshReading() {
         val context = configuredContext(RuntimeEnvironment.getApplication(), dark = true)
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {
@@ -235,7 +235,7 @@ class LocalRideCockpitTest {
                 MobileValueQualityDto.KNOWN,
                 MobileVerificationStatusDto.HARDWARE_VERIFIED,
             )
-            fun render(warning: MobileVescRideWarningDto) {
+            fun render(warning: MobileVescRideWarningDto, motorTemperatureFresh: Boolean = false) {
                 val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().toULong())
                 ride.render(wheel.copy(telemetry = checkNotNull(wheel.telemetry).copy(
                     atMs = now,
@@ -243,7 +243,7 @@ class LocalRideCockpitTest {
                     controllerTemperature = temperature(39),
                     controllerTemperatureObservedAtMs = now,
                     motorTemperature = temperature(80),
-                    motorTemperatureObservedAtMs = null,
+                    motorTemperatureObservedAtMs = now.takeIf { motorTemperatureFresh },
                     batteryTemperature = temperature(43),
                     batteryTemperatureObservedAtMs = now,
                 )))
@@ -253,17 +253,38 @@ class LocalRideCockpitTest {
             val tag = "ride.horizon.metric.range"
             render(MobileVescRideWarningDto.LOW_VOLTAGE)
             assertEquals(rangeLabel, tagged<TextView>(ride, "$tag.label").text.toString())
-            for (warning in listOf(
-                MobileVescRideWarningDto.MOSFET_TEMPERATURE,
-                MobileVescRideWarningDto.MOTOR_TEMPERATURE,
-                MobileVescRideWarningDto.TEMPERATURE_PUSHBACK,
-            )) {
+            val unavailable = context.getString(R.string.unavailable)
+            val ui = CutoutUi(context)
+            val expectedWarningReadings = listOf(
+                Triple(
+                    MobileVescRideWarningDto.MOSFET_TEMPERATURE,
+                    ui.label("vesc.metric.controller_temperature"),
+                    "39",
+                ),
+                Triple(
+                    MobileVescRideWarningDto.MOTOR_TEMPERATURE,
+                    ui.label("vesc.metric.motor_temperature"),
+                    unavailable,
+                ),
+                Triple(
+                    MobileVescRideWarningDto.TEMPERATURE_PUSHBACK,
+                    context.getString(R.string.temperature),
+                    "43",
+                ),
+            )
+            for ((warning, expectedLabel, expectedValue) in expectedWarningReadings) {
                 render(warning)
-                assertEquals(context.getString(R.string.ride_display_range_fallback_temperature),
-                    tagged<TextView>(ride, "$tag.label").text.toString())
-                assertEquals("43", tagged<TextView>(ride, tag).text.toString())
+                assertEquals(expectedLabel, tagged<TextView>(ride, "$tag.label").text.toString())
+                assertEquals(expectedValue, tagged<TextView>(ride, tag).text.toString())
                 assertFalse(ride.currentDetailsSnapshot().any { it.label == rangeLabel })
             }
+            render(MobileVescRideWarningDto.MOTOR_TEMPERATURE, motorTemperatureFresh = true)
+            assertEquals(
+                ui.label("vesc.metric.motor_temperature"),
+                tagged<TextView>(ride, "$tag.label").text.toString(),
+            )
+            assertEquals("80", tagged<TextView>(ride, tag).text.toString())
+            assertFalse(ride.currentDetailsSnapshot().any { it.label == rangeLabel })
             render(MobileVescRideWarningDto.NONE)
             assertEquals(rangeLabel, tagged<TextView>(ride, "$tag.label").text.toString())
             assertTrue(ride.currentDetailsSnapshot().any { it.label == rangeLabel })
@@ -697,7 +718,7 @@ class LocalRideCockpitTest {
             ride.render(presentation)
             layoutView(ride, 1080, 2200)
             assertEquals(
-                context.getString(R.string.ride_display_range_fallback_temperature),
+                context.getString(R.string.temperature),
                 tagged<TextView>(ride, "ride.horizon.metric.range.label").text.toString(),
             )
             assertEquals("41", tagged<TextView>(ride, "ride.horizon.metric.range").text.toString())
@@ -713,6 +734,37 @@ class LocalRideCockpitTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test
+    fun rideDisplayPreviewRequiresKnownCommittedPreferencesAfterFailedLoadReset() {
+        assertFalse(
+            RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
+                hasPreviewHandler = true,
+                readyToEdit = true,
+                sceneReady = true,
+                saving = false,
+                originalPreferencesKnown = false,
+            ),
+        )
+        assertTrue(
+            RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
+                hasPreviewHandler = true,
+                readyToEdit = true,
+                sceneReady = true,
+                saving = false,
+                originalPreferencesKnown = true,
+            ),
+        )
+        assertTrue(
+            RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
+                hasPreviewHandler = false,
+                readyToEdit = true,
+                sceneReady = true,
+                saving = false,
+                originalPreferencesKnown = false,
+            ),
+        )
     }
 
     @Test
@@ -859,6 +911,7 @@ class LocalRideCockpitTest {
                         vescWarning = if (at == tNow) MobileVescRideWarningDto.DUTY_PUSHBACK else MobileVescRideWarningDto.NONE,
                         vescStopReason = MobileVescRideStopReasonDto.NONE,
                         footpad = MobileFootpadTelemetryDto(1u, MobileFootpadContactState.BOTH, null, null),
+                        footpadContactObservedAtMs = MobileMonotonicMillisDto(at),
                     ),
                 )
                 ride.render(p)
@@ -953,6 +1006,7 @@ class LocalRideCockpitTest {
                         MobileVerificationStatusDto.HARDWARE_VERIFIED,
                     ),
                     footpad = MobileFootpadTelemetryDto(1u, MobileFootpadContactState.BOTH, null, null),
+                    footpadContactObservedAtMs = MobileMonotonicMillisDto(t0),
                     operatingState = RideOperatingState.RIDING,
                 ),
                 bms = bmsWithSpread,

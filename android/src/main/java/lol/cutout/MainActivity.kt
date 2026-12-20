@@ -52,14 +52,20 @@ import uniffi.cutout_mobile_ffi.MobileGarageSnapshotObservationDto
 import uniffi.cutout_mobile_ffi.MobileGarageSnapshotRecorder
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
+import uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto
+import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveCancelReasonDto
 import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
+import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
+import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryFilterDto
 import uniffi.cutout_mobile_ffi.MobileRideMapLocationAuthorizationDto
 import uniffi.cutout_mobile_ffi.MobileRideRecordDto
+import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.mobileHorizonRideMode
 import uniffi.cutout_mobile_ffi.musicPlaybackTitleKey
@@ -95,6 +101,7 @@ class MainActivity : Activity() {
     private var musicReturnPage = R.string.more
     private var soundCloudReturnPage = R.string.music_settings
     private var rideDetailReturnPage: Int? = null
+    private var rideDisplayPreview: RideDisplayPreview? = null
     private var pendingLastRideTag: String? = null
     private var latest = BlePresentation()
     private var scanned = false
@@ -174,6 +181,9 @@ class MainActivity : Activity() {
     private val pendingGarageCommands = ArrayDeque<GarageSyncCommand>()
     private lateinit var demoController: DemoModeController
     private var latestDemoState: DemoDashboardState? = null
+    private var pendingRestoredRideDisplayEdit: RestoredRideDisplayEdit? = null
+    private var ridePreviewCloseButton: Button? = null
+    private var initialPageReady = false
     private var activeDemoAlarmToken: MobileConnectionAttemptTokenDto? = null
     private var activeDemoAlarmState: CutoutSessionStateHandle? = null
     private var sideloadUpdateDialog: AlertDialog? = null
@@ -181,10 +191,38 @@ class MainActivity : Activity() {
         ::showSideloadUpdateDialog
     private val backCallback = OnBackInvokedCallback { navigateBack() }
 
+    private data class RideDisplayPreview(
+        val returnPage: Int,
+        val target: ActiveDisplayVehicle,
+        val isDemo: Boolean,
+        val draftPreferences: MobileRideDisplayPreferencesDto,
+        val draftScenePreferences: MobileHorizonScenePreferencesDto,
+        val originalPreferences: MobileRideDisplayPreferencesDto,
+        val originalScenePreferences: MobileHorizonScenePreferencesDto,
+    )
+
+    private data class RestoredRideDisplayEdit(
+        val returnPage: Int,
+        val isDemo: Boolean,
+        val targetDeviceIdentity: String,
+        val targetIdentityVehicleKind: MobileVehicleKindDto,
+        val targetResolvedVehicleKind: MobileVehicleKindDto,
+        val draftPreferences: MobileRideDisplayPreferencesDto,
+        val originalPreferences: MobileRideDisplayPreferencesDto,
+        val draftScenePreferences: MobileHorizonScenePreferencesDto,
+        val originalScenePreferences: MobileHorizonScenePreferencesDto,
+        val demoProfile: MobileDemoVehicleProfileDto?,
+        val demoElapsedMs: ULong,
+        val demoParked: Boolean,
+        val demoInDropout: Boolean,
+        val demoDropoutWindow: DemoModeController.DropoutWindow?,
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val requestedPage = savedInstanceState?.getInt("page") ?: intent.getIntExtra("page", R.string.devices)
         page = requestedPage.takeIf { it in SUPPORTED_PAGE_IDS } ?: R.string.devices
+        pendingRestoredRideDisplayEdit = savedInstanceState?.let(::readRideDisplayEditState)
         restoredMapUiState = savedInstanceState?.getBundle("map-ui")
         restoredPickerUiState = savedInstanceState?.getBundle("picker-ui")
         restoredPackUiState = savedInstanceState?.getBundle("pack-ui")
@@ -420,6 +458,8 @@ class MainActivity : Activity() {
         loadRecordOnConnect()
         loadLatestSavedRide()
         showPage(page)
+        initialPageReady = true
+        restoreRideDisplayEditIfSaved()
         AndroidSideloadUpdateChecker.checkOnceOnStart(this, onAvailable = sideloadUpdateListener)
     }
 
@@ -431,6 +471,7 @@ class MainActivity : Activity() {
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (rideDisplayPreview != null) return
         setIntent(intent)
         if (intent.hasExtra("page")) {
             val requestedPage = intent.getIntExtra("page", R.string.devices)
@@ -564,6 +605,9 @@ class MainActivity : Activity() {
     }
     override fun onLowMemory() { super.onLowMemory(); map?.onHostLowMemory() }
     override fun onSaveInstanceState(outState: Bundle) {
+        rideDisplayPreview?.let { preview ->
+            writeRideDisplayEditState(outState, preview)
+        }
         outState.putInt("page", page)
         (map?.saveUiState() ?: restoredMapUiState)?.let { outState.putBundle("map-ui", it) }
         outState.putBundle("picker-ui", picker.saveUiState())
@@ -585,6 +629,185 @@ class MainActivity : Activity() {
         outState.putInt("more-scroll", currentMoreScroll)
         outState.putBundle("settings-ui", settings.saveUiState())
         super.onSaveInstanceState(outState)
+    }
+
+    private fun writeRideDisplayEditState(bundle: Bundle, preview: RideDisplayPreview) {
+        bundle.putBoolean("ride-display-preview.present", true)
+        bundle.putInt("ride-display-preview.return-page", preview.returnPage)
+        bundle.putBoolean("ride-display-preview.demo", preview.isDemo)
+        bundle.putString("ride-display-preview.device", preview.target.deviceIdentity)
+        bundle.putString("ride-display-preview.identity-kind", preview.target.identityVehicleKind.name)
+        bundle.putString("ride-display-preview.resolved-kind", preview.target.resolvedVehicleKind.name)
+        writeRideDisplayPreferences(bundle, "ride-display-preview.draft", preview.draftPreferences)
+        writeRideDisplayPreferences(bundle, "ride-display-preview.original", preview.originalPreferences)
+        writeRideScenePreferences(bundle, "ride-display-preview.draft-scene", preview.draftScenePreferences)
+        writeRideScenePreferences(bundle, "ride-display-preview.original-scene", preview.originalScenePreferences)
+        val demoState = latestDemoState
+        bundle.putString("ride-display-preview.demo-profile", (demoState?.profile ?: demoController.activeProfile())?.name)
+        bundle.putLong("ride-display-preview.demo-elapsed", demoState?.frame?.elapsedMs?.toLong() ?: 0L)
+        bundle.putBoolean("ride-display-preview.demo-parked", demoState?.parked == true)
+        bundle.putBoolean("ride-display-preview.demo-dropout", demoState?.inDropout == true)
+        demoController.activeDropoutWindow()?.let { window ->
+            bundle.putLong("ride-display-preview.demo-dropout-start", window.startMs.toLong())
+            bundle.putLong("ride-display-preview.demo-dropout-end", window.endMs.toLong())
+        }
+    }
+
+    private fun readRideDisplayEditState(bundle: Bundle): RestoredRideDisplayEdit? {
+        if (!bundle.getBoolean("ride-display-preview.present")) return null
+        val returnPage = bundle.getInt("ride-display-preview.return-page", R.string.ride)
+            .takeIf { it in SUPPORTED_PAGE_IDS } ?: R.string.ride
+        val isDemo = bundle.getBoolean("ride-display-preview.demo")
+        val targetDeviceIdentity = bundle.getString("ride-display-preview.device") ?: return null
+        val targetIdentityVehicleKind = readBundleEnum<MobileVehicleKindDto>(bundle, "ride-display-preview.identity-kind") ?: return null
+        val targetResolvedVehicleKind = readBundleEnum<MobileVehicleKindDto>(bundle, "ride-display-preview.resolved-kind") ?: return null
+        val draftPreferences = readRideDisplayPreferences(bundle, "ride-display-preview.draft") ?: return null
+        val originalPreferences = readRideDisplayPreferences(bundle, "ride-display-preview.original") ?: return null
+        val draftScenePreferences = readRideScenePreferences(bundle, "ride-display-preview.draft-scene") ?: return null
+        val originalScenePreferences = readRideScenePreferences(bundle, "ride-display-preview.original-scene") ?: return null
+        val demoProfile = bundle.getString("ride-display-preview.demo-profile")?.let { name ->
+            runCatching { MobileDemoVehicleProfileDto.valueOf(name) }.getOrNull()
+        }
+        if (isDemo && demoProfile == null) return null
+        val demoInDropout = bundle.getBoolean("ride-display-preview.demo-dropout")
+        val dropoutStartMs = bundle.getLong("ride-display-preview.demo-dropout-start", -1L)
+        val dropoutEndMs = bundle.getLong("ride-display-preview.demo-dropout-end", -1L)
+        val demoDropoutWindow = if (demoInDropout && dropoutStartMs >= 0L && dropoutEndMs > dropoutStartMs) {
+            DemoModeController.DropoutWindow(dropoutStartMs.toULong(), dropoutEndMs.toULong())
+        } else {
+            null
+        }
+        return RestoredRideDisplayEdit(
+            returnPage = returnPage,
+            isDemo = isDemo,
+            targetDeviceIdentity = targetDeviceIdentity,
+            targetIdentityVehicleKind = targetIdentityVehicleKind,
+            targetResolvedVehicleKind = targetResolvedVehicleKind,
+            draftPreferences = draftPreferences,
+            originalPreferences = originalPreferences,
+            draftScenePreferences = draftScenePreferences,
+            originalScenePreferences = originalScenePreferences,
+            demoProfile = demoProfile,
+            demoElapsedMs = bundle.getLong("ride-display-preview.demo-elapsed", 0L).coerceAtLeast(0L).toULong(),
+            demoParked = bundle.getBoolean("ride-display-preview.demo-parked"),
+            demoInDropout = demoInDropout,
+            demoDropoutWindow = demoDropoutWindow,
+        )
+    }
+
+    private fun writeRideDisplayPreferences(
+        bundle: Bundle,
+        key: String,
+        preferences: MobileRideDisplayPreferencesDto,
+    ) {
+        bundle.putString("$key.face", preferences.faceStyle.name)
+        bundle.putString("$key.palette", preferences.palette.name)
+        bundle.putStringArray("$key.tiles", preferences.tiles.map { it.name }.toTypedArray())
+        bundle.putBoolean("$key.session-strip", preferences.showSessionStrip)
+        bundle.putBoolean("$key.estimated-range", preferences.showEstimatedRange)
+        bundle.putBoolean("$key.metric", preferences.useMetricUnits)
+        bundle.putInt("$key.alarm", preferences.alarmHeadroomPermille.toInt())
+    }
+
+    private fun readRideDisplayPreferences(bundle: Bundle, key: String): MobileRideDisplayPreferencesDto? {
+        val faceStyle = readBundleEnum<MobileRideFaceStyleDto>(bundle, "$key.face") ?: return null
+        val palette = readBundleEnum<MobileRidePaletteDto>(bundle, "$key.palette") ?: return null
+        if (!bundle.containsKey("$key.tiles")) return null
+        val tiles = bundle.getStringArray("$key.tiles").orEmpty().mapNotNull { name ->
+            runCatching { MobileRideTelemetryTileKindDto.valueOf(name) }.getOrNull()
+        }
+        return MobileRideDisplayPreferencesDto(
+            faceStyle = faceStyle,
+            palette = palette,
+            tiles = tiles,
+            showSessionStrip = bundle.getBoolean("$key.session-strip"),
+            showEstimatedRange = bundle.getBoolean("$key.estimated-range"),
+            useMetricUnits = bundle.getBoolean("$key.metric"),
+            alarmHeadroomPermille = bundle.getInt("$key.alarm").coerceIn(0, UShort.MAX_VALUE.toInt()).toUShort(),
+        )
+    }
+
+    private fun writeRideScenePreferences(
+        bundle: Bundle,
+        key: String,
+        preferences: MobileHorizonScenePreferencesDto,
+    ) {
+        bundle.putString("$key.season", preferences.season.name)
+        bundle.putString("$key.sky", preferences.skyTime.name)
+    }
+
+    private fun readRideScenePreferences(bundle: Bundle, key: String): MobileHorizonScenePreferencesDto? {
+        val season = readBundleEnum<MobileHorizonSeasonDto>(bundle, "$key.season") ?: return null
+        val skyTime = readBundleEnum<MobileHorizonSkyTimeDto>(bundle, "$key.sky") ?: return null
+        return MobileHorizonScenePreferencesDto(season, skyTime)
+    }
+
+    private inline fun <reified T : Enum<T>> readBundleEnum(bundle: Bundle, key: String): T? =
+        bundle.getString(key)?.let { name -> runCatching { enumValueOf<T>(name) }.getOrNull() }
+
+    private fun restoreRideDisplayEditIfSaved() {
+        val edit = pendingRestoredRideDisplayEdit ?: return
+        if (edit.isDemo) {
+            val profile = edit.demoProfile ?: return
+            pendingRestoredRideDisplayEdit = null
+            demoController.start(profile)
+            demoController.pauseTicker()
+            demoController.stepTo(edit.demoElapsedMs)
+            if (edit.demoParked) demoController.setParked(true)
+            if (edit.demoInDropout) {
+                edit.demoDropoutWindow?.let(demoController::restoreDropout)
+                    ?: demoController.restoreDropoutAtCurrentTime()
+            }
+            val target = activeDisplayVehicle()
+            if (target.identityVehicleKind != edit.targetIdentityVehicleKind ||
+                target.resolvedVehicleKind != edit.targetResolvedVehicleKind
+            ) {
+                exitDemoMode()
+                return
+            }
+            ride.applyDisplayPreferences(edit.originalPreferences)
+            ride.applyScenePreferences(edit.originalScenePreferences)
+            demoController.stepBy(0uL)
+            showPage(resolveSessionReturnPage(edit.returnPage))
+            openRideDisplaySettingsFor(
+                target = target,
+                draftPreferences = edit.draftPreferences,
+                originalPreferences = edit.originalPreferences,
+                draftScenePreferences = edit.draftScenePreferences,
+                originalScenePreferences = edit.originalScenePreferences,
+                demoActive = true,
+            )
+            return
+        }
+
+        val target = activeDisplayVehicle()
+        val current = activePresentation()
+        if (target.deviceIdentity != edit.targetDeviceIdentity) {
+            if (current.session?.identity != null || current.selectedVehicleIdentifier != null) {
+                pendingRestoredRideDisplayEdit = null
+            }
+            return
+        }
+        if (!isVerifiedConnection(current)) return
+        if (target.identityVehicleKind != edit.targetIdentityVehicleKind ||
+            target.resolvedVehicleKind != edit.targetResolvedVehicleKind
+        ) {
+            pendingRestoredRideDisplayEdit = null
+            return
+        }
+        pendingRestoredRideDisplayEdit = null
+        if (!ride.applyDisplayPreferences(edit.originalPreferences, target.deviceIdentity, target.resolvedVehicleKind)) return
+        ride.applyScenePreferences(edit.originalScenePreferences, target.deviceIdentity)
+        syncDisplayUnits()
+        showPage(resolveSessionReturnPage(edit.returnPage))
+        openRideDisplaySettingsFor(
+            target = target,
+            draftPreferences = edit.draftPreferences,
+            originalPreferences = edit.originalPreferences,
+            draftScenePreferences = edit.draftScenePreferences,
+            originalScenePreferences = edit.originalScenePreferences,
+            demoActive = false,
+        )
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grants: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grants)
@@ -1007,9 +1230,13 @@ class MainActivity : Activity() {
         app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
         val connected = isVerifiedConnection(value)
         if (connected && demoController.isActive) {
+            closeRideDisplayPreview(reopenSettings = false)
             demoController.stop()
         }
         val demoActive = demoController.isActive
+        if (rideDisplayPreview != null && !isRideDisplayPreviewTargetActive(rideDisplayPreview!!)) {
+            closeRideDisplayPreview(reopenSettings = false, restoreBeforeTargetChange = true)
+        }
         if (!demoActive) {
             if (!hadConnection && connected && page == R.string.devices) showPage(R.string.ride)
             if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack || page == R.string.vesc_debug)) {
@@ -1030,14 +1257,14 @@ class MainActivity : Activity() {
                 loadedDisplayVehicle = nextDisplayVehicle
                 failedDisplayVehicle = null
                 if (hasTargetVehicle) {
-                    ride.loadDisplayPreferences(app, displayVehicle.deviceIdentity, displayVehicle.vehicleKind) {
+                    ride.loadDisplayPreferences(app, displayVehicle.deviceIdentity, displayVehicle.resolvedVehicleKind) {
                         if (loadedDisplayVehicle == nextDisplayVehicle) {
                             loadedDisplayVehicle = null
                             failedDisplayVehicle = nextDisplayVehicle
                         }
                     }
                 } else {
-                    ride.resetDisplayPreferences(displayVehicle.vehicleKind)
+                    ride.resetDisplayPreferences(displayVehicle.resolvedVehicleKind)
                 }
             }
             ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
@@ -1056,6 +1283,7 @@ class MainActivity : Activity() {
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
         moreHeader?.updateSubtitle(moreHeaderSubtitle(active))
         updateNavigation()
+        if (initialPageReady) restoreRideDisplayEditIfSaved()
         attemptStoredDeviceAutoConnect(value)
         if (resumed) maintainForegroundWork()
     }
@@ -1069,11 +1297,13 @@ class MainActivity : Activity() {
     }
 
     internal fun startDemoMode(profile: MobileDemoVehicleProfileDto) {
+        closeRideDisplayPreview(reopenSettings = false)
         demoController.start(profile)
         showPage(R.string.ride)
     }
 
     internal fun exitDemoMode() {
+        closeRideDisplayPreview(reopenSettings = false)
         demoController.stop()
     }
 
@@ -1081,6 +1311,14 @@ class MainActivity : Activity() {
 
     private fun onDemoStateChanged(state: DemoDashboardState?) {
         if (isFinishing || isDestroyed) return
+        if (state == null) {
+            closeRideDisplayPreview(reopenSettings = false, restoreExitedDemo = true)
+        } else {
+            val preview = rideDisplayPreview
+            if (preview != null && (!preview.isDemo || activeDisplayVehicle(state.presentation) != preview.target)) {
+                closeRideDisplayPreview(reopenSettings = false, restoreBeforeTargetChange = true)
+            }
+        }
         latestDemoState = state
         if (state != null) {
             navigation[R.string.devices]?.visibility = View.GONE
@@ -1275,7 +1513,13 @@ class MainActivity : Activity() {
             MobileRideFaceStyleDto.HORIZON -> getString(R.string.ride_face_horizon)
         }
         val alarmPct = ((prefs.alarmHeadroomPermille.toInt() + 5) / 10).coerceIn(5, 50)
-        return "$face · ${alarmPct}% marker"
+        val mode = mobileHorizonRideMode(activeDisplayVehicle().resolvedVehicleKind)
+        val instrumentSummary = when (mode) {
+            MobileHorizonRideModeDto.BALANCE -> "$alarmPct% marker"
+            MobileHorizonRideModeDto.DRIVE -> getString(R.string.ride_horizon_power_flow)
+            MobileHorizonRideModeDto.UNAVAILABLE -> getString(R.string.ride_horizon_instrument_unavailable)
+        }
+        return "$face · $instrumentSummary"
     }
 
     private fun renderTuneContext(value: BlePresentation = activePresentation()) {
@@ -1410,7 +1654,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncDisplayUnits() {
-        val useMetricUnits = ride.currentDisplayPreferences().useMetricUnits
+        val useMetricUnits = displayUnitsForSharedSurfaces()
         val unitsChanged = RideForegroundService.useMetricUnits != useMetricUnits
         picker.setUseMetricUnits(useMetricUnits)
         map?.setUseMetricUnits(useMetricUnits)
@@ -1422,35 +1666,61 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun displayUnitsForSharedSurfaces(): Boolean =
+        rideDisplayPreview?.originalPreferences?.useMetricUnits
+            ?: ride.currentDisplayPreferences().useMetricUnits
+
     private fun phoneAlarmSupportsBalance(presentation: BlePresentation = activePresentation()): Boolean {
         val kind = resolveHorizonVehicleKind(presentation.session?.identity) ?: return false
         return mobileHorizonRideMode(kind) == MobileHorizonRideModeDto.BALANCE
     }
 
     private fun activeDisplayVehicle(presentation: BlePresentation = activePresentation()): ActiveDisplayVehicle {
+        val identity = presentation.session?.identity
         val deviceIdentity = presentation.session?.connection?.token?.platformIdentifier
             ?: presentation.selectedVehicleIdentifier
             ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
-        val vehicleKind = presentation.session?.identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
-        return ActiveDisplayVehicle(deviceIdentity, vehicleKind)
+        val identityVehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
+        val resolvedVehicleKind = resolveHorizonVehicleKind(identity) ?: MobileVehicleKindDto.UNKNOWN
+        return ActiveDisplayVehicle(
+            deviceIdentity = deviceIdentity,
+            identityVehicleKind = identityVehicleKind,
+            resolvedVehicleKind = resolvedVehicleKind,
+            token = presentation.session?.connection?.token,
+        )
     }
 
-    private fun openRideDisplaySettings() {
-        val target = activeDisplayVehicle()
-        val demoActive = demoController.isActive
+    private fun openRideDisplaySettings() = openRideDisplaySettingsFor()
+
+    private fun openRideDisplaySettingsFor(
+        target: ActiveDisplayVehicle = activeDisplayVehicle(),
+        draftPreferences: MobileRideDisplayPreferencesDto? = null,
+        originalPreferences: MobileRideDisplayPreferencesDto? = null,
+        draftScenePreferences: MobileHorizonScenePreferencesDto? = null,
+        originalScenePreferences: MobileHorizonScenePreferencesDto? = null,
+        demoActive: Boolean = demoController.isActive,
+    ) {
+        if (demoActive != demoController.isActive || activeDisplayVehicle() != target) return
+        val liveDemoScene = ride.currentScenePreferences().takeIf { demoActive }
         failedDisplayVehicle = null
         RideDisplaySettingsDialog.show(
             context = this,
             app = app,
             deviceIdentity = target.deviceIdentity,
-            vehicleKind = target.vehicleKind,
-            initialPreferences = if (demoActive) ride.currentDisplayPreferences() else null,
+            vehicleKind = target.resolvedVehicleKind,
+            initialPreferences = draftPreferences ?: if (demoActive) ride.currentDisplayPreferences() else null,
+            originalPreferences = originalPreferences ?: if (demoActive) ride.currentDisplayPreferences() else null,
+            initialScenePreferences = draftScenePreferences ?: liveDemoScene,
+            originalScenePreferences = originalScenePreferences ?: liveDemoScene,
             persistChanges = !demoActive,
             onScenePreferencesSaved = { saved ->
-                ride.applyScenePreferences(saved, target.deviceIdentity)
+                if (demoController.isActive == demoActive && activeDisplayVehicle() == target) {
+                    if (demoActive) ride.applyScenePreferences(saved)
+                    else ride.applyScenePreferences(saved, target.deviceIdentity)
+                }
             },
             onPreferencesSaved = { saved ->
-                if (demoController.isActive) {
+                if (demoActive && demoController.isActive && activeDisplayVehicle() == target) {
                     ride.applyDisplayPreferences(saved)
                     syncDisplayUnits()
                     demoController.stepBy(0uL)
@@ -1458,18 +1728,115 @@ class MainActivity : Activity() {
                     updateNavigation()
                 } else {
                     val activeTarget = activeDisplayVehicle()
-                    if (activeTarget.deviceIdentity == target.deviceIdentity) {
+                    if (!demoActive && activeTarget == target) {
                         failedDisplayVehicle = null
                         loadedDisplayVehicle = activeTarget
-                        ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.vehicleKind)
+                        ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.resolvedVehicleKind)
                         syncDisplayUnits()
                         renderTuneContext(latest)
                         updateNavigation()
                     }
                 }
             },
+            onPreviewRide = { preferences, scene, originalPreferences, originalScene ->
+                previewRideDisplay(
+                    target = target,
+                    isDemo = demoActive,
+                    preferences = preferences,
+                    scene = scene,
+                    originalPreferences = originalPreferences,
+                    originalScene = originalScene,
+                )
+            },
         )
     }
+
+    private fun previewRideDisplay(
+        target: ActiveDisplayVehicle,
+        isDemo: Boolean,
+        preferences: MobileRideDisplayPreferencesDto,
+        scene: MobileHorizonScenePreferencesDto,
+        originalPreferences: MobileRideDisplayPreferencesDto,
+        originalScene: MobileHorizonScenePreferencesDto,
+    ): Boolean {
+        if (isDemo != demoController.isActive) return false
+        if (activeDisplayVehicle() != target || (!isDemo && !isVerifiedConnection(activePresentation()))) return false
+        if (rideDisplayPreview != null) return false
+
+        val applied = if (isDemo) {
+            ride.applyDisplayPreferences(preferences)
+            true
+        } else {
+            ride.applyDisplayPreferences(preferences, target.deviceIdentity, target.resolvedVehicleKind)
+        }
+        if (!applied) return false
+
+        rideDisplayPreview = RideDisplayPreview(
+            returnPage = page,
+            target = target,
+            isDemo = isDemo,
+            draftPreferences = preferences,
+            draftScenePreferences = scene,
+            originalPreferences = originalPreferences,
+            originalScenePreferences = originalScene,
+        )
+        if (isDemo) ride.applyScenePreferences(scene)
+        else ride.applyScenePreferences(scene, target.deviceIdentity)
+        // syncDisplayUnits stays pinned to the committed preferences while Ride is in preview.
+        if (isDemo) demoController.stepBy(0uL)
+        showPage(R.string.ride)
+        return true
+    }
+
+    private fun closeRideDisplayPreview(
+        reopenSettings: Boolean = true,
+        restoreExitedDemo: Boolean = false,
+        restoreBeforeTargetChange: Boolean = false,
+    ) {
+        val preview = rideDisplayPreview ?: return
+        rideDisplayPreview = null
+
+        val sameVehicle = if (preview.isDemo) {
+            demoController.isActive && activeDisplayVehicle() == preview.target
+        } else {
+            !demoController.isActive && isVerifiedConnection(activePresentation()) && activeDisplayVehicle() == preview.target
+        }
+        val restoreExitedDemo = restoreExitedDemo && preview.isDemo
+        var restored = false
+        if (sameVehicle || restoreExitedDemo || restoreBeforeTargetChange) {
+            restored = if (preview.isDemo) {
+                ride.applyDisplayPreferences(preview.originalPreferences)
+                true
+            } else {
+                ride.applyDisplayPreferences(
+                    preview.originalPreferences,
+                    preview.target.deviceIdentity,
+                    preview.target.resolvedVehicleKind,
+                )
+            }
+            if (restored) {
+                if (preview.isDemo) ride.applyScenePreferences(preview.originalScenePreferences)
+                else ride.applyScenePreferences(preview.originalScenePreferences, preview.target.deviceIdentity)
+                syncDisplayUnits()
+                if (preview.isDemo && demoController.isActive) demoController.stepBy(0uL)
+            }
+        }
+        showPage(resolveSessionReturnPage(preview.returnPage))
+        if (reopenSettings && sameVehicle) {
+            openRideDisplaySettingsFor(
+                target = preview.target,
+                draftPreferences = preview.draftPreferences,
+                originalPreferences = preview.originalPreferences,
+                draftScenePreferences = preview.draftScenePreferences,
+                originalScenePreferences = preview.originalScenePreferences,
+                demoActive = preview.isDemo,
+            )
+        }
+    }
+
+    private fun isRideDisplayPreviewTargetActive(preview: RideDisplayPreview): Boolean =
+        preview.isDemo == demoController.isActive && activeDisplayVehicle() == preview.target &&
+            (preview.isDemo || isVerifiedConnection(activePresentation()))
 
     private fun chooseVehicleKind() {
         val token = activePresentation().session?.connection?.token ?: return
@@ -1526,6 +1893,7 @@ class MainActivity : Activity() {
         allowSoundCloudRedirect: Boolean,
         skipMapLocationPrompt: Boolean = false,
     ) {
+        if (rideDisplayPreview != null && requestedId != R.string.ride) return
         val id = if (requestedId == R.string.music && allowSoundCloudRedirect &&
             app.music.latestPresentation.selectedProvider == MobileMusicProviderDto.SOUND_CLOUD) {
             soundCloudReturnPage = musicReturnPage
@@ -1577,7 +1945,7 @@ class MainActivity : Activity() {
                     mapSurfaceFactory = app::createRideMapSurface,
                 )
                 map = panel; addPanel(id, panel)
-                panel.setUseMetricUnits(ride.currentDisplayPreferences().useMetricUnits)
+                panel.setUseMetricUnits(displayUnitsForSharedSurfaces())
                 panel.restoreUiState(restoredMapUiState)
                 restoredMapUiState = null
                 if (hostStarted) panel.onHostStart()
@@ -1672,7 +2040,7 @@ class MainActivity : Activity() {
                         (panels[R.string.watches_title] as? WatchesPanel)?.refresh()
                     }
                 },
-            ).apply { setUseMetricUnits(ride.currentDisplayPreferences().useMetricUnits) })
+            ).apply { setUseMetricUnits(displayUnitsForSharedSurfaces()) })
             R.string.phone_alarm_title -> {
                 val panel = PhoneAlarmPanel(this, app.phoneAlarms) {
                     ensureNotificationsReadyForAction(explicitRetry = true)
@@ -2222,6 +2590,10 @@ class MainActivity : Activity() {
     }
 
     private fun navigateBack() {
+        if (rideDisplayPreview != null) {
+            closeRideDisplayPreview()
+            return
+        }
         if (page == R.string.map) {
             val wasShowingRideDetail = map?.findViewWithTag<View>("ride_detail_back_button")?.isShown == true
             val handled = map?.handleBack() == true
@@ -2363,7 +2735,9 @@ class MainActivity : Activity() {
         restoreMusicDivider?.visibility = visibility
     }
     private fun updateCompactPlayer(value: AndroidMusicPresentation) {
-        compactPlayer.visibility = if (!imeVisible && !musicHidden && value.showsCompactPlayer() && page in COMPACT_PLAYER_PAGES) View.VISIBLE else View.GONE
+        compactPlayer.visibility = if (rideDisplayPreview == null && !imeVisible && !musicHidden &&
+            value.showsCompactPlayer() && page in COMPACT_PLAYER_PAGES
+        ) View.VISIBLE else View.GONE
     }
     private fun applyWindowPadding() {
         val horizonChrome = page == R.string.ride && ride.isHorizonChromeActive()
@@ -2400,10 +2774,10 @@ class MainActivity : Activity() {
         bottomNavigation.layoutParams = navParams
 
         val connectedNavigation = demoController.isActive || isVerifiedConnection(latest)
-        val visibleIds = if (connectedNavigation) {
-            listOf(R.string.ride, R.string.map, R.string.configuration, R.string.more)
-        } else {
-            listOf(R.string.devices, R.string.map, R.string.more)
+        val visibleIds = when {
+            rideDisplayPreview != null -> emptyList()
+            connectedNavigation -> listOf(R.string.ride, R.string.map, R.string.configuration, R.string.more)
+            else -> listOf(R.string.devices, R.string.map, R.string.more)
         }
         val items = visibleIds.mapNotNull { navigation[it] }
         if (page == R.string.ride && resumed) {
@@ -2412,14 +2786,34 @@ class MainActivity : Activity() {
             val target = token?.let { DriveTarget(it, demoController.drive) }
             phoneDrive.bind(target, active.phoneDrive)
         }
-        val gear = page == R.string.ride && phoneDrive.hasSettings
-        val count = items.size + if (gear) 1 else 0
-        if (bottomNavigation.childCount != count || items.indices.any { bottomNavigation.getChildAt(it) !== items[it] }) {
+        val gear = rideDisplayPreview == null && page == R.string.ride && phoneDrive.hasSettings
+        if (rideDisplayPreview != null) {
+            val closeButton = ridePreviewCloseButton ?: HorizonScreenChrome.buildActionButton(
+                this,
+                getString(R.string.phone_alarm_preview_close),
+                primary = true,
+                tag = "ride.display.preview.close",
+                onClick = { closeRideDisplayPreview() },
+            ).apply {
+                contentDescription = getString(R.string.phone_alarm_preview_close)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }.also { ridePreviewCloseButton = it }
+            if (bottomNavigation.childCount != 1 || bottomNavigation.getChildAt(0) !== closeButton) {
+                bottomNavigation.removeAllViews()
+                bottomNavigation.addView(
+                    closeButton,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+                )
+            }
+        } else if (bottomNavigation.childCount != items.size + (if (gear) 1 else 0) ||
+            items.indices.any { bottomNavigation.getChildAt(it) !== items[it] }
+        ) {
             bottomNavigation.removeAllViews()
             items.forEach { bottomNavigation.addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
             if (gear) bottomNavigation.addView(phoneDrive.gear, LinearLayout.LayoutParams(ui.dp(54), ui.dp(58)))
         }
-        val selectedId = if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
+        val selectedId = if (rideDisplayPreview != null) R.string.configuration
+            else if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
             else if (page == R.string.pack || page == R.string.vesc_debug) R.string.configuration
             else if (page in nestedPages || page == R.string.more || page == R.string.phone_preferences_title ||
                 (page == R.string.devices && connectedNavigation)) R.string.more
@@ -2455,6 +2849,10 @@ class MainActivity : Activity() {
         isClickable = true; isFocusable = true; contentDescription = getString(id)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         setOnClickListener {
+            if (rideDisplayPreview != null && id == R.string.configuration) {
+                closeRideDisplayPreview()
+                return@setOnClickListener
+            }
             if (id == R.string.devices || (id == R.string.ride && !demoController.isActive && !isVerifiedConnection(latest))) {
                 devicesReturnPage = null
                 showPage(R.string.devices)
@@ -2613,5 +3011,7 @@ internal fun garageObservationForPresentation(
 
 internal data class ActiveDisplayVehicle(
     val deviceIdentity: String,
-    val vehicleKind: MobileVehicleKindDto,
+    val identityVehicleKind: MobileVehicleKindDto,
+    val resolvedVehicleKind: MobileVehicleKindDto,
+    val token: MobileConnectionAttemptTokenDto?,
 )

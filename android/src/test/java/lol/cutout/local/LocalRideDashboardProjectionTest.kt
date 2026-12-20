@@ -1,6 +1,8 @@
 package lol.cutout.local
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
@@ -21,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,17 +39,22 @@ import uniffi.cutout_mobile_ffi.BatteryCurrentReading
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.Distance
 import uniffi.cutout_mobile_ffi.DistanceReading
+import uniffi.cutout_mobile_ffi.EbikeAssistLevel
+import uniffi.cutout_mobile_ffi.EbikeAssistLevelReading
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileFootpadContactState
+import uniffi.cutout_mobile_ffi.MobileFootpadAdcReadingDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
+import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryV2Dto
 import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
 import uniffi.cutout_mobile_ffi.MobileGattRoleDto
 import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadContactSummaryDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingInputDto
@@ -60,6 +68,8 @@ import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto
+import uniffi.cutout_mobile_ffi.MobileRideEfficiencyStatusDto
+import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileRiderPowerSourceDto
 import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
 import uniffi.cutout_mobile_ffi.MobileSessionOutputDto
@@ -79,8 +89,12 @@ import uniffi.cutout_mobile_ffi.PowerReading
 import uniffi.cutout_mobile_ffi.RideOperatingState
 import uniffi.cutout_mobile_ffi.Speed
 import uniffi.cutout_mobile_ffi.SpeedReading
+import uniffi.cutout_mobile_ffi.Temperature
+import uniffi.cutout_mobile_ffi.TemperatureReading
 import uniffi.cutout_mobile_ffi.Voltage
 import uniffi.cutout_mobile_ffi.VoltageReading
+import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
+import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidgeTimed
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
@@ -338,6 +352,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             MobileValueQualityDto.KNOWN,
             MobileVerificationStatusDto.HARDWARE_VERIFIED,
         ),
+        powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
         powerObservedAtMs = powerObservedAtMs?.let(::MobileMonotonicMillisDto),
     )
 
@@ -393,6 +408,91 @@ class LocalHorizonClassificationAndInvalidationTest {
     }
 
     @Test
+    fun unresolvedVehicleShowsUnavailableInstrumentBesideBattery() = withRide { activity, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.UNKNOWN,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.UNKNOWN,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.PENDING,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+            model = null,
+        )
+
+        ride.render(base.copy(session = session.copy(identity = identity)))
+        layoutRide(ride)
+
+        val layout = checkNotNull(privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection"))
+        assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, layout.mode)
+        assertFalse(layout.showsPowerFlow)
+        assertFalse(layout.showsHeadroom)
+
+        val pending = checkNotNull(privateField<View?>(ride, "horizonPendingInstrumentView"))
+        val battery = checkNotNull(privateField<View?>(ride, "horizonBatteryView"))
+        val summary = checkNotNull(privateField<View?>(ride, "horizonStandardSummaryRow")) as ViewGroup
+        assertEquals(View.VISIBLE, pending.visibility)
+        assertEquals(View.VISIBLE, battery.visibility)
+        assertEquals(2, summary.childCount)
+        assertSame(pending, summary.getChildAt(0))
+        assertSame(battery, summary.getChildAt(1))
+        assertSame(pending, findTag(ride, "ride.horizon.pending.instrument"))
+        assertEquals(
+            listOf(
+                activity.getString(R.string.ride_horizon_pending_controls),
+                activity.getString(R.string.ride_horizon_instrument_unavailable),
+                activity.getString(R.string.ride_horizon_pending_vehicle_type),
+            ).joinToString(", "),
+            pending.contentDescription,
+        )
+        assertEquals(
+            activity.getString(R.string.ride_horizon_pending_controls),
+            checkNotNull(findTag(ride, "ride.horizon.pending.label")).let { (it as TextView).text.toString() },
+        )
+        assertEquals(
+            activity.getString(R.string.ride_horizon_instrument_unavailable),
+            checkNotNull(findTag(ride, "ride.horizon.pending.value")).let { (it as TextView).text.toString() },
+        )
+        assertEquals(
+            activity.getString(R.string.ride_horizon_pending_vehicle_type),
+            checkNotNull(findTag(ride, "ride.horizon.pending.detail")).let { (it as TextView).text.toString() },
+        )
+        assertNotNull(findTag(ride, "device.type.application-check"))
+        assertNull(findTag(ride, "device.type.selection"))
+
+        val selectionIdentity = identity.copy(
+            classificationRequirement = MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED,
+        )
+        ride.render(base.copy(session = session.copy(identity = selectionIdentity)))
+        layoutRide(ride)
+
+        val selectionLayout = checkNotNull(
+            privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection"),
+        )
+        assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, selectionLayout.mode)
+        assertFalse(selectionLayout.showsPowerFlow)
+        assertFalse(selectionLayout.showsHeadroom)
+        val selectionInstrument = checkNotNull(privateField<View?>(ride, "horizonPendingInstrumentView"))
+        val selectionBattery = checkNotNull(privateField<View?>(ride, "horizonBatteryView"))
+        val selectionSummary = checkNotNull(privateField<View?>(ride, "horizonStandardSummaryRow")) as ViewGroup
+        assertEquals(View.VISIBLE, selectionInstrument.visibility)
+        assertEquals(View.VISIBLE, selectionBattery.visibility)
+        assertSame(selectionInstrument, selectionSummary.getChildAt(0))
+        assertSame(selectionBattery, selectionSummary.getChildAt(1))
+        assertEquals(
+            listOf(
+                activity.getString(R.string.ride_horizon_pending_controls),
+                activity.getString(R.string.ride_horizon_instrument_unavailable),
+                activity.getString(R.string.ride_horizon_pending_vehicle_type),
+            ).joinToString(", "),
+            selectionInstrument.contentDescription,
+        )
+        assertNotNull(findTag(ride, "device.type.selection"))
+        assertNull(findTag(ride, "device.type.application-check"))
+    }
+
+    @Test
     fun unknownVehicleWithFootpadWithoutRefloatStaysUnavailable() = withRide { _, ride ->
         val base = freshAeroPresentation()
         val session = checkNotNull(base.session)
@@ -438,6 +538,56 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertNotNull(findTag(ride, "ride.readings.open"))
         assertNull(privateField<View?>(ride, "horizonHeadroomView"))
         assertNull(privateField<View?>(ride, "horizonPowerFlowView"))
+        assertNull(privateField<View?>(ride, "horizonPendingInstrumentView"))
+    }
+
+    @Test
+    fun speedWithoutItsOwnFreshObservationIsUnavailableForLayoutAndOperatingState() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val telemetry = checkNotNull(base.telemetry).copy(
+            speedObservedAtMs = null,
+        )
+
+        ride.render(base.copy(telemetry = telemetry))
+        layoutRide(ride)
+
+        val layout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
+        assertFalse(layout?.speedAvailable == true)
+        assertEquals("—", (findTag(ride, "ride.hero.speed") as? TextView)?.text?.toString())
+        assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.speedMmPerS)
+    }
+
+    @Test
+    fun freshAmbiguousFootpadContactDoesNotExposeRawStateInDetails() = withRide { activity, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.ESKATE,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+            vescApplicationQuery = null,
+        )
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val telemetry = checkNotNull(base.telemetry).copy(
+            footpad = MobileFootpadTelemetryDto(
+                state = 7u,
+                contactState = null,
+                adc1Milliunits = null,
+                adc2Milliunits = null,
+            ),
+            footpadContactObservedAtMs = MobileMonotonicMillisDto(nowMs),
+        )
+
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+        layoutRide(ride)
+
+        val unavailable = activity.getString(R.string.ride_footpad_contact_unavailable)
+        val footpad = ride.currentDetailsSnapshot().firstOrNull { it.value == unavailable }
+        assertNotNull(footpad)
+        assertEquals(unavailable, footpad?.value)
+        assertFalse(footpad?.value == "7")
     }
 
     @Test
@@ -589,6 +739,172 @@ class LocalHorizonClassificationAndInvalidationTest {
     }
 
     @Test
+    fun footpadContactAndAdcChannelsExpireOnPhoneClockIndependently() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+            vescApplicationQuery = null,
+        )
+        val firstAtMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val footpad = MobileFootpadTelemetryDto(
+            state = 3u,
+            contactState = MobileFootpadContactState.BOTH,
+            adc1Milliunits = 1_500,
+            adc2Milliunits = 2_000,
+            adc1ScaleMaxMilliunits = 3_000u.toUShort(),
+            adc2ScaleMaxMilliunits = 8_000u.toUShort(),
+        )
+        val firstTelemetry = checkNotNull(base.telemetry).copy(
+            atMs = MobileMonotonicMillisDto(firstAtMs),
+            speedObservedAtMs = base.telemetry?.speed?.let { MobileMonotonicMillisDto(firstAtMs) },
+            operatingState = RideOperatingState.RIDING,
+            footpad = footpad,
+            footpadContactObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
+            footpadAdc1ObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
+            footpadAdc2ObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
+        )
+        var presentation = base.copy(session = session.copy(identity = identity), telemetry = firstTelemetry)
+        ride.render(presentation)
+        layoutRide(ride)
+        val initialProjection = checkNotNull(
+            privateField<MobileHorizonFootpadRidgeDto?>(
+                checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable")),
+                "footpadRidge",
+            ),
+        )
+        assertEquals(MobileHorizonFootpadRidgeModeDto.ANALOG, initialProjection.mode)
+        assertEquals(500.toUShort(), initialProjection.leftGlowPermille)
+        assertEquals(250.toUShort(), initialProjection.rightGlowPermille)
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1_000))
+        val secondAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val secondTelemetry = firstTelemetry.copy(
+            atMs = MobileMonotonicMillisDto(secondAtMs),
+            speedObservedAtMs = firstTelemetry.speed?.let { MobileMonotonicMillisDto(secondAtMs) },
+            footpadAdc2ObservedAtMs = MobileMonotonicMillisDto(secondAtMs),
+        )
+        presentation = presentation.copy(telemetry = secondTelemetry)
+        ride.render(presentation)
+        layoutRide(ride)
+        val refreshedProjection = checkNotNull(
+            privateField<MobileHorizonFootpadRidgeDto?>(
+                checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable")),
+                "footpadRidge",
+            ),
+        )
+        assertEquals(MobileHorizonFootpadRidgeModeDto.ANALOG, refreshedProjection.mode)
+        assertEquals(250.toUShort(), refreshedProjection.rightGlowPermille)
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1_001))
+        ride.render(presentation)
+        layoutRide(ride)
+
+        val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
+        val contactAndLeftExpired = checkNotNull(privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge"))
+        val actualNowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val independentlyProjected = mobileProjectHorizonFootpadRidgeTimed(
+            MobileHorizonFootpadRidgeInputDto(
+                vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+                footpad = MobileFootpadTelemetryV2Dto(
+                    state = footpad.state,
+                    contactState = footpad.contactState,
+                    adc1 = footpad.adc1Milliunits?.let {
+                        MobileFootpadAdcReadingDto(it, footpad.adc1ScaleMaxMilliunits)
+                    },
+                    adc2 = footpad.adc2Milliunits?.let {
+                        MobileFootpadAdcReadingDto(it, footpad.adc2ScaleMaxMilliunits)
+                    },
+                ),
+                contactObservedAtMs = firstAtMs,
+                adc1ObservedAtMs = firstAtMs,
+                adc2ObservedAtMs = secondAtMs,
+                nowMs = actualNowMs,
+            ),
+        )
+        assertEquals(MobileHorizonFootpadContactSummaryDto.UNAVAILABLE, contactAndLeftExpired.contactSummary)
+        assertEquals(0.toUShort(), contactAndLeftExpired.leftGlowPermille)
+        assertEquals(
+            "now=$actualNowMs adc2ObservedAt=$secondAtMs",
+            250.toUShort(),
+            independentlyProjected.rightGlowPermille,
+        )
+        val layoutProjection = privateField<Any?>(ride, "horizonRideLayoutProjection")
+        val latestTelemetry = privateField<BlePresentation?>(ride, "latestPresentation")?.telemetry
+        assertTrue(
+            "drawable=$contactAndLeftExpired; direct=$independentlyProjected; now=$actualNowMs; " +
+                "layout=$layoutProjection; latest=$latestTelemetry",
+            contactAndLeftExpired.rightGlowPermille > 0.toUShort(),
+        )
+        assertFalse(checkNotNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")).footpadActive)
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(499))
+        val thirdAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val thirdTelemetry = secondTelemetry.copy(
+            atMs = MobileMonotonicMillisDto(thirdAtMs),
+            speedObservedAtMs = secondTelemetry.speed?.let { MobileMonotonicMillisDto(thirdAtMs) },
+        )
+        presentation = presentation.copy(telemetry = thirdTelemetry)
+        ride.render(presentation)
+        layoutRide(ride)
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(502))
+        ride.render(presentation)
+        layoutRide(ride)
+
+        val rightExpired = checkNotNull(privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge"))
+        assertEquals(MobileHorizonFootpadContactSummaryDto.UNAVAILABLE, rightExpired.contactSummary)
+        assertEquals(0.toUShort(), rightExpired.leftGlowPermille)
+        assertEquals(0.toUShort(), rightExpired.rightGlowPermille)
+    }
+
+    @Test
+    fun analogRidgesWithUnknownContactDrawUnknownMarkers() = withRide { activity, _ ->
+        val unknown = MobileHorizonFootpadRidgeDto(
+            mode = MobileHorizonFootpadRidgeModeDto.ANALOG,
+            contactSummary = MobileHorizonFootpadContactSummaryDto.UNAVAILABLE,
+            leftContact = false,
+            rightContact = false,
+            leftGlowPermille = 500.toUShort(),
+            rightGlowPermille = 250.toUShort(),
+        )
+        val noContact = unknown.copy(contactSummary = MobileHorizonFootpadContactSummaryDto.NO_CONTACT)
+        val unknownDrawable = HorizonBackdropDrawable(activity).apply {
+            setBounds(0, 0, 390, 470)
+            setFootpadRidge(unknown, false, activity.getString(R.string.ride_footpad_contact_unavailable))
+        }
+        val noContactDrawable = HorizonBackdropDrawable(activity).apply {
+            setBounds(0, 0, 390, 470)
+            setFootpadRidge(noContact, false, "No contact")
+        }
+        val unknownBitmap = Bitmap.createBitmap(390, 470, Bitmap.Config.ARGB_8888)
+        val noContactBitmap = Bitmap.createBitmap(390, 470, Bitmap.Config.ARGB_8888)
+        try {
+            unknownDrawable.draw(Canvas(unknownBitmap))
+            noContactDrawable.draw(Canvas(noContactBitmap))
+
+            var changedMarkerPixels = 0
+            for (y in 414 until 457) {
+                for (x in 14 until 57) {
+                    if (unknownBitmap.getPixel(x, y) != noContactBitmap.getPixel(x, y)) {
+                        changedMarkerPixels += 1
+                    }
+                }
+            }
+            assertTrue("Analog + unavailable contact must use the unknown marker treatment", changedMarkerPixels > 0)
+        } finally {
+            unknownDrawable.release()
+            noContactDrawable.release()
+            unknownBitmap.recycle()
+            noContactBitmap.recycle()
+        }
+    }
+
+    @Test
     fun horizonFootpadRidgeKeepsUntrustedAdcValuesContactOnly() = withRide { _, ride ->
         val base = freshAeroPresentation()
         val session = checkNotNull(base.session)
@@ -652,7 +968,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertFalse(layout?.powerAvailable == true)
         val powerValue = checkNotNull(privateField<TextView?>(ride, "horizonPowerValueView"))
         assertTrue(powerValue.text.toString() != activity.getString(R.string.unavailable))
-        assertEquals(680_000L, privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
+        assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
     }
 
     @Test
@@ -667,9 +983,9 @@ class LocalHorizonClassificationAndInvalidationTest {
             vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
             vescApplicationQuery = null,
         )
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(3))
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(6))
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
-        val staleObservedAtMs = nowMs - 3_000UL
+        val staleObservedAtMs = nowMs - 6_000UL
         val staleAndMissingPowerTimes = listOf(staleObservedAtMs, null)
 
         staleAndMissingPowerTimes.forEach { powerObservedAtMs ->
@@ -690,7 +1006,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             assertFalse(operating?.label == MobileHorizonOperatingLabelDto.REGEN)
             val flow = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
             assertFalse(flow.contentDescription?.toString()?.contains("Regen") == true)
-            assertEquals("Power, —", flow.contentDescription?.toString())
+            assertEquals("Power, —, Flow unavailable", flow.contentDescription?.toString())
         }
     }
 
@@ -716,7 +1032,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 quality = MobileValueQualityDto.KNOWN,
                 verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
             ),
-            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs - 3_000UL),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs - 8_000UL),
             voltage = VoltageReading(
                 value = Voltage(50_000),
                 source = MobileValueSourceDto.REPORTED,
@@ -744,6 +1060,320 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.powerFreshness)
         assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.currentFreshness)
         assertEquals(MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION, flow.state)
+        assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
+        assertFalse(
+            privateField<MobileHorizonOperatingProjectionDto?>(ride, "lastOperatingProjection")?.label ==
+                MobileHorizonOperatingLabelDto.REGEN,
+        )
+    }
+
+    @Test
+    fun operatingTrackerUsesOnlyTrustedPowerFlowDirection() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.SCOOTER,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+        )
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val currentCases: List<Pair<BatteryCurrent?, ULong?>> = listOf(
+            null to null,
+            BatteryCurrent.CurrentOut(100u) to nowMs,
+            BatteryCurrent.CurrentIn(100u) to nowMs,
+        )
+
+        currentCases.forEach { (current, currentAtMs) ->
+            val telemetry = reportedPowerTelemetry(
+                snapshot = checkNotNull(base.telemetry),
+                nowMs = nowMs,
+                powerMilliwatts = -640_000L,
+            ).copy(
+                operatingState = RideOperatingState.RIDING,
+                powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
+                speed = SpeedReading(
+                    value = Speed(5_000),
+                    source = MobileValueSourceDto.REPORTED,
+                    quality = MobileValueQualityDto.KNOWN,
+                    verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
+                batteryCurrent = current?.let {
+                    BatteryCurrentReading(
+                        value = it,
+                        source = MobileValueSourceDto.REPORTED,
+                        quality = MobileValueQualityDto.KNOWN,
+                        verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    )
+                },
+                batteryCurrentObservedAtMs = currentAtMs?.let(::MobileMonotonicMillisDto),
+            )
+            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            layoutRide(ride)
+
+            val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
+            val flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
+            val expectedState = if (current is BatteryCurrent.CurrentIn) {
+                MobileHorizonPowerFlowStateDto.REGEN
+            } else {
+                MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION
+            }
+            assertEquals(MobileRiderPowerSourceDto.REPORTED, flow.powerSource)
+            assertEquals(-640_000L, flow.powerMilliwatts)
+            assertEquals(expectedState, flow.state)
+            assertEquals(
+                if (current == null) MobileHorizonPowerFlowFreshnessDto.UNAVAILABLE
+                else MobileHorizonPowerFlowFreshnessDto.FRESH,
+                flow.currentFreshness,
+            )
+
+            val operatingInput = privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")
+            val operating = privateField<MobileHorizonOperatingProjectionDto?>(ride, "lastOperatingProjection")
+            if (expectedState == MobileHorizonPowerFlowStateDto.REGEN) {
+                assertEquals(-640_000L, operatingInput?.powerMilliwatts)
+                assertEquals(MobileHorizonOperatingLabelDto.REGEN, operating?.label)
+            } else {
+                assertNull(operatingInput?.powerMilliwatts)
+                assertFalse(operating?.label == MobileHorizonOperatingLabelDto.REGEN)
+            }
+        }
+    }
+
+    @Test
+    fun rollingEfficiencyRequiresPackPowerEvidence() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.SCOOTER,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+        )
+        var nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        for (domain in listOf(
+            MobilePowerMeasurementDomainDto.UNKNOWN,
+            MobilePowerMeasurementDomainDto.MOTOR,
+            MobilePowerMeasurementDomainDto.RIDER,
+        )) {
+            val telemetry = reportedPowerTelemetry(
+                snapshot = checkNotNull(base.telemetry),
+                nowMs = nowMs,
+                powerMilliwatts = 720_000L,
+            ).copy(
+                operatingState = RideOperatingState.RIDING,
+                powerDomain = domain,
+            )
+            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            layoutRide(ride)
+
+            val viewTracker = checkNotNull(
+                privateField<MobileRideEfficiencyTrackerHandle?>(ride, "efficiencyTracker"),
+            )
+            assertEquals(
+                "Reported power in $domain must pause efficiency integration",
+                MobileRideEfficiencyStatusDto.UNAVAILABLE,
+                viewTracker.projection(nowMs, false).status,
+            )
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+            nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        }
+
+        val packPower = reportedPowerTelemetry(
+            snapshot = checkNotNull(base.telemetry),
+            nowMs = nowMs,
+            powerMilliwatts = 720_000L,
+        ).copy(
+            operatingState = RideOperatingState.RIDING,
+            powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
+        )
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = packPower))
+        layoutRide(ride)
+        val viewTracker = checkNotNull(
+            privateField<MobileRideEfficiencyTrackerHandle?>(ride, "efficiencyTracker"),
+        )
+        assertEquals(MobileRideEfficiencyStatusDto.UNAVAILABLE, viewTracker.projection(nowMs, false).status)
+
+        val trustedPackPower = packPower.copy(
+            batteryCurrent = BatteryCurrentReading(
+                value = BatteryCurrent.CurrentOut(100u),
+                source = MobileValueSourceDto.REPORTED,
+                quality = MobileValueQualityDto.KNOWN,
+                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
+        )
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = trustedPackPower))
+        layoutRide(ride)
+        assertEquals(MobileRideEfficiencyStatusDto.LEARNING, viewTracker.projection(nowMs, false).status)
+
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val calculatedPackPower = checkNotNull(base.telemetry).copy(
+            atMs = MobileMonotonicMillisDto(nowMs),
+            operatingState = RideOperatingState.RIDING,
+            speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            batteryCurrent = BatteryCurrentReading(
+                value = BatteryCurrent.CurrentOut(100u),
+                source = MobileValueSourceDto.REPORTED,
+                quality = MobileValueQualityDto.KNOWN,
+                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            voltage = VoltageReading(
+                value = Voltage(50_000),
+                source = MobileValueSourceDto.REPORTED,
+                quality = MobileValueQualityDto.KNOWN,
+                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            voltageObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            power = null,
+            powerDomain = MobilePowerMeasurementDomainDto.UNKNOWN,
+            powerObservedAtMs = null,
+        )
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = calculatedPackPower))
+        layoutRide(ride)
+
+        assertEquals(
+            MobileRideEfficiencyStatusDto.LEARNING,
+            viewTracker.projection(nowMs, false).status,
+        )
+    }
+
+    @Test
+    fun calculatedPackEfficiencyUsesRustEffectivePowerTimestamp() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.SCOOTER,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+        )
+        val firstAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val firstTelemetry = checkNotNull(base.telemetry).copy(
+            atMs = MobileMonotonicMillisDto(firstAtMs),
+            operatingState = RideOperatingState.RIDING,
+            speedObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
+            batteryCurrent = BatteryCurrentReading(
+                value = BatteryCurrent.CurrentOut(100u),
+                source = MobileValueSourceDto.REPORTED,
+                quality = MobileValueQualityDto.KNOWN,
+                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
+            voltage = VoltageReading(
+                value = Voltage(50_000),
+                source = MobileValueSourceDto.REPORTED,
+                quality = MobileValueQualityDto.KNOWN,
+                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            voltageObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
+            power = null,
+            powerDomain = MobilePowerMeasurementDomainDto.UNKNOWN,
+            powerObservedAtMs = null,
+        )
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = firstTelemetry))
+        layoutRide(ride)
+
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        val secondAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val staggeredTelemetry = firstTelemetry.copy(
+            atMs = MobileMonotonicMillisDto(secondAtMs),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(secondAtMs),
+        )
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = staggeredTelemetry))
+        layoutRide(ride)
+
+        val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
+        val flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
+        assertEquals(MobileRiderPowerSourceDto.CALCULATED_PACK_CURRENT, flow.powerSource)
+        assertEquals(firstAtMs, flow.powerObservedAtMs)
+        assertEquals(secondAtMs, flow.batteryCurrentObservedAtMs)
+        assertEquals(firstAtMs, flow.speedObservedAtMs)
+        val viewTracker = checkNotNull(
+            privateField<MobileRideEfficiencyTrackerHandle?>(ride, "efficiencyTracker"),
+        )
+        assertEquals(MobileRideEfficiencyStatusDto.LEARNING, viewTracker.projection(firstAtMs + 500UL, false).status)
+    }
+
+    @Test
+    fun efficiencyRequiresFreshPowerCurrentAndMatchingFlowDirection() = withRide { _, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.SCOOTER,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+        )
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(7))
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(6_001L).toULong()
+        val cases = listOf(
+            Triple(720_000L, null, null),
+            Triple(720_000L, BatteryCurrent.CurrentOut(100u), nowMs - 6_000UL),
+            Triple(-720_000L, BatteryCurrent.CurrentOut(100u), nowMs),
+        )
+
+        cases.forEach { (powerMw, current, currentAtMs) ->
+            val telemetry = reportedPowerTelemetry(
+                snapshot = checkNotNull(base.telemetry),
+                nowMs = nowMs,
+                powerMilliwatts = powerMw,
+            ).copy(
+                operatingState = RideOperatingState.RIDING,
+                powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
+                batteryCurrent = current?.let {
+                    BatteryCurrentReading(
+                        value = it,
+                        source = MobileValueSourceDto.REPORTED,
+                        quality = MobileValueQualityDto.KNOWN,
+                        verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                    )
+                },
+                batteryCurrentObservedAtMs = currentAtMs?.let(::MobileMonotonicMillisDto),
+            )
+            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            layoutRide(ride)
+
+            val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
+            val flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
+            assertTrue(flow.state == MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION)
+            val tracker = checkNotNull(
+                privateField<MobileRideEfficiencyTrackerHandle?>(ride, "efficiencyTracker"),
+            )
+            assertEquals(MobileRideEfficiencyStatusDto.UNAVAILABLE, tracker.projection(nowMs, false).status)
+        }
+
+        val trusted = reportedPowerTelemetry(
+            snapshot = checkNotNull(base.telemetry),
+            nowMs = nowMs,
+            powerMilliwatts = 720_000L,
+        ).copy(
+            operatingState = RideOperatingState.RIDING,
+            powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
+            batteryCurrent = BatteryCurrentReading(
+                value = BatteryCurrent.CurrentOut(100u),
+                source = MobileValueSourceDto.REPORTED,
+                quality = MobileValueQualityDto.KNOWN,
+                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
+        )
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = trusted))
+        layoutRide(ride)
+        val tracker = checkNotNull(
+            privateField<MobileRideEfficiencyTrackerHandle?>(ride, "efficiencyTracker"),
+        )
+        assertEquals(MobileRideEfficiencyStatusDto.LEARNING, tracker.projection(nowMs, false).status)
     }
 
     @Test
@@ -764,6 +1394,8 @@ class LocalHorizonClassificationAndInvalidationTest {
             val telemetry = checkNotNull(base.telemetry).copy(
                 atMs = MobileMonotonicMillisDto(nowMs),
                 speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
+                voltage = null,
+                voltageObservedAtMs = null,
                 batteryCurrent = BatteryCurrentReading(
                     value = BatteryCurrent.CurrentOut(100u),
                     source = MobileValueSourceDto.REPORTED,
@@ -788,6 +1420,68 @@ class LocalHorizonClassificationAndInvalidationTest {
             assertEquals(MobileHorizonPowerFlowStateDto.UNAVAILABLE, flow.state)
             assertEquals(MobileHorizonPowerFlowFreshnessDto.UNAVAILABLE, flow.powerFreshness)
         }
+    }
+
+    @Test
+    fun powerFlowKeepsItsFiveSecondFreshnessAfterAggregateTelemetryExpires() = withRide { activity, ride ->
+        val base = freshAeroPresentation()
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.SCOOTER,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+        )
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val telemetry = reportedPowerTelemetry(
+            snapshot = checkNotNull(base.telemetry),
+            nowMs = nowMs,
+            powerMilliwatts = 640_000L,
+        ).copy(
+            operatingState = RideOperatingState.RIDING,
+            powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
+            batteryCurrent = BatteryCurrentReading(
+                value = BatteryCurrent.CurrentOut(100u),
+                source = MobileValueSourceDto.REPORTED,
+                quality = MobileValueQualityDto.KNOWN,
+                verification = MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
+        )
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+        layoutRide(ride)
+
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+        val currentAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val refreshedCurrent = telemetry.copy(
+            atMs = MobileMonotonicMillisDto(currentAtMs),
+            speedObservedAtMs = MobileMonotonicMillisDto(currentAtMs),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(currentAtMs),
+        )
+        ride.render(base.copy(session = session.copy(identity = identity), telemetry = refreshedCurrent))
+        layoutRide(ride)
+        val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
+        var flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
+        assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.powerFreshness)
+        assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.currentFreshness)
+
+        ShadowSystemClock.advanceBy(Duration.ofMillis(3_001))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
+        assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.powerFreshness)
+        assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.currentFreshness)
+
+        activity.setContentView(android.widget.FrameLayout(activity))
+        activity.setContentView(ride)
+        layoutRide(ride)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(2_001))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val reattachedFlowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
+        flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(reattachedFlowView, "projection"))
+        assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.powerFreshness)
+        assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.currentFreshness)
     }
 
     @Test
@@ -857,6 +1551,77 @@ class LocalHorizonClassificationAndInvalidationTest {
             assertTrue(unavailableBanner.visibility != View.VISIBLE)
             assertNotNull(findTag(ride, "ride.hero.speed"))
             assertNotNull(findTag(ride, "ride.readings.open"))
+        } finally {
+            demoController.close()
+        }
+    }
+
+    @Test
+    fun generatedLowHeadroomWarningSuppressesVehicleContext() = withRide { _, ride ->
+        val demoController = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            demoController.start(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE)
+            demoController.pauseTicker()
+            val base = checkNotNull(demoController.currentState())
+            val warningState = base.copy(
+                frame = base.frame.copy(warningActive = false, warningMessage = null),
+                traceProjection = base.traceProjection.copy(
+                    latestHeadroomPermille = 150u,
+                    trend = MobileHeadroomTrendDto.DIPPING,
+                    isStale = false,
+                    alarmThresholdPermille = 200u,
+                ),
+                presentation = base.presentation.copy(
+                    telemetry = base.presentation.telemetry?.copy(
+                        vescWarning = MobileVescRideWarningDto.NONE,
+                        vescStopReason = MobileVescRideStopReasonDto.NONE,
+                    ),
+                ),
+            )
+
+            ride.renderDemo(warningState)
+            layoutRide(ride)
+
+            val warningBanner = checkNotNull(privateField<View?>(ride, "warningBanner"))
+            val contextPill = checkNotNull(findTag(ride, "ride.hero.context"))
+            assertEquals(View.VISIBLE, warningBanner.visibility)
+            assertEquals(View.GONE, contextPill.visibility)
+        } finally {
+            demoController.close()
+        }
+    }
+
+    @Test
+    fun fakeDeviceMonotonicClockDrivesDemoEfficiencyAndDropoutState() = withRide { _, ride ->
+        val demoController = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            demoController.start(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD)
+            demoController.pauseTicker()
+            demoController.stepTo(2_000uL)
+            demoController.stepTo(4_000uL)
+            val state = checkNotNull(demoController.currentState())
+
+            ride.renderDemo(state)
+            layoutRide(ride)
+
+            val tracker = checkNotNull(
+                privateField<MobileRideEfficiencyTrackerHandle?>(ride, "demoEfficiencyTracker"),
+            )
+            val efficiency = tracker.projection(state.monotonicNowMs, false)
+            assertTrue(efficiency.status != MobileRideEfficiencyStatusDto.UNAVAILABLE)
+            val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
+            val flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
+            assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.powerFreshness)
+            assertNotNull(flow.powerObservedAtMs)
+
+            demoController.triggerDropout()
+            val dropout = checkNotNull(demoController.currentState())
+            ride.renderDemo(dropout)
+            layoutRide(ride)
+            assertEquals(
+                "Power, —, Signal lost",
+                flowView.contentDescription?.toString(),
+            )
         } finally {
             demoController.close()
         }
@@ -933,7 +1698,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         val telemetryWithTrip = reportedPowerTelemetry(
             snapshot = checkNotNull(base.telemetry),
             nowMs = nowMs,
-            powerMilliwatts = 350_000L,
+            powerMilliwatts = -350_000L,
         ).copy(tripDistance = distanceMm(2_000UL))
         val chargingTelemetry = telemetryWithTrip.copy(
             operatingState = RideOperatingState.CHARGING,
@@ -945,6 +1710,13 @@ class LocalHorizonClassificationAndInvalidationTest {
             ),
             speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
             tripDistance = null,
+            batteryCurrent = BatteryCurrentReading(
+                BatteryCurrent.CurrentIn(100u),
+                MobileValueSourceDto.REPORTED,
+                MobileValueQualityDto.KNOWN,
+                MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            ),
+            batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
 
         ride.render(
@@ -998,8 +1770,12 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
         assertNull(privateField<View?>(ride, "horizonHeadroomView"))
         assertEquals(2_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
-        assertNotNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
+        assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
         assertTrue(privateField<MobileHorizonOperatingProjectionDto?>(ride, "lastOperatingProjection")?.usesChargeHero == true)
+        assertEquals(
+            "Charging, −350 W, External power",
+            privateField<View?>(ride, "horizonPowerFlowView")?.contentDescription?.toString(),
+        )
 
         val scooterSurfaceKey = privateField<Any?>(ride, "surfaceKey")
         val ebikeIdentity = baseIdentity.copy(
@@ -1020,5 +1796,242 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertEquals(MobileHorizonRideModeDto.DRIVE, privateField<MobileHorizonRideModeDto>(ride, "horizonRideMode"))
         assertEquals(MobileVehicleKindDto.EBIKE, privateField<MobileVehicleKindDto>(ride, "resolvedVehicleKind"))
         assertFalse(scooterSurfaceKey == privateField<Any?>(ride, "surfaceKey"))
+    }
+
+    @Test
+    fun ebikeAssistCueRequiresFreshReportedValueFromCurrentResolvedSession() = withRide { activity, ride ->
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(3))
+        val base = freshAeroPresentation(platformIdentifier = "ebike-assist", generation = 1UL)
+        val session = checkNotNull(base.session)
+        val baseIdentity = checkNotNull(session.identity)
+        val identity = baseIdentity.copy(
+            protocol = MobileProtocolFamilyDto.CATALOG,
+            vehicleKind = MobileVehicleKindDto.EBIKE,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+        )
+        val assistReading = EbikeAssistLevelReading(
+            value = EbikeAssistLevel(value = 7u.toUByte()),
+            source = MobileValueSourceDto.REPORTED,
+            quality = MobileValueQualityDto.KNOWN,
+            verification = MobileVerificationStatusDto.SOURCE_VERIFIED,
+        )
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val telemetry = checkNotNull(base.telemetry).copy(
+            atMs = MobileMonotonicMillisDto(nowMs),
+            ebikeAssistLevel = assistReading,
+            ebikeAssistLevelObservedAtMs = MobileMonotonicMillisDto(nowMs),
+        )
+        val presentation = base.copy(
+            session = session.copy(identity = identity),
+            telemetry = telemetry,
+        )
+        fun contextPill(): TextView = checkNotNull(findTag(ride, "ride.hero.context") as? TextView)
+
+        ride.render(presentation)
+        layoutRide(ride)
+        assertEquals(View.VISIBLE, contextPill().visibility)
+        assertEquals(
+            activity.getString(R.string.ride_horizon_ebike_assist_level, 7),
+            contextPill().text.toString(),
+        )
+        assertFalse(contextPill().text.toString().contains('/'))
+
+        ride.render(
+            presentation.copy(
+                telemetry = telemetry.copy(
+                    ebikeAssistLevel = null,
+                    ebikeAssistLevelObservedAtMs = null,
+                ),
+            ),
+        )
+        layoutRide(ride)
+        assertEquals(View.GONE, contextPill().visibility)
+
+        ride.render(
+            presentation.copy(
+                telemetry = telemetry.copy(ebikeAssistLevelObservedAtMs = null),
+            ),
+        )
+        layoutRide(ride)
+        assertEquals(View.GONE, contextPill().visibility)
+
+        val staleAssist = telemetry.copy(
+            ebikeAssistLevelObservedAtMs = MobileMonotonicMillisDto(nowMs - 3_000UL),
+        )
+        ride.render(presentation.copy(telemetry = staleAssist))
+        layoutRide(ride)
+        assertEquals(View.GONE, contextPill().visibility)
+
+        ride.render(
+            presentation.copy(
+                telemetry = telemetry.copy(
+                    ebikeAssistLevel = assistReading.copy(source = MobileValueSourceDto.CALCULATED),
+                ),
+            ),
+        )
+        layoutRide(ride)
+        assertEquals(View.GONE, contextPill().visibility)
+
+        ride.render(
+            presentation.copy(
+                session = session.copy(
+                    identity = identity.copy(vehicleKind = MobileVehicleKindDto.SCOOTER),
+                ),
+                telemetry = telemetry,
+            ),
+        )
+        layoutRide(ride)
+        assertEquals(View.GONE, contextPill().visibility)
+
+        ride.render(
+            presentation.copy(
+                session = session.copy(
+                    identity = identity.copy(
+                        vehicleKind = MobileVehicleKindDto.UNKNOWN,
+                        classificationProvenance = MobileVehicleClassificationProvenanceDto.UNKNOWN,
+                        classificationRequirement = MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED,
+                    ),
+                ),
+                telemetry = telemetry,
+            ),
+        )
+        layoutRide(ride)
+        assertEquals(View.GONE, contextPill().visibility)
+
+        ride.render(
+            presentation.copy(
+                session = session.copy(
+                    connection = session.connection.copy(generation = 2UL),
+                ),
+                telemetry = telemetry,
+            ),
+        )
+        layoutRide(ride)
+        assertEquals(View.GONE, contextPill().visibility)
+
+        val replacementToken = MobileConnectionAttemptTokenDto(
+            generation = 2UL,
+            platformIdentifier = "ebike-assist",
+        )
+        ride.render(
+            presentation.copy(
+                session = session.copy(
+                    connection = session.connection.copy(
+                        generation = 2UL,
+                        token = replacementToken,
+                    ),
+                ),
+                telemetry = telemetry.copy(
+                    atMs = MobileMonotonicMillisDto(nowMs),
+                    ebikeAssistLevel = null,
+                    ebikeAssistLevelObservedAtMs = null,
+                ),
+            ),
+        )
+        layoutRide(ride)
+        assertEquals(View.GONE, contextPill().visibility)
+    }
+
+    @Test
+    fun explicitDeviceWarningHidesEbikeAssistContext() = withRide { _, ride ->
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(3))
+        val base = freshAeroPresentation(platformIdentifier = "ebike-warning", generation = 1UL)
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.EBIKE,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+            vescApplicationQuery = null,
+        )
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        val assistReading = EbikeAssistLevelReading(
+            value = EbikeAssistLevel(value = 7u.toUByte()),
+            source = MobileValueSourceDto.REPORTED,
+            quality = MobileValueQualityDto.KNOWN,
+            verification = MobileVerificationStatusDto.SOURCE_VERIFIED,
+        )
+        val telemetry = checkNotNull(base.telemetry).copy(
+            atMs = MobileMonotonicMillisDto(nowMs),
+            ebikeAssistLevel = assistReading,
+            ebikeAssistLevelObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            vescWarning = MobileVescRideWarningDto.MOTOR_TEMPERATURE,
+        )
+        val ridePresentation = base.copy(
+            session = session.copy(identity = identity),
+            telemetry = telemetry,
+        )
+
+        ride.render(ridePresentation)
+        layoutRide(ride)
+
+        val contextPill = checkNotNull(findTag(ride, "ride.hero.context") as? TextView)
+        assertEquals(View.GONE, contextPill.visibility)
+        val warningBanner = checkNotNull(privateField<View?>(ride, "warningBanner"))
+        assertEquals(View.VISIBLE, warningBanner.visibility)
+    }
+
+    @Test
+    fun componentTemperatureWarningPromotesOnlyItsFreshSensor() = withRide { activity, ride ->
+        val base = freshAeroPresentation(platformIdentifier = "vesc-temperature", generation = 1UL)
+        val session = checkNotNull(base.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.EMOTO,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
+            vescApplicationQuery = null,
+        )
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
+        fun temperature(celsius: Int) = TemperatureReading(
+            Temperature(celsius * 1_000),
+            MobileValueSourceDto.REPORTED,
+            MobileValueQualityDto.KNOWN,
+            MobileVerificationStatusDto.HARDWARE_VERIFIED,
+        )
+        val telemetry = checkNotNull(base.telemetry).copy(
+            atMs = MobileMonotonicMillisDto(nowMs),
+            speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            vescWarning = MobileVescRideWarningDto.MOTOR_TEMPERATURE,
+            controllerTemperature = temperature(95),
+            controllerTemperatureObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            motorTemperature = temperature(89),
+            motorTemperatureObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            batteryTemperature = temperature(100),
+            batteryTemperatureObservedAtMs = MobileMonotonicMillisDto(nowMs),
+        )
+        val presentation = base.copy(session = session.copy(identity = identity), telemetry = telemetry)
+
+        ride.render(presentation)
+        layoutRide(ride)
+        val rangeLabel = checkNotNull(privateField<TextView?>(ride, "horizonRangeLabelView"))
+        val rangeValue = checkNotNull(privateField<TextView?>(ride, "horizonRangeValueView"))
+        val motorDisplay = rideTemperatureDisplay(89_000)
+        assertEquals("${motorDisplay.text} ${motorDisplay.unitSymbol}", rangeValue.text.toString())
+        assertFalse(rangeLabel.text.toString() == activity.getString(R.string.temperature))
+
+        val staleMotor = telemetry.copy(
+            motorTemperatureObservedAtMs = MobileMonotonicMillisDto(nowMs - 3_000UL),
+        )
+        ride.render(presentation.copy(telemetry = staleMotor))
+        layoutRide(ride)
+        assertEquals(activity.getString(R.string.unavailable), rangeValue.text.toString())
+
+        val mosfet = telemetry.copy(vescWarning = MobileVescRideWarningDto.MOSFET_TEMPERATURE)
+        ride.render(presentation.copy(telemetry = mosfet))
+        layoutRide(ride)
+        val controllerDisplay = rideTemperatureDisplay(95_000)
+        assertEquals("${controllerDisplay.text} ${controllerDisplay.unitSymbol}", rangeValue.text.toString())
+        assertFalse(rangeLabel.text.toString() == activity.getString(R.string.temperature))
+
+        val staleController = mosfet.copy(
+            controllerTemperatureObservedAtMs = MobileMonotonicMillisDto(nowMs - 3_000UL),
+        )
+        ride.render(presentation.copy(telemetry = staleController))
+        layoutRide(ride)
+        assertEquals(activity.getString(R.string.unavailable), rangeValue.text.toString())
     }
 }

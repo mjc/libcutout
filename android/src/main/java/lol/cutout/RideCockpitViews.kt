@@ -28,6 +28,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
@@ -440,6 +441,8 @@ internal class HorizonBackdropDrawable(
     private val footpadPath = Path()
     private val footpadBankPath = Path()
     private val footpadSegmentPath = Path()
+    private val footpadGlowSegmentPath = Path()
+    private val footpadEchoPath = Path()
     private val footpadMeasure = PathMeasure()
     private val footpadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -460,6 +463,7 @@ internal class HorizonBackdropDrawable(
     private var chargeTrailBlur: BlurMaskFilter? = null
 
     private var footpadRidge: MobileHorizonFootpadRidgeDto? = null
+    private var footpadContactLabel: String = ""
 
     internal fun sceneInk(): Int = if (skyTime in DAY_TIMES) DAY_INK else HorizonTokens.INK
     internal fun sceneAccent(): Int = accentFor(season)
@@ -481,13 +485,19 @@ internal class HorizonBackdropDrawable(
         invalidateSelf()
     }
 
-    fun setFootpadRidge(projection: MobileHorizonFootpadRidgeDto?, engaged: Boolean = padGlowEngaged) {
+    fun setFootpadRidge(
+        projection: MobileHorizonFootpadRidgeDto?,
+        engaged: Boolean = padGlowEngaged,
+        contactLabel: String = footpadContactLabel,
+    ) {
         val engagedChanged = engaged != padGlowEngaged
         val ridgeChanged = footpadRidge != projection
-        if (!engagedChanged && !ridgeChanged) return
+        val labelChanged = footpadContactLabel != contactLabel
+        if (!engagedChanged && !ridgeChanged && !labelChanged) return
         val wasEngaged = padGlowEngaged
         padGlowEngaged = engaged
         footpadRidge = projection
+        footpadContactLabel = contactLabel
         if (engagedChanged) {
             padGlowAnimator?.cancel()
             padGlowAnimator = null
@@ -498,7 +508,7 @@ internal class HorizonBackdropDrawable(
                     padGlowReveal = 0f
                     padGlowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                         duration = 800L
-                        interpolator = DecelerateInterpolator()
+                        interpolator = PathInterpolator(0f, 0f, .58f, 1f)
                         addUpdateListener { anim ->
                             padGlowReveal = anim.animatedValue as Float
                             invalidateSelf()
@@ -1139,56 +1149,73 @@ internal class HorizonBackdropDrawable(
             )
         }
         val length = footpadMeasure.length
-        val unavailable = projection.mode == MobileHorizonFootpadRidgeModeDto.UNAVAILABLE
+        val contactUnavailable = projection.contactSummary == MobileHorizonFootpadContactSummaryDto.UNAVAILABLE
         fun side(index: Int, amountPermille: UShort, active: Boolean) {
             canvas.save()
             if (index == 1) canvas.scale(-1f, 1f, width / 2f, 0f)
             canvas.drawPath(footpadBankPath, footpadFillPaint)
             footpadPaint.style = Paint.Style.STROKE
             footpadPaint.color = 0xFF71667A.toInt(); footpadPaint.strokeWidth = 1.5f * circleScale
-            footpadPaint.pathEffect = if (unavailable) footpadUnavailableEffect else null
+            footpadPaint.pathEffect = if (contactUnavailable) footpadUnavailableEffect else null
             canvas.drawPath(footpadPath, footpadPaint); footpadPaint.pathEffect = null
             if (projection.mode == MobileHorizonFootpadRidgeModeDto.ANALOG) {
-                val amount = ((amountPermille.toFloat() / 1000f) * padGlowReveal).coerceIn(0f, 1f)
+                val amount = (amountPermille.toFloat() / 1000f).coerceIn(0f, 1f)
                 if (amount > 0f) {
-                    footpadSegmentPath.reset(); footpadMeasure.getSegment(0f, length * amount, footpadSegmentPath, true)
+                    footpadGlowSegmentPath.reset()
+                    footpadMeasure.getSegment(0f, length * amount * padGlowReveal, footpadGlowSegmentPath, true)
                     footpadGlowMatrix.setScale(amount.coerceAtLeast(0.01f), 1f)
                     footpadGlowShader?.setLocalMatrix(footpadGlowMatrix)
                     footpadPaint.shader = footpadGlowShader
-                    footpadPaint.strokeWidth = (12f + 18f * amount) * circleScale; footpadPaint.alpha = (255 * (.2f + .55f * amount)).roundToInt(); footpadPaint.maskFilter = footpadGlowBlur
-                    canvas.drawPath(footpadSegmentPath, footpadPaint); footpadPaint.maskFilter = null; footpadPaint.alpha = 255
-                    footpadPaint.strokeWidth = (3f + 8f * amount) * circleScale; canvas.drawPath(footpadSegmentPath, footpadPaint)
+                    footpadPaint.strokeWidth = (12f + 18f * amount) * circleScale
+                    footpadPaint.alpha = (255 * (.2f + .55f * amount)).roundToInt()
+                    footpadPaint.maskFilter = footpadGlowBlur
+                    canvas.drawPath(footpadGlowSegmentPath, footpadPaint)
+                    footpadPaint.maskFilter = null
+
+                    footpadSegmentPath.reset()
+                    footpadMeasure.getSegment(0f, length * amount, footpadSegmentPath, true)
+                    footpadPaint.strokeWidth = (3f + 8f * amount) * circleScale
+                    footpadPaint.alpha = (255 * (.65f + .35f * amount)).roundToInt()
+                    canvas.drawPath(footpadSegmentPath, footpadPaint)
+                    for (ripple in 0..2) {
+                        val echoExtent = (90f - 9f * ripple) / 100f
+                        footpadEchoPath.reset()
+                        footpadMeasure.getSegment(0f, length * amount * echoExtent, footpadEchoPath, true)
+                        canvas.save()
+                        canvas.translate(0f, (10f + ripple * 7f) * sy)
+                        footpadPaint.strokeWidth = 2f * circleScale
+                        footpadPaint.alpha = (255f * .8f * amount / (ripple + 1)).roundToInt()
+                        canvas.drawPath(footpadEchoPath, footpadPaint)
+                        canvas.restore()
+                    }
                     footpadPaint.shader = null
-                    for (ripple in 0..2) { canvas.save(); canvas.translate(0f, (10f + ripple * 7f) * sy); footpadPaint.strokeWidth = 2f * circleScale; footpadPaint.alpha = (200f * amount / (ripple + 1)).roundToInt(); canvas.drawPath(footpadSegmentPath, footpadPaint); canvas.restore() }
                     footpadPaint.alpha = 255
                 }
             }
             canvas.restore()
             val x = if (index == 0) 35f * sx else 355f * sx; val y = offsetY + 436f * sy; val radius = 16f * circleScale
             footpadPaint.style = Paint.Style.FILL; footpadPaint.color = if (active) 0xFFFFF6EC.toInt() else 0xFF181622.toInt(); canvas.drawCircle(x, y, radius, footpadPaint)
-            if (!active || unavailable) { footpadPaint.style = Paint.Style.STROKE; footpadPaint.color = 0xFFC4BCCF.toInt(); footpadPaint.strokeWidth = 2f * circleScale; if (unavailable) footpadPaint.pathEffect = footpadContactEffect; canvas.drawCircle(x, y, radius, footpadPaint); footpadPaint.pathEffect = null }
-            footpadPaint.style = Paint.Style.FILL; footpadPaint.shader = null; footpadPaint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); footpadPaint.textAlign = Paint.Align.CENTER; footpadPaint.textSize = 17f * circleScale; footpadPaint.typeface = FOOTPAD_TYPEFACE; canvas.drawText(if (unavailable) "?" else if (index == 0) "L" else "R", x, y + 6f * sy, footpadPaint)
+            footpadPaint.style = Paint.Style.STROKE
+            footpadPaint.color = if (active) 0xFFFFF6EC.toInt() else 0xFFC4BCCF.toInt()
+            footpadPaint.strokeWidth = 2f * circleScale
+            if (contactUnavailable) footpadPaint.pathEffect = footpadContactEffect
+            canvas.drawCircle(x, y, radius, footpadPaint)
+            footpadPaint.pathEffect = null
+            footpadPaint.style = Paint.Style.FILL; footpadPaint.shader = null; footpadPaint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); footpadPaint.textAlign = Paint.Align.CENTER; footpadPaint.textSize = 17f * circleScale; footpadPaint.typeface = FOOTPAD_TYPEFACE; canvas.drawText(if (contactUnavailable) "?" else if (index == 0) "L" else "R", x, y + 6f * sy, footpadPaint)
         }
         side(0, projection.leftGlowPermille, projection.leftContact)
         side(1, projection.rightGlowPermille, projection.rightContact)
         val badgePaint = footpadBadgePaint
-        val labels = when (projection.contactSummary) {
-            MobileHorizonFootpadContactSummaryDto.BOTH_ACTIVE -> "Both active"
-            MobileHorizonFootpadContactSummaryDto.LEFT_ONLY -> "Left only"
-            MobileHorizonFootpadContactSummaryDto.RIGHT_ONLY -> "Right only"
-            MobileHorizonFootpadContactSummaryDto.NO_CONTACT -> "No contact"
-            MobileHorizonFootpadContactSummaryDto.UNAVAILABLE -> "Pads unavailable"
-        }
         val cx = width * 0.5f
         val baseline = offsetY + 432f * sy
         badgePaint.textSize = 16f * circleScale
         badgePaint.style = Paint.Style.STROKE
         badgePaint.strokeWidth = 5f * circleScale
         badgePaint.color = 0xFF151220.toInt()
-        canvas.drawText(labels, cx, baseline, badgePaint)
+        canvas.drawText(footpadContactLabel, cx, baseline, badgePaint)
         badgePaint.style = Paint.Style.FILL
         badgePaint.color = HorizonTokens.INK
-        canvas.drawText(labels, cx, baseline, badgePaint)
+        canvas.drawText(footpadContactLabel, cx, baseline, badgePaint)
     }
 
     /**
@@ -2241,6 +2268,10 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
+    private val pulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
     private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val trackRect = RectF()
     private var projection: MobileHorizonPowerFlowDto? = null
@@ -2248,25 +2279,98 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
     private var reading = "—"
     private var numberText = reading
     private var unitText = ""
+    private var signalLost = false
+    private var flowPulseProgress = 1f
+    private var flowPulseOpacity = 1f
+    private var flowAnimator: ValueAnimator? = null
 
-    fun update(value: MobileHorizonPowerFlowDto?, text: String) {
+    fun update(value: MobileHorizonPowerFlowDto?, text: String, signalLost: Boolean = false) {
         projection = value
-        summary = when (value?.state) {
+        this.signalLost = signalLost
+        summary = if (signalLost) "Power" else when (value?.state) {
             MobileHorizonPowerFlowStateDto.DRAW -> "Power →"
             MobileHorizonPowerFlowStateDto.COASTING -> "Coasting"
             MobileHorizonPowerFlowStateDto.REGEN -> "← Regen"
             MobileHorizonPowerFlowStateDto.CHARGING -> "Charging"
-            MobileHorizonPowerFlowStateDto.IDLE -> "Idle"
+            MobileHorizonPowerFlowStateDto.IDLE -> "Idle draw"
             MobileHorizonPowerFlowStateDto.STOPPED_ZERO -> "Stopped"
             MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> "Power"
             MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Power"
         }
-        reading = text
-        val splitAt = text.lastIndexOf(' ')
-        numberText = if (splitAt > 0) text.substring(0, splitAt) else text
-        unitText = if (splitAt > 0) text.substring(splitAt + 1) else ""
-        contentDescription = "$summary, $reading"
+        reading = if (signalLost) "—" else text
+        val splitAt = reading.lastIndexOf(' ')
+        numberText = if (splitAt > 0) reading.substring(0, splitAt) else reading
+        unitText = if (splitAt > 0) reading.substring(splitAt + 1) else ""
+        val stateDetail = if (signalLost) "Signal lost" else when (value?.state) {
+            MobileHorizonPowerFlowStateDto.CHARGING -> "External power"
+            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> "Flow unavailable"
+            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Flow unavailable"
+            else -> null
+        }
+        contentDescription = if (stateDetail == null) "$summary, $reading" else "$summary, $reading, $stateDetail"
+        syncFlowAnimator()
         invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        syncFlowAnimator()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopFlowAnimator()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncFlowAnimator()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncFlowAnimator()
+    }
+
+    private fun syncFlowAnimator() {
+        val state = projection?.state
+        val magnitude = projection?.normalizedMagnitudePermille ?: 0.toUShort()
+        val hasDirectionalPower = !signalLost && magnitude > 0.toUShort() && (
+            state == MobileHorizonPowerFlowStateDto.DRAW ||
+                state == MobileHorizonPowerFlowStateDto.REGEN ||
+                state == MobileHorizonPowerFlowStateDto.IDLE
+            )
+        if (!isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled() || !hasDirectionalPower) {
+            stopFlowAnimator()
+            flowPulseProgress = 1f
+            flowPulseOpacity = 1f
+            return
+        }
+        if (flowAnimator != null) return
+
+        flowPulseProgress = 0.05f
+        flowPulseOpacity = 0f
+        flowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1_700L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = PathInterpolator(0.42f, 0f, 0.58f, 1f)
+            addUpdateListener { animator ->
+                val progress = (animator.animatedValue as Float).coerceIn(0f, 1f)
+                flowPulseProgress = 0.05f + 0.95f * progress
+                flowPulseOpacity = if (progress < 0.3f) {
+                    progress / 0.3f
+                } else {
+                    (1f - progress) / 0.7f
+                }.coerceIn(0f, 1f)
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun stopFlowAnimator() {
+        flowAnimator?.cancel()
+        flowAnimator = null
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -2284,14 +2388,16 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         val valueBottom = h - paddingBottom - trackAreaHeight - trackTopGap
 
         val state = projection?.state
-        val activeColor = when (state) {
+        val activeColor = if (signalLost) HorizonTokens.INK else when (state) {
             MobileHorizonPowerFlowStateDto.DRAW -> DRAW_COLOR
             MobileHorizonPowerFlowStateDto.REGEN -> REGEN_COLOR
+            MobileHorizonPowerFlowStateDto.IDLE -> DRAW_COLOR
             else -> HorizonTokens.INK
         }
-        val labelColor = when (state) {
+        val labelColor = if (signalLost) HorizonTokens.INK else when (state) {
             MobileHorizonPowerFlowStateDto.DRAW -> DRAW_COLOR
             MobileHorizonPowerFlowStateDto.REGEN -> REGEN_COLOR
+            MobileHorizonPowerFlowStateDto.IDLE -> DRAW_COLOR
             MobileHorizonPowerFlowStateDto.STOPPED_ZERO,
             MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION,
             -> HorizonTokens.INK
@@ -2341,21 +2447,64 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         val radius = barH / 2f
         val cx = w / 2f
         val halfSpan = (cx - radius).coerceAtLeast(1f)
-        trackRect.set(0f, trackY - radius, w, trackY + radius)
+        val magnitude = (projection?.normalizedMagnitudePermille?.toFloat()?.div(1000f) ?: 0f).coerceIn(0f, 1f)
+        val activeFlow = state == MobileHorizonPowerFlowStateDto.DRAW ||
+            state == MobileHorizonPowerFlowStateDto.REGEN ||
+            state == MobileHorizonPowerFlowStateDto.IDLE
+        val measuredZero = state == MobileHorizonPowerFlowStateDto.COASTING ||
+            state == MobileHorizonPowerFlowStateDto.STOPPED_ZERO
+        val unavailableDetail = if (signalLost) "Signal lost" else when (state) {
+            MobileHorizonPowerFlowStateDto.CHARGING -> "External power"
+            MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION -> "Flow unavailable"
+            MobileHorizonPowerFlowStateDto.UNAVAILABLE, null -> "Flow unavailable"
+            else -> null
+        }
+
+        if (!signalLost && (activeFlow || measuredZero)) {
+            drawMeasuredRail(canvas, state, magnitude, cx, halfSpan, trackY, radius, activeColor, density)
+        } else if (unavailableDetail != null) {
+            labelPaint.textSize = 13f * spScale
+            labelPaint.color = HorizonTokens.MUTED
+            labelPaint.textAlign = Paint.Align.LEFT
+            val metrics = labelPaint.fontMetrics
+            val baseline = trackY - (metrics.ascent + metrics.descent) / 2f
+            canvas.drawText(unavailableDetail, 0f, baseline, labelPaint)
+        }
+    }
+
+    private fun drawMeasuredRail(
+        canvas: Canvas,
+        state: MobileHorizonPowerFlowStateDto?,
+        magnitude: Float,
+        centerX: Float,
+        halfSpan: Float,
+        trackY: Float,
+        radius: Float,
+        activeColor: Int,
+        density: Float,
+    ) {
+        trackRect.set(0f, trackY - radius, centerX * 2f, trackY + radius)
         railPaint.color = HorizonTokens.TRACK
         canvas.drawRoundRect(trackRect, radius, radius, railPaint)
 
-        val magnitude = (projection?.normalizedMagnitudePermille?.toFloat()?.div(1000f) ?: 0f).coerceIn(0f, 1f)
-        // Only a known Draw/Regen direction extends the rail; stopped zero and unknown
-        // direction stay on the centered zero tick with no orb.
         val endX = when (state) {
-            MobileHorizonPowerFlowStateDto.DRAW -> cx + halfSpan * magnitude
-            MobileHorizonPowerFlowStateDto.REGEN -> cx - halfSpan * magnitude
-            else -> cx
+            MobileHorizonPowerFlowStateDto.DRAW,
+            MobileHorizonPowerFlowStateDto.IDLE,
+            -> centerX + halfSpan * magnitude
+            MobileHorizonPowerFlowStateDto.REGEN -> centerX - halfSpan * magnitude
+            MobileHorizonPowerFlowStateDto.COASTING,
+            MobileHorizonPowerFlowStateDto.STOPPED_ZERO,
+            -> centerX
+            else -> return
         }
-        if ((state == MobileHorizonPowerFlowStateDto.DRAW || state == MobileHorizonPowerFlowStateDto.REGEN) && magnitude > 0f) {
-            val left = minOf(cx, endX)
-            val right = maxOf(cx, endX)
+        val hasDirectionalPower = state in setOf(
+            MobileHorizonPowerFlowStateDto.DRAW,
+            MobileHorizonPowerFlowStateDto.REGEN,
+            MobileHorizonPowerFlowStateDto.IDLE,
+        ) && magnitude > 0f
+        if (hasDirectionalPower) {
+            val left = minOf(centerX, endX)
+            val right = maxOf(centerX, endX)
             trackRect.set(left, trackY - radius, right, trackY + radius)
             railPaint.color = activeColor
             canvas.drawRoundRect(trackRect, radius, radius, railPaint)
@@ -2364,11 +2513,23 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         // Stable zero tick (18dp tall ivory line).
         tickPaint.color = HorizonTokens.INK
         tickPaint.strokeWidth = 2f * density
-        canvas.drawLine(cx, trackY - 9f * density, cx, trackY + 9f * density, tickPaint)
+        canvas.drawLine(centerX, trackY - 9f * density, centerX, trackY + 9f * density, tickPaint)
 
-        if ((state == MobileHorizonPowerFlowStateDto.DRAW || state == MobileHorizonPowerFlowStateDto.REGEN) && magnitude > 0f) {
+        if (hasDirectionalPower) {
+            drawFlowPulse(canvas, centerX, endX, trackY, density)
             drawFlowOrb(canvas, endX, trackY, activeColor, density)
         }
+    }
+
+    private fun drawFlowPulse(canvas: Canvas, centerX: Float, endX: Float, y: Float, density: Float) {
+        val animated = flowAnimator != null
+        val progress = if (animated) flowPulseProgress else 1f
+        pulsePaint.color = HorizonTokens.INK
+        pulsePaint.alpha = (255f * if (animated) flowPulseOpacity else 1f).roundToInt().coerceIn(0, 255)
+        pulsePaint.strokeWidth = 3f * density
+        val pulseEndX = centerX + (endX - centerX) * progress
+        canvas.drawLine(centerX, y, pulseEndX, y, pulsePaint)
+        pulsePaint.alpha = 255
     }
 
     private fun drawFlowOrb(canvas: Canvas, x: Float, y: Float, color: Int, density: Float) {

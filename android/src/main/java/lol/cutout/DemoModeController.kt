@@ -38,6 +38,8 @@ data class DemoDashboardState(
     val diagnostics: MobileParserDiagnosticsDto,
     val drivetrainDraft: MobileVescDrivetrainDraft?,
     val phoneDrive: MobilePhoneDriveSnapshotDto,
+    /** Current time in the fake device's monotonic clock domain. */
+    val monotonicNowMs: ULong,
     val inDropout: Boolean,
     val parked: Boolean,
     val onTriggerDropout: () -> Unit,
@@ -57,7 +59,7 @@ class DemoModeController(
     private val wallClockNowMs: () -> Long = System::currentTimeMillis,
     private val onUpdate: (DemoDashboardState?) -> Unit,
 ) : Closeable {
-    private data class DropoutWindow(val startMs: ULong, val endMs: ULong)
+    internal data class DropoutWindow(val startMs: ULong, val endMs: ULong)
 
     internal var drive: PhoneDriveSession? = null
         private set
@@ -78,6 +80,8 @@ class DemoModeController(
     fun currentElapsedMs(): ULong = elapsedMs
 
     fun currentState(): DemoDashboardState? = latestState
+
+    internal fun activeDropoutWindow(): DropoutWindow? = dropoutWindow
 
     fun sessionState(): CutoutSessionStateHandle? = fakeDevice?.sessionState()
 
@@ -162,6 +166,21 @@ class DemoModeController(
         device.injectDropout(startMs, durationMs)
         dropoutWindow = DropoutWindow(startMs, startMs + durationMs)
         stepBy(DROPOUT_IMMEDIATE_ADVANCE_MS)
+    }
+
+    /** Restores an already-running outage without advancing the saved demo clock. */
+    internal fun restoreDropout(window: DropoutWindow) {
+        val device = fakeDevice ?: return
+        if (window.endMs <= window.startMs) return
+        device.injectDropout(window.startMs, window.endMs - window.startMs)
+        dropoutWindow = window
+        publishAt(device, elapsedMs)
+    }
+
+    /** Restores a saved lost state if an older bundle has no recorded window. */
+    internal fun restoreDropoutAtCurrentTime() {
+        val startMs = elapsedMs
+        restoreDropout(DropoutWindow(startMs, startMs + DEFAULT_DROPOUT_DURATION_MS))
     }
 
     fun submitSetting(
@@ -389,6 +408,7 @@ class DemoModeController(
             diagnostics = step.diagnostics,
             drivetrainDraft = drivetrainDraft,
             phoneDrive = phoneDriveSnapshot,
+            monotonicNowMs = device.monotonicMs(),
             inDropout = inDropout,
             parked = device.isParked(),
             onTriggerDropout = { triggerDropout() },

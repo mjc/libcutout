@@ -149,7 +149,7 @@ open class RideDashboardProjectionTest {
     }
 
     @Test
-    fun vescBalanceInstrumentsRequireRefloatEvidenceRegardlessOfPhysicalKind() = withActivity { activity ->
+    fun vescLayoutFollowsRustVehicleKindAndRequiresRefloatForDedicatedPanel() = withActivity { activity ->
         val replay = productionReplayPresentation().withVesc(
             footpad = MobileFootpadTelemetryDto(1u, MobileFootpadContactState.BOTH, null, null),
         )
@@ -159,7 +159,6 @@ open class RideDashboardProjectionTest {
             val context = activity.createConfigurationContext(
                 Configuration(activity.resources.configuration).apply { this.fontScale = fontScale },
             )
-            val ui = CutoutUi(context)
             val ride = RideDashboardView(context, {}, {})
             activity.setContentView(ride)
             ride.render(replay)
@@ -167,29 +166,26 @@ open class RideDashboardProjectionTest {
             check(children(ride).any { it.tag == "vesc.ride.footpad" }) {
                 "Validated Refloat lost its existing balance surface at font scale $fontScale"
             }
-            val balanceLabels = setOf(
-                context.getString(lol.cutout.R.string.pwm_headroom),
-                ui.label("vesc.duty_headroom.label"),
-                ui.label("vesc.metric.board_angle"),
-                ui.label("footpad.title"),
-            )
-            val balanceTags = setOf(
-                "euc.ride.headroom", "vesc.ride.footpad", "ride.accessible.metric.headroom",
-            )
             for (kind in MobileVehicleKindDto.entries) {
                 for (application in listOf(null, MobileVescApplicationDiscoveryDto.PENDING, MobileVescApplicationDiscoveryDto.ABSENT)) {
                     ride.render(replay.copy(session = session.copy(identity = identity.copy(
                         vehicleKind = kind, vescApplication = application,
                     ))))
                     layout(ride, 1080, 1920)
-                    check(children(ride).none { view -> balanceTags.any { tag -> view.tag == tag } }) {
-                        "$kind/$application exposed a balance instrument at font scale $fontScale"
+                    check(children(ride).none { it.tag == "vesc.ride.footpad" }) {
+                        "$kind/$application exposed the Refloat-specific footpad panel at font scale $fontScale"
                     }
-                    check(children(ride).filterIsInstance<TextView>().none { it.text.toString() in balanceLabels }) {
-                        "$kind/$application exposed a balance label at font scale $fontScale"
+                    if (kind == MobileVehicleKindDto.ONEWHEEL || kind == MobileVehicleKindDto.ELECTRIC_UNICYCLE) {
+                        check(tagged<View>(ride, "euc.ride.headroom").visibility == View.VISIBLE) {
+                            "$kind/$application did not use the resolved Rust Balance headroom layout"
+                        }
+                    } else {
+                        check(children(ride).none { it.tag == "euc.ride.headroom" }) {
+                            "$kind/$application exposed headroom outside the resolved Balance layout"
+                        }
                     }
                     check(tagged<TextView>(ride, "ride.hero.speed").text.toString() == speed) {
-                        "Suppressing unsupported balance instruments discarded reported speed"
+                        "Changing the resolved Balance layout discarded reported speed"
                     }
                 }
             }
@@ -238,6 +234,30 @@ open class RideDashboardProjectionTest {
         ride.render(warningWins)
         check(hasLocalizedText(ride, ui, activity, "vesc.warning.current"))
         check(!hasText(ride, localized(ui, activity, "vesc.stop.pitch")))
+    }
+
+    @Test
+    fun verifiedStandardVescWithAbsentApplicationShowsConfirmedFaultWarning() = withActivity { activity ->
+        val replay = productionReplayPresentation().withStandardVesc()
+        val session = checkNotNull(replay.session)
+        check(session.connection.readiness == MobileConnectionReadinessDto.VERIFIED)
+        check(session.identity?.vescApplication == MobileVescApplicationDiscoveryDto.ABSENT)
+
+        val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong())
+        val telemetry = checkNotNull(replay.telemetry).copy(
+            atMs = now,
+            operatingState = RideOperatingState.RIDING,
+            vescWarning = MobileVescRideWarningDto.LOW_VOLTAGE,
+            vescStopReason = MobileVescRideStopReasonDto.NONE,
+        )
+        val ride = RideDashboardView(activity, {}, {})
+        val ui = CutoutUi(activity)
+        activity.setContentView(ride)
+        ride.render(replay.copy(telemetry = telemetry))
+
+        check(hasLocalizedText(ride, ui, activity, "vesc.warning.low_voltage")) {
+            "Verified standard VESC with absent application discovery suppressed its confirmed low-voltage warning"
+        }
     }
 
     @Test
@@ -458,20 +478,130 @@ open class RideDashboardProjectionTest {
     }
 
     @Test
-    fun genericVescAndPendingApplicationNeverAcquireRefloatInstrumentsFromVehicleClass() = withActivity { activity ->
+    fun userClassifiedStandardVescUsesRustBalanceLayoutAndFreshPwmHeadroom() = withActivity { activity ->
+        val replay = productionReplayPresentation().withStandardVesc()
+        val session = checkNotNull(replay.session)
+        val identity = checkNotNull(session.identity)
+        val telemetry = checkNotNull(replay.telemetry)
+        checkNotNull(telemetry.pwm) { "Production replay needs a PWM sample for the headroom regression" }
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val freshTelemetry = telemetry.copy(
+            atMs = MobileMonotonicMillisDto(nowMs),
+            pwmObservedAtMs = MobileMonotonicMillisDto(nowMs),
+        )
+        val ride = RideDashboardView(activity, {}, {})
+        activity.setContentView(ride)
+
+        for (kind in listOf(MobileVehicleKindDto.ONEWHEEL, MobileVehicleKindDto.ELECTRIC_UNICYCLE)) {
+            ride.render(replay.copy(
+                session = session.copy(identity = identity.copy(
+                    vehicleKind = kind,
+                    classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+                    classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                )),
+                telemetry = freshTelemetry,
+            ))
+            layout(ride, 1080, 2200)
+
+            val gauge = tagged<View>(ride, "euc.ride.headroom")
+            check(gauge.visibility == View.VISIBLE) {
+                "User-classified standard VESC $kind did not follow the Rust Balance layout"
+            }
+            check(gauge.contentDescription?.toString()?.contains("%") == true) {
+                "User-classified standard VESC $kind did not show its fresh PWM headroom"
+            }
+            val headroom = detailValue(ride, activity.getString(lol.cutout.R.string.pwm_headroom))
+            check(headroom != null && headroom != activity.getString(lol.cutout.R.string.unavailable) && headroom != "--") {
+                "User-classified standard VESC $kind did not expose the current PWM metric"
+            }
+        }
+    }
+
+    @Test
+    fun horizonBackdropAccessibilityReportsContactAndQualifiedAdcChannels() = withActivity { activity ->
+        val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        val footpad = MobileFootpadTelemetryDto(
+            state = 3u,
+            contactState = MobileFootpadContactState.BOTH,
+            adc1Milliunits = 0,
+            adc2Milliunits = 2_000,
+            adc1ScaleMaxMilliunits = 3_000u.toUShort(),
+            adc2ScaleMaxMilliunits = 8_000u.toUShort(),
+        )
+        val replay = productionReplayPresentation().withVesc(footpad = footpad)
+        val session = checkNotNull(replay.session)
+        val telemetry = checkNotNull(replay.telemetry).copy(
+            atMs = MobileMonotonicMillisDto(nowMs),
+            footpad = footpad,
+            footpadContactObservedAtMs = null,
+            footpadAdc1ObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            footpadAdc2ObservedAtMs = MobileMonotonicMillisDto(nowMs),
+        )
+        val ride = RideDashboardView(activity, {}, {})
+        activity.setContentView(ride)
+        ride.render(replay.copy(session = session, telemetry = telemetry))
+        layout(ride, 1080, 2200)
+
+        val backdrop = tagged<View>(ride, "ride.horizon.backdrop")
+        val semantics = checkNotNull(backdrop.contentDescription).toString()
+        check(semantics.contains(activity.getString(lol.cutout.R.string.ride_footpad_contact_unavailable))) {
+            "Unknown aggregate contact was not exposed as unavailable: $semantics"
+        }
+        check(semantics.contains(activity.getString(lol.cutout.R.string.ride_footpad_channel_zero))) {
+            "A valid zero left ADC signal was not distinguished from unavailable: $semantics"
+        }
+        check(semantics.contains(activity.getString(lol.cutout.R.string.ride_footpad_channel_percent, 25, 0))) {
+            "The right ADC signal did not use its trusted scale in the accessible summary: $semantics"
+        }
+        check(!semantics.contains("volt", ignoreCase = true) && !semantics.contains("force", ignoreCase = true)) {
+            "Raw ADC signal must not be described as calibrated force or voltage: $semantics"
+        }
+
+        val rightUnavailable = telemetry.copy(
+            footpad = footpad.copy(adc2Milliunits = null, adc2ScaleMaxMilliunits = null),
+            footpadAdc2ObservedAtMs = null,
+        )
+        ride.render(replay.copy(session = session, telemetry = rightUnavailable))
+        layout(ride, 1080, 2200)
+        val unavailableSemantics = checkNotNull(backdrop.contentDescription).toString()
+        check(unavailableSemantics.contains(activity.getString(lol.cutout.R.string.ride_footpad_channel_unavailable))) {
+            "A missing right ADC sample was not reported as unavailable: $unavailableSemantics"
+        }
+    }
+
+    @Test
+    fun standardVescFollowsResolvedBalanceLayoutWithoutInferringRefloatApplication() = withActivity { activity ->
         val ride = RideDashboardView(activity, {}, {})
         activity.setContentView(ride)
         val replay = productionReplayPresentation().withStandardVesc()
         val session = checkNotNull(replay.session)
         val identity = checkNotNull(session.identity)
-        for (kind in listOf(MobileVehicleKindDto.UNKNOWN, MobileVehicleKindDto.ESKATE, MobileVehicleKindDto.ONEWHEEL, MobileVehicleKindDto.ELECTRIC_UNICYCLE)) {
+        for (kind in listOf(MobileVehicleKindDto.UNKNOWN, MobileVehicleKindDto.ESKATE)) {
             for (application in listOf(null, MobileVescApplicationDiscoveryDto.PENDING, MobileVescApplicationDiscoveryDto.ABSENT)) {
                 ride.render(replay.copy(session = session.copy(identity = identity.copy(
                     vehicleKind = kind, vescApplication = application))))
                 assertNoBalanceInstruments(ride, CutoutUi(activity))
             }
         }
-        // Refloat is the explicit shared application fact that permits its native surface.
+
+        for (kind in listOf(MobileVehicleKindDto.ONEWHEEL, MobileVehicleKindDto.ELECTRIC_UNICYCLE)) {
+            for (application in listOf(null, MobileVescApplicationDiscoveryDto.PENDING, MobileVescApplicationDiscoveryDto.ABSENT)) {
+                ride.render(replay.copy(session = session.copy(identity = identity.copy(
+                    vehicleKind = kind,
+                    classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+                    classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+                    vescApplication = application,
+                ))))
+                check(tagged<View>(ride, "euc.ride.headroom").visibility == View.VISIBLE) {
+                    "$kind should keep the Balance headroom selected by Rust for a standard VESC"
+                }
+                check(children(ride).none { it.tag == "vesc.ride.footpad" }) {
+                    "$kind inferred the Refloat-specific VESC footpad panel from vehicle class"
+                }
+            }
+        }
+
+        // Refloat remains the explicit application fact for its dedicated VESC panel.
         ride.render(replay.withVesc())
         check(children(ride).any { it.tag == "vesc.ride.footpad" })
     }
@@ -696,14 +826,19 @@ open class RideDashboardProjectionTest {
             vescApplicationQuery = null,
             model = null,
         )
+        val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong())
         return copy(
             session = session.copy(identity = identity),
             telemetry = checkNotNull(telemetry).copy(
+                atMs = now,
                 operatingState = operatingState,
                 vescOperatingMode = mode,
                 vescWarning = warning,
                 vescStopReason = stopReason,
                 footpad = footpad,
+                footpadContactObservedAtMs = footpad?.contactState?.let { now },
+                footpadAdc1ObservedAtMs = footpad?.adc1Milliunits?.let { now },
+                footpadAdc2ObservedAtMs = footpad?.adc2Milliunits?.let { now },
             ),
         )
     }

@@ -1,0 +1,140 @@
+package lol.cutout.local
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.view.View
+import android.widget.Switch
+import lol.cutout.DemoModeController
+import lol.cutout.MainActivity
+import lol.cutout.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowLooper
+import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LocalRideDisplayPreviewLifecycleTest {
+    @Test
+    fun savingAndResumingKeepsPreviewAndRecreationRestoresItsDraft() {
+        var host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            var activity = host.get()
+            activity.startDemoMode(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE)
+            shadowOf(activity.mainLooper).idle()
+
+            val root = activity.window.decorView
+            assertTrue(checkNotNull(root.findViewWithTag<View>("navigation.${R.string.configuration}")).performClick())
+            shadowOf(activity.mainLooper).idle()
+            assertTrue(checkNotNull(root.findViewWithTag<View>("settings.open-ride-display")).performClick())
+            shadowOf(activity.mainLooper).idle()
+
+            val settings = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            val settingsView = checkNotNull(settings.window?.decorView)
+            val metricUnits = checkNotNull(settingsView.findViewWithTag<Switch>("ride.display.metric_units"))
+            metricUnits.isChecked = true
+            val previewButton = settings.getButton(AlertDialog.BUTTON_POSITIVE)
+            assertTrue(previewButton.isEnabled)
+            previewButton.performClick()
+            assertFalse(settings.isShowing)
+
+            val demo = activity.demoControllerForTest()
+            demo.pauseTicker()
+            demo.triggerDropout()
+            val savedDemoElapsedMs = demo.currentElapsedMs()
+            assertTrue(checkNotNull(demo.currentState()).inDropout)
+
+            fun previewCloseButton(currentActivity: MainActivity): View = checkNotNull(
+                currentActivity.window.decorView.findViewWithTag("ride.display.preview.close"),
+            )
+
+            assertTrue(previewCloseButton(activity).isShown)
+            assertTrue(activity.demoControllerForTest().isActive)
+
+            val savedState = android.os.Bundle()
+            host.saveInstanceState(savedState)
+            assertTrue(savedState.getBoolean("ride-display-preview.present"))
+            assertTrue("Saving instance state should keep the active preview", previewCloseButton(activity).isShown)
+            assertTrue("Saving instance state should keep the demo session", activity.demoControllerForTest().isActive)
+
+            host.pause().stop()
+            host.start().resume()
+            activity.demoControllerForTest().pauseTicker()
+            ShadowLooper.idleMainLooper()
+            assertTrue("Resuming the same Activity should preserve the preview", previewCloseButton(activity).isShown)
+
+            val elapsedBeforeRecreation = activity.demoControllerForTest().currentElapsedMs()
+            host = host.recreate()
+            activity = host.get()
+            activity.demoControllerForTest().pauseTicker()
+            ShadowLooper.idleMainLooper()
+            assertTrue("Recreation should restore the demo session", activity.demoControllerForTest().isActive)
+            val elapsedAfterRecreation = activity.demoControllerForTest().currentElapsedMs()
+            assertTrue("Recreation should not move the demo clock backwards", elapsedAfterRecreation >= elapsedBeforeRecreation)
+            assertTrue(
+                "Activity startup may deliver one normal demo tick, but must not advance the restored clock by a dropout window",
+                elapsedAfterRecreation - elapsedBeforeRecreation <= DemoModeController.DEFAULT_TICK_INTERVAL_MS.toULong(),
+            )
+            assertTrue("The saved dropout state should not have jumped by a dropout window", elapsedAfterRecreation - savedDemoElapsedMs < 2_500UL)
+            assertTrue(checkNotNull(activity.demoControllerForTest().currentState()).inDropout)
+            assertNull(
+                "The recreated Activity should return to the settings editor",
+                activity.window.decorView.findViewWithTag<View>("ride.display.preview.close"),
+            )
+
+            val restoredSettings = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            assertTrue(restoredSettings.isShowing)
+            val restoredMetricUnits = checkNotNull(
+                restoredSettings.window?.decorView?.findViewWithTag<Switch>("ride.display.metric_units"),
+            )
+            assertTrue("The unsaved display draft should survive recreation", restoredMetricUnits.isChecked)
+        } finally {
+            host.pause().stop().destroy()
+            ShadowLooper.idleMainLooper()
+        }
+    }
+
+    @Test
+    fun restoringDropoutDoesNotAdvanceTheSavedDemoClock() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = host.get()
+        val original = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        val restored = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            original.start(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD)
+            original.pauseTicker()
+            original.stepTo(10_000uL)
+            original.triggerDropout(8_000uL)
+            val savedElapsedMs = original.currentElapsedMs()
+            val window = checkNotNull(original.activeDropoutWindow())
+            assertTrue(checkNotNull(original.currentState()).inDropout)
+
+            restored.start(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD)
+            restored.pauseTicker()
+            restored.stepTo(savedElapsedMs)
+            val elapsedBeforeRestore = restored.currentElapsedMs()
+            restored.restoreDropout(window)
+
+            assertEquals(elapsedBeforeRestore, restored.currentElapsedMs())
+            assertEquals(savedElapsedMs, checkNotNull(restored.currentState()).frame.elapsedMs.toULong())
+            assertEquals(window, restored.activeDropoutWindow())
+            assertTrue(checkNotNull(restored.currentState()).inDropout)
+        } finally {
+            original.close()
+            restored.close()
+            host.pause().stop().destroy()
+            shadowOf(activity.mainLooper).idle()
+        }
+    }
+}

@@ -43,9 +43,18 @@ object RideDisplaySettingsDialog {
         deviceIdentity: String,
         vehicleKind: MobileVehicleKindDto,
         initialPreferences: MobileRideDisplayPreferencesDto? = null,
+        originalPreferences: MobileRideDisplayPreferencesDto? = null,
+        initialScenePreferences: MobileHorizonScenePreferencesDto? = null,
+        originalScenePreferences: MobileHorizonScenePreferencesDto? = null,
         persistChanges: Boolean = true,
         onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
         onScenePreferencesSaved: (MobileHorizonScenePreferencesDto) -> Unit = {},
+        onPreviewRide: ((
+            MobileRideDisplayPreferencesDto,
+            MobileHorizonScenePreferencesDto,
+            MobileRideDisplayPreferencesDto,
+            MobileHorizonScenePreferencesDto,
+        ) -> Boolean)? = null,
     ): AlertDialog {
         val session = DialogSession(
             context = context,
@@ -53,12 +62,24 @@ object RideDisplaySettingsDialog {
             normalizedIdentity = deviceIdentity.ifBlank { DEFAULT_DEVICE_IDENTITY },
             vehicleKind = vehicleKind,
             initialPreferences = initialPreferences,
+            initialOriginalPreferences = originalPreferences,
+            initialScenePreferences = initialScenePreferences,
+            initialOriginalScenePreferences = originalScenePreferences,
             persistChanges = persistChanges,
             onPreferencesSaved = onPreferencesSaved,
             onScenePreferencesSaved = onScenePreferencesSaved,
+            onPreviewRide = onPreviewRide,
         )
         return session.show()
     }
+
+    internal fun rideDisplaySettingsActionEnabled(
+        hasPreviewHandler: Boolean,
+        readyToEdit: Boolean,
+        sceneReady: Boolean,
+        saving: Boolean,
+        originalPreferencesKnown: Boolean,
+    ): Boolean = readyToEdit && sceneReady && !saving && (!hasPreviewHandler || originalPreferencesKnown)
 
     private class FaceRowBinding(
         val container: LinearLayout,
@@ -111,13 +132,24 @@ object RideDisplaySettingsDialog {
         private val normalizedIdentity: String,
         private val vehicleKind: MobileVehicleKindDto,
         private val initialPreferences: MobileRideDisplayPreferencesDto?,
+        initialOriginalPreferences: MobileRideDisplayPreferencesDto?,
+        private val initialScenePreferences: MobileHorizonScenePreferencesDto?,
+        initialOriginalScenePreferences: MobileHorizonScenePreferencesDto?,
         private val persistChanges: Boolean,
         private val onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
         private val onScenePreferencesSaved: (MobileHorizonScenePreferencesDto) -> Unit,
+        private val onPreviewRide: ((
+            MobileRideDisplayPreferencesDto,
+            MobileHorizonScenePreferencesDto,
+            MobileRideDisplayPreferencesDto,
+            MobileHorizonScenePreferencesDto,
+        ) -> Boolean)?,
     ) {
         private val ui = CutoutUi(context)
         private var draft: MobileRideDisplayPreferencesDto =
             initialPreferences ?: mobileDefaultRideDisplayPreferences(vehicleKind)
+        private var originalPreferences: MobileRideDisplayPreferencesDto = initialOriginalPreferences ?: draft
+        private var originalPreferencesKnown = initialOriginalPreferences != null || initialPreferences != null
         private var dismissed = false
         private var saving = false
         private var readyToEdit = initialPreferences != null
@@ -126,12 +158,14 @@ object RideDisplaySettingsDialog {
         private val loadFailed: Boolean get() = prefsLoadFailed || sceneLoadFailed
         private var loadGeneration = 0
         private var binding = false
-        private var sceneReady = false
-        private var sceneDraft = MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.SUMMER, MobileHorizonSkyTimeDto.SUNSET)
-        private var originalScenePreferences = sceneDraft
+        private var sceneDraft = initialScenePreferences
+            ?: MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.SUMMER, MobileHorizonSkyTimeDto.SUNSET)
+        private var originalScenePreferences = initialOriginalScenePreferences ?: sceneDraft
+        private var sceneReady = initialScenePreferences != null
         private var previewSwatch: HorizonPreviewSwatch? = null
         private var previewSpeed: TextView? = null
         private var activeDialog: AlertDialog? = null
+        private var previewButton: Button? = null
 
         private val root = ui.column().apply {
             setBackgroundColor(HorizonChromeColors.CANVAS)
@@ -375,6 +409,17 @@ object RideDisplaySettingsDialog {
                     topMargin = ui.dp(14)
                 },
             )
+            val saveAction = horizonSecondaryButton(
+                context.getString(R.string.ride_display_save),
+                "ride.display.save",
+            ) { activeDialog?.let(::save) }
+            saveButton = saveAction
+            body.addView(
+                saveAction,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = ui.dp(8)
+                },
+            )
         }
 
         private fun <T : Enum<T>> buildChipStripRow(
@@ -471,6 +516,7 @@ object RideDisplaySettingsDialog {
                 HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
                 val negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
                 val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                previewButton = positive
                 (positive?.parent as? View)?.setBackgroundColor(HorizonChromeColors.CANVAS)
                 ((positive?.parent as? View)?.parent as? View)?.setBackgroundColor(HorizonChromeColors.CANVAS)
                 negative?.apply {
@@ -487,24 +533,34 @@ object RideDisplaySettingsDialog {
                     setTextColor(HorizonChromeColors.BANNER_INK)
                     background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.PEACH, 12f)
                     setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(10))
-                    tag = "ride.display.save"
-                    isEnabled = readyToEdit && sceneReady && !saving
-                    setOnClickListener { save(dialog) }
+                    tag = "ride.display.preview"
+                    isEnabled = RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
+                        hasPreviewHandler = onPreviewRide != null,
+                        readyToEdit = readyToEdit,
+                        sceneReady = sceneReady,
+                        saving = saving,
+                        originalPreferencesKnown = originalPreferencesKnown,
+                    )
+                    setOnClickListener { preview(dialog) }
                 }
-                saveButton = positive
             }
             dialog.show()
 
             if (initialPreferences == null) {
                 startLoad()
             }
-            startLoadScene()
+            if (initialScenePreferences == null) {
+                startLoadScene()
+            } else {
+                previewSwatch?.setScene(sceneDraft.season, sceneDraft.skyTime)
+                previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
+            }
             return dialog
         }
 
         private fun retryLoad() {
             if (saving) return
-            if (initialPreferences == null && !readyToEdit) {
+            if (initialPreferences == null && prefsLoadFailed && !originalPreferencesKnown) {
                 startLoad()
             }
             if (!sceneReady) {
@@ -545,8 +601,8 @@ object RideDisplaySettingsDialog {
             if (saving) return
             loadGeneration += 1
             readyToEdit = true
-            prefsLoadFailed = false
-            if (!sceneLoadFailed) {
+            if (originalPreferencesKnown) prefsLoadFailed = false
+            if (!loadFailed) {
                 statusMessage.visibility = View.GONE
             }
             draft = mobileDefaultRideDisplayPreferences(vehicleKind)
@@ -556,6 +612,7 @@ object RideDisplaySettingsDialog {
         private fun startLoad() {
             loadGeneration += 1
             val currentGen = loadGeneration
+            val replaceDraftOnSuccess = !readyToEdit
             readyToEdit = false
             prefsLoadFailed = false
             if (!sceneLoadFailed) {
@@ -567,7 +624,9 @@ object RideDisplaySettingsDialog {
             }) { result ->
                 if (dismissed || currentGen != loadGeneration) return@withDatabase
                 result.onSuccess { loaded ->
-                    draft = loaded
+                    if (replaceDraftOnSuccess) draft = loaded
+                    originalPreferences = loaded
+                    originalPreferencesKnown = true
                     readyToEdit = true
                     prefsLoadFailed = false
                     if (!sceneLoadFailed) {
@@ -618,6 +677,35 @@ object RideDisplaySettingsDialog {
                 }.onFailure {
                     failSave()
                 }
+            }
+        }
+
+        private fun preview(dialog: AlertDialog) {
+            if (dismissed || !RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
+                    hasPreviewHandler = onPreviewRide != null,
+                    readyToEdit = readyToEdit,
+                    sceneReady = sceneReady,
+                    saving = saving,
+                    originalPreferencesKnown = originalPreferencesKnown,
+                )
+            ) return
+            val preview = onPreviewRide
+            if (preview == null) {
+                save(dialog)
+                return
+            }
+            val accepted = preview(
+                mobileNormalizeRideDisplayPreferences(draft),
+                sceneDraft,
+                originalPreferences,
+                originalScenePreferences,
+            )
+            if (accepted) {
+                dialog.dismiss()
+            } else {
+                statusMessage.text = context.getString(R.string.settings_stale_attempt)
+                statusMessage.visibility = View.VISIBLE
+                refreshUi()
             }
         }
 
@@ -687,6 +775,15 @@ object RideDisplaySettingsDialog {
             metricUnitsSwitch.isChecked = draft.useMetricUnits
             metricUnitsSwitch.isEnabled = interactive
             refreshPreviewSpeed()
+            val positiveActionEnabled = RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
+                hasPreviewHandler = onPreviewRide != null,
+                readyToEdit = readyToEdit,
+                sceneReady = sceneReady,
+                saving = saving,
+                originalPreferencesKnown = originalPreferencesKnown,
+            )
+            previewButton?.isEnabled = positiveActionEnabled
+            previewButton?.alpha = if (positiveActionEnabled) 1f else 0.45f
             saveButton?.isEnabled = interactive
             saveButton?.alpha = if (interactive) 1f else 0.45f
             resetButton.isEnabled = !saving && (readyToEdit || loadFailed)

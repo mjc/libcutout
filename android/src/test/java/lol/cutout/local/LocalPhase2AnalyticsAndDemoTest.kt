@@ -20,6 +20,7 @@ import lol.cutout.CutoutUi
 import lol.cutout.DemoModeController
 import lol.cutout.HorizonPowerFlowView
 import lol.cutout.HorizonTokens
+import lol.cutout.HorizonBackdropDrawable
 import lol.cutout.MainActivity
 import lol.cutout.PersonalRecordChipsView
 import lol.cutout.R
@@ -64,6 +65,8 @@ import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoordinateDto
 import uniffi.cutout_mobile_ffi.MobileSettingIdDto
 import uniffi.cutout_mobile_ffi.MobileSettingStatusDto
@@ -854,20 +857,9 @@ class LocalPhase2AnalyticsAndDemoTest {
             demo.start(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD)
             demo.pauseTicker()
 
-            // Align Robolectric's clock with the fake device's monotonic base, then move both
-            // in lockstep so ingested samples stay fresh at every step.
-            val firstTelemetry = checkNotNull(demo.currentState()?.presentation?.telemetry)
-            val deviceNowMs = firstTelemetry.atMs?.milliseconds
-                ?: firstTelemetry.speedObservedAtMs?.milliseconds
-                ?: error("Demo telemetry has no observation timestamp")
-            val shadowNowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
-            if (deviceNowMs > shadowNowMs) {
-                ShadowSystemClock.advanceBy(Duration.ofMillis((deviceNowMs - shadowNowMs).toLong()))
-            }
+            val phoneNowBeforeSimulation = SystemClock.elapsedRealtime()
 
             fun advanceTo(targetMs: ULong) {
-                val deltaMs = targetMs - demo.currentElapsedMs()
-                ShadowSystemClock.advanceBy(Duration.ofMillis(deltaMs.toLong()))
                 demo.stepTo(targetMs)
                 ride.renderDemo(checkNotNull(demo.currentState()))
             }
@@ -888,6 +880,10 @@ class LocalPhase2AnalyticsAndDemoTest {
             }
 
             advanceTo(10_000uL)
+            assertTrue(
+                "Expected demo time to advance without advancing phone time",
+                checkNotNull(demo.currentState()).monotonicNowMs > phoneNowBeforeSimulation.toULong(),
+            )
             assertSpeedMoving()
             assertEquals(MobileHorizonPowerFlowStateDto.DRAW, powerState())
             val firstDraw = powerFlow().contentDescription?.toString().orEmpty()
@@ -915,24 +911,64 @@ class LocalPhase2AnalyticsAndDemoTest {
 
             // Bounded dropout/recovery: extend the window past the 5 s freshness bound so the
             // live marker and trail clear, then recover on the next ingested frame.
-            ShadowSystemClock.advanceBy(Duration.ofMillis(2_500))
             demo.triggerDropout(8_000uL)
             ride.renderDemo(checkNotNull(demo.currentState()))
             assertTrue(checkNotNull(demo.currentState()).inDropout)
-            ShadowSystemClock.advanceBy(Duration.ofMillis(4_000))
             demo.stepBy(4_000uL)
             ride.renderDemo(checkNotNull(demo.currentState()))
             assertTrue(checkNotNull(demo.currentState()).inDropout)
             assertEquals(MobileHorizonPowerFlowStateDto.UNAVAILABLE, powerState())
-            assertEquals("Power, —", powerFlow().contentDescription?.toString())
+            assertEquals("Power, —, Signal lost", powerFlow().contentDescription?.toString())
 
-            ShadowSystemClock.advanceBy(Duration.ofMillis(2_000))
+            // Lost connection must not leave stale measured zero on the flow rail or in a11y.
+            val unavailableProjection = checkNotNull(
+                privateField<MobileHorizonPowerFlowDto?>(powerFlow(), "projection"),
+            )
+            powerFlow().update(unavailableProjection, "0 W", signalLost = true)
+            assertEquals("Power, —, Signal lost", powerFlow().contentDescription?.toString())
+
             demo.stepBy(2_000uL)
             ride.renderDemo(checkNotNull(demo.currentState()))
             assertFalse(checkNotNull(demo.currentState()).inDropout)
             assertEquals(MobileHorizonPowerFlowStateDto.DRAW, powerState())
             assertTrue(powerFlow().contentDescription.toString().startsWith("Power →, "))
             assertSpeedMoving()
+        } finally {
+            demo.close()
+            (ride.parent as? ViewGroup)?.removeView(ride)
+            shadowOf(activity.mainLooper).idle()
+            activityController.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun balanceBoardDemoFootpadRidgeUsesSimulatorClockWhenPhoneTimeAdvancesSeparately() {
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val ride = RideDashboardView(activity, {}, {})
+        val demo = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            activity.setContentView(ride)
+            activityController.visible()
+            layoutAtPhoneSize(activity, ride)
+            demo.start(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD)
+            demo.pauseTicker()
+
+            demo.stepTo(10_000uL)
+            val state = checkNotNull(demo.currentState())
+            val simulationNowMs = state.monotonicNowMs
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(15))
+            assertEquals(simulationNowMs, checkNotNull(demo.currentState()).monotonicNowMs)
+
+            ride.renderDemo(state)
+            layoutAtPhoneSize(activity, ride)
+            val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
+            val ridge = checkNotNull(privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge"))
+            assertEquals(MobileHorizonFootpadRidgeModeDto.ANALOG, ridge.mode)
+            assertTrue(ridge.leftContact)
+            assertTrue(ridge.rightContact)
+            assertTrue(ridge.leftGlowPermille > 0.toUShort())
+            assertTrue(ridge.rightGlowPermille > 0.toUShort())
         } finally {
             demo.close()
             (ride.parent as? ViewGroup)?.removeView(ride)
