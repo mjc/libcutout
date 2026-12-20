@@ -1007,7 +1007,8 @@ struct VescRideRouteView: View {
     @State private var showsVehicleKindChoice = false
 
     private var previewSafeDrivetrainEditor: (() -> VescDrivetrainEditor?)? {
-        isPreview ? nil : model.makeVescDrivetrainEditor
+        guard !isPreview else { return nil }
+        return { model.makeVescDrivetrainEditor() }
     }
 
     private var previewSafeConnectionToken: (@MainActor () -> ConnectionAttemptToken?)? {
