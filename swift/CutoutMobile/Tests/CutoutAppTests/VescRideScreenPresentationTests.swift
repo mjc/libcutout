@@ -180,12 +180,12 @@ final class VescRideScreenPresentationTests: XCTestCase {
     func testHorizonVehicleContextUsesOnlyFreshVehicleSpecificEvidence() {
         let now = MonotonicMilliseconds(10_000)
         let telemetry = TelemetrySnapshot(
+            ebikeAssistLevel: 2,
+            ebikeAssistLevelObservedAt: now,
             controllerTemperature: Temperature(value: 41_000),
             controllerTemperatureObservedAt: now,
             motorTemperature: Temperature(value: 62_000),
-            motorTemperatureObservedAt: now,
-            ebikeAssistLevel: 2,
-            ebikeAssistLevelObservedAt: now
+            motorTemperatureObservedAt: now
         )
 
         XCTAssertEqual(
@@ -215,10 +215,10 @@ final class VescRideScreenPresentationTests: XCTestCase {
     func testHorizonVehicleContextOmitsMissingOrStaleReadings() {
         let now = MonotonicMilliseconds(10_000)
         let stale = TelemetrySnapshot(
-            controllerTemperature: Temperature(value: 41_000),
-            controllerTemperatureObservedAt: MonotonicMilliseconds(1_000),
             ebikeAssistLevel: 2,
-            ebikeAssistLevelObservedAt: MonotonicMilliseconds(1_000)
+            ebikeAssistLevelObservedAt: MonotonicMilliseconds(1_000),
+            controllerTemperature: Temperature(value: 41_000),
+            controllerTemperatureObservedAt: MonotonicMilliseconds(1_000)
         )
 
         XCTAssertNil(

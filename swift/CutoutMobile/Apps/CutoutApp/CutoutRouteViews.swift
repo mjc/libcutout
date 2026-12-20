@@ -460,7 +460,7 @@ enum HorizonRideRouteProjection {
         now: MonotonicMilliseconds
     ) -> Bool {
         guard aggregateIsFresh, speed != nil else { return false }
-        guard let observedAt else { return true }
+        guard let observedAt else { return false }
         return RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
     }
 }

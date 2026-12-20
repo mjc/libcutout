@@ -5733,6 +5733,17 @@ extension CutoutAppModelTests {
             HorizonRideRouteProjection.eucSpeedAvailable(
                 state: eucState, aggregateIsFresh: true, now: now))
 
+        let untimestampedTelemetry = TelemetrySnapshot(at: now, speed: Speed(value: 4_500))
+        let untimestampedEucState = EucRideScreenState(
+            phase: .live,
+            displayState: RideDisplayState(telemetry: untimestampedTelemetry, lastUpdate: now)
+        )
+        XCTAssertFalse(
+            HorizonRideRouteProjection.eucSpeedAvailable(
+                state: untimestampedEucState, aggregateIsFresh: true, now: now),
+            "A fresh aggregate cannot make an untimestamped speed sample fresh"
+        )
+
         let vescSnapshot = VescRideSnapshot(
             title: "VESC", vehicleKind: .eskate, application: .absent,
             controllerState: .armed, boardSpeed: Speed(value: 4_500),
@@ -5743,6 +5754,18 @@ extension CutoutAppModelTests {
             HorizonRideRouteProjection.vescSpeedAvailable(
                 snapshot: vescSnapshot, telemetry: freshOtherSpeed, aggregateIsFresh: true, now: now),
             "The VESC route follows the timestamp for the speed value rendered by its snapshot"
+        )
+        let untimestampedSnapshot = VescRideSnapshot(
+            title: "VESC", vehicleKind: .eskate, application: .absent,
+            controllerState: .armed, boardSpeed: Speed(value: 4_500), lastUpdate: now)
+        XCTAssertFalse(
+            HorizonRideRouteProjection.vescSpeedAvailable(
+                snapshot: untimestampedSnapshot,
+                telemetry: freshOtherSpeed,
+                aggregateIsFresh: true,
+                now: now
+            ),
+            "The rendered snapshot's speed requires its own observation timestamp"
         )
     }
 
