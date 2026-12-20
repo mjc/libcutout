@@ -235,11 +235,12 @@ object RideDisplaySettingsDialog {
 
             body.addView(
                 buildChipStripRow(
-                    title = "Season",
+                    title = context.getString(R.string.ride_display_season),
                     stripTag = "ride.display.horizon.season",
-                    stripDescription = "Season",
+                    stripDescription = context.getString(R.string.ride_display_season),
                     items = MobileHorizonSeasonDto.entries,
                     chips = seasonChips,
+                    labelFor = ::seasonLabel,
                     accentFor = ::seasonAccent,
                     onSelect = { season -> sceneDraft = MobileHorizonScenePreferencesDto(season, sceneDraft.skyTime) },
                 ),
@@ -247,11 +248,12 @@ object RideDisplaySettingsDialog {
             )
             body.addView(
                 buildChipStripRow(
-                    title = "Sky",
+                    title = context.getString(R.string.ride_display_sky),
                     stripTag = "ride.display.horizon.sky_time",
-                    stripDescription = "Sky time",
+                    stripDescription = context.getString(R.string.ride_display_sky_time),
                     items = MobileHorizonSkyTimeDto.entries,
                     chips = skyChips,
+                    labelFor = ::skyLabel,
                     accentFor = ::skyAccent,
                     onSelect = { sky -> sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, sky) },
                 ),
@@ -423,6 +425,7 @@ object RideDisplaySettingsDialog {
             stripDescription: String,
             items: List<T>,
             chips: MutableMap<T, ChipBinding>,
+            labelFor: (T) -> String,
             accentFor: (T) -> Int,
             onSelect: (T) -> Unit,
         ): LinearLayout {
@@ -437,7 +440,7 @@ object RideDisplaySettingsDialog {
                 contentDescription = stripDescription
             }
             items.forEachIndexed { index, item ->
-                val label = item.name.lowercase().replaceFirstChar(Char::uppercase)
+                val label = labelFor(item)
                 val chip = buildPaletteChip(label, accentFor(item)) {
                     if (!readyToEdit || !sceneReady || saving) return@buildPaletteChip
                     onSelect(item)
@@ -882,6 +885,24 @@ object RideDisplaySettingsDialog {
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
             }
+        }
+
+        private fun seasonLabel(season: MobileHorizonSeasonDto): String = when (season) {
+            MobileHorizonSeasonDto.SPRING -> context.getString(R.string.ride_season_spring)
+            MobileHorizonSeasonDto.SUMMER -> context.getString(R.string.ride_season_summer)
+            MobileHorizonSeasonDto.AUTUMN -> context.getString(R.string.ride_season_autumn)
+            MobileHorizonSeasonDto.WINTER -> context.getString(R.string.ride_season_winter)
+        }
+
+        private fun skyLabel(sky: MobileHorizonSkyTimeDto): String = when (sky) {
+            MobileHorizonSkyTimeDto.DAWN -> context.getString(R.string.ride_sky_dawn)
+            MobileHorizonSkyTimeDto.SUNRISE -> context.getString(R.string.ride_sky_sunrise)
+            MobileHorizonSkyTimeDto.MORNING -> context.getString(R.string.ride_sky_morning)
+            MobileHorizonSkyTimeDto.NOON -> context.getString(R.string.ride_sky_noon)
+            MobileHorizonSkyTimeDto.AFTERNOON -> context.getString(R.string.ride_sky_afternoon)
+            MobileHorizonSkyTimeDto.SUNSET -> context.getString(R.string.ride_sky_sunset)
+            MobileHorizonSkyTimeDto.DUSK -> context.getString(R.string.ride_sky_dusk)
+            MobileHorizonSkyTimeDto.NIGHT -> context.getString(R.string.ride_sky_night)
         }
 
         private fun seasonAccent(season: MobileHorizonSeasonDto): Int = when (season) {
