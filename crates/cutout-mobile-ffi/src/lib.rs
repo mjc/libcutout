@@ -5627,6 +5627,16 @@ pub struct MobileTelemetrySnapshotDto {
     /// Protocol-decoded VESC ride warning, when the active protocol reports one.
     pub vesc_warning: Option<MobileVescRideWarningDto>,
 
+    /// Retained standard VESC controller fault code; `Some(0)` records an explicit clear.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vesc_fault_code: Option<u8>,
+
+    /// Retained raw fault byte from a Refloat realtime or compact all-data reply.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refloat_fault_code: Option<u8>,
+
     /// Protocol-decoded reason the controller stopped balancing.
     pub vesc_stop_reason: Option<MobileVescRideStopReasonDto>,
 
@@ -16762,6 +16772,8 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
                 .ebike_assist_level_observed_at_ms
                 .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             vesc_warning: snapshot.ride_warning.map(Into::into),
+            vesc_fault_code: snapshot.vesc_fault_code,
+            refloat_fault_code: snapshot.refloat_fault_code,
             vesc_stop_reason: snapshot.ride_stop_reason.map(Into::into),
             voltage: snapshot.voltage.map(Into::into),
             battery_current: snapshot.battery_current.map(Into::into),
@@ -18365,6 +18377,29 @@ mod tests {
             projection.acceleration_guidance,
             MobileRiderAccelerationGuidanceDto::ReduceAcceleration
         );
+    }
+
+    #[test]
+    fn mobile_snapshot_preserves_present_vesc_fault_code_and_unknown_value() {
+        for (raw_code, warning) in [(0, None), (42, Some(cutout_core::RideWarning::Unknown))] {
+            let mut core = cutout_core::TelemetrySnapshot::default();
+            core.apply_delta(cutout_core::TelemetryDelta {
+                vesc_fault: cutout_core::TelemetryFieldUpdate::Set(
+                    cutout_core::VescControllerFaultState { raw_code, warning },
+                ),
+                refloat_fault_code: cutout_core::TelemetryFieldUpdate::Set(69),
+                ..cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(1))
+            });
+
+            let mobile = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(core));
+
+            assert_eq!(mobile.vesc_fault_code, Some(raw_code));
+            assert_eq!(mobile.refloat_fault_code, Some(69));
+            assert_eq!(
+                mobile.vesc_warning,
+                Some(warning.map_or(MobileVescRideWarningDto::None, Into::into))
+            );
+        }
     }
 
     #[test]

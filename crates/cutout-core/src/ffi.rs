@@ -3723,6 +3723,21 @@ pub struct TelemetrySnapshotDto {
     /// Protocol-decoded ride warning.
     pub ride_warning: Option<RideWarningDto>,
 
+    /// Most recently retained standard VESC fault code; `Some(0)` is an explicit clear.
+    pub vesc_fault_code: Option<u8>,
+
+    /// Warning mapped from the retained VESC fault code, when the code is nonzero.
+    pub vesc_fault_warning: Option<RideWarningDto>,
+
+    /// Most recently retained Refloat package warning, including an explicit clear.
+    pub refloat_warning: Option<RideWarningDto>,
+
+    /// Most recently retained raw fault byte from a Refloat telemetry reply.
+    pub refloat_fault_code: Option<u8>,
+
+    /// Warning from protocols without a dedicated source field.
+    pub reported_ride_warning: Option<RideWarningDto>,
+
     /// Protocol-decoded reason the controller stopped balancing.
     pub ride_stop_reason: Option<RideStopReasonDto>,
 
@@ -3825,6 +3840,14 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
                 .ebike_assist_level_observed_at_ms()
                 .map(MonotonicMillisDto::from_core),
             ride_warning: snapshot.ride_warning.map(Into::into),
+            vesc_fault_code: snapshot.vesc_fault_state().map(|fault| fault.raw_code),
+            vesc_fault_warning: snapshot
+                .vesc_fault_state()
+                .and_then(|fault| fault.warning)
+                .map(Into::into),
+            refloat_warning: snapshot.refloat_warning_source().map(Into::into),
+            refloat_fault_code: snapshot.refloat_fault_code(),
+            reported_ride_warning: snapshot.reported_ride_warning_source().map(Into::into),
             ride_stop_reason: snapshot.ride_stop_reason.map(Into::into),
             motor_current: snapshot.motor_current.map(Into::into),
             power: snapshot.power.map(Into::into),
@@ -3925,7 +3948,7 @@ impl From<TelemetrySnapshotDto> for TelemetrySnapshot {
                 .map(MonotonicMillisDto::into_core),
         );
 
-        Self {
+        let mut snapshot = Self {
             at_ms: dto.at_ms.map(MonotonicMillisDto::into_core),
             speed_observed_at_ms: dto.speed_observed_at_ms.map(MonotonicMillisDto::into_core),
             voltage_observed_at_ms: dto
@@ -3960,7 +3983,17 @@ impl From<TelemetrySnapshotDto> for TelemetrySnapshot {
             footpad: dto.footpad.map(Into::into),
             battery_level_reported: dto.battery_level_reported.map(Into::into),
             battery_level_estimated: dto.battery_level_estimated.map(Into::into),
-        }
+        };
+        snapshot.set_vesc_fault_state(dto.vesc_fault_code.map(|raw_code| {
+            crate::VescControllerFaultState {
+                raw_code,
+                warning: dto.vesc_fault_warning.map(Into::into),
+            }
+        }));
+        snapshot.set_refloat_warning_source(dto.refloat_warning.map(Into::into));
+        snapshot.set_refloat_fault_code(dto.refloat_fault_code);
+        snapshot.set_reported_ride_warning_source(dto.reported_ride_warning.map(Into::into));
+        snapshot
     }
 }
 
@@ -4549,7 +4582,7 @@ mod tests {
             TelemetryObservationClock::EbikeAssistLevel,
             Some(MonotonicTimestamp::new(42)),
         );
-        TelemetrySnapshot {
+        let mut snapshot = TelemetrySnapshot {
             at_ms: Some(MonotonicTimestamp::new(42)),
             speed_observed_at_ms: Some(MonotonicTimestamp::new(42)),
             battery_current_observed_at_ms: None,
@@ -4564,7 +4597,7 @@ mod tests {
             operating_state: Some(RideOperatingState::Charging),
             operating_mode: Some(RideOperatingMode::Darkride),
             ebike_assist_level: Some(Measured::reported(EbikeAssistLevel::from_level(4))),
-            ride_warning: Some(RideWarning::DutyPushback),
+            ride_warning: Some(RideWarning::Unknown),
             ride_stop_reason: Some(RideStopReason::Pitch),
             motor_current: Some(Measured::reported(PhaseCurrent::from_milliamps(-1_500))),
             power: Some(Measured::calculated(Power::from_milliwatts(600_000))),
@@ -4592,7 +4625,14 @@ mod tests {
             }),
             battery_level_reported: Some(Measured::reported(BatteryLevel::from_percent(85))),
             battery_level_estimated: Some(Measured::estimated(BatteryLevel::from_percent(80))),
-        }
+        };
+        snapshot.set_vesc_fault_state(Some(crate::VescControllerFaultState {
+            raw_code: 42,
+            warning: Some(RideWarning::Unknown),
+        }));
+        snapshot.set_refloat_warning_source(Some(RideWarning::DutyPushback));
+        snapshot.set_refloat_fault_code(Some(69));
+        snapshot
     }
 
     #[test]
@@ -4630,8 +4670,13 @@ mod tests {
         );
         assert_eq!(
             dto.ride_warning.expect("ride warning"),
-            RideWarningDto::DutyPushback
+            RideWarningDto::Unknown
         );
+        assert_eq!(dto.vesc_fault_code, Some(42));
+        assert_eq!(dto.vesc_fault_warning, Some(RideWarningDto::Unknown));
+        assert_eq!(dto.refloat_warning, Some(RideWarningDto::DutyPushback));
+        assert_eq!(dto.refloat_fault_code, Some(69));
+        assert_eq!(dto.reported_ride_warning, None);
         assert_eq!(
             dto.ride_stop_reason.expect("ride stop reason"),
             RideStopReasonDto::Pitch
@@ -4652,6 +4697,19 @@ mod tests {
         );
         assert_eq!(dto.battery_level_estimated.expect("level").value, 80);
         assert_eq!(TelemetrySnapshot::from(dto), snapshot);
+
+        let mut explicit_clear = TelemetrySnapshot::default();
+        explicit_clear.apply_delta(TelemetryDelta {
+            vesc_fault: crate::TelemetryFieldUpdate::Set(crate::VescControllerFaultState {
+                raw_code: 0,
+                warning: None,
+            }),
+            ..TelemetryDelta::empty(MonotonicTimestamp::new(48))
+        });
+        let cleared_dto = TelemetrySnapshotDto::from(explicit_clear);
+        assert_eq!(cleared_dto.vesc_fault_code, Some(0));
+        assert_eq!(cleared_dto.vesc_fault_warning, None);
+        assert_eq!(TelemetrySnapshot::from(cleared_dto), explicit_clear);
     }
 
     #[test]

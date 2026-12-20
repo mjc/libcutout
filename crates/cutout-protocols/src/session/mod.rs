@@ -849,6 +849,7 @@ pub struct VescNotificationDecoder {
     refloat_discovery: RefloatDiscovery,
     last_application_query_id: u64,
     refloat_package: Option<crate::RefloatInfo>,
+    refloat_package_is_compatible: Option<bool>,
     refloat_masked_replies: u32,
     refloat_masked_polls_without_reply: u8,
     refloat_config: Option<(crate::refloat_settings::RefloatSettings, MonotonicTimestamp)>,
@@ -866,6 +867,7 @@ pub struct VescNotificationDecoder {
     firmware_version: Option<(u8, u8)>,
     controller_id: Option<u8>,
     refloat_stream_pending: bool,
+    refloat_provisional_active: bool,
     generic_stream_pending: bool,
     generic_prefix: ArrayVec<u8, 4>,
 }
@@ -921,6 +923,7 @@ impl VescNotificationDecoder {
             refloat_discovery: RefloatDiscovery::default(),
             last_application_query_id: 0,
             refloat_package: None,
+            refloat_package_is_compatible: None,
             refloat_masked_replies: 0,
             refloat_masked_polls_without_reply: 0,
             refloat_config: None,
@@ -932,6 +935,7 @@ impl VescNotificationDecoder {
             firmware_version: None,
             controller_id: None,
             refloat_stream_pending: false,
+            refloat_provisional_active: false,
             generic_stream_pending: false,
             generic_prefix: ArrayVec::new_const(),
         }
@@ -950,25 +954,71 @@ impl VescNotificationDecoder {
             .is_some_and(|profile| profile.reports_battery_current);
         let mut package = None;
         let mut masked_replies = 0_u32;
+        let mut previously_observed_package = self.refloat_package.clone();
+        let mut package_is_compatible = self.refloat_package_is_compatible;
+        let mut provisional_refloat_active = self.refloat_provisional_active;
+        let mut identity_reset_count = 0_usize;
+        let mut emitted_semantic_events = 0_usize;
         let result = self.refloat_stream.feed_result(bytes, |reply| {
             match reply {
                 RefloatReply::Info(info) => {
+                    let package_is_refloat = info.package_name.eq_ignore_ascii_case("Refloat");
+                    package_is_compatible = Some(package_is_refloat);
+                    let package_identity_changed = previously_observed_package
+                        .as_ref()
+                        .is_some_and(|previous| !previous.same_package_identity(info));
+                    let incompatible_info_resolves_provisional_stream = previously_observed_package
+                        .is_none()
+                        && !package_is_refloat
+                        && provisional_refloat_active;
+                    if package_identity_changed || incompatible_info_resolves_provisional_stream {
+                        output.push(SessionOutput::Event(DeviceEvent::Telemetry(
+                            cutout_core::TelemetryDelta {
+                                refloat_warning: Some(cutout_core::RideWarning::None),
+                                refloat_fault_code: cutout_core::TelemetryFieldUpdate::Invalid,
+                                ride_stop_reason: Some(cutout_core::RideStopReason::None),
+                                ..cutout_core::TelemetryDelta::empty(monotonic_ms)
+                            },
+                        )));
+                        identity_reset_count = identity_reset_count.saturating_add(1);
+                        emitted_semantic_events = emitted_semantic_events.saturating_add(1);
+                    }
+                    provisional_refloat_active = false;
+                    previously_observed_package = Some(info.clone());
                     package = Some(info.clone());
                 }
                 RefloatReply::RealtimeDataMasked(_) => {
-                    masked_replies = masked_replies.saturating_add(1);
+                    if package_is_compatible.unwrap_or(true) {
+                        masked_replies = masked_replies.saturating_add(1);
+                        provisional_refloat_active = true;
+                    }
                 }
-                RefloatReply::RealtimeFieldIds(_)
-                | RefloatReply::RealtimeData(_)
-                | RefloatReply::AllData(_) => {}
+                RefloatReply::RealtimeData(_) | RefloatReply::AllData(_) => {
+                    if package_is_compatible.unwrap_or(true) {
+                        provisional_refloat_active = true;
+                    }
+                }
+                RefloatReply::RealtimeFieldIds(_) => {}
             }
-            push_refloat_reply(reply, monotonic_ms, reports_battery_current, output);
+            if package_is_compatible.unwrap_or(true) {
+                let output_start = output.len();
+                push_refloat_reply(reply, monotonic_ms, reports_battery_current, output);
+                let emitted_telemetry = output
+                    .get(output_start..)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|item| matches!(item, SessionOutput::Event(DeviceEvent::Telemetry(_))))
+                    .count();
+                emitted_semantic_events = emitted_semantic_events.saturating_add(emitted_telemetry);
+            }
         });
         if masked_replies > 0 {
             self.refloat_masked_replies =
                 self.refloat_masked_replies.saturating_add(masked_replies);
             self.refloat_masked_polls_without_reply = 0;
         }
+        self.refloat_package_is_compatible = package_is_compatible;
+        self.refloat_provisional_active = provisional_refloat_active;
         if let Some(package) = package {
             self.advance_application_query_deadlines(monotonic_ms);
             self.refloat_discovery.observed =
@@ -989,7 +1039,12 @@ impl VescNotificationDecoder {
             {
                 self.refloat_discovery.query = ApplicationQueryProgress::Resolved { query_id };
             }
-            if self.refloat_package.as_ref() != Some(&package) {
+            if identity_reset_count > 0
+                || self
+                    .refloat_package
+                    .as_ref()
+                    .is_none_or(|previous| !previous.same_package_identity(&package))
+            {
                 self.refloat_config = None;
                 self.refloat_masked_replies = 0;
                 self.refloat_masked_polls_without_reply = 0;
@@ -999,8 +1054,7 @@ impl VescNotificationDecoder {
 
         match result {
             Ok(RefloatStreamResult::Replies {
-                count: reply_count,
-                malformed_frames,
+                malformed_frames, ..
             }) => {
                 self.refloat_stream_pending = false;
                 if malformed_frames {
@@ -1012,7 +1066,7 @@ impl VescNotificationDecoder {
                         channel,
                         NotificationByteLen::from_bytes(bytes.len()),
                         monotonic_ms,
-                        SemanticEventCount::from_events(reply_count),
+                        SemanticEventCount::from_events(emitted_semantic_events),
                     ),
                 ));
                 true
@@ -1093,6 +1147,7 @@ impl ReadOnlyNotificationDecoder for VescNotificationDecoder {
         self.motor_config_received = false;
         self.refloat_discovery = RefloatDiscovery::default();
         self.refloat_package = None;
+        self.refloat_package_is_compatible = None;
         self.refloat_masked_replies = 0;
         self.refloat_masked_polls_without_reply = 0;
         self.refloat_config = None;
@@ -1103,6 +1158,7 @@ impl ReadOnlyNotificationDecoder for VescNotificationDecoder {
         self.app_settings_generation = 0;
         self.firmware_version = None;
         self.controller_id = None;
+        self.refloat_provisional_active = false;
         self.learned_board_profile = None;
         self.motor_configuration = None;
         self.motor_config_polling_paused = false;
@@ -1750,7 +1806,7 @@ impl VescNotificationDecoder {
 
     fn reject_oversized_notification(&mut self, output: &mut Vec<SessionOutput>) {
         self.stream = VescReadOnlyStreamDecoder::new();
-        self.refloat_stream = RefloatStreamDecoder::new();
+        self.refloat_stream.reset_stream_preserving_info();
         self.refloat_stream_pending = false;
         self.generic_prefix.clear();
         self.generic_stream_pending = false;
@@ -1760,6 +1816,8 @@ impl VescNotificationDecoder {
     fn retire_application_query_for_identity_replacement(&mut self) {
         self.refloat_stream = RefloatStreamDecoder::new();
         self.refloat_stream_pending = false;
+        self.refloat_package_is_compatible = None;
+        self.refloat_provisional_active = false;
         self.refloat_discovery.observed = None;
         self.application_resolved_at_ms = None;
         self.refloat_discovery.query = match &self.refloat_discovery.query {
@@ -1778,6 +1836,31 @@ impl VescNotificationDecoder {
             }
             _ => ApplicationQueryProgress::NotRequested,
         };
+    }
+
+    fn replaces_current_identity(&self, reply: &VescReadOnlyReply) -> bool {
+        match reply {
+            VescReadOnlyReply::FirmwareInfo { major, minor, .. } => self
+                .firmware_version
+                .is_some_and(|version| version != (*major, *minor)),
+            VescReadOnlyReply::Values(values)
+                if values
+                    .present_fields
+                    .contains(VescValuesMask::CONTROLLER_ID) =>
+            {
+                self.controller_id
+                    .is_some_and(|previous| previous != values.controller_id.get())
+            }
+            VescReadOnlyReply::Values(_)
+            | VescReadOnlyReply::MotorConfig(_)
+            | VescReadOnlyReply::UnsupportedMotorConfig { .. }
+            | VescReadOnlyReply::MotorSetupConfig(_)
+            | VescReadOnlyReply::Stats(_)
+            | VescReadOnlyReply::AppConfig(_)
+            | VescReadOnlyReply::CustomConfig { .. }
+            | VescReadOnlyReply::ConfigurationStored
+            | VescReadOnlyReply::CustomConfigDispatched => false,
+        }
     }
 
     fn observe_vesc_reply(&mut self, reply: &VescReadOnlyReply, monotonic_ms: MonotonicTimestamp) {
@@ -1819,6 +1902,7 @@ impl VescNotificationDecoder {
                     .is_some_and(|version| version != (*major, *minor))
                 {
                     self.refloat_package = None;
+                    self.refloat_package_is_compatible = None;
                     self.refloat_config = None;
                     self.refloat_masked_replies = 0;
                     self.refloat_masked_polls_without_reply = 0;
@@ -1830,6 +1914,10 @@ impl VescNotificationDecoder {
                     self.last_motor_config_poll_ms = None;
                     self.motor_config_attempts = 0;
                     self.retire_application_query_for_identity_replacement();
+                    // A firmware change may be the first identity evidence for a replacement
+                    // controller. Retire its old ID baseline so a later ID reply cannot clear
+                    // telemetry already received from this controller.
+                    self.controller_id = None;
                 }
                 self.firmware_version = Some((*major, *minor));
             }
@@ -1852,6 +1940,9 @@ impl VescNotificationDecoder {
                         self.last_motor_config_poll_ms = None;
                         self.motor_config_attempts = 0;
                         self.retire_application_query_for_identity_replacement();
+                        // The next firmware reply belongs to this replacement. Do not compare
+                        // it with the previous controller's firmware baseline.
+                        self.firmware_version = None;
                     }
                     self.controller_id = Some(id);
                 }
@@ -1909,7 +2000,22 @@ impl VescNotificationDecoder {
                     });
                 for reply in &replies {
                     let battery_profile = self.battery_estimation_profile();
+                    let identity_replaced = self.replaces_current_identity(reply);
                     self.observe_vesc_reply(reply, monotonic_ms);
+                    if identity_replaced {
+                        output.push(SessionOutput::Event(DeviceEvent::Telemetry(
+                            cutout_core::TelemetryDelta {
+                                ride_warning: Some(cutout_core::RideWarning::None),
+                                vesc_fault: cutout_core::TelemetryFieldUpdate::Invalid,
+                                refloat_warning: Some(cutout_core::RideWarning::None),
+                                refloat_fault_code: cutout_core::TelemetryFieldUpdate::Invalid,
+                                ride_stop_reason: Some(cutout_core::RideStopReason::None),
+                                ..cutout_core::TelemetryDelta::empty(monotonic_ms)
+                            },
+                        )));
+                        event_count =
+                            event_count.saturating_add(SemanticEventCount::from_events(1));
+                    }
                     if battery_profile != self.battery_estimation_profile() {
                         output.push(SessionOutput::Event(DeviceEvent::Telemetry(
                             cutout_core::TelemetryDelta {
@@ -2169,14 +2275,18 @@ fn vesc_values_to_delta(
             .present_fields
             .contains(VescValuesMask::TEMP_MOTOR)
             .then_some(Measured::reported(values.motor_temperature)),
-        ride_warning: values
-            .present_fields
-            .contains(VescValuesMask::FAULT_CODE)
-            .then_some(match values.fault_code {
-                crate::VescFaultCode::None => cutout_core::RideWarning::None,
-                crate::VescFaultCode::AbsOverCurrent => cutout_core::RideWarning::Error,
-                crate::VescFaultCode::Other(_) => cutout_core::RideWarning::Unknown,
-            }),
+        vesc_fault: if values.present_fields.contains(VescValuesMask::FAULT_CODE) {
+            cutout_core::TelemetryFieldUpdate::Set(cutout_core::VescControllerFaultState {
+                raw_code: values.fault_code.as_raw(),
+                warning: match values.fault_code {
+                    crate::VescFaultCode::None => None,
+                    crate::VescFaultCode::AbsOverCurrent => Some(cutout_core::RideWarning::Error),
+                    crate::VescFaultCode::Other(_) => Some(cutout_core::RideWarning::Unknown),
+                },
+            })
+        } else {
+            cutout_core::TelemetryFieldUpdate::Unchanged
+        },
         pwm: values
             .present_fields
             .contains(VescValuesMask::DUTY_CYCLE)

@@ -5,11 +5,11 @@ use crate::{
     DeviceCommand, DeviceEvent, Distance, Duration, DutyCycle, EbikeAssistLevel, Energy,
     FootpadAdcReading, FootpadContactObservation, FootpadContactState, FootpadTelemetry,
     FootpadTelemetryPatch, GattChannel, LightState, LinkInfo, Measured, MonotonicTimestamp,
-    ParallelCount, PeakCurrent, PhaseCurrent, Power, ProtocolSession,
+    ParallelCount, PeakCurrent, PhaseCurrent, Power, ProtocolSession, RideWarning,
     SETTING_WRITE_CONFIRMATION_TIMEOUT, SeriesCount, SessionInput, SessionOutput, SettingState,
     Speed, TelemetryDelta, TelemetryDeltaDto, TelemetryFieldUpdate, TelemetrySnapshot, Temperature,
-    TransportAction, UnsupportedReason, ValueQuality, ValueSource, VerificationStatus, Voltage,
-    WriteMode, WritePayload,
+    TransportAction, UnsupportedReason, ValueQuality, ValueSource, VerificationStatus,
+    VescControllerFaultState, Voltage, WriteMode, WritePayload,
 };
 use core::mem::size_of;
 use proptest::prelude::*;
@@ -370,7 +370,11 @@ fn parser_hot_path_types_remain_small() {
     // Ten observation clocks cost 88 bytes after packing, versus 160 bytes as independent
     // `Option<MonotonicTimestamp>` fields. The e-bike assist clock adds eight bytes while keeping
     // observation age separate from the latest delta timestamp.
-    assert!(size_of::<TelemetrySnapshot>() <= 352);
+    assert!(
+        size_of::<TelemetrySnapshot>() <= 352,
+        "TelemetrySnapshot is {} bytes",
+        size_of::<TelemetrySnapshot>()
+    );
     assert!(size_of::<crate::CaptureRecord>() <= 48);
     assert!(size_of::<crate::HostSession<EchoSession>>() <= 376);
 }
@@ -980,6 +984,151 @@ fn telemetry_delta_updates_only_present_fields() {
         Some(Measured::reported(EbikeAssistLevel::from_level(6)))
     );
     assert_eq!(snapshot.ebike_assist_level_observed_at_ms(), Some(ms(180)));
+}
+
+#[test]
+fn controller_fault_and_refloat_warnings_are_retained_and_resolved_by_source() {
+    let controller_fault = VescControllerFaultState {
+        raw_code: 4,
+        warning: Some(RideWarning::Error),
+    };
+    let package_warning = RideWarning::DutyPushback;
+
+    for controller_first in [true, false] {
+        let mut snapshot = TelemetrySnapshot::default();
+        let controller = TelemetryDelta {
+            vesc_fault: TelemetryFieldUpdate::Set(controller_fault),
+            ..TelemetryDelta::empty(ms(10))
+        };
+        let package = TelemetryDelta {
+            refloat_warning: Some(package_warning),
+            ..TelemetryDelta::empty(ms(11))
+        };
+        if controller_first {
+            snapshot.apply_delta(controller);
+            snapshot.apply_delta(package);
+        } else {
+            snapshot.apply_delta(package);
+            snapshot.apply_delta(controller);
+        }
+
+        assert_eq!(snapshot.vesc_fault_state(), Some(controller_fault));
+        assert_eq!(snapshot.refloat_warning_source(), Some(package_warning));
+        assert_eq!(
+            snapshot.ride_warning,
+            Some(RideWarning::Error),
+            "controller fault wins in either packet order"
+        );
+
+        snapshot.apply_delta(TelemetryDelta::empty(ms(12)));
+        assert_eq!(snapshot.vesc_fault_state(), Some(controller_fault));
+        assert_eq!(snapshot.refloat_warning_source(), Some(package_warning));
+        assert_eq!(snapshot.ride_warning, Some(RideWarning::Error));
+
+        snapshot.apply_delta(TelemetryDelta {
+            refloat_warning: Some(RideWarning::None),
+            ..TelemetryDelta::empty(ms(13))
+        });
+        assert_eq!(snapshot.ride_warning, Some(RideWarning::Error));
+
+        snapshot.apply_delta(TelemetryDelta {
+            refloat_warning: Some(package_warning),
+            ..TelemetryDelta::empty(ms(14))
+        });
+        snapshot.apply_delta(TelemetryDelta {
+            vesc_fault: TelemetryFieldUpdate::Set(VescControllerFaultState {
+                raw_code: 0,
+                warning: None,
+            }),
+            ..TelemetryDelta::empty(ms(15))
+        });
+        assert_eq!(
+            snapshot.vesc_fault_state().map(|fault| fault.raw_code),
+            Some(0)
+        );
+        assert_eq!(snapshot.ride_warning, Some(package_warning));
+
+        snapshot.apply_delta(TelemetryDelta {
+            refloat_warning: Some(RideWarning::None),
+            ..TelemetryDelta::empty(ms(16))
+        });
+        assert_eq!(snapshot.ride_warning, Some(RideWarning::None));
+    }
+
+    let unknown = VescControllerFaultState {
+        raw_code: 42,
+        warning: Some(RideWarning::Unknown),
+    };
+    let mut snapshot = TelemetrySnapshot::default();
+    snapshot.apply_delta(TelemetryDelta {
+        vesc_fault: TelemetryFieldUpdate::Set(unknown),
+        ..TelemetryDelta::empty(ms(17))
+    });
+    assert_eq!(snapshot.vesc_fault_state(), Some(unknown));
+    assert_eq!(snapshot.ride_warning, Some(RideWarning::Unknown));
+    snapshot.apply_delta(TelemetryDelta {
+        vesc_fault: TelemetryFieldUpdate::Invalid,
+        ..TelemetryDelta::empty(ms(18))
+    });
+    assert_eq!(snapshot.vesc_fault_state(), None);
+}
+
+#[test]
+fn unrelated_telemetry_does_not_clear_a_legacy_ride_warning() {
+    let mut snapshot = TelemetrySnapshot {
+        ride_warning: Some(RideWarning::Unknown),
+        ..TelemetrySnapshot::default()
+    };
+
+    snapshot.apply_delta(TelemetryDelta {
+        speed: Some(Measured::reported(Speed::from_millimetres_per_second(
+            1_000,
+        ))),
+        ..TelemetryDelta::empty(ms(19))
+    });
+
+    assert_eq!(snapshot.ride_warning, Some(RideWarning::Unknown));
+}
+
+#[test]
+fn legacy_ride_warning_survives_first_vesc_source_clear_and_active_transitions() {
+    let legacy_warning = RideWarning::DutyPushback;
+    let active_warning = RideWarning::Error;
+    let mut snapshot = TelemetrySnapshot {
+        ride_warning: Some(legacy_warning),
+        ..TelemetrySnapshot::default()
+    };
+
+    snapshot.apply_delta(TelemetryDelta {
+        vesc_fault: TelemetryFieldUpdate::Set(VescControllerFaultState {
+            raw_code: 0,
+            warning: None,
+        }),
+        ..TelemetryDelta::empty(ms(20))
+    });
+    assert_eq!(snapshot.ride_warning, Some(legacy_warning));
+    assert_eq!(
+        snapshot.reported_ride_warning_source(),
+        Some(legacy_warning)
+    );
+
+    snapshot.apply_delta(TelemetryDelta {
+        vesc_fault: TelemetryFieldUpdate::Set(VescControllerFaultState {
+            raw_code: 42,
+            warning: Some(active_warning),
+        }),
+        ..TelemetryDelta::empty(ms(21))
+    });
+    assert_eq!(snapshot.ride_warning, Some(active_warning));
+
+    snapshot.apply_delta(TelemetryDelta {
+        vesc_fault: TelemetryFieldUpdate::Set(VescControllerFaultState {
+            raw_code: 0,
+            warning: None,
+        }),
+        ..TelemetryDelta::empty(ms(22))
+    });
+    assert_eq!(snapshot.ride_warning, Some(legacy_warning));
 }
 
 #[test]

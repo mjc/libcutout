@@ -801,6 +801,8 @@ pub(crate) mod tests {
             ebike_assist_level: None,
             ebike_assist_level_observed_at_ms: None,
             vesc_warning: None,
+            vesc_fault_code: None,
+            refloat_fault_code: None,
             vesc_stop_reason: None,
             voltage: Some(VoltageReading {
                 value: Voltage { value: 95_000 },

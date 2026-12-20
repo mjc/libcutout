@@ -229,6 +229,7 @@ impl CutoutSessionState {
             DeviceEvent::Diagnostics(diagnostics) => self.diagnostics.parser.merge(*diagnostics),
             DeviceEvent::LinkUp(_) | DeviceEvent::LinkDown => {
                 if retention == crate::SessionTelemetryRetention::Live {
+                    self.telemetry.current.clear_live_ride_state();
                     self.telemetry.current.charge_mode = None;
                     if self.telemetry.current.operating_state
                         == Some(crate::RideOperatingState::Charging)
@@ -1211,6 +1212,61 @@ mod tests {
                 .current
                 .ebike_assist_level_observed_at_ms(),
             None
+        );
+    }
+
+    #[test]
+    fn live_reconnect_clears_controller_and_refloat_warning_sources() {
+        let mut state = CutoutSessionState::default();
+        state.telemetry.current.apply_delta(TelemetryDelta {
+            vesc_fault: crate::TelemetryFieldUpdate::Set(crate::VescControllerFaultState {
+                raw_code: 42,
+                warning: Some(crate::RideWarning::Unknown),
+            }),
+            ..TelemetryDelta::empty(MonotonicTimestamp::new(90))
+        });
+        state.telemetry.current.apply_delta(TelemetryDelta {
+            refloat_warning: Some(crate::RideWarning::DutyPushback),
+            refloat_fault_code: crate::TelemetryFieldUpdate::Set(69),
+            ride_stop_reason: Some(crate::RideStopReason::Pitch),
+            ..TelemetryDelta::empty(MonotonicTimestamp::new(91))
+        });
+        assert_eq!(
+            state.telemetry.current.ride_warning,
+            Some(crate::RideWarning::Unknown)
+        );
+
+        state.observe_outputs(
+            &[SessionOutput::Event(DeviceEvent::LinkDown)],
+            crate::SessionTelemetryRetention::Live,
+        );
+        state.observe_outputs(
+            &[SessionOutput::Event(DeviceEvent::LinkUp(crate::LinkInfo {
+                monotonic_ms: MonotonicTimestamp::new(92),
+                max_write_len: None,
+            }))],
+            crate::SessionTelemetryRetention::Live,
+        );
+        state.observe_outputs(
+            &[SessionOutput::Event(DeviceEvent::Telemetry(
+                TelemetryDelta {
+                    speed: Some(crate::Measured::reported(
+                        crate::Speed::from_millimetres_per_second(1_000),
+                    )),
+                    ..TelemetryDelta::empty(MonotonicTimestamp::new(93))
+                },
+            ))],
+            crate::SessionTelemetryRetention::Live,
+        );
+
+        assert_eq!(state.telemetry.current.vesc_fault_state(), None);
+        assert_eq!(state.telemetry.current.refloat_warning_source(), None);
+        assert_eq!(state.telemetry.current.refloat_fault_code(), None);
+        assert_eq!(state.telemetry.current.ride_stop_reason, None);
+        assert_eq!(state.telemetry.current.ride_warning, None);
+        assert_eq!(
+            state.telemetry.current.at_ms,
+            Some(MonotonicTimestamp::new(93))
         );
     }
 

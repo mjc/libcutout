@@ -854,6 +854,15 @@ impl<T> From<Option<T>> for TelemetryFieldUpdate<T> {
     }
 }
 
+/// Standard VESC controller fault evidence retained independently from package warnings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VescControllerFaultState {
+    /// Raw VESC fault code, including zero and codes not yet mapped by this version.
+    pub raw_code: u8,
+    /// Rider-facing warning for a nonzero fault code.
+    pub warning: Option<RideWarning>,
+}
+
 /// Partial telemetry update from a protocol session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TelemetryDelta {
@@ -881,8 +890,17 @@ pub struct TelemetryDelta {
     /// E-bike assist level freshly reported by a protocol.
     pub ebike_assist_level: Option<Measured<EbikeAssistLevel>>,
 
-    /// Ride warning decoded from a protocol-owned status field.
+    /// Ride warning from a protocol that has no dedicated warning-source field.
     pub ride_warning: Option<RideWarning>,
+
+    /// Standard VESC fault-code evidence; omission preserves the prior controller source.
+    pub vesc_fault: TelemetryFieldUpdate<VescControllerFaultState>,
+
+    /// Refloat package warning; omission preserves the prior package source.
+    pub refloat_warning: Option<RideWarning>,
+
+    /// Last raw Refloat fault byte; `Invalid` clears it and `Unchanged` preserves it.
+    pub refloat_fault_code: TelemetryFieldUpdate<u8>,
 
     /// Reason the controller stopped balancing.
     pub ride_stop_reason: Option<RideStopReason>,
@@ -947,6 +965,9 @@ impl TelemetryDelta {
             operating_mode: None,
             ebike_assist_level: None,
             ride_warning: None,
+            vesc_fault: TelemetryFieldUpdate::Unchanged,
+            refloat_warning: None,
+            refloat_fault_code: TelemetryFieldUpdate::Unchanged,
             ride_stop_reason: None,
             motor_current: None,
             power: None,
@@ -1061,13 +1082,26 @@ pub struct FootpadTelemetry {
 ///
 /// Timestamps are stored as raw 64-bit values with a shared presence mask. This keeps each
 /// additional optional timestamp at eight bytes instead of the sixteen bytes used by
-/// `Option<MonotonicTimestamp>` while preserving the full timestamp range, including zero.
+/// `Option<MonotonicTimestamp>` while preserving the full timestamp range, including zero. The
+/// unused upper bits of the metadata word hold compact warning-source state so the hot snapshot
+/// retains its existing size bound.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[doc(hidden)]
 pub struct TelemetryObservationTimestamps {
     values: [MonotonicTimestamp; 10],
-    present: u16,
+    metadata: u64,
 }
+
+const TELEMETRY_CLOCK_COUNT: u32 = 10;
+const TELEMETRY_CLOCK_MASK: u64 = (1_u64 << TELEMETRY_CLOCK_COUNT) - 1;
+const WARNING_STATE_SHIFT: u32 = 16;
+const VESC_FAULT_CODE_SHIFT: u32 = 0;
+const VESC_FAULT_WARNING_SHIFT: u32 = 9;
+const REFLOAT_WARNING_SHIFT: u32 = 13;
+const REFLOAT_FAULT_CODE_SHIFT: u32 = 17;
+const REPORTED_WARNING_SHIFT: u32 = 26;
+const WARNING_CODE_MASK: u64 = 0x0f;
+const RAW_FAULT_CODE_MASK: u64 = 0x01ff;
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -1088,7 +1122,7 @@ impl TelemetryObservationTimestamps {
     const fn get(self, clock: TelemetryObservationClock) -> Option<MonotonicTimestamp> {
         let index = clock as usize;
         let bit = 1_u16 << index;
-        if self.present & bit == 0 {
+        if self.metadata & bit as u64 == 0 {
             None
         } else {
             Some(self.values[index])
@@ -1101,14 +1135,150 @@ impl TelemetryObservationTimestamps {
         value: Option<MonotonicTimestamp>,
     ) {
         let index = clock as usize;
-        let bit = 1_u16 << index;
+        let bit = 1_u64 << index;
         if let Some(value) = value {
             self.values[index] = value;
-            self.present |= bit;
+            self.metadata |= bit;
         } else {
             self.values[index] = MonotonicTimestamp::new(0);
-            self.present &= !bit;
+            self.metadata &= !bit;
         }
+    }
+
+    const fn warning_source_bits(self, shift: u32, mask: u64) -> u64 {
+        (self.metadata >> (WARNING_STATE_SHIFT + shift)) & mask
+    }
+
+    const fn set_warning_source_bits(&mut self, shift: u32, mask: u64, value: u64) {
+        let bit_shift = WARNING_STATE_SHIFT + shift;
+        let shifted_mask = mask << bit_shift;
+        self.metadata = (self.metadata & !shifted_mask) | ((value & mask) << bit_shift);
+    }
+
+    const fn vesc_fault(self) -> Option<VescControllerFaultState> {
+        let encoded_code = self.warning_source_bits(VESC_FAULT_CODE_SHIFT, RAW_FAULT_CODE_MASK);
+        if encoded_code == 0 {
+            None
+        } else {
+            Some(VescControllerFaultState {
+                raw_code: (encoded_code - 1) as u8,
+                warning: decode_optional_warning(
+                    self.warning_source_bits(VESC_FAULT_WARNING_SHIFT, WARNING_CODE_MASK),
+                ),
+            })
+        }
+    }
+
+    const fn set_vesc_fault(&mut self, fault: Option<VescControllerFaultState>) {
+        let (raw_code, warning) = match fault {
+            Some(fault) => (
+                fault.raw_code as u64 + 1,
+                encode_optional_warning(fault.warning),
+            ),
+            None => (0, 0),
+        };
+        self.set_warning_source_bits(VESC_FAULT_CODE_SHIFT, RAW_FAULT_CODE_MASK, raw_code);
+        self.set_warning_source_bits(VESC_FAULT_WARNING_SHIFT, WARNING_CODE_MASK, warning);
+    }
+
+    const fn refloat_warning(self) -> Option<RideWarning> {
+        decode_optional_warning(self.warning_source_bits(REFLOAT_WARNING_SHIFT, WARNING_CODE_MASK))
+    }
+
+    const fn set_refloat_warning(&mut self, warning: Option<RideWarning>) {
+        self.set_warning_source_bits(
+            REFLOAT_WARNING_SHIFT,
+            WARNING_CODE_MASK,
+            encode_optional_warning(warning),
+        );
+    }
+
+    const fn refloat_fault_code(self) -> Option<u8> {
+        let encoded_code = self.warning_source_bits(REFLOAT_FAULT_CODE_SHIFT, RAW_FAULT_CODE_MASK);
+        if encoded_code == 0 {
+            None
+        } else {
+            Some((encoded_code - 1) as u8)
+        }
+    }
+
+    const fn set_refloat_fault_code(&mut self, code: Option<u8>) {
+        let encoded_code = match code {
+            Some(code) => code as u64 + 1,
+            None => 0,
+        };
+        self.set_warning_source_bits(REFLOAT_FAULT_CODE_SHIFT, RAW_FAULT_CODE_MASK, encoded_code);
+    }
+
+    const fn reported_ride_warning(self) -> Option<RideWarning> {
+        decode_optional_warning(self.warning_source_bits(REPORTED_WARNING_SHIFT, WARNING_CODE_MASK))
+    }
+
+    const fn set_reported_ride_warning(&mut self, warning: Option<RideWarning>) {
+        self.set_warning_source_bits(
+            REPORTED_WARNING_SHIFT,
+            WARNING_CODE_MASK,
+            encode_optional_warning(warning),
+        );
+    }
+
+    const fn clear_warning_sources(&mut self) {
+        self.metadata &= TELEMETRY_CLOCK_MASK;
+    }
+}
+
+const fn encode_optional_warning(warning: Option<RideWarning>) -> u64 {
+    match warning {
+        None => 0,
+        Some(warning) => (encode_ride_warning(warning) + 1) as u64,
+    }
+}
+
+const fn decode_optional_warning(encoded: u64) -> Option<RideWarning> {
+    if encoded == 0 {
+        None
+    } else {
+        Some(decode_ride_warning((encoded - 1) as u8))
+    }
+}
+
+const fn encode_ride_warning(warning: RideWarning) -> u8 {
+    match warning {
+        RideWarning::None => 0,
+        RideWarning::LowVoltage => 1,
+        RideWarning::HighVoltage => 2,
+        RideWarning::MosfetTemperature => 3,
+        RideWarning::MotorTemperature => 4,
+        RideWarning::Current => 5,
+        RideWarning::DutyPushback => 6,
+        RideWarning::SpeedPushback => 7,
+        RideWarning::TemperaturePushback => 8,
+        RideWarning::Wheelslip => 9,
+        RideWarning::Sensors => 10,
+        RideWarning::LowBattery => 11,
+        RideWarning::Error => 12,
+        RideWarning::BmsConnection => 13,
+        RideWarning::Unknown => 14,
+    }
+}
+
+const fn decode_ride_warning(encoded: u8) -> RideWarning {
+    match encoded {
+        0 => RideWarning::None,
+        1 => RideWarning::LowVoltage,
+        2 => RideWarning::HighVoltage,
+        3 => RideWarning::MosfetTemperature,
+        4 => RideWarning::MotorTemperature,
+        5 => RideWarning::Current,
+        6 => RideWarning::DutyPushback,
+        7 => RideWarning::SpeedPushback,
+        8 => RideWarning::TemperaturePushback,
+        9 => RideWarning::Wheelslip,
+        10 => RideWarning::Sensors,
+        11 => RideWarning::LowBattery,
+        12 => RideWarning::Error,
+        13 => RideWarning::BmsConnection,
+        _ => RideWarning::Unknown,
     }
 }
 
@@ -1210,6 +1380,47 @@ pub struct TelemetrySnapshot {
 }
 
 impl TelemetrySnapshot {
+    /// Last standard VESC fault observation, including an explicit clear code.
+    #[must_use]
+    pub const fn vesc_fault_state(self) -> Option<VescControllerFaultState> {
+        self.observation_timestamps.vesc_fault()
+    }
+
+    /// Last Refloat package warning observation, including an explicit clear.
+    #[must_use]
+    pub const fn refloat_warning_source(self) -> Option<RideWarning> {
+        self.observation_timestamps.refloat_warning()
+    }
+
+    /// Last raw fault byte reported by a Refloat realtime or compact all-data reply.
+    #[must_use]
+    pub const fn refloat_fault_code(self) -> Option<u8> {
+        self.observation_timestamps.refloat_fault_code()
+    }
+
+    /// Last warning from protocols without a dedicated source field.
+    #[must_use]
+    pub const fn reported_ride_warning_source(self) -> Option<RideWarning> {
+        self.observation_timestamps.reported_ride_warning()
+    }
+
+    pub(crate) const fn set_vesc_fault_state(&mut self, fault: Option<VescControllerFaultState>) {
+        self.observation_timestamps.set_vesc_fault(fault);
+    }
+
+    pub(crate) const fn set_refloat_warning_source(&mut self, warning: Option<RideWarning>) {
+        self.observation_timestamps.set_refloat_warning(warning);
+    }
+
+    pub(crate) const fn set_refloat_fault_code(&mut self, code: Option<u8>) {
+        self.observation_timestamps.set_refloat_fault_code(code);
+    }
+
+    pub(crate) const fn set_reported_ride_warning_source(&mut self, warning: Option<RideWarning>) {
+        self.observation_timestamps
+            .set_reported_ride_warning(warning);
+    }
+
     /// Timestamp of the delta that last supplied electrical power.
     #[must_use]
     pub const fn power_observed_at_ms(self) -> Option<MonotonicTimestamp> {
@@ -1301,6 +1512,13 @@ impl TelemetrySnapshot {
         self.apply_battery_level_delta(delta);
     }
 
+    /// Clears warning and stop evidence at a live connection boundary.
+    pub(crate) const fn clear_live_ride_state(&mut self) {
+        self.observation_timestamps.clear_warning_sources();
+        self.ride_warning = None;
+        self.ride_stop_reason = None;
+    }
+
     const fn apply_basic_delta(&mut self, delta: TelemetryDelta) {
         if delta.speed.is_some() {
             self.speed = delta.speed;
@@ -1330,8 +1548,38 @@ impl TelemetrySnapshot {
                 Some(delta.at_ms),
             );
         }
+        let vesc_source_changed = match delta.vesc_fault {
+            TelemetryFieldUpdate::Unchanged => false,
+            TelemetryFieldUpdate::Set(_) | TelemetryFieldUpdate::Invalid => true,
+        };
+        let dedicated_source_changed = vesc_source_changed || delta.refloat_warning.is_some();
+        let warning_sources_changed = delta.ride_warning.is_some() || dedicated_source_changed;
         if delta.ride_warning.is_some() {
-            self.ride_warning = delta.ride_warning;
+            self.set_reported_ride_warning_source(delta.ride_warning);
+        } else if dedicated_source_changed
+            && self.vesc_fault_state().is_none()
+            && self.refloat_warning_source().is_none()
+            && self.reported_ride_warning_source().is_none()
+        {
+            // Old callers supplied only `ride_warning`. Preserve that generic source when a
+            // dedicated protocol source is first introduced, before it takes precedence.
+            self.set_reported_ride_warning_source(self.ride_warning);
+        }
+        match delta.vesc_fault {
+            TelemetryFieldUpdate::Unchanged => {}
+            TelemetryFieldUpdate::Set(value) => self.set_vesc_fault_state(Some(value)),
+            TelemetryFieldUpdate::Invalid => self.set_vesc_fault_state(None),
+        }
+        if delta.refloat_warning.is_some() {
+            self.set_refloat_warning_source(delta.refloat_warning);
+        }
+        match delta.refloat_fault_code {
+            TelemetryFieldUpdate::Unchanged => {}
+            TelemetryFieldUpdate::Set(raw_code) => self.set_refloat_fault_code(Some(raw_code)),
+            TelemetryFieldUpdate::Invalid => self.set_refloat_fault_code(None),
+        }
+        if warning_sources_changed {
+            self.resolve_ride_warning();
         }
         if delta.ride_stop_reason.is_some() {
             self.ride_stop_reason = delta.ride_stop_reason;
@@ -1451,5 +1699,41 @@ impl TelemetrySnapshot {
                     .set(TelemetryObservationClock::BatteryLevelEstimated, None);
             }
         }
+    }
+
+    /// Resolves independent warning sources once, with controller faults taking priority.
+    /// A present VESC clear code has no active warning and therefore falls through to Refloat.
+    const fn resolve_ride_warning(&mut self) {
+        let vesc_fault = self.vesc_fault_state();
+        let refloat_warning = self.refloat_warning_source();
+        let reported_ride_warning = self.reported_ride_warning_source();
+        let controller_warning = match vesc_fault {
+            Some(fault) => fault.warning,
+            None => None,
+        };
+        let package_warning = refloat_warning;
+        let reported_warning = reported_ride_warning;
+
+        if let Some(warning) = active_ride_warning(controller_warning) {
+            self.ride_warning = Some(warning);
+        } else if let Some(warning) = active_ride_warning(package_warning) {
+            self.ride_warning = Some(warning);
+        } else if let Some(warning) = active_ride_warning(reported_warning) {
+            self.ride_warning = Some(warning);
+        } else if vesc_fault.is_some()
+            || refloat_warning.is_some()
+            || reported_ride_warning.is_some()
+        {
+            self.ride_warning = Some(RideWarning::None);
+        } else {
+            self.ride_warning = None;
+        }
+    }
+}
+
+const fn active_ride_warning(warning: Option<RideWarning>) -> Option<RideWarning> {
+    match warning {
+        Some(RideWarning::None) | None => None,
+        Some(warning) => Some(warning),
     }
 }

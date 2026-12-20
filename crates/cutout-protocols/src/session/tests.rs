@@ -605,10 +605,33 @@ fn live_vesc_values_ble_uart_chunks() -> [&'static [u8]; 6] {
 }
 
 fn refloat_info_frame() -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+    refloat_info_frame_with_version(1, 3, 0)
+}
+
+fn refloat_info_frame_with_version(
+    major: u8,
+    minor: u8,
+    patch: u8,
+) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+    refloat_info_frame_with_identity("Refloat", 0, major, minor, patch)
+}
+
+fn refloat_info_frame_with_identity(
+    package_name: &str,
+    flags: u8,
+    major: u8,
+    minor: u8,
+    patch: u8,
+) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
     let mut payload = [0_u8; 60];
-    payload[..4].copy_from_slice(&[101, 0, 2, 0]);
-    payload[4..11].copy_from_slice(b"Refloat");
-    payload[24..27].copy_from_slice(&[1, 3, 0]);
+    payload[..4].copy_from_slice(&[101, 0, 2, flags]);
+    let package_name_bytes = package_name.as_bytes();
+    assert!(
+        package_name_bytes.len() <= 20,
+        "fixture package name fits INFO"
+    );
+    payload[4..4 + package_name_bytes.len()].copy_from_slice(package_name_bytes);
+    payload[24..27].copy_from_slice(&[major, minor, patch]);
     payload[51..55].copy_from_slice(&1_000_u32.to_be_bytes());
     let mut frame = ArrayVec::new();
     crate::refloat_codec::encode_custom_app_frame(&payload, &mut frame).unwrap();
@@ -616,21 +639,37 @@ fn refloat_info_frame() -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
 }
 
 fn refloat_realtime_ids_frame() -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+    refloat_realtime_ids_frame_with_fields(&["motor.speed", "imu.pitch"])
+}
+
+fn refloat_realtime_ids_frame_with_fields(fields: &[&str]) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
     let mut payload = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
     payload
         .try_extend_from_slice(&[
             REFLOAT_PACKAGE_INTERFACE_ID,
             REFLOAT_COMMAND_REALTIME_DATA_IDS,
-            2,
+            u8::try_from(fields.len()).expect("fixture field count fits"),
         ])
         .expect("header fits");
-    append_refloat_string(&mut payload, "motor.speed");
-    append_refloat_string(&mut payload, "imu.pitch");
+    for field in fields {
+        append_refloat_string(&mut payload, field);
+    }
     payload.try_push(0).expect("runtime count fits");
     custom_app_frame(&payload)
 }
 
 fn refloat_realtime_data_frame() -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+    refloat_realtime_data_frame_with_fault_code(0)
+}
+
+fn refloat_realtime_data_frame_with_fault_code(fault_code: u8) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+    refloat_realtime_data_frame_with_fields_and_fault_code(&[0x3c00, 0xc000], fault_code)
+}
+
+fn refloat_realtime_data_frame_with_fields_and_fault_code(
+    values: &[u16],
+    fault_code: u8,
+) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
     let mut payload = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
     payload
         .try_extend_from_slice(&[
@@ -646,20 +685,74 @@ fn refloat_realtime_data_frame() -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
     payload
         .try_extend_from_slice(&[0x13, 0xc1, 0xa6, 8])
         .expect("state fits");
-    payload
-        .try_extend_from_slice(&0x3c00_u16.to_be_bytes())
-        .expect("speed fits");
-    payload
-        .try_extend_from_slice(&0xc000_u16.to_be_bytes())
-        .expect("pitch fits");
+    for value in values {
+        payload
+            .try_extend_from_slice(&value.to_be_bytes())
+            .expect("realtime values fit");
+    }
     payload
         .try_extend_from_slice(&0x0000_0004_u32.to_be_bytes())
         .expect("alerts fit");
     payload
         .try_extend_from_slice(&0_u32.to_be_bytes())
         .expect("alerts fit");
-    payload.try_push(0).expect("fault fits");
+    payload.try_push(fault_code).expect("fault fits");
     custom_app_frame(&payload)
+}
+
+fn refloat_all_data_fault_frame(fault_code: u8) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+    custom_app_frame(&[REFLOAT_PACKAGE_INTERFACE_ID, 10, 69, fault_code])
+}
+
+fn refloat_masked_fault_state_frame() -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+    let mut payload = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
+    payload
+        .try_extend_from_slice(&[
+            REFLOAT_PACKAGE_INTERFACE_ID,
+            crate::refloat_codec::REFLOAT_COMMAND_REALTIME_DATA_MASKED,
+            0,
+        ])
+        .expect("masked header fits");
+    payload
+        .try_extend_from_slice(&crate::refloat_codec::REFLOAT_RT_MASK1_STATE_FLAGS.to_be_bytes())
+        .expect("mask one fits");
+    payload
+        .try_extend_from_slice(&0_u32.to_be_bytes())
+        .expect("mask two fits");
+    payload
+        .try_extend_from_slice(&1_u32.to_be_bytes())
+        .expect("time fits");
+    let state_flags = (3_u32 << 24) | (1 << 20) | (1 << 16) | (2 << 8);
+    payload
+        .try_extend_from_slice(&state_flags.to_be_bytes())
+        .expect("state flags fit");
+    custom_app_frame(&payload)
+}
+
+fn vesc_identity_fault_frame(controller_id: u8, fault_code: Option<u8>) -> Vec<u8> {
+    let mut payload = vec![50];
+    let mask = if fault_code.is_some() {
+        VescValuesMask::CONTROLLER_ID | VescValuesMask::FAULT_CODE
+    } else {
+        VescValuesMask::CONTROLLER_ID
+    };
+    payload.extend_from_slice(&mask.bits().to_be_bytes());
+    if let Some(fault_code) = fault_code {
+        payload.push(fault_code);
+    }
+    payload.push(controller_id);
+    vesc_test_frame(&payload)
+}
+
+fn vesc_firmware_info_frame(major: u8, minor: u8) -> Vec<u8> {
+    vesc_test_frame(&[0, major, minor, 0])
+}
+
+fn vesc_fault_frame(fault_code: u8) -> Vec<u8> {
+    let mut payload = vec![50];
+    payload.extend_from_slice(&VescValuesMask::FAULT_CODE.bits().to_be_bytes());
+    payload.push(fault_code);
+    vesc_test_frame(&payload)
 }
 
 fn custom_app_frame(app_data: &[u8]) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
@@ -875,6 +968,25 @@ fn vesc_output_for_notification_chunks(chunks: &[&[u8]]) -> Vec<SessionOutput> {
     }
 
     output
+}
+
+fn ingest_vesc_notification_chunks(
+    session: &mut ReadOnlySession<VescGenericModel>,
+    output: &mut Vec<SessionOutput>,
+    chunks: &[&[u8]],
+    start_ms: u64,
+) {
+    for (index, bytes) in chunks.iter().enumerate() {
+        session.handle(
+            SessionInput::Notification {
+                service: None,
+                channel: VESC_NOTIFY_CHANNEL,
+                bytes,
+                monotonic_ms: ms(start_ms.saturating_add(u64::try_from(index).expect("index fits"))),
+            },
+            output,
+        );
+    }
 }
 
 fn assert_vesc_fragmented_read_only_responses_match(frame: &[u8]) {
@@ -2063,6 +2175,400 @@ fn generic_vesc_session_decodes_refloat_realtime_custom_app_frames() {
 }
 
 #[test]
+fn generic_vesc_session_preserves_refloat_realtime_and_all_data_fault_bytes() {
+    for fault_code in [0, 0x2a] {
+        let realtime = refloat_realtime_data_frame_with_fault_code(fault_code);
+        let realtime_output = vesc_output_for_notification_chunks(&[
+            refloat_realtime_ids_frame().as_slice(),
+            realtime.as_slice(),
+        ]);
+        let realtime_delta = telemetry_events(&realtime_output)
+            .into_iter()
+            .find(|delta| delta.refloat_fault_code != cutout_core::TelemetryFieldUpdate::Unchanged)
+            .expect("Refloat realtime fault delta");
+        assert_eq!(
+            realtime_delta.refloat_fault_code,
+            cutout_core::TelemetryFieldUpdate::Set(fault_code)
+        );
+    }
+
+    let all_data = refloat_all_data_fault_frame(0x35);
+    let all_data_output = vesc_output_for_notification_chunks(&[all_data.as_slice()]);
+    let all_data_delta = telemetry_events(&all_data_output)
+        .into_iter()
+        .find(|delta| delta.refloat_fault_code != cutout_core::TelemetryFieldUpdate::Unchanged)
+        .expect("Refloat all-data fault delta");
+    assert_eq!(
+        all_data_delta.refloat_fault_code,
+        cutout_core::TelemetryFieldUpdate::Set(0x35)
+    );
+}
+
+#[test]
+fn generic_vesc_session_clears_warning_sources_when_controller_changes_in_place() {
+    let original = vesc_identity_fault_frame(1, Some(0x2a));
+    let replacement = vesc_identity_fault_frame(2, None);
+    let output = vesc_output_for_notification_chunks(&[&original, &replacement]);
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+
+    assert_eq!(snapshot.vesc_fault_state(), None);
+    assert_eq!(
+        snapshot.refloat_warning_source(),
+        Some(cutout_core::RideWarning::None)
+    );
+    assert_eq!(snapshot.refloat_fault_code(), None);
+    assert_eq!(
+        snapshot.ride_stop_reason,
+        Some(cutout_core::RideStopReason::None)
+    );
+    assert!(matches!(
+        snapshot.ride_warning,
+        None | Some(cutout_core::RideWarning::None)
+    ));
+}
+
+#[test]
+fn generic_vesc_session_keeps_new_controller_fault_across_firmware_and_id_orderings() {
+    let old_firmware = vesc_firmware_info_frame(6, 1);
+    let new_firmware = vesc_firmware_info_frame(6, 2);
+    let old_controller = vesc_identity_fault_frame(1, None);
+    let new_controller = vesc_identity_fault_frame(2, None);
+    let fault = vesc_fault_frame(0x2a);
+
+    let id_first = vesc_output_for_notification_chunks(&[
+        old_firmware.as_slice(),
+        old_controller.as_slice(),
+        new_controller.as_slice(),
+        fault.as_slice(),
+        new_firmware.as_slice(),
+    ]);
+    let firmware_first = vesc_output_for_notification_chunks(&[
+        old_firmware.as_slice(),
+        old_controller.as_slice(),
+        new_firmware.as_slice(),
+        fault.as_slice(),
+        new_controller.as_slice(),
+    ]);
+
+    for output in [id_first, firmware_first] {
+        let mut snapshot = cutout_core::TelemetrySnapshot::default();
+        for delta in telemetry_events(&output) {
+            snapshot.apply_delta(delta);
+        }
+        assert_eq!(
+            snapshot.vesc_fault_state(),
+            Some(cutout_core::VescControllerFaultState {
+                raw_code: 0x2a,
+                warning: Some(cutout_core::RideWarning::Unknown),
+            })
+        );
+        assert_eq!(
+            snapshot.ride_warning,
+            Some(cutout_core::RideWarning::Unknown)
+        );
+    }
+}
+
+#[test]
+fn generic_vesc_session_clears_refloat_evidence_when_application_changes_in_place() {
+    let replacement_info = refloat_info_frame_with_version(1, 4, 0);
+    let fault = refloat_realtime_data_frame_with_fault_code(0x2a);
+    let output = vesc_output_for_notification_chunks(&[
+        refloat_info_frame().as_slice(),
+        refloat_realtime_ids_frame().as_slice(),
+        fault.as_slice(),
+        replacement_info.as_slice(),
+    ]);
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+
+    assert_eq!(
+        snapshot.refloat_warning_source(),
+        Some(cutout_core::RideWarning::None)
+    );
+    assert_eq!(snapshot.refloat_fault_code(), None);
+    assert_eq!(
+        snapshot.ride_stop_reason,
+        Some(cutout_core::RideStopReason::None)
+    );
+    assert!(matches!(
+        snapshot.ride_warning,
+        None | Some(cutout_core::RideWarning::None)
+    ));
+}
+
+#[test]
+fn generic_vesc_session_invalidates_refloat_descriptors_on_package_replacement() {
+    let replacement_info = refloat_info_frame_with_version(1, 4, 0);
+    let old_fault = refloat_realtime_data_frame_with_fault_code(0x2a);
+    let new_ids =
+        refloat_realtime_ids_frame_with_fields(&["motor.speed", "imu.pitch", "motor.current"]);
+    let stale_fault =
+        refloat_realtime_data_frame_with_fields_and_fault_code(&[0x3c00, 0xc000, 0x4000], 0x56);
+    let new_fault =
+        refloat_realtime_data_frame_with_fields_and_fault_code(&[0x3c00, 0xc000, 0x4000], 0x35);
+    let mut session = ReadOnlySession::<VescGenericModel>::default();
+    let mut output = Vec::new();
+    session.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(1),
+            max_write_len: Some(write_len(185)),
+        }),
+        &mut output,
+    );
+    ingest_vesc_notification_chunks(
+        &mut session,
+        &mut output,
+        &[
+            refloat_info_frame().as_slice(),
+            refloat_realtime_ids_frame().as_slice(),
+            old_fault.as_slice(),
+            replacement_info.as_slice(),
+            stale_fault.as_slice(),
+        ],
+        42,
+    );
+
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(
+        snapshot.refloat_fault_code(),
+        None,
+        "the changed-layout frame before new field ids must not decode using stale descriptors"
+    );
+
+    let output_start = output.len();
+    ingest_vesc_notification_chunks(
+        &mut session,
+        &mut output,
+        &[new_ids.as_slice(), new_fault.as_slice()],
+        90,
+    );
+    for delta in telemetry_events(output.get(output_start..).expect("output slice exists")) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(snapshot.refloat_fault_code(), Some(0x35));
+    assert_eq!(
+        snapshot.refloat_warning_source(),
+        Some(cutout_core::RideWarning::Wheelslip)
+    );
+}
+
+#[test]
+fn generic_vesc_session_ignores_refloat_info_echo_flag_changes() {
+    let fault = refloat_realtime_data_frame_with_fault_code(0x2a);
+    let output = vesc_output_for_notification_chunks(&[
+        refloat_info_frame().as_slice(),
+        refloat_realtime_ids_frame().as_slice(),
+        fault.as_slice(),
+        refloat_info_frame_with_identity("Refloat", 1, 1, 3, 0).as_slice(),
+    ]);
+
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(snapshot.refloat_fault_code(), Some(0x2a));
+    assert_ne!(
+        snapshot.refloat_warning_source(),
+        Some(cutout_core::RideWarning::None),
+        "same-identity INFO must not emit a clear delta"
+    );
+}
+
+#[test]
+fn generic_vesc_session_retires_provisional_refloat_evidence_when_app_is_incompatible() {
+    let fault = refloat_realtime_data_frame_with_fault_code(0x2a);
+    let incompatible_info = refloat_info_frame_with_identity("Other", 0, 1, 0, 0);
+    let output = vesc_output_for_notification_chunks(&[
+        refloat_realtime_ids_frame().as_slice(),
+        fault.as_slice(),
+        incompatible_info.as_slice(),
+    ]);
+
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(snapshot.refloat_fault_code(), None);
+    assert_eq!(
+        snapshot.refloat_warning_source(),
+        Some(cutout_core::RideWarning::None)
+    );
+    assert_eq!(
+        snapshot.ride_stop_reason,
+        Some(cutout_core::RideStopReason::None)
+    );
+}
+
+#[test]
+fn generic_vesc_session_suppresses_delayed_refloat_replies_after_incompatible_info() {
+    let initial_fault = refloat_realtime_data_frame_with_fault_code(0x2a);
+    let delayed_realtime_fault = refloat_realtime_data_frame_with_fault_code(0x46);
+    let delayed_masked_fault = refloat_masked_fault_state_frame();
+    let delayed_all_data_fault = refloat_all_data_fault_frame(0x45);
+    let other_info = refloat_info_frame_with_identity("Other", 0, 1, 0, 0);
+    let output = vesc_output_for_notification_chunks(&[
+        refloat_info_frame().as_slice(),
+        refloat_realtime_ids_frame().as_slice(),
+        initial_fault.as_slice(),
+        other_info.as_slice(),
+        refloat_realtime_ids_frame().as_slice(),
+        delayed_realtime_fault.as_slice(),
+        delayed_masked_fault.as_slice(),
+        delayed_all_data_fault.as_slice(),
+        other_info.as_slice(),
+    ]);
+
+    let ingest_outcomes = notification_ingest_outcomes(&output);
+    let expected_event_counts = [0, 0, 1, 1, 0, 0, 0, 0, 0];
+    assert_eq!(ingest_outcomes.len(), expected_event_counts.len());
+    for (outcome, expected_count) in ingest_outcomes.iter().zip(expected_event_counts) {
+        assert!(matches!(
+            outcome,
+            NotificationIngestOutcome::SemanticEvents { event_count, .. }
+                if *event_count == SemanticEventCount::from_events(expected_count)
+        ));
+    }
+
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(
+        snapshot.refloat_warning_source(),
+        Some(cutout_core::RideWarning::None)
+    );
+    assert_eq!(snapshot.refloat_fault_code(), None);
+    assert_eq!(
+        snapshot.ride_stop_reason,
+        Some(cutout_core::RideStopReason::None)
+    );
+}
+
+#[test]
+fn generic_vesc_session_retires_provisional_fault_after_oversized_reset() {
+    let provisional_fault = refloat_all_data_fault_frame(0x35);
+    let oversized = vec![0; MAX_VESC_NOTIFICATION_BATCH_BYTES + 1];
+    let incompatible_info = refloat_info_frame_with_identity("Other", 0, 1, 0, 0);
+    let output = vesc_output_for_notification_chunks(&[
+        provisional_fault.as_slice(),
+        oversized.as_slice(),
+        incompatible_info.as_slice(),
+    ]);
+
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(snapshot.refloat_fault_code(), None);
+    assert_eq!(
+        snapshot.refloat_warning_source(),
+        Some(cutout_core::RideWarning::None)
+    );
+    assert_eq!(
+        snapshot.ride_stop_reason,
+        Some(cutout_core::RideStopReason::None)
+    );
+    assert!(matches!(
+        snapshot.ride_warning,
+        None | Some(cutout_core::RideWarning::None)
+    ));
+}
+
+#[test]
+fn generic_vesc_session_reenables_refloat_telemetry_after_compatible_info() {
+    let other_info = refloat_info_frame_with_identity("Other", 0, 1, 0, 0);
+    let replacement_info = refloat_info_frame_with_version(1, 4, 0);
+    let delayed_fault = refloat_all_data_fault_frame(0x45);
+    let compatible_fault = refloat_all_data_fault_frame(0x49);
+    let output = vesc_output_for_notification_chunks(&[
+        refloat_info_frame().as_slice(),
+        other_info.as_slice(),
+        delayed_fault.as_slice(),
+        replacement_info.as_slice(),
+        compatible_fault.as_slice(),
+    ]);
+
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(snapshot.refloat_fault_code(), Some(0x49));
+    assert_eq!(
+        snapshot.refloat_warning_source(),
+        Some(cutout_core::RideWarning::Error)
+    );
+}
+
+#[test]
+fn generic_vesc_session_preserves_info_identity_across_oversized_reset() {
+    let oversized = vec![0; MAX_VESC_NOTIFICATION_BATCH_BYTES + 1];
+    let replacement_info = refloat_info_frame_with_version(1, 4, 0);
+    let stale_layout_fault =
+        refloat_realtime_data_frame_with_fields_and_fault_code(&[0x3c00, 0xc000, 0x4000], 0x56);
+    let new_ids =
+        refloat_realtime_ids_frame_with_fields(&["motor.speed", "imu.pitch", "motor.current"]);
+    let new_fault =
+        refloat_realtime_data_frame_with_fields_and_fault_code(&[0x3c00, 0xc000, 0x4000], 0x35);
+    let mut session = ReadOnlySession::<VescGenericModel>::default();
+    let mut output = Vec::new();
+    session.handle(
+        SessionInput::LinkUp(LinkInfo {
+            monotonic_ms: ms(1),
+            max_write_len: Some(write_len(185)),
+        }),
+        &mut output,
+    );
+    ingest_vesc_notification_chunks(
+        &mut session,
+        &mut output,
+        &[refloat_info_frame().as_slice()],
+        10,
+    );
+    ingest_vesc_notification_chunks(&mut session, &mut output, &[oversized.as_slice()], 20);
+    ingest_vesc_notification_chunks(
+        &mut session,
+        &mut output,
+        &[
+            refloat_realtime_ids_frame().as_slice(),
+            replacement_info.as_slice(),
+            stale_layout_fault.as_slice(),
+        ],
+        30,
+    );
+
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(
+        snapshot.refloat_fault_code(),
+        None,
+        "the pre-reset INFO identity must invalidate old-layout descriptors after replacement"
+    );
+
+    let output_start = output.len();
+    ingest_vesc_notification_chunks(
+        &mut session,
+        &mut output,
+        &[new_ids.as_slice(), new_fault.as_slice()],
+        50,
+    );
+    for delta in telemetry_events(output.get(output_start..).expect("output slice exists")) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(snapshot.refloat_fault_code(), Some(0x35));
+}
+
+#[test]
 fn generic_vesc_session_recovers_mixed_noise_and_frames() {
     let vesc = vesc_selective_values_frame();
     let refloat_ids = refloat_realtime_ids_frame();
@@ -2865,9 +3371,12 @@ fn generic_vesc_current_fault_code_stays_raw_telemetry_not_fault_history() {
         telemetry_events(&output)
             .last()
             .expect("VESC values telemetry")
-            .ride_warning,
-        Some(cutout_core::RideWarning::Error),
-        "the current value fault updates the live ride warning"
+            .vesc_fault,
+        cutout_core::TelemetryFieldUpdate::Set(cutout_core::VescControllerFaultState {
+            raw_code: 4,
+            warning: Some(cutout_core::RideWarning::Error),
+        }),
+        "the current value fault retains its raw code and source-local warning"
     );
     let Some(raw) = responses.iter().find_map(|response| match response {
         ReadOnlyResponse::RawTelemetry(raw) => Some(raw),
@@ -2890,24 +3399,123 @@ fn generic_vesc_current_fault_code_maps_clear_and_unknown_live_warnings() {
     };
 
     assert_eq!(
-        vesc_values_to_delta(&values, ms(100), None, false).ride_warning,
-        Some(cutout_core::RideWarning::None),
-        "a present clear code must clear a previous live warning"
+        vesc_values_to_delta(&values, ms(100), None, false).vesc_fault,
+        cutout_core::TelemetryFieldUpdate::Set(cutout_core::VescControllerFaultState {
+            raw_code: 0,
+            warning: None,
+        }),
+        "a present zero code is retained as an explicit controller-source clear"
     );
 
     values.fault_code = crate::VescFaultCode::Other(42);
     assert_eq!(
-        vesc_values_to_delta(&values, ms(101), None, false).ride_warning,
-        Some(cutout_core::RideWarning::Unknown),
-        "unrecognized fault codes remain visible as unknown warnings"
+        vesc_values_to_delta(&values, ms(101), None, false).vesc_fault,
+        cutout_core::TelemetryFieldUpdate::Set(cutout_core::VescControllerFaultState {
+            raw_code: 42,
+            warning: Some(cutout_core::RideWarning::Unknown),
+        }),
+        "unrecognized fault codes retain both their raw code and unknown warning"
     );
 
     values.present_fields = VescValuesMask::empty();
     assert_eq!(
-        vesc_values_to_delta(&values, ms(102), None, false).ride_warning,
-        None,
+        vesc_values_to_delta(&values, ms(102), None, false).vesc_fault,
+        cutout_core::TelemetryFieldUpdate::Unchanged,
         "an omitted selective field must leave the current warning unchanged"
     );
+}
+
+#[test]
+fn generic_vesc_fault_and_refloat_warning_survive_interleaved_session_replies() {
+    let vesc_fault = vesc_values_to_delta(
+        &VescValuesTelemetry {
+            fault_code: crate::VescFaultCode::AbsOverCurrent,
+            present_fields: VescValuesMask::FAULT_CODE,
+            ..VescValuesTelemetry::default()
+        },
+        ms(100),
+        None,
+        false,
+    );
+    let refloat_warning = crate::RefloatRealtimeData {
+        mask: 0,
+        extra_flags: 0,
+        time_ticks: 0,
+        package_state: 3,
+        package_mode: 0,
+        footpad_state: 0,
+        charging: false,
+        fatal_error: None,
+        darkride: false,
+        wheelslip: false,
+        stop_condition: 0,
+        sat: 0,
+        beep_reason: 6,
+        values: ArrayVec::new(),
+        runtime_values: ArrayVec::new(),
+        charging_current: None,
+        charging_voltage: None,
+        active_alert_mask_low: None,
+        active_alert_mask_high: None,
+        firmware_fault_code: None,
+    }
+    .to_delta(ms(101), false);
+
+    assert_eq!(
+        refloat_warning.refloat_warning,
+        Some(cutout_core::RideWarning::DutyPushback)
+    );
+    for vesc_first in [true, false] {
+        let mut snapshot = cutout_core::TelemetrySnapshot::default();
+        if vesc_first {
+            snapshot.apply_delta(vesc_fault);
+            snapshot.apply_delta(refloat_warning);
+        } else {
+            snapshot.apply_delta(refloat_warning);
+            snapshot.apply_delta(vesc_fault);
+        }
+        assert_eq!(snapshot.ride_warning, Some(cutout_core::RideWarning::Error));
+        assert_eq!(
+            snapshot.vesc_fault_state().map(|fault| fault.raw_code),
+            Some(4)
+        );
+        assert_eq!(
+            snapshot.refloat_warning_source(),
+            Some(cutout_core::RideWarning::DutyPushback)
+        );
+
+        snapshot.apply_delta(TelemetryDelta {
+            refloat_warning: Some(cutout_core::RideWarning::None),
+            ..TelemetryDelta::empty(ms(102))
+        });
+        assert_eq!(snapshot.ride_warning, Some(cutout_core::RideWarning::Error));
+        let mut package_again = refloat_warning;
+        package_again.at_ms = ms(103);
+        snapshot.apply_delta(package_again);
+        snapshot.apply_delta(vesc_values_to_delta(
+            &VescValuesTelemetry {
+                fault_code: crate::VescFaultCode::None,
+                present_fields: VescValuesMask::FAULT_CODE,
+                ..VescValuesTelemetry::default()
+            },
+            ms(104),
+            None,
+            false,
+        ));
+        assert_eq!(
+            snapshot.vesc_fault_state().map(|fault| fault.raw_code),
+            Some(0)
+        );
+        assert_eq!(
+            snapshot.ride_warning,
+            Some(cutout_core::RideWarning::DutyPushback)
+        );
+        snapshot.apply_delta(TelemetryDelta {
+            refloat_warning: Some(cutout_core::RideWarning::None),
+            ..TelemetryDelta::empty(ms(105))
+        });
+        assert_eq!(snapshot.ride_warning, Some(cutout_core::RideWarning::None));
+    }
 }
 
 #[test]

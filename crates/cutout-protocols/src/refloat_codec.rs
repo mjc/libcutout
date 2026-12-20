@@ -208,6 +208,23 @@ pub struct RefloatInfo {
     pub extra_flags: u8,
 }
 
+impl RefloatInfo {
+    /// Returns whether two INFO replies describe the same installed package identity.
+    ///
+    /// `flags` contains request flags echoed by the controller and can vary between
+    /// otherwise identical INFO replies, so it is intentionally excluded.
+    #[must_use]
+    pub fn same_package_identity(&self, other: &Self) -> bool {
+        self.package_name
+            .eq_ignore_ascii_case(other.package_name.as_str())
+            && self.package_major == other.package_major
+            && self.package_minor == other.package_minor
+            && self.package_patch == other.package_patch
+            && self.package_version_suffix == other.package_version_suffix
+            && self.git_hash == other.git_hash
+    }
+}
+
 /// Dynamic Refloat realtime field ids.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RefloatRealtimeFieldIds {
@@ -447,7 +464,7 @@ impl RefloatMaskedRealtimeData {
             operating_mode: self
                 .package_mode
                 .map(|mode| refloat_operating_mode(mode, self.darkride)),
-            ride_warning: has_state.then(|| {
+            refloat_warning: has_state.then(|| {
                 if self.fatal_error.is_some() {
                     RideWarning::Error
                 } else if self.wheelslip {
@@ -546,7 +563,12 @@ impl RefloatAllData {
     ) -> TelemetryDelta {
         if self.fault_code.is_some() {
             return TelemetryDelta {
-                ride_warning: Some(RideWarning::Error),
+                refloat_warning: Some(RideWarning::Error),
+                refloat_fault_code: self
+                    .fault_code
+                    .map_or(cutout_core::TelemetryFieldUpdate::Unchanged, |raw_code| {
+                        cutout_core::TelemetryFieldUpdate::Set(raw_code)
+                    }),
                 ..TelemetryDelta::empty(at_ms)
             };
         }
@@ -634,7 +656,8 @@ impl RefloatAllData {
                 .map(|degrees| Measured::reported(Angle::from_millidegrees(milliscale(degrees)))),
             operating_state: Some(operating_state),
             operating_mode: Some(operating_mode),
-            ride_warning: Some(ride_warning),
+            refloat_warning: Some(ride_warning),
+            refloat_fault_code: cutout_core::TelemetryFieldUpdate::Invalid,
             ride_stop_reason: Some(stop_reason),
             footpad: Some(FootpadTelemetryPatch {
                 contact: Some(FootpadContactObservation {
@@ -711,7 +734,7 @@ impl RefloatRealtimeData {
                 .map(|degrees| Measured::reported(Angle::from_millidegrees(milliscale(degrees)))),
             operating_state: Some(refloat_operating_state(self.package_state, self.charging)),
             operating_mode: Some(refloat_operating_mode(self.package_mode, self.darkride)),
-            ride_warning: Some(if self.fatal_error.is_some() {
+            refloat_warning: Some(if self.fatal_error.is_some() {
                 RideWarning::Error
             } else if self.wheelslip {
                 RideWarning::Wheelslip
@@ -720,6 +743,11 @@ impl RefloatRealtimeData {
             } else {
                 refloat_ride_warning(self.sat, self.beep_reason)
             }),
+            refloat_fault_code: self
+                .firmware_fault_code
+                .map_or(cutout_core::TelemetryFieldUpdate::Unchanged, |raw_code| {
+                    cutout_core::TelemetryFieldUpdate::Set(raw_code)
+                }),
             ride_stop_reason: Some(stop_reason),
             footpad: Some(FootpadTelemetryPatch {
                 contact: Some(FootpadContactObservation {
@@ -1005,6 +1033,7 @@ pub enum RefloatCodecError {
 pub struct RefloatStreamDecoder {
     buffer: ArrayVec<u8, REFLOAT_MAX_FRAME_LEN>,
     field_ids: Option<RefloatRealtimeFieldIds>,
+    info: Option<RefloatInfo>,
 }
 
 impl RefloatStreamDecoder {
@@ -1014,6 +1043,7 @@ impl RefloatStreamDecoder {
         Self {
             buffer: ArrayVec::new_const(),
             field_ids: None,
+            info: None,
         }
     }
 
@@ -1021,6 +1051,14 @@ impl RefloatStreamDecoder {
     #[must_use]
     pub const fn field_ids(&self) -> Option<&RefloatRealtimeFieldIds> {
         self.field_ids.as_ref()
+    }
+
+    /// Discards partial frames and discovered field descriptors while retaining the last package
+    /// identity. Session-level identity replacement checks must continue to work after malformed
+    /// or oversized notifications reset the framing state.
+    pub(crate) fn reset_stream_preserving_info(&mut self) {
+        self.buffer.clear();
+        self.field_ids = None;
     }
 
     /// Returns the number of bytes needed to complete the buffered frame.
@@ -1215,6 +1253,16 @@ impl RefloatStreamDecoder {
         match cursor.read_u8()? {
             REFLOAT_COMMAND_INFO => {
                 let info = parse_info(cursor.remaining())?;
+                let changed_package = self
+                    .info
+                    .as_ref()
+                    .is_some_and(|previous| !previous.same_package_identity(&info));
+                let first_info_is_incompatible =
+                    self.info.is_none() && !info.package_name.eq_ignore_ascii_case("Refloat");
+                if changed_package || first_info_is_incompatible {
+                    self.field_ids = None;
+                }
+                self.info = Some(info.clone());
                 on_reply(RefloatReply::Info(&info));
             }
             REFLOAT_COMMAND_GET_ALLDATA => {
@@ -2392,7 +2440,7 @@ mod tests {
         let delta = data.to_delta(MonotonicTimestamp::from_milliseconds(42), false);
 
         assert_eq!(delta.operating_state, Some(RideOperatingState::Parked));
-        assert_eq!(delta.ride_warning, Some(RideWarning::None));
+        assert_eq!(delta.refloat_warning, Some(RideWarning::None));
         assert_eq!(delta.ride_stop_reason, Some(RideStopReason::None));
 
         data.beep_reason = REFLOAT_BEEP_DUTY;
@@ -2413,7 +2461,7 @@ mod tests {
                 "stop {stop_condition}"
             );
             if reason != RideStopReason::None {
-                assert_eq!(delta.ride_warning, Some(RideWarning::None));
+                assert_eq!(delta.refloat_warning, Some(RideWarning::None));
             }
         }
 
@@ -2440,7 +2488,7 @@ mod tests {
             let delta = data.to_delta(MonotonicTimestamp::from_milliseconds(43), false);
             assert_eq!(delta.operating_state, Some(RideOperatingState::Riding));
             assert_eq!(
-                delta.ride_warning,
+                delta.refloat_warning,
                 Some(warning),
                 "beep reason {beep_reason}"
             );
@@ -2449,12 +2497,12 @@ mod tests {
         data.beep_reason = 0;
         data.fatal_error = Some(RefloatFatalError::FirmwareFault);
         let delta = data.to_delta(MonotonicTimestamp::from_milliseconds(44), false);
-        assert_eq!(delta.ride_warning, Some(RideWarning::Error));
+        assert_eq!(delta.refloat_warning, Some(RideWarning::Error));
 
         data.fatal_error = None;
         data.wheelslip = true;
         let delta = data.to_delta(MonotonicTimestamp::from_milliseconds(45), false);
-        assert_eq!(delta.ride_warning, Some(RideWarning::Wheelslip));
+        assert_eq!(delta.refloat_warning, Some(RideWarning::Wheelslip));
 
         data.wheelslip = false;
         for (sat, warning) in [
@@ -2467,7 +2515,7 @@ mod tests {
         ] {
             data.sat = sat;
             let delta = data.to_delta(MonotonicTimestamp::from_milliseconds(45), false);
-            assert_eq!(delta.ride_warning, Some(warning), "SAT {sat}");
+            assert_eq!(delta.refloat_warning, Some(warning), "SAT {sat}");
         }
     }
 
