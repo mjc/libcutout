@@ -56,6 +56,7 @@ import uniffi.cutout_mobile_ffi.MobileHorizonOperatingInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingLabelDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingTrackerHandle
+import uniffi.cutout_mobile_ffi.MobileHorizonWarningSeverityDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRangeLearningInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRangeSlotDecisionDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRangeSlotInputDto
@@ -757,6 +758,7 @@ class RideDashboardView(
             } == true
 
         val flowSnapshot = snapshot.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
+        val footpadSnapshot = flowSnapshot.takeIf { activeDemo?.inDropout != true }
         val powerFlow = projectHorizonPowerFlow(flowSnapshot, nowMs)
         if (activeDemo == null && active && readiness == MobileConnectionReadinessDto.VERIFIED && flowSnapshot != null) {
             val expirationDeadlines = mutableListOf<ULong>()
@@ -902,6 +904,7 @@ class RideDashboardView(
                 )
             ) null else vescWarningTitle(liveSnapshot)
         } else null
+        val activeRideWarningSeverity = activeVescWarning?.let { flowSnapshot?.rideWarningSeverity }
         warningStatus = activeVescWarning != null || isStaleTelemetry ||
             (activeDemo != null && !activeDemo.inDropout && activeDemo.frame.warningActive)
 
@@ -983,6 +986,16 @@ class RideDashboardView(
         horizonRideLayoutProjection = rideLayout
         resolvedVehicleKind = rideLayout.resolvedVehicleKind
         horizonRideMode = rideLayout.mode
+        val sessionGeneration = token?.generation
+        val contextSessionIsCurrent =
+            active &&
+                connection?.readiness == MobileConnectionReadinessDto.VERIFIED &&
+                identity?.classificationRequirement == MobileVehicleClassificationRequirementDto.RESOLVED &&
+                sessionGeneration != null &&
+                connection.generation == sessionGeneration &&
+                (activeDemo != null || trackedAttemptToken == token) &&
+                rideLayout.connectionGeneration == sessionGeneration
+        val contextVehicleKind = identity?.vehicleKind.takeIf { contextSessionIsCurrent }
 
         val useMetricUnits = displayPreferences.useMetricUnits
         val rideSpeedUnit = RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)
@@ -1047,9 +1060,9 @@ class RideDashboardView(
         val vescTemperatureText = liveSnapshot?.controllerTemperature?.value?.value?.let {
             rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
         } ?: unavailable
-        val footpadTelemetry = liveSnapshot?.footpad
+        val footpadTelemetry = footpadSnapshot?.footpad
         val footpadContactFresh = footpadTelemetry != null &&
-            liveSnapshot?.footpadContactObservedAtMs?.milliseconds?.let { telemetrySampleIsFresh(it, nowMs) } == true
+            footpadSnapshot?.footpadContactObservedAtMs?.milliseconds?.let { telemetrySampleIsFresh(it, nowMs) } == true
         val footpadText = when {
             footpadTelemetry == null -> ""
             footpadContactFresh && footpadTelemetry.contactState != null -> footpadText(footpadTelemetry)
@@ -1064,11 +1077,6 @@ class RideDashboardView(
             !liveTelemetryFresh || !efficiencyInputsFresh,
         )
         val efficiencyText = formatEfficiencyProjection(efficiencyProjection, useMetricUnits)
-        val rangeNowMs = if (activeDemo != null) {
-            liveSnapshot?.atMs?.milliseconds ?: nowMs
-        } else {
-            nowMs
-        }
         val rangeLearningInput = MobileHorizonRangeLearningInputDto(
             isLive = (activeDemo != null && !activeDemo.inDropout) ||
                 (active && readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null),
@@ -1088,7 +1096,7 @@ class RideDashboardView(
                     observedAtMs = liveSnapshot.batteryLevelEstimatedObservedAtMs?.milliseconds,
                 )
             },
-            nowMs = rangeNowMs,
+            nowMs = nowMs,
         )
         val rangeSlotDecision = mobileResolveHorizonRangeSlotDecision(
             MobileHorizonRangeSlotInputDto(
@@ -1285,7 +1293,7 @@ class RideDashboardView(
         updateSurface(
             palette = palette,
             snapshot = liveSnapshot,
-            footpadSnapshot = flowSnapshot,
+            footpadSnapshot = footpadSnapshot,
             powerFlow = powerFlow,
             bms = liveBms,
             speed = speed,
@@ -1304,6 +1312,8 @@ class RideDashboardView(
             footpad = footpadText,
             nowMs = nowMs,
             bannerWarning = bannerWarning,
+            activeRideWarningSeverity = activeRideWarningSeverity,
+            contextVehicleKind = contextVehicleKind,
             thermalReadback = thermal,
             efficiencyText = efficiencyText,
             showRange = showRange,
@@ -1431,6 +1441,11 @@ class RideDashboardView(
                 snapshot?.controllerTemperatureObservedAtMs?.milliseconds,
                 snapshot?.motorTemperatureObservedAtMs?.milliseconds,
                 snapshot?.batteryTemperatureObservedAtMs?.milliseconds,
+                snapshot?.ebikeAssistLevelObservedAtMs?.milliseconds,
+                snapshot?.let {
+                    if (it.batteryLevelReported != null) it.batteryLevelReportedObservedAtMs?.milliseconds
+                    else it.batteryLevelEstimatedObservedAtMs?.milliseconds
+                },
                 snapshot?.pwmObservedAtMs?.milliseconds,
                 snapshot?.footpadContactObservedAtMs?.milliseconds,
                 snapshot?.footpadAdc1ObservedAtMs?.milliseconds,
@@ -2722,6 +2737,8 @@ class RideDashboardView(
         footpad: String,
         nowMs: ULong,
         bannerWarning: String?,
+        activeRideWarningSeverity: MobileHorizonWarningSeverityDto?,
+        contextVehicleKind: MobileVehicleKindDto?,
         thermalReadback: MobileRiderThermalReadbackDto?,
         efficiencyText: String,
         showRange: Boolean,
@@ -2766,25 +2783,35 @@ class RideDashboardView(
                 hasActiveWarning = bannerWarning != null,
             ),
         )
-        val horizonLevel = when (bannerSeverity) {
-            MobileHorizonMarginSeverityDto.STALE -> {
-                warningBanner?.updateHorizon(bannerWarning, HorizonTokens.STALE_BAND)
-                HorizonAlertLevel.STALE
-            }
-            MobileHorizonMarginSeverityDto.ALARM -> {
-                val alarmMsg = bannerWarning ?: context.getString(R.string.ride_cockpit_headroom_alarm)
-                warningBanner?.updateHorizon(alarmMsg, HorizonTokens.CORAL)
-                HorizonAlertLevel.ALARM
-            }
-            MobileHorizonMarginSeverityDto.CAUTION -> {
-                warningBanner?.updateHorizon(context.getString(R.string.ride_cockpit_low_headroom), HorizonTokens.AMBER)
+        val horizonLevel = when (activeRideWarningSeverity) {
+            MobileHorizonWarningSeverityDto.CAUTION -> {
+                warningBanner?.updateHorizon(bannerWarning, activeRideWarningSeverity)
                 HorizonAlertLevel.CAUTION
             }
-            MobileHorizonMarginSeverityDto.HEALTHY,
-            MobileHorizonMarginSeverityDto.UNAVAILABLE,
-            -> {
-                warningBanner?.updateHorizon(null, HorizonTokens.CORAL)
-                HorizonAlertLevel.NONE
+            MobileHorizonWarningSeverityDto.CRITICAL -> {
+                warningBanner?.updateHorizon(bannerWarning, activeRideWarningSeverity)
+                HorizonAlertLevel.ALARM
+            }
+            null -> when (bannerSeverity) {
+                MobileHorizonMarginSeverityDto.STALE -> {
+                    warningBanner?.updateHorizon(bannerWarning, HorizonTokens.STALE_BAND)
+                    HorizonAlertLevel.STALE
+                }
+                MobileHorizonMarginSeverityDto.ALARM -> {
+                    val alarmMsg = bannerWarning ?: context.getString(R.string.ride_cockpit_headroom_alarm)
+                    warningBanner?.updateHorizon(alarmMsg, HorizonTokens.CORAL)
+                    HorizonAlertLevel.ALARM
+                }
+                MobileHorizonMarginSeverityDto.CAUTION -> {
+                    warningBanner?.updateHorizon(context.getString(R.string.ride_cockpit_low_headroom), HorizonTokens.AMBER)
+                    HorizonAlertLevel.CAUTION
+                }
+                MobileHorizonMarginSeverityDto.HEALTHY,
+                MobileHorizonMarginSeverityDto.UNAVAILABLE,
+                -> {
+                    warningBanner?.updateHorizon(null, HorizonTokens.CORAL)
+                    HorizonAlertLevel.NONE
+                }
             }
         }
         val previousLevel = currentHorizonAlertLevel
@@ -2805,8 +2832,11 @@ class RideDashboardView(
         }
         val condition = mobileResolveHorizonConnectionCondition(connectionState)
         val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
-        val footpadTelemetry = footpadSnapshot?.footpad.takeIf { horizonRideLayoutProjection?.showsFootpad == true }
-        val footpadContactFresh = footpadSnapshot?.footpadContactObservedAtMs?.milliseconds
+        val currentFootpadSnapshot = footpadSnapshot.takeUnless {
+            condition == MobileHorizonConnectionConditionDto.SIGNAL_LOST
+        }
+        val footpadTelemetry = currentFootpadSnapshot?.footpad.takeIf { horizonRideLayoutProjection?.showsFootpad == true }
+        val footpadContactFresh = currentFootpadSnapshot?.footpadContactObservedAtMs?.milliseconds
             ?.let { telemetrySampleIsFresh(it, nowMs) } == true
         val footpadContact = footpadTelemetry?.contactState.takeIf { footpadContactFresh }
         val footpadActive = when (footpadContact) {
@@ -2909,19 +2939,6 @@ class RideDashboardView(
         val motorTemperatureText = motorTemperature?.value?.value?.let {
             rideTemperatureDisplay(it).let { d -> "Motor ${d.text}${d.unitSymbol}" }
         }
-        val sessionIdentity = latestPresentation?.session?.identity
-        val sessionConnection = latestPresentation?.session?.connection
-        val sessionToken = sessionConnection?.token
-        val sessionGeneration = sessionToken?.generation
-        val contextSessionIsCurrent = demoState == null &&
-            active &&
-            sessionConnection?.readiness == MobileConnectionReadinessDto.VERIFIED &&
-            sessionIdentity?.classificationRequirement == MobileVehicleClassificationRequirementDto.RESOLVED &&
-            sessionToken != null &&
-            sessionConnection?.generation == sessionGeneration &&
-            trackedAttemptToken == sessionToken &&
-            horizonRideLayoutProjection?.connectionGeneration == sessionGeneration
-        val contextVehicleKind = sessionIdentity?.vehicleKind.takeIf { contextSessionIsCurrent }
         val ebikeAssistLevel = if (contextVehicleKind == MobileVehicleKindDto.EBIKE) {
             snapshot?.ebikeAssistLevel?.takeIf { reading ->
                 reading.source == MobileValueSourceDto.REPORTED &&
@@ -2934,7 +2951,7 @@ class RideDashboardView(
             effectiveMissing -> null
             bannerWarning != null || horizonLevel != HorizonAlertLevel.NONE -> null
             restoredBannerVisible -> "Signal restored"
-            !contextSessionIsCurrent -> null
+            contextVehicleKind == null -> null
             else -> when (contextVehicleKind) {
                 MobileVehicleKindDto.ELECTRIC_UNICYCLE -> controllerTemperatureText
                 MobileVehicleKindDto.EMOTO -> motorTemperatureText ?: controllerTemperatureText
@@ -3014,9 +3031,11 @@ class RideDashboardView(
         horizonTempValueView?.visibility = if (horizonRideLayoutProjection?.showsHeadroom == true) VISIBLE else GONE
 
         if (horizonRideLayoutProjection?.showsPowerFlow == true) {
+            val flowUnavailable = condition == MobileHorizonConnectionConditionDto.DATA_STALE ||
+                condition == MobileHorizonConnectionConditionDto.SIGNAL_LOST
             horizonPowerFlowView?.update(
-                powerFlow,
-                formatPowerFlow(powerFlow),
+                powerFlow.takeUnless { flowUnavailable },
+                if (flowUnavailable) context.getString(R.string.unavailable) else formatPowerFlow(powerFlow),
                 signalLost = condition == MobileHorizonConnectionConditionDto.SIGNAL_LOST,
             )
         }
@@ -3037,9 +3056,9 @@ class RideDashboardView(
             MobileHorizonFootpadRidgeInputDto(
                 vehicleKind = resolvedVehicleKind,
                 footpad = ridgeFootpad,
-                contactObservedAtMs = footpadSnapshot?.footpadContactObservedAtMs?.milliseconds,
-                adc1ObservedAtMs = footpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
-                adc2ObservedAtMs = footpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
+                contactObservedAtMs = currentFootpadSnapshot?.footpadContactObservedAtMs?.milliseconds,
+                adc1ObservedAtMs = currentFootpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
+                adc2ObservedAtMs = currentFootpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
                 nowMs = nowMs,
             ),
         )
@@ -3047,7 +3066,7 @@ class RideDashboardView(
         val leftChannelDescription = footpadChannelDescription(
             footpadTelemetry?.adc1Milliunits,
             footpadTelemetry?.adc1ScaleMaxMilliunits,
-            footpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
+            currentFootpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
             nowMs,
             ridgeProjection.leftGlowPermille,
             ridgeProjection.mode,
@@ -3055,7 +3074,7 @@ class RideDashboardView(
         val rightChannelDescription = footpadChannelDescription(
             footpadTelemetry?.adc2Milliunits,
             footpadTelemetry?.adc2ScaleMaxMilliunits,
-            footpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
+            currentFootpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
             nowMs,
             ridgeProjection.rightGlowPermille,
             ridgeProjection.mode,
