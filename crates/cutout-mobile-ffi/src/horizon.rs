@@ -2239,7 +2239,7 @@ mod tests {
                 warning: None,
                 learning,
                 efficiency_status: Some(MobileRideEfficiencyStatusDto::Learning),
-                estimated_range_meters: None,
+                estimated_range_meters: Some(12_000),
             }),
             MobileHorizonRangeSlotDecisionDto::LearningEligible
         );

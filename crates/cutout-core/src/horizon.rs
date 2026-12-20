@@ -1092,6 +1092,18 @@ pub struct HorizonBatteryReading {
     pub observed_at_ms: Option<u64>,
 }
 
+/// Returns battery evidence usable for range learning at `now_ms`.
+fn fresh_range_battery_reading(
+    reading: HorizonBatteryReading,
+    now_ms: u64,
+) -> Option<HorizonBatteryReading> {
+    let observed_at_ms = reading.observed_at_ms?;
+    (reading.percent <= 100
+        && observed_at_ms <= now_ms
+        && now_ms.saturating_sub(observed_at_ms) <= RIDE_SESSION_STALE_AFTER.as_milliseconds())
+    .then_some(reading)
+}
+
 /// Inputs required to determine whether estimated range learning and calculation are eligible.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HorizonRangeLearningInput {
@@ -1107,7 +1119,7 @@ pub struct HorizonRangeLearningInput {
     pub pack_capacity_wh: Option<u32>,
     /// Preferred reported battery reading (`0..=100`), if present.
     pub battery_reported: Option<HorizonBatteryReading>,
-    /// Fallback estimated battery reading (`0..=100`), used only when reported is absent.
+    /// Fallback estimated battery reading (`0..=100`), used when reported evidence is missing or unusable.
     pub battery_estimated: Option<HorizonBatteryReading>,
     /// Current monotonic clock time in milliseconds.
     pub now_ms: u64,
@@ -1127,17 +1139,15 @@ pub fn is_range_learning_eligible(input: HorizonRangeLearningInput) -> bool {
     if input.pack_capacity_wh.is_none_or(|wh| wh == 0) {
         return false;
     }
-    let Some(reading) = input.battery_reported.or(input.battery_estimated) else {
-        return false;
-    };
-    if reading.percent > 100 {
-        return false;
-    }
-    let Some(observed_at_ms) = reading.observed_at_ms else {
-        return false;
-    };
-    observed_at_ms <= input.now_ms
-        && input.now_ms.saturating_sub(observed_at_ms) <= RIDE_SESSION_STALE_AFTER.as_milliseconds()
+    input
+        .battery_reported
+        .and_then(|reading| fresh_range_battery_reading(reading, input.now_ms))
+        .or_else(|| {
+            input
+                .battery_estimated
+                .and_then(|reading| fresh_range_battery_reading(reading, input.now_ms))
+        })
+        .is_some()
 }
 
 /// Decision for Horizon's estimated-range / thermal-fallback metric slot.
@@ -1147,7 +1157,7 @@ pub enum HorizonRangeSlotDecision {
     ShowRange,
     /// Hide estimated range and restore temperature because an active thermal warning is present.
     HideForThermalWarning,
-    /// Range learning is eligible, but no range estimate is available yet.
+    /// Range is still being learned, or a ready range estimate is not available yet.
     LearningEligible,
     /// Range cannot be shown or learned (stale, disconnected, disabled, charging, missing inputs, or recovering).
     Unavailable,
@@ -1187,7 +1197,8 @@ pub fn resolve_horizon_range_slot_decision(
         Some(RideEfficiencyStatus::Unavailable | RideEfficiencyStatus::Recovering) => {
             HorizonRangeSlotDecision::Unavailable
         }
-        Some(RideEfficiencyStatus::Learning | RideEfficiencyStatus::Ready) | None => {
+        Some(RideEfficiencyStatus::Learning) => HorizonRangeSlotDecision::LearningEligible,
+        Some(RideEfficiencyStatus::Ready) | None => {
             if input.estimated_range_meters.is_some() {
                 HorizonRangeSlotDecision::ShowRange
             } else {
@@ -3236,10 +3247,32 @@ mod tests {
             }),
             ..base_learning
         }));
-        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
+        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
             battery_reported: Some(HorizonBatteryReading {
                 percent: 50,
                 observed_at_ms: Some(now - 2_001),
+            }),
+            battery_estimated: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now),
+            }),
+            ..base_learning
+        }));
+        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: Some(HorizonBatteryReading {
+                percent: 101,
+                observed_at_ms: Some(now),
+            }),
+            battery_estimated: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now),
+            }),
+            ..base_learning
+        }));
+        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now + 1),
             }),
             battery_estimated: Some(HorizonBatteryReading {
                 percent: 50,
@@ -3309,7 +3342,7 @@ mod tests {
                 estimated_range_meters: Some(12_000),
                 ..base_slot
             }),
-            HorizonRangeSlotDecision::ShowRange
+            HorizonRangeSlotDecision::LearningEligible
         );
         assert_eq!(
             resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
