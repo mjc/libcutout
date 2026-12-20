@@ -1643,10 +1643,8 @@ class MainActivity : Activity() {
                 -> db.listGarageVehicles()
             }
         }) { result ->
-            result.fold(
-                onSuccess = { vehicles -> vehicles?.let(::applyGarageVehicles) },
-                onFailure = { error -> Log.w(TAG, "Failed to sync garage snapshot", error) },
-            )
+            result.onSuccess { vehicles -> vehicles?.let(::applyGarageVehicles) }
+                .onFailure { error -> Log.w(TAG, "Failed to sync garage snapshot", error) }
             if (!isFinishing && !isDestroyed) {
                 drainGarageSyncQueue()
             } else {
@@ -2650,8 +2648,8 @@ class MainActivity : Activity() {
             R.string.music -> {
                 val musicPanel = panels[R.string.music] as? MusicPanel
                 val inlineVisible = musicPanel?.findViewWithTag<View>("music.inline.settings")?.visibility == View.VISIBLE
-                if (inlineVisible) {
-                    musicPanel?.showInlineSettings(false)
+                if (musicPanel != null && inlineVisible) {
+                    musicPanel.showInlineSettings(false)
                     if (app.music.latestPresentation.selectedProvider == MobileMusicProviderDto.SOUND_CLOUD) {
                         showPage(R.string.music)
                     }
