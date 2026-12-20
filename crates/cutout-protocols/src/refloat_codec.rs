@@ -562,13 +562,8 @@ impl RefloatAllData {
         };
         let footpad_contact = match self.switch_compat {
             0 => Some(FootpadContactState::None),
-            1 => Some(
-                if self.adc_left.unwrap_or(0.0) >= self.adc_right.unwrap_or(0.0) {
-                    FootpadContactState::Left
-                } else {
-                    FootpadContactState::Right
-                },
-            ),
+            // Compact Refloat reports only that one half of the switch is active, not which side.
+            1 => None,
             2 => Some(FootpadContactState::Both),
             _ => None,
         };
@@ -2578,6 +2573,37 @@ mod tests {
         frame
     }
 
+    fn compact_all_data_mode1_frame(
+        switch_compat: u8,
+        adc_left: u8,
+        adc_right: u8,
+    ) -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
+        let mut app_data = ArrayVec::<u8, 64>::new();
+        app_data
+            .try_extend_from_slice(&[
+                REFLOAT_PACKAGE_INTERFACE_ID,
+                REFLOAT_COMMAND_GET_ALLDATA,
+                1, // mode 1
+            ])
+            .expect("header fits");
+        app_data
+            .try_extend_from_slice(&[0; 6])
+            .expect("base angles and current fit");
+        app_data.push(0); // state/sat
+        app_data.push(switch_compat);
+        app_data.push(adc_left);
+        app_data.push(adc_right);
+        app_data
+            .try_extend_from_slice(&[0; 6])
+            .expect("setpoints fit");
+        app_data.try_extend_from_slice(&[0; 2]).expect("pitch fits");
+        app_data.push(0); // booster
+        app_data
+            .try_extend_from_slice(&[0; 12])
+            .expect("remaining base fields fit");
+        custom_app_frame(&app_data)
+    }
+
     fn info_payload() -> ArrayVec<u8, VESC_MAX_FRAME_LEN> {
         let mut payload = ArrayVec::new();
         payload
@@ -3148,6 +3174,36 @@ mod tests {
             delta.footpad.unwrap().contact.unwrap().contact_state,
             Some(FootpadContactState::Both)
         );
+    }
+
+    #[test]
+    fn compact_all_data_half_switch_keeps_contact_side_unknown_across_adc_reversal() {
+        for (adc_left, adc_right) in [(150, 100), (100, 150)] {
+            let frame = compact_all_data_mode1_frame(1, adc_left, adc_right);
+            let mut decoder = RefloatStreamDecoder::new();
+            let (_, replies) = feed_captured(&mut decoder, &frame).expect("reply decodes");
+            let [CapturedReply::AllData(data)] = replies.as_slice() else {
+                panic!("expected compact all-data reply");
+            };
+
+            let delta = data.to_delta(MonotonicTimestamp::new(2_000), true);
+            let footpad = delta.footpad.expect("compact reply carries footpad data");
+            assert_eq!(
+                footpad.contact,
+                Some(FootpadContactObservation {
+                    state: 1,
+                    contact_state: None,
+                })
+            );
+            assert_eq!(
+                footpad.adc1.map(|reading| reading.milliunits),
+                Some(i32::from(adc_left) * 20)
+            );
+            assert_eq!(
+                footpad.adc2.map(|reading| reading.milliunits),
+                Some(i32::from(adc_right) * 20)
+            );
+        }
     }
 
     #[test]

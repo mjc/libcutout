@@ -44,7 +44,6 @@ pub const FLOAT_CMD_GET_RTDATA: u8 = 0x01;
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[VESC_FLOAT_NOTIFY_CHANNEL];
 const MAX_FRAME_LEN: usize = 512;
 const MAX_BUFFER_LEN: usize = 1024;
-const FOOTPAD_ENGAGED_THRESHOLD_V: f32 = 2.0;
 
 /// `Float` balance controller state machine value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,20 +159,18 @@ pub struct FloatRealtimeData {
 }
 
 impl FloatRealtimeData {
-    /// Derives a footpad telemetry patch from `switch_state` and footpad ADC voltages.
+    /// Derives contact from the reported switch state and preserves footpad ADC readings.
     #[must_use]
     #[allow(
         clippy::cast_possible_truncation,
         reason = "bounded footpad ADC voltages rounded into integer milliunits"
     )]
     pub fn footpad_telemetry(&self) -> FootpadTelemetryPatch {
-        let left = self.adc1_v >= FOOTPAD_ENGAGED_THRESHOLD_V;
-        let right = self.adc2_v >= FOOTPAD_ENGAGED_THRESHOLD_V;
-        let contact_state = match (self.switch_state, left, right) {
-            (0, false, false) => Some(FootpadContactState::None),
-            (_, true, true) => Some(FootpadContactState::Both),
-            (_, true, false) => Some(FootpadContactState::Left),
-            (_, false, true) => Some(FootpadContactState::Right),
+        let contact_state = match self.switch_state {
+            0 => Some(FootpadContactState::None),
+            // Float's half-switch state does not identify which footpad is active.
+            1 => None,
+            2 => Some(FootpadContactState::Both),
             _ => None,
         };
         FootpadTelemetryPatch {
@@ -588,6 +585,37 @@ mod tests {
                 .and_then(|contact| contact.contact_state),
             Some(FootpadContactState::Both)
         );
+    }
+
+    #[test]
+    fn vesc_float_contact_uses_reported_switch_state_when_adc_disagrees() {
+        for (switch_state, adc1, adc2, expected_contact) in [
+            (0, 3.1, 3.0, Some(FootpadContactState::None)),
+            (1, 3.1, 1.5, None),
+            (1, 1.5, 3.1, None),
+            (2, 0.1, 0.2, Some(FootpadContactState::Both)),
+        ] {
+            let frame = build_rt_frame(switch_state, adc1, adc2);
+            let mut codec = VescFloatCodec::default();
+            let mut output = Vec::new();
+            codec.ingest_notification(
+                VESC_FLOAT_NOTIFY_CHANNEL,
+                Some(VESC_FLOAT_SERVICE_CHANNEL),
+                &frame,
+                MonotonicTimestamp::new(1),
+                &mut output,
+            );
+
+            let Some(SessionOutput::Event(DeviceEvent::Telemetry(delta))) = output.first() else {
+                panic!("expected VESC Float telemetry");
+            };
+            let contact = delta
+                .footpad
+                .and_then(|patch| patch.contact)
+                .expect("VESC Float reports switch contact");
+            assert_eq!(contact.state, switch_state);
+            assert_eq!(contact.contact_state, expected_contact);
+        }
     }
 
     #[test]
