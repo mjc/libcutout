@@ -4656,7 +4656,7 @@ mod tests {
 
     #[test]
     fn telemetry_delta_dto_exposes_only_the_reported_assist_level_observation() {
-        let at_ms = ms(72);
+        let at_ms = MonotonicTimestamp::new(72);
         let dto = TelemetryDeltaDto::from(TelemetryDelta {
             ebike_assist_level: Some(Measured::reported(EbikeAssistLevel::from_level(5))),
             ..TelemetryDelta::empty(at_ms)
@@ -4665,7 +4665,8 @@ mod tests {
         assert_eq!(dto.at_ms, MonotonicMillisDto::from_core(at_ms));
         assert_eq!(dto.ebike_assist_level.expect("assist level").value, 5);
         assert_eq!(
-            TelemetryDeltaDto::from(TelemetryDelta::empty(ms(73))).ebike_assist_level,
+            TelemetryDeltaDto::from(TelemetryDelta::empty(MonotonicTimestamp::new(73)))
+                .ebike_assist_level,
             None
         );
     }
