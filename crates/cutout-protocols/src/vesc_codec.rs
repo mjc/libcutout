@@ -262,6 +262,10 @@ impl VescFirmwareHash {
         let length = usize::from(self.reported_len_plus_one.checked_sub(1)?);
         core::str::from_utf8(self.bytes.get(..length)?).ok()
     }
+
+    const fn is_reported(self) -> bool {
+        self.reported_len_plus_one != 0
+    }
 }
 
 impl Default for VescFirmwareHash {
@@ -275,8 +279,8 @@ impl Default for VescFirmwareHash {
 
 /// Firmware build metadata reported by a VESC reply.
 ///
-/// A zero hash length means omitted; a stored length of one means explicitly empty. The
-/// length-plus-one encoding retains both states with compact bounded storage.
+/// A zero in the stored length-plus-one byte means omitted; one means explicitly empty. This
+/// encoding retains both states with compact bounded storage.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VescFirmwareBuildEvidence {
     /// Test-version number when this reply carries it.
@@ -336,10 +340,10 @@ impl VescFirmwareBuildEvidence {
         if incoming.test_version_number.is_some() {
             self.test_version_number = incoming.test_version_number;
         }
-        if incoming.commit_hash().is_some() {
+        if incoming.commit_hash.is_reported() {
             self.commit_hash = incoming.commit_hash;
         }
-        if incoming.user_commit_hash().is_some() {
+        if incoming.user_commit_hash.is_reported() {
             self.user_commit_hash = incoming.user_commit_hash;
         }
     }

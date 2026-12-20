@@ -836,7 +836,7 @@ impl VescFirmwareVersion {
 }
 
 /// Firmware identity retains optional build facts without treating omitted fields as changes.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct VescFirmwareIdentity {
     version: VescFirmwareVersion,
     build: VescFirmwareBuildEvidence,

@@ -1507,7 +1507,8 @@ fn parse_realtime_data(
         package_mode: ((state_flags >> 28) & 0x0f) as u8,
         footpad_state: ((state_flags >> 22) & 0x03) as u8,
         charging: state_flags & (1 << 21) != 0,
-        fatal_error: ((state_flags & (1 << 20)) != 0 || (extra_flags & (1 << 3)) != 0)
+        fatal_error: ((state_flags & (1 << 20)) != 0
+            || extra_flags & REFLOAT_RT_EXTRA_FATAL_ERROR != 0)
             .then_some(RefloatFatalError::FirmwareFault),
         darkride: state_flags & (1 << 17) != 0,
         wheelslip: state_flags & (1 << 16) != 0,

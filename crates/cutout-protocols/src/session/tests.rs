@@ -2343,6 +2343,7 @@ fn generic_vesc_session_compares_reported_firmware_build_identity_without_omissi
     let empty_to_nonempty = vesc_output_for_notification_chunks(&[
         explicitly_empty_hashes.as_slice(),
         fault.as_slice(),
+        omitted_build_fields.as_slice(),
         explicit_empty_to_nonempty_conflict.as_slice(),
     ]);
     let mut snapshot = cutout_core::TelemetrySnapshot::default();
