@@ -612,8 +612,8 @@ final class RideCockpitTests: XCTestCase {
         let telemetry = TelemetrySnapshot(
             at: now,
             operatingState: .riding,
-            chargeMode: .notCharging,
             packCapacityWh: 900,
+            chargeMode: .notCharging,
             batteryLevelReported: BatteryLevel(value: 81),
             batteryLevelReportedObservedAt: MonotonicMilliseconds(7_999),
             batteryLevelEstimated: BatteryLevel(value: 74),
