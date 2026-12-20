@@ -3408,6 +3408,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let bannerTop = (scenicHeight * (244.0 / 470.0)).rounded()
         let activeChargingHero = (operatingProjection?.usesChargeHero ?? isCharging) && !commonStale
         let isMoving = operatingProjection?.isMoving ?? (!isCharging && (speedMmPerS ?? 0) > 0)
+        let safeAreaContentOffset = -topSafeAreaInset
         return ZStack(alignment: .top) {
             HorizonFootpadRidgeOverlay(
                 vehicleKind: vehicleKind,
@@ -3435,6 +3436,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 Spacer(minLength: 0)
             }
             .frame(height: max(120, bannerTop - (compact ? 4 : 6)), alignment: .top)
+            .offset(y: safeAreaContentOffset)
 
             VStack(spacing: 8) {
                 if !isOperatingMissing {
@@ -3485,6 +3487,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, bannerTop)
+            .offset(y: safeAreaContentOffset)
         }
         .frame(height: scenicHeight)
         .clipped()
