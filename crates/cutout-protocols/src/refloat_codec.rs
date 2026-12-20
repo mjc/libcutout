@@ -337,7 +337,7 @@ pub struct RefloatMaskedRealtimeData {
     pub footpad_state: Option<u8>,
     /// Charging flag when state flags were requested.
     pub charging: bool,
-    /// Active Refloat fatal error when state flags were requested.
+    /// Active Refloat fatal error observed in state flags or the extra-flags byte.
     pub fatal_error: Option<RefloatFatalError>,
     /// Darkride flag when state flags were requested.
     pub darkride: bool,
@@ -396,6 +396,7 @@ impl RefloatMaskedRealtimeData {
         reports_battery_current: bool,
     ) -> TelemetryDelta {
         let has_state = self.package_state.is_some();
+        let state_observed = has_state || self.fatal_error.is_some();
         let stop_reason = refloat_stop_reason(self.stop_condition);
         TelemetryDelta {
             speed: self
@@ -464,7 +465,7 @@ impl RefloatMaskedRealtimeData {
             operating_mode: self
                 .package_mode
                 .map(|mode| refloat_operating_mode(mode, self.darkride)),
-            refloat_warning: has_state.then(|| {
+            refloat_warning: state_observed.then(|| {
                 if self.fatal_error.is_some() {
                     RideWarning::Error
                 } else if self.wheelslip {
@@ -475,7 +476,7 @@ impl RefloatMaskedRealtimeData {
                     refloat_ride_warning(self.sat, self.beep_reason)
                 }
             }),
-            refloat_fault_code: refloat_fault_code_update(has_state, self.fatal_error, None),
+            refloat_fault_code: refloat_fault_code_update(state_observed, self.fatal_error, None),
             ride_stop_reason: has_state.then_some(stop_reason),
             footpad: {
                 let contact = self.footpad_state.map(|state| FootpadContactObservation {
@@ -1620,7 +1621,9 @@ fn parse_realtime_data_masked(
             Some(((state_flags >> 28) & 0x0f) as u8),
             Some(((state_flags >> 22) & 0x03) as u8),
             state_flags & (1 << 21) != 0,
-            (state_flags & (1 << 20) != 0).then_some(RefloatFatalError::FirmwareFault),
+            (state_flags & (1 << 20) != 0
+                || extra_flags.is_some_and(|flags| flags & (1 << 3) != 0))
+            .then_some(RefloatFatalError::FirmwareFault),
             state_flags & (1 << 17) != 0,
             state_flags & (1 << 16) != 0,
             ((state_flags >> 8) & 0x0f) as u8,
@@ -1628,7 +1631,20 @@ fn parse_realtime_data_masked(
             (state_flags & 0xff) as u8,
         )
     } else {
-        (None, None, None, false, None, false, false, 0, 0, 0)
+        (
+            None,
+            None,
+            None,
+            false,
+            extra_flags
+                .is_some_and(|flags| flags & (1 << 3) != 0)
+                .then_some(RefloatFatalError::FirmwareFault),
+            false,
+            false,
+            0,
+            0,
+            0,
+        )
     };
 
     let speed_kmh = read_masked_float(&mut cursor, mask1, REFLOAT_RT_MASK1_SPEED, use_f32)?;
@@ -2621,7 +2637,7 @@ mod tests {
             refloat_fault_code: fault,
             ..TelemetryDelta::empty(MonotonicTimestamp::from_milliseconds(3))
         });
-        let mut active_masked = masked;
+        let mut active_masked = masked.clone();
         active_masked.fatal_error = Some(RefloatFatalError::FirmwareFault);
         let active_masked = active_masked.to_delta(MonotonicTimestamp::from_milliseconds(4), false);
         assert_eq!(
@@ -2629,6 +2645,18 @@ mod tests {
             TelemetryFieldUpdate::Unchanged
         );
         snapshot.apply_delta(active_masked);
+        assert_eq!(snapshot.refloat_fault_code(), Some(0x42));
+
+        let mut partial_masked = masked.clone();
+        partial_masked.mask1 = REFLOAT_RT_MASK1_EXTRA_FLAGS;
+        partial_masked.package_state = None;
+        let partial_masked =
+            partial_masked.to_delta(MonotonicTimestamp::from_milliseconds(5), false);
+        assert_eq!(
+            partial_masked.refloat_fault_code,
+            TelemetryFieldUpdate::Unchanged
+        );
+        snapshot.apply_delta(partial_masked);
         assert_eq!(snapshot.refloat_fault_code(), Some(0x42));
 
         let mut regular = realtime_data_fixture();
@@ -2664,6 +2692,48 @@ mod tests {
         });
         snapshot.apply_delta(active_regular);
         assert_eq!(snapshot.refloat_fault_code(), Some(0x61));
+    }
+
+    #[test]
+    fn masked_extra_fatal_flag_is_preserved_when_state_fatal_bit_is_clear() {
+        use cutout_core::TelemetryFieldUpdate;
+
+        fn payload(mask1: u32, state_flags: Option<u32>) -> ArrayVec<u8, 32> {
+            let mut bytes = ArrayVec::<u8, 32>::new();
+            bytes.push(0);
+            bytes
+                .try_extend_from_slice(&mask1.to_be_bytes())
+                .expect("mask one fits");
+            bytes
+                .try_extend_from_slice(&0_u32.to_be_bytes())
+                .expect("mask two fits");
+            bytes
+                .try_extend_from_slice(&1_u32.to_be_bytes())
+                .expect("tick fits");
+            bytes.push(1 << 3);
+            if let Some(flags) = state_flags {
+                bytes
+                    .try_extend_from_slice(&flags.to_be_bytes())
+                    .expect("state flags fit");
+            }
+            bytes
+        }
+
+        for (mask1, state_flags) in [
+            (
+                REFLOAT_RT_MASK1_EXTRA_FLAGS | REFLOAT_RT_MASK1_STATE_FLAGS,
+                Some(0),
+            ),
+            (REFLOAT_RT_MASK1_EXTRA_FLAGS, None),
+        ] {
+            let parsed = parse_realtime_data_masked(&payload(mask1, state_flags))
+                .expect("masked frame decodes");
+            assert_eq!(parsed.package_state, state_flags.map(|_| 0));
+            assert_eq!(parsed.fatal_error, Some(RefloatFatalError::FirmwareFault));
+            let delta = parsed.to_delta(MonotonicTimestamp::from_milliseconds(1), false);
+            assert_eq!(delta.refloat_warning, Some(RideWarning::Error));
+            assert_eq!(delta.refloat_fault_code, TelemetryFieldUpdate::Unchanged);
+        }
     }
 
     #[test]

@@ -3260,6 +3260,17 @@ mod tests {
         }));
         assert!(is_range_learning_eligible(HorizonRangeLearningInput {
             battery_reported: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: None,
+            }),
+            battery_estimated: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now),
+            }),
+            ..base_learning
+        }));
+        assert!(is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: Some(HorizonBatteryReading {
                 percent: 101,
                 observed_at_ms: Some(now),
             }),
@@ -3285,6 +3296,17 @@ mod tests {
             battery_estimated: Some(HorizonBatteryReading {
                 percent: 50,
                 observed_at_ms: Some(now),
+            }),
+            ..base_learning
+        }));
+        assert!(!is_range_learning_eligible(HorizonRangeLearningInput {
+            battery_reported: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now - 2_001),
+            }),
+            battery_estimated: Some(HorizonBatteryReading {
+                percent: 50,
+                observed_at_ms: Some(now - 2_001),
             }),
             ..base_learning
         }));

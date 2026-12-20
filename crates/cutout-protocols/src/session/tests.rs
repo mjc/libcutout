@@ -2290,7 +2290,9 @@ fn generic_vesc_session_compares_reported_firmware_build_identity_without_omissi
     let changed_test = vesc_full_firmware_info_frame(7, 1, 3, "abc123", "userhash");
     let released_test = vesc_full_firmware_info_frame(7, 1, 0, "abc123", "userhash");
     let changed_hash = vesc_full_firmware_info_frame(7, 1, 2, "def456", "userhash");
+    let changed_user_hash = vesc_full_firmware_info_frame(7, 1, 2, "abc123", "otheruser");
     let omitted_build_fields = vesc_firmware_info_frame(7, 1);
+    let explicitly_empty_hashes = vesc_full_firmware_info_frame(7, 1, 2, "", "");
     let fault = vesc_fault_frame(0x2a);
 
     let same_signature = vesc_output_for_notification_chunks(&[
@@ -2303,7 +2305,12 @@ fn generic_vesc_session_compares_reported_firmware_build_identity_without_omissi
         fault.as_slice(),
         omitted_build_fields.as_slice(),
     ]);
-    for output in [same_signature, omitted_fields] {
+    let empty_then_omitted = vesc_output_for_notification_chunks(&[
+        explicitly_empty_hashes.as_slice(),
+        fault.as_slice(),
+        omitted_build_fields.as_slice(),
+    ]);
+    for output in [same_signature, omitted_fields, empty_then_omitted] {
         let mut snapshot = cutout_core::TelemetrySnapshot::default();
         for delta in telemetry_events(&output) {
             snapshot.apply_delta(delta);
@@ -2311,11 +2318,11 @@ fn generic_vesc_session_compares_reported_firmware_build_identity_without_omissi
         assert_eq!(
             snapshot.vesc_fault_state().map(|state| state.raw_code),
             Some(0x2a),
-            "same or omitted build evidence must retain current warning evidence"
+            "same, empty, or omitted build evidence must retain current warning evidence"
         );
     }
 
-    for replacement in [changed_test, released_test, changed_hash] {
+    for replacement in [changed_test, released_test, changed_hash, changed_user_hash] {
         let output = vesc_output_for_notification_chunks(&[
             original.as_slice(),
             fault.as_slice(),
@@ -2331,6 +2338,41 @@ fn generic_vesc_session_compares_reported_firmware_build_identity_without_omissi
             "a changed reported build signature replaces the controller identity"
         );
     }
+}
+
+#[test]
+fn generic_vesc_session_merges_version_and_build_evidence_without_losing_later_conflicts() {
+    let version_only = vesc_firmware_info_frame(7, 1);
+    let build = vesc_full_firmware_info_frame(7, 1, 2, "abc123", "userhash");
+    let conflicting_build = vesc_full_firmware_info_frame(7, 1, 2, "abc123", "otheruser");
+    let fault = vesc_fault_frame(0x2a);
+    let output = vesc_output_for_notification_chunks(&[
+        version_only.as_slice(),
+        build.as_slice(),
+        fault.as_slice(),
+        version_only.as_slice(),
+        conflicting_build.as_slice(),
+    ]);
+
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&output) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(
+        snapshot.vesc_fault_state(),
+        None,
+        "version-only replies must not erase reported hashes before a later build conflict"
+    );
+}
+
+#[test]
+fn generic_vesc_firmware_version_keeps_unreported_patch_unknown() {
+    let output = vesc_output_for_notification_chunks(&[vesc_firmware_info_frame(7, 1).as_slice()]);
+    let responses = read_only_response_events(&output);
+    let ReadOnlyResponse::Firmware(firmware) = responses[0] else {
+        panic!("expected firmware response");
+    };
+    assert_eq!(firmware.firmware_patch, None);
 }
 
 #[test]

@@ -870,6 +870,17 @@ struct VescFirmwareIdentity {
 }
 
 impl VescFirmwareIdentity {
+    fn reported_hash(
+        value: Option<&str>,
+    ) -> FirmwareBuildEvidence<ArrayString<{ crate::VESC_MAX_HASH_LEN }>> {
+        value.map_or(FirmwareBuildEvidence::NotReported, |value| {
+            let mut hash = ArrayString::new();
+            hash.try_push_str(value)
+                .expect("firmware hash evidence is already bounded");
+            FirmwareBuildEvidence::Reported(hash)
+        })
+    }
+
     fn from_reply(reply: &VescReadOnlyReply) -> Option<Self> {
         let VescReadOnlyReply::FirmwareInfo {
             major,
@@ -887,18 +898,12 @@ impl VescFirmwareIdentity {
                 major: *major,
                 minor: *minor,
             },
-            test_version: build.test_version_number.map_or(
+            test_version: build.test_version_number().map_or(
                 FirmwareBuildEvidence::NotReported,
                 FirmwareBuildEvidence::Reported,
             ),
-            commit_hash: build.commit_hash.clone().map_or(
-                FirmwareBuildEvidence::NotReported,
-                FirmwareBuildEvidence::Reported,
-            ),
-            user_commit_hash: build.user_commit_hash.clone().map_or(
-                FirmwareBuildEvidence::NotReported,
-                FirmwareBuildEvidence::Reported,
-            ),
+            commit_hash: Self::reported_hash(build.commit_hash()),
+            user_commit_hash: Self::reported_hash(build.user_commit_hash()),
         })
     }
 
@@ -2296,9 +2301,9 @@ fn push_vesc_reply(
             ReadOnlyResponse::Firmware(FirmwareInfo {
                 firmware_major: Some(Measured::reported(u16::from(*major))),
                 firmware_minor: Some(Measured::reported(u16::from(*minor))),
-                firmware_patch: Some(Measured::reported(u16::from(
-                    build.test_version_number.unwrap_or(0),
-                ))),
+                firmware_patch: build
+                    .test_version_number()
+                    .map(|patch| Measured::reported(u16::from(patch))),
                 ..FirmwareInfo::default()
             }),
         ))),

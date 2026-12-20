@@ -230,17 +230,89 @@ pub enum VescCanReadOnlyRequest {
     Stats(VescStatsMask),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct VescFirmwareHash {
+    /// Zero means omitted; reported lengths are stored as `length + 1`.
+    reported_len_plus_one: u8,
+    bytes: [u8; VESC_MAX_HASH_LEN],
+}
+
+impl VescFirmwareHash {
+    fn from_option(value: Option<ArrayString<VESC_MAX_HASH_LEN>>) -> Self {
+        let Some(value) = value else {
+            return Self::default();
+        };
+        let reported_len_plus_one = u8::try_from(value.len())
+            .expect("bounded VESC hash capacity fits in u8")
+            .checked_add(1)
+            .expect("bounded VESC hash length plus presence fits in u8");
+        let mut bytes = [0; VESC_MAX_HASH_LEN];
+        bytes[..value.len()].copy_from_slice(value.as_bytes());
+        Self {
+            reported_len_plus_one,
+            bytes,
+        }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        let length = usize::from(self.reported_len_plus_one.checked_sub(1)?);
+        core::str::from_utf8(self.bytes.get(..length)?).ok()
+    }
+}
+
+impl Default for VescFirmwareHash {
+    fn default() -> Self {
+        Self {
+            reported_len_plus_one: 0,
+            bytes: [0; VESC_MAX_HASH_LEN],
+        }
+    }
+}
+
 /// Firmware build metadata reported by a VESC reply.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+///
+/// `VescFirmwareHash` uses a one-byte length offset so `None` and an explicit empty hash remain
+/// distinct without making the owning reply variant grow by two option tags.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VescFirmwareBuildEvidence {
     /// Test-version number when this reply carries it.
-    pub test_version_number: Option<u8>,
+    test_version_number: Option<u8>,
+    commit_hash: VescFirmwareHash,
+    user_commit_hash: VescFirmwareHash,
+}
 
-    /// Firmware commit hash when this reply carries it, including an explicitly empty hash.
-    pub commit_hash: Option<ArrayString<VESC_MAX_HASH_LEN>>,
+impl VescFirmwareBuildEvidence {
+    /// Preserves which optional firmware-build fields were actually reported.
+    #[must_use]
+    pub fn new(
+        test_version_number: Option<u8>,
+        commit_hash: Option<ArrayString<VESC_MAX_HASH_LEN>>,
+        user_commit_hash: Option<ArrayString<VESC_MAX_HASH_LEN>>,
+    ) -> Self {
+        Self {
+            test_version_number,
+            commit_hash: VescFirmwareHash::from_option(commit_hash),
+            user_commit_hash: VescFirmwareHash::from_option(user_commit_hash),
+        }
+    }
 
-    /// User firmware commit hash when this reply carries it, including an explicitly empty hash.
-    pub user_commit_hash: Option<ArrayString<VESC_MAX_HASH_LEN>>,
+    /// Returns the test-version number when present in the reply.
+    #[must_use]
+    pub const fn test_version_number(&self) -> Option<u8> {
+        self.test_version_number
+    }
+
+    /// Returns the firmware commit hash, including an explicitly reported empty hash.
+    #[must_use]
+    pub fn commit_hash(&self) -> Option<&str> {
+        self.commit_hash.as_str()
+    }
+
+    /// Returns the user firmware commit hash, including an explicitly reported empty hash.
+    #[must_use]
+    pub fn user_commit_hash(&self) -> Option<&str> {
+        self.user_commit_hash.as_str()
+    }
 }
 
 /// Owned VESC read-only reply.
@@ -1401,21 +1473,17 @@ fn map_command_reply(reply: vesc::CommandReply) -> Result<VescReadOnlyReply, Ves
         vesc::CommandReply::FwInfo(info) => Ok(VescReadOnlyReply::FirmwareInfo {
             major: info.major,
             minor: info.minor,
-            build: VescFirmwareBuildEvidence {
-                test_version_number: Some(info.test_version_number),
-                commit_hash: Some(bounded_string(info.commit_hash().unwrap_or(""))),
-                user_commit_hash: Some(bounded_string(info.user_commit_hash().unwrap_or(""))),
-            },
+            build: VescFirmwareBuildEvidence::new(
+                Some(info.test_version_number),
+                info.commit_hash().map(bounded_string),
+                info.user_commit_hash().map(bounded_string),
+            ),
         }),
         vesc::CommandReply::GetStats(stats) => Ok(VescReadOnlyReply::Stats(stats.into())),
         vesc::CommandReply::FwVersion(info) => Ok(VescReadOnlyReply::FirmwareInfo {
             major: info.major,
             minor: info.minor,
-            build: VescFirmwareBuildEvidence {
-                test_version_number: Some(info.test_version_number),
-                commit_hash: None,
-                user_commit_hash: None,
-            },
+            build: VescFirmwareBuildEvidence::new(Some(info.test_version_number), None, None),
         }),
         vesc::CommandReply::GetValues(_)
         | vesc::CommandReply::GetValuesSelective(_)
@@ -1545,11 +1613,7 @@ fn decode_typed_reply(frame: &[u8]) -> Result<Option<VescReadOnlyReply>, VescCod
             Ok(Some(VescReadOnlyReply::FirmwareInfo {
                 major: hw.major,
                 minor: hw.minor,
-                build: VescFirmwareBuildEvidence {
-                    test_version_number: hw.test_version_number,
-                    commit_hash: None,
-                    user_commit_hash: None,
-                },
+                build: VescFirmwareBuildEvidence::new(hw.test_version_number, None, None),
             }))
         }
         93 => {
@@ -2276,11 +2340,48 @@ mod tests {
             VescReadOnlyReply::FirmwareInfo {
                 major: 7,
                 minor: 1,
-                build: VescFirmwareBuildEvidence {
-                    test_version_number: Some(2),
-                    commit_hash: Some(bounded_string("abc123")),
-                    user_commit_hash: Some(bounded_string("userhash")),
-                },
+                build: VescFirmwareBuildEvidence::new(
+                    Some(2),
+                    Some(bounded_string("abc123")),
+                    Some(bounded_string("userhash")),
+                ),
+            }
+        );
+    }
+
+    #[test]
+    fn firmware_info_preserves_explicit_empty_and_omits_invalid_utf8_hashes() {
+        let mut empty_payload = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
+        empty_payload
+            .try_extend_from_slice(&[157, 7, 1, 2, 0, 0])
+            .expect("firmware payload fits");
+        let empty = VescReadOnlyCodec::decode_reply(&frame_from_payload(&empty_payload))
+            .expect("explicitly empty firmware hashes decode");
+        assert_eq!(
+            empty,
+            VescReadOnlyReply::FirmwareInfo {
+                major: 7,
+                minor: 1,
+                build: VescFirmwareBuildEvidence::new(
+                    Some(2),
+                    Some(bounded_string("")),
+                    Some(bounded_string("")),
+                ),
+            }
+        );
+
+        let mut invalid_payload = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
+        invalid_payload
+            .try_extend_from_slice(&[157, 7, 1, 2, 0xff, 0, b'u', 0])
+            .expect("firmware payload fits");
+        let invalid = VescReadOnlyCodec::decode_reply(&frame_from_payload(&invalid_payload))
+            .expect("invalid firmware hash bytes remain a decodable reply");
+        assert_eq!(
+            invalid,
+            VescReadOnlyReply::FirmwareInfo {
+                major: 7,
+                minor: 1,
+                build: VescFirmwareBuildEvidence::new(Some(2), None, Some(bounded_string("u")),),
             }
         );
     }

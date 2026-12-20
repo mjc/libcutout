@@ -3323,15 +3323,13 @@ fn print_vesc_reply_summary(reply: &VescReadOnlyReply) {
         VescReadOnlyReply::FirmwareInfo {
             major,
             minor,
-            test_version_number,
-            commit_hash,
-            user_commit_hash,
+            build,
         } => info!(
             major,
             minor,
-            test_version_number,
-            commit_hash = commit_hash.as_str(),
-            user_commit_hash = user_commit_hash.as_str(),
+            test_version_number = ?build.test_version_number(),
+            commit_hash = ?build.commit_hash(),
+            user_commit_hash = ?build.user_commit_hash(),
             "vesc firmware info"
         ),
         VescReadOnlyReply::Values(values) => info!(
@@ -3385,16 +3383,14 @@ fn vesc_reply_json(reply: &VescReadOnlyReply) -> serde_json::Value {
         VescReadOnlyReply::FirmwareInfo {
             major,
             minor,
-            test_version_number,
-            commit_hash,
-            user_commit_hash,
+            build,
         } => serde_json::json!({
             "type": "vesc_firmware_info",
             "major": major,
             "minor": minor,
-            "test_version_number": test_version_number,
-            "commit_hash": commit_hash.as_str(),
-            "user_commit_hash": user_commit_hash.as_str(),
+            "test_version_number": build.test_version_number(),
+            "commit_hash": build.commit_hash(),
+            "user_commit_hash": build.user_commit_hash(),
         }),
         VescReadOnlyReply::Values(values) => serde_json::json!({
             "type": "vesc_values",
