@@ -1467,7 +1467,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.powerFreshness)
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.currentFreshness)
 
-        ShadowSystemClock.advanceBy(Duration.ofMillis(3_001))
+        ShadowSystemClock.advanceBy(Duration.ofMillis(2_001))
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
 
