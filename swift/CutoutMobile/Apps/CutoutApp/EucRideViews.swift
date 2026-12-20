@@ -223,12 +223,9 @@ struct EucRideScreenView: View {
             } else {
                 PevDashboardMetricValue.unavailable.accessibilityText
             }
-        let batteryPercent: Int? =
-            telemetry?.batteryLevelReported.map { Int($0.value) }
-            ?? telemetry?.batteryLevelEstimated.map { Int($0.value) }
-            ?? rideState?.controllerOnlyEstimatePercent.map { Int($0.value) }
-        let isBatteryEstimated: Bool =
-            telemetry?.batteryLevelReported == nil && telemetry?.batteryLevelEstimated != nil
+        let batteryReading = RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: telemetry, now: now)
+        let batteryPercent = batteryReading?.percent
+        let isBatteryEstimated = batteryReading?.isEstimated ?? false
         let packVoltageText: String? = telemetry?.voltage.map {
             RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
         }

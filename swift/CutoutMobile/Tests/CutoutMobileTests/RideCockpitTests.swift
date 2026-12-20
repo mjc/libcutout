@@ -88,6 +88,82 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertFalse(scooter.rideLayout.allowsHeadroomWarnings)
     }
 
+    func testRestoredBannerSurvivesLiveSamplesAndRejectsStaleDismissal() {
+        var scheduledDelays: [Duration] = []
+        var dismissals: [@MainActor () -> Void] = []
+        var cancellationCount = 0
+        let lifecycle = RideHorizonRestoredBannerLifecycle(scheduleDismissal: { delay, dismiss in
+            scheduledDelays.append(delay)
+            dismissals.append(dismiss)
+            return { cancellationCount += 1 }
+        })
+
+        func projection(
+            _ label: MobileHorizonOperatingLabelDto,
+            text: String,
+            isMissing: Bool = false,
+            isRestoredTransition: Bool = false
+        ) -> MobileHorizonOperatingProjectionDto {
+            MobileHorizonOperatingProjectionDto(
+                label: label,
+                displayText: text,
+                isMissing: isMissing,
+                isOfflineDesaturated: isMissing,
+                isRestoredTransition: isRestoredTransition,
+                usesChargeHero: false,
+                usesChargePanel: false,
+                chargeSparkActive: false,
+                isMoving: label == .riding,
+                padGlowEngaged: false
+            )
+        }
+
+        let firstLoss = projection(.signalLost, text: "Signal lost", isMissing: true)
+        let firstRestoration = projection(.signalRestored, text: "Riding", isRestoredTransition: true)
+        lifecycle.update(from: nil, to: firstLoss)
+        XCTAssertFalse(lifecycle.isVisible)
+
+        lifecycle.update(from: firstLoss, to: firstRestoration)
+        XCTAssertTrue(lifecycle.isVisible)
+        XCTAssertEqual(scheduledDelays, [.seconds(2.5)])
+
+        var previous = firstRestoration
+        for sample in 1...5 {
+            let updated = projection(.riding, text: "Riding sample \(sample)")
+            lifecycle.update(from: previous, to: updated)
+            previous = updated
+            XCTAssertTrue(lifecycle.isVisible)
+            XCTAssertEqual(dismissals.count, 1, "Live samples must not reset the restore timeout")
+            XCTAssertEqual(cancellationCount, 0, "Live samples must not cancel the restore timeout")
+        }
+
+        // Firing the scheduled callback represents the original 2.5 s expiry.
+        dismissals[0]()
+        XCTAssertFalse(lifecycle.isVisible)
+
+        let secondLoss = projection(.signalLost, text: "Signal lost", isMissing: true)
+        lifecycle.update(from: previous, to: secondLoss)
+        XCTAssertFalse(lifecycle.isVisible)
+
+        let secondRestoration = projection(.signalRestored, text: "Riding", isRestoredTransition: true)
+        lifecycle.update(from: secondLoss, to: secondRestoration)
+        XCTAssertTrue(lifecycle.isVisible)
+        XCTAssertEqual(dismissals.count, 2)
+
+        // A canceled older timer can still race to completion after a newer restoration.
+        let thirdLoss = projection(.signalLost, text: "Signal lost", isMissing: true)
+        lifecycle.update(from: secondRestoration, to: thirdLoss)
+        XCTAssertEqual(cancellationCount, 1, "Signal loss must cancel the pending restore timeout")
+        let thirdRestoration = projection(.signalRestored, text: "Riding", isRestoredTransition: true)
+        lifecycle.update(from: thirdLoss, to: thirdRestoration)
+        XCTAssertTrue(lifecycle.isVisible)
+        XCTAssertEqual(dismissals.count, 3)
+        dismissals[1]()
+        XCTAssertTrue(lifecycle.isVisible, "A stale timer must not dismiss a newer restoration")
+        dismissals[2]()
+        XCTAssertFalse(lifecycle.isVisible)
+    }
+
     func testHorizonCockpitScreenRendersPortraitLandscapeAndPreservesTripOnStale() throws {
         let telemetry = TelemetrySnapshot(
             at: MonotonicMilliseconds(5_000),
@@ -390,6 +466,64 @@ final class RideCockpitTests: XCTestCase {
         }
     }
 
+    func testGenericTemperaturePushbackDoesNotPromoteAnUnassociatedSensor() {
+        let now = MonotonicMilliseconds(5_000)
+        let batteryOnly = TelemetrySnapshot(
+            at: now,
+            batteryTemperature: Temperature(value: 91_000),
+            batteryTemperatureObservedAt: now,
+            batteryTemperatureSource: .reported,
+            batteryTemperatureQuality: .known
+        )
+        let estimatedController = TelemetrySnapshot(
+            at: now,
+            controllerTemperature: Temperature(value: 83_000),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .estimated,
+            controllerTemperatureQuality: .known
+        )
+        let inferredMotor = TelemetrySnapshot(
+            at: now,
+            motorTemperature: Temperature(value: 88_000),
+            motorTemperatureObservedAt: now,
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .inferred
+        )
+        let conflictingSensors = TelemetrySnapshot(
+            at: now,
+            controllerTemperature: Temperature(value: 72_000),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known,
+            motorTemperature: Temperature(value: 89_000),
+            motorTemperatureObservedAt: now,
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .known,
+            batteryTemperature: Temperature(value: 96_000),
+            batteryTemperatureObservedAt: now,
+            batteryTemperatureSource: .reported,
+            batteryTemperatureQuality: .known
+        )
+
+        for (name, telemetry) in [
+            ("battery-only", batteryOnly),
+            ("estimated controller", estimatedController),
+            ("inferred motor", inferredMotor),
+            ("conflicting sensors", conflictingSensors),
+        ] {
+            let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+                telemetry: telemetry,
+                isStale: false,
+                warning: .temperaturePushback,
+                now: now
+            ).temperature
+
+            XCTAssertEqual(summary.value, RideCockpitTelemetryFormatter.unavailablePlaceholder, name)
+            XCTAssertEqual(summary.unit, "", name)
+            XCTAssertEqual(summary.accessibilityValue, "unavailable", name)
+        }
+    }
+
     func testPowerAvailabilityRequiresFreshPowerSourceSamplesWhenSnapshotIsFresh() {
         let now = MonotonicMilliseconds(5_000)
         let staleReportedPower = TelemetrySnapshot(
@@ -419,6 +553,58 @@ final class RideCockpitTests: XCTestCase {
             voltageObservedAt: MonotonicMilliseconds(4_900)
         )
         XCTAssertTrue(RideCockpitTelemetryFormatter.powerIsFresh(telemetry: freshCalculatedPower, now: now))
+    }
+
+    func testHorizonBatteryReadingPrefersFreshReportedThenFreshEstimate() {
+        let now = MonotonicMilliseconds(10_000)
+        let bothFresh = TelemetrySnapshot(
+            at: now,
+            batteryLevelReported: BatteryLevel(value: 81),
+            batteryLevelReportedObservedAt: MonotonicMilliseconds(9_900),
+            batteryLevelEstimated: BatteryLevel(value: 74),
+            batteryLevelEstimatedObservedAt: MonotonicMilliseconds(9_900)
+        )
+
+        let reported = RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: bothFresh, now: now)
+        XCTAssertEqual(reported?.percent, 81)
+        XCTAssertEqual(reported?.isEstimated, false)
+
+        let staleReportedFreshEstimate = TelemetrySnapshot(
+            at: now,
+            batteryLevelReported: BatteryLevel(value: 81),
+            batteryLevelReportedObservedAt: MonotonicMilliseconds(7_999),
+            batteryLevelEstimated: BatteryLevel(value: 74),
+            batteryLevelEstimatedObservedAt: MonotonicMilliseconds(9_900)
+        )
+        let estimated = RideCockpitTelemetryFormatter.horizonBatteryReading(
+            telemetry: staleReportedFreshEstimate,
+            now: now
+        )
+        XCTAssertEqual(estimated?.percent, 74)
+        XCTAssertEqual(estimated?.isEstimated, true)
+    }
+
+    func testHorizonBatteryReadingRejectsStaleFutureAndUnavailableSources() {
+        let now = MonotonicMilliseconds(10_000)
+        let staleAndFuture = TelemetrySnapshot(
+            at: now,
+            batteryLevelReported: BatteryLevel(value: 81),
+            batteryLevelReportedObservedAt: MonotonicMilliseconds(10_001),
+            batteryLevelEstimated: BatteryLevel(value: 74),
+            batteryLevelEstimatedObservedAt: MonotonicMilliseconds(7_999)
+        )
+        XCTAssertNil(RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: staleAndFuture, now: now))
+
+        let missingSourceClocks = TelemetrySnapshot(
+            at: now,
+            batteryLevelReported: BatteryLevel(value: 81),
+            batteryLevelEstimated: BatteryLevel(value: 74)
+        )
+        XCTAssertNil(
+            RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: missingSourceClocks, now: now),
+            "Aggregate telemetry time does not qualify either battery source"
+        )
+        XCTAssertNil(RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: nil, now: now))
     }
 
     private func horizonPowerFlowInput(
@@ -733,6 +919,34 @@ final class RideCockpitTests: XCTestCase {
             temperature,
             "A thermal warning restores the temperature reading in the final slot"
         )
+    }
+
+    func testHorizonLearningShowsUnavailableEfficiencyAndLearningRangeSlot() throws {
+        let projection = MobileRideEfficiencyProjectionDto(
+            status: .learning,
+            whPerKmTenths: 277,
+            whPerMileTenths: 446,
+            estimatedRangeMeters: nil
+        )
+        let efficiency = RideHorizonCockpitView<EmptyView, EmptyView>.resolveEfficiencyMetric(
+            projection: projection,
+            isStale: false,
+            useMetricUnits: false
+        )
+
+        XCTAssertEqual(efficiency.value, "—")
+        XCTAssertEqual(efficiency.unit, "")
+        XCTAssertEqual(efficiency.accessibilityValue, pevLocalizedText("ride.horizon.unavailable"))
+
+        let range = try XCTUnwrap(
+            RideHorizonSummaryMetric.learningRangeMetric(
+                decision: .learningEligible,
+                isLearning: true
+            )
+        )
+        XCTAssertEqual(range.label, pevLocalizedText("ride.horizon.range"))
+        XCTAssertEqual(range.value, pevLocalizedText("ride.horizon.learning"))
+        XCTAssertEqual(range.unit, "")
     }
 
     func testOnlyTypedVescTemperatureWarningsOverrideTheRangeSlot() {
@@ -1187,6 +1401,20 @@ final class RideCockpitTests: XCTestCase {
         let compact = HorizonPortraitLayout(visibleHeight: 390)
         XCTAssertTrue(compact.compact)
         XCTAssertEqual(compact.scenicHeight, 259, accuracy: 1)
+    }
+
+    func testHorizonPortraitReflowsAndScrollsForLargeDynamicType() {
+        let standard = HorizonPortraitLayout(visibleHeight: 722, dynamicTypeSize: .large)
+        XCTAssertFalse(standard.usesLargeTextReflow)
+        XCTAssertEqual(standard.scenicHeight, 470, accuracy: 0.001)
+
+        let largeText = HorizonPortraitLayout(visibleHeight: 722, dynamicTypeSize: .xxLarge)
+        XCTAssertTrue(largeText.usesLargeTextReflow)
+        XCTAssertEqual(HorizonPortraitLayout.summaryMetricColumnCount(for: .xxLarge), 2)
+
+        let accessibilityText = HorizonPortraitLayout(visibleHeight: 722, dynamicTypeSize: .accessibility1)
+        XCTAssertTrue(accessibilityText.usesLargeTextReflow)
+        XCTAssertEqual(HorizonPortraitLayout.summaryMetricColumnCount(for: .accessibility1), 1)
     }
 
     func testStaleTelemetryClearsHeadroomAndTilesTruthfully() throws {

@@ -334,18 +334,9 @@ struct VescRideScreenView: View {
             useMetricUnits: preferences.useMetricUnits,
             now: now
         )
-        let batteryPercent =
-            (liveSnapshot?.batteryLevelReported
-            ?? liveSnapshot?.batteryLevelEstimated
-            ?? telemetry?.batteryLevelReported
-            ?? telemetry?.batteryLevelEstimated).map {
-                Int($0.value)
-            }
-        let batteryEstimated =
-            liveSnapshot?.batteryLevelReported == nil
-            && telemetry?.batteryLevelReported == nil
-            && (liveSnapshot?.batteryLevelEstimated != nil
-                || telemetry?.batteryLevelEstimated != nil)
+        let batteryReading = RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: telemetry, now: now)
+        let batteryPercent = batteryReading?.percent
+        let batteryEstimated = batteryReading?.isEstimated ?? false
         let packVoltageText = liveSnapshot?.batteryVoltage.map {
             RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
         }

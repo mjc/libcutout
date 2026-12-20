@@ -301,9 +301,10 @@ struct EucRideRouteView: View {
                         now: now
                     ),
                     batteryAvailable: telemetryFresh
-                        && (currentState?.telemetry?.batteryLevelReported != nil
-                            || currentState?.telemetry?.batteryLevelEstimated != nil
-                            || currentState?.controllerOnlyEstimatePercent != nil),
+                        && RideCockpitTelemetryFormatter.horizonBatteryReading(
+                            telemetry: currentState?.telemetry,
+                            now: now
+                        ) != nil,
                     headroomAvailable: telemetryFresh && projection.latestHeadroomPermille != nil
                         && !projection.isStale,
                     powerAvailable: telemetryFresh && currentState?.telemetry?.power != nil,
@@ -439,12 +440,14 @@ enum HorizonRideRouteProjection {
         now: MonotonicMilliseconds
     ) -> MobileHorizonOperatingProjectionDto {
         let telemetry = state?.telemetry
+        let batteryPercent = RideCockpitTelemetryFormatter.horizonBatteryReading(
+            telemetry: telemetry,
+            now: now
+        )?.percent
         return model.resolveHorizonOperatingProjection(
             vehicleKind: vehicleKind,
             telemetry: telemetry,
-            batteryPercent: (telemetry?.batteryLevelReported
-                ?? telemetry?.batteryLevelEstimated
-                ?? state?.controllerOnlyEstimatePercent).map { Int($0.value) },
+            batteryPercent: batteryPercent,
             footpad: nil,
             isRefloatPackage: isRefloatPackage,
             isStale: isStale,
@@ -1134,10 +1137,10 @@ struct VescRideRouteView: View {
                                 now: now
                             ),
                             batteryAvailable: telemetryFresh
-                                && (snapshot?.batteryLevelReported != nil
-                                    || snapshot?.batteryLevelEstimated != nil
-                                    || telemetry?.batteryLevelReported != nil
-                                    || telemetry?.batteryLevelEstimated != nil),
+                                && RideCockpitTelemetryFormatter.horizonBatteryReading(
+                                    telemetry: telemetry,
+                                    now: now
+                                ) != nil,
                             headroomAvailable: snapshot?.dutyHeadroom != nil && telemetryFresh,
                             powerAvailable: telemetryFresh
                                 && RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now),
@@ -1173,11 +1176,10 @@ struct VescRideRouteView: View {
                             ),
                             operatingProjection: {
                                 let stale = !telemetryFresh
-                                let battery =
-                                    (snapshot?.batteryLevelReported ?? snapshot?.batteryLevelEstimated
-                                    ?? telemetry?.batteryLevelReported ?? telemetry?.batteryLevelEstimated).map {
-                                        Int($0.value)
-                                    }
+                                let battery = RideCockpitTelemetryFormatter.horizonBatteryReading(
+                                    telemetry: telemetry,
+                                    now: now
+                                )?.percent
                                 return model.resolveHorizonOperatingProjection(
                                     vehicleKind: resolvedVehicleKind,
                                     telemetry: telemetry,

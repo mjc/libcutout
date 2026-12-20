@@ -1,5 +1,6 @@
 import CutoutMobileFFI
 import Foundation
+import Observation
 import SwiftUI
 
 /// Exact palette data for the eight Horizon skies and four seasonal landscapes.
@@ -1054,17 +1055,24 @@ struct HorizonPortraitLayout: Sendable {
     let compact: Bool
     let scale: CGFloat
     let scenicHeight: CGFloat
+    let usesLargeTextReflow: Bool
 
-    init(visibleHeight: CGFloat) {
+    init(visibleHeight: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) {
         // Keep a compact metrics budget on ordinary phone heights, while letting
         // taller screens use their extra room for a larger scenic instrument.
         compact = visibleHeight < 680
+        usesLargeTextReflow =
+            dynamicTypeSize == .xxLarge || dynamicTypeSize == .xxxLarge || dynamicTypeSize.isAccessibilitySize
         scale = max(0.55, visibleHeight / Self.referenceContentHeight)
         let summaryClearance =
             visibleHeight >= 680 && visibleHeight < Self.referenceContentHeight
             ? (Self.referenceContentHeight - visibleHeight) * 0.36
             : 0
         scenicHeight = (Self.referenceScenicHeight * scale - summaryClearance).rounded()
+    }
+
+    static func summaryMetricColumnCount(for dynamicTypeSize: DynamicTypeSize) -> Int {
+        dynamicTypeSize.isAccessibilitySize ? 1 : 2
     }
 }
 
@@ -2756,11 +2764,82 @@ extension TelemetryPowerPresentation {
     }
 }
 
+@MainActor
+@Observable
+final class RideHorizonRestoredBannerLifecycle {
+    private(set) var isVisible = false
+
+    @ObservationIgnored private var cancelDismissal: (@MainActor () -> Void)?
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private let scheduleDismissal:
+        @MainActor (Duration, @escaping @MainActor () -> Void) -> (@MainActor () -> Void)
+
+    init(
+        scheduleDismissal:
+            @escaping @MainActor (
+                Duration,
+                @escaping @MainActor () -> Void
+            ) -> (@MainActor () -> Void) = { duration, dismiss in
+                let task = Task { @MainActor in
+                    do {
+                        try await Task.sleep(for: duration)
+                    } catch {
+                        return
+                    }
+                    dismiss()
+                }
+                return { task.cancel() }
+            }
+    ) {
+        self.scheduleDismissal = scheduleDismissal
+    }
+
+    func update(
+        from previous: MobileHorizonOperatingProjectionDto?,
+        to updated: MobileHorizonOperatingProjectionDto?
+    ) {
+        if updated?.isMissing == true {
+            hide()
+            return
+        }
+
+        guard updated?.isRestoredTransition == true,
+            previous?.isRestoredTransition != true
+        else {
+            return
+        }
+
+        generation &+= 1
+        let activeGeneration = generation
+        cancelDismissal?()
+        isVisible = true
+        cancelDismissal = scheduleDismissal(.seconds(2.5)) { [weak self] in
+            guard let self, self.generation == activeGeneration else { return }
+            self.cancelDismissal = nil
+            self.isVisible = false
+        }
+    }
+
+    func stop() {
+        hide()
+    }
+
+    private func hide() {
+        generation &+= 1
+        cancelDismissal?()
+        cancelDismissal = nil
+        isVisible = false
+    }
+}
+
 public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizonHostOwnsWarningEdge) private var hostOwnsWarningEdge
+    @ScaledMetric(relativeTo: .body) private var horizonMetricLabelSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .title) private var horizonMetricValueSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var horizonMetricUnitSize: CGFloat = 14
 
     let heroSpeed: RideCockpitHeroSpeed
     let vehicleKind: MobileVehicleKindDto
@@ -2807,14 +2886,17 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     let topBar: TopBar
     let footer: Footer
     let hasFooter: Bool
-    @State private var restoredBannerVisible = false
-    @State private var restoredBannerTask: Task<Void, Never>?
+    @State private var restoredBannerLifecycle = RideHorizonRestoredBannerLifecycle()
 
     private static var horizonIvory: Color { Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0) }
     private static var horizonMuted: Color { Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0) }
     private static var horizonHairline: Color { Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0) }
     private static var contextPillFill: Color {
         Color(red: 0x19 / 255.0, green: 0x15 / 255.0, blue: 0x24 / 255.0).opacity(0.88)
+    }
+
+    private var usesLargeTextReflow: Bool {
+        dynamicTypeSize == .xxLarge || dynamicTypeSize == .xxxLarge || dynamicTypeSize.isAccessibilitySize
     }
 
     public init(
@@ -3087,23 +3169,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .foregroundStyle(RideHorizonTheme.ink)
         .preference(key: RideHorizonAlertPreferenceKey.self, value: statusState.visualAlert)
-        .onChange(of: operatingProjection) { _, updated in
-            restoredBannerTask?.cancel()
-            restoredBannerTask = nil
-            if updated?.isRestoredTransition == true {
-                restoredBannerVisible = true
-                restoredBannerTask = Task {
-                    try? await Task.sleep(for: .seconds(2.5))
-                    guard !Task.isCancelled else { return }
-                    restoredBannerVisible = false
-                }
-            } else if updated?.isMissing == true {
-                restoredBannerVisible = false
-            }
+        .onChange(of: operatingProjection) { previous, updated in
+            restoredBannerLifecycle.update(from: previous, to: updated)
         }
         .onDisappear {
-            restoredBannerTask?.cancel()
-            restoredBannerTask = nil
+            restoredBannerLifecycle.stop()
         }
     }
 
@@ -3113,7 +3183,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         width: CGFloat,
         topSafeAreaInset: CGFloat
     ) -> some View {
-        let layout = HorizonPortraitLayout(visibleHeight: visibleHeight)
+        let layout = HorizonPortraitLayout(visibleHeight: visibleHeight, dynamicTypeSize: dynamicTypeSize)
         let compact = layout.compact
         let scenicHeight = layout.scenicHeight
         let speedPointSize: CGFloat =
@@ -3152,8 +3222,16 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .frame(width: width, alignment: .top)
 
-        content
+        if layout.usesLargeTextReflow {
+            ScrollView(.vertical, showsIndicators: false) {
+                content
+            }
             .frame(width: width, height: visibleHeight, alignment: .top)
+            .accessibilityIdentifier("ride.horizon.large-text-scroll")
+        } else {
+            content
+                .frame(width: width, height: visibleHeight, alignment: .top)
+        }
     }
 
     private func landscapeBody(visibleHeight: CGFloat, width: CGFloat) -> some View {
@@ -3250,7 +3328,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                             compact: compact
                         )
                         .accessibilityIdentifier(banner.identifier)
-                    } else if restoredBannerVisible {
+                    } else if restoredBannerLifecycle.isVisible {
                         Text("Signal restored")
                             .font(.system(size: compact ? 13 : 15, weight: .semibold))
                             .tracking(-0.2)
@@ -3518,7 +3596,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .contentShape(Rectangle())
         .transaction { $0.animation = nil }
 
-        return HStack(alignment: .top, spacing: compact ? 20 : 28) {
+        let headroomReading = Group {
             if let onOpenReadings {
                 Button(action: onOpenReadings) {
                     headroomColumn
@@ -3537,22 +3615,33 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     .accessibilityValue(headroomAccessibilityValue)
                     .accessibilityIdentifier(headroomAccessibilityIdentifier)
             }
-
-            batteryColumnView(compact: compact, labelRowHeight: labelRowHeight, valueRowHeight: valueRowHeight)
         }
+
+        return pairedInstrumentColumns(
+            compact: compact,
+            normalSpacing: compact ? 20 : 28,
+            leading: headroomReading,
+            trailing: batteryColumnView(
+                compact: compact,
+                labelRowHeight: labelRowHeight,
+                valueRowHeight: valueRowHeight
+            )
+        )
     }
 
     @ViewBuilder
     private func primaryInstrumentPair(compact: Bool) -> some View {
         if rideMode == .unavailable {
-            HStack(alignment: .top, spacing: compact ? 18 : 24) {
-                unavailableVehicleInstrument(compact: compact)
-                batteryColumnView(
+            pairedInstrumentColumns(
+                compact: compact,
+                normalSpacing: compact ? 18 : 24,
+                leading: unavailableVehicleInstrument(compact: compact),
+                trailing: batteryColumnView(
                     compact: compact,
                     labelRowHeight: compact ? 18 : 22,
                     valueRowHeight: dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
                 )
-            }
+            )
         } else if operatingProjection?.usesChargePanel == true && !commonStale {
             chargingInstrumentPair(compact: compact)
         } else {
@@ -3573,7 +3662,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
 
-                HStack(alignment: .top, spacing: compact ? 18 : 24) {
+                let powerReading = Group {
                     if let onOpenReadings {
                         Button(action: onOpenReadings) {
                             powerColumn
@@ -3583,13 +3672,41 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     } else {
                         powerColumn
                     }
-
-                    batteryColumnView(compact: compact, labelRowHeight: labelRowHeight, valueRowHeight: valueRowHeight)
                 }
+                pairedInstrumentColumns(
+                    compact: compact,
+                    normalSpacing: compact ? 18 : 24,
+                    leading: powerReading,
+                    trailing: batteryColumnView(
+                        compact: compact,
+                        labelRowHeight: labelRowHeight,
+                        valueRowHeight: valueRowHeight
+                    )
+                )
             case .unavailable:
                 EmptyView()
             case .balance:
                 headroomBatteryPair(compact: compact)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pairedInstrumentColumns<Leading: View, Trailing: View>(
+        compact: Bool,
+        normalSpacing: CGFloat,
+        leading: Leading,
+        trailing: Trailing
+    ) -> some View {
+        if usesLargeTextReflow {
+            VStack(alignment: .leading, spacing: compact ? 14 : 18) {
+                leading.frame(maxWidth: .infinity, alignment: .leading)
+                trailing.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            HStack(alignment: .top, spacing: normalSpacing) {
+                leading
+                trailing
             }
         }
     }
@@ -3636,79 +3753,84 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             activeBattery.map { "\(RideUnits.percentText($0))%" }
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
 
-        return HStack(alignment: .top, spacing: compact ? 18 : 24) {
-            VStack(alignment: .leading, spacing: compact ? 3 : 4) {
-                Text("Pack voltage")
+        let packVoltageColumn = VStack(alignment: .leading, spacing: compact ? 3 : 4) {
+            Text("Pack voltage")
+                .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                .tracking(-0.3)
+                .foregroundStyle(Self.horizonMuted)
+                .lineLimit(1)
+                .frame(height: labelRowHeight, alignment: .leading)
+
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(voltageNumber)
+                    .font(.system(size: valuePointSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valuePointSize * 0.045)
+                    .foregroundStyle(Self.horizonIvory)
+                if activePackVoltageText != nil {
+                    Text(RideUnits.voltageUnit)
+                        .font(.system(size: compact ? 15 : 18, weight: .medium))
+                        .foregroundStyle(Self.horizonMuted)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .frame(height: valueRowHeight, alignment: .bottomLeading)
+
+            Spacer(minLength: 0).frame(height: 10)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        let chargeStatusColumn = VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
+            if ended {
+                Text(pevLocalizedText("ride.cockpit.battery.label"))
                     .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
                     .tracking(-0.3)
                     .foregroundStyle(Self.horizonMuted)
                     .lineLimit(1)
-                    .frame(height: labelRowHeight, alignment: .leading)
+                    .frame(height: labelRowHeight, alignment: .trailing)
 
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(voltageNumber)
-                        .font(.system(size: valuePointSize, weight: .semibold))
-                        .monospacedDigit()
-                        .tracking(-valuePointSize * 0.045)
-                        .foregroundStyle(Self.horizonIvory)
-                    if activePackVoltageText != nil {
-                        Text(RideUnits.voltageUnit)
-                            .font(.system(size: compact ? 15 : 18, weight: .medium))
-                            .foregroundStyle(Self.horizonMuted)
-                    }
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .frame(height: valueRowHeight, alignment: .bottomLeading)
+                Text(batteryPercentText)
+                    .font(.system(size: valuePointSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valuePointSize * 0.045)
+                    .foregroundStyle(Self.horizonIvory)
+                    .lineLimit(1)
+                    .frame(height: valueRowHeight, alignment: .bottomTrailing)
 
-                Spacer(minLength: 0).frame(height: 10)
+                RideHorizonBatteryTrack(batteryPercent: activeBattery)
+                    .padding(.top, 2)
+            } else {
+                Text("Charge power")
+                    .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                    .tracking(-0.3)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
+                    .frame(height: labelRowHeight, alignment: .trailing)
+
+                Text(activeChargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder)
+                    .font(.system(size: valuePointSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valuePointSize * 0.045)
+                    .foregroundStyle(Self.horizonIvory)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .frame(height: valueRowHeight, alignment: .bottomTrailing)
+
+                Text(activeChargePowerWattsText == nil ? "Unavailable" : "")
+                    .font(.system(size: compact ? 12 : 14, weight: .medium))
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
-                if ended {
-                    Text(pevLocalizedText("ride.cockpit.battery.label"))
-                        .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
-                        .tracking(-0.3)
-                        .foregroundStyle(Self.horizonMuted)
-                        .lineLimit(1)
-                        .frame(height: labelRowHeight, alignment: .trailing)
-
-                    Text(batteryPercentText)
-                        .font(.system(size: valuePointSize, weight: .semibold))
-                        .monospacedDigit()
-                        .tracking(-valuePointSize * 0.045)
-                        .foregroundStyle(Self.horizonIvory)
-                        .lineLimit(1)
-                        .frame(height: valueRowHeight, alignment: .bottomTrailing)
-
-                    RideHorizonBatteryTrack(batteryPercent: activeBattery)
-                        .padding(.top, 2)
-                } else {
-                    Text("Charge power")
-                        .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
-                        .tracking(-0.3)
-                        .foregroundStyle(Self.horizonMuted)
-                        .lineLimit(1)
-                        .frame(height: labelRowHeight, alignment: .trailing)
-
-                    Text(activeChargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder)
-                        .font(.system(size: valuePointSize, weight: .semibold))
-                        .monospacedDigit()
-                        .tracking(-valuePointSize * 0.045)
-                        .foregroundStyle(Self.horizonIvory)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .frame(height: valueRowHeight, alignment: .bottomTrailing)
-
-                    Text(activeChargePowerWattsText == nil ? "Unavailable" : "")
-                        .font(.system(size: compact ? 12 : 14, weight: .medium))
-                        .foregroundStyle(Self.horizonMuted)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+
+        return pairedInstrumentColumns(
+            compact: compact,
+            normalSpacing: compact ? 18 : 24,
+            leading: packVoltageColumn,
+            trailing: chargeStatusColumn
+        )
     }
 
     private func buildBatteryAccessibilityValue(activeBattery: Int?) -> String {
@@ -3795,7 +3917,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let mode = rideMode
         let balance = mode == .balance
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
-        let efficiency = efficiencyMetric(distanceUnit: distanceUnit)
+        let efficiency = Self.resolveEfficiencyMetric(
+            projection: efficiencyProjection,
+            isStale: commonStale,
+            useMetricUnits: useMetricUnits
+        )
         let decision = rangeSlotDecision
         let range = rangeMetric(distanceUnit: distanceUnit, decision: decision)
         let lastMetric = RideHorizonSummaryMetric.rangeSlot(
@@ -3817,18 +3943,12 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             ? Array(repeating: .center, count: metrics.count)
             : [.leading, .center, .trailing]
 
-        let row = HStack(alignment: .top, spacing: balance ? 6 : 8) {
-            ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
-                if balance {
-                    balanceMetricColumn(metric, compact: compact)
-                        .accessibilityIdentifier("ride.horizon.metric.\(index)")
-                } else {
-                    driveMetricColumn(metric, alignment: alignments[index], compact: compact)
-                        .accessibilityIdentifier("ride.horizon.metric.\(index)")
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let row = secondaryMetricsContent(
+            metrics: metrics,
+            alignments: alignments,
+            balance: balance,
+            compact: compact
+        )
 
         return Group {
             if let onOpenReadings {
@@ -3842,20 +3962,82 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
     }
 
-    private func efficiencyMetric(distanceUnit: String) -> RideHorizonSummaryMetric {
-        _ = distanceUnit
-        let projection = efficiencyProjection
+    @ViewBuilder
+    private func secondaryMetricsContent(
+        metrics: [RideHorizonSummaryMetric],
+        alignments: [HorizontalAlignment],
+        balance: Bool,
+        compact: Bool
+    ) -> some View {
+        if usesLargeTextReflow {
+            let columnCount = HorizonPortraitLayout.summaryMetricColumnCount(for: dynamicTypeSize)
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: columnCount),
+                alignment: .leading,
+                spacing: 16
+            ) {
+                ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
+                    summaryMetricColumn(
+                        metric,
+                        index: index,
+                        alignment: .leading,
+                        balance: balance,
+                        compact: compact
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .top, spacing: balance ? 6 : 8) {
+                ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
+                    summaryMetricColumn(
+                        metric,
+                        index: index,
+                        alignment: alignments[index],
+                        balance: balance,
+                        compact: compact
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func summaryMetricColumn(
+        _ metric: RideHorizonSummaryMetric,
+        index: Int,
+        alignment: HorizontalAlignment,
+        balance: Bool,
+        compact: Bool
+    ) -> some View {
+        if balance {
+            balanceMetricColumn(metric, compact: compact)
+                .accessibilityIdentifier("ride.horizon.metric.\(index)")
+        } else {
+            driveMetricColumn(metric, alignment: alignment, compact: compact)
+                .accessibilityIdentifier("ride.horizon.metric.\(index)")
+        }
+    }
+
+    static func resolveEfficiencyMetric(
+        projection: MobileRideEfficiencyProjectionDto?,
+        isStale: Bool,
+        useMetricUnits: Bool
+    ) -> RideHorizonSummaryMetric {
         let value: String
         let accessible: String
         var unit = ""
-        if commonStale || projection == nil || projection?.status == .unavailable {
+        if isStale || projection == nil || projection?.status == .unavailable {
             value = "—"
             accessible = pevLocalizedText("ride.horizon.unavailable")
         } else if projection?.status == .recovering {
             value = "—"
             accessible = pevLocalizedText("ride.horizon.recovering")
+        } else if projection?.status == .learning {
+            value = "—"
+            accessible = pevLocalizedText("ride.horizon.unavailable")
         } else if let projection {
-            let isLearning = projection.status == .learning
             let hasSelectedTenths =
                 (useMetricUnits ? projection.whPerKmTenths : projection.whPerMileTenths) != nil
             if hasSelectedTenths {
@@ -3865,16 +4047,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     useMetricUnits: useMetricUnits
                 )
                 let formatted = display.text
-                value = isLearning ? "≈\(formatted)" : formatted
+                value = formatted
                 unit = display.unitSymbol
                 let spokenUnit =
                     useMetricUnits
                     ? pevLocalizedText("ride.horizon.efficiency.wh_per_kilometer")
                     : pevLocalizedText("ride.horizon.efficiency.wh_per_mile")
-                accessible =
-                    isLearning
-                    ? pevLocalizedText("ride.horizon.range.approximately", formatted, spokenUnit)
-                    : "\(formatted) \(spokenUnit)"
+                accessible = "\(formatted) \(spokenUnit)"
             } else {
                 value = "—"
                 accessible = pevLocalizedText("ride.horizon.unavailable")
@@ -3937,16 +4116,19 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     private func balanceMetricColumn(_ metric: RideHorizonSummaryMetric, compact: Bool) -> some View {
+        let labelSize = compact ? horizonMetricLabelSize * 0.8 : horizonMetricLabelSize
+        let valueSize = compact ? horizonMetricValueSize * (22.0 / 28.0) : horizonMetricValueSize
+        let unitSize = compact ? horizonMetricUnitSize * (12.0 / 14.0) : horizonMetricUnitSize
         VStack(alignment: .center, spacing: compact ? 2 : 3) {
             Text(metric.label)
-                .font(compact ? .system(size: 12, weight: .medium) : .system(size: 15, weight: .medium))
+                .font(.system(size: labelSize, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(Self.horizonMuted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
 
             Text(metric.value)
-                .font(.system(size: compact ? 22 : 28, weight: .semibold))
+                .font(.system(size: valueSize, weight: .semibold))
                 .monospacedDigit()
                 .tracking(-1.0)
                 .foregroundStyle(Self.horizonIvory)
@@ -3955,14 +4137,14 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
             if !metric.unit.isEmpty {
                 Text(metric.unit)
-                    .font(compact ? .system(size: 12, weight: .medium) : .system(size: 14, weight: .medium))
+                    .font(.system(size: unitSize, weight: .medium))
                     .tracking(-0.2)
                     .foregroundStyle(Self.horizonMuted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             } else {
                 Text(" ")
-                    .font(compact ? .system(size: 12, weight: .medium) : .system(size: 14, weight: .medium))
+                    .font(.system(size: unitSize, weight: .medium))
                     .accessibilityHidden(true)
             }
         }
@@ -3977,10 +4159,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         alignment: HorizontalAlignment,
         compact: Bool
     ) -> some View {
+        let labelSize = compact ? horizonMetricLabelSize * 0.8 : horizonMetricLabelSize
         let frameAlignment: Alignment =
             alignment == .leading ? .leading : alignment == .trailing ? .trailing : .center
-        let valueSize: CGFloat = compact ? 22 : 28
-        let unitSize: CGFloat = compact ? 12 : 14
+        let valueSize = compact ? horizonMetricValueSize * (22.0 / 28.0) : horizonMetricValueSize
+        let unitSize = compact ? horizonMetricUnitSize * (12.0 / 14.0) : horizonMetricUnitSize
         let numberText = Text(metric.value)
             .font(.system(size: valueSize, weight: .semibold))
             .monospacedDigit()
@@ -3997,7 +4180,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
         return VStack(alignment: alignment, spacing: compact ? 3 : 5) {
             Text(metric.label)
-                .font(compact ? .system(size: 12, weight: .medium) : .system(size: 15, weight: .medium))
+                .font(.system(size: labelSize, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(Self.horizonMuted)
                 .lineLimit(1)

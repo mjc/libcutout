@@ -100,6 +100,35 @@ public enum RideCockpitTelemetryFormatter {
         }
     }
 
+    /// Selects the newest usable battery provenance by source priority, considering each
+    /// battery source's own observation clock. Aggregate telemetry freshness is not a substitute.
+    public static func horizonBatteryReading(
+        telemetry: TelemetrySnapshot?,
+        now: MonotonicMilliseconds
+    ) -> (percent: Int, isEstimated: Bool)? {
+        guard let telemetry else { return nil }
+
+        if let reported = telemetry.batteryLevelReported,
+            RideDisplayPolicy.telemetryIsFresh(
+                observedAt: telemetry.batteryLevelReportedObservedAt,
+                now: now
+            )
+        {
+            return (Int(reported.value), false)
+        }
+
+        if let estimated = telemetry.batteryLevelEstimated,
+            RideDisplayPolicy.telemetryIsFresh(
+                observedAt: telemetry.batteryLevelEstimatedObservedAt,
+                now: now
+            )
+        {
+            return (Int(estimated.value), true)
+        }
+
+        return nil
+    }
+
     /// Converts directional controller speed to nonnegative ride distance speed without signed overflow.
     public static func unsignedSpeedMagnitude(from speedMmPerS: Int32) -> UInt32 {
         speedMmPerS.magnitude
@@ -679,6 +708,10 @@ public enum RideCockpitTelemetryFormatter {
         now: MonotonicMilliseconds
     ) -> RideCockpitTileReading {
         guard !isStale else { return unavailableReading(kind: .temperature) }
+        // Generic temperature pushback does not identify which sensor is
+        // affected. Preserve the warning banner and withhold the summary
+        // temperature until Rust provides a component-specific warning.
+        guard warning != .temperaturePushback else { return unavailableReading(kind: .temperature) }
 
         func reportedKnownFresh(
             value: Temperature?,
