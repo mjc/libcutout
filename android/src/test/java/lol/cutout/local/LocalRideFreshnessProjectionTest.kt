@@ -220,12 +220,9 @@ class LocalRideFreshnessProjectionTest {
 
         renderTelemetry(telemetry)
         val staleAggregateView = checkNotNull(privateField<HorizonPowerFlowView?>(ride, "horizonPowerFlowView"))
-        val staleAggregateProjection = checkNotNull(powerFlowProjection(staleAggregateView))
-        assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, staleAggregateProjection.powerFreshness)
-        assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, staleAggregateProjection.currentFreshness)
+        assertNull(powerFlowProjection(staleAggregateView))
         val staleAggregateDescription = staleAggregateView.contentDescription?.toString().orEmpty()
-        assertFalse(staleAggregateDescription.contains("—"))
-        assertTrue(staleAggregateDescription.contains(" W"))
+        assertTrue(staleAggregateDescription.contains("—"))
 
         renderTelemetry(
             telemetry.copy(
@@ -557,8 +554,6 @@ class LocalRideFreshnessProjectionTest {
                 ),
             ),
         )
-        layoutRide(ride)
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
 
         val reattachedContext = tagged<TextView>(ride, "ride.hero.context")
         assertTrue(reattachedContext.visibility != View.VISIBLE || reattachedContext.text.isNullOrBlank())

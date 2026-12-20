@@ -3031,7 +3031,8 @@ class RideDashboardView(
         horizonTempValueView?.visibility = if (horizonRideLayoutProjection?.showsHeadroom == true) VISIBLE else GONE
 
         if (horizonRideLayoutProjection?.showsPowerFlow == true) {
-            val flowUnavailable = condition == MobileHorizonConnectionConditionDto.SIGNAL_LOST
+            val flowUnavailable = condition == MobileHorizonConnectionConditionDto.DATA_STALE ||
+                condition == MobileHorizonConnectionConditionDto.SIGNAL_LOST
             horizonPowerFlowView?.update(
                 powerFlow.takeUnless { flowUnavailable },
                 if (flowUnavailable) context.getString(R.string.unavailable) else formatPowerFlow(powerFlow),
