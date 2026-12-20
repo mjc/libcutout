@@ -39,11 +39,14 @@ import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileDurationDto
 import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileEstimateKindDto
+import uniffi.cutout_mobile_ffi.MobileFootpadAdcReadingDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
+import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryV2Dto
 import uniffi.cutout_mobile_ffi.MobileHorizonBatteryReadingDto
 import uniffi.cutout_mobile_ffi.MobileHorizonConnectionConditionDto
 import uniffi.cutout_mobile_ffi.MobileDeviceIdentityDto
 import uniffi.cutout_mobile_ffi.MobileHorizonConnectionStateDto
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonMarginInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonMarginSeverityDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingInputDto
@@ -70,6 +73,7 @@ import uniffi.cutout_mobile_ffi.MobilePhoneLocationReadbackDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRideCockpitTracker
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
+import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
@@ -101,7 +105,7 @@ import uniffi.cutout_mobile_ffi.mobileResolveHorizonRideLayout
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonVehicleKind
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
-import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidge
+import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidgeTimed
 import uniffi.cutout_mobile_ffi.mobileRideShowsFootpadStop
 import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
 import uniffi.cutout_mobile_ffi.rideAngleDisplay
@@ -824,23 +828,9 @@ class RideDashboardView(
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.PackVoltage>().firstOrNull()?.voltage
         } else null
         val power = powerMetric?.power.takeIf { liveTelemetryFresh }
-        val powerAvailable = power != null && (
-            activeDemo != null || when (powerMetric?.source) {
-                MobileRiderPowerSourceDto.CALCULATED_PACK_CURRENT ->
-                    liveSnapshot?.batteryCurrentObservedAtMs?.milliseconds?.let {
-                        telemetrySampleIsFresh(it, nowMs)
-                    } != false && liveSnapshot?.voltageObservedAtMs?.milliseconds?.let {
-                        telemetrySampleIsFresh(it, nowMs)
-                    } != false
-                MobileRiderPowerSourceDto.REPORTED,
-                MobileRiderPowerSourceDto.ESTIMATED,
-                MobileRiderPowerSourceDto.CALCULATED,
-                null,
-                -> liveSnapshot?.powerObservedAtMs?.milliseconds?.let {
-                    telemetrySampleIsFresh(it, nowMs)
-                } != false
-            }
-        )
+        val powerInputTimes = powerInputTimestamps(liveSnapshot, powerMetric?.source)
+        val powerAvailable = power != null &&
+            (activeDemo != null || powerInputTimes?.all { telemetrySampleIsFresh(it, nowMs) } == true)
         val thermal = if (liveTelemetryFresh) {
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>().firstOrNull()?.readback
         } else null
@@ -862,7 +852,7 @@ class RideDashboardView(
                 batteryAvailable = battery != null,
                 headroomAvailable = headroom is MobileRiderHeadroomValueDto.Available,
                 powerAvailable = powerAvailable,
-                footpadAvailable = liveSnapshot?.footpad != null && liveTelemetryFresh,
+                footpadAvailable = liveSnapshot?.footpad != null,
             ),
         )
         horizonRideLayoutProjection = rideLayout
@@ -1141,6 +1131,8 @@ class RideDashboardView(
             snapshot = liveSnapshot,
             bms = liveBms,
             speed = speed,
+            speedFresh = speedFresh,
+            powerAvailable = powerAvailable,
             telemetryFresh = liveTelemetryFresh,
             headroomFresh = headroomFresh,
             traceProjection = traceProjection,
@@ -2411,6 +2403,8 @@ class RideDashboardView(
         snapshot: MobileTelemetrySnapshotDto?,
         bms: MobileBmsSnapshotDto?,
         speed: String,
+        speedFresh: Boolean,
+        powerAvailable: Boolean,
         telemetryFresh: Boolean,
         headroomFresh: Boolean,
         traceProjection: MobileHeadroomTraceProjectionDto,
@@ -2505,12 +2499,15 @@ class RideDashboardView(
         }
         val condition = mobileResolveHorizonConnectionCondition(connectionState)
         val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
-        val footpad = snapshot?.footpad.takeIf { horizonRideLayoutProjection?.footpadAvailable == true }
-        val footpadActive = footpad?.contactState in setOf(
+        val footpadTelemetry = snapshot?.footpad.takeIf { horizonRideLayoutProjection?.footpadAvailable == true }
+        val footpadActive = footpadTelemetry?.contactState in setOf(
             uniffi.cutout_mobile_ffi.MobileFootpadContactState.LEFT,
             uniffi.cutout_mobile_ffi.MobileFootpadContactState.RIGHT,
             uniffi.cutout_mobile_ffi.MobileFootpadContactState.BOTH,
         )
+        val reportedPowerFallback = snapshot?.power?.takeIf {
+            it.source == MobileValueSourceDto.REPORTED
+        }
         val projectedPowerMetric = snapshot?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
             ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
             ?.firstOrNull()
@@ -2520,8 +2517,9 @@ class RideDashboardView(
             vehicleKind = resolvedVehicleKind,
             operatingState = snapshot?.operatingState,
             chargeMode = snapshot?.chargeMode?.value,
-            speedMmPerS = snapshot?.speed?.value?.value?.toLong()?.let { kotlin.math.abs(it).toUInt() },
-            powerMilliwatts = projectedPowerMw,
+            speedMmPerS = snapshot?.speed?.takeIf { speedFresh }?.value?.value?.toLong()
+                ?.let { kotlin.math.abs(it).toUInt() },
+            powerMilliwatts = projectedPowerMw.takeIf { powerAvailable },
             batteryPercent = batteryPercent?.toUByte(),
             isRefloatPackage = displayKind == DisplayKind.VESC,
             footpadActive = footpadActive,
@@ -2642,10 +2640,9 @@ class RideDashboardView(
         horizonHeadroomView?.update(liveHeadroom, alarmBoundary, headroomAlert, !headroomFresh || effectiveMissing, supportsHeadroom && horizonRideLayoutProjection?.showsHeadroom == true)
         val unavailable = context.getString(R.string.unavailable)
         setHorizonQuantity(horizonTripValueView, resolveHorizonTripText(snapshot, demoState, telemetryFresh))
-        val projectedPowerAvailable = horizonRideLayoutProjection?.powerAvailable == true
         setHorizonQuantity(
             horizonPowerValueView,
-            if (!effectiveMissing && telemetryFresh && projectedPowerAvailable) powerText else unavailable,
+            if (!effectiveMissing && telemetryFresh && powerAvailable) powerText else unavailable,
         )
         setHorizonQuantity(horizonEfficiencyValueView, if (effectiveMissing) unavailable else efficiencyText)
         horizonRangeLabelView?.setText(
@@ -2655,26 +2652,53 @@ class RideDashboardView(
         horizonTempValueView?.visibility = if (horizonRideLayoutProjection?.showsHeadroom == true) VISIBLE else GONE
 
         if (horizonRideLayoutProjection?.showsPowerFlow == true) {
-            val speedFresh = snapshot?.speed?.let {
-                snapshot?.speedObservedAtMs?.milliseconds?.let { observed -> telemetrySampleIsFresh(observed, updateNowMs) } ?: true
-            } ?: true
             val flow = mobileProjectHorizonPowerFlow(
-                projectedPowerMw,
-                snapshot?.speed?.value?.value?.toLong()?.let { kotlin.math.abs(it).toUInt() },
-                showChargeHero,
-                effectiveMissing || !projectedPowerAvailable || !speedFresh,
+                MobileHorizonPowerFlowInputDto(
+                    powerMilliwatts = projectedPowerMw,
+                    powerSource = projectedPowerMetric?.source,
+                    powerObservedAtMs = snapshot?.powerObservedAtMs?.milliseconds,
+                    reportedPowerFallbackMilliwatts = reportedPowerFallback?.value?.value,
+                    reportedPowerFallbackObservedAtMs = reportedPowerFallback?.let {
+                        snapshot?.powerObservedAtMs?.milliseconds
+                    },
+                    batteryCurrent = snapshot?.batteryCurrent?.value,
+                    batteryCurrentObservedAtMs = snapshot?.batteryCurrentObservedAtMs?.milliseconds,
+                    voltageObservedAtMs = snapshot?.voltageObservedAtMs?.milliseconds,
+                    operatingState = snapshot?.operatingState ?: RideOperatingState.UNKNOWN,
+                    speedMmPerS = snapshot?.speed?.value?.value?.toLong()
+                        ?.let { kotlin.math.abs(it).coerceAtMost(UInt.MAX_VALUE.toLong()).toUInt() },
+                    speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds,
+                    nowMs = updateNowMs,
+                ),
             )
             horizonPowerFlowView?.update(flow, formatPowerFlow(flow))
         }
 
-        val ridgeProjection = mobileProjectHorizonFootpadRidge(
-            resolvedVehicleKind,
-            footpad,
-            effectiveMissing,
+        val ridgeFootpad = footpadTelemetry?.let { telemetry ->
+            MobileFootpadTelemetryV2Dto(
+                state = telemetry.state,
+                contactState = telemetry.contactState,
+                adc1 = telemetry.adc1Milliunits?.let { milliunits ->
+                    MobileFootpadAdcReadingDto(milliunits, telemetry.adc1ScaleMaxMilliunits)
+                },
+                adc2 = telemetry.adc2Milliunits?.let { milliunits ->
+                    MobileFootpadAdcReadingDto(milliunits, telemetry.adc2ScaleMaxMilliunits)
+                },
+            )
+        }
+        val ridgeProjection = mobileProjectHorizonFootpadRidgeTimed(
+            MobileHorizonFootpadRidgeInputDto(
+                vehicleKind = resolvedVehicleKind,
+                footpad = ridgeFootpad,
+                contactObservedAtMs = snapshot?.footpadContactObservedAtMs?.milliseconds,
+                adc1ObservedAtMs = snapshot?.footpadAdc1ObservedAtMs?.milliseconds,
+                adc2ObservedAtMs = snapshot?.footpadAdc2ObservedAtMs?.milliseconds,
+                nowMs = updateNowMs,
+            ),
         )
         horizonBackdropDrawable?.setFootpadRidge(ridgeProjection, opProjection.padGlowEngaged)
 
-        footpadCockpitView?.update(palette, footpad, footpad)
+        footpadCockpitView?.update(palette, footpadTelemetry, footpad)
         footpadCockpitView?.visibility = GONE
         sessionStripView?.let { strip ->
             if (displayPreferences.showSessionStrip) {
@@ -2890,7 +2914,17 @@ class RideDashboardView(
     ): List<ULong>? {
         snapshot ?: return null
         val speedAt = snapshot.speedObservedAtMs?.milliseconds ?: return null
-        val powerAt = when (powerSource) {
+        if (snapshot.speed == null) return null
+        val powerAt = powerInputTimestamps(snapshot, powerSource) ?: return null
+        return listOf(speedAt) + powerAt
+    }
+
+    private fun powerInputTimestamps(
+        snapshot: MobileTelemetrySnapshotDto?,
+        powerSource: MobileRiderPowerSourceDto?,
+    ): List<ULong>? {
+        snapshot ?: return null
+        return when (powerSource) {
             MobileRiderPowerSourceDto.CALCULATED_PACK_CURRENT -> {
                 if (snapshot.batteryCurrent == null || snapshot.voltage == null) return null
                 listOf(
@@ -2904,8 +2938,6 @@ class RideDashboardView(
             -> listOf(snapshot.powerObservedAtMs?.milliseconds ?: return null)
             null -> return null
         }
-        if (snapshot.speed == null) return null
-        return listOf(speedAt) + powerAt
     }
 
     internal fun currentDetailsSnapshot(): List<RideDetailReading> = details
