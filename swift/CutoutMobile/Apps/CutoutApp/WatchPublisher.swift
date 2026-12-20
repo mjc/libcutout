@@ -3,6 +3,19 @@ import CutoutMobileFFI
 import Foundation
 
 extension WatchSnapshot {
+    mutating func setRideMode(vehicleKind: MobileVehicleKindDto, isRefloatPackage: Bool = false) {
+        let resolvedKind = mobileResolveHorizonVehicleKind(
+            vehicleKind: vehicleKind,
+            isRefloatPackage: isRefloatPackage,
+            hasFootpad: false
+        )
+        switch mobileHorizonRideMode(vehicleKind: resolvedKind) {
+        case .unavailable: rideMode = .unavailable
+        case .balance: rideMode = .balance
+        case .drive: rideMode = .drive
+        }
+    }
+
     mutating func setRide(_ ride: MobileRideMapSnapshotDto, useMetricUnits: Bool = false) {
         let stats = ride.liveActivityStatistics
         let summary = ride.summary
@@ -40,6 +53,9 @@ extension WatchSnapshot {
         isRefloatPackage: Bool = false,
         isDemoTelemetryLost: Bool = false
     ) {
+        margin = nil
+        marginText = nil
+        duty = nil
         if isDemoTelemetryLost {
             state = .delayed
             return
@@ -133,11 +149,7 @@ extension WatchSnapshot {
             )
         }
         state = projection.usesChargeHero ? .charging : .live
-        switch mobileHorizonRideMode(vehicleKind: resolvedKind) {
-        case .unavailable: rideMode = .unavailable
-        case .balance: rideMode = .balance
-        case .drive: rideMode = .drive
-        }
+        setRideMode(vehicleKind: resolvedKind, isRefloatPackage: isRefloatPackage)
         operatingState = Self.mapProjectionLabel(projection.label)
         isParkedState = (state == .live && projection.label == .parked)
         isMovingState = state == .charging ? projection.chargeSparkActive : projection.isMoving
@@ -152,8 +164,11 @@ extension WatchSnapshot {
         }
         marginName = board ? "Duty" : "PWM"
         let freshPwm = include(t.pwmObservedAt)
+        if freshPwm {
+            duty = t.pwm.map { RideUnits.permillePercentText($0.permille) + "%" }
+        }
         let headroomDisplay =
-            freshPwm
+            rideMode == .balance && freshPwm
             ? ride.pwmHeadroomPermille.map {
                 ridePermillePercentLabel(permille: Int64($0))
             } : nil
@@ -162,7 +177,6 @@ extension WatchSnapshot {
             for _ in 0..<headroomDisplay.fractionDigits { scale *= 10 }
             margin = scale > 0 ? Double(headroomDisplay.scaled) / scale : 0
             marginText = headroomDisplay.text + "%"
-            duty = t.pwm.map { RideUnits.permillePercentText($0.permille) + "%" }
         }
         let wristPolicy: MobileHorizonWristMarginPolicyDto =
             if let alarmThresholdPermille {

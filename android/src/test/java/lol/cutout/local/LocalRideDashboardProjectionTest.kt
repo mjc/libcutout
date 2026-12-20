@@ -619,6 +619,10 @@ class LocalHorizonClassificationAndInvalidationTest {
         val session = checkNotNull(base.session)
         val baseIdentity = checkNotNull(session.identity)
         val telemetryWithTrip = checkNotNull(base.telemetry).copy(tripDistance = distanceMm(2_000UL))
+        val chargingTelemetry = telemetryWithTrip.copy(
+            operatingState = RideOperatingState.CHARGING,
+            tripDistance = null,
+        )
 
         ride.render(
             base.copy(
@@ -658,7 +662,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                         vescApplicationQuery = null,
                     ),
                 ),
-                telemetry = telemetryWithTrip.copy(tripDistance = null),
+                telemetry = chargingTelemetry,
             ),
         )
         layoutRide(ride)
@@ -667,8 +671,29 @@ class LocalHorizonClassificationAndInvalidationTest {
         val scooterLayout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
         assertEquals(1UL, scooterLayout?.connectionGeneration)
         assertEquals(MobileHorizonRideModeDto.DRIVE, scooterLayout?.mode)
+        assertTrue(scooterLayout?.powerAvailable == true)
         assertNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
         assertNull(privateField<View?>(ride, "horizonHeadroomView"))
         assertEquals(2_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
+
+        val scooterSurfaceKey = privateField<Any?>(ride, "surfaceKey")
+        val ebikeIdentity = baseIdentity.copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.EBIKE,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+        )
+        ride.render(
+            base.copy(
+                session = session.copy(identity = ebikeIdentity),
+                telemetry = telemetryWithTrip,
+            ),
+        )
+        layoutRide(ride)
+        assertEquals(MobileHorizonRideModeDto.DRIVE, privateField<MobileHorizonRideModeDto>(ride, "horizonRideMode"))
+        assertEquals(MobileVehicleKindDto.EBIKE, privateField<MobileVehicleKindDto>(ride, "resolvedVehicleKind"))
+        assertFalse(scooterSurfaceKey == privateField<Any?>(ride, "surfaceKey"))
     }
 }

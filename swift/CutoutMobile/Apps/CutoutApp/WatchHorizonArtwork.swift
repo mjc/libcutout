@@ -43,7 +43,7 @@ enum WatchHorizonPalette {
     }
 
     static func headroomColor(for frame: WatchSnapshot?) -> Color {
-        guard let frame, frame.margin != nil else { return mutedInk }
+        guard let frame, frame.rideMode == .balance, frame.margin != nil else { return mutedInk }
         switch frame.headroomSeverity() {
         case .critical: return red
         case .caution: return amber

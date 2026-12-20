@@ -337,10 +337,7 @@ struct VescRideScreenView: View {
         let packVoltageText = liveSnapshot?.batteryVoltage.map {
             RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
         }
-        let showsFootpads =
-            liveSnapshot?.application == .refloat
-            || liveSnapshot?.vehicleKind == .onewheel
-            || liveSnapshot?.footpad != nil
+        let showsFootpads = rideLayoutProjection?.showsFootpad == true
         let drivetrainRecoveryNeeded =
             phase == .live && !speedReadout.isAvailable
             && liveSnapshot?.isVescProtocol != false && makeDrivetrainEditor != nil
@@ -382,7 +379,8 @@ struct VescRideScreenView: View {
             : nil
         let rideDistanceValue: UInt64? =
             rideDistanceMillimetres ?? (isTelemetryStale ? nil : liveSnapshot?.tripDistance?.value)
-        let cockpitFootpad: FootpadTelemetry? = isTelemetryStale ? nil : liveSnapshot?.footpad
+        let cockpitFootpad: FootpadTelemetry? =
+            rideLayoutProjection?.footpadAvailable == true && !isTelemetryStale ? liveSnapshot?.footpad : nil
         let scenePalette = RideHorizonSceneColors.resolve(scenePreferences)
         let topBar = RideHorizonTopBar(
             title: presentation.title,

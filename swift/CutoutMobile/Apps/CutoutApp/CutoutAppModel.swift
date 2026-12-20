@@ -116,6 +116,7 @@ final class CutoutAppModel {
     @ObservationIgnored private var rideDisplayPreferencesSaveGenerations: [String: UInt64] = [:]
     @ObservationIgnored private var activeCockpitDeviceIdentity: String?
     @ObservationIgnored private var activeCockpitVehicleKind: MobileVehicleKindDto = .unknown
+    @ObservationIgnored private var activeCockpitPresentationVehicleKind: MobileVehicleKindDto = .unknown
 
     private(set) var garageVehicles: [MobileGarageVehicleDto] = []
     private(set) var garageError: String?
@@ -875,6 +876,7 @@ final class CutoutAppModel {
         rideDisplayPreferencesError = nil
         activeCockpitDeviceIdentity = driver.token.platformIdentifier
         activeCockpitVehicleKind = kind
+        activeCockpitPresentationVehicleKind = kind
         rideEfficiencyTracker.reset()
         resetHorizonOperatingState()
         resetBatteryEstimatorState()
@@ -1141,15 +1143,21 @@ final class CutoutAppModel {
         }
         let identity = effectiveRideDisplayDeviceIdentity
         let kind = rideDisplayPreferenceLookupVehicleKind
-        guard force || identity != activeCockpitDeviceIdentity || kind != activeCockpitVehicleKind else { return }
+        let presentationKind = currentCockpitVehicleKind
+        guard
+            force || identity != activeCockpitDeviceIdentity || kind != activeCockpitVehicleKind
+                || presentationKind != activeCockpitPresentationVehicleKind
+        else { return }
 
         let previousIdentity = activeCockpitDeviceIdentity
         let previousKind = activeCockpitVehicleKind
         let identityChanged = previousIdentity != identity
         let vehicleChanged = previousKind != kind
+        let presentationVehicleChanged = activeCockpitPresentationVehicleKind != presentationKind
         activeCockpitDeviceIdentity = identity
         activeCockpitVehicleKind = kind
-        if identityChanged || vehicleChanged {
+        activeCockpitPresentationVehicleKind = presentationKind
+        if identityChanged || vehicleChanged || presentationVehicleChanged {
             rideEfficiencyTracker.reset()
             resetHorizonOperatingState()
         }
@@ -1587,10 +1595,12 @@ final class CutoutAppModel {
     private static func verifiedSessionVehicleKind(
         sessionSnapshot: MobileDeviceSessionSnapshotDto?
     ) -> MobileVehicleKindDto {
-        guard let kind = sessionSnapshot?.identity?.vehicleKind, kind != .unknown else {
-            return .unknown
-        }
-        return kind
+        guard let identity = sessionSnapshot?.identity else { return .unknown }
+        return mobileResolveHorizonVehicleKind(
+            vehicleKind: identity.vehicleKind,
+            isRefloatPackage: identity.protocol == .vesc && identity.vescApplication == .refloat,
+            hasFootpad: false
+        )
     }
 
     private static func preferenceLookupVehicleKind(
@@ -3250,6 +3260,11 @@ final class CutoutAppModel {
         let now = Date()
         let useMetric = rideDisplayPreferences.useMetricUnits
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let sessionIdentity = device.deviceSessionSnapshot?.identity
+        frame.setRideMode(
+            vehicleKind: currentCockpitVehicleKind,
+            isRefloatPackage: sessionIdentity?.protocol == .vesc && sessionIdentity?.vescApplication == .refloat
+        )
         frame.authorized = phoneAlarmAuthorization.capability.canSchedule
         frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
         frame.alarmLimitText = phoneAlarmSettings.map {

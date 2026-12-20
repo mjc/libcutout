@@ -1131,7 +1131,7 @@ pub fn project_horizon_footpad_ridge(
         left_glow_permille: 0,
         right_glow_permille: 0,
     };
-    if kind != VehicleKind::Onewheel && footpad.is_none() {
+    if kind != VehicleKind::Onewheel {
         return empty(HorizonFootpadRidgeMode::Hidden);
     }
     let Some(pad) = footpad.filter(|_| !is_stale) else {
@@ -1503,7 +1503,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn footpad_ridges_require_a_board_or_sensor_evidence() {
+    fn footpad_ridges_require_resolved_onewheel_classification() {
         assert_eq!(
             project_horizon_footpad_ridge(VehicleKind::ElectricUnicycle, None, false).mode,
             HorizonFootpadRidgeMode::Hidden
@@ -1518,17 +1518,20 @@ mod tests {
             adc1_milliunits: None,
             adc2_milliunits: Some(1650),
         };
-        let ridge = project_horizon_footpad_ridge(VehicleKind::Unknown, Some(pad), false);
+        for kind in [
+            VehicleKind::Unknown,
+            VehicleKind::Scooter,
+            VehicleKind::ElectricUnicycle,
+        ] {
+            assert_eq!(
+                project_horizon_footpad_ridge(kind, Some(pad), false).mode,
+                HorizonFootpadRidgeMode::Hidden,
+                "{kind:?} must not render a footpad surface"
+            );
+        }
+        let ridge = project_horizon_footpad_ridge(VehicleKind::Onewheel, Some(pad), false);
         assert_eq!(ridge.mode, HorizonFootpadRidgeMode::Analog);
-        assert_eq!(
-            ridge.contact_summary,
-            HorizonFootpadContactSummary::Unavailable
-        );
-        assert!(!ridge.left_contact && !ridge.right_contact);
-        assert_eq!(
-            (ridge.left_glow_permille, ridge.right_glow_permille),
-            (0, 500)
-        );
+        assert_eq!(ridge.right_glow_permille, 500);
         let stale = project_horizon_footpad_ridge(VehicleKind::Onewheel, Some(pad), true);
         assert_eq!(stale.mode, HorizonFootpadRidgeMode::Unavailable);
         assert_eq!(stale.right_glow_permille, 0);

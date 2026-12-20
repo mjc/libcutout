@@ -1089,6 +1089,20 @@ mod tests {
             (ridge.left_glow_permille, ridge.right_glow_permille),
             (1000, 500)
         );
+        let unknown_with_pad = mobile_project_horizon_footpad_ridge(
+            MobileVehicleKindDto::Unknown,
+            Some(MobileFootpadTelemetryDto {
+                state: 0,
+                contact_state: None,
+                adc1_milliunits: Some(3300),
+                adc2_milliunits: Some(1650),
+            }),
+            false,
+        );
+        assert_eq!(
+            unknown_with_pad.mode,
+            MobileHorizonFootpadRidgeModeDto::Hidden
+        );
     }
 
     #[test]

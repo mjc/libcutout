@@ -280,7 +280,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     func hasComplicationReading(for instrument: ComplicationInstrument) -> Bool {
         switch instrument {
         case .battery: battery != nil
-        case .margin: rideMode != .unavailable && margin != nil
+        case .margin: rideMode == .balance && margin != nil
         case .speed: speed != nil
         case .time: duration != nil
         }

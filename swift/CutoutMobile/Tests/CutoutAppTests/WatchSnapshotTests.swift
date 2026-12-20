@@ -205,6 +205,14 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertTrue(frame.hasComplicationReading(for: .speed))
         XCTAssertNil(frame.activeWarning)
 
+        var driveFrame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        driveFrame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: true, vehicleKind: .scooter)
+        XCTAssertEqual(driveFrame.rideMode, .drive)
+        XCTAssertNil(driveFrame.margin)
+        XCTAssertNil(driveFrame.marginText)
+        XCTAssertNotNil(driveFrame.duty)
+        XCTAssertFalse(driveFrame.hasComplicationReading(for: .margin))
+
         let decoded = try JSONDecoder().decode(WatchSnapshot.self, from: JSONEncoder().encode(frame))
         XCTAssertEqual(decoded.rideMode, .unavailable)
         XCTAssertEqual(decoded, frame)

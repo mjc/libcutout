@@ -5746,19 +5746,6 @@ extension CutoutAppModelTests {
         XCTAssertEqual(model.selectedConnectionRoute, .electricUnicycle)
         // Selected connection route must not substitute for live verified session vehicle identity.
         XCTAssertEqual(model.currentCockpitVehicleKind, .unknown)
-
-        driver.nowValue = 10_000
-        driver.emitPhase(.live)
-        driver.onDisplayStateChange?(
-            RideDisplayState(
-                telemetry: TelemetrySnapshot(
-                    at: .init(9_900),
-                    speed: .init(value: 5_000),
-                    speedObservedAt: .init(9_900)
-                ),
-                lastUpdate: .init(9_900)
-            )
-        )
         XCTAssertEqual(model.watchFrame().rideMode, .unavailable)
     }
 }

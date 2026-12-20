@@ -245,6 +245,7 @@ struct DevicePickerRouteView: View {
 private struct HorizonCockpitIdentityKey: Hashable {
     let connectionGeneration: UInt64?
     let vehicleIdentifier: String?
+    let resolvedVehicleKind: MobileVehicleKindDto
     let rideMode: MobileHorizonRideModeDto
     let isDemo: Bool
 }
@@ -283,19 +284,26 @@ struct EucRideRouteView: View {
             let projection = resolvedProjection(for: currentState, at: now)
             let session = model.device.deviceSessionSnapshot
             let identity = session?.identity
+            let telemetryFresh =
+                !model.isDemoTelemetryLost
+                && currentState?.phase == .live
+                && currentState.map {
+                    $0.updateAge(at: now, staleAfter: RideTelemetryFreshnessPolicy.staleAfter).freshness == .fresh
+                } == true
             let rideLayoutProjection = mobileResolveHorizonRideLayout(
                 input: MobileHorizonRideLayoutInputDto(
                     connectionGeneration: session?.connection.token?.generation ?? 0,
                     vehicleKind: identity?.vehicleKind ?? .unknown,
                     isRefloatPackage: identity?.vescApplication == .refloat,
-                    speedAvailable: currentState?.telemetry?.speed != nil && !model.isDemoTelemetryLost,
-                    batteryAvailable: !model.isDemoTelemetryLost
+                    speedAvailable: telemetryFresh && currentState?.telemetry?.speed != nil,
+                    batteryAvailable: telemetryFresh
                         && (currentState?.telemetry?.batteryLevelReported != nil
                             || currentState?.telemetry?.batteryLevelEstimated != nil
                             || currentState?.controllerOnlyEstimatePercent != nil),
-                    headroomAvailable: projection.latestHeadroomPermille != nil && !projection.isStale,
-                    powerAvailable: currentState?.telemetry?.power != nil && !model.isDemoTelemetryLost,
-                    footpadAvailable: currentState?.telemetry?.footpad != nil && !model.isDemoTelemetryLost
+                    headroomAvailable: telemetryFresh && projection.latestHeadroomPermille != nil
+                        && !projection.isStale,
+                    powerAvailable: telemetryFresh && currentState?.telemetry?.power != nil,
+                    footpadAvailable: telemetryFresh && currentState?.telemetry?.footpad != nil
                 )
             )
             VStack(spacing: 0) {
@@ -321,14 +329,7 @@ struct EucRideRouteView: View {
                     rideLayoutProjection: rideLayoutProjection,
                     efficiencyProjection: model.rideEfficiencyTracker.projection(
                         nowMs: now.rawValue,
-                        isStale: model.isDemoTelemetryLost
-                            || currentState.map {
-                                $0.phase != .live
-                                    || $0.updateAge(
-                                        at: now,
-                                        staleAfter: RideTelemetryFreshnessPolicy.staleAfter
-                                    ).freshness == .stale
-                            } ?? true
+                        isStale: !telemetryFresh
                     ),
                     operatingProjection: model.resolveHorizonOperatingProjection(
                         vehicleKind: rideLayoutProjection.resolvedVehicleKind,
@@ -338,14 +339,7 @@ struct EucRideRouteView: View {
                             ?? currentState?.controllerOnlyEstimatePercent).map { Int($0.value) },
                         footpad: nil,
                         isRefloatPackage: identity?.vescApplication == .refloat,
-                        isStale: model.isDemoTelemetryLost
-                            || currentState.map {
-                                $0.phase != .live
-                                    || $0.updateAge(
-                                        at: now,
-                                        staleAfter: RideTelemetryFreshnessPolicy.staleAfter
-                                    ).freshness == .stale
-                            } ?? true,
+                        isStale: !telemetryFresh,
                         connectionPhase: currentState?.phase ?? model.device.phase
                     ),
                     headroomProjection: projection,
@@ -370,6 +364,7 @@ struct EucRideRouteView: View {
                     HorizonCockpitIdentityKey(
                         connectionGeneration: model.device.deviceSessionSnapshot?.connection.token?.generation,
                         vehicleIdentifier: model.currentCockpitDeviceIdentity,
+                        resolvedVehicleKind: rideLayoutProjection.resolvedVehicleKind,
                         rideMode: rideLayoutProjection.mode,
                         isDemo: model.isDemoActive
                     )
@@ -1000,19 +995,32 @@ struct VescRideRouteView: View {
                     let now = model.currentMonotonicTime
                     let snapshot = rideSnapshot(at: now)
                     let identity = sessionSnapshot?.identity
+                    let telemetryFresh =
+                        !model.isDemoTelemetryLost
+                        && model.device.phase == .live
+                        && RideDisplayPolicy.telemetryIsFresh(
+                            observedAt: snapshot?.telemetry?.at ?? model.displayState.lastUpdate,
+                            now: now
+                        )
                     let rideLayoutProjection = mobileResolveHorizonRideLayout(
                         input: MobileHorizonRideLayoutInputDto(
                             connectionGeneration: connectionGeneration ?? 0,
                             vehicleKind: identity?.vehicleKind ?? .unknown,
                             isRefloatPackage: identity?.vescApplication == .refloat,
-                            speedAvailable: snapshot?.boardSpeed != nil && !model.isDemoTelemetryLost,
-                            batteryAvailable: !model.isDemoTelemetryLost
-                                && (snapshot?.batteryLevelReported != nil || snapshot?.batteryLevelEstimated != nil),
-                            headroomAvailable: snapshot?.dutyHeadroom != nil && !model.isDemoTelemetryLost,
-                            powerAvailable: !model.isDemoTelemetryLost
+                            speedAvailable: telemetryFresh
+                                && (snapshot?.boardSpeed != nil || snapshot?.telemetry?.speed != nil),
+                            batteryAvailable: telemetryFresh
+                                && (snapshot?.batteryLevelReported != nil
+                                    || snapshot?.batteryLevelEstimated != nil
+                                    || snapshot?.telemetry?.batteryLevelReported != nil
+                                    || snapshot?.telemetry?.batteryLevelEstimated != nil),
+                            headroomAvailable: snapshot?.dutyHeadroom != nil && telemetryFresh,
+                            powerAvailable: telemetryFresh
                                 && (snapshot?.batteryCurrent != nil && snapshot?.batteryVoltage != nil
-                                    || snapshot?.powerFlow != nil),
-                            footpadAvailable: snapshot?.footpad != nil && !model.isDemoTelemetryLost
+                                    || snapshot?.powerFlow != nil
+                                    || snapshot?.telemetry?.powerPresentation.power != nil
+                                    || snapshot?.telemetry?.power != nil),
+                            footpadAvailable: snapshot?.footpad != nil && telemetryFresh
                         )
                     )
                     let resolvedVehicleKind = rideLayoutProjection.resolvedVehicleKind
@@ -1044,21 +1052,11 @@ struct VescRideRouteView: View {
                             rideLayoutProjection: rideLayoutProjection,
                             efficiencyProjection: model.rideEfficiencyTracker.projection(
                                 nowMs: now.rawValue,
-                                isStale: model.isDemoTelemetryLost || model.device.phase != .live
-                                    || !RideDisplayPolicy.telemetryIsFresh(
-                                        observedAt: model.displayState.telemetry?.at
-                                            ?? model.displayState.lastUpdate,
-                                        now: now
-                                    )
+                                isStale: !telemetryFresh
                             ),
                             operatingProjection: {
                                 let telemetry = model.displayState.telemetry
-                                let stale =
-                                    model.isDemoTelemetryLost || model.device.phase != .live
-                                    || !RideDisplayPolicy.telemetryIsFresh(
-                                        observedAt: telemetry?.at ?? model.displayState.lastUpdate,
-                                        now: now
-                                    )
+                                let stale = !telemetryFresh
                                 let battery =
                                     (snapshot?.batteryLevelReported ?? snapshot?.batteryLevelEstimated
                                     ?? telemetry?.batteryLevelReported ?? telemetry?.batteryLevelEstimated).map {
@@ -1099,6 +1097,7 @@ struct VescRideRouteView: View {
                             HorizonCockpitIdentityKey(
                                 connectionGeneration: connectionGeneration,
                                 vehicleIdentifier: model.currentCockpitDeviceIdentity,
+                                resolvedVehicleKind: rideLayoutProjection.resolvedVehicleKind,
                                 rideMode: rideLayoutProjection.mode,
                                 isDemo: model.isDemoActive
                             )
