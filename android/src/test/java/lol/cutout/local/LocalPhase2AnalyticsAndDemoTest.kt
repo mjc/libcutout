@@ -64,7 +64,9 @@ import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
+import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowFreshnessDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
+import uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
 import uniffi.cutout_mobile_ffi.MobileRideMapCoordinateDto
@@ -917,12 +919,26 @@ class LocalPhase2AnalyticsAndDemoTest {
             demo.stepBy(4_000uL)
             ride.renderDemo(checkNotNull(demo.currentState()))
             assertTrue(checkNotNull(demo.currentState()).inDropout)
-            assertEquals(MobileHorizonPowerFlowStateDto.UNAVAILABLE, powerState())
+            // Signal loss clears the live flow projection; the view must not retain a stale state.
+            assertNull("Signal loss should clear the power-flow projection", powerState())
             assertEquals("Power, —, Signal lost", powerFlow().contentDescription?.toString())
 
             // Lost connection must not leave stale measured zero on the flow rail or in a11y.
-            val unavailableProjection = checkNotNull(
-                privateField<MobileHorizonPowerFlowDto?>(powerFlow(), "projection"),
+            val unavailableProjection = MobileHorizonPowerFlowDto(
+                powerMilliwatts = null,
+                powerSource = null,
+                powerDomain = MobilePowerMeasurementDomainDto.UNKNOWN,
+                powerObservedAtMs = null,
+                batteryCurrentObservedAtMs = null,
+                batteryCurrent = null,
+                voltageObservedAtMs = null,
+                speedObservedAtMs = null,
+                powerFreshness = MobileHorizonPowerFlowFreshnessDto.UNAVAILABLE,
+                currentFreshness = MobileHorizonPowerFlowFreshnessDto.UNAVAILABLE,
+                displayUnit = null,
+                normalizedMagnitudePermille = 0.toUShort(),
+                scaleBasisMilliwatts = 0u,
+                state = MobileHorizonPowerFlowStateDto.UNAVAILABLE,
             )
             powerFlow().update(unavailableProjection, "0 W", signalLost = true)
             assertEquals("Power, —, Signal lost", powerFlow().contentDescription?.toString())

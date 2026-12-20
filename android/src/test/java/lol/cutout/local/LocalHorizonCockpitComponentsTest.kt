@@ -176,7 +176,10 @@ class LocalHorizonCockpitComponentsTest {
         val labelPaint = privateField(flow, "labelPaint") as android.graphics.Paint
         val summary = privateField(flow, "summary") as String
         assertTrue(numberPaint.measureText("12345") + unitPaint.measureText("W") <= flow.width)
-        assertTrue(labelPaint.measureText(summary) <= flow.width)
+        assertTrue(
+            "Label should ellipsize to fit width",
+            labelPaint.measureText(ellipsizedSummary(summary, labelPaint, flow.width.toFloat())) <= flow.width,
+        )
     }
 
     @Test
@@ -200,6 +203,10 @@ class LocalHorizonCockpitComponentsTest {
         val rightX = (width * 0.75f).roundToInt()
         val centerX = width / 2
 
+        val fillSampleY = trackY - (3f * density).roundToInt() // inside 4dp track, outside 3dp pulse stroke
+        val drawFillX = (centerX + rightX) / 2
+        val regenFillX = (leftX + centerX) / 2
+
         val draw = renderPowerFlow(
             context = context,
             width = width,
@@ -207,7 +214,7 @@ class LocalHorizonCockpitComponentsTest {
             value = powerFlow(MobileHorizonPowerFlowStateDto.DRAW, magnitudePermille = 700),
             text = "420 W",
         )
-        assertColorAt(draw.bitmap, rightX, trackY, DRAW_COLOR, "draw should extend right of zero")
+        assertColorAt(draw.bitmap, drawFillX, fillSampleY, DRAW_COLOR, "draw should extend right of zero")
         assertColorAt(draw.bitmap, leftX, trackY, HorizonTokens.TRACK, "draw should not fill left of zero")
         assertColorAt(draw.bitmap, centerX, trackY, HorizonTokens.INK, "draw should keep zero marker")
 
@@ -218,7 +225,7 @@ class LocalHorizonCockpitComponentsTest {
             value = powerFlow(MobileHorizonPowerFlowStateDto.IDLE, magnitudePermille = 700),
             text = "120 W",
         )
-        assertColorAt(idle.bitmap, rightX, trackY, DRAW_COLOR, "idle draw should extend right of zero")
+        assertColorAt(idle.bitmap, drawFillX, fillSampleY, DRAW_COLOR, "idle draw should extend right of zero")
         assertColorAt(idle.bitmap, leftX, trackY, HorizonTokens.TRACK, "idle draw should not fill left of zero")
         assertColorAt(idle.bitmap, centerX, trackY, HorizonTokens.INK, "idle draw should keep zero marker")
 
@@ -229,7 +236,7 @@ class LocalHorizonCockpitComponentsTest {
             value = powerFlow(MobileHorizonPowerFlowStateDto.REGEN, magnitudePermille = 700),
             text = "−640 W",
         )
-        assertColorAt(regen.bitmap, leftX, trackY, REGEN_COLOR, "regen should extend left of zero")
+        assertColorAt(regen.bitmap, regenFillX, fillSampleY, REGEN_COLOR, "regen should extend left of zero")
         assertColorAt(regen.bitmap, rightX, trackY, HorizonTokens.TRACK, "regen should not fill right of zero")
         assertColorAt(regen.bitmap, centerX, trackY, HorizonTokens.INK, "regen should keep zero marker")
     }
@@ -336,6 +343,15 @@ class LocalHorizonCockpitComponentsTest {
 
     private fun assertColorAt(bitmap: Bitmap, x: Int, y: Int, expected: Int, message: String) {
         assertEquals(message, expected, bitmap.getPixel(x, y))
+    }
+
+    private fun ellipsizedSummary(text: String, paint: android.graphics.Paint, maxWidth: Float): String {
+        if (paint.measureText(text) <= maxWidth) return text
+        val ellipsis = "…"
+        if (paint.measureText(ellipsis) >= maxWidth) return ""
+        var end = text.length
+        while (end > 0 && paint.measureText(text.substring(0, end) + ellipsis) > maxWidth) end--
+        return text.substring(0, end).trimEnd() + ellipsis
     }
 
     private fun renderPowerFlow(

@@ -951,7 +951,7 @@ class RideDashboardView(
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.PackVoltage>().firstOrNull()?.voltage
         } else null
         val power = powerMetric?.power.takeIf { liveTelemetryFresh }
-        val powerAvailable = powerFlow.powerFreshness == MobileHorizonPowerFlowFreshnessDto.FRESH
+        val powerFresh = powerFlow.powerFreshness == MobileHorizonPowerFlowFreshnessDto.FRESH
         val thermal = if (liveTelemetryFresh) {
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>().firstOrNull()?.readback
         } else null
@@ -961,10 +961,10 @@ class RideDashboardView(
             vehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN,
             isRefloatPackage = identity?.protocol == MobileProtocolFamilyDto.VESC &&
                 identity?.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT,
-            speedAvailable = snapshot?.speed != null,
+            speedAvailable = speedFresh,
             batteryAvailable = (snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated) != null,
             headroomAvailable = false,
-            powerAvailable = powerAvailable,
+            powerAvailable = powerFlow.state != MobileHorizonPowerFlowStateDto.UNAVAILABLE,
             footpadAvailable = flowSnapshot?.footpad != null,
         )
         val classifiedLayout = mobileResolveHorizonRideLayout(rideLayoutInput)
@@ -1295,7 +1295,7 @@ class RideDashboardView(
             bms = liveBms,
             speed = speed,
             speedFresh = speedFresh,
-            powerAvailable = powerAvailable,
+            powerAvailable = powerFresh,
             telemetryFresh = liveTelemetryFresh,
             headroomFresh = headroomFresh,
             traceProjection = traceProjection,
@@ -3031,8 +3031,7 @@ class RideDashboardView(
         horizonTempValueView?.visibility = if (horizonRideLayoutProjection?.showsHeadroom == true) VISIBLE else GONE
 
         if (horizonRideLayoutProjection?.showsPowerFlow == true) {
-            val flowUnavailable = condition == MobileHorizonConnectionConditionDto.DATA_STALE ||
-                condition == MobileHorizonConnectionConditionDto.SIGNAL_LOST
+            val flowUnavailable = condition == MobileHorizonConnectionConditionDto.SIGNAL_LOST
             horizonPowerFlowView?.update(
                 powerFlow.takeUnless { flowUnavailable },
                 if (flowUnavailable) context.getString(R.string.unavailable) else formatPowerFlow(powerFlow),

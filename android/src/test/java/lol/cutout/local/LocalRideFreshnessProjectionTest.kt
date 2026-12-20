@@ -306,7 +306,14 @@ class LocalRideFreshnessProjectionTest {
             )
 
             val expiredNow = ebike.monotonicNowMs + 2_001UL
-            val staleAssist = ebike.copy(monotonicNowMs = expiredNow)
+            val staleAssist = ebike.copy(
+                monotonicNowMs = expiredNow,
+                presentation = ebike.presentation.copy(
+                    telemetry = checkNotNull(ebike.presentation.telemetry).copy(
+                        atMs = MobileMonotonicMillisDto(expiredNow),
+                    ),
+                ),
+            )
             ride.renderDemo(staleAssist)
             layoutRide(ride)
 
@@ -393,8 +400,8 @@ class LocalRideFreshnessProjectionTest {
         val accessibility = privateField<View?>(ride, "horizonBackdropAccessibilityHost")?.contentDescription?.toString().orEmpty()
         assertTrue(accessibility.contains(activity.getString(R.string.ride_footpad_contact_unavailable)))
         assertFalse(accessibility.contains(CutoutUi(activity).label("footpad.contact.both")))
-        val status = tagged<TextView>(ride, "ride.status")
-        assertNotEquals(activity.getString(R.string.ride_cockpit_telemetry_lost), status.text.toString())
+        val status = ride.contentDescription?.toString().orEmpty()
+        assertNotEquals(activity.getString(R.string.ride_cockpit_telemetry_lost), status)
     }
 
     @Test
@@ -549,8 +556,8 @@ class LocalRideFreshnessProjectionTest {
 
         val reattachedContext = tagged<TextView>(ride, "ride.hero.context")
         assertTrue(reattachedContext.visibility != View.VISIBLE || reattachedContext.text.isNullOrBlank())
-        val status = tagged<TextView>(ride, "ride.status")
-        assertNotEquals(activity.getString(R.string.ride_cockpit_telemetry_lost), status.text.toString())
+        val status = ride.contentDescription?.toString().orEmpty()
+        assertNotEquals(activity.getString(R.string.ride_cockpit_telemetry_lost), status)
     }
 
     private fun withRide(block: (Activity, RideDashboardView) -> Unit) {
@@ -609,7 +616,7 @@ class LocalRideFreshnessProjectionTest {
     private fun powerFlowProjection(view: HorizonPowerFlowView): MobileHorizonPowerFlowDto? =
         privateField(view, "projection")
 
-    private fun systemNowMs(): ULong = SystemClock.elapsedRealtime().coerceAtLeast(3_000L).toULong()
+    private fun systemNowMs(): ULong = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
 
     private fun verifiedVescPresentation(
         vehicleKind: MobileVehicleKindDto,
