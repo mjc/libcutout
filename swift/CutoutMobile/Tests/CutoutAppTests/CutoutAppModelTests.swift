@@ -5719,6 +5719,7 @@ extension CutoutAppModelTests {
             let model = CutoutAppModel(core: driver)
             model.start()
             driver.emitPhase(.live)
+            model.device.phase = .live
             return (model, driver)
         }
 
@@ -5726,7 +5727,9 @@ extension CutoutAppModelTests {
             to model: CutoutAppModel,
             driver: SessionDriverSpy,
             timestamp: UInt64,
-            powerDomain: MobilePowerMeasurementDomainDto
+            powerDomain: MobilePowerMeasurementDomainDto,
+            powerMilliwatts: Int64 = 800_000,
+            batteryCurrent: BatteryCurrent? = .currentOut(milliamps: 12_000)
         ) {
             driver.nowValue = timestamp
             let at = MonotonicMilliseconds(timestamp)
@@ -5735,7 +5738,9 @@ extension CutoutAppModelTests {
                 speed: Speed(value: 10_000),
                 speedObservedAt: at,
                 operatingState: .riding,
-                power: Power(value: 800_000),
+                batteryCurrent: batteryCurrent,
+                batteryCurrentObservedAt: batteryCurrent == nil ? nil : at,
+                power: Power(value: powerMilliwatts),
                 powerDomain: powerDomain,
                 powerObservedAt: at
             )
@@ -5748,30 +5753,47 @@ extension CutoutAppModelTests {
             )
         }
 
-        let (unknownDomainModel, unknownDomainDriver) = modelForRide()
-        sendMovingSample(
-            to: unknownDomainModel,
-            driver: unknownDomainDriver,
-            timestamp: 20_000,
-            powerDomain: .unknown
-        )
-        sendMovingSample(
-            to: unknownDomainModel,
-            driver: unknownDomainDriver,
-            timestamp: 50_000,
-            powerDomain: .unknown
-        )
-        let unknownDomainEfficiency = unknownDomainModel.rideEfficiencyTracker.projection(
-            nowMs: 50_000, isStale: false)
-        XCTAssertEqual(unknownDomainEfficiency.status, .unavailable)
-        XCTAssertNil(unknownDomainEfficiency.whPerKmTenths)
+        for powerDomain in [MobilePowerMeasurementDomainDto.unknown, .motor, .rider] {
+            let (nonPackModel, nonPackDriver) = modelForRide()
+            sendMovingSample(to: nonPackModel, driver: nonPackDriver, timestamp: 20_000, powerDomain: powerDomain)
+            sendMovingSample(to: nonPackModel, driver: nonPackDriver, timestamp: 50_000, powerDomain: powerDomain)
+            let nonPackEfficiency = nonPackModel.rideEfficiencyTracker.projection(nowMs: 50_000, isStale: false)
+            XCTAssertEqual(nonPackEfficiency.status, .unavailable, "Unexpected efficiency for \(powerDomain)")
+            XCTAssertNil(nonPackEfficiency.whPerKmTenths, "Unexpected efficiency for \(powerDomain)")
+        }
 
         let (packModel, packDriver) = modelForRide()
-        sendMovingSample(to: packModel, driver: packDriver, timestamp: 20_000, powerDomain: .batteryPack)
-        sendMovingSample(to: packModel, driver: packDriver, timestamp: 50_000, powerDomain: .batteryPack)
+        for timestamp in stride(from: 20_000, through: 50_000, by: 1_000) {
+            sendMovingSample(
+                to: packModel,
+                driver: packDriver,
+                timestamp: UInt64(timestamp),
+                powerDomain: .batteryPack
+            )
+        }
         let packEfficiency = packModel.rideEfficiencyTracker.projection(nowMs: 50_000, isStale: false)
         XCTAssertEqual(packEfficiency.status, .ready)
         XCTAssertNotNil(packEfficiency.whPerKmTenths)
+
+        let (contradictoryModel, contradictoryDriver) = modelForRide()
+        sendMovingSample(
+            to: contradictoryModel,
+            driver: contradictoryDriver,
+            timestamp: 20_000,
+            powerDomain: .batteryPack,
+            powerMilliwatts: -800_000
+        )
+        sendMovingSample(
+            to: contradictoryModel,
+            driver: contradictoryDriver,
+            timestamp: 50_000,
+            powerDomain: .batteryPack,
+            powerMilliwatts: -800_000
+        )
+        let contradictoryEfficiency = contradictoryModel.rideEfficiencyTracker.projection(
+            nowMs: 50_000, isStale: false)
+        XCTAssertEqual(contradictoryEfficiency.status, .unavailable)
+        XCTAssertNil(contradictoryEfficiency.whPerKmTenths)
     }
 
     @MainActor

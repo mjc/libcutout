@@ -334,35 +334,68 @@ final class RideCockpitTests: XCTestCase {
         )
     }
 
-    func testHorizonPowerFlowClassifiesFromTypedCurrentPolarityNotSignedWattage() {
-        // Negative reported wattage with outgoing current is still a draw.
+    func testHorizonPowerFlowRequiresTypedCurrentAndSignedWattageToAgree() {
+        // Outgoing battery current with positive battery power is a draw.
         let draw = mobileProjectHorizonPowerFlow(
             input: horizonPowerFlowInput(
-                powerMilliwatts: -1_250_000,
+                powerMilliwatts: 1_250_000,
                 batteryCurrent: .currentOut(milliamps: 12_500)
             )
         )
         XCTAssertEqual(draw.state, .draw)
         XCTAssertEqual(draw.powerSource, MobileRiderPowerSourceDto.reported)
-        XCTAssertEqual(draw.powerMilliwatts, -1_250_000)
+        XCTAssertEqual(draw.powerMilliwatts, 1_250_000)
         XCTAssertEqual(draw.powerFreshness, .fresh)
         XCTAssertEqual(draw.currentFreshness, .fresh)
         XCTAssertEqual(draw.batteryCurrent, BatteryCurrent.currentOut(milliamps: 12_500))
         XCTAssertEqual(draw.normalizedMagnitudePermille, 500)
         XCTAssertEqual(draw.scaleBasisMilliwatts, 5_000_000)
 
-        // Positive reported wattage with incoming current while riding is regen.
+        // Incoming battery current while riding with negative power is regeneration.
         let regen = mobileProjectHorizonPowerFlow(
             input: horizonPowerFlowInput(
-                powerMilliwatts: 1_250_000,
+                powerMilliwatts: -1_250_000,
                 batteryCurrent: .currentIn(milliamps: 6_400)
             )
         )
         XCTAssertEqual(regen.state, .regen)
         XCTAssertEqual(regen.powerSource, MobileRiderPowerSourceDto.reported)
+        XCTAssertEqual(regen.powerMilliwatts, -1_250_000)
         XCTAssertEqual(regen.powerFreshness, .fresh)
         XCTAssertEqual(regen.currentFreshness, .fresh)
         XCTAssertEqual(regen.normalizedMagnitudePermille, 500)
+
+        let contradictoryDraw = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: -1_250_000,
+                batteryCurrent: .currentOut(milliamps: 12_500)
+            )
+        )
+        XCTAssertEqual(contradictoryDraw.state, .unknownDirection)
+        XCTAssertEqual(contradictoryDraw.powerMilliwatts, -1_250_000)
+        XCTAssertEqual(contradictoryDraw.normalizedMagnitudePermille, 0)
+
+        let contradictoryRegen = mobileProjectHorizonPowerFlow(
+            input: horizonPowerFlowInput(
+                powerMilliwatts: 1_250_000,
+                batteryCurrent: .currentIn(milliamps: 6_400)
+            )
+        )
+        XCTAssertEqual(contradictoryRegen.state, .unknownDirection)
+        XCTAssertEqual(contradictoryRegen.powerMilliwatts, 1_250_000)
+        XCTAssertEqual(contradictoryRegen.normalizedMagnitudePermille, 0)
+
+        for powerMilliwatts in [Int64(900_000), -900_000] {
+            let nonzeroPowerWithZeroCurrent = mobileProjectHorizonPowerFlow(
+                input: horizonPowerFlowInput(
+                    powerMilliwatts: powerMilliwatts,
+                    batteryCurrent: .zero
+                )
+            )
+            XCTAssertEqual(nonzeroPowerWithZeroCurrent.state, .unknownDirection)
+            XCTAssertEqual(nonzeroPowerWithZeroCurrent.powerMilliwatts, powerMilliwatts)
+            XCTAssertEqual(nonzeroPowerWithZeroCurrent.normalizedMagnitudePermille, 0)
+        }
 
         let coasting = mobileProjectHorizonPowerFlow(
             input: horizonPowerFlowInput(

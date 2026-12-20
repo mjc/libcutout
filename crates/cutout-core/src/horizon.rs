@@ -1255,15 +1255,16 @@ pub fn project_horizon_power_flow(input: HorizonPowerFlowInput) -> HorizonPowerF
                 Some(now),
             )
         });
-        let sign_matches_direction = match (power_milliwatts, direction) {
+        let power_matches_direction = match (power_milliwatts, direction) {
             (Some(power), Some(PowerFlowDirection::Discharge)) => power >= 0,
             (
                 Some(power),
                 Some(PowerFlowDirection::Charging | PowerFlowDirection::Regeneration),
             ) => power <= 0,
+            (Some(power), Some(PowerFlowDirection::Zero)) => power == 0,
             _ => true,
         };
-        if !sign_matches_direction {
+        if !power_matches_direction {
             HorizonPowerFlowState::UnknownDirection
         } else {
             match direction {
@@ -1945,6 +1946,35 @@ mod tests {
             project_horizon_power_flow(input).state,
             HorizonPowerFlowState::Regen
         );
+    }
+
+    #[test]
+    fn nonzero_reported_power_with_zero_current_withholds_direction_and_track() {
+        let mut input = power_flow_input();
+        input.battery_current = Some(BatteryCurrent::Zero);
+
+        for operating_state in [RideOperatingState::Riding, RideOperatingState::Standing] {
+            input.operating_state = operating_state;
+            input.speed_mm_per_s = Some(if operating_state == RideOperatingState::Riding {
+                5_000
+            } else {
+                0
+            });
+
+            for power_milliwatts in [900_000, -900_000] {
+                input.power = RiderPowerValue::Reported(Power::from_milliwatts(power_milliwatts));
+                let projection = project_horizon_power_flow(input);
+
+                assert_eq!(projection.state, HorizonPowerFlowState::UnknownDirection);
+                assert_eq!(projection.power_milliwatts, Some(power_milliwatts));
+                assert_eq!(projection.power_source, Some(HorizonPowerSource::Reported));
+                assert_eq!(
+                    projection.current_freshness,
+                    HorizonPowerFlowFreshness::Fresh
+                );
+                assert_eq!(projection.normalized_magnitude_permille, 0);
+            }
+        }
     }
 
     #[test]
