@@ -260,7 +260,7 @@ public struct RideDisplaySettingsView: View {
                         .accessibilityIdentifier("ride.display.alarm-slider")
                     }
                     .disabled(editsDisabled)
-                } else {
+                } else if mobileHorizonRideMode(vehicleKind: vehicleKind) == .drive {
                     HorizonInfoBox("Power flow shows when you draw power, coast or regenerate.")
                         .accessibilityIdentifier("ride.display.drive-note")
                 }

@@ -471,6 +471,17 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertEqual(driveMissing.map(\.label), ["Trip", "Efficiency", "Est. range"])
         XCTAssertEqual(driveMissing.map(\.value), ["1.4", "—", "—"])
         XCTAssertEqual(driveMissing.first?.unit, "mi")
+
+        let unknown = RideHorizonCockpitView<EmptyView, EmptyView>.resolveSecondaryMetrics(
+            balance: false,
+            unavailable: true,
+            isOperatingMissing: false,
+            tripMetric: trip,
+            powerMetric: power,
+            efficiencyMetric: efficiency,
+            lastMetric: range
+        )
+        XCTAssertEqual(unknown, [trip])
     }
 
     func testHorizonBackdropGeometryIsDeterministic() throws {

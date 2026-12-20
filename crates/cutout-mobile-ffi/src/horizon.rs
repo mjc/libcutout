@@ -26,6 +26,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHorizonRideModeDto {
+    Unavailable,
     Balance,
     Drive,
 }
@@ -33,6 +34,7 @@ pub enum MobileHorizonRideModeDto {
 impl From<HorizonRideMode> for MobileHorizonRideModeDto {
     fn from(v: HorizonRideMode) -> Self {
         match v {
+            HorizonRideMode::Unavailable => Self::Unavailable,
             HorizonRideMode::Balance => Self::Balance,
             HorizonRideMode::Drive => Self::Drive,
         }
@@ -915,6 +917,10 @@ mod tests {
 
     #[test]
     fn ride_mode_selects_balance_and_drive_for_vehicle_catalog() {
+        assert_eq!(
+            mobile_horizon_ride_mode(MobileVehicleKindDto::Unknown),
+            MobileHorizonRideModeDto::Unavailable
+        );
         for (kind, expected) in [
             (
                 MobileVehicleKindDto::ElectricUnicycle,

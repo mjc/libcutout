@@ -304,7 +304,7 @@ object RideDisplaySettingsDialog {
             val isBalanceVehicle = mobileHorizonRideMode(vehicleKind) == MobileHorizonRideModeDto.BALANCE
             alarmSection.visibility = if (isBalanceVehicle) View.VISIBLE else View.GONE
             body.addView(alarmSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            if (!isBalanceVehicle) {
+            if (mobileHorizonRideMode(vehicleKind) == MobileHorizonRideModeDto.DRIVE) {
                 body.addView(
                     HorizonScreenChrome.buildInfoBox(
                         context,

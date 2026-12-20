@@ -3366,6 +3366,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
                 batteryColumnView(compact: compact, labelRowHeight: labelRowHeight, valueRowHeight: valueRowHeight)
             }
+        } else if mobileHorizonRideMode(vehicleKind: vehicleKind) == .unavailable {
+            HStack(alignment: .top) {
+                batteryColumnView(
+                    compact: compact, labelRowHeight: compact ? 18 : 22, valueRowHeight: compact ? 46 : 58)
+            }
         } else {
             headroomBatteryPair(compact: compact)
         }
@@ -3507,12 +3512,16 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     static func resolveSecondaryMetrics(
         balance: Bool,
+        unavailable: Bool = false,
         isOperatingMissing: Bool,
         tripMetric: RideHorizonSummaryMetric,
         powerMetric: RideHorizonSummaryMetric,
         efficiencyMetric: RideHorizonSummaryMetric,
         lastMetric: RideHorizonSummaryMetric
     ) -> [RideHorizonSummaryMetric] {
+        if unavailable {
+            return [tripMetric]
+        }
         if isOperatingMissing {
             let unavailablePower = RideHorizonSummaryMetric(
                 label: powerMetric.label, value: "—", unit: "", accessibilityValue: "—")
@@ -3530,7 +3539,8 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     private func secondaryMetricsRow(compact: Bool) -> some View {
-        let balance = mobileHorizonRideMode(vehicleKind: vehicleKind) == .balance
+        let mode = mobileHorizonRideMode(vehicleKind: vehicleKind)
+        let balance = mode == .balance
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         let efficiency = efficiencyMetric(distanceUnit: distanceUnit)
         let decision = rangeSlotDecision
@@ -3543,6 +3553,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         )
         let metrics = Self.resolveSecondaryMetrics(
             balance: balance,
+            unavailable: mode == .unavailable,
             isOperatingMissing: isOperatingMissing,
             tripMetric: tripMetric,
             powerMetric: powerMetric,

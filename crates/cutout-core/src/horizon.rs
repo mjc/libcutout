@@ -77,9 +77,11 @@ fn apply_observed_value(
     }
 }
 
-/// The Horizon Balance presentation is used by self-balancing wheel vehicles.
+/// Resolved Horizon instrument mode for the vehicle classification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HorizonRideMode {
+    /// Classification has not resolved to a balancing or powered-drive vehicle.
+    Unavailable,
     /// Wheel balance instrument layout.
     Balance,
     /// Powered drive instrument layout.
@@ -573,8 +575,11 @@ pub fn horizon_ride_shows_footpad_stop(
 #[must_use]
 pub const fn horizon_ride_mode(kind: VehicleKind) -> HorizonRideMode {
     match kind {
+        VehicleKind::Unknown => HorizonRideMode::Unavailable,
         VehicleKind::ElectricUnicycle | VehicleKind::Onewheel => HorizonRideMode::Balance,
-        _ => HorizonRideMode::Drive,
+        VehicleKind::Eskate | VehicleKind::Scooter | VehicleKind::Ebike | VehicleKind::Emoto => {
+            HorizonRideMode::Drive
+        }
     }
 }
 
@@ -1437,10 +1442,13 @@ mod tests {
             VehicleKind::Scooter,
             VehicleKind::Ebike,
             VehicleKind::Emoto,
-            VehicleKind::Unknown,
         ] {
             assert_eq!(horizon_ride_mode(kind), HorizonRideMode::Drive);
         }
+        assert_eq!(
+            horizon_ride_mode(VehicleKind::Unknown),
+            HorizonRideMode::Unavailable
+        );
     }
 
     #[test]

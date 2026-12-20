@@ -137,7 +137,7 @@ class RideDashboardView(
         val applicationDiscoveryFailed: Boolean,
         val boardDistances: Boolean,
         val isDemo: Boolean,
-        val driveMode: Boolean,
+        val horizonRideMode: MobileHorizonRideModeDto,
     )
 
     private enum class FontScaleClass { STANDARD, SCALED, LARGE }
@@ -210,7 +210,7 @@ class RideDashboardView(
     private var horizonRangeLabelView: TextView? = null
     private var horizonStatusPill: TextView? = null
     private var horizonPowerFlowView: HorizonPowerFlowView? = null
-    private var horizonDriveMode = false
+    private var horizonRideMode = MobileHorizonRideModeDto.UNAVAILABLE
     private var horizonSeason = MobileHorizonSeasonDto.SUMMER
     private var horizonSkyTime = MobileHorizonSkyTimeDto.SUNSET
     private var sceneIdentity: String? = null
@@ -547,7 +547,7 @@ class RideDashboardView(
         if (batteryPackRevision != null) lastBatteryPackRevision = batteryPackRevision
 
         val vehicleKind = identity?.vehicleKind
-        horizonDriveMode = vehicleKind?.let { mobileHorizonRideMode(it) == MobileHorizonRideModeDto.DRIVE } == true
+        horizonRideMode = vehicleKind?.let(::mobileHorizonRideMode) ?: MobileHorizonRideModeDto.UNAVAILABLE
         if (!customPreferencesLoaded && vehicleKind != null && vehicleKind != lastDefaultVehicleKind) {
             lastDefaultVehicleKind = vehicleKind
             displayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind)
@@ -1312,7 +1312,7 @@ class RideDashboardView(
             applicationDiscoveryFailed = applicationDiscoveryFailed,
             boardDistances = showsBoardDistances(),
             isDemo = demoState != null,
-            driveMode = horizonDriveMode,
+            horizonRideMode = horizonRideMode,
         )
     }
 
@@ -1987,15 +1987,18 @@ class RideDashboardView(
 
     private fun populateHorizonLowerPanel(panel: LinearLayout) {
         val summary = ui.row().apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = ui.dp(108) }
-        if (horizonDriveMode) {
+        if (horizonRideMode == MobileHorizonRideModeDto.DRIVE) {
             horizonPowerFlowView = HorizonPowerFlowView(context).also { flow ->
                 summary.addView(flow, LinearLayout.LayoutParams(0, ui.dp(108), 1f).apply { marginEnd = ui.dp(18) })
             }
             horizonHeadroomView = null
-        } else {
+        } else if (horizonRideMode == MobileHorizonRideModeDto.BALANCE) {
             val headroom = HorizonHeadroomView(context).also { horizonHeadroomView = it }
             summary.addView(headroom, LinearLayout.LayoutParams(0, ui.dp(108), 1f).apply { marginEnd = ui.dp(18) })
             horizonPowerFlowView = null
+        } else {
+            horizonPowerFlowView = null
+            horizonHeadroomView = null
         }
         val battery = HorizonBatteryView(context, ::showDetails).also { horizonBatteryView = it }
         summary.addView(battery, LinearLayout.LayoutParams(0, ui.dp(108), 1f))
@@ -2058,23 +2061,32 @@ class RideDashboardView(
         val metricsRow = ui.row().apply { gravity = Gravity.TOP }
         horizonMetricUnitViews.clear()
         horizonTripValueView = addHorizonMetricCell(metricsRow, R.string.ride_tile_trip_distance, "ride.horizon.metric.trip", weight = 1f, addStartGap = false)
-        if (horizonDriveMode) {
+        if (horizonRideMode == MobileHorizonRideModeDto.DRIVE) {
             horizonPowerValueView = null
             horizonTempValueView = null
-        } else {
+        } else if (horizonRideMode == MobileHorizonRideModeDto.BALANCE) {
             horizonPowerValueView = addHorizonMetricCell(metricsRow, R.string.ride_tile_power, "ride.horizon.metric.power", weight = 1f, addStartGap = false)
             horizonTempValueView = null
+        } else {
+            horizonPowerValueView = null
+            horizonTempValueView = null
         }
-        horizonEfficiencyValueView = addHorizonMetricCellWithLabel(
-            metricsRow,
-            context.getString(R.string.ride_horizon_efficiency),
-            "ride.horizon.metric.efficiency",
-        )
-        horizonRangeValueView = addHorizonMetricCellWithLabel(
-            metricsRow,
-            context.getString(R.string.ride_horizon_estimated_range),
-            "ride.horizon.metric.range",
-        ) { label -> horizonRangeLabelView = label }
+        if (horizonRideMode != MobileHorizonRideModeDto.UNAVAILABLE) {
+            horizonEfficiencyValueView = addHorizonMetricCellWithLabel(
+                metricsRow,
+                context.getString(R.string.ride_horizon_efficiency),
+                "ride.horizon.metric.efficiency",
+            )
+            horizonRangeValueView = addHorizonMetricCellWithLabel(
+                metricsRow,
+                context.getString(R.string.ride_horizon_estimated_range),
+                "ride.horizon.metric.range",
+            ) { label -> horizonRangeLabelView = label }
+        } else {
+            horizonEfficiencyValueView = null
+            horizonRangeValueView = null
+            horizonRangeLabelView = null
+        }
 
         val chevron = ui.text("▾", 10f, false, cockpitColorWithAlpha(HorizonTokens.MUTED, 0.55f)).apply {
             gravity = Gravity.CENTER
@@ -2487,7 +2499,7 @@ class RideDashboardView(
             MobileHorizonMarginSeverityDto.CAUTION -> HorizonAlertLevel.CAUTION
             MobileHorizonMarginSeverityDto.HEALTHY -> HorizonAlertLevel.NONE
         }
-        horizonHeadroomView?.update(liveHeadroom, alarmBoundary, headroomAlert, !headroomFresh || effectiveMissing, supportsHeadroom && !horizonDriveMode)
+        horizonHeadroomView?.update(liveHeadroom, alarmBoundary, headroomAlert, !headroomFresh || effectiveMissing, supportsHeadroom && horizonRideMode == MobileHorizonRideModeDto.BALANCE)
         val unavailable = context.getString(R.string.unavailable)
         setHorizonQuantity(horizonTripValueView, resolveHorizonTripText(snapshot, demoState, telemetryFresh))
         setHorizonQuantity(horizonPowerValueView, if (!effectiveMissing && telemetryFresh) powerText else unavailable)
@@ -2496,9 +2508,9 @@ class RideDashboardView(
             if (showRange) R.string.ride_horizon_estimated_range else R.string.ride_display_range_fallback_temperature,
         )
         setHorizonQuantity(horizonRangeValueView, if (effectiveMissing) unavailable else finalMetricText)
-        horizonTempValueView?.visibility = if (horizonDriveMode) GONE else VISIBLE
+        horizonTempValueView?.visibility = if (horizonRideMode == MobileHorizonRideModeDto.BALANCE) VISIBLE else GONE
 
-        if (horizonDriveMode) {
+        if (horizonRideMode == MobileHorizonRideModeDto.DRIVE) {
             val powerFresh = if (projectedPowerMw == null || snapshot == null) {
                 true
             } else {
@@ -2576,7 +2588,7 @@ class RideDashboardView(
         target.setTextColor(HorizonTokens.INK)
         val boundary = value.lastIndexOf(' ')
         val key = target.tag as? String
-        if (horizonDriveMode) {
+        if (horizonRideMode == MobileHorizonRideModeDto.DRIVE) {
             horizonMetricUnitViews[key]?.apply {
                 text = ""
                 visibility = GONE
