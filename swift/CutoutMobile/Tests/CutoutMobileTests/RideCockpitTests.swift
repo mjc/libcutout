@@ -613,11 +613,11 @@ final class RideCockpitTests: XCTestCase {
             at: now,
             operatingState: .riding,
             packCapacityWh: 900,
-            chargeMode: .notCharging,
             batteryLevelReported: BatteryLevel(value: 81),
             batteryLevelReportedObservedAt: MonotonicMilliseconds(7_999),
             batteryLevelEstimated: BatteryLevel(value: 74),
-            batteryLevelEstimatedObservedAt: MonotonicMilliseconds(9_900)
+            batteryLevelEstimatedObservedAt: MonotonicMilliseconds(9_900),
+            chargeMode: .notCharging
         )
 
         let input = RideCockpitTelemetryFormatter.horizonRangeLearningInput(
