@@ -303,9 +303,23 @@ impl MobileFakeDemoDevice {
         self.lock_inner().parked
     }
 
+    /// Returns whether this demo profile can report charging.
+    ///
+    /// Only Refloat on the VESC balance board has a charging fixture in Demo Mode.
+    #[must_use]
+    pub fn supports_charging(&self) -> bool {
+        self.lock_inner().profile == DemoVehicleProfile::VescBalanceBoard
+    }
+
     /// Sets whether the fake vehicle is stationary on an external charger (Refloat reports `Charging`).
+    ///
+    /// Ignored when the active profile does not support charging.
     pub fn set_charging(&self, charging: bool) {
-        self.lock_inner().charging = charging;
+        let mut inner = self.lock_inner();
+        if charging && inner.profile != DemoVehicleProfile::VescBalanceBoard {
+            return;
+        }
+        inner.charging = charging;
     }
 
     /// Returns whether the fake vehicle is currently charging.
@@ -2546,6 +2560,142 @@ mod tests {
 
         device.reset();
         assert!(!device.is_charging());
+    }
+
+    #[test]
+    fn supports_charging_is_true_only_for_refloat_balance_board() {
+        for profile in ALL_PROFILES {
+            let device = MobileFakeDemoDevice::new(profile);
+            assert_eq!(
+                device.supports_charging(),
+                profile == MobileDemoVehicleProfileDto::VescBalanceBoard,
+                "{profile:?} charging support"
+            );
+        }
+    }
+
+    #[test]
+    fn set_charging_is_ignored_on_unsupported_profiles() {
+        for profile in ALL_PROFILES {
+            if profile == MobileDemoVehicleProfileDto::VescBalanceBoard {
+                continue;
+            }
+            let device = MobileFakeDemoDevice::new(profile);
+            let reference = MobileFakeDemoDevice::new(profile);
+            device.set_charging(true);
+            assert!(
+                !device.is_charging(),
+                "{profile:?} must ignore set_charging(true)"
+            );
+
+            let step = device.step(24_000, 200);
+            let reference_step = reference.step(24_000, 200);
+            assert_ne!(
+                step.telemetry.operating_state,
+                crate::RideOperatingState::Charging,
+                "{profile:?} must not report fabricated charging"
+            );
+            assert_eq!(
+                device.latest_frame(),
+                reference.latest_frame(),
+                "{profile:?} must simulate exactly as it does without set_charging"
+            );
+            assert_eq!(step.telemetry.speed, reference_step.telemetry.speed);
+            assert_eq!(
+                step.telemetry.battery_current,
+                reference_step.telemetry.battery_current
+            );
+            assert_eq!(step.telemetry.power, reference_step.telemetry.power);
+            assert_eq!(
+                step.telemetry.power_flow,
+                reference_step.telemetry.power_flow
+            );
+        }
+    }
+
+    #[test]
+    fn refloat_charging_stop_clears_charging_state_and_charge_current() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::VescBalanceBoard);
+        device.set_charging(true);
+        assert!(device.is_charging());
+
+        let charging = device.step(24_000, 200);
+        assert_eq!(
+            charging.telemetry.operating_state,
+            crate::RideOperatingState::Charging
+        );
+        assert_eq!(
+            charging.telemetry.speed.map(|speed| speed.value.value),
+            Some(0)
+        );
+        assert!(
+            charging.telemetry.pwm.is_none_or(|pwm| pwm.permille == 0),
+            "charging duty must be zero when reported"
+        );
+        assert!(!device.latest_frame().warning_active);
+        assert_eq!(device.latest_frame().warning_message, None);
+        assert!(device.latest_frame().battery_current_milliamps < 0);
+        assert!(device.latest_frame().power_milliwatts < 0);
+        assert_eq!(
+            charging
+                .telemetry
+                .battery_current
+                .map(|current| current.value),
+            Some(BatteryCurrent::CurrentIn { milliamps: 5_000 }),
+            "supplement_demo_power must keep charging current entering the pack"
+        );
+        assert!(
+            charging
+                .telemetry
+                .power
+                .is_some_and(|power| power.value.value < 0),
+            "supplement_demo_power must keep charging power negative"
+        );
+        assert!(
+            matches!(
+                charging.telemetry.power_flow,
+                Some(PowerFlowDirection::Charging | PowerFlowDirection::Unknown)
+            ),
+            "charging must never be labelled discharge, zero or regeneration: {:?}",
+            charging.telemetry.power_flow
+        );
+
+        device.set_charging(false);
+        assert!(!device.is_charging());
+
+        let reference = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::VescBalanceBoard);
+        let resumed = device.step(24_100, 200);
+        let reference_step = reference.step(24_100, 200);
+        assert_ne!(
+            resumed.telemetry.operating_state,
+            crate::RideOperatingState::Charging,
+            "ending charging must leave the charging operating state"
+        );
+        assert_eq!(
+            resumed.telemetry.operating_state,
+            reference_step.telemetry.operating_state
+        );
+        assert_eq!(
+            device.latest_frame(),
+            reference.latest_frame(),
+            "ending charging must not leave a stale charge current or power override"
+        );
+        assert_eq!(
+            resumed.telemetry.battery_current,
+            reference_step.telemetry.battery_current
+        );
+        assert_eq!(resumed.telemetry.power, reference_step.telemetry.power);
+        assert_eq!(
+            resumed.telemetry.power_flow,
+            reference_step.telemetry.power_flow
+        );
+        assert!(
+            resumed
+                .telemetry
+                .speed
+                .is_some_and(|speed| speed.value.value > 0),
+            "the board should resume riding after charging ends"
+        );
     }
 
     #[test]
