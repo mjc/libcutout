@@ -5094,7 +5094,8 @@ extension CutoutAppModelTests {
                     speed: Speed(value: 6_000),
                     operatingState: .riding,
                     voltage: Voltage(value: 126_000),
-                    batteryLevelReported: BatteryLevel(value: 82)
+                    batteryLevelReported: BatteryLevel(value: 82),
+                    batteryLevelReportedObservedAt: MonotonicMilliseconds(2_000)
                 ),
                 lastUpdate: MonotonicMilliseconds(2_000)
             )
@@ -5120,7 +5121,8 @@ extension CutoutAppModelTests {
                     operatingState: .riding,
                     voltage: Voltage(value: 126_000),
                     voltageObservedAt: MonotonicMilliseconds(2_000),
-                    batteryLevelReported: BatteryLevel(value: 81)
+                    batteryLevelReported: BatteryLevel(value: 81),
+                    batteryLevelReportedObservedAt: MonotonicMilliseconds(2_500)
                 ),
                 lastUpdate: MonotonicMilliseconds(2_500)
             )
@@ -5163,7 +5165,8 @@ extension CutoutAppModelTests {
                     speed: Speed(value: 6_600),
                     operatingState: .riding,
                     voltage: Voltage(value: 126_000),
-                    batteryLevelReported: BatteryLevel(value: 81)
+                    batteryLevelReported: BatteryLevel(value: 81),
+                    batteryLevelReportedObservedAt: MonotonicMilliseconds(2_700)
                 ),
                 lastUpdate: MonotonicMilliseconds(2_700)
             )
@@ -5931,6 +5934,47 @@ extension CutoutAppModelTests {
             nowMs: 50_000, isStale: false)
         XCTAssertEqual(contradictoryEfficiency.status, .unavailable)
         XCTAssertNil(contradictoryEfficiency.whPerKmTenths)
+    }
+
+    @MainActor
+    func testRideEfficiencyUsesFreshEstimatedBatteryWhenReportedSourceIsStale() {
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+        driver.emitPhase(.live)
+        model.device.phase = .live
+
+        for timestamp in stride(from: 20_000, through: 50_000, by: 1_000) {
+            driver.nowValue = UInt64(timestamp)
+            let at = MonotonicMilliseconds(UInt64(timestamp))
+            let telemetry = TelemetrySnapshot(
+                at: at,
+                speed: Speed(value: 10_000),
+                speedObservedAt: at,
+                operatingState: .riding,
+                batteryCurrent: .currentOut(milliamps: 12_000),
+                batteryCurrentObservedAt: at,
+                power: Power(value: 800_000),
+                powerDomain: .batteryPack,
+                powerObservedAt: at,
+                packCapacityWh: 900,
+                batteryLevelReported: BatteryLevel(value: 81),
+                batteryLevelReportedObservedAt: MonotonicMilliseconds(UInt64(timestamp - 2_001)),
+                batteryLevelEstimated: BatteryLevel(value: 74),
+                batteryLevelEstimatedObservedAt: at
+            )
+            driver.onDisplayStateChange?(
+                RideDisplayState(
+                    speed: SpeedReadout(millimetersPerSecond: 10_000),
+                    telemetry: telemetry,
+                    lastUpdate: at
+                )
+            )
+        }
+
+        let projection = model.rideEfficiencyTracker.projection(nowMs: 50_000, isStale: false)
+        XCTAssertEqual(projection.status, .ready)
+        XCTAssertNotNil(projection.estimatedRangeMeters)
     }
 
     @MainActor

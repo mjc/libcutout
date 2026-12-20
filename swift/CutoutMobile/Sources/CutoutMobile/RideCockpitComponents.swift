@@ -46,24 +46,38 @@ public enum RideCockpitTelemetryFormatter {
             case .notCharging: .notCharging
             }
         }
+        let batteryReported = telemetry.flatMap { telemetry in
+            guard let reading = telemetry.batteryLevelReported,
+                RideDisplayPolicy.telemetryIsFresh(
+                    observedAt: telemetry.batteryLevelReportedObservedAt,
+                    now: now
+                )
+            else { return nil }
+            return MobileHorizonBatteryReadingDto(
+                percent: reading.value,
+                observedAtMs: telemetry.batteryLevelReportedObservedAt?.rawValue
+            )
+        }
+        let batteryEstimated = telemetry.flatMap { telemetry in
+            guard let reading = telemetry.batteryLevelEstimated,
+                RideDisplayPolicy.telemetryIsFresh(
+                    observedAt: telemetry.batteryLevelEstimatedObservedAt,
+                    now: now
+                )
+            else { return nil }
+            return MobileHorizonBatteryReadingDto(
+                percent: reading.value,
+                observedAtMs: telemetry.batteryLevelEstimatedObservedAt?.rawValue
+            )
+        }
         return MobileHorizonRangeLearningInputDto(
             isLive: isLive,
             isStale: isStale,
             operatingState: telemetry?.operatingState,
             chargeMode: chargeMode,
             packCapacityWh: telemetry?.packCapacityWh,
-            batteryReported: telemetry?.batteryLevelReported.map {
-                MobileHorizonBatteryReadingDto(
-                    percent: $0.value,
-                    observedAtMs: telemetry?.batteryLevelReportedObservedAt?.rawValue
-                )
-            },
-            batteryEstimated: telemetry?.batteryLevelEstimated.map {
-                MobileHorizonBatteryReadingDto(
-                    percent: $0.value,
-                    observedAtMs: telemetry?.batteryLevelEstimatedObservedAt?.rawValue
-                )
-            },
+            batteryReported: batteryReported,
+            batteryEstimated: batteryEstimated,
             nowMs: now.rawValue
         )
     }

@@ -5,6 +5,41 @@ import XCTest
 @testable import CutoutMobile
 
 final class VescRideScreenPresentationTests: XCTestCase {
+    func testVescBatteryDetailUsesFreshEstimateWhenReportedSourceIsStale() throws {
+        let now = MonotonicMilliseconds(10_000)
+        let snapshot = VescRideSnapshot(
+            title: "VESC", vehicleKind: .eskate, application: .absent,
+            controllerState: .armed, batteryLevelReported: BatteryLevel(value: 81),
+            lastUpdate: now)
+        let telemetry = TelemetrySnapshot(
+            at: now,
+            batteryLevelReported: BatteryLevel(value: 81),
+            batteryLevelReportedObservedAt: MonotonicMilliseconds(7_999),
+            batteryLevelEstimated: BatteryLevel(value: 74),
+            batteryLevelEstimatedObservedAt: MonotonicMilliseconds(9_900)
+        )
+
+        let presentation = VescRideScreenPresentation(
+            snapshot: snapshot, telemetry: telemetry, phase: .live, now: now, connectionStatusText: nil)
+        let battery = try XCTUnwrap(presentation.dashboardTiles.first { $0.kind == .batteryLevel })
+
+        XCTAssertEqual(battery.value, RideUnits.percentText(74))
+        XCTAssertEqual(battery.detail, localizedAppText("ride.detail.estimated"))
+    }
+
+    func testVescBatteryDetailDoesNotUseAggregateClockWithoutBatterySourceClock() throws {
+        let now = MonotonicMilliseconds(10_000)
+        let snapshot = VescRideSnapshot(
+            title: "VESC", vehicleKind: .eskate, application: .absent,
+            controllerState: .armed, batteryLevelReported: BatteryLevel(value: 81),
+            lastUpdate: now)
+
+        let presentation = VescRideScreenPresentation(
+            snapshot: snapshot, phase: .live, now: now, connectionStatusText: nil)
+
+        XCTAssertNil(presentation.dashboardTiles.first { $0.kind == .batteryLevel })
+    }
+
     func testReverseMountedRefloatShowsForwardRideSpeedMagnitude() {
         let snapshot = VescRideSnapshot(
             title: "Refloat", vehicleKind: .onewheel, application: .refloat,

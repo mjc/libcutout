@@ -242,6 +242,7 @@ struct VescRideScreenView: View {
     private var presentation: VescRideScreenPresentation {
         VescRideScreenPresentation(
             snapshot: liveSnapshot,
+            telemetry: telemetry,
             phase: phase,
             now: now,
             connectionStatusText: connectionStatusText

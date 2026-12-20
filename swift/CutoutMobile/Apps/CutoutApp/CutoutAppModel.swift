@@ -1431,17 +1431,22 @@ final class CutoutAppModel {
             return
         }
         let sampleTimestamp = max(powerObservedAt.rawValue, speedObservedAt.rawValue)
+        let batteryReading = RideCockpitTelemetryFormatter.horizonBatteryReading(
+            telemetry: telemetry,
+            now: now
+        )
+        let batteryObservedAt = batteryReading.flatMap { reading in
+            reading.isEstimated
+                ? telemetry.batteryLevelEstimatedObservedAt
+                : telemetry.batteryLevelReportedObservedAt
+        }
         rideEfficiencyTracker.recordSample(
             timestampMs: sampleTimestamp,
             powerMw: powerMw,
             speedMmPerS: RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: speed.value),
-            batteryPercent: (telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated).map {
-                UInt8(clamping: $0.value)
-            },
+            batteryPercent: batteryReading.map { UInt8(clamping: $0.percent) },
             packCapacityWh: telemetry.packCapacityWh,
-            batteryObservedAtMs: (telemetry.batteryLevelReported == nil
-                ? telemetry.batteryLevelEstimatedObservedAt
-                : telemetry.batteryLevelReportedObservedAt)?.rawValue
+            batteryObservedAtMs: batteryObservedAt?.rawValue
         )
         if !isDemoActive { maybePersistGarageSnapshot(from: displayState) }
     }
@@ -1572,12 +1577,11 @@ final class CutoutAppModel {
         let candidateName = (device.rideMapVehicleName ?? device.selectedRideTitle ?? platformIdentifier)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = candidateName.isEmpty ? platformIdentifier : candidateName
-        let battery = telemetry.batteryLevelReported ?? telemetry.batteryLevelEstimated
+        let battery = RideCockpitTelemetryFormatter.horizonBatteryReading(
+            telemetry: telemetry,
+            now: MonotonicMilliseconds(monotonicNow)
+        )
         let voltage = telemetry.voltage.flatMap { $0.value >= 0 ? UInt32($0.value) : nil }
-        let batteryObservedAt =
-            (telemetry.batteryLevelReported != nil
-                ? telemetry.batteryLevelReportedObservedAt : telemetry.batteryLevelEstimatedObservedAt)
-            ?? snapshotAt
         let observation = MobileGarageSnapshotObservationDto(
             platformIdentifier: platformIdentifier,
             displayName: displayName,
@@ -1585,12 +1589,10 @@ final class CutoutAppModel {
             connected: true,
             wallNowMs: wallNow,
             monotonicNowMs: monotonicNow,
-            batteryPercent: battery.map { UInt8(clamping: $0.value) },
+            batteryPercent: battery.map { UInt8(clamping: $0.percent) },
             voltageMv: voltage,
             odometerMm: telemetry.distance?.value,
-            batteryFresh: battery != nil
-                && RideDisplayPolicy.telemetryIsFresh(
-                    observedAt: batteryObservedAt, now: MonotonicMilliseconds(monotonicNow)),
+            batteryFresh: battery != nil,
             voltageFresh: voltage != nil
                 && RideDisplayPolicy.telemetryIsFresh(
                     observedAt: telemetry.voltageObservedAt ?? snapshotAt,
@@ -3344,24 +3346,10 @@ final class CutoutAppModel {
                         at: sampleNow,
                         staleAfter: RideTelemetryFreshnessPolicy.staleAfter
                     ).freshness == .stale
-                let freshBattery: Int? =
-                    if let reported = telemetry.batteryLevelReported,
-                        RideDisplayPolicy.telemetryIsFresh(
-                            observedAt: telemetry.batteryLevelReportedObservedAt ?? telemetry.at ?? sampleNow,
-                            now: sampleNow
-                        )
-                    {
-                        Int(reported.value)
-                    } else if let estimated = telemetry.batteryLevelEstimated,
-                        RideDisplayPolicy.telemetryIsFresh(
-                            observedAt: telemetry.batteryLevelEstimatedObservedAt ?? telemetry.at ?? sampleNow,
-                            now: sampleNow
-                        )
-                    {
-                        Int(estimated.value)
-                    } else {
-                        nil
-                    }
+                let freshBattery = RideCockpitTelemetryFormatter.horizonBatteryReading(
+                    telemetry: telemetry,
+                    now: sampleNow
+                )?.percent
                 operatingProjection = resolveHorizonOperatingProjection(
                     vehicleKind: vehicleKind,
                     telemetry: telemetry,

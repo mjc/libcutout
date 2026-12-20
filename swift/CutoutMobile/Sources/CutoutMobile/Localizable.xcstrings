@@ -4651,8 +4651,8 @@
     },
     "ride.horizon.learning": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Learning…" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Aprendiendo…" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Learning" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Aprendiendo" } }
       }
     },
     "ride.horizon.recovering": {

@@ -3,6 +3,7 @@ import CutoutMobileFFI
 
 struct VescRideScreenPresentation {
     let snapshot: VescRideSnapshot?
+    let telemetry: TelemetrySnapshot? = nil
     let phase: SessionConnectionPhase
     let now: MonotonicMilliseconds
     let connectionStatusText: String?
@@ -334,13 +335,16 @@ struct VescRideScreenPresentation {
                     unit: RideUnits.temperatureUnit, detail: "", accent: .green
                 ),
             ] + standardSummaryTiles
-        if let level = snapshot?.batteryLevelReported ?? snapshot?.batteryLevelEstimated {
-            let text = RideUnits.percentText(level.value)
+        let batteryReading = telemetry.flatMap {
+            RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: $0, now: now)
+        }
+        if let batteryReading {
+            let text = RideUnits.percentText(batteryReading.percent)
             tiles.insert(
                 PevDashboardTile(
                     kind: .batteryLevel, label: localizedAppText("ride.metric.battery"),
                     metricValue: .available(display: text, accessibility: text), unit: RideUnits.percentUnit,
-                    detail: snapshot?.batteryLevelReported == nil ? localizedAppText("ride.detail.estimated") : "",
+                    detail: batteryReading.isEstimated ? localizedAppText("ride.detail.estimated") : "",
                     accent: .green
                 ), at: 0
             )

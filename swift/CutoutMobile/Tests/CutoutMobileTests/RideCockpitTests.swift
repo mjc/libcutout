@@ -607,6 +607,39 @@ final class RideCockpitTests: XCTestCase {
         XCTAssertNil(RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: nil, now: now))
     }
 
+    func testRangeLearningUsesFreshEstimatedBatteryWhenReportedSourceIsStale() {
+        let now = MonotonicMilliseconds(10_000)
+        let telemetry = TelemetrySnapshot(
+            at: now,
+            operatingState: .riding,
+            chargeMode: .notCharging,
+            packCapacityWh: 900,
+            batteryLevelReported: BatteryLevel(value: 81),
+            batteryLevelReportedObservedAt: MonotonicMilliseconds(7_999),
+            batteryLevelEstimated: BatteryLevel(value: 74),
+            batteryLevelEstimatedObservedAt: MonotonicMilliseconds(9_900)
+        )
+
+        let input = RideCockpitTelemetryFormatter.horizonRangeLearningInput(
+            telemetry: telemetry,
+            isLive: true,
+            isStale: false,
+            now: now
+        )
+
+        XCTAssertNil(input.batteryReported)
+        XCTAssertEqual(input.batteryEstimated?.percent, 74)
+        XCTAssertEqual(input.batteryEstimated?.observedAtMs, 9_900)
+        XCTAssertTrue(
+            RideCockpitTelemetryFormatter.rangeLearningEligible(
+                telemetry: telemetry,
+                isLive: true,
+                isStale: false,
+                now: now
+            )
+        )
+    }
+
     private func horizonPowerFlowInput(
         powerMilliwatts: Int64? = 900_000,
         powerSource: MobileRiderPowerSourceDto? = MobileRiderPowerSourceDto.reported,
@@ -946,6 +979,7 @@ final class RideCockpitTests: XCTestCase {
         )
         XCTAssertEqual(range.label, pevLocalizedText("ride.horizon.range"))
         XCTAssertEqual(range.value, pevLocalizedText("ride.horizon.learning"))
+        XCTAssertFalse(range.value.hasSuffix("…"))
         XCTAssertEqual(range.unit, "")
     }
 
