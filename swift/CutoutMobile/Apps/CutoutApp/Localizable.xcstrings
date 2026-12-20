@@ -22254,6 +22254,86 @@
         }
       }
     },
+    "tune.ride_display.summary_power_flow": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Power flow"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · Flujo de energía"
+          }
+        }
+      }
+    },
+    "ride.display.close_preview": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close preview"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar vista previa"
+          }
+        }
+      }
+    },
+    "ride.horizon.context.assist_level": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assist %lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asistencia %lld"
+          }
+        }
+      }
+    },
+    "ride.horizon.context.controller_temperature": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controller %@°C"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controlador %@°C"
+          }
+        }
+      }
+    },
+    "ride.horizon.context.motor_temperature": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motor %@°C"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motor %@°C"
+          }
+        }
+      }
+    },
     "phone_alarm.summary_duty_headroom": {
       "localizations": {
         "en": {

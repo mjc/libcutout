@@ -295,7 +295,11 @@ struct EucRideRouteView: View {
                     connectionGeneration: session?.connection.token?.generation ?? 0,
                     vehicleKind: identity?.vehicleKind ?? .unknown,
                     isRefloatPackage: identity?.vescApplication == .refloat,
-                    speedAvailable: telemetryFresh && currentState?.telemetry?.speed != nil,
+                    speedAvailable: HorizonRideRouteProjection.eucSpeedAvailable(
+                        state: currentState,
+                        aggregateIsFresh: telemetryFresh,
+                        now: now
+                    ),
                     batteryAvailable: telemetryFresh
                         && (currentState?.telemetry?.batteryLevelReported != nil
                             || currentState?.telemetry?.batteryLevelEstimated != nil
@@ -331,16 +335,13 @@ struct EucRideRouteView: View {
                         nowMs: now.rawValue,
                         isStale: !telemetryFresh
                     ),
-                    operatingProjection: model.resolveHorizonOperatingProjection(
+                    operatingProjection: HorizonRideRouteProjection.eucOperatingProjection(
+                        model: model,
+                        state: currentState,
                         vehicleKind: rideLayoutProjection.resolvedVehicleKind,
-                        telemetry: currentState?.telemetry,
-                        batteryPercent: (currentState?.telemetry?.batteryLevelReported
-                            ?? currentState?.telemetry?.batteryLevelEstimated
-                            ?? currentState?.controllerOnlyEstimatePercent).map { Int($0.value) },
-                        footpad: nil,
                         isRefloatPackage: identity?.vescApplication == .refloat,
                         isStale: !telemetryFresh,
-                        connectionPhase: currentState?.phase ?? model.device.phase
+                        now: now
                     ),
                     headroomProjection: projection,
                     sessionPeaks: model.cockpitSessionPeaks,
@@ -400,6 +401,67 @@ struct EucRideRouteView: View {
             isStale: false,
             alarmThresholdPermille: model.rideDisplayPreferences.alarmHeadroomPermille
         )
+    }
+}
+
+enum HorizonRideRouteProjection {
+    static func eucSpeedAvailable(
+        state: EucRideScreenState?,
+        aggregateIsFresh: Bool,
+        now: MonotonicMilliseconds
+    ) -> Bool {
+        speedAvailable(
+            speed: state?.telemetry?.speed,
+            observedAt: state?.telemetry?.speedObservedAt,
+            aggregateIsFresh: aggregateIsFresh,
+            now: now
+        )
+    }
+
+    static func vescSpeedAvailable(
+        snapshot: VescRideSnapshot?,
+        telemetry: TelemetrySnapshot?,
+        aggregateIsFresh: Bool,
+        now: MonotonicMilliseconds
+    ) -> Bool {
+        let speed = snapshot?.boardSpeed ?? telemetry?.speed
+        let observedAt = snapshot?.boardSpeed != nil ? snapshot?.speedObservedAt : telemetry?.speedObservedAt
+        return speedAvailable(speed: speed, observedAt: observedAt, aggregateIsFresh: aggregateIsFresh, now: now)
+    }
+
+    @MainActor
+    static func eucOperatingProjection(
+        model: CutoutAppModel,
+        state: EucRideScreenState?,
+        vehicleKind: MobileVehicleKindDto,
+        isRefloatPackage: Bool,
+        isStale: Bool,
+        now: MonotonicMilliseconds
+    ) -> MobileHorizonOperatingProjectionDto {
+        let telemetry = state?.telemetry
+        return model.resolveHorizonOperatingProjection(
+            vehicleKind: vehicleKind,
+            telemetry: telemetry,
+            batteryPercent: (telemetry?.batteryLevelReported
+                ?? telemetry?.batteryLevelEstimated
+                ?? state?.controllerOnlyEstimatePercent).map { Int($0.value) },
+            footpad: nil,
+            isRefloatPackage: isRefloatPackage,
+            isStale: isStale,
+            connectionPhase: state?.phase ?? model.device.phase,
+            freshReadingsAt: now
+        )
+    }
+
+    private static func speedAvailable(
+        speed: Speed?,
+        observedAt: MonotonicMilliseconds?,
+        aggregateIsFresh: Bool,
+        now: MonotonicMilliseconds
+    ) -> Bool {
+        guard aggregateIsFresh, speed != nil else { return false }
+        guard let observedAt else { return true }
+        return RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
     }
 }
 
@@ -522,10 +584,12 @@ struct DeviceTuneRouteView: View {
     let submitSetting: (ConnectionAttemptToken, DeviceSettingID, DeviceSettingValue) throws -> Void
     let submitAction: (ConnectionAttemptToken, DeviceActionID) throws -> Void
     var onOpenGarage: (() -> Void)? = nil
+    var onPreviewRide: ((CutoutAppRoute) -> Void)? = nil
     var reviewBeforeSubmit: Bool = false
     @State private var drivetrainEditor: VescDrivetrainEditor?
     @State private var vehicleKindChoice: VehicleKindChoice?
     @State private var showsDisplaySettings = false
+    @State private var reopensDisplaySettingsAfterPreview = false
     @State private var showsPhoneDriveSettings = false
     @State private var batterySetupToken: ConnectionAttemptToken?
 
@@ -545,6 +609,20 @@ struct DeviceTuneRouteView: View {
             name: model.selectedRideTitle,
             kind: model.currentCockpitVehicleKind
         )
+    }
+
+    private var ridePreviewDestination: CutoutAppRoute? {
+        if let route = model.device.selectedConnectionRoute {
+            return CutoutAppRoute.rideShell(for: route)
+        }
+        switch model.currentCockpitVehicleKind {
+        case .electricUnicycle:
+            .eucRide
+        case .onewheel, .eskate, .scooter, .ebike, .emoto:
+            .vescRide
+        case .unknown:
+            nil
+        }
     }
 
     var body: some View {
@@ -654,6 +732,13 @@ struct DeviceTuneRouteView: View {
                 scenePreferences: model.horizonScenePreferences,
                 onUpdateScene: { updated in
                     model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
+                },
+                onPreviewRide: ridePreviewDestination.map { rideDestination in
+                    {
+                        reopensDisplaySettingsAfterPreview = true
+                        showsDisplaySettings = false
+                        onPreviewRide?(rideDestination)
+                    }
                 }
             )
         }
@@ -670,6 +755,11 @@ struct DeviceTuneRouteView: View {
                 guard model.phoneDrive.claimActivationDismissal(request) else { return }
                 showsPhoneDriveSettings = false
             }
+        }
+        .onAppear {
+            guard reopensDisplaySettingsAfterPreview else { return }
+            reopensDisplaySettingsAfterPreview = false
+            showsDisplaySettings = true
         }
     }
 
@@ -732,6 +822,9 @@ private struct TuneAdditionalControlsView: View {
         guard settings.enabled else {
             return localizedAppText("watch.off")
         }
+        guard mobileHorizonRideMode(vehicleKind: model.currentCockpitVehicleKind) == .balance else {
+            return localizedAppText("watch.on")
+        }
         return localizedAppText(
             "phone_alarm.summary_duty_headroom",
             Int64(settings.pwmDutyPercent),
@@ -741,8 +834,15 @@ private struct TuneAdditionalControlsView: View {
 
     private var rideDisplaySummary: String {
         let style = RideDisplayPreferencesCatalog.title(for: model.rideDisplayPreferences.faceStyle)
-        let thresholdPercent = max(5, min(50, Int(model.rideDisplayPreferences.alarmHeadroomPermille / 10)))
-        return localizedAppText("tune.ride_display.summary", style, Int64(thresholdPercent))
+        switch mobileHorizonRideMode(vehicleKind: model.currentCockpitVehicleKind) {
+        case .drive:
+            return localizedAppText("tune.ride_display.summary_power_flow", style)
+        case .unavailable:
+            return style
+        case .balance:
+            let thresholdPercent = max(5, min(50, Int(model.rideDisplayPreferences.alarmHeadroomPermille / 10)))
+            return localizedAppText("tune.ride_display.summary", style, Int64(thresholdPercent))
+        }
     }
 
     var body: some View {
@@ -903,6 +1003,7 @@ struct VescRideRouteView: View {
     let model: CutoutAppModel
     var disconnect: (() -> Void)? = nil
     var showsOwnHeaderDisconnect: Bool = true
+    var isPreview: Bool = false
     @State private var showsVehicleKindChoice = false
 
     private func rideSnapshot(at now: MonotonicMilliseconds) -> VescRideSnapshot? {
@@ -1008,8 +1109,12 @@ struct VescRideRouteView: View {
                             connectionGeneration: connectionGeneration ?? 0,
                             vehicleKind: identity?.vehicleKind ?? .unknown,
                             isRefloatPackage: identity?.vescApplication == .refloat,
-                            speedAvailable: telemetryFresh
-                                && (snapshot?.boardSpeed != nil || telemetry?.speed != nil),
+                            speedAvailable: HorizonRideRouteProjection.vescSpeedAvailable(
+                                snapshot: snapshot,
+                                telemetry: telemetry,
+                                aggregateIsFresh: telemetryFresh,
+                                now: now
+                            ),
                             batteryAvailable: telemetryFresh
                                 && (snapshot?.batteryLevelReported != nil
                                     || snapshot?.batteryLevelEstimated != nil
@@ -1031,17 +1136,22 @@ struct VescRideRouteView: View {
                                 $0.isRecording ? $0.rideDisplayText : nil
                             },
                             connectionStatusText: model.device.connectionStatusText,
-                            disconnect: showsOwnHeaderDisconnect ? disconnect : nil,
-                            makeDrivetrainEditor: model.makeVescDrivetrainEditor,
-                            allowsVehicleKindEdit: model.device.editableVehicleKindToken != nil,
-                            currentConnectionToken: {
-                                model.device.editableVehicleKindToken
-                                    ?? model.device.deviceSessionSnapshot?.connection.token
-                            },
-                            onSelectVehicleKind: { kind, token in
-                                try await model.selectVehicleKind(kind, token: token)
-                            },
-                            phoneDrive: model.phoneDrive,
+                            classificationRequirement: identity?.classificationRequirement,
+                            disconnect: !isPreview && showsOwnHeaderDisconnect ? disconnect : nil,
+                            makeDrivetrainEditor: isPreview ? nil : model.makeVescDrivetrainEditor,
+                            allowsVehicleKindEdit: !isPreview && model.device.editableVehicleKindToken != nil,
+                            currentConnectionToken: isPreview
+                                ? nil
+                                : {
+                                    model.device.editableVehicleKindToken
+                                        ?? model.device.deviceSessionSnapshot?.connection.token
+                                },
+                            onSelectVehicleKind: isPreview
+                                ? nil
+                                : { kind, token in
+                                    try await model.selectVehicleKind(kind, token: token)
+                                },
+                            phoneDrive: isPreview ? nil : model.phoneDrive,
                             telemetry: telemetry,
                             bmsSnapshot: model.bmsSnapshot,
                             phoneLocationReadback: model.device.phoneLocationReadback,

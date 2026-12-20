@@ -2395,16 +2395,48 @@ private struct HorizonPowerFlowInstrument: View {
     }
 }
 
+enum RideHorizonFootpadAccessibility {
+    static func isContactUnavailable(_ state: MobileHorizonFootpadContactSummaryDto) -> Bool {
+        state == .unavailable
+    }
+
+    static func contactText(_ state: MobileHorizonFootpadContactSummaryDto) -> String {
+        switch state {
+        case .bothActive: pevLocalizedText("footpad.contact.both")
+        case .leftOnly: pevLocalizedText("footpad.contact.left")
+        case .rightOnly: pevLocalizedText("footpad.contact.right")
+        case .noContact: pevLocalizedText("footpad.contact.none")
+        case .unavailable: pevLocalizedText("footpad.unavailable")
+        }
+    }
+
+    static func value(
+        contactSummary: MobileHorizonFootpadContactSummaryDto,
+        leftChannelAvailable: Bool,
+        rightChannelAvailable: Bool
+    ) -> String {
+        let leftAvailability = pevLocalizedText(
+            leftChannelAvailable ? "readback.availability.available" : "readback.availability.unavailable")
+        let rightAvailability = pevLocalizedText(
+            rightChannelAvailable ? "readback.availability.available" : "readback.availability.unavailable")
+        return pevLocalizedText(
+            "footpad.accessibility.summary",
+            pevLocalizedText("footpad.adc1"),
+            leftAvailability,
+            pevLocalizedText("footpad.adc2"),
+            rightAvailability,
+            contactText(contactSummary)
+        )
+    }
+}
+
 private struct HorizonFootpadRidgeOverlay: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let vehicleKind: MobileVehicleKindDto
     let telemetry: TelemetrySnapshot?
     let now: MonotonicMilliseconds?
     var scene: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
-    var padGlowEngaged: Bool = false
-    @State private var glowRevealFraction: Double = 1.0
 
-    private var projection: MobileHorizonFootpadRidgeDto {
+    private func projection(at nowMs: MonotonicMilliseconds) -> MobileHorizonFootpadRidgeDto {
         let footpad = telemetry?.footpad
         let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
             switch state {
@@ -2439,16 +2471,41 @@ private struct HorizonFootpadRidgeOverlay: View {
                 contactObservedAtMs: telemetry?.footpadContactObservedAt?.rawValue,
                 adc1ObservedAtMs: telemetry?.footpadAdc1ObservedAt?.rawValue,
                 adc2ObservedAtMs: telemetry?.footpadAdc2ObservedAt?.rawValue,
-                nowMs: now?.rawValue ?? UInt64(ProcessInfo.processInfo.systemUptime * 1_000)
+                nowMs: nowMs.rawValue
             )
         )
     }
 
+    private static func hasQualifiedSignal(
+        value: Int32?,
+        scaleMaxMilliunits: UInt16?,
+        observedAt: MonotonicMilliseconds?,
+        now: MonotonicMilliseconds
+    ) -> Bool {
+        guard value != nil, let scaleMaxMilliunits, scaleMaxMilliunits > 0 else { return false }
+        return RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
+    }
+
     var body: some View {
-        let state = projection
+        let projectionNow = now ?? .init(UInt64(ProcessInfo.processInfo.systemUptime * 1_000))
+        let state = projection(at: projectionNow)
         if state.mode == .hidden {
             EmptyView()
         } else {
+            let palette = RideHorizonSceneColors.resolve(scene)
+            let footpad = telemetry?.footpad
+            let leftChannelAvailable = Self.hasQualifiedSignal(
+                value: footpad?.adc1Milliunits,
+                scaleMaxMilliunits: footpad?.adc1ScaleMaxMilliunits,
+                observedAt: telemetry?.footpadAdc1ObservedAt,
+                now: projectionNow
+            )
+            let rightChannelAvailable = Self.hasQualifiedSignal(
+                value: footpad?.adc2Milliunits,
+                scaleMaxMilliunits: footpad?.adc2ScaleMaxMilliunits,
+                observedAt: telemetry?.footpadAdc2ObservedAt,
+                now: projectionNow
+            )
             GeometryReader { _ in
                 ZStack {
                     Canvas { context, size in
@@ -2476,22 +2533,22 @@ private struct HorizonFootpadRidgeOverlay: View {
                             bank.applying(rightTransform).applying(transform),
                             with: .color(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255)))
                         let crest = Color(red: 0x71 / 255, green: 0x66 / 255, blue: 0x7a / 255)
+                        let unknownContact = RideHorizonFootpadAccessibility.isContactUnavailable(
+                            state.contactSummary)
                         for (index, path) in [left, right].enumerated() {
-                            let unknown = state.mode == .unavailable
                             context.stroke(
                                 path.applying(transform), with: .color(crest),
                                 style: StrokeStyle(
-                                    lineWidth: 1.5 * scaleX, dash: unknown ? [4 * scaleX, 6 * scaleX] : []))
+                                    lineWidth: 1.5 * scaleX,
+                                    dash: unknownContact ? [4 * scaleX, 6 * scaleX] : []))
                             guard state.mode == .analog else { continue }
                             let level =
                                 min(
                                     1, Double(index == 0 ? state.leftGlowPermille : state.rightGlowPermille) / 1000)
-                                * glowRevealFraction
                             guard level > 0 else { continue }
                             let activePath = path.trimmedPath(from: 0, to: level).applying(transform)
                             let gradStartX = index == 0 ? 0.0 : (390.0 - 183.0 * level) * scaleX
                             let gradEndX = index == 0 ? 183.0 * level * scaleX : 390.0 * scaleX
-                            let palette = RideHorizonSceneColors.resolve(scene)
                             let glow = Gradient(
                                 stops: index == 0
                                     ? [
@@ -2549,9 +2606,9 @@ private struct HorizonFootpadRidgeOverlay: View {
                         let leftCenter = CGPoint(x: 35 * scaleX, y: 436 * scaleY + verticalOffset)
                         let rightCenter = CGPoint(x: 355 * scaleX, y: 436 * scaleY + verticalOffset)
                         let radius = 16 * scaleX
-                        let cream = RideHorizonSceneColors.resolve(scene).ink
-                        let leftTitle = state.mode == .unavailable ? "?" : "L"
-                        let rightTitle = state.mode == .unavailable ? "?" : "R"
+                        let cream = palette.ink
+                        let leftTitle = unknownContact ? "?" : "L"
+                        let rightTitle = unknownContact ? "?" : "R"
                         for (title, center, active) in [
                             (leftTitle, leftCenter, state.leftContact),
                             (rightTitle, rightCenter, state.rightContact),
@@ -2560,16 +2617,19 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 ellipseIn: CGRect(
                                     x: center.x - radius, y: center.y - radius,
                                     width: radius * 2, height: radius * 2))
-                            if active {
-                                context.fill(circle, with: .color(cream))
-                            } else {
-                                context.stroke(
-                                    circle,
-                                    with: .color(cream.opacity(0.72)),
-                                    style: StrokeStyle(
-                                        lineWidth: 1.5 * scaleX,
-                                        dash: state.mode == .unavailable ? [4 * scaleX, 6 * scaleX] : []))
-                            }
+                            let markerStroke = active ? cream : RideHorizonSceneColors.mutedInk
+                            context.fill(
+                                circle,
+                                with: .color(
+                                    active
+                                        ? cream
+                                        : Color(red: 0x18 / 255, green: 0x16 / 255, blue: 0x22 / 255)))
+                            context.stroke(
+                                circle,
+                                with: .color(markerStroke),
+                                style: StrokeStyle(
+                                    lineWidth: 2 * scaleX,
+                                    dash: unknownContact ? [3 * scaleX, 4 * scaleX] : []))
                             let markerColor =
                                 active
                                 ? Color(red: 0x21 / 255, green: 0x15 / 255, blue: 0x22 / 255) : cream
@@ -2578,7 +2638,7 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 .foregroundColor(markerColor)
                             context.draw(marker, at: center)
                         }
-                        let captionText = contactText(state.contactSummary)
+                        let captionText = RideHorizonFootpadAccessibility.contactText(state.contactSummary)
                         let caption = Text(captionText)
                             .font(.system(size: 16 * scaleX, weight: .semibold))
                             .foregroundColor(cream)
@@ -2598,31 +2658,16 @@ private struct HorizonFootpadRidgeOverlay: View {
                     .accessibilityHidden(true)
                 }
             }
-            .accessibilityElement(children: .contain)
-            .onChange(of: padGlowEngaged) { oldEngaged, newEngaged in
-                if !newEngaged {
-                    glowRevealFraction = 1.0
-                } else if !oldEngaged {
-                    if reduceMotion {
-                        glowRevealFraction = 1.0
-                    } else {
-                        glowRevealFraction = 0.0
-                        withAnimation(.easeOut(duration: 0.80)) {
-                            glowRevealFraction = 1.0
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func contactText(_ state: MobileHorizonFootpadContactSummaryDto) -> String {
-        switch state {
-        case .bothActive: "Both active"
-        case .leftOnly: "Left only"
-        case .rightOnly: "Right only"
-        case .noContact: "No contact"
-        case .unavailable: "Footpad unavailable"
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(pevLocalizedText("footpad.title"))
+            .accessibilityValue(
+                RideHorizonFootpadAccessibility.value(
+                    contactSummary: state.contactSummary,
+                    leftChannelAvailable: leftChannelAvailable,
+                    rightChannelAvailable: rightChannelAvailable
+                )
+            )
+            .accessibilityIdentifier("ride.horizon.footpad-ridges")
         }
     }
 }
@@ -3159,8 +3204,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 vehicleKind: vehicleKind,
                 telemetry: commonStale ? nil : telemetry,
                 now: now,
-                scene: scenePreferences,
-                padGlowEngaged: operatingProjection?.padGlowEngaged ?? false
+                scene: scenePreferences
             )
             .frame(height: scenicHeight)
 
@@ -3202,7 +3246,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                             .background(Self.contextPillFill, in: Capsule())
                             .lineLimit(1)
                             .accessibilityIdentifier("ride.horizon.restored")
-                    } else if let vehicleContext, !vehicleContext.isEmpty, !commonStale {
+                    } else if rideMode != .unavailable,
+                        let vehicleContext,
+                        !vehicleContext.isEmpty,
+                        !commonStale
+                    {
                         Text(vehicleContext)
                             .font(.system(size: compact ? 14 : 16, weight: .semibold))
                             .tracking(-0.3)
@@ -3214,7 +3262,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                             .minimumScaleFactor(0.8)
                     }
 
-                    if let speedActionTitle, let onSpeedAction {
+                    if rideMode != .unavailable, let speedActionTitle, let onSpeedAction {
                         Button(speedActionTitle, action: onSpeedAction)
                             .font(.system(size: compact ? 12 : 13, weight: .semibold))
                             .foregroundStyle(Self.horizonIvory)
@@ -3482,7 +3530,16 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     @ViewBuilder
     private func primaryInstrumentPair(compact: Bool) -> some View {
-        if operatingProjection?.usesChargePanel == true && !commonStale {
+        if rideMode == .unavailable {
+            HStack(alignment: .top, spacing: compact ? 18 : 24) {
+                unavailableVehicleInstrument(compact: compact)
+                batteryColumnView(
+                    compact: compact,
+                    labelRowHeight: compact ? 18 : 22,
+                    valueRowHeight: dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
+                )
+            }
+        } else if operatingProjection?.usesChargePanel == true && !commonStale {
             chargingInstrumentPair(compact: compact)
         } else {
             switch rideMode {
@@ -3516,17 +3573,40 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     batteryColumnView(compact: compact, labelRowHeight: labelRowHeight, valueRowHeight: valueRowHeight)
                 }
             case .unavailable:
-                HStack(alignment: .top) {
-                    batteryColumnView(
-                        compact: compact,
-                        labelRowHeight: compact ? 18 : 22,
-                        valueRowHeight: dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
-                    )
-                }
+                EmptyView()
             case .balance:
                 headroomBatteryPair(compact: compact)
             }
         }
+    }
+
+    private func unavailableVehicleInstrument(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 2 : 4) {
+            Text(pevLocalizedText("ride.horizon.controls"))
+                .font(.system(size: compact ? 14 : 16, weight: .medium))
+                .tracking(-0.3)
+                .foregroundStyle(Self.horizonMuted)
+                .lineLimit(1)
+                .frame(height: compact ? 18 : 22, alignment: .leading)
+
+            Text(pevLocalizedText("ride.horizon.unavailable"))
+                .font(.system(size: compact ? 20 : 24, weight: .semibold))
+                .tracking(-0.3)
+                .foregroundStyle(Self.horizonIvory)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.top, compact ? 8 : 12)
+
+            Text(pevLocalizedText("ride.horizon.vehicle_type_not_confirmed"))
+                .font(.system(size: compact ? 12 : 14, weight: .medium))
+                .tracking(-0.3)
+                .foregroundStyle(Self.horizonMuted)
+                .lineLimit(2)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ride.horizon.pending_vehicle")
     }
 
     private func chargingInstrumentPair(compact: Bool) -> some View {

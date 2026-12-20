@@ -1445,6 +1445,24 @@ final class RideCockpitTests: XCTestCase {
             RideDisplayPreferencesCatalog.title(for: MobileRideFaceStyleDto.horizon),
             "Horizon"
         )
+        let balanceDescription = RideDisplayPreferencesCatalog.description(
+            for: .horizon,
+            vehicleKind: .electricUnicycle
+        )
+        let driveDescription = RideDisplayPreferencesCatalog.description(
+            for: .horizon,
+            vehicleKind: .scooter
+        )
+        let unknownDescription = RideDisplayPreferencesCatalog.description(
+            for: .horizon,
+            vehicleKind: .unknown
+        )
+        XCTAssertTrue(balanceDescription.lowercased().contains("headroom"))
+        XCTAssertTrue(driveDescription.lowercased().contains("power flow"))
+        XCTAssertFalse(unknownDescription.lowercased().contains("headroom"))
+        XCTAssertFalse(unknownDescription.lowercased().contains("power flow"))
+        XCTAssertEqual(pevLocalizedText("ride.horizon.controls"), "Ride controls")
+        XCTAssertEqual(pevLocalizedText("ride.horizon.vehicle_type_not_confirmed"), "Vehicle type not confirmed")
         XCTAssertNotEqual(
             RideDisplayPreferencesCatalog.description(for: MobileRideFaceStyleDto.horizon),
             "ride.display.face.horizon.description"

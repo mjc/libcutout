@@ -19,6 +19,20 @@ public enum RideDisplayPreferencesCatalog {
         }
     }
 
+    public static func description(
+        for faceStyle: MobileRideFaceStyleDto,
+        vehicleKind: MobileVehicleKindDto
+    ) -> String {
+        switch mobileHorizonRideMode(vehicleKind: vehicleKind) {
+        case .balance:
+            description(for: faceStyle)
+        case .drive:
+            pevLocalizedText("ride.display.face.horizon.description.drive")
+        case .unavailable:
+            pevLocalizedText("ride.display.face.horizon.description.unavailable")
+        }
+    }
+
 }
 
 /// Reusable Horizon settings surface for the Ride cockpit face, alarm gate, and telemetry tiles.
@@ -32,6 +46,7 @@ public struct RideDisplaySettingsView: View {
     let onUpdate: (MobileRideDisplayPreferencesDto) -> Void
     let scenePreferences: MobileHorizonScenePreferencesDto
     let onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)?
+    let onPreviewRide: (() -> Void)?
 
     public init(
         vehicleKind: MobileVehicleKindDto,
@@ -42,7 +57,8 @@ public struct RideDisplaySettingsView: View {
         onRetryLoad: (() -> Void)? = nil,
         onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void,
         scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
-        onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
+        onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)? = nil,
+        onPreviewRide: (() -> Void)? = nil
     ) {
         self.vehicleKind = vehicleKind
         self.preferences = preferences
@@ -53,6 +69,7 @@ public struct RideDisplaySettingsView: View {
         self.onUpdate = onUpdate
         self.scenePreferences = scenePreferences
         self.onUpdateScene = onUpdateScene
+        self.onPreviewRide = onPreviewRide
     }
 
     private var editsDisabled: Bool {
@@ -278,9 +295,12 @@ public struct RideDisplaySettingsView: View {
                                         Text(RideDisplayPreferencesCatalog.title(for: style))
                                             .font(.body.weight(.semibold))
                                             .foregroundStyle(RideHorizonTheme.ink)
-                                        Text(RideDisplayPreferencesCatalog.description(for: style))
-                                            .font(.footnote)
-                                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                                        Text(
+                                            RideDisplayPreferencesCatalog.description(
+                                                for: style, vehicleKind: vehicleKind)
+                                        )
+                                        .font(.footnote)
+                                        .foregroundStyle(RideHorizonTheme.mutedInk)
                                     }
                                     Spacer(minLength: 8)
                                     if preferences.faceStyle == style {
@@ -388,8 +408,10 @@ public struct RideDisplaySettingsView: View {
                 .disabled(editsDisabled)
 
                 VStack(spacing: 12) {
-                    HorizonPrimaryButton("Preview Ride", isEnabled: !editsDisabled) { dismiss() }
-                        .accessibilityIdentifier("ride.display.preview-ride")
+                    HorizonPrimaryButton("Preview Ride", isEnabled: !editsDisabled && onPreviewRide != nil) {
+                        onPreviewRide?()
+                    }
+                    .accessibilityIdentifier("ride.display.preview-ride")
                     HorizonSecondaryButton(pevLocalizedText("music.done")) { dismiss() }
                         .accessibilityIdentifier("ride.display.done")
                     Button {
@@ -464,6 +486,7 @@ public struct RideDisplaySettingsSheet: View {
     let onUpdate: (MobileRideDisplayPreferencesDto) -> Void
     let scenePreferences: MobileHorizonScenePreferencesDto
     let onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)?
+    let onPreviewRide: (() -> Void)?
 
     public init(
         vehicleKind: MobileVehicleKindDto,
@@ -474,7 +497,8 @@ public struct RideDisplaySettingsSheet: View {
         onRetryLoad: (() -> Void)? = nil,
         onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void,
         scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
-        onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
+        onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)? = nil,
+        onPreviewRide: (() -> Void)? = nil
     ) {
         self.vehicleKind = vehicleKind
         self.preferences = preferences
@@ -485,6 +509,7 @@ public struct RideDisplaySettingsSheet: View {
         self.onUpdate = onUpdate
         self.scenePreferences = scenePreferences
         self.onUpdateScene = onUpdateScene
+        self.onPreviewRide = onPreviewRide
     }
 
     public var body: some View {
@@ -498,7 +523,8 @@ public struct RideDisplaySettingsSheet: View {
                 onRetryLoad: onRetryLoad,
                 onUpdate: onUpdate,
                 scenePreferences: scenePreferences,
-                onUpdateScene: onUpdateScene
+                onUpdateScene: onUpdateScene,
+                onPreviewRide: onPreviewRide
             )
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

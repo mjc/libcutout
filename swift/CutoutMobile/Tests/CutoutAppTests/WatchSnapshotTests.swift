@@ -1,9 +1,9 @@
-import CutoutMobile
 import CutoutMobileFFI
 import SwiftUI
 import XCTest
 
 @testable import CutoutApp
+@testable import CutoutMobile
 
 #if canImport(AppKit)
     import AppKit
@@ -325,7 +325,7 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(independentlyStale.footpad?.leftContact, true)
         XCTAssertEqual(independentlyStale.footpad?.rightContact, true)
         XCTAssertGreaterThan(independentlyStale.footpad?.leftIntensity ?? 0, 0)
-        XCTAssertEqual(independentlyStale.footpad?.rightIntensity, 0)
+        XCTAssertNil(independentlyStale.footpad?.rightIntensity)
 
         // Pad-capable board without footpad telemetry is explicitly unavailable.
         var missingPad = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
@@ -366,6 +366,112 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(dropout.state, .delayed)
         XCTAssertNil(dropout.footpad)
         XCTAssertFalse(dropout.isBalancing)
+    }
+
+    func testRefloatFootpadKeepsValidZeroDistinctFromUntrustedADC() {
+        var validZero = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let zeroTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            operatingState: .riding,
+            footpad: FootpadTelemetry(
+                state: 0,
+                contactState: .none,
+                adc1Milliunits: 0,
+                adc2Milliunits: nil,
+                adc1ScaleMaxMilliunits: 4095),
+            footpadContactObservedAt: .init(4900),
+            footpadAdc1ObservedAt: .init(4900))
+        validZero.setTelemetry(
+            .init(telemetry: zeroTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(validZero.footpad?.mode, .analog)
+        XCTAssertEqual(validZero.footpad?.leftIntensity, 0)
+        XCTAssertNil(validZero.footpad?.rightIntensity)
+
+        var untrusted = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let untrustedTelemetry = TelemetrySnapshot(
+            at: .init(4900),
+            operatingState: .riding,
+            footpad: FootpadTelemetry(
+                state: 3,
+                contactState: .both,
+                adc1Milliunits: 2048,
+                adc2Milliunits: 0,
+                adc1ScaleMaxMilliunits: 0,
+                adc2ScaleMaxMilliunits: nil),
+            footpadContactObservedAt: .init(4900),
+            footpadAdc1ObservedAt: .init(4900),
+            footpadAdc2ObservedAt: .init(4900))
+        untrusted.setTelemetry(
+            .init(telemetry: untrustedTelemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(untrusted.footpad?.mode, .contactOnly)
+        XCTAssertEqual(untrusted.footpad?.leftContact, true)
+        XCTAssertEqual(untrusted.footpad?.rightContact, true)
+        XCTAssertNil(untrusted.footpad?.leftIntensity)
+        XCTAssertNil(untrusted.footpad?.rightIntensity)
+    }
+
+    func testWatchExpiryIncludesFootpadFreshnessWithOperatingProjection() {
+        let operatingProjection = mobileProjectHorizonOperatingState(
+            input: makeHorizonOperatingInput(
+                condition: .live,
+                vehicleKind: .onewheel,
+                operatingState: .riding,
+                chargeMode: nil,
+                speedMmPerS: 0,
+                powerMilliwatts: 0,
+                batteryPercent: 72,
+                isRefloatPackage: true,
+                footpadActive: true
+            )
+        )
+        let telemetry = TelemetrySnapshot(
+            at: .init(10_000),
+            operatingState: .riding,
+            footpad: FootpadTelemetry(
+                state: 3,
+                contactState: .both,
+                adc1Milliunits: 2880,
+                adc2Milliunits: 1680,
+                adc1ScaleMaxMilliunits: 4095,
+                adc2ScaleMaxMilliunits: 4095),
+            footpadContactObservedAt: .init(9000),
+            footpadAdc1ObservedAt: .init(9500),
+            footpadAdc2ObservedAt: .init(8500))
+
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        frame.setTelemetry(
+            .init(telemetry: telemetry),
+            now: .init(10_000),
+            board: true,
+            vehicleKind: .onewheel,
+            operatingProjection: operatingProjection,
+            isRefloatPackage: true)
+
+        let remainingMilliseconds = RideTelemetryFreshnessPolicy.staleAfter.rawValue - 1_500
+        XCTAssertEqual(
+            frame.expires.timeIntervalSince(frame.sent),
+            Double(remainingMilliseconds) / 1000,
+            accuracy: 0.001)
+        XCTAssertEqual(frame.footpad?.leftContact, true)
+        XCTAssertGreaterThan(frame.footpad?.leftIntensity ?? 0, 0)
+        XCTAssertGreaterThan(frame.footpad?.rightIntensity ?? 0, 0)
+    }
+
+    func testFootpadAccessibilityReportsContactAndIndependentChannelAvailability() {
+        XCTAssertTrue(RideHorizonFootpadAccessibility.isContactUnavailable(.unavailable))
+        XCTAssertFalse(RideHorizonFootpadAccessibility.isContactUnavailable(.bothActive))
+        XCTAssertEqual(
+            RideHorizonFootpadAccessibility.value(
+                contactSummary: .leftOnly,
+                leftChannelAvailable: true,
+                rightChannelAvailable: false),
+            "left / adc1, available, right / adc2, unavailable, left pressed")
+        XCTAssertEqual(
+            RideHorizonFootpadAccessibility.value(
+                contactSummary: .unavailable,
+                leftChannelAvailable: false,
+                rightChannelAvailable: true),
+            "left / adc1, unavailable, right / adc2, available, unavailable")
     }
 
     func testEngagementAndParkedAreNeverSynthesizedFromZeroSpeedOrPressure() {

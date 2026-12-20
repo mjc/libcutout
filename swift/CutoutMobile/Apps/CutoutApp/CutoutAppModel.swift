@@ -807,7 +807,19 @@ final class CutoutAppModel {
         if let demoDriver {
             return demoDriver.latestFrame.tripDistanceMm
         }
-        return liveRide.snapshot?.liveActivityStatistics?.distanceMillimetres
+        if let recording = currentRecordingSnapshot,
+            recording.state.isOpen,
+            recording.summary.pointCount > 0,
+            let distance = recording.liveActivityStatistics?.distanceMillimetres,
+            let selectedRideIdentifier,
+            recordingMatchesConnectedVehicle(
+                associatedVehicle: recording.associatedVehicle,
+                connectedPlatformId: selectedRideIdentifier
+            )
+        {
+            return distance
+        }
+        return vescRideSnapshot?.tripDistance?.value
     }
 
     func startDemoSession(

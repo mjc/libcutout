@@ -163,6 +163,7 @@ struct VescRideScreenView: View {
     let now: MonotonicMilliseconds
     let captureStatusText: String?
     let connectionStatusText: String?
+    var classificationRequirement: MobileVehicleClassificationRequirementDto? = nil
     var disconnect: (() -> Void)? = nil
     var makeDrivetrainEditor: (() -> VescDrivetrainEditor?)? = nil
     var allowsVehicleKindEdit: Bool = false
@@ -338,16 +339,19 @@ struct VescRideScreenView: View {
             RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
         }
         let showsFootpads = rideLayoutProjection?.showsFootpad == true
-        let drivetrainRecoveryNeeded =
-            phase == .live && !speedReadout.isAvailable
-            && liveSnapshot?.isVescProtocol != false && makeDrivetrainEditor != nil
-        let controllerContext: String? =
-            liveSnapshot?.controllerTemperature.map {
-                "Controller \(rideTemperatureDisplay(millicelsius: $0.value).text)°C"
-            }
-            ?? liveSnapshot?.motorTemperature.map {
-                "Motor \(rideTemperatureDisplay(millicelsius: $0.value).text)°C"
-            }
+        let drivetrainRecoveryNeeded = VescRideScreenPresentation.shouldOfferDrivetrainRecovery(
+            phase: phase,
+            speedIsAvailable: speedReadout.isAvailable,
+            isVescProtocol: liveSnapshot?.isVescProtocol,
+            classificationRequirement: classificationRequirement,
+            isDriveVehicle: mobileHorizonRideMode(vehicleKind: effectiveVehicleKind) == .drive,
+            hasDrivetrainEditor: makeDrivetrainEditor != nil
+        )
+        let controllerContext = VescRideScreenPresentation.vehicleContext(
+            vehicleKind: effectiveVehicleKind,
+            telemetry: telemetry,
+            now: now
+        )
         let additionalTiles = readings.filter {
             $0.kind != .tripDistance && $0.kind != .power && $0.kind != .temperature
         }

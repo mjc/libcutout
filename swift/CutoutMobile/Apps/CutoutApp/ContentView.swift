@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var connectionAnnouncements = ConnectionAccessibilityAnnouncements()
     @State private var presentedSheet: Sheet?
     @State private var horizonVisualAlert: RideHorizonVisualAlert = .none
+    @State private var ridePreviewDestination: CutoutAppRoute?
     @State private var moreSearchText = ""
     @State private var moreScrollPosition = ScrollPosition(idType: String.self)
     @State private var restoreMoreSearchFocus = false
@@ -114,7 +115,11 @@ struct ContentView: View {
                 model.chargingStops.setBatteryMonitoring(false)
                 model.chargingStops.dismiss()
             }
-            .onChange(of: route, initial: true) { _, route in
+            .onChange(of: route, initial: true) { previousRoute, route in
+                if let ridePreviewDestination, previousRoute == ridePreviewDestination, route != ridePreviewDestination
+                {
+                    self.ridePreviewDestination = nil
+                }
                 model.phoneDrive.cancel(.navigation)
                 focusedRoute = route
             }
@@ -349,6 +354,13 @@ struct ContentView: View {
         navigationPath.removeLast()
     }
 
+    private func closeRidePreview() {
+        guard let ridePreviewDestination else { return }
+        self.ridePreviewDestination = nil
+        guard navigationPath.last == ridePreviewDestination else { return }
+        closeNestedDestination()
+    }
+
     private func disconnectAndReturnToPicker() {
         Task { @MainActor in
             guard await model.disconnectTransport() else { return }
@@ -420,7 +432,11 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 styledTabs
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                horizonRideTabBar
+                if ridePreviewDestination == route {
+                    ridePreviewCloseBar
+                } else {
+                    horizonRideTabBar
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
@@ -488,6 +504,27 @@ struct ContentView: View {
                 .padding(.horizontal, 8)
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isTabBar)
+            }
+            .background {
+                RideHorizonTheme.canvas
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+
+        private var ridePreviewCloseBar: some View {
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(Color(red: 0x24 / 255, green: 0x1D / 255, blue: 0x2D / 255))
+                    .frame(height: 1)
+                Button(action: closeRidePreview) {
+                    Text(localizedAppText("ride.display.close_preview"))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(RideHorizonTheme.peach)
+                        .frame(maxWidth: .infinity, minHeight: 65)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ride.display.close-preview")
             }
             .background {
                 RideHorizonTheme.canvas
@@ -597,7 +634,9 @@ struct ContentView: View {
             ? { closeNestedDestination() }
             : nil
         Group {
-            if usesOwnHorizonHeader(destination) {
+            if ridePreviewDestination == destination {
+                routedContent(for: destination, isRidePreview: true)
+            } else if usesOwnHorizonHeader(destination) {
                 if showsNestedHorizonBackBar(for: destination) {
                     VStack(spacing: 0) {
                         HStack {
@@ -639,7 +678,11 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func routedContent(for destination: CutoutAppRoute, back: (() -> Void)? = nil) -> some View {
+    private func routedContent(
+        for destination: CutoutAppRoute,
+        back: (() -> Void)? = nil,
+        isRidePreview: Bool = false
+    ) -> some View {
         switch destination {
         case .more:
             MoreToolsView(
@@ -668,7 +711,10 @@ struct ContentView: View {
                 }
             )
         case .eucRide:
-            EucRideRouteView(model: model, disconnect: disconnectAction(for: destination))
+            EucRideRouteView(
+                model: model,
+                disconnect: isRidePreview ? nil : disconnectAction(for: destination)
+            )
         case .lighting:
             LightingRouteView(model: lighting, rideModel: model, onBack: { closeNestedDestination() })
         case .eucPack(let packScreen):
@@ -694,13 +740,18 @@ struct ContentView: View {
                 model: model,
                 submitSetting: model.submitDeviceSetting,
                 submitAction: model.submitDeviceAction,
-                onOpenGarage: { pushRoute(.garage) }
+                onOpenGarage: { pushRoute(.garage) },
+                onPreviewRide: { rideDestination in
+                    ridePreviewDestination = rideDestination
+                    pushRoute(rideDestination)
+                }
             )
         case .vescRide:
             VescRideRouteView(
                 model: model,
-                disconnect: disconnectAction(for: destination),
-                showsOwnHeaderDisconnect: vescRideUsesOwnHeader
+                disconnect: isRidePreview ? nil : disconnectAction(for: destination),
+                showsOwnHeaderDisconnect: !isRidePreview && vescRideUsesOwnHeader,
+                isPreview: isRidePreview
             )
         case .vescDebug:
             VescDebugRouteView(device: model.device, capture: model.capture)

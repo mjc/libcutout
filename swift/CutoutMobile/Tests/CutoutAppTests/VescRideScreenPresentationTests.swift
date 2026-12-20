@@ -155,4 +155,85 @@ final class VescRideScreenPresentationTests: XCTestCase {
             )
         )
     }
+
+    func testDrivetrainRecoveryRequiresResolvedDriveVehicle() {
+        func shouldOffer(
+            classificationRequirement: MobileVehicleClassificationRequirementDto?,
+            isDriveVehicle: Bool
+        ) -> Bool {
+            VescRideScreenPresentation.shouldOfferDrivetrainRecovery(
+                phase: .live,
+                speedIsAvailable: false,
+                isVescProtocol: true,
+                classificationRequirement: classificationRequirement,
+                isDriveVehicle: isDriveVehicle,
+                hasDrivetrainEditor: true
+            )
+        }
+
+        XCTAssertFalse(shouldOffer(classificationRequirement: .pending, isDriveVehicle: true))
+        XCTAssertFalse(shouldOffer(classificationRequirement: .userSelectionRequired, isDriveVehicle: true))
+        XCTAssertFalse(shouldOffer(classificationRequirement: .resolved, isDriveVehicle: false))
+        XCTAssertTrue(shouldOffer(classificationRequirement: .resolved, isDriveVehicle: true))
+    }
+
+    func testHorizonVehicleContextUsesOnlyFreshVehicleSpecificEvidence() {
+        let now = MonotonicMilliseconds(10_000)
+        let telemetry = TelemetrySnapshot(
+            controllerTemperature: Temperature(value: 41_000),
+            controllerTemperatureObservedAt: now,
+            motorTemperature: Temperature(value: 62_000),
+            motorTemperatureObservedAt: now,
+            ebikeAssistLevel: 2,
+            ebikeAssistLevelObservedAt: now
+        )
+
+        XCTAssertEqual(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .electricUnicycle, telemetry: telemetry, now: now),
+            localizedAppText("ride.horizon.context.controller_temperature", "41")
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .ebike, telemetry: telemetry, now: now),
+            localizedAppText("ride.horizon.context.assist_level", Int64(2))
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .emoto, telemetry: telemetry, now: now),
+            localizedAppText("ride.horizon.context.motor_temperature", "62")
+        )
+        for kind in [VehicleKind.onewheel, .eskate, .scooter, .unknown] {
+            XCTAssertNil(
+                VescRideScreenPresentation.vehicleContext(
+                    vehicleKind: kind, telemetry: telemetry, now: now),
+                "\(kind) must not borrow another vehicle type's context"
+            )
+        }
+    }
+
+    func testHorizonVehicleContextOmitsMissingOrStaleReadings() {
+        let now = MonotonicMilliseconds(10_000)
+        let stale = TelemetrySnapshot(
+            controllerTemperature: Temperature(value: 41_000),
+            controllerTemperatureObservedAt: MonotonicMilliseconds(1_000),
+            ebikeAssistLevel: 2,
+            ebikeAssistLevelObservedAt: MonotonicMilliseconds(1_000)
+        )
+
+        XCTAssertNil(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .electricUnicycle, telemetry: stale, now: now))
+        XCTAssertNil(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .ebike, telemetry: stale, now: now))
+        XCTAssertNil(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .ebike,
+                telemetry: TelemetrySnapshot(ebikeAssistLevel: 2),
+                now: now
+            ),
+            "A reported level without its observation time is not fresh context"
+        )
+    }
 }

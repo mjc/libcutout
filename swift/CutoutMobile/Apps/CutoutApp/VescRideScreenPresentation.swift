@@ -19,6 +19,77 @@ struct VescRideScreenPresentation {
         }
     }
 
+    static func shouldOfferDrivetrainRecovery(
+        phase: SessionConnectionPhase,
+        speedIsAvailable: Bool,
+        isVescProtocol: Bool?,
+        classificationRequirement: MobileVehicleClassificationRequirementDto?,
+        isDriveVehicle: Bool,
+        hasDrivetrainEditor: Bool
+    ) -> Bool {
+        phase == .live
+            && !speedIsAvailable
+            && isVescProtocol != false
+            && classificationRequirement == .resolved
+            && isDriveVehicle
+            && hasDrivetrainEditor
+    }
+
+    static func vehicleContext(
+        vehicleKind: VehicleKind,
+        telemetry: TelemetrySnapshot?,
+        now: MonotonicMilliseconds
+    ) -> String? {
+        guard let telemetry else { return nil }
+
+        switch vehicleKind {
+        case .electricUnicycle:
+            return freshTemperatureContext(
+                value: telemetry.controllerTemperature,
+                observedAt: telemetry.controllerTemperatureObservedAt,
+                now: now,
+                key: "ride.horizon.context.controller_temperature"
+            )
+        case .onewheel:
+            return nil
+        case .eskate, .scooter, .unknown:
+            return nil
+        case .ebike:
+            guard let level = telemetry.ebikeAssistLevel,
+                RideDisplayPolicy.telemetryIsFresh(
+                    observedAt: telemetry.ebikeAssistLevelObservedAt,
+                    now: now
+                )
+            else { return nil }
+            return localizedAppText("ride.horizon.context.assist_level", Int64(level))
+        case .emoto:
+            return freshTemperatureContext(
+                value: telemetry.motorTemperature,
+                observedAt: telemetry.motorTemperatureObservedAt,
+                now: now,
+                key: "ride.horizon.context.motor_temperature"
+            )
+                ?? freshTemperatureContext(
+                    value: telemetry.controllerTemperature,
+                    observedAt: telemetry.controllerTemperatureObservedAt,
+                    now: now,
+                    key: "ride.horizon.context.controller_temperature"
+                )
+        }
+    }
+
+    private static func freshTemperatureContext(
+        value: Temperature?,
+        observedAt: MonotonicMilliseconds?,
+        now: MonotonicMilliseconds,
+        key: String
+    ) -> String? {
+        guard let value, RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now) else {
+            return nil
+        }
+        return localizedAppText(key, rideTemperatureDisplay(millicelsius: value.value).text)
+    }
+
     var title: String {
         snapshot?.title ?? VescRideSnapshot.defaultTitle
     }

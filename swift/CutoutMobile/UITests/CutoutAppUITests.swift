@@ -4583,6 +4583,39 @@ final class CutoutAppUITests: XCTestCase {
         add(screenshot)
     }
 
+    func testTuneRideDisplayPreviewShowsSelectedLiveRideWithoutDriveBalanceMarker() throws {
+        _ = try launchStandardEskateRide()
+        tapNavigationTab("tune", title: "Tune")
+        let tune = app.descendants(matching: .any)["settings.screen.tune"]
+        XCTAssertTrue(tune.waitForExistence(timeout: 5), app.debugDescription)
+
+        let rideDisplay = app.descendants(matching: .any)["tune.open-ride-display"]
+        XCTAssertTrue(rideDisplay.waitForExistence(timeout: 5), app.debugDescription)
+        scrollElementFrameIntoViewport(rideDisplay, in: tune, maxScrolls: 8)
+        XCTAssertTrue(rideDisplay.label.contains("Horizon · Power flow"), rideDisplay.label)
+        XCTAssertFalse(rideDisplay.label.lowercased().contains("marker"), rideDisplay.label)
+        rideDisplay.tap()
+
+        let settings = app.descendants(matching: .any)["ride.display.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        let preview = app.buttons["ride.display.preview-ride"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+        scrollElementFrameIntoViewport(preview, in: settings, maxScrolls: 8)
+        preview.tap()
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)["dashboard.screen.vescRide"].waitForExistence(timeout: 5),
+            app.debugDescription
+        )
+        let closePreview = app.buttons["ride.display.close-preview"]
+        XCTAssertTrue(closePreview.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["vesc.drivetrain.open"].exists, app.debugDescription)
+        closePreview.tap()
+
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testStandardVescVehicleTypeRemainsEditableFromTuneAndRestoresItsNewChoice() throws {
         let (_, _, energy) = try launchStandardEskateRide()
         tapNavigationTab("tune", title: "Tune")

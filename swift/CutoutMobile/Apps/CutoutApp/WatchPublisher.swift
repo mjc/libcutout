@@ -86,6 +86,9 @@ extension WatchSnapshot {
             isRefloatPackage: isRefloatPackage,
             hasFootpad: false
         )
+        let footpadContactFresh = include(t.footpadContactObservedAt)
+        _ = include(t.footpadAdc1ObservedAt)
+        _ = include(t.footpadAdc2ObservedAt)
         let freshSpeedRaw = (t.speed != nil && include(t.speedObservedAt)) ? t.speed : nil
         if let raw = freshSpeedRaw {
             let displaySpeed = rideSpeedDisplayForUnits(
@@ -131,9 +134,6 @@ extension WatchSnapshot {
         if let operatingProjection {
             projection = operatingProjection
         } else {
-            let footpadContactFresh = include(t.footpadContactObservedAt)
-            _ = include(t.footpadAdc1ObservedAt)
-            _ = include(t.footpadAdc2ObservedAt)
             let footpadActive =
                 footpadContactFresh
                 && (t.footpad?.contactState == .left
@@ -295,15 +295,37 @@ extension WatchSnapshot {
                 leftIntensity: nil, rightIntensity: nil)
         case .analog:
             let contactAvailable = ridge.contactSummary != .unavailable
+            let leftSignalAvailable = Self.hasQualifiedFootpadSignal(
+                value: footpad?.adc1Milliunits,
+                scaleMaxMilliunits: footpad?.adc1ScaleMaxMilliunits,
+                observedAt: telemetry.footpadAdc1ObservedAt,
+                now: now
+            )
+            let rightSignalAvailable = Self.hasQualifiedFootpadSignal(
+                value: footpad?.adc2Milliunits,
+                scaleMaxMilliunits: footpad?.adc2ScaleMaxMilliunits,
+                observedAt: telemetry.footpadAdc2ObservedAt,
+                now: now
+            )
             return Footpad(
                 mode: .analog,
                 leftContact: contactAvailable ? ridge.leftContact : nil,
                 rightContact: contactAvailable ? ridge.rightContact : nil,
-                leftIntensity: footpad?.adc1Milliunits != nil
+                leftIntensity: leftSignalAvailable
                     ? Double(ridge.leftGlowPermille) / 1000 : nil,
-                rightIntensity: footpad?.adc2Milliunits != nil
+                rightIntensity: rightSignalAvailable
                     ? Double(ridge.rightGlowPermille) / 1000 : nil)
         }
+    }
+
+    private static func hasQualifiedFootpadSignal(
+        value: Int32?,
+        scaleMaxMilliunits: UInt16?,
+        observedAt: MonotonicMilliseconds?,
+        now: MonotonicMilliseconds
+    ) -> Bool {
+        guard value != nil, let scaleMaxMilliunits, scaleMaxMilliunits > 0 else { return false }
+        return RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
     }
 
     private static func resolveWarning(

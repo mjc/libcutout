@@ -1428,6 +1428,9 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let vescOperatingMode: VescRideOperatingMode?
     public let vescWarning: VescRideWarning?
     public let vescStopReason: VescRideStopReason?
+    /// E-bike assist level exactly as reported by the active protocol, without an inferred maximum.
+    public let ebikeAssistLevel: UInt8?
+    public let ebikeAssistLevelObservedAt: MonotonicMilliseconds?
     public let voltage: Voltage?
     public let batteryCurrent: BatteryCurrent?
     public let batteryCurrentObservedAt: MonotonicMilliseconds?
@@ -1478,6 +1481,8 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         vescOperatingMode: VescRideOperatingMode? = nil,
         vescWarning: VescRideWarning? = nil,
         vescStopReason: VescRideStopReason? = nil,
+        ebikeAssistLevel: UInt8? = nil,
+        ebikeAssistLevelObservedAt: MonotonicMilliseconds? = nil,
         voltage: Voltage? = nil,
         batteryCurrent: BatteryCurrent? = nil,
         batteryCurrentObservedAt: MonotonicMilliseconds? = nil,
@@ -1526,6 +1531,8 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.vescOperatingMode = vescOperatingMode
         self.vescWarning = vescWarning
         self.vescStopReason = vescStopReason
+        self.ebikeAssistLevel = ebikeAssistLevel
+        self.ebikeAssistLevelObservedAt = ebikeAssistLevelObservedAt
         self.voltage = voltage
         self.batteryCurrent = batteryCurrent
         self.batteryCurrentObservedAt = batteryCurrentObservedAt
@@ -1598,6 +1605,12 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             vescOperatingMode: dto.vescOperatingMode.map(VescRideOperatingMode.init),
             vescWarning: dto.vescWarning.map(VescRideWarning.init),
             vescStopReason: dto.vescStopReason.map(VescRideStopReason.init),
+            ebikeAssistLevel: dto.ebikeAssistLevel.flatMap { reading in
+                reading.source == .reported ? reading.value.value : nil
+            },
+            ebikeAssistLevelObservedAt: dto.ebikeAssistLevelObservedAtMs.map {
+                MonotonicMilliseconds($0.milliseconds)
+            },
             voltage: dto.voltage?.value,
             batteryCurrent: dto.batteryCurrent?.value,
             batteryCurrentObservedAt: dto.batteryCurrentObservedAtMs.map {

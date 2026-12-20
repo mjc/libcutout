@@ -3739,6 +3739,60 @@ final class CutoutAppModelTests: XCTestCase {
     }
 
     @MainActor
+    func testCockpitRideDistancePrefersCurrentRecordingBeforeBackfireBoardTrip() {
+        let fixture = CutoutUITestSessionFixture.vesc
+        let driver = SessionDriverSpy(rows: [fixture.candidate.pickerRow])
+        driver.setRideMapUnavailable(true)
+        let model = CutoutAppModel(core: driver)
+        model.start()
+        XCTAssertTrue(model.pair(platformIdentifier: fixture.candidate.platformIdentifier))
+        driver.emitPhase(.subscribing)
+        driver.emitPhase(.live)
+        driver.onDeviceSessionSnapshotChange?(
+            MobileDeviceSessionSnapshotDto(
+                connection: driver.rideSessionStateHandle.connectionAttemptSnapshot(),
+                identity: MobileDeviceIdentityDto(
+                    protocol: .backfire, vehicleKind: .eskate,
+                    classificationProvenance: .userProvided, classificationRequirement: .resolved,
+                    vescApplication: .absent, vescApplicationQuery: .resolved, model: nil)
+            )
+        )
+        model.liveRide.setSceneActive(true)
+
+        func publishRide(revision: UInt64, associatedVehicle: String, pointCount: UInt64) {
+            let ride = MobileRideMapSnapshotDto(
+                rideID: "ride-for-previous-vehicle",
+                revision: revision,
+                state: .active,
+                summary: MobileRideMapSummaryDto(
+                    pointCount: pointCount, distanceMeters: 161, durationMilliseconds: 65_000),
+                liveActivityStatistics: MobileRideMapLiveActivityStatisticsDto(
+                    durationMilliseconds: 65_000, distanceMillimetres: 161_000),
+                segmentCount: 1,
+                associatedVehicle: associatedVehicle
+            )
+            driver.onRideMapSnapshotChange?(ride)
+            driver.onDisplayStateChange?(
+                RideDisplayState(
+                    telemetry: TelemetrySnapshot(
+                        at: MonotonicMilliseconds(revision * 1_000), speed: Speed(value: 0),
+                        operatingState: .parked, tripDistance: Distance(value: 10_000)),
+                    lastUpdate: MonotonicMilliseconds(revision * 1_000),
+                    logicalRide: ride)
+            )
+        }
+
+        publishRide(revision: 1, associatedVehicle: "previous-vehicle", pointCount: 2)
+        XCTAssertEqual(model.cockpitRideDistanceMillimetres, 10_000)
+
+        publishRide(revision: 2, associatedVehicle: fixture.candidate.platformIdentifier, pointCount: 0)
+        XCTAssertEqual(model.cockpitRideDistanceMillimetres, 10_000)
+
+        publishRide(revision: 3, associatedVehicle: fixture.candidate.platformIdentifier, pointCount: 1)
+        XCTAssertEqual(model.cockpitRideDistanceMillimetres, 161_000)
+    }
+
+    @MainActor
     func testTransientReconnectKeepsTheLiveActivityStaleAndReusesItsIdentity() async {
         let suiteName = "CutoutAppModelTests.transientReconnect.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -5659,6 +5713,66 @@ extension CutoutAppModelTests {
         )
         XCTAssertEqual(freshReady.label, .ready)
         XCTAssertFalse(freshReady.isRestoredTransition)
+    }
+
+    @MainActor
+    func testRideRoutesRejectStaleSpeedFieldsDespiteFreshAggregateTelemetry() {
+        let now = MonotonicMilliseconds(10_000)
+        let staleSpeedAt = MonotonicMilliseconds(1_000)
+        let telemetry = TelemetrySnapshot(
+            at: now,
+            speed: Speed(value: 4_500),
+            speedObservedAt: staleSpeedAt,
+            operatingState: .unknown
+        )
+        let eucState = EucRideScreenState(
+            phase: .live,
+            displayState: RideDisplayState(telemetry: telemetry, lastUpdate: now)
+        )
+        XCTAssertFalse(
+            HorizonRideRouteProjection.eucSpeedAvailable(
+                state: eucState, aggregateIsFresh: true, now: now))
+
+        let vescSnapshot = VescRideSnapshot(
+            title: "VESC", vehicleKind: .eskate, application: .absent,
+            controllerState: .armed, boardSpeed: Speed(value: 4_500),
+            speedObservedAt: staleSpeedAt, lastUpdate: now)
+        let freshOtherSpeed = TelemetrySnapshot(
+            at: now, speed: Speed(value: 4_500), speedObservedAt: now)
+        XCTAssertFalse(
+            HorizonRideRouteProjection.vescSpeedAvailable(
+                snapshot: vescSnapshot, telemetry: freshOtherSpeed, aggregateIsFresh: true, now: now),
+            "The VESC route follows the timestamp for the speed value rendered by its snapshot"
+        )
+    }
+
+    @MainActor
+    func testEucRouteOperatingProjectionUsesFreshReadingsTimeForSpeed() {
+        let now = MonotonicMilliseconds(10_000)
+        let model = CutoutAppModel(core: SessionDriverSpy(rows: []))
+        let state = EucRideScreenState(
+            phase: .live,
+            displayState: RideDisplayState(
+                telemetry: TelemetrySnapshot(
+                    at: now,
+                    speed: Speed(value: 4_500),
+                    speedObservedAt: MonotonicMilliseconds(1_000),
+                    operatingState: .unknown
+                ),
+                lastUpdate: now
+            )
+        )
+
+        let projection = HorizonRideRouteProjection.eucOperatingProjection(
+            model: model,
+            state: state,
+            vehicleKind: .onewheel,
+            isRefloatPackage: true,
+            isStale: false,
+            now: now
+        )
+
+        XCTAssertFalse(projection.isMoving)
     }
 
     @MainActor

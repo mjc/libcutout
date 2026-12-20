@@ -4407,6 +4407,38 @@
         }
       }
     },
+    "ride.display.face.horizon.description.drive": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oversized speed over a sunset mountain horizon with power flow, battery, and trip metrics."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velocidad destacada sobre un horizonte montañoso con flujo de energía, batería y datos del viaje."
+          }
+        }
+      }
+    },
+    "ride.display.face.horizon.description.unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oversized speed over a sunset mountain horizon with vehicle-aware readings, battery, and trip metrics."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velocidad destacada sobre un horizonte montañoso con lecturas según el vehículo, batería y datos del viaje."
+          }
+        }
+      }
+    },
     "ride.display.face.horizon.title": {
       "localizations": {
         "en": {
@@ -4633,6 +4665,18 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Unavailable" } },
         "es": { "stringUnit": { "state": "translated", "value": "No disponible" } }
+      }
+    },
+    "ride.horizon.controls": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Ride controls" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Controles de conducción" } }
+      }
+    },
+    "ride.horizon.vehicle_type_not_confirmed": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Vehicle type not confirmed" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Tipo de vehículo sin confirmar" } }
       }
     },
     "ride.horizon.range": {
