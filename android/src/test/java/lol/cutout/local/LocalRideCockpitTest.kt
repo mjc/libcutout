@@ -1092,6 +1092,7 @@ class LocalRideCockpitTest {
             layoutView(ride, 1080, 2200)
 
             val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
+            val footpadUnavailable = context.getString(R.string.ride_footpad_contact_unavailable)
             val currentSpeed = tagged<TextView>(ride, "ride.hero.speed")
             val currentBatteryCard = tagged<View>(ride, "ride.readings.open")
             val currentFootpad = tagged<TextView>(ride, "vesc.ride.footpad")
@@ -1108,8 +1109,8 @@ class LocalRideCockpitTest {
             }
             assertFalse("Stale battery card retained old battery reading", hasText(currentBatteryCard, "78%"))
             assertTrue("Stale battery card should show unavailable", hasText(currentBatteryCard, unavailable))
-            check(currentFootpad.text.toString().isEmpty()) {
-                "Stale footpad view retained contact state: ${currentFootpad.text}"
+            check(currentFootpad.text.toString() == footpadUnavailable) {
+                "Stale footpad view should report unavailable, got ${currentFootpad.text}"
             }
             check(currentPackVoltageTile.text.toString() == unavailable) {
                 "Stale pack voltage tile was not cleared: ${currentPackVoltageTile.text}"
