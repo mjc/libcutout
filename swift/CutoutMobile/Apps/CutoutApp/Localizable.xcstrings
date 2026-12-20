@@ -14194,6 +14194,12 @@
             "state": "translated",
             "value": "Controller overheating"
           }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controlador sobrecalentado"
+          }
         }
       }
     },
@@ -14204,6 +14210,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Motor overheating"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motor sobrecalentado"
           }
         }
       }
@@ -22298,6 +22310,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Asistencia %lld"
+          }
+        }
+      }
+    },
+    "ride.horizon.warning.controller_temperature": {
+      "comment": "Horizon warning title when a fresh reported controller temperature confirms overheating.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controller hot · %@%@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controlador caliente · %@%@"
+          }
+        }
+      }
+    },
+    "ride.horizon.warning.motor_temperature": {
+      "comment": "Horizon warning title when a fresh reported motor temperature confirms overheating.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motor hot · %@%@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motor caliente · %@%@"
           }
         }
       }

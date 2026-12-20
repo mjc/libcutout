@@ -46,6 +46,8 @@ struct VescRideScreenPresentation {
         case .electricUnicycle:
             return freshTemperatureContext(
                 value: telemetry.controllerTemperature,
+                source: telemetry.controllerTemperatureSource,
+                quality: telemetry.controllerTemperatureQuality,
                 observedAt: telemetry.controllerTemperatureObservedAt,
                 now: now,
                 key: "ride.horizon.context.controller_temperature"
@@ -56,6 +58,8 @@ struct VescRideScreenPresentation {
             return nil
         case .ebike:
             guard let level = telemetry.ebikeAssistLevel,
+                telemetry.ebikeAssistLevelSource == .reported,
+                telemetry.ebikeAssistLevelQuality == .known,
                 RideDisplayPolicy.telemetryIsFresh(
                     observedAt: telemetry.ebikeAssistLevelObservedAt,
                     now: now
@@ -65,12 +69,16 @@ struct VescRideScreenPresentation {
         case .emoto:
             return freshTemperatureContext(
                 value: telemetry.motorTemperature,
+                source: telemetry.motorTemperatureSource,
+                quality: telemetry.motorTemperatureQuality,
                 observedAt: telemetry.motorTemperatureObservedAt,
                 now: now,
                 key: "ride.horizon.context.motor_temperature"
             )
                 ?? freshTemperatureContext(
                     value: telemetry.controllerTemperature,
+                    source: telemetry.controllerTemperatureSource,
+                    quality: telemetry.controllerTemperatureQuality,
                     observedAt: telemetry.controllerTemperatureObservedAt,
                     now: now,
                     key: "ride.horizon.context.controller_temperature"
@@ -78,13 +86,67 @@ struct VescRideScreenPresentation {
         }
     }
 
+    static func thermalWarningTitle(
+        warning: VescRideWarning?,
+        telemetry: TelemetrySnapshot?,
+        now: MonotonicMilliseconds,
+        isStale: Bool,
+        fallbackTitle: String? = nil
+    ) -> String? {
+        let value: Temperature?
+        let source: ReadbackSource?
+        let quality: ReadbackQuality?
+        let observedAt: MonotonicMilliseconds?
+        let titleKey: String
+        let fallbackKey: String
+        guard let warning else { return fallbackTitle }
+        switch warning {
+        case .motorTemperature:
+            value = telemetry?.motorTemperature
+            source = telemetry?.motorTemperatureSource
+            quality = telemetry?.motorTemperatureQuality
+            observedAt = telemetry?.motorTemperatureObservedAt
+            titleKey = "ride.horizon.warning.motor_temperature"
+            fallbackKey = "vesc.warning.motor_temperature"
+        case .mosfetTemperature:
+            value = telemetry?.controllerTemperature
+            source = telemetry?.controllerTemperatureSource
+            quality = telemetry?.controllerTemperatureQuality
+            observedAt = telemetry?.controllerTemperatureObservedAt
+            titleKey = "ride.horizon.warning.controller_temperature"
+            fallbackKey = "vesc.warning.mosfet_temperature"
+        default:
+            return fallbackTitle
+        }
+
+        guard !isStale,
+            let value,
+            source == .reported,
+            quality == .known,
+            RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
+        else {
+            return fallbackTitle ?? localizedAppText(fallbackKey)
+        }
+        return localizedAppText(
+            titleKey,
+            rideTemperatureDisplay(millicelsius: value.value).text,
+            RideUnits.temperatureUnit
+        )
+    }
+
     private static func freshTemperatureContext(
         value: Temperature?,
+        source: ReadbackSource?,
+        quality: ReadbackQuality?,
         observedAt: MonotonicMilliseconds?,
         now: MonotonicMilliseconds,
         key: String
     ) -> String? {
-        guard let value, RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now) else {
+        guard let value,
+            source == .reported,
+            quality == .known,
+            RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
+        else {
             return nil
         }
         return localizedAppText(key, rideTemperatureDisplay(millicelsius: value.value).text)

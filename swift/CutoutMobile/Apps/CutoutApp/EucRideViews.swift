@@ -131,6 +131,19 @@ struct EucRideScreenView: View {
     }
 
     private var warningTitle: String? {
+        if let rideState, rideState.phase == .live,
+            let telemetry = rideState.telemetry,
+            let warning = telemetry.vescWarning,
+            warning.isThermal,
+            let title = VescRideScreenPresentation.thermalWarningTitle(
+                warning: warning,
+                telemetry: telemetry,
+                now: now,
+                isStale: isTelemetryStale
+            )
+        {
+            return title
+        }
         guard let rideState, rideState.phase == .live,
             allowsHeadroomWarnings,
             !headroomIsStale,
@@ -175,6 +188,7 @@ struct EucRideScreenView: View {
             legacyTiles: dashboardTiles,
             rideDistanceMillimetres: rideDistanceMillimetres,
             isStale: isTelemetryStale,
+            warning: rideState?.telemetry?.vescWarning,
             useMetricUnits: preferences.useMetricUnits,
             now: now
         )
@@ -255,6 +269,7 @@ struct EucRideScreenView: View {
             tripMetric: summary.trip,
             powerMetric: summary.power,
             temperatureMetric: summary.temperature,
+            hasThermalWarning: RideHorizonSummaryMetric.isThermalWarning(telemetry?.vescWarning),
             additionalTiles: additionalTiles,
             showSessionStrip: preferences.showSessionStrip,
             showEstimatedRange: preferences.showEstimatedRange,

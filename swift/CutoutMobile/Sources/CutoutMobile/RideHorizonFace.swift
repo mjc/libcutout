@@ -2184,6 +2184,20 @@ public struct RideHorizonSummaryMetric: Equatable, Sendable {
         }
     }
 
+    static func learningRangeMetric(
+        decision: MobileHorizonRangeSlotDecisionDto,
+        isLearning: Bool
+    ) -> RideHorizonSummaryMetric? {
+        guard decision == .learningEligible, isLearning else { return nil }
+        let learningText = pevLocalizedText("ride.horizon.learning")
+        return RideHorizonSummaryMetric(
+            label: pevLocalizedText("ride.horizon.range"),
+            value: learningText,
+            unit: "",
+            accessibilityValue: learningText
+        )
+    }
+
     public static func rangeSlot(
         range: RideHorizonSummaryMetric,
         temperature: RideHorizonSummaryMetric,
@@ -3881,6 +3895,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         distanceUnit: String,
         decision: MobileHorizonRangeSlotDecisionDto
     ) -> RideHorizonSummaryMetric {
+        if let learningMetric = RideHorizonSummaryMetric.learningRangeMetric(
+            decision: decision,
+            isLearning: efficiencyProjection?.status == .learning
+        ) {
+            return learningMetric
+        }
+
         let value: String
         let accessible: String
         var showsEstimatedRange = false

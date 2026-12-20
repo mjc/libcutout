@@ -182,10 +182,16 @@ final class VescRideScreenPresentationTests: XCTestCase {
         let telemetry = TelemetrySnapshot(
             ebikeAssistLevel: 2,
             ebikeAssistLevelObservedAt: now,
+            ebikeAssistLevelSource: .reported,
+            ebikeAssistLevelQuality: .known,
             controllerTemperature: Temperature(value: 41_000),
             controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known,
             motorTemperature: Temperature(value: 62_000),
-            motorTemperatureObservedAt: now
+            motorTemperatureObservedAt: now,
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .known
         )
 
         XCTAssertEqual(
@@ -234,6 +240,114 @@ final class VescRideScreenPresentationTests: XCTestCase {
                 now: now
             ),
             "A reported level without its observation time is not fresh context"
+        )
+    }
+
+    func testHorizonVehicleContextRejectsEstimatedOrInferredReadings() {
+        let now = MonotonicMilliseconds(10_000)
+        let telemetry = TelemetrySnapshot(
+            ebikeAssistLevel: 3,
+            ebikeAssistLevelObservedAt: now,
+            ebikeAssistLevelSource: .estimated,
+            ebikeAssistLevelQuality: .known,
+            controllerTemperature: Temperature(value: 70_000),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .inferred,
+            motorTemperature: Temperature(value: 65_000),
+            motorTemperatureObservedAt: now,
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .inferred
+        )
+
+        XCTAssertNil(
+            VescRideScreenPresentation.vehicleContext(vehicleKind: .ebike, telemetry: telemetry, now: now))
+        XCTAssertNil(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .electricUnicycle, telemetry: telemetry, now: now))
+        XCTAssertNil(
+            VescRideScreenPresentation.vehicleContext(vehicleKind: .emoto, telemetry: telemetry, now: now))
+    }
+
+    func testThermalWarningTitleUsesFreshReportedKnownSensorAndKeepsStaticFallback() {
+        let now = MonotonicMilliseconds(10_000)
+        let telemetry = TelemetrySnapshot(
+            controllerTemperature: Temperature(value: 72_000),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known,
+            motorTemperature: Temperature(value: 89_000),
+            motorTemperatureObservedAt: now,
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .known
+        )
+        let motorFallback = localizedAppText("vesc.warning.motor_temperature")
+        let controllerFallback = localizedAppText("vesc.warning.mosfet_temperature")
+
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .motorTemperature,
+                telemetry: telemetry,
+                now: now,
+                isStale: false,
+                fallbackTitle: motorFallback
+            ),
+            localizedAppText(
+                "ride.horizon.warning.motor_temperature",
+                RideUnits.temperatureText(millicelsius: 89_000, fractionDigits: 0),
+                RideUnits.temperatureUnit
+            )
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .mosfetTemperature,
+                telemetry: telemetry,
+                now: now,
+                isStale: false,
+                fallbackTitle: controllerFallback
+            ),
+            localizedAppText(
+                "ride.horizon.warning.controller_temperature",
+                RideUnits.temperatureText(millicelsius: 72_000, fractionDigits: 0),
+                RideUnits.temperatureUnit
+            )
+        )
+
+        let inferredMotor = TelemetrySnapshot(
+            motorTemperature: Temperature(value: 89_000),
+            motorTemperatureObservedAt: now,
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .inferred
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .motorTemperature,
+                telemetry: inferredMotor,
+                now: now,
+                isStale: false,
+                fallbackTitle: motorFallback
+            ),
+            motorFallback
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .mosfetTemperature,
+                telemetry: TelemetrySnapshot(),
+                now: now,
+                isStale: false,
+                fallbackTitle: controllerFallback
+            ),
+            controllerFallback
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .motorTemperature,
+                telemetry: telemetry,
+                now: MonotonicMilliseconds(40_000),
+                isStale: true,
+                fallbackTitle: motorFallback
+            ),
+            motorFallback
         )
     }
 }

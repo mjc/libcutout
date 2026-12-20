@@ -1431,6 +1431,8 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     /// E-bike assist level exactly as reported by the active protocol, without an inferred maximum.
     public let ebikeAssistLevel: UInt8?
     public let ebikeAssistLevelObservedAt: MonotonicMilliseconds?
+    public let ebikeAssistLevelSource: ReadbackSource?
+    public let ebikeAssistLevelQuality: ReadbackQuality?
     public let voltage: Voltage?
     public let batteryCurrent: BatteryCurrent?
     public let batteryCurrentObservedAt: MonotonicMilliseconds?
@@ -1447,10 +1449,16 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let voltageSag: VoltageDelta?
     public let controllerTemperature: Temperature?
     public let controllerTemperatureObservedAt: MonotonicMilliseconds?
+    public let controllerTemperatureSource: ReadbackSource?
+    public let controllerTemperatureQuality: ReadbackQuality?
     public let motorTemperature: Temperature?
     public let motorTemperatureObservedAt: MonotonicMilliseconds?
+    public let motorTemperatureSource: ReadbackSource?
+    public let motorTemperatureQuality: ReadbackQuality?
     public let batteryTemperature: Temperature?
     public let batteryTemperatureObservedAt: MonotonicMilliseconds?
+    public let batteryTemperatureSource: ReadbackSource?
+    public let batteryTemperatureQuality: ReadbackQuality?
     public let pwm: DutyCycle?
     public let distance: Distance?
     public let tripDistance: Distance?
@@ -1483,6 +1491,8 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         vescStopReason: VescRideStopReason? = nil,
         ebikeAssistLevel: UInt8? = nil,
         ebikeAssistLevelObservedAt: MonotonicMilliseconds? = nil,
+        ebikeAssistLevelSource: ReadbackSource? = nil,
+        ebikeAssistLevelQuality: ReadbackQuality? = nil,
         voltage: Voltage? = nil,
         batteryCurrent: BatteryCurrent? = nil,
         batteryCurrentObservedAt: MonotonicMilliseconds? = nil,
@@ -1498,10 +1508,16 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         voltageSag: VoltageDelta? = nil,
         controllerTemperature: Temperature? = nil,
         controllerTemperatureObservedAt: MonotonicMilliseconds? = nil,
+        controllerTemperatureSource: ReadbackSource? = nil,
+        controllerTemperatureQuality: ReadbackQuality? = nil,
         motorTemperature: Temperature? = nil,
         motorTemperatureObservedAt: MonotonicMilliseconds? = nil,
+        motorTemperatureSource: ReadbackSource? = nil,
+        motorTemperatureQuality: ReadbackQuality? = nil,
         batteryTemperature: Temperature? = nil,
         batteryTemperatureObservedAt: MonotonicMilliseconds? = nil,
+        batteryTemperatureSource: ReadbackSource? = nil,
+        batteryTemperatureQuality: ReadbackQuality? = nil,
         pwm: DutyCycle? = nil,
         distance: Distance? = nil,
         tripDistance: Distance? = nil,
@@ -1533,6 +1549,8 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.vescStopReason = vescStopReason
         self.ebikeAssistLevel = ebikeAssistLevel
         self.ebikeAssistLevelObservedAt = ebikeAssistLevelObservedAt
+        self.ebikeAssistLevelSource = ebikeAssistLevelSource
+        self.ebikeAssistLevelQuality = ebikeAssistLevelQuality
         self.voltage = voltage
         self.batteryCurrent = batteryCurrent
         self.batteryCurrentObservedAt = batteryCurrentObservedAt
@@ -1548,10 +1566,16 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.voltageSag = voltageSag
         self.controllerTemperature = controllerTemperature
         self.controllerTemperatureObservedAt = controllerTemperatureObservedAt
+        self.controllerTemperatureSource = controllerTemperatureSource
+        self.controllerTemperatureQuality = controllerTemperatureQuality
         self.motorTemperature = motorTemperature
         self.motorTemperatureObservedAt = motorTemperatureObservedAt
+        self.motorTemperatureSource = motorTemperatureSource
+        self.motorTemperatureQuality = motorTemperatureQuality
         self.batteryTemperature = batteryTemperature
         self.batteryTemperatureObservedAt = batteryTemperatureObservedAt
+        self.batteryTemperatureSource = batteryTemperatureSource
+        self.batteryTemperatureQuality = batteryTemperatureQuality
         self.pwm = pwm
         self.distance = distance
         self.tripDistance = tripDistance
@@ -1611,6 +1635,8 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             ebikeAssistLevelObservedAt: dto.ebikeAssistLevelObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
+            ebikeAssistLevelSource: dto.ebikeAssistLevel.map { ReadbackSource($0.source) },
+            ebikeAssistLevelQuality: dto.ebikeAssistLevel.map { ReadbackQuality($0.quality) },
             voltage: dto.voltage?.value,
             batteryCurrent: dto.batteryCurrent?.value,
             batteryCurrentObservedAt: dto.batteryCurrentObservedAtMs.map {
@@ -1641,14 +1667,20 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             controllerTemperatureObservedAt: dto.controllerTemperatureObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
+            controllerTemperatureSource: dto.controllerTemperature.map { ReadbackSource($0.source) },
+            controllerTemperatureQuality: dto.controllerTemperature.map { ReadbackQuality($0.quality) },
             motorTemperature: dto.motorTemperature?.value,
             motorTemperatureObservedAt: dto.motorTemperatureObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
+            motorTemperatureSource: dto.motorTemperature.map { ReadbackSource($0.source) },
+            motorTemperatureQuality: dto.motorTemperature.map { ReadbackQuality($0.quality) },
             batteryTemperature: dto.batteryTemperature?.value,
             batteryTemperatureObservedAt: dto.batteryTemperatureObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
+            batteryTemperatureSource: dto.batteryTemperature.map { ReadbackSource($0.source) },
+            batteryTemperatureQuality: dto.batteryTemperature.map { ReadbackQuality($0.quality) },
             pwm: dto.pwm,
             distance: dto.distance?.value,
             tripDistance: dto.tripDistance?.value,

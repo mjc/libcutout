@@ -248,6 +248,16 @@ struct VescRideScreenView: View {
         )
     }
 
+    private var warningTitle: String? {
+        VescRideScreenPresentation.thermalWarningTitle(
+            warning: liveSnapshot?.warning,
+            telemetry: telemetry,
+            now: now,
+            isStale: isTelemetryStale,
+            fallbackTitle: presentation.warningCard?.title
+        )
+    }
+
     private func staleClearedTile(_ tile: PevDashboardTile, stale: Bool) -> PevDashboardTile {
         guard stale else { return tile }
         return PevDashboardTile(
@@ -320,6 +330,7 @@ struct VescRideScreenView: View {
             vescSnapshot: liveSnapshot,
             rideDistanceMillimetres: rideDistanceMillimetres,
             isStale: isTelemetryStale,
+            warning: liveSnapshot?.warning,
             useMetricUnits: preferences.useMetricUnits,
             now: now
         )
@@ -364,7 +375,7 @@ struct VescRideScreenView: View {
                 return pevLocalizedText("metric.availability.unavailable")
             }
             let base = RideUnits.permillePercentText(Int(permille)) + "%"
-            if let warningTitle = presentation.warningCard?.title { return "\(warningTitle), \(base)" }
+            if let warningTitle { return "\(warningTitle), \(base)" }
             return base
         }()
 
@@ -394,7 +405,7 @@ struct VescRideScreenView: View {
         let scenePalette = RideHorizonSceneColors.resolve(scenePreferences)
         let topBar = RideHorizonTopBar(
             title: presentation.title,
-            statusText: captureStatusText ?? presentation.subtitle,
+            statusText: captureStatusText ?? warningTitle ?? presentation.subtitle,
             isWarning: presentation.statusTone == .warning,
             isRecordingOrLive: presentation.statusTone != .warning,
             inkColor: scenePalette.ink,
@@ -424,7 +435,7 @@ struct VescRideScreenView: View {
             rangeLearningEligible: rangeEligible,
             projection: projection,
             isStale: isTelemetryStale,
-            warningTitle: presentation.warningCard?.title,
+            warningTitle: warningTitle,
             headroomLabel: localizedAppText("vesc.duty_headroom.label"),
             headroomAccessibilityValue: headroomAccessibilityValue,
             batteryPercent: batteryPercent,
@@ -527,7 +538,7 @@ struct VescRideScreenView: View {
         return (
             isStale: isTelemetryStale,
             clearsVisualValue: isTelemetryStale,
-            warningTitle: presentation.warningCard?.title,
+            warningTitle: warningTitle,
             exposesCustomize: false,
             exposesDisconnectInHeader: disconnect != nil
         )

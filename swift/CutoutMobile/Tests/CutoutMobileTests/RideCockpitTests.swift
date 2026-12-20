@@ -253,8 +253,12 @@ final class RideCockpitTests: XCTestCase {
             at: MonotonicMilliseconds(5_000),
             controllerTemperature: Temperature(value: 41_000),
             controllerTemperatureObservedAt: MonotonicMilliseconds(4_500),
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known,
             motorTemperature: Temperature(value: 45_000),
-            motorTemperatureObservedAt: MonotonicMilliseconds(1_000)
+            motorTemperatureObservedAt: MonotonicMilliseconds(1_000),
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .known
         )
         let fresh = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
             telemetry: telemetry,
@@ -273,6 +277,117 @@ final class RideCockpitTests: XCTestCase {
         )
         XCTAssertEqual(lost.temperature.value, RideCockpitTelemetryFormatter.unavailablePlaceholder)
         XCTAssertEqual(lost.temperature.accessibilityValue, "unavailable")
+    }
+
+    func testThermalWarningPromotesOnlyTheFreshReportedKnownComponent() {
+        let now = MonotonicMilliseconds(5_000)
+        let telemetry = TelemetrySnapshot(
+            at: now,
+            controllerTemperature: Temperature(value: 72_000),
+            controllerTemperatureObservedAt: MonotonicMilliseconds(4_900),
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known,
+            motorTemperature: Temperature(value: 89_000),
+            motorTemperatureObservedAt: MonotonicMilliseconds(4_900),
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .known,
+            batteryTemperature: Temperature(value: 38_000),
+            batteryTemperatureObservedAt: MonotonicMilliseconds(4_900),
+            batteryTemperatureSource: .reported,
+            batteryTemperatureQuality: .known
+        )
+
+        let motor = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: telemetry,
+            isStale: false,
+            warning: .motorTemperature,
+            now: now
+        ).temperature
+        XCTAssertEqual(motor.label, RideCockpitTelemetryFormatter.shortTitle(for: .motorTemperature))
+        XCTAssertEqual(motor.value, "89")
+
+        let mosfet = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: telemetry,
+            isStale: false,
+            warning: .mosfetTemperature,
+            now: now
+        ).temperature
+        XCTAssertEqual(mosfet.label, RideCockpitTelemetryFormatter.shortTitle(for: .controllerTemperature))
+        XCTAssertEqual(mosfet.value, "72")
+
+        let staleMotor = TelemetrySnapshot(
+            at: now,
+            controllerTemperature: Temperature(value: 72_000),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known,
+            motorTemperature: Temperature(value: 89_000),
+            motorTemperatureObservedAt: MonotonicMilliseconds(1_000),
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .known
+        )
+        let staleMotorSummary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: staleMotor,
+            isStale: false,
+            warning: .motorTemperature,
+            now: now
+        ).temperature
+        XCTAssertEqual(staleMotorSummary.value, RideCockpitTelemetryFormatter.unavailablePlaceholder)
+        XCTAssertEqual(staleMotorSummary.accessibilityValue, "unavailable")
+
+        let inferredMotor = TelemetrySnapshot(
+            at: now,
+            controllerTemperature: Temperature(value: 72_000),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known,
+            motorTemperature: Temperature(value: 89_000),
+            motorTemperatureObservedAt: now,
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .inferred
+        )
+        let inferredMotorSummary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: inferredMotor,
+            isStale: false,
+            warning: .motorTemperature,
+            now: now
+        ).temperature
+        XCTAssertEqual(inferredMotorSummary.value, RideCockpitTelemetryFormatter.unavailablePlaceholder)
+
+        let missingMotor = TelemetrySnapshot(
+            at: now,
+            controllerTemperature: Temperature(value: 72_000),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known
+        )
+        let missingMotorSummary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+            telemetry: missingMotor,
+            isStale: false,
+            warning: .motorTemperature,
+            now: now
+        ).temperature
+        XCTAssertEqual(missingMotorSummary.value, RideCockpitTelemetryFormatter.unavailablePlaceholder)
+
+        let snapshotOnly = VescRideSnapshot(
+            title: "E-moto",
+            vehicleKind: .emoto,
+            application: .absent,
+            controllerState: .armed,
+            controllerTemperature: Temperature(value: 72_000),
+            motorTemperature: Temperature(value: 89_000),
+            lastUpdate: now
+        )
+        for warning in [VescRideWarning.motorTemperature, .mosfetTemperature, .temperaturePushback] {
+            let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
+                telemetry: nil,
+                vescSnapshot: snapshotOnly,
+                isStale: false,
+                warning: warning,
+                now: now
+            )
+            XCTAssertEqual(summary.temperature.value, RideCockpitTelemetryFormatter.unavailablePlaceholder)
+        }
     }
 
     func testPowerAvailabilityRequiresFreshPowerSourceSamplesWhenSnapshotIsFresh() {
@@ -754,6 +869,18 @@ final class RideCockpitTests: XCTestCase {
             ),
             temperature
         )
+        for warning in [VescRideWarning.motorTemperature, .mosfetTemperature] {
+            let thermalLearningDecision = mobileResolveHorizonRangeSlotDecision(
+                input: MobileHorizonRangeSlotInputDto(
+                    showEstimatedRange: true,
+                    warning: RideHorizonSummaryMetric.isThermalWarning(warning) ? .temperaturePushback : nil,
+                    learning: learning,
+                    efficiencyStatus: .learning,
+                    estimatedRangeMeters: nil
+                )
+            )
+            XCTAssertEqual(thermalLearningDecision, .hideForThermalWarning)
+        }
 
         let learningDecision = mobileResolveHorizonRangeSlotDecision(
             input: MobileHorizonRangeSlotInputDto(
@@ -771,6 +898,13 @@ final class RideCockpitTests: XCTestCase {
             ),
             unavailableRange
         )
+        let learningMetric = try XCTUnwrap(
+            RideHorizonSummaryMetric.learningRangeMetric(decision: learningDecision, isLearning: true)
+        )
+        XCTAssertTrue(learningMetric.value.localizedCaseInsensitiveContains("learning"))
+        XCTAssertEqual(learningMetric.unit, "")
+        XCTAssertEqual(learningMetric.accessibilityValue, learningMetric.value)
+        XCTAssertNil(RideHorizonSummaryMetric.learningRangeMetric(decision: learningDecision, isLearning: false))
 
         let staleChargingScreen = RideHorizonCockpitView(
             heroSpeed: RideCockpitHeroSpeed(
