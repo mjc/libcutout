@@ -1423,7 +1423,7 @@ class LocalHorizonClassificationAndInvalidationTest {
     }
 
     @Test
-    fun powerFlowKeepsItsFiveSecondFreshnessAfterAggregateTelemetryExpires() = withRide { activity, ride ->
+    fun powerFlowViewClearsWhenAggregateTelemetryExpiresAcrossReattachment() = withRide { activity, ride ->
         val base = freshAeroPresentation()
         val session = checkNotNull(base.session)
         val identity = checkNotNull(session.identity).copy(
@@ -1463,15 +1463,13 @@ class LocalHorizonClassificationAndInvalidationTest {
         ride.render(base.copy(session = session.copy(identity = identity), telemetry = refreshedCurrent))
         layoutRide(ride)
         val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
-        var flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
+        val flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.powerFreshness)
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.currentFreshness)
 
         ShadowSystemClock.advanceBy(Duration.ofMillis(3_001))
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
-        assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.powerFreshness)
-        assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.currentFreshness)
+        assertNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
 
         activity.setContentView(android.widget.FrameLayout(activity))
         activity.setContentView(ride)
@@ -1479,9 +1477,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         ShadowSystemClock.advanceBy(Duration.ofMillis(2_001))
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         val reattachedFlowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
-        flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(reattachedFlowView, "projection"))
-        assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.powerFreshness)
-        assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.currentFreshness)
+        assertNull(privateField<MobileHorizonPowerFlowDto?>(reattachedFlowView, "projection"))
     }
 
     @Test

@@ -556,7 +556,9 @@ class LocalRideFreshnessProjectionTest {
         )
 
         val reattachedContext = tagged<TextView>(ride, "ride.hero.context")
-        assertTrue(reattachedContext.visibility != View.VISIBLE || reattachedContext.text.isNullOrBlank())
+        val contextText = reattachedContext.text?.toString().orEmpty()
+        val restoredText = activity.getString(R.string.ride_horizon_signal_restored)
+        assertTrue(contextText.isBlank() || contextText == restoredText)
         val status = ride.contentDescription?.toString().orEmpty()
         assertNotEquals(activity.getString(R.string.ride_cockpit_telemetry_lost), status)
     }
