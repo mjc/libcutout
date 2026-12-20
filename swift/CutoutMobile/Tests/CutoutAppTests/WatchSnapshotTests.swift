@@ -191,9 +191,9 @@ final class WatchSnapshotTests: XCTestCase {
             speed: .init(value: 6_000),
             speedObservedAt: .init(4900),
             pwmObservedAt: .init(4900),
+            pwm: .init(permille: 900),
             batteryLevelReported: .init(value: 74),
-            batteryLevelReportedObservedAt: .init(4900),
-            pwm: .init(permille: 900)
+            batteryLevelReportedObservedAt: .init(4900)
         )
         frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: true, vehicleKind: .unknown)
         XCTAssertEqual(frame.rideMode, .unavailable)
