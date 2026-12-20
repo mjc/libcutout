@@ -122,10 +122,10 @@ use cutout_core::{
     DiscoveryElectricUnicycleModel as CoreDiscoveryElectricUnicycleModel,
     DiscoveryManufacturerDataSummary as CoreDiscoveryManufacturerDataSummary,
     DiscoveryObservation as CoreDiscoveryObservation, DistanceReadingDto,
-    DutyCycle as CoreDutyCycle, DutyCycleReadingDto, FaultCode, FaultCodeDto,
-    FaultHistoryAvailability, FaultHistoryAvailabilityDto, FaultHistoryEntry, FaultHistoryEntryDto,
-    FaultHistoryReadback, FaultHistoryReadbackDto, FootpadContactStateDto, FootpadTelemetryDto,
-    GattChannel, GattFingerprint, GattRoles, IgnoredNotificationEvidenceDto,
+    DutyCycle as CoreDutyCycle, DutyCycleReadingDto, EbikeAssistLevelReadingDto, FaultCode,
+    FaultCodeDto, FaultHistoryAvailability, FaultHistoryAvailabilityDto, FaultHistoryEntry,
+    FaultHistoryEntryDto, FaultHistoryReadback, FaultHistoryReadbackDto, FootpadContactStateDto,
+    FootpadTelemetryDto, GattChannel, GattFingerprint, GattRoles, IgnoredNotificationEvidenceDto,
     IgnoredNotificationReasonDto, Measured, ModelRegistryEntry, MonotonicMillisDto,
     MonotonicTimestamp, NotificationByteLenDto, NotificationEvidenceDto,
     NotificationIngestOutcomeDto, ParserDiagnosticCountDto, ParserDiagnosticsDto,
@@ -5613,6 +5613,16 @@ pub struct MobileTelemetrySnapshotDto {
 
     /// Protocol-decoded controller operating mode.
     pub vesc_operating_mode: Option<MobileVescRideOperatingModeDto>,
+
+    /// E-bike assist level reported by the active vehicle protocol.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ebike_assist_level: Option<EbikeAssistLevelReading>,
+
+    /// Monotonic observation time of the retained e-bike assist level.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ebike_assist_level_observed_at_ms: Option<MobileMonotonicMillisDto>,
 
     /// Protocol-decoded VESC ride warning, when the active protocol reports one.
     pub vesc_warning: Option<MobileVescRideWarningDto>,
@@ -14426,6 +14436,13 @@ mobile_quantity!(
     "Battery level reading."
 );
 mobile_quantity!(
+    EbikeAssistLevel,
+    EbikeAssistLevelReading,
+    u8,
+    "E-bike assist level as reported by the vehicle.",
+    "Reported e-bike assist level with provenance."
+);
+mobile_quantity!(
     VoltageDelta,
     VoltageDeltaReading,
     i32,
@@ -16257,6 +16274,11 @@ mobile_quantity_from_reading!(TemperatureReadingDto, Temperature, TemperatureRea
 mobile_quantity_from_reading!(DistanceReadingDto, Distance, DistanceReading);
 mobile_quantity_from_reading!(AngleReadingDto, Angle, AngleReading);
 mobile_quantity_from_reading!(BatteryLevelReadingDto, BatteryLevel, BatteryLevelReading);
+mobile_quantity_from_reading!(
+    EbikeAssistLevelReadingDto,
+    EbikeAssistLevel,
+    EbikeAssistLevelReading
+);
 
 fn highest_battery_temperature(
     temperature: Option<TemperatureReadingDto>,
@@ -16731,6 +16753,10 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
             configured_vesc_drivetrains: Vec::new(),
             operating_state,
             vesc_operating_mode: snapshot.operating_mode.map(Into::into),
+            ebike_assist_level: snapshot.ebike_assist_level.map(Into::into),
+            ebike_assist_level_observed_at_ms: snapshot
+                .ebike_assist_level_observed_at_ms
+                .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             vesc_warning: snapshot.ride_warning.map(Into::into),
             vesc_stop_reason: snapshot.ride_stop_reason.map(Into::into),
             voltage: snapshot.voltage.map(Into::into),
@@ -21686,6 +21712,9 @@ mod tests {
         snapshot.apply_delta(delta);
         let mut delta = cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(450));
         delta.battery_level_reported = Some(Measured::reported(CoreBatteryLevel::from_percent(72)));
+        delta.ebike_assist_level = Some(Measured::reported(
+            cutout_core::EbikeAssistLevel::from_level(3),
+        ));
         snapshot.apply_delta(delta);
         snapshot.apply_delta(cutout_core::TelemetryDelta::empty(MonotonicTimestamp::new(
             500,
@@ -21701,6 +21730,25 @@ mod tests {
             mobile.battery_level_estimated_observed_at_ms,
             Some(MobileMonotonicMillisDto { milliseconds: 400 })
         );
+        assert_eq!(
+            mobile.ebike_assist_level,
+            Some(EbikeAssistLevelReading {
+                value: EbikeAssistLevel { value: 3 },
+                source: MobileValueSourceDto::Reported,
+                quality: MobileValueQualityDto::Known,
+                verification: MobileVerificationStatusDto::HardwareVerified,
+            })
+        );
+        assert_eq!(
+            mobile.ebike_assist_level_observed_at_ms,
+            Some(MobileMonotonicMillisDto { milliseconds: 450 })
+        );
+
+        let replacement = MobileTelemetrySnapshotDto::from(TelemetrySnapshotDto::from(
+            cutout_core::TelemetrySnapshot::default(),
+        ));
+        assert_eq!(replacement.ebike_assist_level, None);
+        assert_eq!(replacement.ebike_assist_level_observed_at_ms, None);
     }
 
     const fn ms(value: u64) -> MobileMonotonicMillisDto {

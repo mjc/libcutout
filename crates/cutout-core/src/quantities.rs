@@ -1879,6 +1879,27 @@ impl QuantityDisplayValue for BatteryLevel {
     }
 }
 
+/// E-bike assist level exactly as reported by a vehicle protocol.
+///
+/// Protocols may use different scales. This type preserves the reported byte and does not imply
+/// a maximum assist level.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub struct EbikeAssistLevel(u8);
+
+impl EbikeAssistLevel {
+    /// Creates an assist level from the protocol-reported value.
+    #[must_use]
+    pub const fn from_level(level: u8) -> Self {
+        Self(level)
+    }
+
+    /// Returns the protocol-reported assist level.
+    #[must_use]
+    pub const fn as_level(self) -> u8 {
+        self.0
+    }
+}
+
 /// Radio signal strength stored in dBm.
 pub type SignalStrength = Quantity<SignalPower, DecibelMilliwatt, i16>;
 

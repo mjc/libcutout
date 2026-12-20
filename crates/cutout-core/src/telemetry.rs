@@ -1,8 +1,8 @@
 use super::{
     Angle, ArrayVec, BatteryCurrent, BatteryLevel, BatteryPagePayload, BmsCellIndex,
-    BmsObservationIndex, BmsPackIndex, CommandKind, Distance, DutyCycle, FirmwareInfo, Measured,
-    MonotonicTimestamp, PhaseCurrent, Power, RawFieldValue, RawFloatFieldValue, Speed, Temperature,
-    ValueQuality, ValueSource, VerificationStatus, Voltage,
+    BmsObservationIndex, BmsPackIndex, CommandKind, Distance, DutyCycle, EbikeAssistLevel,
+    FirmwareInfo, Measured, MonotonicTimestamp, PhaseCurrent, Power, RawFieldValue,
+    RawFloatFieldValue, Speed, Temperature, ValueQuality, ValueSource, VerificationStatus, Voltage,
 };
 
 /// Charging state from explicit protocol evidence or bounded electrical inference.
@@ -878,6 +878,9 @@ pub struct TelemetryDelta {
     /// Controller operating mode decoded from protocol-specific status fields.
     pub operating_mode: Option<RideOperatingMode>,
 
+    /// E-bike assist level freshly reported by a protocol.
+    pub ebike_assist_level: Option<Measured<EbikeAssistLevel>>,
+
     /// Ride warning decoded from a protocol-owned status field.
     pub ride_warning: Option<RideWarning>,
 
@@ -942,6 +945,7 @@ impl TelemetryDelta {
             charge_mode: None,
             operating_state: None,
             operating_mode: None,
+            ebike_assist_level: None,
             ride_warning: None,
             ride_stop_reason: None,
             motor_current: None,
@@ -1061,7 +1065,7 @@ pub struct FootpadTelemetry {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[doc(hidden)]
 pub struct TelemetryObservationTimestamps {
-    values: [MonotonicTimestamp; 9],
+    values: [MonotonicTimestamp; 10],
     present: u16,
 }
 
@@ -1077,6 +1081,7 @@ pub(crate) enum TelemetryObservationClock {
     FootpadContact,
     FootpadAdc1,
     FootpadAdc2,
+    EbikeAssistLevel,
 }
 
 impl TelemetryObservationTimestamps {
@@ -1142,6 +1147,9 @@ pub struct TelemetrySnapshot {
 
     /// Latest known controller operating mode.
     pub operating_mode: Option<RideOperatingMode>,
+
+    /// Latest e-bike assist level reported by the active protocol.
+    pub ebike_assist_level: Option<Measured<EbikeAssistLevel>>,
 
     /// Latest protocol-decoded ride warning.
     pub ride_warning: Option<RideWarning>,
@@ -1244,6 +1252,13 @@ impl TelemetrySnapshot {
             .get(TelemetryObservationClock::BatteryLevelEstimated)
     }
 
+    /// Timestamp of the delta that last supplied the e-bike assist level.
+    #[must_use]
+    pub const fn ebike_assist_level_observed_at_ms(self) -> Option<MonotonicTimestamp> {
+        self.observation_timestamps
+            .get(TelemetryObservationClock::EbikeAssistLevel)
+    }
+
     /// Timestamp of the delta that last supplied a footpad contact observation.
     #[must_use]
     pub const fn footpad_contact_observed_at_ms(self) -> Option<MonotonicTimestamp> {
@@ -1307,6 +1322,13 @@ impl TelemetrySnapshot {
         }
         if delta.operating_mode.is_some() {
             self.operating_mode = delta.operating_mode;
+        }
+        if delta.ebike_assist_level.is_some() {
+            self.ebike_assist_level = delta.ebike_assist_level;
+            self.observation_timestamps.set(
+                TelemetryObservationClock::EbikeAssistLevel,
+                Some(delta.at_ms),
+            );
         }
         if delta.ride_warning.is_some() {
             self.ride_warning = delta.ride_warning;

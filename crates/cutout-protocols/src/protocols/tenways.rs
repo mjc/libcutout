@@ -10,8 +10,8 @@
 
 use arrayvec::ArrayVec;
 use cutout_core::{
-    BatteryLevel, Capabilities, DeviceEvent, Distance, GattChannel, MonotonicTimestamp,
-    SessionOutput, Speed, TelemetryDelta, VehicleKind,
+    BatteryLevel, Capabilities, DeviceEvent, Distance, EbikeAssistLevel, GattChannel,
+    MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, VehicleKind,
 };
 
 use crate::NotificationBufferState;
@@ -280,6 +280,9 @@ impl ReadOnlyProtocolCodec for TenwaysCodec {
             let mut delta = TelemetryDelta::empty(monotonic_ms);
             delta.battery_level_reported = t.battery_level.map(source_verified);
             delta.speed = Some(source_verified(t.speed));
+            delta.ebike_assist_level = Some(source_verified(EbikeAssistLevel::from_level(
+                t.assist_level,
+            )));
             delta.trip_distance = Some(source_verified(t.trip_distance));
             delta.distance = Some(source_verified(t.odometer));
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
@@ -328,6 +331,12 @@ mod tests {
         assert_eq!(
             delta.distance.map(|d| d.value.as_millimetres()),
             Some(432_100_000)
+        );
+        assert_eq!(
+            delta
+                .ebike_assist_level
+                .map(|reading| reading.value.as_level()),
+            Some(2)
         );
     }
 }

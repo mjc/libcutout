@@ -11,9 +11,9 @@
 
 use arrayvec::ArrayString;
 use cutout_core::{
-    BatteryLevel, Capabilities, CommandKind, DeviceEvent, Distance, FirmwareInfo, GattChannel,
-    Measured, MonotonicTimestamp, ReadOnlyResponse, SessionOutput, Speed, TelemetryDelta,
-    TransportAction, VehicleKind, Voltage, WriteMode, WritePayload,
+    BatteryLevel, Capabilities, CommandKind, DeviceEvent, Distance, EbikeAssistLevel, FirmwareInfo,
+    GattChannel, Measured, MonotonicTimestamp, ReadOnlyResponse, SessionOutput, Speed,
+    TelemetryDelta, TransportAction, VehicleKind, Voltage, WriteMode, WritePayload,
 };
 
 use crate::gatt::bluetooth_base_uuid;
@@ -280,6 +280,9 @@ impl ReadOnlyProtocolCodec for MahleCodec {
         delta.battery_level_reported = Some(source_verified(t.battery_level));
         delta.voltage = t.voltage.map(source_verified);
         delta.speed = Some(source_verified(t.speed));
+        delta.ebike_assist_level = Some(source_verified(EbikeAssistLevel::from_level(
+            t.assist_level,
+        )));
         delta.distance = Some(source_verified(t.odometer));
         output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
     }
@@ -343,6 +346,13 @@ mod tests {
             Some(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
                 ReadOnlyResponse::Firmware(fw)
             ))) if fw.protocol_version.map(|v| v.value) == Some(200)
+        ));
+        assert!(matches!(
+            out.get(1),
+            Some(SessionOutput::Event(DeviceEvent::Telemetry(delta)))
+                if delta.at_ms == MonotonicTimestamp::new(30)
+                    && delta.ebike_assist_level
+                        .map(|reading| reading.value.as_level()) == Some(2)
         ));
         assert!(decode_telemetry(&MahleProtocolVersion::V200, &[0_u8; 19]).is_none());
 

@@ -12,8 +12,8 @@
 
 use arrayvec::ArrayVec;
 use cutout_core::{
-    BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, GattChannel, MonotonicTimestamp,
-    SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind, Voltage,
+    BatteryCurrent, BatteryLevel, Capabilities, DeviceEvent, EbikeAssistLevel, GattChannel,
+    MonotonicTimestamp, SessionOutput, Speed, TelemetryDelta, Temperature, VehicleKind, Voltage,
 };
 
 use crate::NotificationBufferState;
@@ -321,8 +321,13 @@ impl ReadOnlyProtocolCodec for FiidoCodec {
                     delta.battery_level_reported = battery_level.map(source_verified);
                     delta.battery_temperature = Some(source_verified(battery_temperature));
                 }
-                FiidoMessage::RideStatus { speed, .. } => {
+                FiidoMessage::RideStatus {
+                    speed,
+                    assist_level,
+                } => {
                     delta.speed = Some(source_verified(speed));
+                    delta.ebike_assist_level =
+                        Some(source_verified(EbikeAssistLevel::from_level(assist_level)));
                 }
             }
             output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
@@ -335,6 +340,42 @@ mod tests {
     use super::*;
     use crate::gatt::{SHARED_FFE0_SERVICE_CHANNEL, SHARED_FFE1_DATA_CHANNEL};
     use crate::test_support::assert_streaming_codec_matrix;
+
+    #[test]
+    fn fiido_ride_status_emits_the_reported_assist_level_in_telemetry() {
+        let mut payload = ArrayVec::new();
+        payload
+            .try_extend_from_slice(&237_u16.to_be_bytes())
+            .expect("fits");
+        payload.try_push(7).expect("fits");
+        let frame = FiidoRxFrame {
+            addr: 0x02,
+            payload,
+        }
+        .encode_rx()
+        .expect("encode fiido ride status");
+        let mut codec = FiidoCodec::default();
+        let mut output = Vec::new();
+
+        codec.ingest_notification(
+            FIIDO_ADULT_NOTIFY_CHANNEL,
+            Some(FIIDO_ADULT_SERVICE_CHANNEL),
+            &frame,
+            MonotonicTimestamp::new(77),
+            &mut output,
+        );
+
+        let Some(SessionOutput::Event(DeviceEvent::Telemetry(delta))) = output.first() else {
+            panic!("expected Fiido ride telemetry delta");
+        };
+        assert_eq!(delta.at_ms, MonotonicTimestamp::new(77));
+        assert_eq!(
+            delta
+                .ebike_assist_level
+                .map(|reading| reading.value.as_level()),
+            Some(7)
+        );
+    }
 
     #[test]
     fn fiido_passes_streaming_matrix_and_rejects_bluetooth_base_ffe0_and_tx_polls() {

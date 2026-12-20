@@ -2,13 +2,14 @@ use super::crate_name;
 use crate::round_div_i32;
 use crate::{
     Angle, BatteryCurrent, BatteryLevel, Capacity, CellVoltage, ControlRefusalReason, Current,
-    DeviceCommand, DeviceEvent, Distance, Duration, DutyCycle, Energy, FootpadAdcReading,
-    FootpadContactObservation, FootpadContactState, FootpadTelemetry, FootpadTelemetryPatch,
-    GattChannel, LightState, LinkInfo, Measured, MonotonicTimestamp, ParallelCount, PeakCurrent,
-    PhaseCurrent, Power, ProtocolSession, SETTING_WRITE_CONFIRMATION_TIMEOUT, SeriesCount,
-    SessionInput, SessionOutput, SettingState, Speed, TelemetryDelta, TelemetryDeltaDto,
-    TelemetryFieldUpdate, TelemetrySnapshot, Temperature, TransportAction, UnsupportedReason,
-    ValueQuality, ValueSource, VerificationStatus, Voltage, WriteMode, WritePayload,
+    DeviceCommand, DeviceEvent, Distance, Duration, DutyCycle, EbikeAssistLevel, Energy,
+    FootpadAdcReading, FootpadContactObservation, FootpadContactState, FootpadTelemetry,
+    FootpadTelemetryPatch, GattChannel, LightState, LinkInfo, Measured, MonotonicTimestamp,
+    ParallelCount, PeakCurrent, PhaseCurrent, Power, ProtocolSession,
+    SETTING_WRITE_CONFIRMATION_TIMEOUT, SeriesCount, SessionInput, SessionOutput, SettingState,
+    Speed, TelemetryDelta, TelemetryDeltaDto, TelemetryFieldUpdate, TelemetrySnapshot, Temperature,
+    TransportAction, UnsupportedReason, ValueQuality, ValueSource, VerificationStatus, Voltage,
+    WriteMode, WritePayload,
 };
 use core::mem::size_of;
 use proptest::prelude::*;
@@ -365,11 +366,11 @@ fn parser_hot_path_types_remain_small() {
     assert!(size_of::<crate::NotificationEvidence>() <= 64);
     assert!(size_of::<crate::PayloadClassifier>() <= 4);
     assert!(size_of::<crate::ReservedPayloadEvidence>() <= 64);
-    assert!(size_of::<crate::TelemetryObservationTimestamps>() <= 80);
-    // Nine observation clocks cost 80 bytes after packing, versus 144 bytes as independent
-    // `Option<MonotonicTimestamp>` fields. The three independent footpad clocks add 24 bytes to
-    // the prior packed snapshot budget without expanding each timestamp to an optional field.
-    assert!(size_of::<TelemetrySnapshot>() <= 336);
+    assert!(size_of::<crate::TelemetryObservationTimestamps>() <= 88);
+    // Ten observation clocks cost 88 bytes after packing, versus 160 bytes as independent
+    // `Option<MonotonicTimestamp>` fields. The e-bike assist clock adds eight bytes while keeping
+    // observation age separate from the latest delta timestamp.
+    assert!(size_of::<TelemetrySnapshot>() <= 352);
     assert!(size_of::<crate::CaptureRecord>() <= 48);
     assert!(size_of::<crate::HostSession<EchoSession>>() <= 376);
 }
@@ -934,6 +935,7 @@ fn telemetry_delta_updates_only_present_fields() {
         ))),
         voltage: Some(Measured::reported(Voltage::from_millivolts(81_000))),
         battery_current: Some(Measured::reported(BatteryCurrent::current_in(2_000))),
+        ebike_assist_level: Some(Measured::reported(EbikeAssistLevel::from_level(4))),
         ..TelemetryDelta::empty(ms(100))
     };
     let second = TelemetryDelta {
@@ -958,9 +960,26 @@ fn telemetry_delta_updates_only_present_fields() {
         Some(Measured::reported(Voltage::from_millivolts(81_000)))
     );
     assert_eq!(
+        snapshot.ebike_assist_level,
+        Some(Measured::reported(EbikeAssistLevel::from_level(4)))
+    );
+    assert_eq!(snapshot.ebike_assist_level_observed_at_ms(), Some(ms(100)));
+    assert_eq!(
         snapshot.motor_temperature,
         Some(Measured::reported(Temperature::from_millicelsius(42_500)))
     );
+
+    snapshot.apply_delta(TelemetryDelta {
+        ebike_assist_level: Some(Measured::reported(EbikeAssistLevel::from_level(6))),
+        ..TelemetryDelta::empty(ms(180))
+    });
+    snapshot.apply_delta(TelemetryDelta::empty(ms(200)));
+
+    assert_eq!(
+        snapshot.ebike_assist_level,
+        Some(Measured::reported(EbikeAssistLevel::from_level(6)))
+    );
+    assert_eq!(snapshot.ebike_assist_level_observed_at_ms(), Some(ms(180)));
 }
 
 #[test]

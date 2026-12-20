@@ -1186,6 +1186,38 @@ mod tests {
     }
 
     #[test]
+    fn replacement_session_starts_without_retained_ebike_assist_level() {
+        let mut previous = CutoutSessionState::default();
+        previous
+            .telemetry
+            .current
+            .apply_delta(crate::TelemetryDelta {
+                ebike_assist_level: Some(crate::Measured::reported(
+                    crate::EbikeAssistLevel::from_level(3),
+                )),
+                ..crate::TelemetryDelta::empty(crate::MonotonicTimestamp::new(90))
+            });
+        assert_eq!(
+            previous
+                .telemetry
+                .current
+                .ebike_assist_level_observed_at_ms(),
+            Some(crate::MonotonicTimestamp::new(90))
+        );
+
+        let replacement = CutoutSessionState::default();
+
+        assert_eq!(replacement.telemetry.current.ebike_assist_level, None);
+        assert_eq!(
+            replacement
+                .telemetry
+                .current
+                .ebike_assist_level_observed_at_ms(),
+            None
+        );
+    }
+
+    #[test]
     fn link_probe_reset_preserves_confirmed_identity() {
         let mut state = CutoutSessionState::default();
         state.identity.protocol_family = Some(ProtocolFamily::VeteranLeaperkimNosfet);

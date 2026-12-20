@@ -4,17 +4,17 @@ use crate::{
     BmsCellIndex, BmsObservationIndex, BmsPackCurrents, BmsPackIndex, ChargeMode, CommandKind,
     ControlRefusal, ControlRefusalReason, DeviceActionId, DeviceActionRequest, DeviceActionStep,
     DeviceCommand, DeviceEvent, DeviceSettingValue, DiagnosticDetail, DiagnosticError,
-    DiagnosticErrorKind, DiagnosticReadback, DiagnosticSeverity, Distance, DutyCycle, FaultCode,
-    FaultHistoryAvailability, FaultHistoryEntry, FaultHistoryReadback, FirmwareInfo,
-    FootpadAdcReading, FootpadContactObservation, FootpadContactState, FootpadTelemetry,
-    FootpadTelemetryPatch, IgnoredNotificationEvidence, IgnoredNotificationReason, LightState,
-    Measured, MonotonicTimestamp, NotificationByteLen, NotificationEvidence,
-    NotificationIngestOutcome, ParserDiagnosticCount, ParserDiagnostics, ParserDroppedBytes,
-    ParserError, ParserFrameLen, ParserGapEvidence, PayloadBodyLen, PedalMode, PhaseCurrent, Power,
-    PowerMeasurementDomain, ProtocolFamily, ProtocolId, ProtocolTag, RawFieldValue,
-    RawTelemetryReadback, ReadOnlyResponse, ReservedPayloadEvidence, RideOperatingMode,
-    RideOperatingState, RideStopReason, RideWarning, RollAngle, SafetyClass, SemanticEventCount,
-    SessionInput, SessionOutput, SettingId, SettingsEntry, SettingsReadback,
+    DiagnosticErrorKind, DiagnosticReadback, DiagnosticSeverity, Distance, DutyCycle,
+    EbikeAssistLevel, FaultCode, FaultHistoryAvailability, FaultHistoryEntry, FaultHistoryReadback,
+    FirmwareInfo, FootpadAdcReading, FootpadContactObservation, FootpadContactState,
+    FootpadTelemetry, FootpadTelemetryPatch, IgnoredNotificationEvidence,
+    IgnoredNotificationReason, LightState, Measured, MonotonicTimestamp, NotificationByteLen,
+    NotificationEvidence, NotificationIngestOutcome, ParserDiagnosticCount, ParserDiagnostics,
+    ParserDroppedBytes, ParserError, ParserFrameLen, ParserGapEvidence, PayloadBodyLen, PedalMode,
+    PhaseCurrent, Power, PowerMeasurementDomain, ProtocolFamily, ProtocolId, ProtocolTag,
+    RawFieldValue, RawTelemetryReadback, ReadOnlyResponse, ReservedPayloadEvidence,
+    RideOperatingMode, RideOperatingState, RideStopReason, RideWarning, RollAngle, SafetyClass,
+    SemanticEventCount, SessionInput, SessionOutput, SettingId, SettingsEntry, SettingsReadback,
     SettingsReadbackAvailability, Speed, SpeedAlarmMode, TelemetryDelta, TelemetryObservationClock,
     TelemetryObservationTimestamps, TelemetrySnapshot, Temperature, TransportAction,
     TransportOperationId, TransportWriteLimit, ValueQuality, ValueSource, VerificationStatus,
@@ -2060,6 +2060,13 @@ measured_reading_dto!(
     "UniFFI-ready battery level reading with provenance."
 );
 measured_reading_dto!(
+    EbikeAssistLevelReadingDto,
+    EbikeAssistLevel,
+    u8,
+    EbikeAssistLevel::as_level,
+    "UniFFI-ready reported e-bike assist level with provenance."
+);
+measured_reading_dto!(
     DutyCycleReadingDto,
     DutyCycle,
     i16,
@@ -2148,6 +2155,11 @@ measured_reading_from_dto!(
     BatteryLevelReadingDto,
     BatteryLevel,
     BatteryLevel::from_percent
+);
+measured_reading_from_dto!(
+    EbikeAssistLevelReadingDto,
+    EbikeAssistLevel,
+    EbikeAssistLevel::from_level
 );
 measured_reading_from_dto!(DutyCycleReadingDto, DutyCycle, DutyCycle::from_permille);
 
@@ -3409,6 +3421,9 @@ pub struct TelemetryDeltaDto {
     /// Controller operating mode decoded from protocol-specific status fields.
     pub operating_mode: Option<RideOperatingModeDto>,
 
+    /// E-bike assist level reported in this telemetry observation.
+    pub ebike_assist_level: Option<EbikeAssistLevelReadingDto>,
+
     /// Motor/phase current in milliamps.
     pub motor_current: Option<PhaseCurrentReadingDto>,
 
@@ -3473,6 +3488,7 @@ impl From<TelemetryDelta> for TelemetryDeltaDto {
             charge_mode: delta.charge_mode.map(Into::into),
             operating_state: delta.operating_state.map(Into::into),
             operating_mode: delta.operating_mode.map(Into::into),
+            ebike_assist_level: delta.ebike_assist_level.map(Into::into),
             motor_current: delta.motor_current.map(Into::into),
             power: delta.power.map(Into::into),
             power_domain: delta.power_domain,
@@ -3698,6 +3714,12 @@ pub struct TelemetrySnapshotDto {
     /// Controller operating mode decoded from protocol-specific status fields.
     pub operating_mode: Option<RideOperatingModeDto>,
 
+    /// Latest reported e-bike assist level.
+    pub ebike_assist_level: Option<EbikeAssistLevelReadingDto>,
+
+    /// Observation time of the retained e-bike assist level.
+    pub ebike_assist_level_observed_at_ms: Option<MonotonicMillisDto>,
+
     /// Protocol-decoded ride warning.
     pub ride_warning: Option<RideWarningDto>,
 
@@ -3798,6 +3820,10 @@ impl From<TelemetrySnapshot> for TelemetrySnapshotDto {
             charge_mode: snapshot.charge_mode.map(Into::into),
             operating_state: snapshot.operating_state.map(Into::into),
             operating_mode: snapshot.operating_mode.map(Into::into),
+            ebike_assist_level: snapshot.ebike_assist_level.map(Into::into),
+            ebike_assist_level_observed_at_ms: snapshot
+                .ebike_assist_level_observed_at_ms()
+                .map(MonotonicMillisDto::from_core),
             ride_warning: snapshot.ride_warning.map(Into::into),
             ride_stop_reason: snapshot.ride_stop_reason.map(Into::into),
             motor_current: snapshot.motor_current.map(Into::into),
@@ -3879,6 +3905,11 @@ impl From<TelemetrySnapshotDto> for TelemetrySnapshot {
                 .map(MonotonicMillisDto::into_core),
         );
         observation_timestamps.set(
+            TelemetryObservationClock::EbikeAssistLevel,
+            dto.ebike_assist_level_observed_at_ms
+                .map(MonotonicMillisDto::into_core),
+        );
+        observation_timestamps.set(
             TelemetryObservationClock::FootpadContact,
             dto.footpad_contact_observed_at_ms
                 .map(MonotonicMillisDto::into_core),
@@ -3910,6 +3941,7 @@ impl From<TelemetrySnapshotDto> for TelemetrySnapshot {
             charge_mode: dto.charge_mode.map(Into::into),
             operating_state: dto.operating_state.map(Into::into),
             operating_mode: dto.operating_mode.map(Into::into),
+            ebike_assist_level: dto.ebike_assist_level.map(Into::into),
             ride_warning: dto.ride_warning.map(Into::into),
             ride_stop_reason: dto.ride_stop_reason.map(Into::into),
             motor_current: dto.motor_current.map(Into::into),
@@ -4513,6 +4545,10 @@ mod tests {
             TelemetryObservationClock::BatteryLevelEstimated,
             Some(MonotonicTimestamp::new(46)),
         );
+        observation_timestamps.set(
+            TelemetryObservationClock::EbikeAssistLevel,
+            Some(MonotonicTimestamp::new(42)),
+        );
         TelemetrySnapshot {
             at_ms: Some(MonotonicTimestamp::new(42)),
             speed_observed_at_ms: Some(MonotonicTimestamp::new(42)),
@@ -4527,6 +4563,7 @@ mod tests {
             charge_mode: Some(Measured::reported(ChargeMode::Charging)),
             operating_state: Some(RideOperatingState::Charging),
             operating_mode: Some(RideOperatingMode::Darkride),
+            ebike_assist_level: Some(Measured::reported(EbikeAssistLevel::from_level(4))),
             ride_warning: Some(RideWarning::DutyPushback),
             ride_stop_reason: Some(RideStopReason::Pitch),
             motor_current: Some(Measured::reported(PhaseCurrent::from_milliamps(-1_500))),
@@ -4571,6 +4608,8 @@ mod tests {
         assert_eq!(dto.battery_temperature_observed_at_ms, Some(ms(44)));
         assert_eq!(dto.battery_level_reported_observed_at_ms, Some(ms(45)));
         assert_eq!(dto.battery_level_estimated_observed_at_ms, Some(ms(46)));
+        assert_eq!(dto.ebike_assist_level_observed_at_ms, Some(ms(42)));
+        assert_eq!(dto.ebike_assist_level.expect("assist level").value, 4);
         assert_eq!(dto.speed.expect("speed").value, 1_200);
         assert_eq!(dto.voltage.expect("voltage").value, 84_000);
         assert_eq!(
@@ -4613,5 +4652,21 @@ mod tests {
         );
         assert_eq!(dto.battery_level_estimated.expect("level").value, 80);
         assert_eq!(TelemetrySnapshot::from(dto), snapshot);
+    }
+
+    #[test]
+    fn telemetry_delta_dto_exposes_only_the_reported_assist_level_observation() {
+        let at_ms = ms(72);
+        let dto = TelemetryDeltaDto::from(TelemetryDelta {
+            ebike_assist_level: Some(Measured::reported(EbikeAssistLevel::from_level(5))),
+            ..TelemetryDelta::empty(at_ms)
+        });
+
+        assert_eq!(dto.at_ms, MonotonicMillisDto::from_core(at_ms));
+        assert_eq!(dto.ebike_assist_level.expect("assist level").value, 5);
+        assert_eq!(
+            TelemetryDeltaDto::from(TelemetryDelta::empty(ms(73))).ebike_assist_level,
+            None
+        );
     }
 }
