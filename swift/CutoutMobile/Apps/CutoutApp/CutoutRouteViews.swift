@@ -1006,6 +1006,23 @@ struct VescRideRouteView: View {
     var isPreview: Bool = false
     @State private var showsVehicleKindChoice = false
 
+    private var previewSafeDrivetrainEditor: (() -> VescDrivetrainEditor?)? {
+        isPreview ? nil : model.makeVescDrivetrainEditor
+    }
+
+    private var previewSafeConnectionToken: (@MainActor () -> ConnectionAttemptToken?)? {
+        guard !isPreview else { return nil }
+        return {
+            model.device.editableVehicleKindToken
+                ?? model.device.deviceSessionSnapshot?.connection.token
+        }
+    }
+
+    private var previewSafeVehicleSelection: (@MainActor (VehicleKind, ConnectionAttemptToken) async throws -> Void)? {
+        guard !isPreview else { return nil }
+        return { kind, token in try await model.selectVehicleKind(kind, token: token) }
+    }
+
     private func rideSnapshot(at now: MonotonicMilliseconds) -> VescRideSnapshot? {
         #if DEBUG && targetEnvironment(simulator)
             if let fixture = CutoutUITestSecondaryRideFixture.vescRideSnapshot(at: now) { return fixture }
@@ -1138,19 +1155,10 @@ struct VescRideRouteView: View {
                             connectionStatusText: model.device.connectionStatusText,
                             classificationRequirement: identity?.classificationRequirement,
                             disconnect: !isPreview && showsOwnHeaderDisconnect ? disconnect : nil,
-                            makeDrivetrainEditor: isPreview ? nil : model.makeVescDrivetrainEditor,
+                            makeDrivetrainEditor: previewSafeDrivetrainEditor,
                             allowsVehicleKindEdit: !isPreview && model.device.editableVehicleKindToken != nil,
-                            currentConnectionToken: isPreview
-                                ? nil
-                                : {
-                                    model.device.editableVehicleKindToken
-                                        ?? model.device.deviceSessionSnapshot?.connection.token
-                                },
-                            onSelectVehicleKind: isPreview
-                                ? nil
-                                : { kind, token in
-                                    try await model.selectVehicleKind(kind, token: token)
-                                },
+                            currentConnectionToken: previewSafeConnectionToken,
+                            onSelectVehicleKind: previewSafeVehicleSelection,
                             phoneDrive: isPreview ? nil : model.phoneDrive,
                             telemetry: telemetry,
                             bmsSnapshot: model.bmsSnapshot,
