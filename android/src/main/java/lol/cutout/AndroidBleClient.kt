@@ -20,6 +20,14 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.UUID
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
@@ -31,8 +39,8 @@ import uniffi.cutout_mobile_ffi.DeviceConnectionIntentDto
 import uniffi.cutout_mobile_ffi.DiscoveryCandidate
 import uniffi.cutout_mobile_ffi.MobileApplicationQueryWriteDto
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorPreferencesDto
-import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionDto
 import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileCaptureOriginDto
@@ -75,7 +83,6 @@ import uniffi.cutout_mobile_ffi.mobileDiscoverySubscriptionChannels
 import uniffi.cutout_mobile_ffi.mobilePreferredSubscriptionService
 import uniffi.cutout_mobile_ffi.mobileSubscriptionRequiresNotify
 import uniffi.cutout_mobile_ffi.protocolDetectionResponseTimeoutMs
-import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
 data class NearbyPev(val id: String, val name: String, val rssi: Int, val suggested: Boolean,
     val candidate: DiscoveryCandidate? = null, val advertisedName: String? = null,
@@ -89,7 +96,6 @@ data class BlePresentation(
     val telemetry: MobileTelemetrySnapshotDto? = null,
     val vescMotorConfiguration: MobileVescMotorConfigurationDto? = null,
     val batterySetup: MobileBatterySetupDto? = null,
-    val batteryEstimatorProjection: MobileBatteryEstimatorProjectionDto? = null,
     val batteryEstimatorPreferences: MobileBatteryEstimatorPreferencesDto? = null,
     val settings: MobileSettingsDto? = null,
     val bms: MobileBmsSnapshotDto? = null,
@@ -118,6 +124,17 @@ class AndroidBleClient(
     private val stateOwner = lazy {
         (context.applicationContext as CutoutApplication).sessionStateForNativeOwner()
     }
+    private data class BatteryEstimatorObservation(
+        val token: MobileConnectionAttemptTokenDto,
+        val callback: (MobileBatteryEstimatorProjectionSnapshotDto) -> Unit,
+        val active: AtomicBoolean = AtomicBoolean(true),
+        @Volatile var job: Job? = null,
+    )
+    private val batteryEstimatorObserverScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO.limitedParallelism(1),
+    )
+    private val batteryEstimatorObservationIds = AtomicLong()
+    private val batteryEstimatorObservations = mutableMapOf<Long, BatteryEstimatorObservation>()
     private val state by stateOwner
     private val diagnosticsOwner = lazy {
         AndroidDiagnosticCaptureClient(
@@ -159,7 +176,7 @@ class AndroidBleClient(
     private var selectionLoaded = false
     private var selectionLoadInFlight = false
     private var selectionRevision = 0L
-    private var batteryEstimatorRevision = 0L
+    private var batteryEstimatorPreferenceRevision = 0L
     private var scanCallback: ScanCallback? = null
     private var stopScanTimer: (() -> Unit)? = null
     // Callback counters are per-scan and atomic; forwarding/candidate counts belong to the owner.
@@ -199,7 +216,7 @@ class AndroidBleClient(
                 if (active != null) active.finishTransport(failed = true)
                 else view = view.copy(scanning = false, phase = NativePhase.IDLE, session = null,
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorProjection = null, batteryEstimatorPreferences = null,
+                    batteryEstimatorPreferences = null,
                     settings = null, bms = null, problem = true)
                 stopScanOnOwner()
                 publish()
@@ -239,6 +256,68 @@ class AndroidBleClient(
         additionalObservers += callback
         main.post { if (callback in additionalObservers) callback(latestPresentation) }
         return AutoCloseable { additionalObservers -= callback }
+    }
+
+    /** Observes Rust's battery-estimator projection while a verified session token is current. */
+    fun observeBatteryEstimatorProjection(
+        token: MobileConnectionAttemptTokenDto,
+        callback: (MobileBatteryEstimatorProjectionSnapshotDto) -> Unit,
+    ): AutoCloseable {
+        val id = batteryEstimatorObservationIds.incrementAndGet()
+        val observation = BatteryEstimatorObservation(token, callback)
+        val accepted = postOnOwner {
+            if (!state.connectionAttemptIsCurrent(token)) {
+                observation.active.set(false)
+                return@postOnOwner
+            }
+            batteryEstimatorObservations[id] = observation
+            observation.job = batteryEstimatorObserverScope.launch {
+                var cursor: MobileBatteryEstimatorProjectionSnapshotDto? = null
+                try {
+                    while (isActive && observation.active.get()) {
+                        val snapshot = state.observeDeviceBatteryEstimatorProjection(
+                            afterGeneration = cursor?.generation,
+                            afterSummaryRevision = cursor?.summaryRevision,
+                            afterDetailsRevision = cursor?.detailsRevision,
+                            nowMs = now(),
+                        )
+                        if (!observation.active.get() || !state.connectionAttemptIsCurrent(token)) {
+                            break
+                        }
+                        cursor = snapshot
+                        main.post {
+                            if (observation.active.get()) callback(snapshot)
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (observation.active.get()) {
+                        Log.w("CutoutBle", "Battery estimator observation ended", error)
+                    }
+                } finally {
+                    observation.active.set(false)
+                    owner.post { batteryEstimatorObservations.remove(id) }
+                }
+            }
+        }
+        if (!accepted) observation.active.set(false)
+        return AutoCloseable {
+            if (observation.active.compareAndSet(true, false)) {
+                postOnOwner {
+                    batteryEstimatorObservations.remove(id)?.job?.cancel()
+                }
+            }
+        }
+    }
+
+    private fun cancelBatteryEstimatorObservationsOnOwner(token: MobileConnectionAttemptTokenDto? = null) {
+        val cancelled = batteryEstimatorObservations.filterValues { token == null || it.token == token }
+        cancelled.forEach { (id, observation) ->
+            observation.active.set(false)
+            observation.job?.cancel()
+            batteryEstimatorObservations.remove(id)
+        }
     }
 
     fun diagnosticRecordingEnabled(completed: (Result<Boolean>) -> Unit) = postOnOwner {
@@ -393,9 +472,10 @@ class AndroidBleClient(
     }
 
     private fun startConnection(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto, recordOnly: Boolean = false) {
-        batteryEstimatorRevision += 1
+        cancelBatteryEstimatorObservationsOnOwner()
+        batteryEstimatorPreferenceRevision += 1
         view = view.copy(phase = NativePhase.CONNECTING, telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-            batteryEstimatorProjection = null, batteryEstimatorPreferences = null, settings = null, bms = null,
+            batteryEstimatorPreferences = null, settings = null, bms = null,
             session = state.deviceSessionSnapshot(), problem = false, notificationCount = 0UL)
         val next = Connection(token, device, recordOnly)
         connection = next
@@ -416,10 +496,11 @@ class AndroidBleClient(
         val existing = connection
         if (existing != null) existing.finishTransport(failed = false)
         else {
+            cancelBatteryEstimatorObservationsOnOwner()
             state.disconnectConnectionAttempt()
             view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                 telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                batteryEstimatorProjection = null, batteryEstimatorPreferences = null, settings = null, bms = null)
+                batteryEstimatorPreferences = null, settings = null, bms = null)
             publish()
         }
     }
@@ -525,6 +606,8 @@ class AndroidBleClient(
             if (closing) return@post
             closing = true
             restoreSuppressed = true
+            cancelBatteryEstimatorObservationsOnOwner()
+            batteryEstimatorObserverScope.cancel()
             pendingConnectId = null
             try {
                 cancelPendingRetryOnOwner()
@@ -643,7 +726,7 @@ class AndroidBleClient(
                 pendingRetryDevice = null
                 cancelRetryTimer?.invoke(); cancelRetryTimer = null
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), telemetry = null,
-                    vescMotorConfiguration = null, batterySetup = null, batteryEstimatorProjection = null,
+                    vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
             }
             MobileConnectionRetryDecisionDto.Rejected -> {
@@ -651,7 +734,7 @@ class AndroidBleClient(
                 pendingRetryDevice = null
                 cancelRetryTimer?.invoke(); cancelRetryTimer = null
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), telemetry = null,
-                    vescMotorConfiguration = null, batterySetup = null, batteryEstimatorProjection = null,
+                    vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
             }
         }
@@ -764,7 +847,7 @@ class AndroidBleClient(
     /** Saves per-device battery estimator preferences off the main thread and republishes on success. */
     fun saveBatteryEstimatorPreferences(
         preferences: MobileBatteryEstimatorPreferencesDto,
-        onDone: (Result<MobileBatteryEstimatorProjectionDto>) -> Unit,
+        onDone: (Result<Unit>) -> Unit,
     ) {
         val posted = postOnOwner {
             val active = connection
@@ -779,7 +862,7 @@ class AndroidBleClient(
             }
             val deviceIdentity = token.platformIdentifier
             val sessionState = state
-            val revision = ++batteryEstimatorRevision
+            val revision = ++batteryEstimatorPreferenceRevision
             val stamped = preferences.copy(
                 updatedAtMs = System.currentTimeMillis().coerceAtLeast(0L).toULong(),
             )
@@ -789,20 +872,15 @@ class AndroidBleClient(
                 val result = storage.fold(onSuccess = { it }, onFailure = { Result.failure(it) })
                 owner.post {
                     if (closed) return@post
-                    if (state.connectionAttemptIsCurrent(token) && revision == batteryEstimatorRevision) {
+                    if (state.connectionAttemptIsCurrent(token) && revision == batteryEstimatorPreferenceRevision) {
                         result.fold(
                             onSuccess = {
                                 connection?.takeIf { it.token == token }?.batteryEstimatorSyncCompleted = true
-                                val telemetry = state.connectionTelemetrySnapshot(token)
-                                val projection = state.deviceBatteryEstimatorProjection(
-                                    batteryEstimatorIsStale(telemetry, now()),
-                                )
                                 view = view.copy(
-                                    batteryEstimatorProjection = projection,
                                     batteryEstimatorPreferences = state.deviceBatteryEstimatorPreferences(),
                                 )
                                 publish()
-                                main.post { onDone(Result.success(projection)) }
+                                main.post { onDone(Result.success(Unit)) }
                                 return@post
                             },
                             onFailure = { error ->
@@ -822,21 +900,17 @@ class AndroidBleClient(
     private fun syncBatteryEstimator(token: MobileConnectionAttemptTokenDto) {
         val sessionState = state
         val deviceIdentity = token.platformIdentifier
-        val revision = ++batteryEstimatorRevision
+        val revision = ++batteryEstimatorPreferenceRevision
         (context.applicationContext as CutoutApplication).rides.withDatabase({ _ ->
             runCatching { sessionState.syncDeviceBatteryEstimatorFromDatabase(deviceIdentity) }
         }) { storage ->
             val result = storage.fold(onSuccess = { it }, onFailure = { Result.failure(it) })
             owner.post {
-                if (closed || !state.connectionAttemptIsCurrent(token) || revision != batteryEstimatorRevision) return@post
+                if (closed || !state.connectionAttemptIsCurrent(token) || revision != batteryEstimatorPreferenceRevision) return@post
                 result.fold(
                     onSuccess = {
                         connection?.takeIf { it.token == token }?.batteryEstimatorSyncCompleted = true
-                        val telemetry = state.connectionTelemetrySnapshot(token)
                         view = view.copy(
-                            batteryEstimatorProjection = state.deviceBatteryEstimatorProjection(
-                                batteryEstimatorIsStale(telemetry, now()),
-                            ),
                             batteryEstimatorPreferences = state.deviceBatteryEstimatorPreferences(),
                         )
                         publish()
@@ -847,14 +921,6 @@ class AndroidBleClient(
                 )
             }
         }
-    }
-
-    private fun batteryEstimatorIsStale(telemetry: MobileTelemetrySnapshotDto?, nowMs: ULong): Boolean {
-        if (telemetry == null) return true
-        val fallbackAt = telemetry.atMs?.milliseconds
-        val voltageAt = telemetry.voltageObservedAtMs?.milliseconds ?: fallbackAt
-        val currentAt = telemetry.batteryCurrentObservedAtMs?.milliseconds ?: fallbackAt
-        return !telemetrySampleIsFresh(voltageAt, nowMs) || !telemetrySampleIsFresh(currentAt, nowMs)
     }
 
     /** Storage runs on the existing database worker; GATT keeps its serialized callback owner. */
@@ -884,9 +950,6 @@ class AndroidBleClient(
             settings = state.settings(),
             vescMotorConfiguration = state.connectionVescMotorConfiguration(token),
             batterySetup = state.connectionBatterySetup(token),
-            batteryEstimatorProjection = if (verified) {
-                state.deviceBatteryEstimatorProjection(batteryEstimatorIsStale(telemetry, now()))
-            } else null,
             batteryEstimatorPreferences = if (verified) {
                 state.deviceBatteryEstimatorPreferences()
             } else null,
@@ -940,18 +1003,7 @@ class AndroidBleClient(
             if (listener == null && scheduledListenerGeneration != listenerGeneration.get() && additionalObservers.isEmpty()) {
                 return@after
             }
-            val activeToken = view.session?.connection?.takeIf {
-                it.readiness == MobileConnectionReadinessDto.VERIFIED
-            }?.token
-            val estimatorProjection = if (activeToken != null && stateOwner.isInitialized()) {
-                state.deviceBatteryEstimatorProjection(batteryEstimatorIsStale(view.telemetry, now()))
-            } else view.batteryEstimatorProjection
-            val estimatorPreferences = if (activeToken != null && stateOwner.isInitialized()) {
-                state.deviceBatteryEstimatorPreferences()
-            } else view.batteryEstimatorPreferences
             val owned = view.copy(
-                batteryEstimatorProjection = estimatorProjection,
-                batteryEstimatorPreferences = estimatorPreferences,
                 phoneDrive = connection?.takeIf {
                     it.token == view.session?.connection?.token && it.acceptsDrive()
                 }?.let { state.phoneDriveSnapshot() },
@@ -1019,15 +1071,13 @@ class AndroidBleClient(
                 } else view.vescMotorConfiguration
                 val batterySetup = state.connectionBatterySetup(token)
                 val verified = snapshot.connection.readiness == MobileConnectionReadinessDto.VERIFIED
+                if (!verified) cancelBatteryEstimatorObservationsOnOwner(token)
                 view = view.copy(
                     session = snapshot,
                     telemetry = telemetry,
                     settings = settings,
                     vescMotorConfiguration = motorConfiguration,
                     batterySetup = batterySetup,
-                    batteryEstimatorProjection = if (verified) {
-                        state.deviceBatteryEstimatorProjection(batteryEstimatorIsStale(telemetry, now()))
-                    } else null,
                     batteryEstimatorPreferences = if (verified) {
                         state.deviceBatteryEstimatorPreferences()
                     } else null,
@@ -1388,7 +1438,7 @@ class AndroidBleClient(
                         connection = null
                         view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                             telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                            batteryEstimatorProjection = null, batteryEstimatorPreferences = null,
+                            batteryEstimatorPreferences = null,
                             settings = null, bms = null, problem = true)
                         if (!replaced) scheduleRustRetry(retryDevice, retryToken)
                         publish()
@@ -1429,7 +1479,7 @@ class AndroidBleClient(
                         connection = null
                         view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                             telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                            batteryEstimatorProjection = null, batteryEstimatorPreferences = null,
+                            batteryEstimatorPreferences = null,
                             settings = null, bms = null, problem = true)
                         publish()
                         return@after
@@ -1531,7 +1581,7 @@ class AndroidBleClient(
                 connection = null
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorProjection = null, batteryEstimatorPreferences = null,
+                    batteryEstimatorPreferences = null,
                     settings = null, bms = null, problem = true)
                 scheduleRustRetry(device, token)
             } else {
@@ -1541,7 +1591,7 @@ class AndroidBleClient(
                 connection = null
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorProjection = null, batteryEstimatorPreferences = null,
+                    batteryEstimatorPreferences = null,
                     settings = null, bms = null, problem = failed && !replaced)
             }
             publish()
@@ -1563,6 +1613,7 @@ class AndroidBleClient(
 
         fun retire(invalidate: Boolean = true) {
             if (retired) return
+            cancelBatteryEstimatorObservationsOnOwner(token)
             queue.close()
             if (invalidate) state.disconnectConnectionAttempt()
             retired = true

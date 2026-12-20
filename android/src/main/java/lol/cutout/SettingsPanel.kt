@@ -60,7 +60,7 @@ import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorPreferencesDto
-import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
 import uniffi.cutout_mobile_ffi.mobileSettingFormatFixed
 import uniffi.cutout_mobile_ffi.mobileSettingParseFixed
@@ -89,7 +89,11 @@ class SettingsPanel(
     private val onOpenGarage: (() -> Unit)? = null,
     private val saveBatterySetup: (MobileConnectionAttemptTokenDto, MobileBatteryDraftDto, (Result<MobileBatterySetupDto>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Battery storage unavailable"))) },
     private val resetBatterySetup: (MobileConnectionAttemptTokenDto, ULong, (Result<MobileBatterySetupDto>) -> Unit) -> Unit = { _, _, done -> done(Result.failure(IllegalStateException("Battery storage unavailable"))) },
-    private val saveBatteryEstimatorPreferences: (MobileBatteryEstimatorPreferencesDto, (Result<MobileBatteryEstimatorProjectionDto>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Battery estimator storage unavailable"))) },
+    private val saveBatteryEstimatorPreferences: (MobileBatteryEstimatorPreferencesDto, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.failure(IllegalStateException("Battery estimator storage unavailable"))) },
+    private val observeBatteryEstimatorProjection: (
+        MobileConnectionAttemptTokenDto,
+        (MobileBatteryEstimatorProjectionSnapshotDto) -> Unit,
+    ) -> AutoCloseable = { _, _ -> AutoCloseable {} },
     private val onToggleRecordOnConnect: ((Boolean, (Result<Unit>) -> Unit) -> Unit)? = null,
     private val submit: (MobileConnectionAttemptTokenDto, MobileSettingIdDto, MobileSettingValueDto, () -> Unit) -> Unit,
 ) : ScrollView(context), HorizonTopInsetTarget {
@@ -244,9 +248,9 @@ class SettingsPanel(
             showCurrentRouteAndRestoreScroll()
         },
         saveEstimatorPreferences = saveBatteryEstimatorPreferences,
+        observeEstimator = observeBatteryEstimatorProjection,
     )
     private var currentBatteryToken: MobileConnectionAttemptTokenDto? = null
-    private var lastBatteryEstimatorProjection: MobileBatteryEstimatorProjectionDto? = null
     private var lastBatteryEstimatorPreferences: MobileBatteryEstimatorPreferencesDto? = null
 
     private var route: TuneRoute = TuneRoute.Root
@@ -489,13 +493,11 @@ class SettingsPanel(
         }
         currentBatteryToken = verifiedToken
         lastBatterySetup = presentation.batterySetup.takeIf { verifiedToken != null }
-        lastBatteryEstimatorProjection = presentation.batteryEstimatorProjection.takeIf { verifiedToken != null }
         lastBatteryEstimatorPreferences = presentation.batteryEstimatorPreferences.takeIf { verifiedToken != null }
         batterySetupPanel.bind(
             verifiedToken,
             lastBatterySetup,
-            lastBatteryEstimatorProjection,
-            lastBatteryEstimatorPreferences,
+            nextEstimatorPreferences = lastBatteryEstimatorPreferences,
         )
         if (pendingBatterySetupRoute && verifiedToken != null) {
             val matchesPending = pendingBatterySetupToken == verifiedToken
@@ -1078,8 +1080,7 @@ class SettingsPanel(
                 batterySetupPanel.bind(
                     currentBatteryToken,
                     lastBatterySetup,
-                    lastBatteryEstimatorProjection,
-                    lastBatteryEstimatorPreferences,
+                    nextEstimatorPreferences = lastBatteryEstimatorPreferences,
                 )
                 batterySetupPanel.openForCurrentVehicle()
                 (batterySetupPanel.parent as? ViewGroup)?.removeView(batterySetupPanel)

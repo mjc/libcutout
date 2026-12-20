@@ -186,7 +186,11 @@ impl CutoutSessionStateHandle {
             cutout_core::ConnectionRetryToken::new(token),
             MonotonicTimestamp::new(now_ms),
         );
-        admitted.map(|_| inner.session_state().connection.snapshot().into())
+        let snapshot = admitted.map(|_| inner.session_state().connection.snapshot().into());
+        if snapshot.is_some() {
+            self.signal_battery_estimator_projection_changed();
+        }
+        snapshot
     }
 
     /// Cancels only the matching timer and clears its consecutive retry budget.
@@ -210,7 +214,9 @@ impl CutoutSessionStateHandle {
     ) -> MobileConnectionAttemptSnapshotDto {
         let mut inner = self.lock_inner();
         inner.connected(&token.into());
-        inner.session_state().connection.snapshot().into()
+        let snapshot = inner.session_state().connection.snapshot().into();
+        self.signal_battery_estimator_projection_changed();
+        snapshot
     }
 
     /// Marks link loss before publishing capture availability or retrying.
@@ -220,7 +226,9 @@ impl CutoutSessionStateHandle {
     ) -> MobileConnectionAttemptSnapshotDto {
         let mut inner = self.lock_inner();
         inner.link_down(&token.into());
-        inner.session_state().connection.snapshot().into()
+        let snapshot = inner.session_state().connection.snapshot().into();
+        self.signal_battery_estimator_projection_changed();
+        snapshot
     }
 
     /// Replaces attempt and detector together, preserving discovery observations.
@@ -232,7 +240,9 @@ impl CutoutSessionStateHandle {
         self.clear_bms_snapshot();
         let mut inner = self.lock_inner();
         inner.begin_attempt(platform_identifier, MonotonicTimestamp::new(now_ms));
-        inner.session_state().connection.snapshot().into()
+        let snapshot = inner.session_state().connection.snapshot().into();
+        self.signal_battery_estimator_projection_changed();
+        snapshot
     }
 
     /// Returns readiness and identity under one lock.
@@ -411,7 +421,9 @@ impl CutoutSessionStateHandle {
     ) -> MobileConnectionAttemptSnapshotDto {
         let mut inner = self.lock_inner();
         inner.expire_attempt(&token.into(), MonotonicTimestamp::new(now_ms));
-        inner.session_state().connection.snapshot().into()
+        let snapshot = inner.session_state().connection.snapshot().into();
+        self.signal_battery_estimator_projection_changed();
+        snapshot
     }
 
     /// Invalidates before native cancellation so queued consumers reject old work.
@@ -419,7 +431,9 @@ impl CutoutSessionStateHandle {
         self.clear_bms_snapshot();
         let mut inner = self.lock_inner();
         inner.disconnect();
-        inner.session_state().connection.snapshot().into()
+        let snapshot = inner.session_state().connection.snapshot().into();
+        self.signal_battery_estimator_projection_changed();
+        snapshot
     }
 
     /// Keeps detection errors record-only and invalidates errors after verification.
@@ -429,7 +443,9 @@ impl CutoutSessionStateHandle {
     ) -> MobileConnectionAttemptSnapshotDto {
         let mut inner = self.lock_inner();
         inner.transport_failed(&token.into());
-        inner.session_state().connection.snapshot().into()
+        let snapshot = inner.session_state().connection.snapshot().into();
+        self.signal_battery_estimator_projection_changed();
+        snapshot
     }
 }
 

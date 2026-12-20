@@ -1054,6 +1054,7 @@ impl CutoutSessionStateHandle {
         let core_input = input.clone().into();
         let step = self.lock_inner().ingest(&token, &core_input);
         if let Some(step) = &step {
+            self.signal_battery_estimator_projection_changed();
             let telemetry = MobileTelemetrySnapshotDto::from(step.telemetry);
             self.apply_phone_alarm_step(&input, &telemetry, true);
         }

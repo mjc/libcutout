@@ -21,43 +21,6 @@ struct BatteryCapacitySetupView: View {
     @State private var isUpdatingEstimator = false
     @State private var isHowItWorksExpanded = false
 
-    private enum ChemistryOption: String, CaseIterable, Identifiable {
-        case unknown, liIon, liPo, liFePO4, leadAcid
-
-        var id: String { rawValue }
-
-        var titleKey: String {
-            switch self {
-            case .unknown: "battery.estimator.chemistry.unknown"
-            case .liIon: "battery.estimator.chemistry.li_ion"
-            case .liPo: "battery.estimator.chemistry.li_po"
-            case .liFePO4: "battery.estimator.chemistry.lifepo4"
-            case .leadAcid: "battery.estimator.chemistry.lead_acid"
-            }
-        }
-
-        var dtoValue: MobileBatteryEstimatorChemistryDto? {
-            switch self {
-            case .unknown: nil
-            case .liIon: .liIon
-            case .liPo: .liPo
-            case .liFePO4: .liFePo4
-            case .leadAcid: .leadAcid
-            }
-        }
-
-        static func from(_ dto: MobileBatteryEstimatorChemistryDto?) -> Self {
-            guard let dto else { return .unknown }
-            switch dto {
-            case .unknown: return .unknown
-            case .liIon: return .liIon
-            case .liPo: return .liPo
-            case .liFePo4: return .liFePO4
-            case .leadAcid: return .leadAcid
-            }
-        }
-    }
-
     private enum EntryMode: String, CaseIterable, Identifiable, Hashable {
         case variant, wattHours, ampHours
         var id: String { rawValue }
@@ -176,283 +139,8 @@ struct BatteryCapacitySetupView: View {
         "\(candidate.label) · \(candidate.wattHours) Wh"
     }
 
-    private func amberCallout(_ text: String) -> some View {
-        Text(text)
-            .font(.subheadline)
-            .foregroundStyle(RideHorizonTheme.amber)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(RideHorizonTheme.amber.opacity(0.4), lineWidth: 1)
-            )
-    }
-
     private var conflictCallout: some View {
-        amberCallout(localizedAppText("battery.setup.conflict.explanation"))
-    }
-
-    private var chemistryPickerRow: some View {
-        let selection = Binding<ChemistryOption>(
-            get: {
-                let source =
-                    isReplacing
-                    ? draftChemistry
-                    : (model.batteryEstimatorPreferences?.chemistryOverride
-                        ?? model.batteryEstimatorProjection?.eligibility.resolvedChemistry)
-                return .from(source)
-            },
-            set: { newValue in
-                if isReplacing {
-                    draftChemistry = newValue.dtoValue
-                } else {
-                    Task { @MainActor in
-                        isUpdatingEstimator = true
-                        defer { isUpdatingEstimator = false }
-                        _ = await model.setBatteryEstimatorChemistry(newValue.dtoValue)
-                    }
-                }
-            }
-        )
-        return HorizonFlatRow(title: localizedAppText("battery.estimator.chemistry.label")) {
-            EmptyView()
-        } trailing: {
-            Picker(localizedAppText("battery.estimator.chemistry.label"), selection: selection) {
-                ForEach(ChemistryOption.allCases) { option in
-                    Text(localizedAppText(option.titleKey)).tag(option)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .tint(RideHorizonTheme.peach)
-            .disabled(isSaving || isUpdatingEstimator)
-            .accessibilityLabel(localizedAppText("battery.estimator.chemistry.label"))
-            .accessibilityIdentifier("battery.estimator.chemistry")
-        }
-    }
-
-    @ViewBuilder
-    private func estimatorSection(_ projection: MobileBatteryEstimatorProjectionDto) -> some View {
-        let isEnabled = model.batteryEstimatorPreferences?.enabled ?? projection.enabled
-        let toggleBinding = Binding<Bool>(
-            get: { model.batteryEstimatorPreferences?.enabled ?? projection.enabled },
-            set: { newValue in
-                Task { @MainActor in
-                    isUpdatingEstimator = true
-                    defer { isUpdatingEstimator = false }
-                    _ = await model.setBatteryEstimatorEnabled(newValue)
-                }
-            }
-        )
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(isOn: toggleBinding) {
-                Text(localizedAppText("battery.estimator.title"))
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(RideHorizonTheme.ink)
-            }
-            .tint(RideHorizonTheme.peach)
-            .disabled(isUpdatingEstimator || isSaving)
-            .accessibilityIdentifier("battery.estimator.toggle")
-            .padding(.vertical, 4)
-
-            if let estimatorError = model.batteryEstimatorError {
-                Text(estimatorError)
-                    .font(.footnote)
-                    .foregroundStyle(RideHorizonTheme.coral)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("battery.estimator.error")
-            }
-
-            if !isEnabled {
-                Text(localizedAppText("battery.estimator.off_hint"))
-                    .font(.footnote)
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if projection.needsPackReview {
-                amberCallout(localizedAppText("battery.estimator.paused.confirm_pack"))
-            } else if projection.esrStatus == .paused {
-                amberCallout(localizedAppText("battery.estimator.paused.stale"))
-            } else {
-                estimatorSummaryCard(projection)
-
-                if projection.coulombStatus == .needsChemistry && projection.ocvStatus == .needsChemistry {
-                    VStack(alignment: .leading, spacing: 10) {
-                        estimatorPhaseRow(labelKey: "battery.estimator.phase.esr", status: projection.esrStatus)
-                        let hintKey =
-                            setup?.capacityWh != nil
-                            ? "battery.estimator.hint.choose_chemistry"
-                            : "battery.estimator.hint.choose_chemistry_and_wh"
-                        Text(localizedAppText(hintKey))
-                            .font(.footnote)
-                            .foregroundStyle(RideHorizonTheme.mutedInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        estimatorPhaseRow(labelKey: "battery.estimator.phase.esr", status: projection.esrStatus)
-                        estimatorPhaseRow(labelKey: "battery.estimator.phase.coulomb", status: projection.coulombStatus)
-                        estimatorPhaseRow(labelKey: "battery.estimator.phase.ocv", status: projection.ocvStatus)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 0) {
-                    Button {
-                        isHowItWorksExpanded.toggle()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text(localizedAppText("battery.estimator.how_it_works"))
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(RideHorizonTheme.ink)
-                            Spacer(minLength: 8)
-                            Image(systemName: isHowItWorksExpanded ? "chevron.down" : "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(RideHorizonTheme.mutedInk)
-                                .accessibilityHidden(true)
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(isHowItWorksExpanded ? "Expanded" : "Collapsed")
-
-                    if isHowItWorksExpanded {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(localizedAppText("battery.estimator.how_it_works.esr_coulomb"))
-                                .font(.footnote)
-                                .foregroundStyle(RideHorizonTheme.mutedInk)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            VStack(spacing: 0) {
-                                estimatorDetailRow(
-                                    "battery.estimator.detail.measured_voltage",
-                                    value: voltageText(projection.observedVoltageMv)
-                                )
-                                estimatorDetailRow(
-                                    "battery.estimator.detail.corrected_voltage",
-                                    value: voltageText(projection.compensatedVoltageMv)
-                                )
-                                estimatorDetailRow(
-                                    "battery.estimator.detail.reported_charge",
-                                    value: percentText(projection.reportedSocPercent)
-                                )
-                                estimatorDetailRow(
-                                    "battery.estimator.detail.sag_adjusted_charge",
-                                    value: percentText(projection.esrVoltageSocPercent)
-                                )
-                                estimatorDetailRow(
-                                    "battery.estimator.detail.counted_charge",
-                                    value: percentText(projection.coulombSocPercent)
-                                )
-                                estimatorDetailRow(
-                                    "battery.estimator.detail.remaining_energy",
-                                    value: energyWhText(projection.coulombWhRemainingMilliwattHours)
-                                )
-                            }
-
-                            Text(localizedAppText("battery.estimator.how_it_works.ocv"))
-                                .font(.footnote)
-                                .foregroundStyle(RideHorizonTheme.mutedInk)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.top, 4)
-
-                            if projection.eligibility.supportsOcvLearning {
-                                let coverage =
-                                    "\(RideUnits.permillePercentText(projection.ocvCoveragePermille))\(RideUnits.percentUnit)"
-                                let ocvValue =
-                                    projection.ocvCurveActive
-                                    ? "\(localizedAppText("battery.estimator.status.active")) · \(coverage)"
-                                    : coverage
-                                estimatorDetailRow("battery.estimator.detail.estimated_ocv", value: ocvValue)
-                            }
-                        }
-                        .padding(.top, 8)
-                        .padding(.bottom, 12)
-                    }
-
-                    RideHorizonTheme.divider
-                        .frame(height: 1)
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func estimatorSummaryCard(_ projection: MobileBatteryEstimatorProjectionDto) -> some View {
-        let reportedSoc = projection.reportedSocPercent
-        let estimatedSoc = projection.selectedSocPercent
-        if reportedSoc != nil || estimatedSoc != nil {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(localizedAppText("battery.estimator.summary.reported"))
-                        .font(.caption)
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                    Text(percentText(reportedSoc))
-                        .font(.title2.bold().monospacedDigit())
-                        .foregroundStyle(RideHorizonTheme.peach)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(localizedAppText("battery.estimator.summary.estimated"))
-                        .font(.caption)
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                    Text(percentText(estimatedSoc))
-                        .font(.title2.bold().monospacedDigit())
-                        .foregroundStyle(RideHorizonTheme.mint)
-                }
-            }
-            .padding(14)
-            .background(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0x30 / 255.0, green: 0x23 / 255.0, blue: 0x33 / 255.0),
-                        Color(red: 0x1B / 255.0, green: 0x1A / 255.0, blue: 0x2A / 255.0),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: RoundedRectangle(cornerRadius: 16)
-            )
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    private func estimatorPhaseRow(
-        labelKey: String,
-        status: MobileBatteryEstimatorSubsystemStatusDto
-    ) -> some View {
-        let isReady = Self.isReadyStatus(status)
-        return HorizonFlatRow(title: localizedAppText(labelKey)) {
-            EmptyView()
-        } trailing: {
-            HStack(spacing: 6) {
-                if isReady {
-                    Circle()
-                        .fill(RideHorizonTheme.mint)
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                }
-                Text(localizedAppText(Self.statusTitleKey(status)))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isReady ? RideHorizonTheme.mint : RideHorizonTheme.mutedInk)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func estimatorDetailRow(_ key: String, value: String) -> some View {
-        HorizonFlatRow(title: localizedAppText(key)) {
-            EmptyView()
-        } trailing: {
-            Text(value)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(RideHorizonTheme.ink)
-                .monospacedDigit()
-        }
-        .accessibilityElement(children: .combine)
+        batteryEstimatorAmberCallout(localizedAppText("battery.setup.conflict.explanation"))
     }
 
     private var resetRowButton: some View {
@@ -507,43 +195,54 @@ struct BatteryCapacitySetupView: View {
                     }
                     HorizonInfoBox(localizedAppText("battery.estimator.moving_hint"))
                 } else {
-                    if !isEditing,
-                        let projection = model.batteryEstimatorProjection,
-                        projection.eligibility.showInSettings
-                    {
-                        estimatorSection(projection)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HorizonSectionLabel(localizedAppText("battery.estimator.details_header"))
-                        VStack(spacing: 0) {
-                            chemistryPickerRow
-                            if let series = setup?.seriesCells, series > 0, !isReplacing {
-                                valueRow("battery.estimator.series_cells", value: "\(series)S")
-                            }
-                            if setup?.capacityWh != nil && !isReplacing {
-                                if let confirmed = setup?.confirmedSeriesCells {
-                                    valueRow("battery.setup.confirmed_series", value: "\(confirmed)S")
-                                }
-                                if setup?.needsReview != true {
-                                    HorizonFlatRow(
-                                        title: localizedAppText("battery.setup.capacity_short"),
-                                        subtitle: sourceText(setup?.source)
-                                    ) {
-                                        EmptyView()
-                                    } trailing: {
-                                        Text(capacityText(setup?.capacityWh))
-                                            .font(.body.weight(.semibold))
-                                            .foregroundStyle(RideHorizonTheme.peach)
-                                            .monospacedDigit()
-                                    }
-                                    .accessibilityElement(children: .combine)
-                                }
-                            }
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !isEditing {
+                            BatteryEstimatorSectionView(
+                                model: model,
+                                hasCapacityWh: setup?.capacityWh != nil,
+                                isSaving: isSaving,
+                                isUpdatingEstimator: $isUpdatingEstimator,
+                                isHowItWorksExpanded: $isHowItWorksExpanded
+                            )
                         }
-                        if setup?.needsReview == true && isEditing {
-                            conflictCallout
-                                .padding(.top, 8)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HorizonSectionLabel(localizedAppText("battery.estimator.details_header"))
+                            VStack(spacing: 0) {
+                                BatteryChemistryPickerRow(
+                                    model: model,
+                                    isReplacing: isReplacing,
+                                    isSaving: isSaving,
+                                    draftChemistry: $draftChemistry,
+                                    isUpdatingEstimator: $isUpdatingEstimator
+                                )
+                                if let series = setup?.seriesCells, series > 0, !isReplacing {
+                                    valueRow("battery.estimator.series_cells", value: "\(series)S")
+                                }
+                                if setup?.capacityWh != nil && !isReplacing {
+                                    if let confirmed = setup?.confirmedSeriesCells {
+                                        valueRow("battery.setup.confirmed_series", value: "\(confirmed)S")
+                                    }
+                                    if setup?.needsReview != true {
+                                        HorizonFlatRow(
+                                            title: localizedAppText("battery.setup.capacity_short"),
+                                            subtitle: sourceText(setup?.source)
+                                        ) {
+                                            EmptyView()
+                                        } trailing: {
+                                            Text(capacityText(setup?.capacityWh))
+                                                .font(.body.weight(.semibold))
+                                                .foregroundStyle(RideHorizonTheme.peach)
+                                                .monospacedDigit()
+                                        }
+                                        .accessibilityElement(children: .combine)
+                                    }
+                                }
+                            }
+                            if setup?.needsReview == true && isEditing {
+                                conflictCallout
+                                    .padding(.top, 8)
+                            }
                         }
                     }
 
@@ -576,7 +275,7 @@ struct BatteryCapacitySetupView: View {
                                 errorText = nil
                                 _ = model.loadBatterySetup(token: token)
                                 setup = model.batterySetup
-                                model.refreshBatteryEstimator()
+                                model.startBatteryEstimatorObservationIfNeeded()
                             }
 
                             if setup?.savedWh != nil {
@@ -698,7 +397,7 @@ struct BatteryCapacitySetupView: View {
     private func refreshReadbackIfIdle() {
         guard model.device.deviceSessionSnapshot?.connection.token == token else { return }
         setup = model.batterySetup
-        model.refreshBatteryEstimator()
+        model.startBatteryEstimatorObservationIfNeeded()
     }
 
     private func valueRow(_ key: String, value: String) -> some View {
@@ -718,48 +417,6 @@ struct BatteryCapacitySetupView: View {
         return "\(value) Wh"
     }
 
-    private func voltageText(_ millivolts: UInt32?) -> String {
-        guard let millivolts else { return "—" }
-        return "\(RideUnits.voltageText(millivolts: millivolts, fractionDigits: 1)) \(RideUnits.voltageUnit)"
-    }
-
-    private func percentText(_ percent: UInt8?) -> String {
-        guard let percent else { return "—" }
-        return "\(RideUnits.percentText(percent))\(RideUnits.percentUnit)"
-    }
-
-    private func energyWhText(_ milliwattHours: UInt64?) -> String {
-        guard let milliwattHours else { return "—" }
-        let (microwattHours, overflow) = milliwattHours.multipliedReportingOverflow(by: 1_000)
-        guard !overflow else { return "—" }
-        let display = RideUnits.energyWhDisplay(microwattHours: microwattHours)
-        return "\(RideUnits.formattedTelemetryValue(display)) Wh"
-    }
-
-    private static func statusTitleKey(_ status: MobileBatteryEstimatorSubsystemStatusDto) -> String {
-        switch status {
-        case .active: "battery.estimator.status.active"
-        case .collectingData: "battery.estimator.status.collecting"
-        case .learning: "battery.estimator.status.learning"
-        case .inactive, .unsupported: "battery.estimator.status.inactive"
-        case .paused: "battery.estimator.status.paused"
-        case .needsCellCount: "battery.estimator.status.needs_cells"
-        case .needsCapacity: "battery.estimator.status.needs_capacity"
-        case .needsChemistry: "battery.estimator.status.needs_chemistry"
-        case .needsPackProfile: "battery.estimator.status.needs_profile"
-        }
-    }
-
-    private static func isReadyStatus(_ status: MobileBatteryEstimatorSubsystemStatusDto) -> Bool {
-        switch status {
-        case .active, .learning:
-            true
-        case .inactive, .unsupported, .paused, .collectingData, .needsCellCount, .needsCapacity,
-            .needsChemistry, .needsPackProfile:
-            false
-        }
-    }
-
     private func sourceText(_ source: MobileBatteryCapacitySourceDto?) -> String {
         switch source {
         case .stock: localizedAppText("battery.setup.source.stock")
@@ -773,7 +430,7 @@ struct BatteryCapacitySetupView: View {
     @MainActor private func load() async {
         guard model.device.deviceSessionSnapshot?.connection.token == token else { return }
         setup = model.loadBatterySetup(token: token)
-        model.refreshBatteryEstimator()
+        model.startBatteryEstimatorObservationIfNeeded()
         if let setup {
             selectedVariantID = setup.selectedVariantId
             isEditing = setup.capacityWh == nil || setup.needsReview
@@ -813,7 +470,7 @@ struct BatteryCapacitySetupView: View {
             if wasReplacing {
                 _ = await model.setBatteryEstimatorChemistry(replacementChemistry)
             } else {
-                model.refreshBatteryEstimator()
+                model.startBatteryEstimatorObservationIfNeeded()
             }
             if result.needsReview {
                 errorText = localizedAppText("battery.setup.conflict.explanation")
@@ -842,7 +499,7 @@ struct BatteryCapacitySetupView: View {
             wattHours = ""
             ampHours = ""
             nominalVolts = ""
-            model.refreshBatteryEstimator()
+            model.startBatteryEstimatorObservationIfNeeded()
         } catch let error as MobileBatterySetupError {
             errorText = localizedAppText(Self.errorKey(error))
             self.setup = model.loadBatterySetup(token: token) ?? setup
@@ -859,5 +516,416 @@ struct BatteryCapacitySetupView: View {
         case .Moving: "battery.setup.error.moving"
         case .Storage: "battery.setup.error.storage"
         }
+    }
+}
+
+private func batteryEstimatorAmberCallout(_ text: String) -> some View {
+    Text(text)
+        .font(.subheadline)
+        .foregroundStyle(RideHorizonTheme.amber)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(RideHorizonTheme.amber.opacity(0.4), lineWidth: 1)
+        )
+}
+
+/// Isolates estimator chemistry observation so projection/preference updates do not invalidate
+/// the enclosing Battery screen body or ScrollView.
+private struct BatteryChemistryPickerRow: View {
+    let model: CutoutAppModel
+    let isReplacing: Bool
+    let isSaving: Bool
+    @Binding var draftChemistry: MobileBatteryEstimatorChemistryDto?
+    @Binding var isUpdatingEstimator: Bool
+
+    private enum ChemistryOption: String, CaseIterable, Identifiable {
+        case unknown, liIon, liPo, liFePO4, leadAcid
+
+        var id: String { rawValue }
+
+        var titleKey: String {
+            switch self {
+            case .unknown: "battery.estimator.chemistry.unknown"
+            case .liIon: "battery.estimator.chemistry.li_ion"
+            case .liPo: "battery.estimator.chemistry.li_po"
+            case .liFePO4: "battery.estimator.chemistry.lifepo4"
+            case .leadAcid: "battery.estimator.chemistry.lead_acid"
+            }
+        }
+
+        var dtoValue: MobileBatteryEstimatorChemistryDto? {
+            switch self {
+            case .unknown: nil
+            case .liIon: .liIon
+            case .liPo: .liPo
+            case .liFePO4: .liFePo4
+            case .leadAcid: .leadAcid
+            }
+        }
+
+        static func from(_ dto: MobileBatteryEstimatorChemistryDto?) -> Self {
+            guard let dto else { return .unknown }
+            switch dto {
+            case .unknown: return .unknown
+            case .liIon: return .liIon
+            case .liPo: return .liPo
+            case .liFePo4: return .liFePO4
+            case .leadAcid: return .leadAcid
+            }
+        }
+    }
+
+    var body: some View {
+        let selection = Binding<ChemistryOption>(
+            get: {
+                let source =
+                    isReplacing
+                    ? draftChemistry
+                    : (model.batteryEstimatorPreferences?.chemistryOverride
+                        ?? model.batteryEstimatorSummary?.eligibility.resolvedChemistry)
+                return .from(source)
+            },
+            set: { newValue in
+                if isReplacing {
+                    draftChemistry = newValue.dtoValue
+                } else {
+                    Task { @MainActor in
+                        isUpdatingEstimator = true
+                        defer { isUpdatingEstimator = false }
+                        _ = await model.setBatteryEstimatorChemistry(newValue.dtoValue)
+                    }
+                }
+            }
+        )
+        return HorizonFlatRow(title: localizedAppText("battery.estimator.chemistry.label")) {
+            EmptyView()
+        } trailing: {
+            Picker(localizedAppText("battery.estimator.chemistry.label"), selection: selection) {
+                ForEach(ChemistryOption.allCases) { option in
+                    Text(localizedAppText(option.titleKey)).tag(option)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .tint(RideHorizonTheme.peach)
+            .disabled(isSaving || isUpdatingEstimator)
+            .accessibilityLabel(localizedAppText("battery.estimator.chemistry.label"))
+            .accessibilityIdentifier("battery.estimator.chemistry")
+        }
+    }
+}
+
+/// Isolates live battery estimator projection, preference, and error observation so telemetry
+/// changes invalidate only the estimator section instead of the enclosing Battery screen.
+private struct BatteryEstimatorSectionView: View {
+    let model: CutoutAppModel
+    let hasCapacityWh: Bool
+    let isSaving: Bool
+    @Binding var isUpdatingEstimator: Bool
+    @Binding var isHowItWorksExpanded: Bool
+
+    var body: some View {
+        if let projection = model.batteryEstimatorSummary,
+            projection.eligibility.showInSettings
+        {
+            estimatorContent(projection)
+                .padding(.bottom, 20)
+        }
+    }
+
+    private func estimatorContent(_ projection: MobileBatteryEstimatorSummaryDto) -> some View {
+        let isEnabled = model.batteryEstimatorPreferences?.enabled ?? projection.enabled
+        let toggleBinding = Binding<Bool>(
+            get: { model.batteryEstimatorPreferences?.enabled ?? projection.enabled },
+            set: { newValue in
+                Task { @MainActor in
+                    isUpdatingEstimator = true
+                    defer { isUpdatingEstimator = false }
+                    _ = await model.setBatteryEstimatorEnabled(newValue)
+                }
+            }
+        )
+        return VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: toggleBinding) {
+                Text(localizedAppText("battery.estimator.title"))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(RideHorizonTheme.ink)
+            }
+            .tint(RideHorizonTheme.peach)
+            .disabled(isUpdatingEstimator || isSaving)
+            .accessibilityIdentifier("battery.estimator.toggle")
+            .padding(.vertical, 4)
+
+            if let estimatorError = model.batteryEstimatorError {
+                Text(estimatorError)
+                    .font(.footnote)
+                    .foregroundStyle(RideHorizonTheme.coral)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("battery.estimator.error")
+            }
+
+            if !isEnabled {
+                Text(localizedAppText("battery.estimator.off_hint"))
+                    .font(.footnote)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if projection.needsPackReview {
+                batteryEstimatorAmberCallout(localizedAppText("battery.estimator.paused.confirm_pack"))
+            } else if projection.esrStatus == .paused {
+                batteryEstimatorAmberCallout(localizedAppText("battery.estimator.paused.stale"))
+            } else {
+                estimatorSummaryCard(projection)
+
+                if projection.coulombStatus == .needsChemistry && projection.ocvStatus == .needsChemistry {
+                    VStack(alignment: .leading, spacing: 10) {
+                        estimatorPhaseRow(labelKey: "battery.estimator.phase.esr", status: projection.esrStatus)
+                        let hintKey =
+                            hasCapacityWh
+                            ? "battery.estimator.hint.choose_chemistry"
+                            : "battery.estimator.hint.choose_chemistry_and_wh"
+                        Text(localizedAppText(hintKey))
+                            .font(.footnote)
+                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        estimatorPhaseRow(labelKey: "battery.estimator.phase.esr", status: projection.esrStatus)
+                        estimatorPhaseRow(labelKey: "battery.estimator.phase.coulomb", status: projection.coulombStatus)
+                        estimatorPhaseRow(labelKey: "battery.estimator.phase.ocv", status: projection.ocvStatus)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        isHowItWorksExpanded.toggle()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(localizedAppText("battery.estimator.how_it_works"))
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(RideHorizonTheme.ink)
+                            Spacer(minLength: 8)
+                            Image(systemName: isHowItWorksExpanded ? "chevron.down" : "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(RideHorizonTheme.mutedInk)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(isHowItWorksExpanded ? "Expanded" : "Collapsed")
+
+                    if isHowItWorksExpanded {
+                        BatteryEstimatorDetailsDisclosure(
+                            model: model,
+                            reportedSocPercent: projection.reportedSocPercent,
+                            supportsOcvLearning: projection.eligibility.supportsOcvLearning
+                        )
+                    }
+
+                    RideHorizonTheme.divider
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func estimatorSummaryCard(_ projection: MobileBatteryEstimatorSummaryDto) -> some View {
+        let reportedSoc = projection.reportedSocPercent
+        let estimatedSoc = projection.selectedSocPercent
+        if reportedSoc != nil || estimatedSoc != nil {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(localizedAppText("battery.estimator.summary.reported"))
+                        .font(.caption)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
+                    Text(BatteryEstimatorValueText.percent(reportedSoc))
+                        .font(.title2.bold().monospacedDigit())
+                        .foregroundStyle(RideHorizonTheme.peach)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(localizedAppText("battery.estimator.summary.estimated"))
+                        .font(.caption)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
+                    Text(BatteryEstimatorValueText.percent(estimatedSoc))
+                        .font(.title2.bold().monospacedDigit())
+                        .foregroundStyle(RideHorizonTheme.mint)
+                }
+            }
+            .padding(14)
+            .background(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0x30 / 255.0, green: 0x23 / 255.0, blue: 0x33 / 255.0),
+                        Color(red: 0x1B / 255.0, green: 0x1A / 255.0, blue: 0x2A / 255.0),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                in: RoundedRectangle(cornerRadius: 16)
+            )
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func estimatorPhaseRow(
+        labelKey: String,
+        status: MobileBatteryEstimatorSubsystemStatusDto
+    ) -> some View {
+        let isReady = Self.isReadyStatus(status)
+        return HorizonFlatRow(title: localizedAppText(labelKey)) {
+            EmptyView()
+        } trailing: {
+            HStack(spacing: 6) {
+                if isReady {
+                    Circle()
+                        .fill(RideHorizonTheme.mint)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                }
+                Text(localizedAppText(Self.statusTitleKey(status)))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isReady ? RideHorizonTheme.mint : RideHorizonTheme.mutedInk)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func statusTitleKey(_ status: MobileBatteryEstimatorSubsystemStatusDto) -> String {
+        switch status {
+        case .active: "battery.estimator.status.active"
+        case .collectingData: "battery.estimator.status.collecting"
+        case .learning: "battery.estimator.status.learning"
+        case .inactive, .unsupported: "battery.estimator.status.inactive"
+        case .paused: "battery.estimator.status.paused"
+        case .needsCellCount: "battery.estimator.status.needs_cells"
+        case .needsCapacity: "battery.estimator.status.needs_capacity"
+        case .needsChemistry: "battery.estimator.status.needs_chemistry"
+        case .needsPackProfile: "battery.estimator.status.needs_profile"
+        }
+    }
+
+    private static func isReadyStatus(_ status: MobileBatteryEstimatorSubsystemStatusDto) -> Bool {
+        switch status {
+        case .active, .learning:
+            true
+        case .inactive, .unsupported, .paused, .collectingData, .needsCellCount, .needsCapacity,
+            .needsChemistry, .needsPackProfile:
+            false
+        }
+    }
+}
+
+/// Tracks detail-only estimator updates independently from the stable summary and surrounding form.
+private struct BatteryEstimatorDetailsDisclosure: View {
+    let model: CutoutAppModel
+    let reportedSocPercent: UInt8?
+    let supportsOcvLearning: Bool
+
+    var body: some View {
+        if let details = model.batteryEstimatorDetails {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(localizedAppText("battery.estimator.how_it_works.esr_coulomb"))
+                    .font(.footnote)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(spacing: 0) {
+                    BatteryEstimatorDetailRow(
+                        "battery.estimator.detail.measured_voltage",
+                        value: BatteryEstimatorValueText.voltage(details.observedVoltageMv)
+                    )
+                    BatteryEstimatorDetailRow(
+                        "battery.estimator.detail.corrected_voltage",
+                        value: BatteryEstimatorValueText.voltage(details.compensatedVoltageMv)
+                    )
+                    BatteryEstimatorDetailRow(
+                        "battery.estimator.detail.reported_charge",
+                        value: BatteryEstimatorValueText.percent(reportedSocPercent)
+                    )
+                    BatteryEstimatorDetailRow(
+                        "battery.estimator.detail.sag_adjusted_charge",
+                        value: BatteryEstimatorValueText.percent(details.esrVoltageSocPercent)
+                    )
+                    BatteryEstimatorDetailRow(
+                        "battery.estimator.detail.counted_charge",
+                        value: BatteryEstimatorValueText.percent(details.coulombSocPercent)
+                    )
+                    BatteryEstimatorDetailRow(
+                        "battery.estimator.detail.remaining_energy",
+                        value: BatteryEstimatorValueText.energyWh(details.coulombWhRemainingMilliwattHours)
+                    )
+                }
+
+                Text(localizedAppText("battery.estimator.how_it_works.ocv"))
+                    .font(.footnote)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+
+                if supportsOcvLearning {
+                    let coverage =
+                        "\(RideUnits.permillePercentText(details.ocvCoveragePermille))\(RideUnits.percentUnit)"
+                    let ocvValue =
+                        details.ocvCurveActive
+                        ? "\(localizedAppText("battery.estimator.status.active")) · \(coverage)"
+                        : coverage
+                    BatteryEstimatorDetailRow("battery.estimator.detail.estimated_ocv", value: ocvValue)
+                }
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+        }
+    }
+}
+
+private struct BatteryEstimatorDetailRow: View {
+    let key: String
+    let value: String
+
+    init(_ key: String, value: String) {
+        self.key = key
+        self.value = value
+    }
+
+    var body: some View {
+        HorizonFlatRow(title: localizedAppText(key)) {
+            EmptyView()
+        } trailing: {
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(RideHorizonTheme.ink)
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private enum BatteryEstimatorValueText {
+    static func voltage(_ millivolts: UInt32?) -> String {
+        guard let millivolts else { return "—" }
+        return "\(RideUnits.voltageText(millivolts: millivolts, fractionDigits: 1)) \(RideUnits.voltageUnit)"
+    }
+
+    static func percent(_ percent: UInt8?) -> String {
+        guard let percent else { return "—" }
+        return "\(RideUnits.percentText(percent))\(RideUnits.percentUnit)"
+    }
+
+    static func energyWh(_ milliwattHours: UInt64?) -> String {
+        guard let milliwattHours else { return "—" }
+        let (microwattHours, overflow) = milliwattHours.multipliedReportingOverflow(by: 1_000)
+        guard !overflow else { return "—" }
+        let display = RideUnits.energyWhDisplay(microwattHours: microwattHours)
+        return "\(RideUnits.formattedTelemetryValue(display)) Wh"
     }
 }

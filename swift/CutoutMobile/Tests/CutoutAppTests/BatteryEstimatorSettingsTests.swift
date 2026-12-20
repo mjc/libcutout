@@ -139,7 +139,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
         }
     }
 
-    func testEstimatorToggleHiddenWhenDeviceIneligibleAndOffByDefaultWhenEligible() throws {
+    func testEstimatorToggleHiddenWhenDeviceIneligibleAndOffByDefaultWhenEligible() async throws {
         let (directory, database) = try openTempDatabase(label: "eligibility")
         defer {
             try? database.shutdown()
@@ -158,8 +158,8 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
         model.start()
 
         // Unconnected session is ineligible and reports unsupported statuses.
-        model.refreshBatteryEstimator()
-        let initial = try XCTUnwrap(model.batteryEstimatorProjection)
+        model.startBatteryEstimatorObservationIfNeeded()
+        let initial = try await waitForBatteryEstimatorSummary(model)
         XCTAssertFalse(initial.eligibility.showInSettings)
         XCTAssertEqual(initial.eligibility.maxSupportedTier, .ineligible)
         XCTAssertEqual(initial.esrStatus, .unsupported)
@@ -185,10 +185,11 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 100
         )
+        driver.nowValue = 100
         model.device.deviceSessionSnapshot = session.deviceSessionSnapshot()
-        model.refreshBatteryEstimator()
+        model.startBatteryEstimatorObservationIfNeeded()
 
-        let ineligible = try XCTUnwrap(model.batteryEstimatorProjection)
+        let ineligible = try await waitForBatteryEstimatorSummary(model) { !$0.eligibility.showInSettings }
         XCTAssertFalse(ineligible.eligibility.showInSettings)
         XCTAssertEqual(ineligible.eligibility.maxSupportedTier, .ineligible)
         XCTAssertEqual(ineligible.esrStatus, .unsupported)
@@ -212,17 +213,18 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 300
         )
+        driver.nowValue = 300
         model.device.deviceSessionSnapshot = session.deviceSessionSnapshot()
-        model.refreshBatteryEstimator()
+        model.startBatteryEstimatorObservationIfNeeded()
 
-        let eligible = try XCTUnwrap(model.batteryEstimatorProjection)
+        let eligible = try await waitForBatteryEstimatorSummary(model) { $0.eligibility.showInSettings }
         XCTAssertTrue(eligible.eligibility.showInSettings)
         XCTAssertFalse(eligible.enabled)
         XCTAssertFalse(eligible.active)
         XCTAssertEqual(eligible.esrStatus, .inactive)
         XCTAssertEqual(eligible.coulombStatus, .inactive)
         XCTAssertEqual(eligible.ocvStatus, .inactive)
-        XCTAssertEqual(model.batteryEstimatorPreferences?.enabled, false)
+        XCTAssertNil(model.batteryEstimatorPreferences)
         XCTAssertNil(model.batteryEstimatorError)
     }
 
@@ -263,12 +265,13 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             atMs: 100
         )
         model.device.deviceSessionSnapshot = session.deviceSessionSnapshot()
-        model.refreshBatteryEstimator()
+        driver.nowValue = 100
+        model.startBatteryEstimatorObservationIfNeeded()
 
-        let before = try XCTUnwrap(model.batteryEstimatorProjection)
+        let before = try await waitForBatteryEstimatorSummary(model) { $0.eligibility.showInSettings }
         XCTAssertTrue(before.eligibility.showInSettings)
         XCTAssertFalse(before.enabled)
-        XCTAssertEqual(model.batteryEstimatorPreferences?.enabled, false)
+        XCTAssertNil(model.batteryEstimatorPreferences)
         XCTAssertNil(model.batteryEstimatorError)
 
         // Closing the backing SQLite handle forces persistence writes to fail.
@@ -276,14 +279,14 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
 
         let enableSaved = await model.setBatteryEstimatorEnabled(true)
         XCTAssertFalse(enableSaved)
-        XCTAssertEqual(model.batteryEstimatorPreferences?.enabled, false)
-        XCTAssertEqual(model.batteryEstimatorProjection?.enabled, false)
-        XCTAssertEqual(model.batteryEstimatorProjection?.active, false)
+        XCTAssertNil(model.batteryEstimatorPreferences)
+        XCTAssertEqual(model.batteryEstimatorSummary?.enabled, false)
+        XCTAssertEqual(model.batteryEstimatorSummary?.active, false)
         XCTAssertNotNil(model.batteryEstimatorError)
 
         let chemistrySaved = await model.setBatteryEstimatorChemistry(.liPo)
         XCTAssertFalse(chemistrySaved)
-        XCTAssertNil(model.batteryEstimatorPreferences?.chemistryOverride)
+        XCTAssertNil(model.batteryEstimatorPreferences)
         XCTAssertNotNil(model.batteryEstimatorError)
     }
 
@@ -324,7 +327,8 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             atMs: 100
         )
         model.device.deviceSessionSnapshot = session.deviceSessionSnapshot()
-        model.refreshBatteryEstimator()
+        driver.nowValue = 100
+        model.startBatteryEstimatorObservationIfNeeded()
 
         let enabled = await model.setBatteryEstimatorEnabled(true)
         XCTAssertTrue(enabled)
@@ -351,9 +355,13 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             XCTAssertNil(model.batteryEstimatorError, label)
             XCTAssertEqual(model.batteryEstimatorPreferences?.chemistryOverride, entry.chemistry, label)
 
-            let projection = try XCTUnwrap(model.batteryEstimatorProjection, label)
+            let projection = try await waitForBatteryEstimatorSummary(model, label: label) {
+                $0.enabled && $0.ocvStatus == entry.expectedOcvStatus
+                    && $0.eligibility.resolvedChemistry == (entry.chemistry ?? .unknown)
+            }
             XCTAssertTrue(projection.enabled, label)
             XCTAssertTrue(projection.active, label)
+            XCTAssertEqual(projection.eligibility.resolvedChemistry, entry.chemistry ?? .unknown, label)
             XCTAssertEqual(projection.eligibility.supportsOcvLearning, entry.expectsOcvLearning, label)
             XCTAssertEqual(projection.ocvStatus, entry.expectedOcvStatus, label)
 
@@ -370,6 +378,21 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
                 XCTAssertEqual(projection.coulombStatus, .needsChemistry, label)
             }
         }
+    }
+
+    private func waitForBatteryEstimatorSummary(
+        _ model: CutoutAppModel,
+        label: String = "battery estimator summary",
+        where predicate: (MobileBatteryEstimatorSummaryDto) -> Bool = { _ in true }
+    ) async throws -> MobileBatteryEstimatorSummaryDto {
+        for _ in 0..<200 {
+            if let summary = model.batteryEstimatorSummary, predicate(summary) {
+                return summary
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("Timed out waiting for \(label)")
+        throw CancellationError()
     }
 
     private func openTempDatabase(label: String) throws -> (URL, RideDatabaseHandle) {
@@ -606,22 +629,18 @@ private final class BatteryEstimatorDriverSpy: CutoutSessionDriving {
 
     func now() -> MonotonicMilliseconds { MonotonicMilliseconds(nowValue) }
 
-    func batteryEstimatorProjection(isStale: Bool) -> MobileBatteryEstimatorProjectionDto? {
-        rideSessionStateHandle.deviceBatteryEstimatorProjection(isStale: isStale)
-    }
-
     func batteryEstimatorPreferences() -> MobileBatteryEstimatorPreferencesDto? {
         rideSessionStateHandle.deviceBatteryEstimatorPreferences()
     }
 
-    func syncBatteryEstimator(deviceIdentity: String) throws -> MobileBatteryEstimatorProjectionDto? {
+    func syncBatteryEstimator(deviceIdentity: String) throws {
         try rideSessionStateHandle.syncDeviceBatteryEstimatorFromDatabase(deviceIdentity: deviceIdentity)
     }
 
     func saveBatteryEstimatorPreferences(
         deviceIdentity: String,
         preferences: MobileBatteryEstimatorPreferencesDto
-    ) throws -> MobileBatteryEstimatorProjectionDto? {
+    ) throws {
         try rideSessionStateHandle.saveDeviceBatteryEstimatorPreferences(
             deviceIdentity: deviceIdentity,
             preferences: preferences

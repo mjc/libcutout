@@ -96,7 +96,7 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         XCTAssertFalse(try database.clearBatteryEstimatorState(deviceIdentity: "vesc-a"))
     }
 
-    func testSessionHandleBatteryEstimatorEligibilityStatusSyncAndPersist() throws {
+    func testSessionHandleBatteryEstimatorEligibilityStatusSyncAndPersist() async throws {
         let (directory, database) = try openTempDatabase(label: "session")
         defer {
             try? database.shutdown()
@@ -106,11 +106,15 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         let session = CutoutSessionStateHandle.withDatabase(database: database)
 
         // Unconnected session is ineligible and reports unsupported statuses.
-        let initialEligibility = session.deviceBatteryEstimatorEligibility()
-        XCTAssertFalse(initialEligibility.showInSettings)
-        XCTAssertEqual(initialEligibility.maxSupportedTier, .ineligible)
-
-        let initialProjection = session.deviceBatteryEstimatorProjection(isStale: false)
+        let initialSnapshot = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: nil,
+            afterSummaryRevision: nil,
+            afterDetailsRevision: nil,
+            nowMs: 0
+        )
+        let initialProjection = initialSnapshot.summary
+        XCTAssertFalse(initialProjection.eligibility.showInSettings)
+        XCTAssertEqual(initialProjection.eligibility.maxSupportedTier, .ineligible)
         XCTAssertFalse(initialProjection.enabled)
         XCTAssertFalse(initialProjection.active)
         XCTAssertEqual(initialProjection.esrStatus, .unsupported)
@@ -132,13 +136,15 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 100
         )
-        let ineligibleEligibility = session.deviceBatteryEstimatorEligibility()
-        XCTAssertFalse(ineligibleEligibility.showInSettings)
-        XCTAssertEqual(ineligibleEligibility.maxSupportedTier, .ineligible)
-        XCTAssertEqual(
-            session.deviceBatteryEstimatorProjection(isStale: false).esrStatus,
-            .unsupported
-        )
+        let ineligibleProjection = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: nil,
+            afterSummaryRevision: nil,
+            afterDetailsRevision: nil,
+            nowMs: 100
+        ).summary
+        XCTAssertFalse(ineligibleProjection.eligibility.showInSettings)
+        XCTAssertEqual(ineligibleProjection.eligibility.maxSupportedTier, .ineligible)
+        XCTAssertEqual(ineligibleProjection.esrStatus, .unsupported)
 
         // VESC with reported battery current is eligible but stays disabled by default.
         let withCurrentToken = try connectVesc(
@@ -147,8 +153,13 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             profile: makeVescProfile(reportsBatteryCurrent: true, includeChargeProfile: true),
             atMs: 200
         )
-        let eligible = session.deviceBatteryEstimatorEligibility()
-        XCTAssertTrue(eligible.showInSettings)
+        let eligibleSnapshot = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: nil,
+            afterSummaryRevision: nil,
+            afterDetailsRevision: nil,
+            nowMs: 200
+        )
+        XCTAssertTrue(eligibleSnapshot.summary.eligibility.showInSettings)
 
         let defaultSessionPrefs = session.deviceBatteryEstimatorPreferences()
         XCTAssertFalse(defaultSessionPrefs.enabled)
@@ -162,7 +173,13 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 300
         )
-        let inactiveProjection = session.deviceBatteryEstimatorProjection(isStale: false)
+        let inactiveSnapshot = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: nil,
+            afterSummaryRevision: nil,
+            afterDetailsRevision: nil,
+            nowMs: 300
+        )
+        let inactiveProjection = inactiveSnapshot.summary
         XCTAssertFalse(inactiveProjection.enabled)
         XCTAssertFalse(inactiveProjection.active)
         XCTAssertEqual(inactiveProjection.esrStatus, .inactive)
@@ -179,11 +196,18 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             ocvLearningEnabled: true,
             updatedAtMs: 0
         )
-        let afterApply = session.applyDeviceBatteryEstimatorPreferences(preferences: enabledPrefs)
-        XCTAssertTrue(afterApply.enabled)
-        XCTAssertEqual(afterApply.activeMode, .coulomb)
-        XCTAssertEqual(afterApply.eligibility.maxSupportedTier, .fullHybridWithOcvLearning)
-        XCTAssertTrue(afterApply.eligibility.supportsOcvLearning)
+        session.applyDeviceBatteryEstimatorPreferences(preferences: enabledPrefs)
+        let afterApply = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: inactiveSnapshot.generation,
+            afterSummaryRevision: inactiveSnapshot.summaryRevision,
+            afterDetailsRevision: inactiveSnapshot.detailsRevision,
+            nowMs: 300
+        )
+        let afterApplySummary = afterApply.summary
+        XCTAssertTrue(afterApplySummary.enabled)
+        XCTAssertEqual(afterApplySummary.activeMode, .coulomb)
+        XCTAssertEqual(afterApplySummary.eligibility.maxSupportedTier, .fullHybridWithOcvLearning)
+        XCTAssertTrue(afterApplySummary.eligibility.supportsOcvLearning)
 
         ingestVescValues(
             session: session,
@@ -192,16 +216,28 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 400
         )
-        let activeProjection = session.deviceBatteryEstimatorProjection(isStale: false)
+        let activeSnapshot = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: afterApply.generation,
+            afterSummaryRevision: afterApply.summaryRevision,
+            afterDetailsRevision: afterApply.detailsRevision,
+            nowMs: 400
+        )
+        let activeProjection = activeSnapshot.summary
         XCTAssertTrue(activeProjection.enabled)
         XCTAssertTrue(activeProjection.active)
         XCTAssertEqual(activeProjection.activeMode, .coulomb)
-        XCTAssertEqual(activeProjection.observedVoltageMv, 76_000)
+        XCTAssertEqual(activeSnapshot.details.observedVoltageMv, 76_000)
         XCTAssertEqual(activeProjection.esrStatus, .active)
         XCTAssertEqual(activeProjection.ocvStatus, .learning)
 
         // Stale telemetry pauses all active subsystems.
-        let staleProjection = session.deviceBatteryEstimatorProjection(isStale: true)
+        let staleSnapshot = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: activeSnapshot.generation,
+            afterSummaryRevision: activeSnapshot.summaryRevision,
+            afterDetailsRevision: activeSnapshot.detailsRevision,
+            nowMs: 2_401
+        )
+        let staleProjection = staleSnapshot.summary
         XCTAssertEqual(staleProjection.esrStatus, .paused)
         XCTAssertEqual(staleProjection.coulombStatus, .paused)
         XCTAssertEqual(staleProjection.ocvStatus, .paused)
@@ -213,6 +249,12 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             updatedAtMs: 1_700_000_006_000
         )
         session.resetDeviceBatteryEstimator()
+        let resetSnapshot = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: nil,
+            afterSummaryRevision: nil,
+            afterDetailsRevision: nil,
+            nowMs: 2_401
+        )
 
         let persistedPrefs = MobileBatteryEstimatorPreferencesDto(
             enabled: true,
@@ -227,12 +269,19 @@ final class BatteryEstimatorFfiTests: XCTestCase {
             preferences: persistedPrefs
         )
 
-        let synced = try session.syncDeviceBatteryEstimatorFromDatabase(
+        try session.syncDeviceBatteryEstimatorFromDatabase(
             deviceIdentity: "vesc-with-i"
         )
+        let syncedSnapshot = await session.observeDeviceBatteryEstimatorProjection(
+            afterGeneration: resetSnapshot.generation,
+            afterSummaryRevision: resetSnapshot.summaryRevision,
+            afterDetailsRevision: resetSnapshot.detailsRevision,
+            nowMs: 2_401
+        )
+        let synced = syncedSnapshot.summary
         XCTAssertTrue(synced.enabled)
         XCTAssertEqual(synced.activeMode, .coulomb)
-        XCTAssertEqual(synced.eligibility, session.deviceBatteryEstimatorEligibility())
+        XCTAssertEqual(synced.eligibility.maxSupportedTier, .fullHybrid)
 
         let appliedPrefs = session.deviceBatteryEstimatorPreferences()
         XCTAssertTrue(appliedPrefs.enabled)

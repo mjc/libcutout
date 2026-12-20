@@ -180,7 +180,7 @@ use cutout_protocols::{
 };
 use cutout_ride_maps as ride_maps;
 use libcutout_persistence as persistence;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
 uniffi::setup_scaffolding!();
@@ -2099,6 +2099,8 @@ pub struct CutoutSessionStateHandle {
     diagnostic_database: Option<persistence::RideDatabase>,
     demo_in_memory: Option<Mutex<DemoInMemoryPersistence>>,
     latest_bms_snapshot: Mutex<Option<MobileBmsSnapshotDto>>,
+    battery_estimator_projection_revisions: Mutex<BatteryEstimatorProjectionRevisionState>,
+    battery_estimator_projection_changes: watch::Sender<u64>,
     phone_drive_evidence: Arc<PhoneDriveEvidenceOutbox>,
     phone_alarm: Mutex<MobilePhoneAlarmState>,
     novatek_session: Mutex<NovatekCameraSessionState>,
@@ -2564,6 +2566,10 @@ impl CutoutSessionStateHandle {
             diagnostic_database: None,
             demo_in_memory: Some(Mutex::new(DemoInMemoryPersistence::default())),
             latest_bms_snapshot: Mutex::new(None),
+            battery_estimator_projection_revisions: Mutex::new(
+                BatteryEstimatorProjectionRevisionState::default(),
+            ),
+            battery_estimator_projection_changes: watch::channel(0).0,
             phone_drive_evidence: Arc::new(PhoneDriveEvidenceOutbox::new()),
             phone_alarm: Mutex::new(MobilePhoneAlarmState::default()),
             novatek_session: Mutex::new(NovatekCameraSessionState::default()),
@@ -2872,6 +2878,10 @@ impl CutoutSessionStateHandle {
             diagnostic_database: None,
             demo_in_memory: None,
             latest_bms_snapshot: Mutex::new(None),
+            battery_estimator_projection_revisions: Mutex::new(
+                BatteryEstimatorProjectionRevisionState::default(),
+            ),
+            battery_estimator_projection_changes: watch::channel(0).0,
             phone_drive_evidence: Arc::new(PhoneDriveEvidenceOutbox::new()),
             phone_alarm: Mutex::new(MobilePhoneAlarmState::default()),
             novatek_session: Mutex::new(NovatekCameraSessionState::default()),
@@ -2893,6 +2903,10 @@ impl CutoutSessionStateHandle {
             diagnostic_database: Some(database.inner.clone()),
             demo_in_memory: None,
             latest_bms_snapshot: Mutex::new(None),
+            battery_estimator_projection_revisions: Mutex::new(
+                BatteryEstimatorProjectionRevisionState::default(),
+            ),
+            battery_estimator_projection_changes: watch::channel(0).0,
             phone_drive_evidence: Arc::new(PhoneDriveEvidenceOutbox::new()),
             phone_alarm: Mutex::new(MobilePhoneAlarmState {
                 database: Some(database.inner.clone()),
@@ -3530,6 +3544,11 @@ impl CutoutSessionStateHandle {
 }
 
 impl CutoutSessionStateHandle {
+    pub(crate) fn signal_battery_estimator_projection_changed(&self) {
+        self.battery_estimator_projection_changes
+            .send_modify(|revision| *revision = revision.saturating_add(1));
+    }
+
     fn lock_inner(&self) -> MutexGuard<'_, MobileSessionState> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }

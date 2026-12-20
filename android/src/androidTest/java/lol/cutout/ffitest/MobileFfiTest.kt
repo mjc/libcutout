@@ -5,6 +5,7 @@ import android.os.Process
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import lol.cutout.smoke.checkCaptureHistoryBoundary
 import lol.cutout.smoke.checkControllerGeometryBoundary
 import lol.cutout.smoke.checkSessionAndCameraBoundary
@@ -658,19 +659,19 @@ class MobileFfiTest {
     }
 
     @Test
-    fun batteryEstimatorSessionEligibilityAndStalePause() {
+    fun batteryEstimatorSessionEligibilityAndRevisionedObserver() = runBlocking {
         CutoutSessionStateHandle().use { state ->
-            assertFalse(state.deviceBatteryEstimatorEligibility().showInSettings)
-
-            val freshProjection = state.deviceBatteryEstimatorProjection(isStale = false)
-            assertFalse(freshProjection.active)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, freshProjection.esrStatus)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, freshProjection.coulombStatus)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, freshProjection.ocvStatus)
-
-            val staleProjection = state.deviceBatteryEstimatorProjection(isStale = true)
-            assertFalse(staleProjection.active)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, staleProjection.esrStatus)
+            val initial = state.observeDeviceBatteryEstimatorProjection(
+                afterGeneration = null,
+                afterSummaryRevision = null,
+                afterDetailsRevision = null,
+                nowMs = 0UL,
+            )
+            assertFalse(initial.summary.eligibility.showInSettings)
+            assertFalse(initial.summary.active)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.esrStatus)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.coulombStatus)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, initial.summary.ocvStatus)
 
             val preferences = MobileBatteryEstimatorPreferencesDto(
                 enabled = true,
@@ -680,11 +681,19 @@ class MobileFfiTest {
                 ocvLearningEnabled = true,
                 updatedAtMs = 1_700_000_000_000UL,
             )
-            val appliedProjection = state.applyDeviceBatteryEstimatorPreferences(preferences)
-            assertTrue(appliedProjection.enabled)
-            assertFalse(appliedProjection.active)
-            assertEquals(MobileBatteryEstimatorModeDto.COULOMB, appliedProjection.activeMode)
-            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, appliedProjection.esrStatus)
+            state.applyDeviceBatteryEstimatorPreferences(preferences)
+            val updated = state.observeDeviceBatteryEstimatorProjection(
+                afterGeneration = initial.generation,
+                afterSummaryRevision = initial.summaryRevision,
+                afterDetailsRevision = initial.detailsRevision,
+                nowMs = 0UL,
+            )
+            assertTrue(updated.summary.enabled)
+            assertFalse(updated.summary.active)
+            assertEquals(MobileBatteryEstimatorModeDto.COULOMB, updated.summary.activeMode)
+            assertEquals(MobileBatteryEstimatorSubsystemStatusDto.UNSUPPORTED, updated.summary.esrStatus)
+            assertEquals(initial.summaryRevision + 1UL, updated.summaryRevision)
+            assertEquals(initial.detailsRevision, updated.detailsRevision)
             assertEquals(
                 preferences.copy(updatedAtMs = 0UL),
                 state.deviceBatteryEstimatorPreferences(),

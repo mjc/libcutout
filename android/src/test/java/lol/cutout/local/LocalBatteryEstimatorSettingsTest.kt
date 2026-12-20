@@ -31,7 +31,9 @@ import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorEligibilityDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorMissingInputsDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorModeDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorPreferencesDto
-import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorDetailsDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorSummaryDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorSubsystemStatusDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorTierDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatedSocSourceDto
@@ -239,6 +241,7 @@ class LocalBatteryEstimatorSettingsTest {
                 selectedSocPercent = 72u.toUByte(),
                 supportsOcvLearning = true,
             )
+            val observer = EstimatorObserverHarness()
             val panel = BatterySetupPanel(
                 context = activity,
                 save = { _, _, _ -> },
@@ -246,8 +249,10 @@ class LocalBatteryEstimatorSettingsTest {
                 onClose = {},
                 saveEstimatorPreferences = { next, done ->
                     savedPrefs += next
-                    done(Result.success(activeProjection))
+                    done(Result.success(Unit))
+                    observer.emit(activeProjection)
                 },
+                observeEstimator = observer::observe,
             )
             activity.setContentView(panel)
             panel.bind(token, baseSetup(), projection(showInSettings = true, enabled = false), preferences(enabled = false))
@@ -418,6 +423,7 @@ class LocalBatteryEstimatorSettingsTest {
             var capacitySaves = 0
             val savedPrefs = mutableListOf<MobileBatteryEstimatorPreferencesDto>()
             val missingCapSetup = baseSetup().copy(capacityWh = null, savedWh = null, automaticWh = null)
+            val observer = EstimatorObserverHarness()
             val panel = BatterySetupPanel(
                 context = activity,
                 save = { _, _, _ -> capacitySaves += 1 },
@@ -449,9 +455,7 @@ class LocalBatteryEstimatorSettingsTest {
                             false,
                         )
                     }
-                    done(
-                        Result.success(
-                            projection(
+                    val nextSnapshot = projection(
                                 showInSettings = true,
                                 enabled = true,
                                 active = true,
@@ -459,10 +463,11 @@ class LocalBatteryEstimatorSettingsTest {
                                 coulombStatus = coulomb,
                                 ocvStatus = ocv,
                                 supportsOcvLearning = supportsOcv,
-                            ),
-                        ),
-                    )
+                            )
+                    done(Result.success(Unit))
+                    observer.emit(nextSnapshot)
                 },
+                observeEstimator = observer::observe,
             )
             activity.setContentView(panel)
             panel.bind(
@@ -588,6 +593,7 @@ class LocalBatteryEstimatorSettingsTest {
         try {
             val token = requireNotNull(productionReplayPresentation().session?.connection?.token)
             val savedPrefs = mutableListOf<MobileBatteryEstimatorPreferencesDto>()
+            val observer = EstimatorObserverHarness()
             val panel = BatterySetupPanel(
                 context = activity,
                 save = { _, _, done ->
@@ -608,19 +614,17 @@ class LocalBatteryEstimatorSettingsTest {
                 onClose = {},
                 saveEstimatorPreferences = { next, done ->
                     savedPrefs += next
-                    done(
-                        Result.success(
-                            projection(
+                    done(Result.success(Unit))
+                    observer.emit(projection(
                                 showInSettings = true,
                                 enabled = true,
                                 active = true,
                                 esrStatus = MobileBatteryEstimatorSubsystemStatusDto.COLLECTING_DATA,
                                 coulombStatus = MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CELL_COUNT,
                                 ocvStatus = MobileBatteryEstimatorSubsystemStatusDto.NEEDS_CELL_COUNT,
-                            ),
-                        ),
-                    )
+                            ))
                 },
+                observeEstimator = observer::observe,
             )
             activity.setContentView(panel)
             panel.bind(
@@ -775,6 +779,22 @@ class LocalBatteryEstimatorSettingsTest {
         updatedAtMs = 0UL,
     )
 
+    private class EstimatorObserverHarness {
+        private var callback: ((MobileBatteryEstimatorProjectionSnapshotDto) -> Unit)? = null
+
+        fun observe(
+            token: uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto,
+            observer: (MobileBatteryEstimatorProjectionSnapshotDto) -> Unit,
+        ): AutoCloseable {
+            callback = observer
+            return AutoCloseable { if (callback === observer) callback = null }
+        }
+
+        fun emit(snapshot: MobileBatteryEstimatorProjectionSnapshotDto) {
+            callback?.invoke(snapshot)
+        }
+    }
+
     private fun projection(
         showInSettings: Boolean,
         enabled: Boolean,
@@ -799,10 +819,8 @@ class LocalBatteryEstimatorSettingsTest {
             chemistry = false,
             ratedCapacity = false,
         ),
-    ): MobileBatteryEstimatorProjectionDto = MobileBatteryEstimatorProjectionDto(
-        enabled = enabled,
-        active = active,
-        eligibility = MobileBatteryEstimatorEligibilityDto(
+    ): MobileBatteryEstimatorProjectionSnapshotDto {
+        val eligibility = MobileBatteryEstimatorEligibilityDto(
             showInSettings = showInSettings,
             maxSupportedTier = if (showInSettings) {
                 MobileBatteryEstimatorTierDto.FULL_HYBRID_WITH_OCV_LEARNING
@@ -817,33 +835,50 @@ class LocalBatteryEstimatorSettingsTest {
             missingForCoulomb = missingCoulomb,
             supportsOcvLearning = supportsOcvLearning,
             resolvedChemistry = resolvedChemistry,
-        ),
-        activeMode = MobileBatteryEstimatorModeDto.ESR,
-        needsPackReview = needsPackReview,
-        esrStatus = esrStatus,
-        coulombStatus = coulombStatus,
-        ocvStatus = ocvStatus,
-        observedVoltageMv = observedVoltageMv,
-        compensatedVoltageMv = compensatedVoltageMv,
-        learnedEsrMilliohms = null,
-        esrRSquaredPermille = null,
-        esrFitAgeMs = null,
-        esrStatusFlags = 0u,
-        reportedSocPercent = reportedSocPercent,
-        esrVoltageSocPercent = esrVoltageSocPercent,
-        coulombSocPercent = coulombSocPercent,
-        coulombAhRemainingMilliampHours = null,
-        coulombWhRemainingMilliwattHours = coulombWhRemainingMilliwattHours,
-        coulombAnchor = MobileBatterySocAnchorSourceDto.UNANCHORED,
-        coulombUnavailable = null,
-        ocvCoveragePermille = ocvCoveragePermille,
-        ocvCurveActive = ocvCurveActive,
-        ocvUpdateCount = 0u.toUShort(),
-        selectedSocPercent = selectedSocPercent,
-        selectedSocSource = MobileBatteryEstimatedSocSourceDto.INACTIVE,
-        safetyEffectiveResistanceMilliohms = null,
-        safetyResistanceProvenance = MobileResistanceProvenanceDto.UNAVAILABLE,
-    )
+        )
+        val summary = MobileBatteryEstimatorSummaryDto(
+            enabled = enabled,
+            active = active,
+            eligibility = eligibility,
+            activeMode = MobileBatteryEstimatorModeDto.ESR,
+            needsPackReview = needsPackReview,
+            esrStatus = esrStatus,
+            coulombStatus = coulombStatus,
+            ocvStatus = ocvStatus,
+            reportedSocPercent = reportedSocPercent,
+            selectedSocPercent = selectedSocPercent,
+            selectedSocSource = MobileBatteryEstimatedSocSourceDto.INACTIVE,
+        )
+        val details = MobileBatteryEstimatorDetailsDto(
+            esrStatus = esrStatus,
+            coulombStatus = coulombStatus,
+            ocvStatus = ocvStatus,
+            observedVoltageMv = observedVoltageMv,
+            compensatedVoltageMv = compensatedVoltageMv,
+            learnedEsrMilliohms = null,
+            esrRSquaredPermille = null,
+            esrFitAgeMs = null,
+            esrStatusFlags = 0u,
+            esrVoltageSocPercent = esrVoltageSocPercent,
+            coulombSocPercent = coulombSocPercent,
+            coulombAhRemainingMilliampHours = null,
+            coulombWhRemainingMilliwattHours = coulombWhRemainingMilliwattHours,
+            coulombAnchor = MobileBatterySocAnchorSourceDto.UNANCHORED,
+            coulombUnavailable = null,
+            ocvCoveragePermille = ocvCoveragePermille,
+            ocvCurveActive = ocvCurveActive,
+            ocvUpdateCount = 0u.toUShort(),
+            safetyEffectiveResistanceMilliohms = null,
+            safetyResistanceProvenance = MobileResistanceProvenanceDto.UNAVAILABLE,
+        )
+        return MobileBatteryEstimatorProjectionSnapshotDto(
+            generation = 1UL,
+            summaryRevision = summary.hashCode().toUInt().toULong(),
+            detailsRevision = details.hashCode().toUInt().toULong(),
+            summary = summary,
+            details = details,
+        )
+    }
 
     private fun allText(view: View): String {
         val builder = StringBuilder()

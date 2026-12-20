@@ -364,6 +364,9 @@ class MainActivity : Activity() {
             saveBatteryEstimatorPreferences = { preferences, completed ->
                 client.saveBatteryEstimatorPreferences(preferences, completed)
             },
+            observeBatteryEstimatorProjection = { token, observer ->
+                client.observeBatteryEstimatorProjection(token, observer)
+            },
             onToggleRecordOnConnect = ::toggleRecordOnConnect,
             submit = { token, id, value, refused ->
                 if (demoController.isActive) {
