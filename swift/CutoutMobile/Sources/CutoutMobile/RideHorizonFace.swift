@@ -4170,7 +4170,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     @ViewBuilder
     private func secondaryMetricsContent(
         metrics: [RideHorizonSummaryMetric],
-        alignments: [HorizontalAlignment],
+        alignments: [HorizonPortraitLayout.ColumnAlignment],
         balance: Bool,
         compact: Bool
     ) -> some View {
@@ -4329,7 +4329,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let valueSize = compact ? horizonMetricValueSize * (22.0 / 28.0) : horizonMetricValueSize
         let unitSize = compact ? horizonMetricUnitSize * (12.0 / 14.0) : horizonMetricUnitSize
         let wrapsAtLargeText = HorizonPortraitLayout.summaryValueFlow(for: dynamicTypeSize) == .stacked
-        VStack(alignment: alignment.horizontal, spacing: compact ? 2 : 3) {
+        return VStack(alignment: alignment.horizontal, spacing: compact ? 2 : 3) {
             Text(metric.label)
                 .font(.system(size: labelSize, weight: .medium))
                 .tracking(-0.3)

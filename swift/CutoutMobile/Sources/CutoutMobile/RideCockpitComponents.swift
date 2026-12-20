@@ -46,7 +46,7 @@ public enum RideCockpitTelemetryFormatter {
             case .notCharging: .notCharging
             }
         }
-        let batteryReported = telemetry.flatMap { telemetry in
+        let batteryReported: MobileHorizonBatteryReadingDto? = telemetry.flatMap { telemetry in
             guard let reading = telemetry.batteryLevelReported,
                 RideDisplayPolicy.telemetryIsFresh(
                     observedAt: telemetry.batteryLevelReportedObservedAt,
@@ -58,7 +58,7 @@ public enum RideCockpitTelemetryFormatter {
                 observedAtMs: telemetry.batteryLevelReportedObservedAt?.rawValue
             )
         }
-        let batteryEstimated = telemetry.flatMap { telemetry in
+        let batteryEstimated: MobileHorizonBatteryReadingDto? = telemetry.flatMap { telemetry in
             guard let reading = telemetry.batteryLevelEstimated,
                 RideDisplayPolicy.telemetryIsFresh(
                     observedAt: telemetry.batteryLevelEstimatedObservedAt,
