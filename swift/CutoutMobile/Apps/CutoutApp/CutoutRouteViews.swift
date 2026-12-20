@@ -617,11 +617,11 @@ struct DeviceTuneRouteView: View {
         }
         switch model.currentCockpitVehicleKind {
         case .electricUnicycle:
-            .eucRide
+            return .eucRide
         case .onewheel, .eskate, .scooter, .ebike, .emoto:
-            .vescRide
+            return .vescRide
         case .unknown:
-            nil
+            return nil
         }
     }
 
