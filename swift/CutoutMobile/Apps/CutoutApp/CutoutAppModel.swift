@@ -702,8 +702,14 @@ final class CutoutAppModel {
     }
 
     func refreshBatteryEstimator() {
-        batteryEstimatorProjection = activeCore.batteryEstimatorProjection(isStale: isBatteryEstimatorTelemetryStale)
-        batteryEstimatorPreferences = activeCore.batteryEstimatorPreferences()
+        let projection = activeCore.batteryEstimatorProjection(isStale: isBatteryEstimatorTelemetryStale)
+        if batteryEstimatorProjection != projection {
+            batteryEstimatorProjection = projection
+        }
+        let preferences = activeCore.batteryEstimatorPreferences()
+        if batteryEstimatorPreferences != preferences {
+            batteryEstimatorPreferences = preferences
+        }
     }
 
     func setBatteryEstimatorEnabled(_ enabled: Bool) async -> Bool {
