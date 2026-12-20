@@ -1168,68 +1168,7 @@ pub fn resolve_horizon_range_slot_decision(
 #[must_use]
 pub fn project_horizon_power_flow(input: HorizonPowerFlowInput) -> HorizonPowerFlowProjection {
     let now = MonotonicTimestamp::from_milliseconds(input.now_ms);
-    let (raw_power_milliwatts, power_source) =
-        if input.power_domain == PowerMeasurementDomain::BatteryPack {
-            horizon_power_value(input.power)
-        } else if matches!(input.power, RiderPowerValue::CalculatedPackCurrent(_)) {
-            horizon_power_value(input.power)
-        } else {
-            (None, None)
-        };
-    let effective_power_observed_at_ms = match power_source {
-        Some(HorizonPowerSource::CalculatedPackCurrent) => {
-            match (
-                input.battery_current_observed_at_ms,
-                input.voltage_observed_at_ms,
-            ) {
-                (Some(current_at), Some(voltage_at)) => Some(current_at.min(voltage_at)),
-                _ => None,
-            }
-        }
-        Some(
-            HorizonPowerSource::Reported
-            | HorizonPowerSource::Calculated
-            | HorizonPowerSource::Estimated,
-        ) => input.power_observed_at_ms,
-        None => None,
-    };
-    let mut selected_power_milliwatts = raw_power_milliwatts;
-    let mut selected_power_source = power_source;
-    let mut selected_power_observed_at_ms = effective_power_observed_at_ms;
-    let mut power_freshness = if raw_power_milliwatts.is_none() || power_source.is_none() {
-        HorizonPowerFlowFreshness::Unavailable
-    } else {
-        match power_source {
-            Some(HorizonPowerSource::CalculatedPackCurrent) => combined_freshness(
-                [
-                    input.battery_current_observed_at_ms,
-                    input.voltage_observed_at_ms,
-                ],
-                now,
-            ),
-            Some(
-                HorizonPowerSource::Reported
-                | HorizonPowerSource::Calculated
-                | HorizonPowerSource::Estimated,
-            ) => observation_freshness(input.power_observed_at_ms, now),
-            None => HorizonPowerFlowFreshness::Unavailable,
-        }
-    };
-    if power_source == Some(HorizonPowerSource::CalculatedPackCurrent)
-        && input.power_domain == PowerMeasurementDomain::BatteryPack
-        && power_freshness != HorizonPowerFlowFreshness::Fresh
-    {
-        let fallback_freshness =
-            observation_freshness(input.reported_power_fallback_observed_at_ms, now);
-        if let (Some(fallback), HorizonPowerFlowFreshness::Fresh) =
-            (input.reported_power_fallback, fallback_freshness)
-        {
-            selected_power_milliwatts = Some(fallback.as_milliwatts());
-            selected_power_source = Some(HorizonPowerSource::Reported);
-            selected_power_observed_at_ms = input.reported_power_fallback_observed_at_ms;
-            power_freshness = HorizonPowerFlowFreshness::Fresh;
-        }
-    }
+    let selected_power = select_horizon_power(input, now);
     let current_freshness = if input.battery_current.is_some() {
         observation_freshness(input.battery_current_observed_at_ms, now)
     } else {
@@ -1238,68 +1177,23 @@ pub fn project_horizon_power_flow(input: HorizonPowerFlowInput) -> HorizonPowerF
     let speed_fresh = input.speed_mm_per_s.is_some()
         && observation_freshness(input.speed_observed_at_ms, now)
             == HorizonPowerFlowFreshness::Fresh;
-    let power_milliwatts = (power_freshness == HorizonPowerFlowFreshness::Fresh)
-        .then_some(selected_power_milliwatts)
+    let power_milliwatts = (selected_power.freshness == HorizonPowerFlowFreshness::Fresh)
+        .then_some(selected_power.milliwatts)
         .flatten();
-    let state = if power_milliwatts.is_none() {
-        HorizonPowerFlowState::Unavailable
-    } else if current_freshness != HorizonPowerFlowFreshness::Fresh {
-        HorizonPowerFlowState::UnknownDirection
-    } else {
-        let direction = input.battery_current.map(|current| {
-            current.power_flow_fresh(
-                input.operating_state,
-                input
-                    .battery_current_observed_at_ms
-                    .map(MonotonicTimestamp::from_milliseconds),
-                Some(now),
-            )
-        });
-        let power_matches_direction = match (power_milliwatts, direction) {
-            (Some(power), Some(PowerFlowDirection::Discharge)) => power >= 0,
-            (
-                Some(power),
-                Some(PowerFlowDirection::Charging | PowerFlowDirection::Regeneration),
-            ) => power <= 0,
-            (Some(power), Some(PowerFlowDirection::Zero)) => power == 0,
-            _ => true,
-        };
-        if !power_matches_direction {
-            HorizonPowerFlowState::UnknownDirection
-        } else {
-            match direction {
-                Some(PowerFlowDirection::Discharge) => {
-                    if is_stationary(input.operating_state, input.speed_mm_per_s, speed_fresh) {
-                        HorizonPowerFlowState::Idle
-                    } else {
-                        HorizonPowerFlowState::Draw
-                    }
-                }
-                Some(PowerFlowDirection::Zero) => {
-                    if is_moving(input.operating_state, input.speed_mm_per_s, speed_fresh) {
-                        HorizonPowerFlowState::Coasting
-                    } else if is_stationary(
-                        input.operating_state,
-                        input.speed_mm_per_s,
-                        speed_fresh,
-                    ) {
-                        HorizonPowerFlowState::StoppedZero
-                    } else {
-                        HorizonPowerFlowState::UnknownDirection
-                    }
-                }
-                Some(PowerFlowDirection::Charging) => HorizonPowerFlowState::Charging,
-                Some(PowerFlowDirection::Regeneration) => HorizonPowerFlowState::Regen,
-                Some(PowerFlowDirection::Unknown) | None => HorizonPowerFlowState::UnknownDirection,
-            }
-        }
+    let state =
+        horizon_power_flow_state(input, now, power_milliwatts, current_freshness, speed_fresh);
+    let track_active = match state {
+        HorizonPowerFlowState::Draw
+        | HorizonPowerFlowState::Idle
+        | HorizonPowerFlowState::Regen => true,
+        HorizonPowerFlowState::Coasting
+        | HorizonPowerFlowState::Charging
+        | HorizonPowerFlowState::StoppedZero
+        | HorizonPowerFlowState::UnknownDirection
+        | HorizonPowerFlowState::Unavailable => false,
     };
-    let track_active = matches!(
-        state,
-        HorizonPowerFlowState::Draw | HorizonPowerFlowState::Idle | HorizonPowerFlowState::Regen
-    );
     let normalized_magnitude_permille = if track_active {
-        power_milliwatts.map_or(0, |power| horizon_power_flow_magnitude(power))
+        power_milliwatts.map_or(0, horizon_power_flow_magnitude)
     } else {
         0
     };
@@ -1313,19 +1207,167 @@ pub fn project_horizon_power_flow(input: HorizonPowerFlowInput) -> HorizonPowerF
 
     HorizonPowerFlowProjection {
         power_milliwatts,
-        power_source: selected_power_source,
-        power_domain: input.power_domain,
-        power_observed_at_ms: selected_power_observed_at_ms,
+        power_source: selected_power.source,
+        power_domain: selected_power.domain,
+        power_observed_at_ms: selected_power.observed_at_ms,
         battery_current_observed_at_ms: input.battery_current_observed_at_ms,
         battery_current: input.battery_current,
         voltage_observed_at_ms: input.voltage_observed_at_ms,
         speed_observed_at_ms: input.speed_observed_at_ms,
-        power_freshness,
+        power_freshness: selected_power.freshness,
         current_freshness,
         display_unit,
         normalized_magnitude_permille,
         scale_basis_milliwatts: HORIZON_POWER_FLOW_SCALE_BASIS_MILLIWATTS,
         state,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SelectedHorizonPower {
+    milliwatts: Option<i64>,
+    source: Option<HorizonPowerSource>,
+    domain: PowerMeasurementDomain,
+    observed_at_ms: Option<u64>,
+    freshness: HorizonPowerFlowFreshness,
+}
+
+fn select_horizon_power(
+    input: HorizonPowerFlowInput,
+    now: MonotonicTimestamp,
+) -> SelectedHorizonPower {
+    let pack_current_power = match input.power {
+        RiderPowerValue::CalculatedPackCurrent(_) => true,
+        RiderPowerValue::Reported(_)
+        | RiderPowerValue::Measured(_)
+        | RiderPowerValue::Unavailable => false,
+    };
+    let accepts_power =
+        input.power_domain == PowerMeasurementDomain::BatteryPack || pack_current_power;
+    let (raw_power_milliwatts, source) = if accepts_power {
+        horizon_power_value(input.power)
+    } else {
+        (None, None)
+    };
+    let observed_at_ms = match source {
+        Some(HorizonPowerSource::CalculatedPackCurrent) => match (
+            input.battery_current_observed_at_ms,
+            input.voltage_observed_at_ms,
+        ) {
+            (Some(current_at), Some(voltage_at)) => Some(current_at.min(voltage_at)),
+            _ => None,
+        },
+        Some(
+            HorizonPowerSource::Reported
+            | HorizonPowerSource::Calculated
+            | HorizonPowerSource::Estimated,
+        ) => input.power_observed_at_ms,
+        None => None,
+    };
+    let mut selected = SelectedHorizonPower {
+        milliwatts: raw_power_milliwatts,
+        source,
+        domain: if pack_current_power {
+            PowerMeasurementDomain::BatteryPack
+        } else {
+            input.power_domain
+        },
+        observed_at_ms,
+        freshness: match source {
+            Some(HorizonPowerSource::CalculatedPackCurrent) => combined_freshness(
+                [
+                    input.battery_current_observed_at_ms,
+                    input.voltage_observed_at_ms,
+                ],
+                now,
+            ),
+            Some(
+                HorizonPowerSource::Reported
+                | HorizonPowerSource::Calculated
+                | HorizonPowerSource::Estimated,
+            ) => observation_freshness(input.power_observed_at_ms, now),
+            None => HorizonPowerFlowFreshness::Unavailable,
+        },
+    };
+    if raw_power_milliwatts.is_none() || source.is_none() {
+        selected.freshness = HorizonPowerFlowFreshness::Unavailable;
+    }
+    if source == Some(HorizonPowerSource::CalculatedPackCurrent)
+        && input.power_domain == PowerMeasurementDomain::BatteryPack
+        && selected.freshness != HorizonPowerFlowFreshness::Fresh
+    {
+        let fallback_freshness =
+            observation_freshness(input.reported_power_fallback_observed_at_ms, now);
+        if let (Some(fallback), HorizonPowerFlowFreshness::Fresh) =
+            (input.reported_power_fallback, fallback_freshness)
+        {
+            selected.milliwatts = Some(fallback.as_milliwatts());
+            selected.source = Some(HorizonPowerSource::Reported);
+            selected.domain = PowerMeasurementDomain::BatteryPack;
+            selected.observed_at_ms = input.reported_power_fallback_observed_at_ms;
+            selected.freshness = HorizonPowerFlowFreshness::Fresh;
+        }
+    }
+    selected
+}
+
+fn horizon_power_flow_state(
+    input: HorizonPowerFlowInput,
+    now: MonotonicTimestamp,
+    power_milliwatts: Option<i64>,
+    current_freshness: HorizonPowerFlowFreshness,
+    speed_fresh: bool,
+) -> HorizonPowerFlowState {
+    let Some(power) = power_milliwatts else {
+        return HorizonPowerFlowState::Unavailable;
+    };
+    if current_freshness != HorizonPowerFlowFreshness::Fresh {
+        return HorizonPowerFlowState::UnknownDirection;
+    }
+    let direction = input.battery_current.map(|current| {
+        current.power_flow_fresh(
+            input.operating_state,
+            input
+                .battery_current_observed_at_ms
+                .map(MonotonicTimestamp::from_milliseconds),
+            Some(now),
+        )
+    });
+    if power_matches_direction(power, direction) {
+        match direction {
+            Some(PowerFlowDirection::Discharge) => {
+                if is_stationary(input.operating_state, input.speed_mm_per_s, speed_fresh) {
+                    HorizonPowerFlowState::Idle
+                } else {
+                    HorizonPowerFlowState::Draw
+                }
+            }
+            Some(PowerFlowDirection::Zero) => {
+                if is_moving(input.operating_state, input.speed_mm_per_s, speed_fresh) {
+                    HorizonPowerFlowState::Coasting
+                } else if is_stationary(input.operating_state, input.speed_mm_per_s, speed_fresh) {
+                    HorizonPowerFlowState::StoppedZero
+                } else {
+                    HorizonPowerFlowState::UnknownDirection
+                }
+            }
+            Some(PowerFlowDirection::Charging) => HorizonPowerFlowState::Charging,
+            Some(PowerFlowDirection::Regeneration) => HorizonPowerFlowState::Regen,
+            Some(PowerFlowDirection::Unknown) | None => HorizonPowerFlowState::UnknownDirection,
+        }
+    } else {
+        HorizonPowerFlowState::UnknownDirection
+    }
+}
+
+fn power_matches_direction(power_milliwatts: i64, direction: Option<PowerFlowDirection>) -> bool {
+    match direction {
+        Some(PowerFlowDirection::Discharge) => power_milliwatts >= 0,
+        Some(PowerFlowDirection::Charging | PowerFlowDirection::Regeneration) => {
+            power_milliwatts <= 0
+        }
+        Some(PowerFlowDirection::Zero) => power_milliwatts == 0,
+        Some(PowerFlowDirection::Unknown) | None => true,
     }
 }
 
@@ -1406,10 +1448,12 @@ fn is_stationary(
     if speed_fresh {
         return speed_mm_per_s == Some(0);
     }
-    matches!(
-        operating_state,
-        RideOperatingState::Parked | RideOperatingState::Standing
-    )
+    match operating_state {
+        RideOperatingState::Parked | RideOperatingState::Standing => true,
+        RideOperatingState::Riding | RideOperatingState::Charging | RideOperatingState::Unknown => {
+            false
+        }
+    }
 }
 
 fn horizon_power_flow_magnitude(power_milliwatts: i64) -> u16 {
@@ -2103,6 +2147,28 @@ mod tests {
         );
         assert_eq!(stale_dependency.power_milliwatts, None);
         assert_eq!(stale_dependency.normalized_magnitude_permille, 0);
+    }
+
+    #[test]
+    fn calculated_pack_power_reports_battery_pack_domain() {
+        for reported_domain in [
+            PowerMeasurementDomain::Unknown,
+            PowerMeasurementDomain::Motor,
+            PowerMeasurementDomain::Rider,
+        ] {
+            let mut input = power_flow_input();
+            input.power = RiderPowerValue::CalculatedPackCurrent(Power::from_milliwatts(1_250_000));
+            input.power_domain = reported_domain;
+
+            let projected = project_horizon_power_flow(input);
+
+            assert_eq!(
+                projected.power_source,
+                Some(HorizonPowerSource::CalculatedPackCurrent)
+            );
+            assert_eq!(projected.power_domain, PowerMeasurementDomain::BatteryPack);
+            assert_eq!(projected.power_milliwatts, Some(1_250_000));
+        }
     }
 
     #[test]
