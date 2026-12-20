@@ -1474,16 +1474,7 @@ pub fn project_horizon_footpad_ridge_input(
         return empty(HorizonFootpadRidgeMode::Hidden);
     }
     let Some(pad) = input.footpad else {
-        return empty(
-            if input.contact_observed_at_ms.is_some()
-                || input.adc1_observed_at_ms.is_some()
-                || input.adc2_observed_at_ms.is_some()
-            {
-                HorizonFootpadRidgeMode::Unavailable
-            } else {
-                HorizonFootpadRidgeMode::Hidden
-            },
-        );
+        return empty(HorizonFootpadRidgeMode::Unavailable);
     };
     let contact_fresh = footpad_observation_is_fresh(input.contact_observed_at_ms, input.now_ms);
     let adc1_fresh = footpad_observation_is_fresh(input.adc1_observed_at_ms, input.now_ms);
@@ -2132,6 +2123,19 @@ mod tests {
         assert_eq!(
             project_horizon_footpad_ridge(VehicleKind::Onewheel, None, false).mode,
             HorizonFootpadRidgeMode::Unavailable
+        );
+        assert_eq!(
+            project_horizon_footpad_ridge_input(HorizonFootpadRidgeInput {
+                vehicle_kind: VehicleKind::Onewheel,
+                footpad: None,
+                contact_observed_at_ms: None,
+                adc1_observed_at_ms: None,
+                adc2_observed_at_ms: None,
+                now_ms: 10_000,
+            })
+            .mode,
+            HorizonFootpadRidgeMode::Unavailable,
+            "identified footpad-capable vehicles must expose missing sensor data"
         );
         let pad = FootpadTelemetry {
             state: 0,
