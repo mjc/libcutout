@@ -2169,6 +2169,14 @@ fn vesc_values_to_delta(
             .present_fields
             .contains(VescValuesMask::TEMP_MOTOR)
             .then_some(Measured::reported(values.motor_temperature)),
+        ride_warning: values
+            .present_fields
+            .contains(VescValuesMask::FAULT_CODE)
+            .then_some(match values.fault_code {
+                crate::VescFaultCode::None => cutout_core::RideWarning::None,
+                crate::VescFaultCode::AbsOverCurrent => cutout_core::RideWarning::Error,
+                crate::VescFaultCode::Other(_) => cutout_core::RideWarning::Unknown,
+            }),
         pwm: values
             .present_fields
             .contains(VescValuesMask::DUTY_CYCLE)

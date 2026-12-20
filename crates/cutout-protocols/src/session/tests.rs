@@ -2861,6 +2861,14 @@ fn generic_vesc_current_fault_code_stays_raw_telemetry_not_fault_history() {
             .iter()
             .all(|response| !matches!(response, ReadOnlyResponse::FaultHistory(_)))
     );
+    assert_eq!(
+        telemetry_events(&output)
+            .last()
+            .expect("VESC values telemetry")
+            .ride_warning,
+        Some(cutout_core::RideWarning::Error),
+        "the current value fault updates the live ride warning"
+    );
     let Some(raw) = responses.iter().find_map(|response| match response {
         ReadOnlyResponse::RawTelemetry(raw) => Some(raw),
         _ => None,
@@ -2870,6 +2878,35 @@ fn generic_vesc_current_fault_code_stays_raw_telemetry_not_fault_history() {
     assert_eq!(
         raw.fields[3],
         RawFieldValue::new(VESC_RAW_CURRENT_FAULT_CODE_FIELD_ID, 4)
+    );
+}
+
+#[test]
+fn generic_vesc_current_fault_code_maps_clear_and_unknown_live_warnings() {
+    let mut values = VescValuesTelemetry {
+        fault_code: crate::VescFaultCode::None,
+        present_fields: VescValuesMask::FAULT_CODE,
+        ..VescValuesTelemetry::default()
+    };
+
+    assert_eq!(
+        vesc_values_to_delta(&values, ms(100), None, false).ride_warning,
+        Some(cutout_core::RideWarning::None),
+        "a present clear code must clear a previous live warning"
+    );
+
+    values.fault_code = crate::VescFaultCode::Other(42);
+    assert_eq!(
+        vesc_values_to_delta(&values, ms(101), None, false).ride_warning,
+        Some(cutout_core::RideWarning::Unknown),
+        "unrecognized fault codes remain visible as unknown warnings"
+    );
+
+    values.present_fields = VescValuesMask::empty();
+    assert_eq!(
+        vesc_values_to_delta(&values, ms(102), None, false).ride_warning,
+        None,
+        "an omitted selective field must leave the current warning unchanged"
     );
 }
 
