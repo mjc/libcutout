@@ -2293,6 +2293,7 @@ fn generic_vesc_session_compares_reported_firmware_build_identity_without_omissi
     let changed_user_hash = vesc_full_firmware_info_frame(7, 1, 2, "abc123", "otheruser");
     let omitted_build_fields = vesc_firmware_info_frame(7, 1);
     let explicitly_empty_hashes = vesc_full_firmware_info_frame(7, 1, 2, "", "");
+    let explicit_empty_to_nonempty_conflict = vesc_full_firmware_info_frame(7, 1, 2, "abc123", "");
     let fault = vesc_fault_frame(0x2a);
 
     let same_signature = vesc_output_for_notification_chunks(&[
@@ -2338,6 +2339,21 @@ fn generic_vesc_session_compares_reported_firmware_build_identity_without_omissi
             "a changed reported build signature replaces the controller identity"
         );
     }
+
+    let empty_to_nonempty = vesc_output_for_notification_chunks(&[
+        explicitly_empty_hashes.as_slice(),
+        fault.as_slice(),
+        explicit_empty_to_nonempty_conflict.as_slice(),
+    ]);
+    let mut snapshot = cutout_core::TelemetrySnapshot::default();
+    for delta in telemetry_events(&empty_to_nonempty) {
+        snapshot.apply_delta(delta);
+    }
+    assert_eq!(
+        snapshot.vesc_fault_state(),
+        None,
+        "an explicitly empty reported hash conflicts with a later non-empty hash"
+    );
 }
 
 #[test]

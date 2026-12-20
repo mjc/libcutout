@@ -103,6 +103,7 @@ pub const REFLOAT_MAX_REALTIME_FIELDS: usize = 32;
 pub const REFLOAT_MAX_FIELD_ID_LEN: usize = 48;
 
 const FRAME_END: u8 = 3;
+const REFLOAT_RT_EXTRA_FATAL_ERROR: u8 = 1 << 3;
 const FRAME_START_SHORT: u8 = 2;
 const FRAME_START_LONG: u8 = 3;
 const REFLOAT_MAX_FRAME_LEN: usize = VESC_MAX_FRAME_LEN;
@@ -1579,6 +1580,13 @@ fn read_masked_float(
     read_float_auto(cursor, use_f32).map(Some)
 }
 
+const fn refloat_extra_flags_have_fatal_error(extra_flags: Option<u8>) -> bool {
+    match extra_flags {
+        Some(flags) => flags & REFLOAT_RT_EXTRA_FATAL_ERROR != 0,
+        None => false,
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "Wire bitmask decoding mirrors Refloat cmd_realtime_data field order directly."
@@ -1621,9 +1629,8 @@ fn parse_realtime_data_masked(
             Some(((state_flags >> 28) & 0x0f) as u8),
             Some(((state_flags >> 22) & 0x03) as u8),
             state_flags & (1 << 21) != 0,
-            (state_flags & (1 << 20) != 0
-                || extra_flags.is_some_and(|flags| flags & (1 << 3) != 0))
-            .then_some(RefloatFatalError::FirmwareFault),
+            (state_flags & (1 << 20) != 0 || refloat_extra_flags_have_fatal_error(extra_flags))
+                .then_some(RefloatFatalError::FirmwareFault),
             state_flags & (1 << 17) != 0,
             state_flags & (1 << 16) != 0,
             ((state_flags >> 8) & 0x0f) as u8,
@@ -1636,8 +1643,7 @@ fn parse_realtime_data_masked(
             None,
             None,
             false,
-            extra_flags
-                .is_some_and(|flags| flags & (1 << 3) != 0)
+            refloat_extra_flags_have_fatal_error(extra_flags)
                 .then_some(RefloatFatalError::FirmwareFault),
             false,
             false,

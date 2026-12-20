@@ -17,6 +17,7 @@ pub const VESC_MAX_FRAME_LEN: usize = 1024;
 
 /// Maximum firmware hash string length carried by the private VESC adapter.
 pub const VESC_MAX_HASH_LEN: usize = 47;
+const _: () = assert!(VESC_MAX_HASH_LEN < u8::MAX as usize);
 
 /// Maximum replies returned from one VESC stream feed.
 pub const VESC_MAX_STREAM_REPLIES: usize = 4;
@@ -242,10 +243,13 @@ impl VescFirmwareHash {
         let Some(value) = value else {
             return Self::default();
         };
-        let reported_len_plus_one = u8::try_from(value.len())
-            .expect("bounded VESC hash capacity fits in u8")
-            .checked_add(1)
-            .expect("bounded VESC hash length plus presence fits in u8");
+        // The array capacity is compile-time bounded below `u8::MAX`; its valid length plus the
+        // presence offset therefore always fits in this byte.
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "VESC_MAX_HASH_LEN is constrained by the compile-time assertion above."
+        )]
+        let reported_len_plus_one = (value.len() + 1) as u8;
         let mut bytes = [0; VESC_MAX_HASH_LEN];
         bytes[..value.len()].copy_from_slice(value.as_bytes());
         Self {
@@ -271,8 +275,8 @@ impl Default for VescFirmwareHash {
 
 /// Firmware build metadata reported by a VESC reply.
 ///
-/// `VescFirmwareHash` uses a one-byte length offset so `None` and an explicit empty hash remain
-/// distinct without making the owning reply variant grow by two option tags.
+/// A zero hash length means omitted; a stored length of one means explicitly empty. The
+/// length-plus-one encoding retains both states with compact bounded storage.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct VescFirmwareBuildEvidence {
     /// Test-version number when this reply carries it.
@@ -312,6 +316,32 @@ impl VescFirmwareBuildEvidence {
     #[must_use]
     pub fn user_commit_hash(&self) -> Option<&str> {
         self.user_commit_hash.as_str()
+    }
+
+    pub(crate) fn conflicts_with(&self, incoming: &Self) -> bool {
+        self.test_version_number
+            .zip(incoming.test_version_number)
+            .is_some_and(|(previous, next)| previous != next)
+            || self
+                .commit_hash()
+                .zip(incoming.commit_hash())
+                .is_some_and(|(previous, next)| previous != next)
+            || self
+                .user_commit_hash()
+                .zip(incoming.user_commit_hash())
+                .is_some_and(|(previous, next)| previous != next)
+    }
+
+    pub(crate) fn incorporate(&mut self, incoming: &Self) {
+        if incoming.test_version_number.is_some() {
+            self.test_version_number = incoming.test_version_number;
+        }
+        if incoming.commit_hash().is_some() {
+            self.commit_hash = incoming.commit_hash;
+        }
+        if incoming.user_commit_hash().is_some() {
+            self.user_commit_hash = incoming.user_commit_hash;
+        }
     }
 }
 

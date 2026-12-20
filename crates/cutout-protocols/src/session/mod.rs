@@ -1,4 +1,4 @@
-use arrayvec::{ArrayString, ArrayVec};
+use arrayvec::ArrayVec;
 use core::{fmt, marker::PhantomData};
 use cutout_core::{
     BATTERY_TEMPERATURE_VALUES_PER_PAGE, BatteryCurrent, BatteryCurrentPolarity, BatteryInfo,
@@ -23,12 +23,12 @@ use crate::{
     NosfetDialect, RefloatCodecError, RefloatReadOnlyRequest, RefloatReply, RefloatStreamDecoder,
     RefloatStreamResult, RequestDisposition, VESC_COMM_CUSTOM_APP_DATA, VESC_MAX_FRAME_LEN,
     VESC_NOTIFY_CHANNEL, VESC_WRITE_CHANNEL, VETERAN_DATA_CHANNEL, VETERAN_SERVICE_CHANNEL,
-    VescBoardProfile, VescCodecError, VescReadOnlyCodec, VescReadOnlyReply, VescReadOnlyRequest,
-    VescReadOnlyStreamDecoder, VescReadOnlyStreamResult, VescRequestEncoder, VescStatsMask,
-    VescStatsTelemetry, VescValuesMask, VescValuesTelemetry, VeteranBmsCellPage,
-    VeteranBmsMetadataPage, VeteranBmsPageEvidence, VeteranBmsTemperaturePage, VeteranCommandMode,
-    VeteranCommandModeDetector, VeteranFrame, VeteranFrameParseResult, VeteranFrameReassembler,
-    VeteranReassemblyError, VeteranTelemetry, VeteranTelemetryError,
+    VescBoardProfile, VescCodecError, VescFirmwareBuildEvidence, VescReadOnlyCodec,
+    VescReadOnlyReply, VescReadOnlyRequest, VescReadOnlyStreamDecoder, VescReadOnlyStreamResult,
+    VescRequestEncoder, VescStatsMask, VescStatsTelemetry, VescValuesMask, VescValuesTelemetry,
+    VeteranBmsCellPage, VeteranBmsMetadataPage, VeteranBmsPageEvidence, VeteranBmsTemperaturePage,
+    VeteranCommandMode, VeteranCommandModeDetector, VeteranFrame, VeteranFrameParseResult,
+    VeteranFrameReassembler, VeteranReassemblyError, VeteranTelemetry, VeteranTelemetryError,
     begode_falcon_target_voltage_profile, decode_veteran_bms_page, util::u64_to_i64_saturating,
 };
 
@@ -835,52 +835,14 @@ impl VescFirmwareVersion {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum FirmwareBuildEvidence<T> {
-    NotReported,
-    Reported(T),
-}
-
-impl<T: PartialEq> FirmwareBuildEvidence<T> {
-    fn conflicts_with(&self, incoming: &Self) -> bool {
-        match (self, incoming) {
-            (Self::Reported(previous), Self::Reported(next)) => previous != next,
-            (Self::NotReported, Self::NotReported)
-            | (Self::NotReported, Self::Reported(_))
-            | (Self::Reported(_), Self::NotReported) => false,
-        }
-    }
-}
-
-impl<T: Clone> FirmwareBuildEvidence<T> {
-    fn incorporate(&mut self, incoming: &Self) {
-        if let Self::Reported(value) = incoming {
-            *self = Self::Reported(value.clone());
-        }
-    }
-}
-
 /// Firmware identity retains optional build facts without treating omitted fields as changes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct VescFirmwareIdentity {
     version: VescFirmwareVersion,
-    test_version: FirmwareBuildEvidence<u8>,
-    commit_hash: FirmwareBuildEvidence<ArrayString<{ crate::VESC_MAX_HASH_LEN }>>,
-    user_commit_hash: FirmwareBuildEvidence<ArrayString<{ crate::VESC_MAX_HASH_LEN }>>,
+    build: VescFirmwareBuildEvidence,
 }
 
 impl VescFirmwareIdentity {
-    fn reported_hash(
-        value: Option<&str>,
-    ) -> FirmwareBuildEvidence<ArrayString<{ crate::VESC_MAX_HASH_LEN }>> {
-        value.map_or(FirmwareBuildEvidence::NotReported, |value| {
-            let mut hash = ArrayString::new();
-            hash.try_push_str(value)
-                .expect("firmware hash evidence is already bounded");
-            FirmwareBuildEvidence::Reported(hash)
-        })
-    }
-
     fn from_reply(reply: &VescReadOnlyReply) -> Option<Self> {
         let VescReadOnlyReply::FirmwareInfo {
             major,
@@ -898,29 +860,16 @@ impl VescFirmwareIdentity {
                 major: *major,
                 minor: *minor,
             },
-            test_version: build.test_version_number().map_or(
-                FirmwareBuildEvidence::NotReported,
-                FirmwareBuildEvidence::Reported,
-            ),
-            commit_hash: Self::reported_hash(build.commit_hash()),
-            user_commit_hash: Self::reported_hash(build.user_commit_hash()),
+            build: *build,
         })
     }
 
     fn conflicts_with(&self, incoming: &Self) -> bool {
-        self.version != incoming.version
-            || self.test_version.conflicts_with(&incoming.test_version)
-            || self.commit_hash.conflicts_with(&incoming.commit_hash)
-            || self
-                .user_commit_hash
-                .conflicts_with(&incoming.user_commit_hash)
+        self.version != incoming.version || self.build.conflicts_with(&incoming.build)
     }
 
     fn incorporate(&mut self, incoming: &Self) {
-        self.test_version.incorporate(&incoming.test_version);
-        self.commit_hash.incorporate(&incoming.commit_hash);
-        self.user_commit_hash
-            .incorporate(&incoming.user_commit_hash);
+        self.build.incorporate(&incoming.build);
     }
 }
 
