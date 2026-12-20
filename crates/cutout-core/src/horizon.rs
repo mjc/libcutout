@@ -875,6 +875,43 @@ pub enum HorizonMarginSeverity {
     Unavailable,
 }
 
+/// Severity of the effective ride warning selected from controller, package, and reported sources.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HorizonRideWarningSeverity {
+    /// Amber caution that does not indicate a critical fault or thermal limit.
+    Caution,
+    /// Critical fault or temperature limit that needs the critical warning treatment.
+    Critical,
+}
+
+/// Classifies one effective ride warning for Horizon presentation.
+///
+/// `TelemetrySnapshot::ride_warning` already resolves warning source priority (VESC, then Refloat,
+/// then generic reported warning); callers should classify that selected value rather than a
+/// lower-priority source. Unknown warnings remain critical so newly reported faults stay visible.
+#[must_use]
+pub const fn horizon_ride_warning_severity(
+    warning: RideWarning,
+) -> Option<HorizonRideWarningSeverity> {
+    match warning {
+        RideWarning::None => None,
+        RideWarning::LowVoltage
+        | RideWarning::HighVoltage
+        | RideWarning::Current
+        | RideWarning::DutyPushback
+        | RideWarning::SpeedPushback
+        | RideWarning::Wheelslip
+        | RideWarning::Sensors
+        | RideWarning::LowBattery
+        | RideWarning::BmsConnection => Some(HorizonRideWarningSeverity::Caution),
+        RideWarning::MosfetTemperature
+        | RideWarning::MotorTemperature
+        | RideWarning::TemperaturePushback
+        | RideWarning::Error
+        | RideWarning::Unknown => Some(HorizonRideWarningSeverity::Critical),
+    }
+}
+
 /// Inputs used to evaluate Horizon's margin and banner severity.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HorizonMarginInput {

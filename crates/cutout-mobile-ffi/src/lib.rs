@@ -144,14 +144,15 @@ use cutout_core::{
     RideSessionIdentity as CoreRideSessionIdentity, RideSessionInput as CoreRideSessionInput,
     RideSessionLifecycle as CoreRideSessionLifecycle, RideSessionMarker as CoreRideSessionMarker,
     RideSessionMarkerError as CoreRideSessionMarkerError, RideSessionPhase as CoreRideSessionPhase,
-    RideStopReasonDto, RideWarningDto, SemanticEventCountDto, SeriesCount, SessionEventDto,
-    SessionInputDto, SessionOutputDto, SettingValueSource as CoreSettingValueSource,
-    SpeedReadingDto, TelemetrySnapshotDto, TemperatureReadingDto, TransportActionDto,
-    TransportWriteLimit, TransportWriteLimitDto, UsablePackCapacity, ValueQuality,
-    ValueQuality as CoreValueQuality, ValueQualityDto, ValueSource, ValueSource as CoreValueSource,
-    ValueSourceDto, VerificationStatus, VerificationStatusDto, VerifiedValue,
-    Voltage as CoreVoltage, VoltageReadingDto, WallClockUnixTimestamp, WriteMode,
-    calibrate_location_source_offset_ms,
+    RideStopReasonDto, RideWarning as CoreRideWarning, RideWarningDto, SemanticEventCountDto,
+    SeriesCount, SessionEventDto, SessionInputDto, SessionOutputDto,
+    SettingValueSource as CoreSettingValueSource, SpeedReadingDto, TelemetrySnapshotDto,
+    TemperatureReadingDto, TransportActionDto, TransportWriteLimit, TransportWriteLimitDto,
+    UsablePackCapacity, ValueQuality, ValueQuality as CoreValueQuality, ValueQualityDto,
+    ValueSource, ValueSource as CoreValueSource, ValueSourceDto, VerificationStatus,
+    VerificationStatusDto, VerifiedValue, Voltage as CoreVoltage, VoltageReadingDto,
+    WallClockUnixTimestamp, WriteMode, calibrate_location_source_offset_ms,
+    horizon_ride_warning_severity,
 };
 use cutout_music::{
     MusicCapabilities as CoreMusicCapabilities, MusicCommand as CoreMusicCommand,
@@ -5626,6 +5627,11 @@ pub struct MobileTelemetrySnapshotDto {
 
     /// Protocol-decoded VESC ride warning, when the active protocol reports one.
     pub vesc_warning: Option<MobileVescRideWarningDto>,
+
+    /// Horizon severity for the effective ride warning selected by Rust.
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ride_warning_severity: Option<MobileHorizonWarningSeverityDto>,
 
     /// Retained standard VESC controller fault code; `Some(0)` records an explicit clear.
     #[uniffi(default = None)]
@@ -16772,6 +16778,11 @@ impl From<TelemetrySnapshotDto> for MobileTelemetrySnapshotDto {
                 .ebike_assist_level_observed_at_ms
                 .map(MobileMonotonicMillisDto::from_core_ffi_timestamp),
             vesc_warning: snapshot.ride_warning.map(Into::into),
+            ride_warning_severity: snapshot
+                .ride_warning
+                .map(CoreRideWarning::from)
+                .and_then(horizon_ride_warning_severity)
+                .map(MobileHorizonWarningSeverityDto::from),
             vesc_fault_code: snapshot.vesc_fault_code,
             refloat_fault_code: snapshot.refloat_fault_code,
             vesc_stop_reason: snapshot.ride_stop_reason.map(Into::into),

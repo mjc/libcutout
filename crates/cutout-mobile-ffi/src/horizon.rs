@@ -11,15 +11,16 @@ use cutout_core::{
     HorizonOperatingTracker, HorizonPowerDisplayUnit, HorizonPowerFlowFreshness,
     HorizonPowerFlowInput, HorizonPowerFlowState, HorizonPowerSource, HorizonRangeLearningInput,
     HorizonRangeSlotDecision, HorizonRangeSlotInput, HorizonRideLayoutInput,
-    HorizonRideLayoutProjection, HorizonRideMode, HorizonScenePreferences, HorizonSeason,
-    HorizonSkyTime, HorizonWristMarginPolicy, HorizonWristMarginProjection, Power,
-    RideEfficiencyProjection, RideEfficiencyStatus, RideEfficiencyTracker,
-    RideOperatingState as CoreRideOperatingState, RideWarning, RiderPowerValue, VehicleKind,
-    estimate_ride_efficiency, horizon_ride_mode, is_range_learning_eligible,
-    is_thermal_ride_warning, project_horizon_footpad_ridge, project_horizon_footpad_ridge_input,
-    project_horizon_power_flow, resolve_horizon_connection_condition,
-    resolve_horizon_margin_severity, resolve_horizon_range_slot_decision,
-    resolve_horizon_ride_layout, resolve_horizon_vehicle_kind, resolve_horizon_wrist_margin,
+    HorizonRideLayoutProjection, HorizonRideMode, HorizonRideWarningSeverity,
+    HorizonScenePreferences, HorizonSeason, HorizonSkyTime, HorizonWristMarginPolicy,
+    HorizonWristMarginProjection, Power, RideEfficiencyProjection, RideEfficiencyStatus,
+    RideEfficiencyTracker, RideOperatingState as CoreRideOperatingState, RideWarning,
+    RiderPowerValue, VehicleKind, estimate_ride_efficiency, horizon_ride_mode,
+    is_range_learning_eligible, is_thermal_ride_warning, project_horizon_footpad_ridge,
+    project_horizon_footpad_ridge_input, project_horizon_power_flow,
+    resolve_horizon_connection_condition, resolve_horizon_margin_severity,
+    resolve_horizon_range_slot_decision, resolve_horizon_ride_layout, resolve_horizon_vehicle_kind,
+    resolve_horizon_wrist_margin,
 };
 
 use crate::{
@@ -483,6 +484,24 @@ pub enum MobileHorizonMarginSeverityDto {
     Alarm,
     Stale,
     Unavailable,
+}
+
+/// Warning severity selected by Rust for the effective ride warning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum, serde::Serialize)]
+pub enum MobileHorizonWarningSeverityDto {
+    /// Amber caution warning.
+    Caution,
+    /// Critical fault or temperature warning.
+    Critical,
+}
+
+impl From<HorizonRideWarningSeverity> for MobileHorizonWarningSeverityDto {
+    fn from(severity: HorizonRideWarningSeverity) -> Self {
+        match severity {
+            HorizonRideWarningSeverity::Caution => Self::Caution,
+            HorizonRideWarningSeverity::Critical => Self::Critical,
+        }
+    }
 }
 
 impl From<HorizonMarginSeverity> for MobileHorizonMarginSeverityDto {
@@ -2223,6 +2242,135 @@ mod tests {
                 estimated_range_meters: None,
             }),
             MobileHorizonRangeSlotDecisionDto::LearningEligible
+        );
+    }
+
+    #[test]
+    fn telemetry_projection_classifies_every_effective_ride_warning() {
+        let inactive = crate::MobileTelemetrySnapshotDto::from(
+            cutout_core::TelemetrySnapshotDto::from(cutout_core::TelemetrySnapshot::default()),
+        );
+        assert_eq!(inactive.ride_warning_severity, None);
+
+        for (warning, expected) in [
+            (RideWarning::None, None),
+            (
+                RideWarning::LowVoltage,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::HighVoltage,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::MosfetTemperature,
+                Some(MobileHorizonWarningSeverityDto::Critical),
+            ),
+            (
+                RideWarning::MotorTemperature,
+                Some(MobileHorizonWarningSeverityDto::Critical),
+            ),
+            (
+                RideWarning::Current,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::DutyPushback,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::SpeedPushback,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::TemperaturePushback,
+                Some(MobileHorizonWarningSeverityDto::Critical),
+            ),
+            (
+                RideWarning::Wheelslip,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::Sensors,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::LowBattery,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::Error,
+                Some(MobileHorizonWarningSeverityDto::Critical),
+            ),
+            (
+                RideWarning::BmsConnection,
+                Some(MobileHorizonWarningSeverityDto::Caution),
+            ),
+            (
+                RideWarning::Unknown,
+                Some(MobileHorizonWarningSeverityDto::Critical),
+            ),
+        ] {
+            let snapshot = cutout_core::TelemetrySnapshot {
+                ride_warning: Some(warning),
+                ..cutout_core::TelemetrySnapshot::default()
+            };
+            let projected = crate::MobileTelemetrySnapshotDto::from(
+                cutout_core::TelemetrySnapshotDto::from(snapshot),
+            );
+            assert_eq!(projected.ride_warning_severity, expected, "{warning:?}");
+        }
+    }
+
+    #[test]
+    fn telemetry_projection_severity_follows_warning_source_priority() {
+        let mut snapshot = cutout_core::TelemetrySnapshot::default();
+        snapshot.apply_delta(cutout_core::TelemetryDelta {
+            ride_warning: Some(RideWarning::TemperaturePushback),
+            vesc_fault: cutout_core::TelemetryFieldUpdate::Set(
+                cutout_core::VescControllerFaultState {
+                    raw_code: 1,
+                    warning: Some(RideWarning::DutyPushback),
+                },
+            ),
+            refloat_warning: Some(RideWarning::Error),
+            ..cutout_core::TelemetryDelta::empty(cutout_core::MonotonicTimestamp::new(1))
+        });
+        assert_eq!(snapshot.ride_warning, Some(RideWarning::DutyPushback));
+        let projected = crate::MobileTelemetrySnapshotDto::from(
+            cutout_core::TelemetrySnapshotDto::from(snapshot),
+        );
+        assert_eq!(
+            projected.ride_warning_severity,
+            Some(MobileHorizonWarningSeverityDto::Caution)
+        );
+
+        snapshot.apply_delta(cutout_core::TelemetryDelta {
+            ride_warning: Some(RideWarning::LowBattery),
+            vesc_fault: cutout_core::TelemetryFieldUpdate::Invalid,
+            refloat_warning: Some(RideWarning::Error),
+            ..cutout_core::TelemetryDelta::empty(cutout_core::MonotonicTimestamp::new(2))
+        });
+        assert_eq!(snapshot.ride_warning, Some(RideWarning::Error));
+        let projected = crate::MobileTelemetrySnapshotDto::from(
+            cutout_core::TelemetrySnapshotDto::from(snapshot),
+        );
+        assert_eq!(
+            projected.ride_warning_severity,
+            Some(MobileHorizonWarningSeverityDto::Critical)
+        );
+
+        snapshot.apply_delta(cutout_core::TelemetryDelta {
+            refloat_warning: Some(RideWarning::None),
+            ..cutout_core::TelemetryDelta::empty(cutout_core::MonotonicTimestamp::new(3))
+        });
+        assert_eq!(snapshot.ride_warning, Some(RideWarning::LowBattery));
+        let projected = crate::MobileTelemetrySnapshotDto::from(
+            cutout_core::TelemetrySnapshotDto::from(snapshot),
+        );
+        assert_eq!(
+            projected.ride_warning_severity,
+            Some(MobileHorizonWarningSeverityDto::Caution)
         );
     }
 }
