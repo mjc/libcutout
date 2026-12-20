@@ -166,10 +166,9 @@ impl FloatRealtimeData {
         reason = "bounded footpad ADC voltages rounded into integer milliunits"
     )]
     pub fn footpad_telemetry(&self) -> FootpadTelemetryPatch {
+        // A half-switch or unsupported state does not identify which footpad is active.
         let contact_state = match self.switch_state {
             0 => Some(FootpadContactState::None),
-            // Float's half-switch state does not identify which footpad is active.
-            1 => None,
             2 => Some(FootpadContactState::Both),
             _ => None,
         };

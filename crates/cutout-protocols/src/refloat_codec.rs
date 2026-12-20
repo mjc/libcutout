@@ -560,10 +560,9 @@ impl RefloatAllData {
         } else {
             refloat_compat_ride_warning(self.sat_compat, self.beep_reason)
         };
+        // The compact packet does not identify a side for half-switch or unknown states.
         let footpad_contact = match self.switch_compat {
             0 => Some(FootpadContactState::None),
-            // Compact Refloat reports only that one half of the switch is active, not which side.
-            1 => None,
             2 => Some(FootpadContactState::Both),
             _ => None,
         };
