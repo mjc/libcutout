@@ -284,6 +284,102 @@ final class EucRideInstrumentTests: XCTestCase {
         XCTAssertTrue(view(state: state, now: 1_000).safetyBars.isEmpty)
     }
 
+    func testHorizonLargeTextAlignmentAndMetricValueReflow() {
+        XCTAssertEqual(HorizonPortraitLayout.primaryTrailingColumnAlignment(for: .large), .trailing)
+        XCTAssertEqual(HorizonPortraitLayout.primaryTrailingColumnAlignment(for: .accessibility3), .leading)
+        XCTAssertEqual(HorizonPortraitLayout.summaryMetricColumnCount(for: .xxLarge), 2)
+        XCTAssertEqual(HorizonPortraitLayout.summaryMetricColumnCount(for: .accessibility3), 1)
+        XCTAssertEqual(HorizonPortraitLayout.summaryValueFlow(for: .large), .inline)
+        XCTAssertEqual(HorizonPortraitLayout.summaryValueFlow(for: .accessibility3), .stacked)
+        XCTAssertEqual(
+            HorizonPortraitLayout.primaryLabelRowHeight(
+                for: .large,
+                scaledLabelSize: 16,
+                compact: false
+            ),
+            22
+        )
+        XCTAssertGreaterThan(
+            HorizonPortraitLayout.primaryLabelRowHeight(
+                for: .accessibility3,
+                scaledLabelSize: 40,
+                compact: false
+            ),
+            22
+        )
+        XCTAssertEqual(
+            HorizonPortraitLayout.primaryValueRowHeight(
+                for: .large,
+                scaledValueSize: 51,
+                scaledUnitSize: 18,
+                includesUnit: true,
+                compact: false
+            ),
+            58
+        )
+        XCTAssertGreaterThan(
+            HorizonPortraitLayout.primaryValueRowHeight(
+                for: .accessibility3,
+                scaledValueSize: 102,
+                scaledUnitSize: 36,
+                includesUnit: true,
+                compact: false
+            ),
+            58
+        )
+
+        let balanceAlignments = (0..<4).map { index in
+            HorizonPortraitLayout.summaryMetricAlignment(mode: .balance, index: index, dynamicTypeSize: .large)
+        }
+        XCTAssertEqual(balanceAlignments, Array(repeating: .center, count: 4))
+        XCTAssertEqual(
+            (0..<4).map { index in
+                HorizonPortraitLayout.summaryMetricAlignment(
+                    mode: .balance,
+                    index: index,
+                    dynamicTypeSize: .accessibility3
+                )
+            },
+            Array(repeating: .leading, count: 4)
+        )
+
+        XCTAssertEqual(
+            (0..<3).map { index in
+                HorizonPortraitLayout.summaryMetricAlignment(mode: .drive, index: index, dynamicTypeSize: .large)
+            },
+            [.leading, .center, .trailing]
+        )
+        XCTAssertEqual(
+            (0..<3).map { index in
+                HorizonPortraitLayout.summaryMetricAlignment(
+                    mode: .drive,
+                    index: index,
+                    dynamicTypeSize: .accessibility3
+                )
+            },
+            Array(repeating: .leading, count: 3)
+        )
+
+        let longEfficiency = RideHorizonSummaryMetric(
+            label: "Efficiency",
+            value: "12,345.6",
+            unit: "Wh per kilometer",
+            accessibilityValue: "12,345.6 watt hours per kilometer"
+        )
+        let longRange = RideHorizonSummaryMetric(
+            label: "Est. range",
+            value: "≈ 12,345",
+            unit: "km",
+            accessibilityValue: "Approximately 12,345 kilometers"
+        )
+        for metric in [longEfficiency, longRange] {
+            XCTAssertFalse(metric.value.isEmpty)
+            XCTAssertFalse(metric.unit.isEmpty)
+            XCTAssertEqual(HorizonPortraitLayout.summaryValueFlow(for: .large), .inline, metric.label)
+            XCTAssertEqual(HorizonPortraitLayout.summaryValueFlow(for: .accessibility3), .stacked, metric.label)
+        }
+    }
+
     private func view(state: EucRideScreenState?, now: UInt64) -> EucRideScreenView {
         EucRideScreenView(
             rideState: state, rideTitle: "NOSFET Aero", now: MonotonicMilliseconds(now),

@@ -1049,6 +1049,41 @@ private enum HorizonMotion {
 /// Portrait layout anchors follow the 390 x 814 Horizon reference, whose ride content
 /// ends at y=722 before the host-owned tab divider.
 struct HorizonPortraitLayout: Sendable {
+    enum ColumnAlignment: Equatable {
+        case leading
+        case center
+        case trailing
+
+        var horizontal: HorizontalAlignment {
+            switch self {
+            case .leading: .leading
+            case .center: .center
+            case .trailing: .trailing
+            }
+        }
+
+        var frame: Alignment {
+            switch self {
+            case .leading: .leading
+            case .center: .center
+            case .trailing: .trailing
+            }
+        }
+
+        var bottomFrame: Alignment {
+            switch self {
+            case .leading: .bottomLeading
+            case .center: .bottom
+            case .trailing: .bottomTrailing
+            }
+        }
+    }
+
+    enum SummaryValueFlow: Equatable {
+        case inline
+        case stacked
+    }
+
     static let referenceContentHeight: CGFloat = 722
     static let referenceScenicHeight: CGFloat = 470
 
@@ -1061,8 +1096,7 @@ struct HorizonPortraitLayout: Sendable {
         // Keep a compact metrics budget on ordinary phone heights, while letting
         // taller screens use their extra room for a larger scenic instrument.
         compact = visibleHeight < 680
-        usesLargeTextReflow =
-            dynamicTypeSize == .xxLarge || dynamicTypeSize == .xxxLarge || dynamicTypeSize.isAccessibilitySize
+        usesLargeTextReflow = Self.usesLargeTextReflow(for: dynamicTypeSize)
         scale = max(0.55, visibleHeight / Self.referenceContentHeight)
         let summaryClearance =
             visibleHeight >= 680 && visibleHeight < Self.referenceContentHeight
@@ -1073,6 +1107,49 @@ struct HorizonPortraitLayout: Sendable {
 
     static func summaryMetricColumnCount(for dynamicTypeSize: DynamicTypeSize) -> Int {
         dynamicTypeSize.isAccessibilitySize ? 1 : 2
+    }
+
+    static func usesLargeTextReflow(for dynamicTypeSize: DynamicTypeSize) -> Bool {
+        dynamicTypeSize == .xxLarge || dynamicTypeSize == .xxxLarge || dynamicTypeSize.isAccessibilitySize
+    }
+
+    static func primaryTrailingColumnAlignment(for dynamicTypeSize: DynamicTypeSize) -> ColumnAlignment {
+        usesLargeTextReflow(for: dynamicTypeSize) ? .leading : .trailing
+    }
+
+    static func summaryMetricAlignment(
+        mode: MobileHorizonRideModeDto,
+        index: Int,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> ColumnAlignment {
+        if usesLargeTextReflow(for: dynamicTypeSize) { return .leading }
+        if mode == .balance { return .center }
+        if index == 0 { return .leading }
+        return index == 2 ? .trailing : .center
+    }
+
+    static func summaryValueFlow(for dynamicTypeSize: DynamicTypeSize) -> SummaryValueFlow {
+        usesLargeTextReflow(for: dynamicTypeSize) ? .stacked : .inline
+    }
+
+    static func primaryLabelRowHeight(
+        for dynamicTypeSize: DynamicTypeSize,
+        scaledLabelSize: CGFloat,
+        compact: Bool
+    ) -> CGFloat {
+        usesLargeTextReflow(for: dynamicTypeSize) ? ceil(scaledLabelSize * 2.6) : (compact ? 18 : 22)
+    }
+
+    static func primaryValueRowHeight(
+        for dynamicTypeSize: DynamicTypeSize,
+        scaledValueSize: CGFloat,
+        scaledUnitSize: CGFloat,
+        includesUnit: Bool,
+        compact: Bool
+    ) -> CGFloat {
+        usesLargeTextReflow(for: dynamicTypeSize)
+            ? ceil((scaledValueSize + (includesUnit ? scaledUnitSize : 0)) * 1.3)
+            : (compact ? 46 : 58)
     }
 }
 
@@ -2242,6 +2319,11 @@ public struct RideHorizonSummaryMetric: Equatable, Sendable {
 /// Full Horizon Ride cockpit screen composition shared by EUC, VESC/Refloat, and Demo.
 private struct HorizonPowerFlowInstrument: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var largeValueSize: CGFloat = 47
+    @ScaledMetric(relativeTo: .title) private var largeUnitSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .body) private var largeLabelSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var largeCaptionSize: CGFloat = 14
     let projection: MobileHorizonPowerFlowDto
     let isStale: Bool
     let compact: Bool
@@ -2297,6 +2379,10 @@ private struct HorizonPowerFlowInstrument: View {
         projection.state == .unavailable || projection.state == .charging
     }
 
+    private var usesLargeTextReflow: Bool {
+        HorizonPortraitLayout.usesLargeTextReflow(for: dynamicTypeSize)
+    }
+
     private var statusCaption: String {
         if projection.state == .charging {
             return "External power"
@@ -2306,8 +2392,10 @@ private struct HorizonPowerFlowInstrument: View {
 
     var body: some View {
         let formatted = formattedPower
-        let numSize: CGFloat = compact ? 36 : 47
-        let unitSize: CGFloat = compact ? 17 : 22
+        let numSize: CGFloat = usesLargeTextReflow ? largeValueSize : (compact ? 36 : 47)
+        let unitSize: CGFloat = usesLargeTextReflow ? largeUnitSize : (compact ? 17 : 22)
+        let labelSize: CGFloat = usesLargeTextReflow ? largeLabelSize : (compact ? 14 : 17)
+        let captionSize: CGFloat = usesLargeTextReflow ? largeCaptionSize : (compact ? 12 : 14)
         let numberText = Text(formatted.number)
             .font(.system(size: numSize, weight: .semibold))
             .monospacedDigit()
@@ -2322,26 +2410,51 @@ private struct HorizonPowerFlowInstrument: View {
 
         VStack(alignment: .leading, spacing: compact ? 3 : 4) {
             Text(title)
-                .font(compact ? .system(size: 14, weight: .semibold) : .system(size: 17, weight: .semibold))
+                .font(.system(size: labelSize, weight: .semibold))
                 .tracking(-0.3)
                 .foregroundStyle(activeColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(usesLargeTextReflow ? 2 : 1)
+                .minimumScaleFactor(usesLargeTextReflow ? 1 : 0.75)
+                .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
                 .frame(height: labelRowHeight, alignment: .leading)
 
-            valueText
-                .foregroundStyle(activeColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .contentTransition(.identity)
-                .frame(height: valueRowHeight, alignment: .bottomLeading)
+            Group {
+                if usesLargeTextReflow {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(formatted.number)
+                            .font(.system(size: numSize, weight: .semibold))
+                            .monospacedDigit()
+                            .tracking(-numSize * 0.045)
+                            .foregroundStyle(activeColor)
+                        if !formatted.unit.isEmpty {
+                            Text(formatted.unit)
+                                .font(.system(size: unitSize, weight: .medium))
+                                .tracking(-0.2)
+                                .foregroundStyle(activeColor)
+                        }
+                    }
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    valueText
+                        .foregroundStyle(activeColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .contentTransition(.identity)
+                }
+            }
+            .frame(height: valueRowHeight, alignment: .bottomLeading)
 
             if showsStatusCaptionInsteadOfTrack {
                 Text(statusCaption)
-                    .font(.system(size: compact ? 12 : 14, weight: .medium))
+                    .font(.system(size: captionSize, weight: .medium))
                     .foregroundStyle(Self.muted)
-                    .lineLimit(1)
-                    .frame(height: 18, alignment: .leading)
+                    .lineLimit(usesLargeTextReflow ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
+                    .frame(
+                        height: usesLargeTextReflow ? ceil(captionSize * 2.4) : 18,
+                        alignment: .leading
+                    )
                     .padding(.top, 2)
             } else {
                 TimelineView(
@@ -2837,6 +2950,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizonHostOwnsWarningEdge) private var hostOwnsWarningEdge
+    @ScaledMetric(relativeTo: .body) private var horizonInstrumentLabelSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .largeTitle) private var horizonInstrumentValueSize: CGFloat = 51
+    @ScaledMetric(relativeTo: .title) private var horizonInstrumentUnitSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .body) private var horizonInstrumentCaptionSize: CGFloat = 14
     @ScaledMetric(relativeTo: .body) private var horizonMetricLabelSize: CGFloat = 15
     @ScaledMetric(relativeTo: .title) private var horizonMetricValueSize: CGFloat = 28
     @ScaledMetric(relativeTo: .body) private var horizonMetricUnitSize: CGFloat = 14
@@ -2896,7 +3013,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     private var usesLargeTextReflow: Bool {
-        dynamicTypeSize == .xxLarge || dynamicTypeSize == .xxxLarge || dynamicTypeSize.isAccessibilitySize
+        HorizonPortraitLayout.usesLargeTextReflow(for: dynamicTypeSize)
     }
 
     public init(
@@ -3492,46 +3609,58 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .accessibilityIdentifier("ride.hero.speed")
     }
 
-    private func batteryColumnView(
-        compact: Bool,
-        labelRowHeight: CGFloat,
-        valueRowHeight: CGFloat
-    ) -> some View {
+    private func batteryColumnView(compact: Bool) -> some View {
         let activeBattery = activeBatteryPercent
         let batteryPercentText =
             activeBattery.map { "\(RideUnits.percentText($0))%" }
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
         let valuePointSize: CGFloat =
-            dynamicTypeSize.isAccessibilitySize ? 32 : (compact ? 40 : 51)
+            usesLargeTextReflow ? horizonInstrumentValueSize : (compact ? 40 : 51)
+        let labelPointSize = usesLargeTextReflow ? horizonInstrumentLabelSize : (compact ? 14 : 16)
+        let effectiveLabelRowHeight = HorizonPortraitLayout.primaryLabelRowHeight(
+            for: dynamicTypeSize,
+            scaledLabelSize: labelPointSize,
+            compact: compact
+        )
+        let effectiveValueRowHeight = HorizonPortraitLayout.primaryValueRowHeight(
+            for: dynamicTypeSize,
+            scaledValueSize: valuePointSize,
+            scaledUnitSize: horizonInstrumentUnitSize,
+            includesUnit: false,
+            compact: compact
+        )
+        let readingAlignment = HorizonPortraitLayout.primaryTrailingColumnAlignment(for: dynamicTypeSize)
         let batteryLabelText =
             (isBatteryEstimated && activeBattery != nil)
             ? "\(pevLocalizedText("ride.cockpit.estimated")) \(pevLocalizedText("ride.cockpit.battery.label").lowercased())"
             : pevLocalizedText("ride.cockpit.battery.label")
         let batteryAccessibilityValue = buildBatteryAccessibilityValue(activeBattery: activeBattery)
 
-        let column = VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
+        let column = VStack(alignment: readingAlignment.horizontal, spacing: compact ? 3 : 4) {
             Text(batteryLabelText)
-                .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                .font(.system(size: labelPointSize, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(Self.horizonMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(height: labelRowHeight, alignment: .trailing)
+                .lineLimit(usesLargeTextReflow ? 2 : 1)
+                .minimumScaleFactor(usesLargeTextReflow ? 1 : 0.75)
+                .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
+                .frame(height: effectiveLabelRowHeight, alignment: readingAlignment.frame)
 
             Text(batteryPercentText)
                 .font(.system(size: valuePointSize, weight: .semibold))
                 .monospacedDigit()
                 .tracking(-valuePointSize * 0.045)
                 .foregroundStyle(Self.horizonIvory)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .lineLimit(usesLargeTextReflow ? 2 : 1)
+                .minimumScaleFactor(usesLargeTextReflow ? 1 : 0.6)
+                .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
                 .contentTransition(.identity)
-                .frame(height: valueRowHeight, alignment: .bottomTrailing)
+                .frame(height: effectiveValueRowHeight, alignment: readingAlignment.bottomFrame)
 
             RideHorizonBatteryTrack(batteryPercent: activeBattery)
                 .padding(.top, 2)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: readingAlignment.frame)
         .contentShape(Rectangle())
         .transaction { $0.animation = nil }
 
@@ -3562,17 +3691,29 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             activeHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
         let valuePointSize: CGFloat =
-            dynamicTypeSize.isAccessibilitySize ? 32 : (compact ? 40 : 51)
-        let labelRowHeight: CGFloat = compact ? 18 : 22
-        let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
+            usesLargeTextReflow ? horizonInstrumentValueSize : (compact ? 40 : 51)
+        let labelPointSize = usesLargeTextReflow ? horizonInstrumentLabelSize : (compact ? 14 : 16)
+        let labelRowHeight = HorizonPortraitLayout.primaryLabelRowHeight(
+            for: dynamicTypeSize,
+            scaledLabelSize: labelPointSize,
+            compact: compact
+        )
+        let valueRowHeight = HorizonPortraitLayout.primaryValueRowHeight(
+            for: dynamicTypeSize,
+            scaledValueSize: valuePointSize,
+            scaledUnitSize: horizonInstrumentUnitSize,
+            includesUnit: false,
+            compact: compact
+        )
 
         let headroomColumn = VStack(alignment: .leading, spacing: compact ? 3 : 4) {
             Text(headroomLabel)
-                .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                .font(.system(size: labelPointSize, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(Self.horizonMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(usesLargeTextReflow ? 2 : 1)
+                .minimumScaleFactor(usesLargeTextReflow ? 1 : 0.75)
+                .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
                 .frame(height: labelRowHeight, alignment: .leading)
 
             Text(headroomPercentText)
@@ -3580,8 +3721,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 .monospacedDigit()
                 .tracking(-valuePointSize * 0.045)
                 .foregroundStyle(headroomState.headroomColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .lineLimit(usesLargeTextReflow ? 2 : 1)
+                .minimumScaleFactor(usesLargeTextReflow ? 1 : 0.6)
+                .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
                 .contentTransition(.identity)
                 .frame(height: valueRowHeight, alignment: .bottomLeading)
 
@@ -3621,11 +3763,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             compact: compact,
             normalSpacing: compact ? 20 : 28,
             leading: headroomReading,
-            trailing: batteryColumnView(
-                compact: compact,
-                labelRowHeight: labelRowHeight,
-                valueRowHeight: valueRowHeight
-            )
+            trailing: batteryColumnView(compact: compact)
         )
     }
 
@@ -3636,19 +3774,15 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 compact: compact,
                 normalSpacing: compact ? 18 : 24,
                 leading: unavailableVehicleInstrument(compact: compact),
-                trailing: batteryColumnView(
-                    compact: compact,
-                    labelRowHeight: compact ? 18 : 22,
-                    valueRowHeight: dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
-                )
+                trailing: batteryColumnView(compact: compact)
             )
         } else if operatingProjection?.usesChargePanel == true && !commonStale {
             chargingInstrumentPair(compact: compact)
         } else {
             switch rideMode {
             case .drive:
-                let labelRowHeight: CGFloat = compact ? 18 : 22
-                let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
+                let labelRowHeight = instrumentLabelRowHeight(compact: compact)
+                let valueRowHeight = instrumentValueRowHeight(compact: compact, includesUnit: true)
                 let activeCharging = (operatingProjection?.usesChargeHero ?? isCharging) && !commonStale
                 let powerColumn = HorizonPowerFlowInstrument(
                     projection: mobileProjectHorizonPowerFlow(
@@ -3677,11 +3811,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     compact: compact,
                     normalSpacing: compact ? 18 : 24,
                     leading: powerReading,
-                    trailing: batteryColumnView(
-                        compact: compact,
-                        labelRowHeight: labelRowHeight,
-                        valueRowHeight: valueRowHeight
-                    )
+                    trailing: batteryColumnView(compact: compact)
                 )
             case .unavailable:
                 EmptyView()
@@ -3689,6 +3819,24 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 headroomBatteryPair(compact: compact)
             }
         }
+    }
+
+    private func instrumentLabelRowHeight(compact: Bool) -> CGFloat {
+        HorizonPortraitLayout.primaryLabelRowHeight(
+            for: dynamicTypeSize,
+            scaledLabelSize: horizonInstrumentLabelSize,
+            compact: compact
+        )
+    }
+
+    private func instrumentValueRowHeight(compact: Bool, includesUnit: Bool = false) -> CGFloat {
+        HorizonPortraitLayout.primaryValueRowHeight(
+            for: dynamicTypeSize,
+            scaledValueSize: horizonInstrumentValueSize,
+            scaledUnitSize: horizonInstrumentUnitSize,
+            includesUnit: includesUnit,
+            compact: compact
+        )
     }
 
     @ViewBuilder
@@ -3741,9 +3889,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     }
 
     private func chargingInstrumentPair(compact: Bool) -> some View {
-        let labelRowHeight: CGFloat = compact ? 18 : 22
-        let valueRowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 38 : (compact ? 46 : 58)
-        let valuePointSize: CGFloat = dynamicTypeSize.isAccessibilitySize ? 30 : (compact ? 38 : 47)
+        let labelRowHeight = instrumentLabelRowHeight(compact: compact)
+        let valueRowHeight = instrumentValueRowHeight(compact: compact, includesUnit: true)
+        let valuePointSize: CGFloat =
+            usesLargeTextReflow ? horizonInstrumentValueSize * (47.0 / 51.0) : (compact ? 38 : 47)
+        let labelPointSize = usesLargeTextReflow ? horizonInstrumentLabelSize : (compact ? 14 : 16)
+        let unitPointSize = usesLargeTextReflow ? horizonInstrumentUnitSize : (compact ? 15 : 18)
+        let readingAlignment = HorizonPortraitLayout.primaryTrailingColumnAlignment(for: dynamicTypeSize)
         let activePackVoltageText = commonStale ? nil : packVoltageText
         let activeChargePowerWattsText = commonStale ? nil : chargePowerWattsText
         let voltageNumber = activePackVoltageText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
@@ -3752,78 +3904,128 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let batteryPercentText =
             activeBattery.map { "\(RideUnits.percentText($0))%" }
             ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let chargePowerParts: (value: String, unit: String?) = {
+            let text = activeChargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+            let parts = text.split(separator: " ", maxSplits: 1).map { String($0) }
+            return (parts.first ?? text, parts.count > 1 ? parts[1] : nil)
+        }()
 
         let packVoltageColumn = VStack(alignment: .leading, spacing: compact ? 3 : 4) {
             Text("Pack voltage")
-                .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                .font(.system(size: labelPointSize, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(Self.horizonMuted)
-                .lineLimit(1)
+                .lineLimit(usesLargeTextReflow ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
                 .frame(height: labelRowHeight, alignment: .leading)
 
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(voltageNumber)
-                    .font(.system(size: valuePointSize, weight: .semibold))
-                    .monospacedDigit()
-                    .tracking(-valuePointSize * 0.045)
-                    .foregroundStyle(Self.horizonIvory)
-                if activePackVoltageText != nil {
-                    Text(RideUnits.voltageUnit)
-                        .font(.system(size: compact ? 15 : 18, weight: .medium))
-                        .foregroundStyle(Self.horizonMuted)
+            Group {
+                if usesLargeTextReflow {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(voltageNumber)
+                            .font(.system(size: valuePointSize, weight: .semibold))
+                            .monospacedDigit()
+                            .tracking(-valuePointSize * 0.045)
+                            .foregroundStyle(Self.horizonIvory)
+                        if activePackVoltageText != nil {
+                            Text(RideUnits.voltageUnit)
+                                .font(.system(size: unitPointSize, weight: .medium))
+                                .foregroundStyle(Self.horizonMuted)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(voltageNumber)
+                            .font(.system(size: valuePointSize, weight: .semibold))
+                            .monospacedDigit()
+                            .tracking(-valuePointSize * 0.045)
+                            .foregroundStyle(Self.horizonIvory)
+                        if activePackVoltageText != nil {
+                            Text(RideUnits.voltageUnit)
+                                .font(.system(size: unitPointSize, weight: .medium))
+                                .foregroundStyle(Self.horizonMuted)
+                        }
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                 }
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.65)
             .frame(height: valueRowHeight, alignment: .bottomLeading)
 
             Spacer(minLength: 0).frame(height: 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
 
-        let chargeStatusColumn = VStack(alignment: .trailing, spacing: compact ? 3 : 4) {
+        let chargeStatusColumn = VStack(alignment: readingAlignment.horizontal, spacing: compact ? 3 : 4) {
             if ended {
                 Text(pevLocalizedText("ride.cockpit.battery.label"))
-                    .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                    .font(.system(size: labelPointSize, weight: .medium))
                     .tracking(-0.3)
                     .foregroundStyle(Self.horizonMuted)
-                    .lineLimit(1)
-                    .frame(height: labelRowHeight, alignment: .trailing)
+                    .lineLimit(usesLargeTextReflow ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
+                    .frame(height: labelRowHeight, alignment: readingAlignment.frame)
 
                 Text(batteryPercentText)
                     .font(.system(size: valuePointSize, weight: .semibold))
                     .monospacedDigit()
                     .tracking(-valuePointSize * 0.045)
                     .foregroundStyle(Self.horizonIvory)
-                    .lineLimit(1)
-                    .frame(height: valueRowHeight, alignment: .bottomTrailing)
+                    .lineLimit(usesLargeTextReflow ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
+                    .frame(height: valueRowHeight, alignment: readingAlignment.bottomFrame)
 
                 RideHorizonBatteryTrack(batteryPercent: activeBattery)
                     .padding(.top, 2)
             } else {
                 Text("Charge power")
-                    .font(compact ? .system(size: 14, weight: .medium) : .system(size: 16, weight: .medium))
+                    .font(.system(size: labelPointSize, weight: .medium))
                     .tracking(-0.3)
                     .foregroundStyle(Self.horizonMuted)
-                    .lineLimit(1)
-                    .frame(height: labelRowHeight, alignment: .trailing)
+                    .lineLimit(usesLargeTextReflow ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
+                    .frame(height: labelRowHeight, alignment: readingAlignment.frame)
 
-                Text(activeChargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder)
-                    .font(.system(size: valuePointSize, weight: .semibold))
-                    .monospacedDigit()
-                    .tracking(-valuePointSize * 0.045)
-                    .foregroundStyle(Self.horizonIvory)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .frame(height: valueRowHeight, alignment: .bottomTrailing)
+                Group {
+                    if usesLargeTextReflow {
+                        VStack(alignment: readingAlignment.horizontal, spacing: 1) {
+                            Text(chargePowerParts.value)
+                                .font(.system(size: valuePointSize, weight: .semibold))
+                                .monospacedDigit()
+                                .tracking(-valuePointSize * 0.045)
+                                .foregroundStyle(Self.horizonIvory)
+                            if let unit = chargePowerParts.unit {
+                                Text(unit)
+                                    .font(.system(size: unitPointSize, weight: .medium))
+                                    .foregroundStyle(Self.horizonMuted)
+                            }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(activeChargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder)
+                            .font(.system(size: valuePointSize, weight: .semibold))
+                            .monospacedDigit()
+                            .tracking(-valuePointSize * 0.045)
+                            .foregroundStyle(Self.horizonIvory)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                    }
+                }
+                .frame(height: valueRowHeight, alignment: readingAlignment.bottomFrame)
 
                 Text(activeChargePowerWattsText == nil ? "Unavailable" : "")
-                    .font(.system(size: compact ? 12 : 14, weight: .medium))
+                    .font(
+                        .system(
+                            size: usesLargeTextReflow ? horizonInstrumentCaptionSize : (compact ? 12 : 14),
+                            weight: .medium)
+                    )
                     .foregroundStyle(Self.horizonMuted)
-                    .lineLimit(1)
+                    .lineLimit(usesLargeTextReflow ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: usesLargeTextReflow)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: readingAlignment.frame)
 
         return pairedInstrumentColumns(
             compact: compact,
@@ -3938,10 +4140,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             efficiencyMetric: efficiency,
             lastMetric: lastMetric
         )
-        let alignments: [HorizontalAlignment] =
-            balance
-            ? Array(repeating: .center, count: metrics.count)
-            : [.leading, .center, .trailing]
+        let alignments = metrics.indices.map { index in
+            HorizonPortraitLayout.summaryMetricAlignment(
+                mode: mode,
+                index: index,
+                dynamicTypeSize: dynamicTypeSize
+            )
+        }
 
         let row = secondaryMetricsContent(
             metrics: metrics,
@@ -3980,7 +4185,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     summaryMetricColumn(
                         metric,
                         index: index,
-                        alignment: .leading,
+                        alignment: alignments[index],
                         balance: balance,
                         compact: compact
                     )
@@ -4007,12 +4212,12 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     private func summaryMetricColumn(
         _ metric: RideHorizonSummaryMetric,
         index: Int,
-        alignment: HorizontalAlignment,
+        alignment: HorizonPortraitLayout.ColumnAlignment,
         balance: Bool,
         compact: Bool
     ) -> some View {
         if balance {
-            balanceMetricColumn(metric, compact: compact)
+            balanceMetricColumn(metric, alignment: alignment, compact: compact)
                 .accessibilityIdentifier("ride.horizon.metric.\(index)")
         } else {
             driveMetricColumn(metric, alignment: alignment, compact: compact)
@@ -4115,40 +4320,48 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         )
     }
 
-    private func balanceMetricColumn(_ metric: RideHorizonSummaryMetric, compact: Bool) -> some View {
+    private func balanceMetricColumn(
+        _ metric: RideHorizonSummaryMetric,
+        alignment: HorizonPortraitLayout.ColumnAlignment,
+        compact: Bool
+    ) -> some View {
         let labelSize = compact ? horizonMetricLabelSize * 0.8 : horizonMetricLabelSize
         let valueSize = compact ? horizonMetricValueSize * (22.0 / 28.0) : horizonMetricValueSize
         let unitSize = compact ? horizonMetricUnitSize * (12.0 / 14.0) : horizonMetricUnitSize
-        VStack(alignment: .center, spacing: compact ? 2 : 3) {
+        let wrapsAtLargeText = HorizonPortraitLayout.summaryValueFlow(for: dynamicTypeSize) == .stacked
+        VStack(alignment: alignment.horizontal, spacing: compact ? 2 : 3) {
             Text(metric.label)
                 .font(.system(size: labelSize, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(Self.horizonMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(wrapsAtLargeText ? 2 : 1)
+                .minimumScaleFactor(wrapsAtLargeText ? 1 : 0.75)
+                .fixedSize(horizontal: false, vertical: wrapsAtLargeText)
 
             Text(metric.value)
                 .font(.system(size: valueSize, weight: .semibold))
                 .monospacedDigit()
                 .tracking(-1.0)
                 .foregroundStyle(Self.horizonIvory)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(wrapsAtLargeText ? nil : 1)
+                .minimumScaleFactor(wrapsAtLargeText ? 1 : 0.75)
+                .fixedSize(horizontal: false, vertical: wrapsAtLargeText)
 
             if !metric.unit.isEmpty {
                 Text(metric.unit)
                     .font(.system(size: unitSize, weight: .medium))
                     .tracking(-0.2)
                     .foregroundStyle(Self.horizonMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(wrapsAtLargeText ? nil : 1)
+                    .minimumScaleFactor(wrapsAtLargeText ? 1 : 0.8)
+                    .fixedSize(horizontal: false, vertical: wrapsAtLargeText)
             } else {
                 Text(" ")
                     .font(.system(size: unitSize, weight: .medium))
                     .accessibilityHidden(true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(maxWidth: .infinity, alignment: alignment.frame)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(metric.label)
         .accessibilityValue(metric.accessibilityValue)
@@ -4156,14 +4369,13 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     private func driveMetricColumn(
         _ metric: RideHorizonSummaryMetric,
-        alignment: HorizontalAlignment,
+        alignment: HorizonPortraitLayout.ColumnAlignment,
         compact: Bool
     ) -> some View {
         let labelSize = compact ? horizonMetricLabelSize * 0.8 : horizonMetricLabelSize
-        let frameAlignment: Alignment =
-            alignment == .leading ? .leading : alignment == .trailing ? .trailing : .center
         let valueSize = compact ? horizonMetricValueSize * (22.0 / 28.0) : horizonMetricValueSize
         let unitSize = compact ? horizonMetricUnitSize * (12.0 / 14.0) : horizonMetricUnitSize
+        let wrapsAtLargeText = HorizonPortraitLayout.summaryValueFlow(for: dynamicTypeSize) == .stacked
         let numberText = Text(metric.value)
             .font(.system(size: valueSize, weight: .semibold))
             .monospacedDigit()
@@ -4178,19 +4390,41 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             ? numberText
             : Text("\(numberText)\(unitText)")
 
-        return VStack(alignment: alignment, spacing: compact ? 3 : 5) {
+        return VStack(alignment: alignment.horizontal, spacing: compact ? 3 : 5) {
             Text(metric.label)
                 .font(.system(size: labelSize, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(Self.horizonMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .lineLimit(wrapsAtLargeText ? 2 : 1)
+                .minimumScaleFactor(wrapsAtLargeText ? 1 : 0.75)
+                .fixedSize(horizontal: false, vertical: wrapsAtLargeText)
 
-            inlineValue
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            if wrapsAtLargeText {
+                Text(metric.value)
+                    .font(.system(size: valueSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valueSize * 0.045)
+                    .foregroundStyle(Self.horizonIvory)
+                    .lineLimit(nil)
+                    .minimumScaleFactor(1)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !metric.unit.isEmpty {
+                    Text(metric.unit)
+                        .font(.system(size: unitSize, weight: .medium))
+                        .tracking(-0.2)
+                        .foregroundStyle(Self.horizonMuted)
+                        .lineLimit(nil)
+                        .minimumScaleFactor(1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                inlineValue
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: frameAlignment)
+        .frame(maxWidth: .infinity, alignment: alignment.frame)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(metric.label)
         .accessibilityValue(metric.accessibilityValue)
