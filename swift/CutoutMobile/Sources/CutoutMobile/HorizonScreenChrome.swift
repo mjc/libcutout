@@ -72,23 +72,8 @@ public struct HorizonScreenHeader<Trailing: View>: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(minHeight: isRoot ? 172 : 132)
         .background {
-            GeometryReader { proxy in
-                ZStack {
-                    RideHorizonBackdrop()
-                        .opacity(isRoot ? 1 : 0.78)
-                        .drawingGroup()
-                    LinearGradient(
-                        colors: [
-                            .clear,
-                            RideHorizonTheme.canvas.opacity(0.28),
-                            RideHorizonTheme.canvas.opacity(0.72),
-                            RideHorizonTheme.canvas,
-                        ],
-                        startPoint: .center, endPoint: .bottom)
-                }
-                .frame(width: proxy.size.width, height: max(proxy.size.height, isRoot ? 172 : 132))
-            }
-            .ignoresSafeArea(edges: .top)
+            HorizonBannerSky(compact: !isRoot)
+                .ignoresSafeArea(edges: .top)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: title)
         .accessibilityElement(children: .contain)

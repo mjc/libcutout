@@ -90,37 +90,30 @@ object RideDisplaySettingsDialog {
         val labelView: TextView,
     )
 
-    private class HorizonPreviewSwatch(context: Context) : View(context) {
-        private val backdrop = HorizonBackdropDrawable()
-        private val cornerPx = 16f * context.resources.displayMetrics.density
+    private class RidePreviewSky(context: Context) : View(context) {
+        private val banner = HorizonHeaderBannerDrawable(context)
 
         init {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            clipToOutline = true
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
-                }
-            }
         }
 
         override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            backdrop.setBounds(0, 0, width, height)
-            backdrop.draw(canvas)
+            val moving = isShown && android.animation.ValueAnimator.areAnimatorsEnabled()
+            banner.setPhase(if (moving) (drawingTime % 420_000L) / 1_000f else 0f)
+            banner.setBounds(0, 0, width, height)
+            banner.draw(canvas)
+            if (moving) postInvalidateDelayed(33L)
         }
 
         override fun onDetachedFromWindow() {
-            backdrop.release()
+            banner.release()
             super.onDetachedFromWindow()
         }
 
-        fun setScene(season: MobileHorizonSeasonDto, skyTime: MobileHorizonSkyTimeDto) {
-            backdrop.setScene(season, skyTime)
+        fun setScene(scene: MobileHorizonScenePreferencesDto) {
+            banner.setScene(scene)
             invalidate()
         }
-
-        fun sceneInk(): Int = backdrop.sceneInk()
     }
 
     private class DialogSession(
@@ -162,7 +155,7 @@ object RideDisplaySettingsDialog {
             ?: MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.SUMMER, MobileHorizonSkyTimeDto.SUNSET)
         private var originalScenePreferences = initialOriginalScenePreferences ?: sceneDraft
         private var sceneReady = initialScenePreferences != null
-        private var previewSwatch: HorizonPreviewSwatch? = null
+        private var previewSky: RidePreviewSky? = null
         private var previewSpeed: TextView? = null
         private val expireSpeed = Runnable { if (!dismissed) refreshPreviewSpeed() }
         private var activeDialog: AlertDialog? = null
@@ -205,7 +198,12 @@ object RideDisplaySettingsDialog {
             )
             root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-            val horizonPreview = FrameLayout(context).apply {
+            val horizonPreview = object : FrameLayout(context) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val cardHeight = (MeasureSpec.getSize(widthMeasureSpec) * 38f / 88.8f).toInt()
+                    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(cardHeight, MeasureSpec.EXACTLY))
+                }
+            }.apply {
                 background = HorizonScreenChrome.roundedDrawable(context, HorizonChromeColors.CANVAS, radiusDp = 16f)
                 clipToOutline = true
                 outlineProvider = object : ViewOutlineProvider() {
@@ -213,23 +211,25 @@ object RideDisplaySettingsDialog {
                         outline.setRoundRect(0, 0, view.width, view.height, ui.dp(16).toFloat())
                     }
                 }
-                previewSwatch = HorizonPreviewSwatch(context).also { addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
+                previewSky = RidePreviewSky(context).also { addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
                 previewSpeed = ui.text(
                     "${context.getString(R.string.unavailable)} ${RideMetricFormatting.rideSpeedUnit(context, draft.useMetricUnits)}",
-                    34f,
+                    43f,
                     true,
                     HorizonChromeColors.INK,
                 ).apply {
                     tag = "ride.display.preview.speed"
-                    setShadowLayer(ui.dp(4).toFloat(), 0f, ui.dp(1).toFloat(), 0x990A0710.toInt())
+                    letterSpacing = -0.05f
+                    maxLines = 1
+                    setAutoSizeTextTypeUniformWithConfiguration(20, 43, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
                 }.also {
                     addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-                        leftMargin = ui.dp(14)
+                        marginStart = ui.dp(12)
                         topMargin = ui.dp(12)
                     })
                 }
             }
-            body.addView(horizonPreview, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(152)).apply { bottomMargin = ui.dp(8) })
+            body.addView(horizonPreview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(8) })
 
             body.addView(statusMessage, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(8) })
 
@@ -735,10 +735,7 @@ object RideDisplaySettingsDialog {
             "${context.getString(R.string.ride_display_alarm_headroom)} · ${context.getString(R.string.ride_display_alarm_headroom_value, pct)}"
 
         private fun refreshPreviewScene() {
-            val season = sceneDraft.season
-            val sky = sceneDraft.skyTime
-            previewSwatch?.setScene(season, sky)
-            previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
+            previewSky?.setScene(sceneDraft)
         }
 
         private fun refreshPreviewSpeed() {

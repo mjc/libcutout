@@ -282,16 +282,16 @@ public struct RideDisplaySettingsView: View {
 
     private var previewCard: some View {
         ZStack(alignment: .topLeading) {
-            RideHorizonBackdrop(scene: scenePreferences)
+            HorizonBannerSky(scene: scenePreferences)
             RideDisplayPreviewSpeedLabel(
                 useMetricUnits: preferences.useMetricUnits,
-                ink: RideHorizonSceneColors.resolve(scenePreferences).ink,
+                ink: RideHorizonTheme.ink,
                 staticSpeedMillimetersPerSecond: previewSpeedMillimetersPerSecond,
                 speedProvider: previewSpeedProvider
             )
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 152)
+        .aspectRatio(88.8 / 38, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ride.display.preview")
@@ -576,7 +576,7 @@ private struct RideDisplayPreviewSpeedLabel: View {
     let ink: Color
     let staticSpeedMillimetersPerSecond: Int32?
     let speedProvider: (() -> Int32?)?
-    @ScaledMetric(relativeTo: .largeTitle) private var speedSize: CGFloat = 40
+    @ScaledMetric(relativeTo: .largeTitle) private var speedSize: CGFloat = 43
 
     var body: some View {
         if let speedProvider {
@@ -597,11 +597,11 @@ private struct RideDisplayPreviewSpeedLabel: View {
         )
         .font(.system(size: speedSize, weight: .semibold))
         .monospacedDigit()
-        .tracking(-speedSize * 0.045)
+        .tracking(-speedSize * 0.05)
         .foregroundStyle(ink)
         .lineLimit(1)
         .minimumScaleFactor(0.65)
-        .padding(14)
+        .padding(12)
         .accessibilityLabel(pevLocalizedText("ride.display.preview_speed"))
         .accessibilityValue(
             RideDisplayPreferencesCatalog.previewSpeedAccessibilityValue(

@@ -2113,27 +2113,56 @@ public struct RideHorizonWarningEdgeOverlay: View {
     }
 }
 
-/// Decorative Horizon miniature thumbnail used inside Ride display settings.
-public struct RideHorizonPreviewThumbnail: View {
-    public init() {}
+/// The walkthrough crops the same moving landscape to the 390 × 270 band starting at y = 175.
+/// Scale after drawing so the sun and ridges stay on the same coordinates at every aspect ratio.
+struct HorizonBannerSky: View {
+    var scene: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
+    var compact = false
 
-    public var body: some View {
-        ZStack(alignment: .top) {
-            RideHorizonBackdrop()
-            Text("28")
-                .font(.system(size: 16, weight: .semibold))
-                .monospacedDigit()
-                .tracking(-0.8)
-                .foregroundStyle(RideHorizonTheme.ink)
-                .padding(.top, 7)
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let baseHeight = width * 470 / 390
+            let scale = height * 390 / (270 * max(width, 1))
+            ZStack {
+                RideHorizonBackdrop(scene: scene)
+                    .frame(width: width, height: baseHeight)
+                    .scaleEffect(x: 1, y: scale, anchor: .top)
+                    .offset(y: -height * 175 / 270)
+                    .frame(width: width, height: height, alignment: .top)
+                LinearGradient(
+                    stops: [
+                        .init(color: RideHorizonTheme.canvas.opacity(0.4), location: 0),
+                        .init(color: .clear, location: 0.52),
+                        .init(color: RideHorizonTheme.canvas.opacity(0.2), location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                LinearGradient(
+                    colors: [Color(red: 16 / 255, green: 13 / 255, blue: 32 / 255).opacity(186 / 255), .clear],
+                    startPoint: .topLeading, endPoint: UnitPoint(x: 0.9, y: 0.6)
+                )
+            }
+            .clipped()
+            .mask {
+                LinearGradient(
+                    colors: [.black, .clear],
+                    startPoint: UnitPoint(x: 0.5, y: compact ? 0 : 0.75), endPoint: .bottom
+                )
+                .mask {
+                    if compact {
+                        LinearGradient(
+                            colors: [.black.opacity(4 / 15), .black], startPoint: .leading, endPoint: .trailing)
+                    } else {
+                        Color.black
+                    }
+                }
+            }
+            .opacity(compact ? 0.72 : 1)
         }
-        .frame(width: 44, height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(RideHorizonTheme.divider, lineWidth: 1)
-        )
         .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }
 

@@ -244,6 +244,17 @@ internal class HorizonHeaderBannerDrawable(
     private var cacheWidth = 0
     private var cacheHeight = 0
 
+    fun setScene(scene: uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto) {
+        backdrop.setScene(scene.season, scene.skyTime)
+        invalidateSelf()
+    }
+
+    fun setPhase(seconds: Float) {
+        backdrop.phaseSeconds = seconds
+    }
+
+    fun release() = backdrop.release()
+
     override fun onBoundsChange(bounds: android.graphics.Rect) {
         super.onBoundsChange(bounds)
         if (cacheLeft == bounds.left && cacheTop == bounds.top &&
