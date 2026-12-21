@@ -43,6 +43,16 @@ import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.Power
 import uniffi.cutout_mobile_ffi.PowerReading
 import uniffi.cutout_mobile_ffi.RideOperatingState
+import uniffi.cutout_mobile_ffi.Speed
+import uniffi.cutout_mobile_ffi.SpeedReading
+
+// A replay can end while parked. Learning requires measured motion, even in RIDING state.
+internal fun efficiencySpeed(mmPerSecond: Int = 5_000) = SpeedReading(
+    Speed(mmPerSecond),
+    MobileValueSourceDto.REPORTED,
+    MobileValueQualityDto.KNOWN,
+    MobileVerificationStatusDto.HARDWARE_VERIFIED,
+)
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -58,11 +68,20 @@ class LocalHorizonEfficiencyLearningTest {
             controller.visible()
 
             val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
-            ride.render(eBikeLearningPresentation(nowMs))
+            val moving = eBikeLearningPresentation(nowMs)
+            ride.render(moving.copy(telemetry = checkNotNull(moving.telemetry).copy(speed = efficiencySpeed(0))))
+            layoutRide(ride)
+            assertEquals(
+                activity.getString(R.string.ride_efficiency_unavailable),
+                tagged<TextView>(ride, "ride.horizon.metric.range").text.toString(),
+            )
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
+            val movingAt = SystemClock.elapsedRealtime().toULong()
+            ride.render(eBikeLearningPresentation(movingAt))
             layoutRide(ride)
 
             val tracker = privateField<MobileRideEfficiencyTrackerHandle?>(ride, "efficiencyTracker")
-            assertEquals(MobileRideEfficiencyStatusDto.LEARNING, tracker?.projection(nowMs, false)?.status)
+            assertEquals(MobileRideEfficiencyStatusDto.LEARNING, tracker?.projection(movingAt, false)?.status)
 
             val efficiencyLabel = tagged<TextView>(ride, "ride.horizon.metric.efficiency.label")
             val efficiencyValue = tagged<TextView>(ride, "ride.horizon.metric.efficiency")
@@ -101,6 +120,7 @@ class LocalHorizonEfficiencyLearningTest {
         )
         val telemetry = checkNotNull(base.telemetry).copy(
             atMs = MobileMonotonicMillisDto(nowMs),
+            speed = efficiencySpeed(),
             speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
             operatingState = RideOperatingState.RIDING,
             chargeMode = MobileChargeModeReadingDto(

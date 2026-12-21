@@ -1166,6 +1166,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 powerMilliwatts = 720_000L,
             ).copy(
                 operatingState = RideOperatingState.RIDING,
+                speed = efficiencySpeed(),
                 powerDomain = domain,
             )
             ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
@@ -1189,6 +1190,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             powerMilliwatts = 720_000L,
         ).copy(
             operatingState = RideOperatingState.RIDING,
+            speed = efficiencySpeed(),
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
         )
         ride.render(base.copy(session = session.copy(identity = identity), telemetry = packPower))
@@ -1216,6 +1218,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         val calculatedPackPower = checkNotNull(base.telemetry).copy(
             atMs = MobileMonotonicMillisDto(nowMs),
             operatingState = RideOperatingState.RIDING,
+            speed = efficiencySpeed(),
             speedObservedAtMs = MobileMonotonicMillisDto(nowMs),
             batteryCurrent = BatteryCurrentReading(
                 value = BatteryCurrent.CurrentOut(100u),
@@ -1260,6 +1263,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         val firstTelemetry = checkNotNull(base.telemetry).copy(
             atMs = MobileMonotonicMillisDto(firstAtMs),
             operatingState = RideOperatingState.RIDING,
+            speed = efficiencySpeed(),
             speedObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
             batteryCurrent = BatteryCurrentReading(
                 value = BatteryCurrent.CurrentOut(100u),
@@ -1330,6 +1334,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 powerMilliwatts = powerMw,
             ).copy(
                 operatingState = RideOperatingState.RIDING,
+                speed = efficiencySpeed(),
                 powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
                 batteryCurrent = current?.let {
                     BatteryCurrentReading(
@@ -1359,6 +1364,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             powerMilliwatts = 720_000L,
         ).copy(
             operatingState = RideOperatingState.RIDING,
+            speed = efficiencySpeed(),
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
             batteryCurrent = BatteryCurrentReading(
                 value = BatteryCurrent.CurrentOut(100u),
