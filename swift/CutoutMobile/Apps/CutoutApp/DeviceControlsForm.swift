@@ -88,7 +88,7 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
                 }
 
                 if !hasOrdinarySettings
-                    && !snapshot.actionDescriptors.contains(where: { $0.access == .available })
+                    && !snapshot.actionDescriptors.contains(where: { $0.access != .unverified })
                 {
                     emptyControllerCard
                         .id("\(snapshot.connection.generation).empty-controller")
@@ -127,6 +127,11 @@ struct DeviceControlsForm<AdditionalContent: View>: View {
         .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
         .horizonScreenCanvas()
+        .onChange(of: snapshot.connection.token) { _, newToken in
+            if let review = pendingReview, newToken != review.token {
+                pendingReview = nil
+            }
+        }
         .sheet(item: $pendingReview) { review in
             DeviceSettingReviewSheet(
                 review: review,
@@ -358,6 +363,12 @@ private struct DeviceSettingReviewSheet: View {
                     )
                     .accessibilityIdentifier("settings.review.notice")
 
+                    if !canConfirm && submissionError == nil {
+                        Text(localizedAppText("controls.error.connection"))
+                            .font(.footnote)
+                            .foregroundStyle(RideHorizonTheme.coral)
+                            .accessibilityIdentifier("settings.review.error")
+                    }
                     if let submissionError {
                         Text(submissionError)
                             .font(.footnote)
@@ -607,6 +618,13 @@ private struct DeviceSettingRow: View {
                     current,
                     identifier: "settings.current.\(descriptor.id)"
                 )
+            } else if draft == nil {
+                Text("—")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .accessibilityLabel(localizedAppText("settings.value.wheel"))
+                    .accessibilityValue("—")
+                    .accessibilityIdentifier("settings.unread.\(descriptor.id)")
             }
         }
         .accessibilityElement(children: .contain)

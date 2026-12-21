@@ -23,8 +23,6 @@
 		300000000000000000000001 /* Apps/CutoutApp/RideAccessibilityPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000001 /* Apps/CutoutApp/RideAccessibilityPresentation.swift */; };
 		300000000000000000000002 /* Apps/CutoutApp/BmsCellMapLayouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000002 /* Apps/CutoutApp/BmsCellMapLayouts.swift */; };
 		300000000000000000000003 /* Apps/CutoutApp/BmsScreenViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000003 /* Apps/CutoutApp/BmsScreenViews.swift */; };
-		300000000000000000000004 /* Apps/CutoutApp/BmsNoDataCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000004 /* Apps/CutoutApp/BmsNoDataCards.swift */; };
-		300000000000000000000005 /* Apps/CutoutApp/BmsNoDataComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000005 /* Apps/CutoutApp/BmsNoDataComponents.swift */; };
 		300000000000000000000006 /* Apps/CutoutApp/BmsNoDataLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000006 /* Apps/CutoutApp/BmsNoDataLayout.swift */; };
 		300000000000000000000008 /* Apps/CutoutApp/BmsTopologyCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000008 /* Apps/CutoutApp/BmsTopologyCells.swift */; };
 		30000000000000000000000B /* Apps/CutoutApp/CaptureViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40000000000000000000000B /* Apps/CutoutApp/CaptureViews.swift */; };
@@ -222,8 +220,6 @@
 		400000000000000000000001 /* Apps/CutoutApp/RideAccessibilityPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/RideAccessibilityPresentation.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000002 /* Apps/CutoutApp/BmsCellMapLayouts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/BmsCellMapLayouts.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000003 /* Apps/CutoutApp/BmsScreenViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/BmsScreenViews.swift; sourceTree = SOURCE_ROOT; };
-		400000000000000000000004 /* Apps/CutoutApp/BmsNoDataCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/BmsNoDataCards.swift; sourceTree = SOURCE_ROOT; };
-		400000000000000000000005 /* Apps/CutoutApp/BmsNoDataComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/BmsNoDataComponents.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000006 /* Apps/CutoutApp/BmsNoDataLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/BmsNoDataLayout.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000008 /* Apps/CutoutApp/BmsTopologyCells.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/BmsTopologyCells.swift; sourceTree = SOURCE_ROOT; };
 		40000000000000000000000B /* Apps/CutoutApp/CaptureViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/CaptureViews.swift; sourceTree = SOURCE_ROOT; };
@@ -496,8 +492,6 @@
 				400000000000000000000002 /* Apps/CutoutApp/BmsCellMapLayouts.swift */,
 				400000000000000000000024 /* Apps/CutoutApp/BmsDetailLayout.swift */,
 				400000000000000000000003 /* Apps/CutoutApp/BmsScreenViews.swift */,
-				400000000000000000000004 /* Apps/CutoutApp/BmsNoDataCards.swift */,
-				400000000000000000000005 /* Apps/CutoutApp/BmsNoDataComponents.swift */,
 				400000000000000000000006 /* Apps/CutoutApp/BmsNoDataLayout.swift */,
 				400000000000000000000008 /* Apps/CutoutApp/BmsTopologyCells.swift */,
 				40000000000000000000000B /* Apps/CutoutApp/CaptureViews.swift */,
@@ -920,8 +914,6 @@
 				300000000000000000000002 /* Apps/CutoutApp/BmsCellMapLayouts.swift in Sources */,
 				300000000000000000000024 /* Apps/CutoutApp/BmsDetailLayout.swift in Sources */,
 				300000000000000000000003 /* Apps/CutoutApp/BmsScreenViews.swift in Sources */,
-				300000000000000000000004 /* Apps/CutoutApp/BmsNoDataCards.swift in Sources */,
-				300000000000000000000005 /* Apps/CutoutApp/BmsNoDataComponents.swift in Sources */,
 				300000000000000000000006 /* Apps/CutoutApp/BmsNoDataLayout.swift in Sources */,
 				300000000000000000000008 /* Apps/CutoutApp/BmsTopologyCells.swift in Sources */,
 				30000000000000000000000B /* Apps/CutoutApp/CaptureViews.swift in Sources */,

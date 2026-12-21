@@ -117,7 +117,9 @@ struct PhoneRideAlarmSettingsView: View {
                         )
                         .tint(RideHorizonTheme.peach)
                         .accessibilityLabel(localizedAppText("phone_alarm.pwm_duty"))
-                        .accessibilityValue("\(settings.pwmDutyPercent)%")
+                        .accessibilityValue(
+                            "\(settings.pwmDutyPercent)%, \(settings.pwmHeadroomPercent)% headroom remaining"
+                        )
                         .accessibilityIdentifier("phone-alarm.pwm-slider")
                         Text("\(settings.pwmHeadroomPercent)% headroom remaining")
                             .font(.subheadline)

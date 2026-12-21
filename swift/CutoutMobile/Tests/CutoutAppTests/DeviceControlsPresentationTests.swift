@@ -30,6 +30,22 @@ final class DeviceControlsPresentationTests: XCTestCase {
         XCTAssertEqual(DeviceControlPresentation.value(.boolean(value: true), control: .boolean), "On")
     }
 
+    func testUnreadValueRemainsDistinctFromZeroAndOff() {
+        let number = DeviceSettingControl.number(
+            minimum: 0, maximum: 100, step: 1, editorStep: 1, precision: 0, unit: .percent, canDisable: true)
+        XCTAssertEqual(DeviceControlPresentation.value(nil, control: number), "—")
+        XCTAssertNotEqual(
+            DeviceControlPresentation.value(nil, control: number),
+            DeviceControlPresentation.value(.number(value: 0), control: number))
+        XCTAssertNotEqual(
+            DeviceControlPresentation.value(nil, control: number),
+            DeviceControlPresentation.value(.disabled, control: number))
+        XCTAssertEqual(DeviceControlPresentation.value(nil, control: .boolean), "—")
+        XCTAssertNotEqual(
+            DeviceControlPresentation.value(nil, control: .boolean),
+            DeviceControlPresentation.value(.boolean(value: false), control: .boolean))
+    }
+
     func testSubmissionFeedbackShowsPendingAndFailuresWithoutConfirmationJargon() {
         for raw: Int32 in [0, 46, 70] {
             XCTAssertEqual(DeviceControlPresentation.value(.number(value: raw), control: .readOnly), String(raw))

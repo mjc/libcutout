@@ -286,7 +286,7 @@ struct ChargingSyncIssuesView: View {
                             }
                         }
 
-                        if issue.reason == .invalid, issue.action.editsFields, issue.input != nil {
+                        if issue.action.editsFields, issue.input != nil {
                             Button(localizedAppText("charging.editor.edit")) { edit(issue) }
                                 .accessibilityIdentifier("charging.sync.edit-draft")
                         }
@@ -343,12 +343,6 @@ struct ChargingSyncIssuesView: View {
             #if os(iOS)
                 .toolbar(.hidden, for: .navigationBar)
             #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(localizedAppText("ride.readings.done")) { dismiss() }
-                        .disabled(resolvingID != nil)
-                }
-            }
             .task { await model.loadBlockedOperations() }
         }
         .confirmationDialog(
@@ -459,12 +453,19 @@ struct ChargingConflictComparisonView: View {
             )
         )
 
-        let communityNote = communityInput?.accessNote ?? localizedAppText("charging.value.unknown")
+        let trimmedYourNote = yourEdit.accessNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let yourNote =
+            trimmedYourNote.isEmpty ? localizedAppText("charging.details.directions_unknown") : yourEdit.accessNote
+        let trimmedCommunityNote = communityInput?.accessNote.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let communityNote =
+            trimmedCommunityNote.isEmpty
+            ? localizedAppText(communityInput == nil ? "charging.value.unknown" : "charging.details.directions_unknown")
+            : communityInput?.accessNote ?? localizedAppText("charging.value.unknown")
         result.append(
             ComparisonField(
                 id: "directions",
                 label: localizedAppText("charging.details.directions"),
-                yourValue: yourEdit.accessNote,
+                yourValue: yourNote,
                 communityValue: communityNote
             )
         )
@@ -524,60 +525,6 @@ struct ChargingConflictComparisonView: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("charging.sync.comparison")
-    }
-}
-
-struct ChargingInputSummary: View {
-    let input: MobileChargingInputDto
-    let title: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let title { Text(localizedAppText(title)).font(.headline) }
-            LabeledContent(
-                localizedAppText("charging.sync.name"),
-                value: ChargingSpotPresentation.conflictName(input.name)
-            )
-            LabeledContent(localizedAppText("charging.editor.access_note"), value: input.accessNote)
-            LabeledContent(
-                localizedAppText("charging.editor.cost"),
-                value: localizedAppText(input.cost == .free ? "charging.cost.free" : "charging.cost.paid")
-            )
-            LabeledContent(
-                localizedAppText("charging.editor.latitude"),
-                value: String(input.coordinate.latitudeDegrees)
-            )
-            LabeledContent(
-                localizedAppText("charging.editor.longitude"),
-                value: String(input.coordinate.longitudeDegrees)
-            )
-            LabeledContent(
-                localizedAppText("charging.editor.venue"),
-                value: input.venue.map(ChargingSpotPresentation.venueName)
-                    ?? localizedAppText("charging.venue.unknown")
-            )
-            LabeledContent(
-                localizedAppText("charging.editor.hours"),
-                value: input.hours ?? localizedAppText("charging.editor.latest.none")
-            )
-            LabeledContent(
-                localizedAppText("charging.editor.terms"),
-                value: input.terms.map(ChargingSpotPresentation.termsName)
-                    ?? localizedAppText("charging.editor.latest.none")
-            )
-            LabeledContent(
-                localizedAppText("charging.editor.price.amount"),
-                value: input.price.map(ChargingSpotPresentation.priceText)
-                    ?? localizedAppText("charging.editor.latest.none")
-            )
-            LabeledContent(
-                localizedAppText("charging.details.supplies"),
-                value: input.supplies.isEmpty
-                    ? localizedAppText("charging.editor.latest.none")
-                    : input.supplies.map(ChargingSpotPresentation.supplyText).joined(separator: "; ")
-            )
-        }
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

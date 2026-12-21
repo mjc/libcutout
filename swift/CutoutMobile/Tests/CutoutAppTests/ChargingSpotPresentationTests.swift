@@ -131,4 +131,19 @@ final class ChargingSpotPresentationTests: XCTestCase {
             "Selected"
         )
     }
+
+    func testPendingUploadAndLocalOnlyStatusKeysRemainDistinct() {
+        XCTAssertEqual(
+            ChargingSpotPresentation.statusKey(.queued, pendingOperations: 0),
+            "charging.spot.status.local_only"
+        )
+        XCTAssertEqual(
+            ChargingSpotPresentation.statusKey(.queued, pendingOperations: 1),
+            "charging.spot.status.pending"
+        )
+        XCTAssertEqual(
+            ChargingSpotPresentation.statusKey(.published, pendingOperations: 0),
+            "charging.status.published"
+        )
+    }
 }

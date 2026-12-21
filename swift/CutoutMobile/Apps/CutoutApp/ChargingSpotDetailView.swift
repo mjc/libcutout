@@ -134,16 +134,27 @@ struct ChargingSpotDetailView: View {
     }
 
     private var subtitleText: String {
-        let sourceText =
-            spot.remoteId != nil
-            ? localizedAppText("charging.spot.community_spot")
-            : localizedAppText(
-                ChargingSpotPresentation.statusKey(spot.status, pendingOperations: spot.pendingOperations)
-            )
+        var parts = [String]()
         if let distance = ChargingSpotPresentation.distanceText(from: userLocation, to: input?.coordinate) {
-            return "\(distance) · \(sourceText)"
+            parts.append(distance)
         }
-        return sourceText
+        if spot.remoteId != nil {
+            parts.append(localizedAppText("charging.spot.community_spot"))
+            if spot.pendingOperations > 0 {
+                parts.append(
+                    localizedAppText(
+                        ChargingSpotPresentation.statusKey(.queued, pendingOperations: spot.pendingOperations)
+                    )
+                )
+            }
+        } else {
+            parts.append(
+                localizedAppText(
+                    ChargingSpotPresentation.statusKey(spot.status, pendingOperations: spot.pendingOperations)
+                )
+            )
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var totalOutletsText: (text: String, isKnown: Bool) {
@@ -319,14 +330,6 @@ struct ChargingSpotDetailView: View {
         .accessibilityValue(value)
     }
 
-    private var spotTitle: some View {
-        Text(input?.name ?? ChargingSpotPresentation.unknownName)
-            .font(.system(.title, design: .rounded, weight: .bold))
-            .foregroundStyle(palette.ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
-    }
-
     private func suppliedDetails(_ input: MobileChargingInputDto) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             ForEach(input.supplies.indices, id: \.self) { index in
@@ -428,26 +431,6 @@ struct ChargingSpotDetailView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("charging.details.edit")
-    }
-
-    private var deleteButton: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return Button(role: .destructive) {
-            confirmsDeletion = true
-        } label: {
-            Image(systemName: "trash.fill")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(palette.alert)
-                .frame(minWidth: 56, minHeight: 56)
-                .background(palette.elevatedCard, in: shape)
-                .overlay {
-                    shape.strokeBorder(palette.warningBorder, lineWidth: max(1.5, palette.borderWidth))
-                }
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(localizedAppText("charging.editor.delete"))
-        .accessibilityIdentifier("charging.details.delete")
     }
 
     @ViewBuilder private func detail(_ key: String, _ value: String?) -> some View {

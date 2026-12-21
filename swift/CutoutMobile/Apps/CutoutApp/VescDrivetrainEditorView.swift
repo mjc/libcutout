@@ -323,7 +323,7 @@ struct VescDrivetrainEditorView: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier("vesc.drivetrain.review")
-                HorizonSecondaryButton("Cancel") {
+                HorizonSecondaryButton(drivetrainLocalizedFallback("vesc.drivetrain.cancel", fallback: "Cancel")) {
                     dismiss()
                 }
                 .disabled(editor.isSaving)
@@ -408,7 +408,9 @@ struct VescDrivetrainEditorView: View {
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("vesc.drivetrain.save")
 
-                    HorizonSecondaryButton("Cancel") {
+                    HorizonSecondaryButton(
+                        drivetrainLocalizedFallback("vesc.drivetrain.review.edit", fallback: "Edit values")
+                    ) {
                         returnToEditingPreservingValidation()
                     }
                     .disabled(editor.isSaving)

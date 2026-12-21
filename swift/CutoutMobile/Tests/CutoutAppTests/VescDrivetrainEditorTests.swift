@@ -167,6 +167,33 @@ final class VescDrivetrainEditorTests: XCTestCase {
         XCTAssertEqual(editor.generalErrorKey, "vesc.drivetrain.error.connection")
     }
 
+    func testSaveBlocksStaleConnectionTokenBeforeCallingSaveClosure() async throws {
+        let state = CutoutSessionStateHandle()
+        let original = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "first", nowMs: 0).token)
+        let replacement = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "second", nowMs: 1).token)
+        var saveCalls = 0
+        let editor = VescDrivetrainEditor(
+            token: original,
+            currentConnectionToken: { replacement },
+            load: { _ in nil },
+            save: { _, draft in
+                saveCalls += 1
+                return draft
+            }
+        )
+        await editor.load()
+        editor.wheelDiameterMm = "105"
+        editor.motorPolePairs = "15"
+        editor.motorToWheelRatio = "2.2"
+        let saved = await editor.save()
+        XCTAssertFalse(saved)
+        XCTAssertEqual(saveCalls, 0)
+        XCTAssertEqual(editor.generalErrorKey, "vesc.drivetrain.error.connection")
+        XCTAssertEqual(editor.wheelDiameterMm, "105")
+        XCTAssertEqual(editor.motorPolePairs, "15")
+        XCTAssertEqual(editor.motorToWheelRatio, "2.2")
+    }
+
     func testUnsupportedAndStorageFailuresRemainGeneralErrors() async throws {
         for (error, key) in [
             (MobileVescDrivetrainError.UnsupportedDevice, "vesc.drivetrain.error.unsupported"),

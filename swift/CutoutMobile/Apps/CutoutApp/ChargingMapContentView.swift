@@ -59,6 +59,7 @@ struct ChargingMapContentView: View {
     private let onEditorSpotIDChange: (String?) -> Void
     @State private var locationSamples = ChargingLocationSampleSelector()
     @State private var mapCameraSnapshot = ChargingMapCameraSnapshot()
+    @State private var preEditorCamera: MapCamera?
     @State private var pendingMapSelection = false
     @State private var visibleCenter: CLLocationCoordinate2D?
     @State private var cameraSpan: MKCoordinateSpan?
@@ -72,7 +73,6 @@ struct ChargingMapContentView: View {
     @State private var listScrollPosition = ScrollPosition(idType: String.self)
 
     @ScaledMetric(relativeTo: .body) private var pinHeight: CGFloat = 46
-    private let pinTailHeight: CGFloat = 7
     static let thumbControlSize: CGFloat = 56
     static let drawerCornerRadius: CGFloat = 24
 
@@ -912,6 +912,7 @@ struct ChargingMapContentView: View {
 
     private func beginPlacement(at coordinate: CLLocationCoordinate2D) {
         guard editor == nil, CLLocationCoordinate2DIsValid(coordinate) else { return }
+        preEditorCamera = mapCameraSnapshot.camera
         model.cancelAutomaticDiscovery()
         model.deselect()
         if displayMode == .list { pendingMapSelection = true }
@@ -939,6 +940,7 @@ struct ChargingMapContentView: View {
         let isNewSpot = editor?.isEditing == false
         sheetRoute = nil
         editor = nil
+        preEditorCamera = nil
         isEditorSuspended = false
         onEditorSpotIDChange(nil)
         centerMap(on: Self.coordinate(coordinate), span: cameraSpan ?? defaultCameraSpan)
@@ -979,6 +981,7 @@ struct ChargingMapContentView: View {
                     displayMode = .map
                 }
                 self.isEditorSuspended = false
+                self.preEditorCamera = mapCameraSnapshot.camera
                 self.onEditorSpotIDChange(spot.id)
                 self.editor = editor
                 sheetRoute = nil
@@ -1004,6 +1007,7 @@ struct ChargingMapContentView: View {
                     fields: fields)
             })
         self.isEditorSuspended = false
+        self.preEditorCamera = mapCameraSnapshot.camera
         self.onEditorSpotIDChange(issue.id)
         self.editor = editor
         sheetRoute = nil
@@ -1019,6 +1023,10 @@ struct ChargingMapContentView: View {
         editor = nil
         isEditorSuspended = false
         onEditorSpotIDChange(nil)
+        if let camera = preEditorCamera {
+            mapPosition = .camera(camera)
+            preEditorCamera = nil
+        }
     }
 
     private func openSpotDetails(_ spot: MobileChargingSpotDto) {
@@ -1129,7 +1137,7 @@ struct ChargingMapContentView: View {
                     .accessibilityIdentifier("charging.pending-vote")
             }
             Button {
-                sheetRoute = .details(DetailItem(spot))
+                openSpotDetails(spot)
             } label: {
                 HStack {
                     Text(localizedAppText("charging.details.button"))
@@ -1199,30 +1207,8 @@ struct ChargingMapContentView: View {
         .accessibilityIdentifier(key)
     }
 
-    private func pinColor(for spot: MobileChargingSpotDto) -> Color {
-        let free = spot.input?.cost == .free
-        if colorScheme == .dark {
-            return free
-                ? Color(red: 32.0 / 255, green: 115.0 / 255, blue: 66.0 / 255)
-                : Color(red: 128.0 / 255, green: 92.0 / 255, blue: 19.0 / 255)
-        }
-        return free
-            ? Color(red: 0, green: 97.0 / 255, blue: 41.0 / 255)
-            : Color(red: 122.0 / 255, green: 74.0 / 255, blue: 0)
-    }
-
     private func voteTint(_ vote: MobileChargingVoteDto) -> Color {
         vote == .up ? palette.safe : palette.alert
-    }
-
-    private func markerSymbol(for spot: MobileChargingSpotDto) -> String {
-        switch spot.input?.venue {
-        case .restaurant: "fork.knife"
-        case .cafe: "cup.and.saucer.fill"
-        case .bar: "wineglass.fill"
-        case .evChargingStation: "ev.charger.fill"
-        case .other, nil: "powerplug.fill"
-        }
     }
 
     private func voteSymbol(_ vote: MobileChargingVoteDto) -> String {
@@ -1481,7 +1467,7 @@ struct ChargingMapContentView: View {
                 }
                 Spacer(minLength: 8)
                 Button(localizedAppText("charging.details.button")) {
-                    sheetRoute = .details(DetailItem(spot))
+                    openSpotDetails(spot)
                 }
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(palette.accent)
@@ -1614,49 +1600,6 @@ struct ChargingActiveRideBanner: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(palette.accent, in: Capsule())
-    }
-}
-
-private struct ChargingPinShape: Shape {
-    let tailHeight: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let bottom = rect.maxY - tailHeight
-        let radius = min(rect.width / 2, bottom / 2)
-        let center = rect.midX
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX, y: rect.minY + radius),
-            control: CGPoint(x: rect.maxX, y: rect.minY)
-        )
-        path.addLine(to: CGPoint(x: rect.maxX, y: bottom - radius))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.maxX - radius, y: bottom),
-            control: CGPoint(x: rect.maxX, y: bottom)
-        )
-        path.addLine(to: CGPoint(x: center + 6, y: bottom))
-        path.addQuadCurve(
-            to: CGPoint(x: center, y: rect.maxY),
-            control: CGPoint(x: center + 4, y: bottom + tailHeight * 0.65)
-        )
-        path.addQuadCurve(
-            to: CGPoint(x: center - 6, y: bottom),
-            control: CGPoint(x: center - 4, y: bottom + tailHeight * 0.65)
-        )
-        path.addLine(to: CGPoint(x: rect.minX + radius, y: bottom))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX, y: bottom - radius),
-            control: CGPoint(x: rect.minX, y: bottom)
-        )
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
-        path.addQuadCurve(
-            to: CGPoint(x: rect.minX + radius, y: rect.minY),
-            control: CGPoint(x: rect.minX, y: rect.minY)
-        )
-        path.closeSubpath()
-        return path
     }
 }
 

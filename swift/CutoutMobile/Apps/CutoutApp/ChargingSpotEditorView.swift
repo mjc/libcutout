@@ -18,6 +18,8 @@ struct ChargingSpotEditorView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @FocusState private var focusedField: ChargingSpotEditorField?
     @State private var selectedDetent: PresentationDetent = .medium
+    @State private var outletCountText: String
+    @State private var hasInvalidOutletCountText = false
 
     init(
         model: ChargingSpotEditorModel,
@@ -29,6 +31,7 @@ struct ChargingSpotEditorView: View {
         self.onCancel = onCancel
         self.onSuspend = onSuspend
         self.onSaved = onSaved
+        _outletCountText = State(initialValue: String(model.outletCount))
         _selectedDetent = State(initialValue: model.isEditing || model.areOptionalDetailsExpanded ? .large : .medium)
     }
 
@@ -45,9 +48,13 @@ struct ChargingSpotEditorView: View {
             .accessibilityLabel(localizedAppText("charging.editor.cancel"))
             .accessibilityIdentifier("charging.editor.cancel")
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.isEditing ? "Edit spot" : localizedAppText("charging.editor.title"))
-                    .font(.headline.weight(.bold))
-                Text("Community map")
+                Text(
+                    model.isEditing
+                        ? localizedAppText("charging.editor.edit_title")
+                        : localizedAppText("charging.editor.title")
+                )
+                .font(.headline.weight(.bold))
+                Text(localizedAppText("charging.map.label"))
                     .font(.caption)
                     .foregroundStyle(RideHorizonTheme.mutedInk)
             }
@@ -104,11 +111,20 @@ struct ChargingSpotEditorView: View {
         .accessibilityIdentifier("charging.editor.screen")
         #if os(iOS)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                HorizonPrimaryButton(localizedAppText("charging.editor.save"), isEnabled: model.canSave && !isSaving) {
+                HorizonPrimaryButton(
+                    localizedAppText("charging.editor.save"),
+                    isEnabled: model.canSave && !hasInvalidOutletCountText && !isSaving
+                ) {
+                    if hasInvalidOutletCountText {
+                        focusedField = .outletCount
+                        return
+                    }
                     Task {
                         if let receipt = await model.save() {
                             focusedField = nil
                             onSaved(receipt)
+                        } else {
+                            focusFirstValidationIssue()
                         }
                     }
                 }
@@ -190,20 +206,41 @@ struct ChargingSpotEditorView: View {
                 }
             }
             editorField(label: localizedAppText("charging.editor.outlet_count")) {
-                TextField(
-                    "",
-                    text: Binding(
-                        get: { String(model.outletCount) },
-                        set: { if let count = Int($0) { model.setOutletCount(count) } }
+                TextField("", text: $outletCountText)
+                    #if os(iOS)
+                        .keyboardType(.numberPad)
+                    #endif
+                    .focused($focusedField, equals: .outletCount)
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel(localizedAppText("charging.editor.outlet_count"))
+                    .accessibilityIdentifier("charging.editor.outlet-count")
+                    .onChange(of: outletCountText) { _, newText in
+                        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let count = Int(trimmed), count >= 1, count <= Int(UInt16.max) else {
+                            hasInvalidOutletCountText = true
+                            return
+                        }
+                        hasInvalidOutletCountText = false
+                        model.setOutletCount(count)
+                    }
+                    .onChange(of: model.outletCount) { _, newValue in
+                        if Int(outletCountText.trimmingCharacters(in: .whitespacesAndNewlines)) != newValue {
+                            outletCountText = String(newValue)
+                            hasInvalidOutletCountText = false
+                        }
+                    }
+            }
+            if hasInvalidOutletCountText {
+                Text(
+                    localizedAppText(
+                        ChargingEditorValidationPresentation.messageKey(
+                            for: MobileChargingFieldIssueDto(field: .supply, reason: .invalid, supplyIndex: 0)
+                        )
                     )
                 )
-                #if os(iOS)
-                    .keyboardType(.numberPad)
-                #endif
-                .focused($focusedField, equals: .outletCount)
-                .multilineTextAlignment(.trailing)
-                .accessibilityLabel(localizedAppText("charging.editor.outlet_count"))
-                .accessibilityIdentifier("charging.editor.outlet-count")
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("charging.editor.outlet-count.error")
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -479,6 +516,53 @@ struct ChargingSpotEditorView: View {
                 .font(.footnote)
                 .foregroundStyle(.red)
                 .accessibilityIdentifier(identifier)
+        }
+    }
+
+    private func focusFirstValidationIssue() {
+        if hasInvalidOutletCountText {
+            focusedField = .outletCount
+            return
+        }
+        if model.hasInvalidCoordinate {
+            focusedField = .latitude
+            return
+        }
+        guard let issue = model.validationIssues.first else {
+            switch model.errorKey {
+            case "charging.editor.error.access_note_blank",
+                "charging.editor.error.access_note_too_long",
+                "charging.editor.error.access_note_control_character":
+                focusedField = .accessNote
+            case "charging.editor.error.coordinate":
+                focusedField = .latitude
+            default:
+                break
+            }
+            return
+        }
+        switch issue.field {
+        case .accessNote:
+            focusedField = .accessNote
+        case .coordinate:
+            focusedField = .latitude
+        case .name:
+            focusedField = .name
+        case .hours:
+            model.areOptionalDetailsExpanded = true
+            focusedField = .hours
+        case .payment:
+            model.areOptionalDetailsExpanded = true
+            focusedField = .amount
+        case .supply:
+            model.areOptionalDetailsExpanded = true
+            if let supplyIndex = issue.supplyIndex, let index = Int(exactly: supplyIndex),
+                model.supplies.indices.contains(index)
+            {
+                focusedField = .supplyVoltage(model.supplies[index].id)
+            } else {
+                focusedField = .outletCount
+            }
         }
     }
 

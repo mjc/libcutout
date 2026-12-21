@@ -222,13 +222,14 @@ struct BmsPackLayout: View {
                 extremeRow(
                     lowest,
                     badgeTitle: localizedAppText("bms.pack.lowest"),
-                    identifier: "bms.pack.lowest"
+                    identifier: "bms.pack.lowest",
+                    showsDivider: true
                 )
-                RideHorizonTheme.divider.frame(height: 1)
                 extremeRow(
                     highest,
                     badgeTitle: localizedAppText("bms.pack.highest"),
-                    identifier: "bms.pack.highest"
+                    identifier: "bms.pack.highest",
+                    showsDivider: false
                 )
             }
 
@@ -251,7 +252,8 @@ struct BmsPackLayout: View {
     private func extremeRow(
         _ group: BmsGroupSnapshot,
         badgeTitle: String,
-        identifier: String
+        identifier: String,
+        showsDivider: Bool
     ) -> some View {
         Button {
             showGroupDetail(group.index)
@@ -278,7 +280,9 @@ struct BmsPackLayout: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+            .overlay(alignment: .bottom) {
+                if showsDivider { RideHorizonTheme.divider.frame(height: 1) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -415,10 +419,11 @@ struct BmsUnknownTopologyLayout: View {
 
 struct BmsCellMapLayout: View {
     let snapshot: BmsSnapshot
+    @Binding var query: String
+    var selectedGroupIndex: Int? = nil
     let showGroupDetail: (Int) -> Void
     var showOverview: (() -> Void)? = nil
 
-    @State private var readingQuery = ""
     @FocusState private var searchFocused: Bool
 
     private enum CellMapSlot: Identifiable {
@@ -470,7 +475,7 @@ struct BmsCellMapLayout: View {
     }
 
     private var filteredSlots: [CellMapSlot] {
-        let trimmed = readingQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return slots }
         return slots.filter { slot in
             if String(slot.id).contains(trimmed) { return true }
@@ -490,21 +495,21 @@ struct BmsCellMapLayout: View {
             .accessibilityIdentifier("bms.cell_map.back")
 
             if slots.count > 24 {
-                TextField(localizedAppText("bms.pack.find_reading"), text: $readingQuery)
+                TextField(localizedAppText("bms.pack.find_reading"), text: $query)
                     .textFieldStyle(HorizonTextFieldStyle())
                     .focused($searchFocused)
                     .onSubmit { searchFocused = false }
                     .accessibilityIdentifier("bms.pack.search")
             }
 
-            if filteredSlots.isEmpty && !readingQuery.isEmpty {
+            if filteredSlots.isEmpty && !query.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(bmsLocalizedFallback("bms.cell_map.no_match", fallback: "No matching groups"))
                         .font(.headline)
                     HorizonSecondaryButton(
                         bmsLocalizedFallback("controls.search.clear", fallback: "Clear search")
                     ) {
-                        readingQuery = ""
+                        query = ""
                     }
                 }
                 .bmsPanel()
@@ -565,12 +570,15 @@ struct BmsCellMapLayout: View {
                     BmsHorizonCellTile(
                         group: group,
                         isLowest: group.index == snapshot.lowestGroupIndex,
-                        isHighest: group.index == snapshot.highestGroupIndex
+                        isHighest: group.index == snapshot.highestGroupIndex,
+                        isSelected: group.index == selectedGroupIndex
                     ) {
                         showGroupDetail(group.index)
                     }
+                    .id("bms.group.\(group.index)")
                 case .missing(let index):
                     BmsMissingCellTile(index: index)
+                        .id("bms.group.missing.\(index)")
                 }
             }
         }
@@ -583,14 +591,23 @@ private struct BmsHorizonCellTile: View {
     let group: BmsGroupSnapshot
     let isLowest: Bool
     let isHighest: Bool
+    let isSelected: Bool
     let action: () -> Void
 
     private var hasVoltage: Bool { group.voltage != nil }
 
+    private var extremeBadge: (text: String, symbol: String)? {
+        guard hasVoltage, isLowest != isHighest else { return nil }
+        if isLowest {
+            return (bmsLocalizedFallback("bms.cell_map.badge.low", fallback: "Low"), "arrow.down")
+        }
+        return (bmsLocalizedFallback("bms.cell_map.badge.high", fallback: "High"), "arrow.up")
+    }
+
     private var barColor: Color {
         if !hasVoltage { return RideHorizonTheme.inputBorder.opacity(0.5) }
         if group.alertLevel == .critical {
-            return Color(red: 0xFF / 255, green: 0x7D / 255, blue: 0x74 / 255)
+            return RideHorizonTheme.coral
         }
         if isLowest || group.alertLevel == .warning {
             return RideHorizonTheme.peach
@@ -628,6 +645,16 @@ private struct BmsHorizonCellTile: View {
                     Text(bmsLocalizedFallback("bms.cell_map.badge.missing", fallback: "Missing"))
                         .font(.caption2)
                         .foregroundStyle(RideHorizonTheme.mutedInk)
+                } else if let extremeBadge {
+                    HStack(spacing: 2) {
+                        Image(systemName: extremeBadge.symbol)
+                        Text(extremeBadge.text)
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isLowest ? RideHorizonTheme.peach : RideHorizonTheme.mint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityHidden(true)
                 }
 
                 RoundedRectangle(cornerRadius: 2)
@@ -641,13 +668,17 @@ private struct BmsHorizonCellTile: View {
             .background(RideHorizonTheme.infoCardFill, in: RoundedRectangle(cornerRadius: 10))
             .overlay(
                 RoundedRectangle(cornerRadius: 10).stroke(
-                    Color(red: 0x2F / 255, green: 0x27 / 255, blue: 0x3B / 255), lineWidth: 1))
+                    isSelected
+                        ? RideHorizonTheme.peach
+                        : Color(red: 0x2F / 255, green: 0x27 / 255, blue: 0x3B / 255),
+                    lineWidth: isSelected ? 2 : 1))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(group.accessibilityLabel)
         .accessibilityValue(tileAccessibilityValue)
         .accessibilityHint(group.detailSelectionAccessibilityHint)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("bms.group.\(group.index)")
     }
 
@@ -756,7 +787,7 @@ extension View {
     }
 }
 
-private func bmsLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
+func bmsLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
     let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
     if resolved == key {
         return String(format: fallback, locale: .current, arguments: arguments)

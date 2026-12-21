@@ -57,7 +57,7 @@ struct BmsDetailLayout: View {
                 VStack(spacing: 0) {
                     if let aboveLowestText = deltaAboveLowestText(for: group) {
                         detailMetricRow(
-                            title: detailLocalizedFallback("bms.detail.above_lowest", fallback: "Above lowest"),
+                            title: bmsLocalizedFallback("bms.detail.above_lowest", fallback: "Above lowest"),
                             value: aboveLowestText,
                             identifier: "bms.detail.above_lowest"
                         )
@@ -65,7 +65,7 @@ struct BmsDetailLayout: View {
                     if let spread = snapshot.cellDelta {
                         if deltaAboveLowestText(for: group) != nil { RideHorizonTheme.divider.frame(height: 1) }
                         detailMetricRow(
-                            title: detailLocalizedFallback("bms.detail.pack_spread", fallback: "Pack spread"),
+                            title: bmsLocalizedFallback("bms.detail.pack_spread", fallback: "Pack spread"),
                             value: "\(spread.value) mV",
                             identifier: "bms.detail.pack_spread"
                         )
@@ -106,8 +106,9 @@ struct BmsDetailLayout: View {
                     .bmsPanel()
                 }
 
-                let previousGroup = snapshot.groups.last { $0.index < group.index }
-                let nextGroup = snapshot.groups.first { $0.index > group.index }
+                let sortedGroups = snapshot.groups.sorted { $0.index < $1.index }
+                let previousGroup = sortedGroups.last { $0.index < group.index }
+                let nextGroup = sortedGroups.first { $0.index > group.index }
 
                 HStack(spacing: 12) {
                     HorizonSecondaryButton(localizedAppText("bms.pack.previous"), isEnabled: previousGroup != nil) {
@@ -122,7 +123,7 @@ struct BmsDetailLayout: View {
                 }
 
                 HorizonPrimaryButton(
-                    detailLocalizedFallback("bms.detail.see_all_groups", fallback: "See all groups"),
+                    bmsLocalizedFallback("bms.detail.see_all_groups", fallback: "See all groups"),
                     action: showCellMap
                 )
                 .accessibilityIdentifier("bms.detail.see_all_groups")
@@ -137,12 +138,12 @@ struct BmsDetailLayout: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(
                     requestedGroupIndex.map { localizedAppText("bms.detail.group", Int64($0)) }
-                        ?? detailLocalizedFallback("bms.detail.unavailable.title", fallback: "Group unavailable")
+                        ?? bmsLocalizedFallback("bms.detail.unavailable.title", fallback: "Group unavailable")
                 )
                 .font(.largeTitle.bold())
                 .accessibilityHeading(.h1)
                 Text(
-                    detailLocalizedFallback(
+                    bmsLocalizedFallback(
                         "bms.detail.unavailable.body",
                         fallback: "This group is no longer reported in live telemetry."
                     )
@@ -155,7 +156,7 @@ struct BmsDetailLayout: View {
             .accessibilityIdentifier("bms.detail.unavailable")
 
             HorizonPrimaryButton(
-                detailLocalizedFallback("bms.detail.see_all_groups", fallback: "See all groups"), action: showCellMap
+                bmsLocalizedFallback("bms.detail.see_all_groups", fallback: "See all groups"), action: showCellMap
             )
             .accessibilityIdentifier("bms.detail.see_all_groups")
         }
@@ -225,17 +226,17 @@ struct BmsDetailLayout: View {
                     )
                 }
             }
-            Text(localizedAppText("bms.pack.stabilized_explanation"))
-                .font(.caption)
-                .foregroundStyle(RideHorizonTheme.mutedInk)
+            DisclosureGroup {
+                Text(localizedAppText("bms.pack.stabilized_explanation"))
+                    .font(.caption)
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                    .padding(.top, 4)
+            } label: {
+                Text(bmsLocalizedFallback("bms.pack.smoothing_help", fallback: "About reading stabilization"))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(RideHorizonTheme.mutedInk)
+            }
+            .accessibilityIdentifier("bms.detail.smoothing_help")
         }
     }
-}
-
-private func detailLocalizedFallback(_ key: String, fallback: String, _ arguments: CVarArg...) -> String {
-    let resolved = localizedAppText(key, arguments: arguments, bundle: appLocalizationBundle, locale: .current)
-    if resolved == key {
-        return String(format: fallback, locale: .current, arguments: arguments)
-    }
-    return resolved
 }
