@@ -1085,6 +1085,7 @@ private struct TuneAdditionalControlsView: View {
 
 }
 
+@MainActor
 func phoneSettingsRow(title: String, subtitle: String? = nil, systemImage: String) -> some View {
     HorizonFlatRow(title: title, subtitle: subtitle) {
         Image(systemName: systemImage)
