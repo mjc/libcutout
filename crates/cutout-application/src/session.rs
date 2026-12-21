@@ -60,6 +60,13 @@ pub struct RideSessionRecovery {
     pub effect: RideSessionEffect,
 }
 
+/// A package change can replace the producer without changing the physical kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CockpitIdentity {
+    kind: cutout_core::VehicleKind,
+    application: Option<cutout_protocols::VescApplicationDiscovery>,
+}
+
 /// Session-level operations shared by native interfaces.
 ///
 /// Protocol identification and telemetry remain owned by the protocol state machine;
@@ -70,7 +77,7 @@ pub struct ApplicationDeviceSession {
     battery: InstalledBattery,
     battery_estimator: BatteryEstimatorSessionState,
     cockpit_attempt: Option<ConnectionAttemptToken>,
-    cockpit_vehicle_kind: Option<cutout_core::VehicleKind>,
+    cockpit_identity: Option<CockpitIdentity>,
     cockpit_headroom_trace: HeadroomTraceBuffer,
     cockpit_session_peaks: RideSessionPeaksTracker,
 }
@@ -222,7 +229,7 @@ impl ApplicationDeviceSession {
             .snapshot()
             .token
             .clone();
-        self.refresh_cockpit_vehicle_kind();
+        self.refresh_cockpit_identity();
         self.battery_estimator.reset_for_new_attempt();
         self.refresh_battery_estimator_context();
     }
@@ -236,7 +243,7 @@ impl ApplicationDeviceSession {
         self.battery = InstalledBattery::default();
         self.reset_cockpit();
         self.cockpit_attempt = Some(token.clone());
-        self.refresh_cockpit_vehicle_kind();
+        self.refresh_cockpit_identity();
         self.battery_estimator.reset_for_new_attempt();
         self.refresh_battery_estimator_context();
         Some(token)
@@ -278,7 +285,7 @@ impl ApplicationDeviceSession {
         at: MonotonicTimestamp,
     ) {
         self.protocol.resolve(token, identification_complete, at);
-        self.refresh_cockpit_vehicle_kind();
+        self.refresh_cockpit_identity();
         self.refresh_battery_estimator_context();
     }
     /// Ingests one protocol input through the protocol owner.
@@ -288,7 +295,7 @@ impl ApplicationDeviceSession {
         input: &cutout_core::SessionInputDto,
     ) -> Option<DeviceConnectionStep> {
         let mut step = self.protocol.ingest(token, input)?;
-        self.refresh_cockpit_vehicle_kind();
+        self.refresh_cockpit_identity();
         let telemetry = TelemetrySnapshot::from(step.telemetry);
         let is_verified = self.protocol.session_state().connection.is_verified(token);
         let observed_at = input_monotonic_timestamp(input);
@@ -337,7 +344,7 @@ impl ApplicationDeviceSession {
         snapshot: &TelemetrySnapshot,
         observed_at: MonotonicTimestamp,
     ) {
-        self.refresh_cockpit_vehicle_kind();
+        self.refresh_cockpit_identity();
         if self.cockpit_attempt.as_ref() != Some(token) {
             return;
         }
@@ -353,27 +360,29 @@ impl ApplicationDeviceSession {
         self.cockpit_session_peaks.reset();
     }
 
-    fn refresh_cockpit_vehicle_kind(&mut self) {
-        let vehicle_kind = self
+    fn refresh_cockpit_identity(&mut self) {
+        let identity = self
             .protocol
             .snapshot()
             .identity
-            .map(cutout_protocols::DeviceSessionIdentity::vehicle_kind);
-        self.set_cockpit_vehicle_kind(vehicle_kind);
+            .map(|identity| CockpitIdentity {
+                kind: identity.vehicle_kind(),
+                application: identity.vesc_application,
+            });
+        self.set_cockpit_identity(identity);
     }
 
-    fn set_cockpit_vehicle_kind(&mut self, vehicle_kind: Option<cutout_core::VehicleKind>) {
-        if self.cockpit_vehicle_kind == vehicle_kind {
-            return;
+    fn set_cockpit_identity(&mut self, identity: Option<CockpitIdentity>) {
+        if self.cockpit_identity != identity {
+            self.reset_cockpit();
+            self.cockpit_identity = identity;
         }
-        self.reset_cockpit();
-        self.cockpit_vehicle_kind = vehicle_kind;
     }
 
     fn retire_cockpit(&mut self) {
         self.reset_cockpit();
         self.cockpit_attempt = None;
-        self.cockpit_vehicle_kind = None;
+        self.cockpit_identity = None;
     }
     /// Configures a VESC board profile for the matching pending attempt.
     pub fn configure_vesc_board_profile(
@@ -1040,7 +1049,7 @@ impl ApplicationDeviceSession {
     ) -> bool {
         let configured = self.protocol.configure_vehicle_kind(token, kind);
         if configured {
-            self.refresh_cockpit_vehicle_kind();
+            self.refresh_cockpit_identity();
         }
         configured
     }
@@ -1053,7 +1062,7 @@ impl ApplicationDeviceSession {
     ) -> bool {
         let restored = self.protocol.restore_vehicle_kind(token, kind);
         if restored {
-            self.refresh_cockpit_vehicle_kind();
+            self.refresh_cockpit_identity();
         }
         restored
     }
@@ -1075,7 +1084,7 @@ impl ApplicationDeviceSession {
     ) -> bool {
         let applied = self.protocol.apply_vehicle_kind_selection(selection);
         if applied {
-            self.refresh_cockpit_vehicle_kind();
+            self.refresh_cockpit_identity();
         }
         applied
     }
@@ -1312,6 +1321,51 @@ mod tests {
                 .points,
             Vec::new()
         );
+    }
+
+    #[test]
+    fn cockpit_history_resets_on_application_change_with_same_vehicle_kind() {
+        let mut session = ApplicationDeviceSession::default();
+        session.begin_attempt("board-a".to_owned(), MonotonicTimestamp::new(1));
+        let token = attempt_token(&session);
+        for application in [
+            cutout_protocols::VescApplicationDiscovery::Refloat,
+            cutout_protocols::VescApplicationDiscovery::Absent,
+            cutout_protocols::VescApplicationDiscovery::Refloat,
+        ] {
+            let identity = Some(CockpitIdentity {
+                kind: cutout_core::VehicleKind::Onewheel,
+                application: Some(application),
+            });
+            session.set_cockpit_identity(identity);
+            assert_eq!(session.cockpit_session_peaks(), RideSessionPeaks::default());
+            assert!(
+                session
+                    .cockpit_headroom_trace(MonotonicTimestamp::new(10), 1_000, 250)
+                    .points
+                    .is_empty()
+            );
+            // Repeated identity refreshes must retain the current session history.
+            session
+                .cockpit_session_peaks
+                .observe_with_fallback(&cockpit_snapshot(10, 700, 95), MonotonicTimestamp::new(10));
+            session
+                .cockpit_headroom_trace
+                .observe_snapshot(&cockpit_snapshot(10, 700, 95), MonotonicTimestamp::new(10));
+            session.set_cockpit_identity(identity);
+            assert_eq!(
+                session.cockpit_session_peaks().min_headroom_permille,
+                Some(300)
+            );
+            assert_eq!(
+                session
+                    .cockpit_headroom_trace(MonotonicTimestamp::new(10), 1_000, 250)
+                    .points
+                    .len(),
+                1
+            );
+            assert_eq!(session.cockpit_attempt.as_ref(), Some(&token));
+        }
     }
 
     #[test]
