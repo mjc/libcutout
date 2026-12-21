@@ -494,6 +494,19 @@ struct WatchHorizonRideView: View {
             pairColumn(value: batteryValue, label: "Battery", color: batteryColor, u: u)
         }
         .padding(.horizontal, 14 * u)
+        .padding(.vertical, 3 * u)
+        .background {
+            LinearGradient(
+                colors: [
+                    WatchHorizonPalette.canvas.opacity(0),
+                    WatchHorizonPalette.canvas.opacity(0.52),
+                    WatchHorizonPalette.canvas.opacity(0.78),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+        }
     }
 
     private func pairDivider(u: CGFloat) -> some View {
@@ -509,12 +522,13 @@ struct WatchHorizonRideView: View {
                 .font(.system(size: min(22 * u, 20), weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(color)
-                .shadow(color: WatchHorizonPalette.readoutShadow, radius: 2, x: 0, y: 1)
+                .shadow(color: WatchHorizonPalette.canvas.opacity(0.92), radius: 4, x: 0, y: 1)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
             Text(label)
                 .font(.system(size: min(12 * u, 11.5), weight: .medium, design: .rounded))
                 .foregroundStyle(WatchHorizonPalette.mutedInk)
+                .shadow(color: WatchHorizonPalette.canvas.opacity(0.85), radius: 3, x: 0, y: 1)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
@@ -606,13 +620,20 @@ struct WatchHorizonChargeView: View {
                 VStack(spacing: 1 * v) {
                     Text("Pack voltage")
                         .font(.system(size: max(10.5, 13 * v), weight: .medium, design: .rounded))
-                        .foregroundStyle(WatchHorizonPalette.mutedInk)
+                        .foregroundStyle(WatchHorizonPalette.ink.opacity(0.9))
                     Text(frame.voltage ?? "—")
                         .font(.system(size: max(15, 19 * v), weight: .semibold, design: .rounded))
                         .foregroundStyle(
                             frame.voltage == nil ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green)
                 }
-                .padding(.bottom, 6 * v)
+                .shadow(color: WatchHorizonPalette.canvas.opacity(0.95), radius: 4, x: 0, y: 1)
+                .padding(.horizontal, 12 * v)
+                .padding(.vertical, 3 * v)
+                .background(
+                    Capsule()
+                        .fill(WatchHorizonPalette.canvas.opacity(0.62))
+                )
+                .padding(.bottom, 1 * v)
                 .accessibilityElement(children: .combine)
             }
             .background {
@@ -776,39 +797,43 @@ private struct HorizonStatusScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 5) {
+            VStack(spacing: 3) {
                 HStack {
                     Text("CutOut")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundStyle(WatchHorizonPalette.gold)
                     Spacer()
                 }
                 ZStack {
                     Circle()
                         .fill(accent.opacity(0.14))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 32, height: 32)
                     Image(systemName: icon)
-                        .font(.callout.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(accent)
                 }
                 Text(title)
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .font(.system(size: 15.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(accent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(detail)
-                    .font(.system(size: 13, weight: .regular, design: .rounded))
+                    .font(.system(size: 12, weight: .regular, design: .rounded))
                     .foregroundStyle(WatchHorizonPalette.ink)
                     .multilineTextAlignment(.center)
+                    .lineSpacing(-1)
                 Button(actionTitle, action: action)
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
                     .tint(accent)
                     .foregroundStyle(WatchHorizonPalette.alertInk)
+                    .padding(.top, 2)
                 Button("Wrist alerts", action: onAlerts)
                     .font(.footnote)
                     .foregroundStyle(WatchHorizonPalette.mutedInk)
             }
             .padding(.horizontal, 8)
+            .padding(.bottom, 4)
         }
     }
 }

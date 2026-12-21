@@ -65,23 +65,23 @@
         let snapshot: LiveActivityRideSnapshot
 
         var body: some View {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 PevLiveActivityHeader(snapshot: snapshot, compact: false)
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 12) {
-                        PevLiveActivitySpeedGauge(snapshot: snapshot, diameter: 106)
+                        PevLiveActivitySpeedGauge(snapshot: snapshot, diameter: 98)
                         PevLiveActivityMetricGrid(snapshot: snapshot, compact: true)
                             .frame(maxWidth: .infinity)
                             .layoutPriority(1)
                     }
 
-                    PevLiveActivitySpeedGauge(snapshot: snapshot, diameter: 106)
+                    PevLiveActivitySpeedGauge(snapshot: snapshot, diameter: 98)
                         .frame(maxWidth: .infinity)
                 }
                 PevLiveActivitySafetyFooter(snapshot: snapshot, compact: false)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
             .frame(maxWidth: .infinity)
             .foregroundStyle(PevLiveActivityPalette.primaryText)
             .accessibilityElement(children: .contain)

@@ -15,7 +15,7 @@
         var body: some WidgetConfiguration {
             ActivityConfiguration(for: LiveActivityRideAttributes.self) { context in
                 LockScreenRideActivityView(snapshot: context.presentationSnapshot)
-                    .activityBackgroundTint(PevLiveActivityPalette.background)
+                    .activityBackgroundTint(PevLiveActivityPalette.background.opacity(0.82))
                     .activitySystemActionForegroundColor(PevLiveActivityPalette.primaryText)
             } dynamicIsland: { context in
                 DynamicIsland {
