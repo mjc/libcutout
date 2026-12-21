@@ -1220,7 +1220,7 @@ class LightingPanel(
                 context,
                 AlertDialog.Builder(context)
                     .setTitle(ui.label("lighting.pairing.nearby_title"))
-                    .setMessage(if (value.pairedIdentifier == null) "Power on your lights and keep them close to the phone." else "Your lights are disconnected. Reconnect to change them.")
+                    .setMessage(if (presentation.pairedIdentifier == null) "Power on your lights and keep them close to the phone." else "Your lights are disconnected. Reconnect to change them.")
                     .setPositiveButton(ui.label("lighting.choose_accessory")) { _, _ -> runWithBluetooth { client.resume() } }
                     .setNegativeButton(android.R.string.cancel, null),
             )
