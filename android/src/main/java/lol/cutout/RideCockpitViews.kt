@@ -65,6 +65,36 @@ internal enum class HorizonAlertLevel {
     STALE,
 }
 
+internal data class HorizonWarningBadge(val message: String, val severity: MobileHorizonWarningSeverityDto) {
+    val level: HorizonAlertLevel
+        get() = when (severity) {
+            MobileHorizonWarningSeverityDto.CRITICAL -> HorizonAlertLevel.ALARM
+            MobileHorizonWarningSeverityDto.CAUTION -> HorizonAlertLevel.CAUTION
+        }
+
+    companion object {
+        fun resolve(
+            context: Context,
+            missing: Boolean,
+            margin: HorizonAlertLevel,
+            message: String?,
+            severity: MobileHorizonWarningSeverityDto?,
+        ): HorizonWarningBadge? {
+            if (missing) return null
+            val critical = MobileHorizonWarningSeverityDto.CRITICAL
+            val caution = MobileHorizonWarningSeverityDto.CAUTION
+            val device = message?.takeIf { it.isNotBlank() }?.let { HorizonWarningBadge(it, severity ?: critical) }
+            return when {
+                device?.severity == critical -> device
+                margin == HorizonAlertLevel.ALARM -> HorizonWarningBadge(context.getString(R.string.ride_cockpit_headroom_alarm), critical)
+                device != null -> device
+                margin == HorizonAlertLevel.CAUTION -> HorizonWarningBadge(context.getString(R.string.ride_cockpit_low_headroom), caution)
+                else -> null
+            }
+        }
+    }
+}
+
 /** Horizon palette tokens matching the Horizon Ride cockpit specification. */
 internal object HorizonTokens {
     const val CANVAS = 0xFF121019.toInt()
@@ -82,7 +112,6 @@ internal object HorizonTokens {
     const val WARNING_CAUTION = 0xFFFFC063.toInt()
     const val WARNING_ALARM = 0xFFFF776D.toInt()
     const val THRESHOLD_TICK = 0xFFFF6657.toInt()
-    const val STALE_BAND = 0xFFC1C6C9.toInt()
     const val BAND_INK = 0xFF18121B.toInt()
 
     val PALETTE = RideCockpitPalette(

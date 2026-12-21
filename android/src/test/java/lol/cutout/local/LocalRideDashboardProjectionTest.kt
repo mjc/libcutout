@@ -421,6 +421,15 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertTrue(clock.isPaused)
         ride.visibility = View.VISIBLE
         assertFalse(clock.isPaused)
+
+        val frame = freshAeroPresentation()
+        val session = checkNotNull(frame.session)
+        ride.render(frame.copy(session = session.copy(
+            connection = session.connection.copy(readiness = MobileConnectionReadinessDto.PENDING),
+        )))
+        assertTrue("A recent sample cannot keep an unverified connection moving", clock.isPaused)
+        ride.render(frame)
+        assertFalse(clock.isPaused)
     }
 
     @Test

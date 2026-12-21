@@ -1017,8 +1017,7 @@ class RideDashboardView(
             val raw = activeDemo.frame.warningMessage?.takeIf(String::isNotBlank)
             if (raw == null || raw == "Reduce acceleration") ui.label("euc.warning.reduce_acceleration") else raw
         } else null
-        val staleWarning = if (isStaleTelemetry) context.getString(R.string.ride_cockpit_telemetry_lost) else null
-        val bannerWarning = staleWarning ?: activeVescWarning ?: guidanceWarning ?: demoWarning
+        val bannerWarning = activeVescWarning ?: guidanceWarning ?: demoWarning
         val showRange = displayPreferences.showEstimatedRange &&
             rangeSlotDecision != MobileHorizonRangeSlotDecisionDto.HIDE_FOR_THERMAL_WARNING
 
@@ -2417,8 +2416,6 @@ class RideDashboardView(
         finalMetricText: String,
         finalMetricLabel: String,
     ) {
-        horizonAnimationStale = !telemetryFresh
-        syncHorizonAnimator()
         contentDescription = statusText
         val useHorizon = surfaceKey?.showInstruments == true
         updateHorizonSceneInk()
@@ -2439,58 +2436,6 @@ class RideDashboardView(
         styleDemoBanner(HorizonTokens.PALETTE)
 
         val isBalanceMode = horizonRideLayoutProjection?.allowsHeadroomWarnings == true
-        val liveHeadroomPermille = if (isBalanceMode && headroomFresh) {
-            (headroom as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
-                ?: traceProjection.latestHeadroomPermille?.toInt()
-        } else {
-            null
-        }
-        val alarmBoundary = displayPreferences.alarmHeadroomPermille.toInt()
-        val bannerSeverity = mobileResolveHorizonMarginSeverity(
-            MobileHorizonMarginInputDto(
-                headroomPermille = liveHeadroomPermille?.coerceIn(0, 1_000)?.toUShort(),
-                alarmThresholdPermille = displayPreferences.alarmHeadroomPermille,
-                trend = if (isBalanceMode) traceProjection.trend else MobileHeadroomTrendDto.UNAVAILABLE,
-                isStale = !telemetryFresh && bannerWarning != null,
-                hasActiveWarning = bannerWarning != null,
-            ),
-        )
-        val horizonLevel = when (activeRideWarningSeverity) {
-            MobileHorizonWarningSeverityDto.CAUTION -> {
-                warningBanner?.updateHorizon(bannerWarning, activeRideWarningSeverity)
-                HorizonAlertLevel.CAUTION
-            }
-            MobileHorizonWarningSeverityDto.CRITICAL -> {
-                warningBanner?.updateHorizon(bannerWarning, activeRideWarningSeverity)
-                HorizonAlertLevel.ALARM
-            }
-            null -> when (bannerSeverity) {
-                MobileHorizonMarginSeverityDto.STALE -> {
-                    warningBanner?.updateHorizon(bannerWarning, HorizonTokens.STALE_BAND)
-                    HorizonAlertLevel.STALE
-                }
-                MobileHorizonMarginSeverityDto.ALARM -> {
-                    val alarmMsg = bannerWarning ?: context.getString(R.string.ride_cockpit_headroom_alarm)
-                    warningBanner?.updateHorizon(alarmMsg, HorizonTokens.WARNING_ALARM)
-                    HorizonAlertLevel.ALARM
-                }
-                MobileHorizonMarginSeverityDto.CAUTION -> {
-                    warningBanner?.updateHorizon(
-                        context.getString(R.string.ride_cockpit_low_headroom),
-                        HorizonTokens.WARNING_CAUTION,
-                    )
-                    HorizonAlertLevel.CAUTION
-                }
-                MobileHorizonMarginSeverityDto.HEALTHY,
-                MobileHorizonMarginSeverityDto.UNAVAILABLE,
-                -> {
-                    warningBanner?.updateHorizon(null, HorizonTokens.CORAL)
-                    HorizonAlertLevel.NONE
-                }
-            }
-        }
-        val previousLevel = currentHorizonAlertLevel
-        currentHorizonAlertLevel = if (useHorizon) horizonLevel else HorizonAlertLevel.NONE
         val connectionState = when {
             demoState != null -> MobileHorizonConnectionStateDto.Demo(isLost = demoState?.inDropout == true)
             latestPresentation?.session?.connection?.readiness != MobileConnectionReadinessDto.VERIFIED -> when (latestPresentation?.phase) {
@@ -2570,16 +2515,43 @@ class RideDashboardView(
         }
 
         val effectiveMissing = opProjection.isMissing || !telemetryFresh
-        val suppressWarning = effectiveMissing && activeRideWarningSeverity == null
-        if (suppressWarning) {
-            warningBanner?.updateHorizon(null, HorizonTokens.CORAL)
+        horizonAnimationStale = effectiveMissing
+        syncHorizonAnimator()
+        val alarmBoundary = displayPreferences.alarmHeadroomPermille.toInt()
+        val liveHeadroom = if (isBalanceMode && headroomFresh && !effectiveMissing) {
+            (headroom as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
+                ?: traceProjection.latestHeadroomPermille?.toInt()
+        } else null
+        val supportsHeadroom = horizonRideLayoutProjection?.showsHeadroom == true
+        val headroomSeverity = mobileResolveHorizonMarginSeverity(
+            MobileHorizonMarginInputDto(
+                headroomPermille = liveHeadroom?.coerceIn(0, 1_000)?.toUShort(),
+                alarmThresholdPermille = displayPreferences.alarmHeadroomPermille,
+                trend = if (isBalanceMode) traceProjection.trend else MobileHeadroomTrendDto.UNAVAILABLE,
+                isStale = !headroomFresh || effectiveMissing,
+                hasActiveWarning = false,
+            ),
+        )
+        val headroomAlert = when (headroomSeverity) {
+            MobileHorizonMarginSeverityDto.STALE,
+            MobileHorizonMarginSeverityDto.UNAVAILABLE,
+            -> HorizonAlertLevel.STALE
+            MobileHorizonMarginSeverityDto.ALARM -> HorizonAlertLevel.ALARM
+            MobileHorizonMarginSeverityDto.CAUTION -> HorizonAlertLevel.CAUTION
+            MobileHorizonMarginSeverityDto.HEALTHY -> HorizonAlertLevel.NONE
         }
+        // Missing data is already named by the hero. Resolve the pill once, using the
+        // same Rust-qualified margin as the instrument so a caution cannot hide an alarm.
+        val warning = HorizonWarningBadge.resolve(context, effectiveMissing, headroomAlert, bannerWarning, activeRideWarningSeverity)
+        warningBanner?.updateHorizon(warning?.message, warning?.severity)
+        val previousLevel = currentHorizonAlertLevel
+        currentHorizonAlertLevel = warning?.level?.takeIf { useHorizon } ?: HorizonAlertLevel.NONE
         horizonStateLabelView?.accessibilityLiveRegion = if (effectiveMissing) {
             View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
         } else View.ACCESSIBILITY_LIVE_REGION_POLITE
-        horizonBackdropDrawable?.setAlertLevel(if (suppressWarning) HorizonAlertLevel.NONE else currentHorizonAlertLevel)
-        horizonWashDrawable?.setAlertLevel(if (suppressWarning) HorizonAlertLevel.NONE else currentHorizonAlertLevel)
-        horizonEdgeView?.setAlertLevel(if (hostOwnsWarningChrome || suppressWarning) HorizonAlertLevel.NONE else currentHorizonAlertLevel)
+        horizonBackdropDrawable?.setAlertLevel(currentHorizonAlertLevel)
+        horizonWashDrawable?.setAlertLevel(currentHorizonAlertLevel)
+        horizonEdgeView?.setAlertLevel(if (hostOwnsWarningChrome) HorizonAlertLevel.NONE else currentHorizonAlertLevel)
         if (previousLevel != currentHorizonAlertLevel) onHorizonChromeChanged?.invoke()
 
         horizonBackdropDrawable?.setOperatingVisuals(
@@ -2630,7 +2602,7 @@ class RideDashboardView(
         } else null
         val contextText = when {
             effectiveMissing -> null
-            bannerWarning != null || horizonLevel != HorizonAlertLevel.NONE -> null
+            warning != null -> null
             restoredBannerVisible -> context.getString(R.string.ride_horizon_signal_restored)
             contextVehicleKind == null -> null
             else -> when (contextVehicleKind) {
@@ -2648,28 +2620,6 @@ class RideDashboardView(
         }
         horizonStatusPill?.apply { text = contextText.orEmpty(); visibility = if (contextText == null || effectiveMissing) GONE else VISIBLE }
 
-        val liveHeadroom = if (isBalanceMode && headroomFresh && !effectiveMissing) {
-            (headroom as? MobileRiderHeadroomValueDto.Available)?.permille?.toInt()
-                ?: traceProjection.latestHeadroomPermille?.toInt()
-        } else null
-        val supportsHeadroom = horizonRideLayoutProjection?.showsHeadroom == true
-        val headroomSeverity = mobileResolveHorizonMarginSeverity(
-            MobileHorizonMarginInputDto(
-                headroomPermille = liveHeadroom?.coerceIn(0, 1_000)?.toUShort(),
-                alarmThresholdPermille = displayPreferences.alarmHeadroomPermille,
-                trend = if (isBalanceMode) traceProjection.trend else MobileHeadroomTrendDto.UNAVAILABLE,
-                isStale = !headroomFresh || effectiveMissing,
-                hasActiveWarning = false,
-            ),
-        )
-        val headroomAlert = when (headroomSeverity) {
-            MobileHorizonMarginSeverityDto.STALE,
-            MobileHorizonMarginSeverityDto.UNAVAILABLE,
-            -> HorizonAlertLevel.STALE
-            MobileHorizonMarginSeverityDto.ALARM -> HorizonAlertLevel.ALARM
-            MobileHorizonMarginSeverityDto.CAUTION -> HorizonAlertLevel.CAUTION
-            MobileHorizonMarginSeverityDto.HEALTHY -> HorizonAlertLevel.NONE
-        }
         val balanceSummary = supportsHeadroom &&
             !effectiveMissing && !opProjection.usesChargePanel && !opProjection.usesChargeHero
         val unavailable = context.getString(R.string.unavailable)
@@ -2807,12 +2757,13 @@ class RideDashboardView(
         }
         // The traveler loops in 7 seconds, but the sky takes 28 seconds to drift
         // out and back. Supply elapsed time and let each layer own its period.
-        val animator = horizonAnimator ?: ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1_000L
+        // 504 s is a whole number of 7 s, 28 s, 8 s, 12 s and 3.6 s cycles.
+        val animator = horizonAnimator ?: ValueAnimator.ofFloat(0f, 504f).apply {
+            duration = 504_000L
             repeatCount = ValueAnimator.INFINITE
             interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener { clock ->
-                horizonBackdropDrawable?.phaseSeconds = clock.currentPlayTime / 1_000f
+                horizonBackdropDrawable?.phaseSeconds = clock.animatedValue as Float
             }
         }.also { horizonAnimator = it }
         if (animator.isPaused) animator.resume() else if (!animator.isStarted) animator.start()

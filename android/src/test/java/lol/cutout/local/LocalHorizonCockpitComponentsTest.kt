@@ -13,6 +13,7 @@ import lol.cutout.HorizonChargingArcView
 import lol.cutout.HorizonHeadroomView
 import lol.cutout.HorizonPowerFlowView
 import lol.cutout.HorizonTokens
+import lol.cutout.HorizonWarningBadge
 import lol.cutout.HorizonWarningEdgeView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +38,20 @@ import kotlin.math.roundToInt
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalHorizonCockpitComponentsTest {
+
+    @Test
+    fun alarmOverridesDeviceCautionUntilTheMarginRecovers() {
+        val context = RuntimeEnvironment.getApplication()
+        fun badge(margin: HorizonAlertLevel, missing: Boolean = false) = HorizonWarningBadge.resolve(
+            context, missing, margin, "Power limited", MobileHorizonWarningSeverityDto.CAUTION,
+        )
+        val alarm = checkNotNull(badge(HorizonAlertLevel.ALARM))
+        assertEquals(HorizonAlertLevel.ALARM, alarm.level)
+        assertEquals(context.getString(lol.cutout.R.string.ride_cockpit_headroom_alarm), alarm.message)
+        assertEquals("Power limited", badge(HorizonAlertLevel.NONE)?.message)
+        assertEquals(HorizonAlertLevel.CAUTION, badge(HorizonAlertLevel.STALE)?.level)
+        assertNull(badge(HorizonAlertLevel.ALARM, missing = true))
+    }
 
     @Test
     fun warningPlateAndEdgeKeepRoundedShapeAcrossSeverityAndRecovery() {
