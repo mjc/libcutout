@@ -265,7 +265,8 @@ struct HorizonFootpadRidgeOverlay: View {
                 observedAt: effectiveTelemetry?.footpadAdc2ObservedAt,
                 now: projectionNow
             )
-            let palette = RideHorizonSceneColors.resolve(scene, isStale: isStale)
+            // Keep internal palette full-saturation; outer horizonSignalSaturation applies the single .16 filter.
+            let palette = RideHorizonSceneColors.resolve(scene, isStale: false)
             let highContrast = colorSchemeContrast == .increased
             let animatedEngagement = padGlowEngaged && !reduceMotion && !isStale && state.mode == .analog
 
@@ -452,7 +453,7 @@ struct HorizonFootpadRidgeOverlay: View {
                     LinearKeyframe(1.0, duration: animatedEngagement ? 0.8 : 0, timingCurve: .easeOut)
                 }
             }
-            .saturation(isStale ? 0.16 : 1.0)
+            .horizonSignalSaturation(isStale: isStale)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(pevLocalizedText("footpad.title"))
             .accessibilityValue(

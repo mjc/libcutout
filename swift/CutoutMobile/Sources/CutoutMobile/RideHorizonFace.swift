@@ -760,86 +760,99 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let badgeMaxWidth: CGFloat =
             portraitMetrics.map { min(358 * $0.widthScale, max(122, $0.width - 32)) } ?? 358
 
+        let isRestoringColor = operatingProjection?.isRestoredTransition ?? false
+
         return ZStack(alignment: .top) {
-            HorizonFootpadRidgeOverlay(
-                vehicleKind: rideLayout.resolvedVehicleKind,
-                telemetry: telemetry,
-                now: now,
-                scene: scenePreferences,
+            ZStack(alignment: .bottom) {
+                RideHorizonBackdrop(
+                    isStale: commonStale,
+                    scene: scenePreferences,
+                    isMoving: isMoving,
+                    isCharging: activeChargingHero,
+                    chargeProgressPercent: batteryPercent,
+                    chargeSparkActive: operatingProjection?.chargeSparkActive ?? activeChargingHero,
+                    isRestoringColor: isRestoringColor
+                )
+                .frame(height: scenicHeight + topSafeAreaInset)
+                .clipped()
+
+                HorizonFootpadRidgeOverlay(
+                    vehicleKind: rideLayout.resolvedVehicleKind,
+                    telemetry: telemetry,
+                    now: now,
+                    scene: scenePreferences,
+                    isStale: commonStale,
+                    operatingLabel: operatingProjection?.label,
+                    padGlowEngaged: operatingProjection?.padGlowEngaged ?? false
+                )
+                .frame(height: scenicHeight)
+            }
+            .frame(height: scenicHeight + topSafeAreaInset, alignment: .top)
+            .horizonSignalSaturation(
                 isStale: commonStale,
-                operatingLabel: operatingProjection?.label,
-                padGlowEngaged: operatingProjection?.padGlowEngaged ?? false
+                isRestoringColor: isRestoringColor,
+                ownsLayer: true
             )
-            .frame(height: scenicHeight)
+            .offset(y: -topSafeAreaInset)
+            .frame(height: scenicHeight, alignment: .top)
 
-            if let portraitMetrics {
-                if includesTopBar {
-                    topBar
-                        .padding(.top, compact ? max(4, portraitMetrics.scenicY(15)) : portraitMetrics.scenicY(15))
-                }
-
-                if activeChargingHero {
-                    chargingHeroReferenceReadout(metrics: portraitMetrics)
-                } else {
-                    speedHeroReferenceReadout(metrics: portraitMetrics)
-                }
-
-                VStack(spacing: 8) {
-                    statusPillContent(
-                        scale: badgeScale,
-                        minWidth: badgeMinWidth,
-                        minHeight: badgeMinHeight,
-                        maxWidth: badgeMaxWidth
-                    )
-                }
-                .padding(.top, bannerTop)
-            } else {
-                // Flow hero and pill vertically in compact, landscape, and large-text modes so
-                // alerts and context pills never overlap scaled speed digits.
-                VStack(spacing: compact ? 6 : 8) {
+            ZStack(alignment: .top) {
+                if let portraitMetrics {
                     if includesTopBar {
                         topBar
-                            .padding(.top, compact ? 2 : 6)
+                            .padding(.top, compact ? max(4, portraitMetrics.scenicY(15)) : portraitMetrics.scenicY(15))
                     }
-
-                    Spacer(minLength: 0)
 
                     if activeChargingHero {
-                        chargingHeroReadout(compact: compact)
+                        chargingHeroReferenceReadout(metrics: portraitMetrics)
                     } else {
-                        speedHeroReadout(pointSize: speedPointSize, compact: compact)
+                        speedHeroReferenceReadout(metrics: portraitMetrics)
                     }
 
-                    statusPillContent(
-                        scale: compact ? 0.9 : 1.0,
-                        minWidth: badgeMinWidth,
-                        minHeight: badgeMinHeight,
-                        maxWidth: badgeMaxWidth
-                    )
-                    .padding(.horizontal, 16)
+                    VStack(spacing: 8) {
+                        statusPillContent(
+                            scale: badgeScale,
+                            minWidth: badgeMinWidth,
+                            minHeight: badgeMinHeight,
+                            maxWidth: badgeMaxWidth
+                        )
+                    }
+                    .padding(.top, bannerTop)
+                } else {
+                    // Flow hero and pill vertically in compact, landscape, and large-text modes so
+                    // alerts and context pills never overlap scaled speed digits.
+                    VStack(spacing: compact ? 6 : 8) {
+                        if includesTopBar {
+                            topBar
+                                .padding(.top, compact ? 2 : 6)
+                        }
 
-                    Spacer(minLength: 0)
+                        Spacer(minLength: 0)
+
+                        if activeChargingHero {
+                            chargingHeroReadout(compact: compact)
+                        } else {
+                            speedHeroReadout(pointSize: speedPointSize, compact: compact)
+                        }
+
+                        statusPillContent(
+                            scale: compact ? 0.9 : 1.0,
+                            minWidth: badgeMinWidth,
+                            minHeight: badgeMinHeight,
+                            maxWidth: badgeMaxWidth
+                        )
+                        .padding(.horizontal, 16)
+
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: scenicHeight, alignment: .top)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: scenicHeight, alignment: .top)
             }
+            .frame(height: scenicHeight, alignment: .top)
+            .clipped()
         }
         .frame(height: scenicHeight, alignment: .top)
-        .clipped()
-        .background(alignment: .top) {
-            RideHorizonBackdrop(
-                isStale: commonStale,
-                scene: scenePreferences,
-                isMoving: isMoving,
-                isCharging: activeChargingHero,
-                chargeProgressPercent: batteryPercent,
-                chargeSparkActive: operatingProjection?.chargeSparkActive ?? activeChargingHero,
-                isRestoringColor: operatingProjection?.isRestoredTransition ?? false
-            )
-            .frame(height: scenicHeight + topSafeAreaInset)
-            .clipped()
-            .offset(y: -topSafeAreaInset)
-        }
     }
 
     private func speedHeroReferenceReadout(metrics: HorizonPortraitLayout.PortraitMetrics) -> some View {

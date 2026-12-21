@@ -277,4 +277,104 @@ final class RideHorizonParityTests: XCTestCase {
         XCTAssertLessThan(HorizonMotion.easeInOut(0.25), 0.25)
         XCTAssertGreaterThan(HorizonMotion.easeInOut(0.75), 0.75)
     }
+
+    func testSignalSaturationMatchesStatesOfflineAndReducedMotionRules() {
+        XCTAssertEqual(HorizonMotion.offlineSaturation, 0.16, accuracy: 0.0001)
+        XCTAssertEqual(HorizonMotion.restoreColorDuration, 0.45, accuracy: 0.0001)
+
+        XCTAssertEqual(
+            HorizonMotion.signalSaturation(isStale: true, reduceMotion: false, animatedSaturation: 1.0),
+            0.16,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            HorizonMotion.signalSaturation(isStale: true, reduceMotion: true, animatedSaturation: 1.0),
+            0.16,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            HorizonMotion.signalSaturation(isStale: false, reduceMotion: true, animatedSaturation: 0.42),
+            1.0,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            HorizonMotion.signalSaturation(isStale: false, reduceMotion: false, animatedSaturation: 0.42),
+            0.42,
+            accuracy: 0.0001
+        )
+    }
+
+    func testStandaloneAndHostOwnedSignalSaturationAvoidDoubleDesaturation() throws {
+        func renderBytes<V: View>(_ view: V) throws -> Data {
+            let renderer = ImageRenderer(content: view.frame(width: 390, height: 470))
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+
+        func maxDelta(_ lhs: Data, _ rhs: Data) -> Int {
+            guard lhs.count == rhs.count else { return .max }
+            return zip(lhs, rhs).reduce(into: 0) { result, pair in
+                let delta = abs(Int(pair.0) - Int(pair.1))
+                if delta > result { result = delta }
+            }
+        }
+
+        let scene = MobileHorizonScenePreferencesDto(season: .summer, skyTime: .sunset)
+        let liveBackdrop = try renderBytes(
+            RideHorizonBackdrop(isStale: false, scene: scene, animationPhase: 0, isMoving: false, isCharging: false)
+        )
+        let expectedOfflineBackdrop = try renderBytes(
+            RideHorizonBackdrop(isStale: false, scene: scene, animationPhase: 0, isMoving: false, isCharging: false)
+                .saturation(0.16)
+        )
+        let standaloneStaleBackdrop = try renderBytes(
+            RideHorizonBackdrop(isStale: true, scene: scene, animationPhase: 0, isMoving: false, isCharging: false)
+        )
+        let hostOwnedStaleBackdrop = try renderBytes(
+            RideHorizonBackdrop(isStale: true, scene: scene, animationPhase: 0, isMoving: false, isCharging: false)
+                .environment(\.horizonHostOwnsSignalSaturation, true)
+        )
+        XCTAssertLessThanOrEqual(maxDelta(standaloneStaleBackdrop, expectedOfflineBackdrop), 1)
+        XCTAssertLessThanOrEqual(maxDelta(hostOwnedStaleBackdrop, liveBackdrop), 1)
+        XCTAssertGreaterThan(maxDelta(standaloneStaleBackdrop, liveBackdrop), 8)
+
+        let now = MonotonicMilliseconds(10_000)
+        let sample = TelemetrySnapshot(
+            at: now,
+            footpad: FootpadTelemetry(
+                state: 3, contactState: .both, adc1Milliunits: 3_100, adc2Milliunits: 3_000,
+                adc1ScaleMaxMilliunits: 3_300, adc2ScaleMaxMilliunits: 3_300),
+            footpadContactObservedAt: now, footpadAdc1ObservedAt: now, footpadAdc2ObservedAt: now
+        )
+        let liveRidges = try renderBytes(
+            HorizonFootpadRidgeOverlay(
+                vehicleKind: .onewheel, telemetry: sample, now: now, scene: scene, isStale: false,
+                operatingLabel: .dataStale
+            )
+        )
+        let expectedOfflineRidges = try renderBytes(
+            HorizonFootpadRidgeOverlay(
+                vehicleKind: .onewheel, telemetry: sample, now: now, scene: scene, isStale: false,
+                operatingLabel: .dataStale
+            )
+            .saturation(0.16)
+        )
+        let standaloneStaleRidges = try renderBytes(
+            HorizonFootpadRidgeOverlay(
+                vehicleKind: .onewheel, telemetry: sample, now: now, scene: scene, isStale: true,
+                operatingLabel: .dataStale
+            )
+        )
+        let hostOwnedStaleRidges = try renderBytes(
+            HorizonFootpadRidgeOverlay(
+                vehicleKind: .onewheel, telemetry: sample, now: now, scene: scene, isStale: true,
+                operatingLabel: .dataStale
+            )
+            .environment(\.horizonHostOwnsSignalSaturation, true)
+        )
+        XCTAssertLessThanOrEqual(maxDelta(standaloneStaleRidges, expectedOfflineRidges), 1)
+        XCTAssertLessThanOrEqual(maxDelta(hostOwnedStaleRidges, liveRidges), 1)
+        XCTAssertGreaterThan(maxDelta(standaloneStaleRidges, liveRidges), 8)
+    }
 }

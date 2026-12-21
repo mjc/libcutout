@@ -1022,6 +1022,108 @@ enum HorizonMotion {
             return (-7.0 * (1.0 - e), -25.0 * (1.0 - e), 0.44 * (1.0 - e))
         }
     }
+
+    /// `#states` `.offline { filter: saturate(.16); }` in `docs/mockups/ride-cockpit/horizon-drive.html`.
+    static let offlineSaturation: Double = 0.16
+    /// `#states` `restore-color 450ms ease-out` recovery duration in seconds.
+    static let restoreColorDuration: Double = 0.45
+
+    static func signalSaturation(
+        isStale: Bool,
+        reduceMotion: Bool,
+        animatedSaturation: Double
+    ) -> Double {
+        if isStale { return offlineSaturation }
+        if reduceMotion { return 1.0 }
+        return animatedSaturation
+    }
+}
+
+private struct HorizonHostOwnsSignalSaturationKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var horizonHostOwnsSignalSaturation: Bool {
+        get { self[HorizonHostOwnsSignalSaturationKey.self] }
+        set { self[HorizonHostOwnsSignalSaturationKey.self] = newValue }
+    }
+}
+
+/// Applies the `#states` offline desaturation (`saturate(.16)`) and 450 ms `restore-color`
+/// ease-out recovery once across a scenic subtree.
+///
+/// Sets `horizonHostOwnsSignalSaturation` so nested scenic layers skip their standalone pass
+/// and never double-desaturate while still rendering accurately standalone.
+struct HorizonSignalSaturationModifier: ViewModifier {
+    @Environment(\.horizonReduceMotion) private var reduceMotion
+    @Environment(\.horizonHostOwnsSignalSaturation) private var hostOwnsSaturation
+
+    let isStale: Bool
+    let isRestoringColor: Bool
+    let ownsLayer: Bool
+
+    private enum Signal: Equatable {
+        case missing
+        case live
+        case restored
+    }
+
+    private var signal: Signal {
+        isStale ? .missing : (isRestoringColor ? .restored : .live)
+    }
+
+    @State private var recoverySequence = 0
+
+    func body(content: Content) -> some View {
+        if hostOwnsSaturation && !ownsLayer {
+            content
+        } else {
+            content
+                .environment(\.horizonHostOwnsSignalSaturation, true)
+                .keyframeAnimator(initialValue: 1.0, trigger: recoverySequence) {
+                    [isStale, reduceMotion] view, saturation in
+                    view.saturation(
+                        HorizonMotion.signalSaturation(
+                            isStale: isStale,
+                            reduceMotion: reduceMotion,
+                            animatedSaturation: saturation
+                        )
+                    )
+                } keyframes: { _ in
+                    KeyframeTrack {
+                        MoveKeyframe(HorizonMotion.offlineSaturation)
+                        LinearKeyframe(
+                            1.0,
+                            duration: HorizonMotion.restoreColorDuration,
+                            timingCurve: .easeOut
+                        )
+                    }
+                }
+                .onChange(of: signal, initial: true) { previous, current in
+                    guard !reduceMotion, current != .missing else { return }
+                    if previous == .missing || current == .restored {
+                        recoverySequence &+= 1
+                    }
+                }
+        }
+    }
+}
+
+extension View {
+    func horizonSignalSaturation(
+        isStale: Bool,
+        isRestoringColor: Bool = false,
+        ownsLayer: Bool = false
+    ) -> some View {
+        modifier(
+            HorizonSignalSaturationModifier(
+                isStale: isStale,
+                isRestoringColor: isRestoringColor,
+                ownsLayer: ownsLayer
+            )
+        )
+    }
 }
 
 /// A Canvas and a pre-trimmed Path both need an interpolated fraction on every frame.
@@ -1046,9 +1148,10 @@ struct HorizonChargeProgress<Content: View>: View {
 
 /// Deterministic cached seasonal backdrop for the Horizon cockpit face.
 ///
-/// Desaturation uses a single view-level `.saturation(0.18)` pass matching
-/// `horizon-drive.html` (`style="filter:saturate(.18)"`) so stale scenery is
-/// never double-desaturated.
+/// Desaturation uses a single view-level `.saturation(0.16)` pass matching
+/// `#states` in `horizon-drive.html` (`.offline { filter: saturate(.16); }`)
+/// and recovers over 450 ms ease-out via `horizonSignalSaturation` so stale
+/// scenery is never double-desaturated.
 public struct RideHorizonBackdrop: View, Equatable {
     /// Align full-screen input feedback with the bottom of the painted landscape.
     public static func portraitScenicHeight(visibleHeight: CGFloat) -> CGFloat {
@@ -1066,9 +1169,6 @@ public struct RideHorizonBackdrop: View, Equatable {
     public var chargeProgressPercent: Int?
     public var chargeSparkActive: Bool
     public var isRestoringColor: Bool
-    private enum Signal { case missing, live, restored }
-    private var signal: Signal { isStale ? .missing : isRestoringColor ? .restored : .live }
-    @State private var recoverySequence = 0
 
     public init(
         isStale: Bool = false,
@@ -1124,18 +1224,7 @@ public struct RideHorizonBackdrop: View, Equatable {
                 .accessibilityHidden(true)
             }
         }
-        .keyframeAnimator(initialValue: 1.0, trigger: recoverySequence) { [isStale, reduceMotion] content, saturation in
-            content.saturation(isStale ? 0.18 : reduceMotion ? 1.0 : saturation)
-        } keyframes: { _ in
-            KeyframeTrack {
-                MoveKeyframe(0.16)
-                LinearKeyframe(1.0, duration: 0.45, timingCurve: .easeOut)
-            }
-        }
-        .onChange(of: signal, initial: true) { previous, current in
-            guard !reduceMotion, current != .missing else { return }
-            if previous == .missing || current == .restored { recoverySequence &+= 1 }
-        }
+        .horizonSignalSaturation(isStale: isStale, isRestoringColor: isRestoringColor)
     }
 
     private func backdropCanvas(chargeFraction fraction: Double, phase: Double, isReducedMotion: Bool) -> some View {
