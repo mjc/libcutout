@@ -35,7 +35,7 @@ Follow [RideOperatingState::resolve](../../../crates/cutout-core/src/telemetry.r
 
 ## iOS and Android comparison
 
-Use the live HTML for implementation and the [lossless sheets](horizon-drive.zip) for review. Match the same data, units, season, time, viewport, scale, insets and animation clock on each platform. The new sheets show 390 × 814 phones at 1×, Summer, Sunset, miles and reduced motion. Exclude the viewer controls and captions from phone comparisons.
+Use the [interactive sequences](horizon-drive.html#states) for implementation and review. Match the same data, units, season, time, viewport, scale, insets and animation clock on each platform. For a repeatable comparison, use 390 × 814 phones at 1×, Summer, Sunset, miles and reduced motion. Exclude the viewer controls and captions from phone comparisons.
 
 | Existing view | What carries over and what changes |
 | --- | --- |

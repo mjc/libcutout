@@ -1,6 +1,6 @@
 # CutOut interactive mockups
 
-**[Open the library](index.html)** in a browser from a checkout of `main`. Select a collection, choose a view and interact with the phones. **Open separately** gives you the underlying HTML and its route. The examples use simulated readings.
+**[Open the library](index.html)** in a browser from a checkout of `main`. Choose **Try a demo** on the Devices screen and select a vehicle. Use the tabs to explore the app. The view menu also opens individual instrument and transition examples. **Open separately** gives you the underlying HTML and its route. The examples use simulated readings.
 
 The [hosted library](https://cutout.lol/demo) uses the same [catalog](catalog.js). Visitors with the demo password can open a collection, search for a task and copy a link to share it. For example, [My clubs](https://cutout.lol/demo#community/groups) goes straight to club memberships after sign-in. See [server setup](cutout-site/README.md#password-protected-demo-library) for publishing changes.
 
@@ -33,6 +33,6 @@ Match each native platform to the same interactive example. Fix the viewport, in
 
 ## Earlier studies and exports
 
-[Archive](index.html#archive) contains the older face concepts, [iOS v3](ios-test-ui/v3/index.html), and [iOS v2 assets](ios-test-ui/v2/README.md), including BMS and Live Activity studies. The [Horizon scenery study](ride-cockpit/horizon-app.html#horizon/cruise/sample) shows seasonal transitions. Use [Horizon Ride](ride-cockpit/horizon-drive.html) for current instruments.
+[Archive](index.html#archive) contains the older face concepts, [iOS v3](ios-test-ui/v3/index.html), and the interactive scenery study. The [iOS v2 notes](ios-test-ui/v2/README.md) describe the earlier screens. The [Horizon scenery study](ride-cockpit/horizon-app.html#horizon/cruise/sample) shows seasonal transitions. Use [Horizon Ride](ride-cockpit/horizon-drive.html) for current instruments.
 
 Use screenshots, exported sheets, videos and ZIPs only to document or reproduce a comparison. Always open the interactive source on `main` to determine layout, behavior and motion. Keep new prototypes here and add their routes to the library and this table.

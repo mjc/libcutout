@@ -7,7 +7,8 @@ const demoCatalog = {
     "cutout-site/assets/app-icon.png"
   ],
   "collections": [
-    ["Ride", "Compare vehicles, try the footpads or play a ride to watch power flow.", [
+    ["Ride", "Open Try a demo on the Devices screen, choose a vehicle and explore Ride, Map, Tune and More.", [
+      ["Interactive demo","ride-cockpit/horizon-app.html#app"],
       ["Balance and Drive","ride-cockpit/horizon-drive.html#compare"],
       ["Operating states","ride-cockpit/horizon-drive.html#states"],
       ["All six vehicles","ride-cockpit/horizon-drive.html#vehicles"],

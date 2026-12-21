@@ -1,6 +1,6 @@
 # Ride cockpit design mockups
 
-Open the [interactive library](../index.html) on `main` and follow the [screen ownership guide](../README.md). Use [Horizon Ride](horizon-drive.html#vehicles) for live instruments and the [Horizon app](horizon-app.html#app) for phone interactions. Screenshots and downloads are review snapshots. All readings are simulated.
+Open the [interactive library](../index.html) on `main` and follow the [screen ownership guide](../README.md). Use [Horizon Ride](horizon-drive.html#vehicles) for live instruments and the [Horizon app](horizon-app.html#app) for phone interactions. On Devices, choose **Try a demo** and select a vehicle. Open **Tune → Ride display → Preview Ride**, then close the preview to return to your settings. All readings are simulated.
 
 ## Skateboard phone control
 
@@ -22,7 +22,7 @@ Run `node docs/mockups/ride-cockpit/check-lighting.cjs` from the repository root
 
 ## Horizon Social
 
-Open [Social](horizon-app.html#app/social) or [download the offline walkthrough and sixteen screen sheets](horizon-social.zip). Extract the ZIP and open `horizon-social.html`. From inside the app, choose **More → Community**.
+Open [Social](horizon-app.html#app/social) or [download the offline walkthrough](horizon-social.zip). Extract the ZIP and open `horizon-social.html`. From inside the app, choose **More → Community**.
 
 The phones are independent examples. Stay on one phone to follow a task. Use the screen menu to reset that phone or jump to any of the 53 Community screens. Changing groups resets all examples. On narrow displays, use the screen menu in place of the group buttons.
 
@@ -47,7 +47,7 @@ Riders, messages, positions, source checks, reputation and network changes are s
 
 ## Horizon Ride by vehicle type
 
-Open [Balance and Drive](horizon-drive.html) locally or [download the HTML, state matrix and screen sheets](horizon-drive.zip). The walkthrough embeds the same instruments. After editing the renderer or power animation here, run `python3 docs/mockups/ride-cockpit/sync-ride.py` and verify the six [Tune → Ride](horizon-app.html#app/tune) examples. Select a phone to enlarge it. Select it again to return to the comparison.
+Open [Balance and Drive](horizon-drive.html) locally or [download the HTML and state matrix](horizon-drive.zip). The walkthrough embeds the same instruments. After editing the renderer or power animation here, run `python3 docs/mockups/ride-cockpit/sync-ride.py` and verify the six [Tune → Ride](horizon-app.html#app/tune) examples. Select a phone to enlarge it. Select it again to return to the comparison.
 
 - [Operating states](horizon-drive.html#states) lets you try mounting, dismounting, charging, interruption, regen and signal recovery. Use **Play sequence** or **Next state**. Check the [vehicle and transition matrix](operating-states.md) for the readings that each state needs.
 - [All six vehicles](horizon-drive.html#vehicles) shows Balance for EUC and Onewheel, and Drive for skateboard, scooter, e-bike and e-moto. The connected vehicle determines the layout automatically.
@@ -62,7 +62,7 @@ Change the season, time and units in the viewer. The scene respects reduced moti
 
 ## Horizon app walkthrough
 
-Open [the interactive app](horizon-app.html#app) or [download the offline walkthrough and screen sheets](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser. The archive’s walkthrough is kept byte-for-byte in sync with the checked-in HTML.
+Open [the interactive app](horizon-app.html#app) or [download the offline walkthrough](horizon-app.zip). Extract the archive and open `horizon-app.html` in a browser. The archive’s walkthrough is kept byte-for-byte in sync with the checked-in HTML.
 
 **Explore** opens six independent examples on larger displays — Devices, Live Map, Ride history, Tune, Pack and More. [Tune](horizon-app.html#app/tune) compares six vehicle types. The remaining groups show three examples each. Expand one phone to follow a task at full size. Use the screen menu for individual app and Community screens. To open a specific view directly, append its screen key to the filename, as in [Camera offline](horizon-app.html#app/screen-cameraOffline).
 
@@ -128,4 +128,4 @@ The landscape and moving trail light are illustrations. Season and time are manu
 - [trailmap-vs-ribbon.html](trailmap-vs-ribbon.html) — head-to-head comparison of `Trail Map` vs `Envelope Ribbon` alongside VESC footpad telemetry, stable-slot Garage rows, sunlight Map drawer, and synced Ride Detail time cursor.
 - [original-system.html](original-system.html) — `Graphite Signal` eight-screen reference across EUC, VESC, E-Skate, Garage, Map, History, Ride Detail, and More.
 
-These earlier studies and their images are historical. Follow the current interactive HTML for implementation and review.
+These earlier studies are historical. Follow the current interactive HTML for implementation and review.

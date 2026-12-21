@@ -10,8 +10,6 @@ Open [index.html](index.html) for the screen set and **Try the flow**. The brows
 
 Use the **Dark mode** toggle in the screen-set header or open [the dark screen set](index.html?theme=dark). The same prototype state and actions work in both appearances; switching colors does not reset the draft or vote.
 
-[Dark contact sheet](dark-contact-sheet.png), [map and pin voting](dark-browse.png), [minimum form](dark-edit.png), [venue details](dark-coffee.png), [list](dark-list.png), [placement](dark-place.png) and [EV details](dark-ev.png) cover the main screens. Dark versions of the country/EV/second-supply form examples, selected-pin vote and larger-text details use the matching `dark-` filename prefix.
-
 Black page/navigation surfaces, raised iOS-style `#1c1c1e`/`#2c2c2e` panels, readable secondary text, CutOut's bright yellow dark accent, and a dedicated dark map palette follow the current source's dynamic color direction. Free/Paid pins keep readable labels; check/X votes retain selected state and independent symbols/counts. Optional form controls use dark native browser controls. These remain illustrative browser comps rather than rendered SwiftUI.
 
 The capture command renders both light and dark sets and runs the existing interaction checks in each, including the appearance toggle, minimum save, country defaults, pin voting and responsive layout. Both appearances passed on October 12, 2026, with zero external requests/page errors.
@@ -26,25 +24,6 @@ The capture command renders both light and dark sets and runs the existing inter
 - Tap an existing map pin for **✓ / ×** voting and counts directly on that pin. Details is a separate action. A repeated choice removes the vote; choosing the other switches it.
 
 Community submission is the normal Save behavior; the form has no sharing notice. Queued submission and actual publication remain separate states. Existing legacy local records, ride history/device data and private bookmarks are not automatically uploaded.
-
-## Screen assets
-
-| Asset | Interaction |
-| --- | --- |
-| [browse.png](browse.png) | Labelled pins and anchored check/X voting on the selected pin |
-| [coffee.png](coffee.png) | Optional venue/power information, access note, Directions and Bookmark |
-| [list.png](list.png) | Equivalent accessible search/filter list |
-| [place.png](place.png) | Position and confirm the pin |
-| [edit.png](edit.png) | Minimum form: pin, Free/Paid and access note |
-| [ev.png](ev.png) | EV connectors with unknown voltage |
-| [pin-voting.png](pin-voting.png) | Selected map-pin vote state without opening details |
-| [edit-free.png](edit-free.png) | Minimal free-spot form |
-| [edit-uk.png](edit-uk.png) | Optional current-country plug default example |
-| [edit-ev.png](edit-ev.png) | Optional EV form with Unknown power |
-| [edit-more.png](edit-more.png) | Optional second power supply |
-| [detail-larger-text.png](detail-larger-text.png) | Bounded scrollable detail sheet at larger browser text |
-
-[Contact sheet](contact-sheet.png). The older sharing-review image has been removed from the current repository design set; its earlier Lific attachment is superseded.
 
 ## Visual and interaction direction
 

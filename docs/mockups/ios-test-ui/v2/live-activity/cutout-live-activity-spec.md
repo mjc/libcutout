@@ -2,11 +2,6 @@
 
 Purpose: project input for shaping an iOS Live Activity, Lock Screen, and Dynamic Island ride surface. This is a design direction and data-contract planning artifact, not final production UI.
 
-Asset:
-- `cutout-live-activity-card.jpg`
-- Size: 1280x960
-- SHA-256: `8a46a7e7d40d2100d3d543eee438022885222626b3b03b3d4984f5be23f65f52`
-
 ## Surfaces
 
 1. Dynamic Island compact
