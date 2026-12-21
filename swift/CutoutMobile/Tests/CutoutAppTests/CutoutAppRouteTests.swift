@@ -651,6 +651,37 @@ final class CutoutAppRouteTests: XCTestCase {
             lastRideRoot.primaryNavigationTabs(for: nil).filter(\.isSelected).map(\.id),
             [.map]
         )
+
+        let pushedFromDevices: [CutoutAppRoute] = [.rideMapDetail(rideID: "r1")]
+        XCTAssertEqual(CutoutAppRoute.navigationRoot(for: pushedFromDevices), .devicePicker)
+        XCTAssertEqual(
+            CutoutAppRoute.stackNavigationPath(for: pushedFromDevices, root: .devicePicker),
+            [.rideMapDetail(rideID: "r1")]
+        )
+        XCTAssertEqual(pushedFromDevices.dropLast(), [])
+    }
+
+    @MainActor
+    func testMoreToolsSearchOrderAndSynonymsMatchHorizonContract() {
+        XCTAssertEqual(MoreToolsView.filteredShortcuts(for: ""), [.lighting, .camera, .watches])
+        XCTAssertEqual(
+            MoreToolsView.filteredRows(for: "", musicSubtitle: "Apple Music"),
+            [.garage, .music, .captures, .permissions, .account, .report, .help]
+        )
+
+        XCTAssertEqual(MoreToolsView.filteredShortcuts(for: "lights"), [.lighting])
+        XCTAssertEqual(MoreToolsView.filteredRows(for: "notifications", musicSubtitle: "Apple Music"), [.permissions])
+        XCTAssertEqual(MoreToolsView.filteredRows(for: "playback", musicSubtitle: "Apple Music"), [.music])
+        XCTAssertEqual(MoreToolsView.filteredRows(for: "diagnostics", musicSubtitle: "Apple Music"), [.captures])
+        XCTAssertEqual(MoreToolsView.filteredRows(for: "support", musicSubtitle: "Apple Music"), [.report, .help])
+        XCTAssertEqual(MoreToolsView.filteredRows(for: "feedback", musicSubtitle: "Apple Music"), [.report])
+        XCTAssertEqual(MoreToolsView.filteredRows(for: "unknown device", musicSubtitle: "Apple Music"), [.report])
+        XCTAssertTrue(MoreToolsView.matchesPhoneSettings(query: "alarms"))
+        XCTAssertTrue(MoreToolsView.matchesPhoneSettings(query: "display"))
+
+        XCTAssertTrue(MoreToolsView.filteredShortcuts(for: "zzz-no-match").isEmpty)
+        XCTAssertTrue(MoreToolsView.filteredRows(for: "zzz-no-match", musicSubtitle: "Apple Music").isEmpty)
+        XCTAssertFalse(MoreToolsView.matchesPhoneSettings(query: "zzz-no-match"))
     }
 
     func testPreviewPopRestoresTheDisplayScreenOnItsOriginalTab() {

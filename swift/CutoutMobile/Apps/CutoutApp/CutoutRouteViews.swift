@@ -196,16 +196,19 @@ struct DevicePickerRouteView: View {
     let device: DevicePresentationModel
     let pair: (DevicePickerRow) -> Void
     let navigate: (CutoutAppRoute) -> Void
-    var openSetup: () -> Void = {}
     var garageVehicles: [MobileGarageVehicleDto] = []
     var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
-    var renameGarageVehicle: (String, String?) -> Void = { _, _ in }
-    var removeGarageVehicle: (String) -> Void = { _ in }
     var startDemo: (MobileDemoVehicleProfileDto) -> Void = { _ in }
     var lastSavedRide: MobileRideMapHistorySummaryDto? = nil
     var lastSavedRideThumbnails: [MobileRouteThumbnailPointDto]? = nil
     var lastSavedRideVehicleName: (String) -> String? = { _ in nil }
     var autoConnectEnabled: Bool = true
+    var rideAutostartEnabled: Bool? = nil
+    var rideAutostartSettingsBusy: Bool = false
+    var rideAutostartSettingsError: Bool = false
+    var onLoadRideAutostart: () async -> Void = {}
+    var onSetRideAutostart: (Bool) -> Void = { _ in }
+    var onRetryRideAutostart: () -> Void = {}
     var onLoadDevicesData: () async -> Void = {}
     var onSetAutoConnect: (Bool) -> Void = { _ in }
     var onOpenGarage: () -> Void = {}
@@ -219,17 +222,20 @@ struct DevicePickerRouteView: View {
             scanState: device.scanState,
             connectionPhase: device.phase,
             pair: pair,
-            openSetup: openSetup,
             connectionState: device.connectionState,
             garageVehicles: garageVehicles,
             connectGarageVehicle: connectGarageVehicle,
-            renameGarageVehicle: renameGarageVehicle,
-            removeGarageVehicle: removeGarageVehicle,
             startDemo: startDemo,
             lastSavedRide: lastSavedRide,
             lastSavedRideThumbnails: lastSavedRideThumbnails,
             lastSavedRideVehicleName: lastSavedRideVehicleName,
             autoConnectEnabled: autoConnectEnabled,
+            rideAutostartEnabled: rideAutostartEnabled,
+            rideAutostartSettingsBusy: rideAutostartSettingsBusy,
+            rideAutostartSettingsError: rideAutostartSettingsError,
+            onLoadRideAutostart: onLoadRideAutostart,
+            onSetRideAutostart: onSetRideAutostart,
+            onRetryRideAutostart: onRetryRideAutostart,
             onLoadDevicesData: onLoadDevicesData,
             onSetAutoConnect: onSetAutoConnect,
             onOpenGarage: onOpenGarage,
@@ -1072,15 +1078,6 @@ private struct TuneAdditionalControlsView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("tune.open-ride-display")
-
-            RecordOnConnectToggleRow(
-                enabled: model.rideAutostartEnabled,
-                busy: model.rideAutostartSettingsBusy,
-                error: model.rideAutostartSettingsError,
-                onLoad: { await model.loadRideAutostartSetting() },
-                onSet: { enabled in Task { await model.setRideAutostartEnabled(enabled) } },
-                onRetry: { Task { await model.loadRideAutostartSetting() } }
-            )
         }
     }
 

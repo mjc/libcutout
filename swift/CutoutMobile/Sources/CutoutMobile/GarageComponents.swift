@@ -320,13 +320,17 @@ public struct GarageVehicleCard: View {
                                     width: 52, height: 52)
                                 identityTextBlock(palette: resolvedPalette)
                             }
-                            if showsActionStatus { trailingStatusBadge(palette: resolvedPalette) }
+                            if showsActionStatus && !(onEdit != nil && actionState == .connect) {
+                                trailingStatusBadge(palette: resolvedPalette)
+                            }
                         }
                     } else {
                         HStack(alignment: .center, spacing: 12) {
                             GarageVehicleSilhouette(vehicleKind: vehicle.vehicleKind).frame(width: 52, height: 52)
                             identityTextBlock(palette: resolvedPalette)
-                            if showsActionStatus { trailingStatusBadge(palette: resolvedPalette) }
+                            if showsActionStatus && !(onEdit != nil && actionState == .connect) {
+                                trailingStatusBadge(palette: resolvedPalette)
+                            }
                             if onEdit != nil {
                                 Image(systemName: "chevron.right")
                                     .font(.footnote.weight(.semibold))

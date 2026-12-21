@@ -207,7 +207,7 @@ struct RideMapHistoryDetailMap: View {
                 cameraDidChange: cameraDidChange,
                 scrubCursorCoordinate: scrubCursorCoordinate,
                 scrubCursorInGap: scrubCursorInGap,
-                coloredRouteSegments: [],
+                coloredRouteSegments: coloredRouteSegments,
                 mapLayerStyle: mapLayerStyle
             )
 

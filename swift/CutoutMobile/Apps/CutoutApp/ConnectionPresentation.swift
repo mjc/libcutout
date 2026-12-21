@@ -57,8 +57,6 @@ private func pickerScanStatusTitle(_ scanState: DevicePickerScanState?) -> Strin
 }
 
 extension PevScreen {
-    var displaySubtitle: String { subtitle.replacingOccurrences(of: " - ", with: " · ") }
-
     var tabTitle: String {
         switch id {
         case .eucRide: "EUC"

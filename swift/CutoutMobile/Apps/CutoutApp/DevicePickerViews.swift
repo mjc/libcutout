@@ -11,17 +11,20 @@ struct DevicePickerView: View {
     let scanState: DevicePickerScanState?
     var connectionPhase: SessionConnectionPhase? = nil
     let pair: (DevicePickerRow) -> Void
-    var openSetup: () -> Void = {}
     var connectionState: ConnectionState = .picker
     var garageVehicles: [MobileGarageVehicleDto] = []
     var connectGarageVehicle: (MobileGarageVehicleDto) -> Void = { _ in }
-    var renameGarageVehicle: (String, String?) -> Void = { _, _ in }
-    var removeGarageVehicle: (String) -> Void = { _ in }
     var startDemo: (MobileDemoVehicleProfileDto) -> Void = { _ in }
     var lastSavedRide: MobileRideMapHistorySummaryDto? = nil
     var lastSavedRideThumbnails: [MobileRouteThumbnailPointDto]? = nil
     var lastSavedRideVehicleName: (String) -> String? = { _ in nil }
     var autoConnectEnabled: Bool = true
+    var rideAutostartEnabled: Bool? = nil
+    var rideAutostartSettingsBusy: Bool = false
+    var rideAutostartSettingsError: Bool = false
+    var onLoadRideAutostart: () async -> Void = {}
+    var onSetRideAutostart: (Bool) -> Void = { _ in }
+    var onRetryRideAutostart: () -> Void = {}
     var onLoadDevicesData: () async -> Void = {}
     var onSetAutoConnect: (Bool) -> Void = { _ in }
     var onOpenGarage: () -> Void = {}
@@ -93,6 +96,15 @@ struct DevicePickerView: View {
                         lastConnectedHeroCard(vehicle: primaryVehicle)
                     }
 
+                    RecordOnConnectToggleRow(
+                        enabled: rideAutostartEnabled,
+                        busy: rideAutostartSettingsBusy,
+                        error: rideAutostartSettingsError,
+                        onLoad: onLoadRideAutostart,
+                        onSet: onSetRideAutostart,
+                        onRetry: onRetryRideAutostart
+                    )
+
                     if !garageVehicles.isEmpty {
                         autoConnectCard
                     }
@@ -140,7 +152,9 @@ struct DevicePickerView: View {
             .horizonScreenCanvas()
             .onChange(of: connectionPhase) { _, phase in
                 if case .connecting = phase {
-                    proxy.scrollTo("device-picker.connection-status", anchor: .top)
+                    let targetID =
+                        garageVehicles.isEmpty ? "device-picker.connection-status" : "picker.last-vehicle.card"
+                    proxy.scrollTo(targetID, anchor: .top)
                 }
             }
         }
@@ -174,6 +188,8 @@ struct DevicePickerView: View {
         let actionState = garageActionState(for: vehicle)
         let title = trimmedNickname(vehicle) ?? vehicle.displayName
         let isNearby = isVehicleNearby(vehicle)
+        let vehicleKindLabel = vehicle.vehicleKind == .unknown ? nil : vescVehicleKindText(vehicle.vehicleKind)
+        let statusMessage = heroStatusMessage(for: actionState, isNearby: isNearby, vehicleTitle: title)
 
         return VStack(alignment: .leading, spacing: 14) {
             HorizonSectionLabel(localizedAppText("picker.last_connected"))
@@ -183,6 +199,14 @@ struct DevicePickerView: View {
                         .font(.title2.weight(.bold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+
+                    if let vehicleKindLabel {
+                        Text(vehicleKindLabel)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.mutedInk)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("picker.last-vehicle.kind")
+                    }
 
                     HStack(spacing: 6) {
                         Circle()
@@ -205,15 +229,59 @@ struct DevicePickerView: View {
                     .frame(width: 88, height: 88)
             }
 
+            HStack(spacing: 8) {
+                if actionState == .connecting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(RideHorizonTheme.peach)
+                        .accessibilityHidden(true)
+                } else if actionState == .retry {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(RideHorizonTheme.peach)
+                        .accessibilityHidden(true)
+                }
+                Text(statusMessage)
+                    .font(.footnote)
+                    .foregroundStyle(actionState == .retry ? RideHorizonTheme.ink : palette.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .id("device-picker.connection-status")
+            .accessibilityIdentifier("device-picker.connection-status")
+
             HorizonPrimaryButton(actionState.title, isEnabled: actionState.isActionable) {
                 lastAttemptedGaragePlatformID = vehicle.platformIdentifier
                 connectGarageVehicle(vehicle)
             }
+            .frame(minHeight: 56)
             .accessibilityLabel("\(actionState.title), \(title)")
             .accessibilityIdentifier("picker.last-vehicle.connect")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("picker.last-vehicle.card")
+    }
+
+    private func heroStatusMessage(
+        for actionState: GarageVehicleConnectionActionState,
+        isNearby: Bool,
+        vehicleTitle: String
+    ) -> String {
+        switch actionState {
+        case .connecting:
+            return localizedAppText("picker.announcement.connecting", vehicleTitle)
+        case .retry:
+            if case .failed(let failure) = connectionPhase {
+                return failure.displayText
+            }
+            if case .failed(let message) = renderedScanState.status {
+                return message
+            }
+            return "Couldn’t connect to \(vehicleTitle). Check that it’s awake and nearby."
+        case .connected:
+            return localizedAppText("picker.status.live")
+        case .connect, .saved:
+            return localizedAppText(isNearby ? "picker.presence.nearby" : "picker.presence.out_of_reach")
+        }
     }
 
     private var autoConnectCard: some View {
@@ -262,10 +330,6 @@ struct DevicePickerView: View {
     private var nearbyScanSection: some View {
         let nearbyRows = visibleNearbyRows
 
-        if !garageVehicles.isEmpty {
-            HorizonSectionLabel(localizedAppText("picker.subtitle.nearby_devices"))
-        }
-
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 if connectionPresentation.showsActivity {
@@ -287,7 +351,10 @@ struct DevicePickerView: View {
                 Button {
                     pair(row)
                 } label: {
-                    HorizonFlatRow(title: row.title, subtitle: "Tap to connect") {
+                    HorizonFlatRow(
+                        title: row.title,
+                        subtitle: localizedAppText("picker.nearby.tap_to_connect")
+                    ) {
                         DeviceGlyph(row: row).frame(width: 48, height: 48)
                     } trailing: {
                         Image(systemName: "chevron.right")
@@ -358,20 +425,6 @@ struct DevicePickerView: View {
         }
     }
 
-    @ViewBuilder
-    private func deviceSection(
-        rows: [DevicePickerRow],
-        action: @escaping (DevicePickerRow) -> Void
-    ) -> some View {
-        if !rows.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(rows) { row in
-                    PickerDeviceRow(row: row, action: { action(row) })
-                }
-            }
-        }
-    }
-
     private func trimmedNickname(_ vehicle: MobileGarageVehicleDto) -> String? {
         guard let raw = vehicle.nickname?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
@@ -385,25 +438,14 @@ struct DevicePickerView: View {
         }
     }
 
-    private func garageActionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
-        if case .connected(let selected) = connectionState {
-            return selected.platformIdentifier.caseInsensitiveCompare(vehicle.platformIdentifier) == .orderedSame
-                ? .connected : .saved
-        }
-        if connectionState.selection?.platformIdentifier == vehicle.platformIdentifier {
-            switch connectionState {
-            case .identified, .connecting, .retrying:
-                return .connecting
-            case .failed:
-                return .retry
-            case .picker, .connected:
-                break
-            }
-        }
-        if case .failed = renderedScanState.status, lastAttemptedGaragePlatformID == vehicle.platformIdentifier {
-            return .retry
-        }
-        return .connect
+    func garageActionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
+        GarageRouteView.actionState(
+            for: vehicle,
+            connectionState: connectionState,
+            scanStatus: renderedScanState.status,
+            lastAttemptedPlatformID: lastAttemptedGaragePlatformID,
+            connectionPhase: connectionPhase
+        )
     }
 
     private var connectionPresentation: DevicePickerConnectionPresentation {
@@ -450,7 +492,7 @@ struct GarageRouteView: View {
                                 vehicle: vehicle,
                                 actionState: actionState(for: vehicle),
                                 isPrimary: index == 0,
-                                showsActionStatus: false,
+                                showsActionStatus: true,
                                 subtitleOverride: vescVehicleKindText(vehicle.vehicleKind),
                                 onConnect: {
                                     lastAttemptedPlatformID = vehicle.platformIdentifier
@@ -486,13 +528,17 @@ struct GarageRouteView: View {
         for vehicle: MobileGarageVehicleDto,
         connectionState: ConnectionState,
         scanStatus: DevicePickerScanStatus,
-        lastAttemptedPlatformID: String? = nil
+        lastAttemptedPlatformID: String? = nil,
+        connectionPhase: SessionConnectionPhase? = nil
     ) -> GarageVehicleConnectionActionState {
-        if case .connected(let selected) = connectionState {
-            return selected.platformIdentifier.caseInsensitiveCompare(vehicle.platformIdentifier) == .orderedSame
-                ? .connected : .saved
+        let matchesID: (String?) -> Bool = { candidate in
+            guard let candidate else { return false }
+            return candidate.caseInsensitiveCompare(vehicle.platformIdentifier) == .orderedSame
         }
-        if connectionState.selection?.platformIdentifier == vehicle.platformIdentifier {
+        if case .connected(let selected) = connectionState {
+            return matchesID(selected.platformIdentifier) ? .connected : .saved
+        }
+        if matchesID(connectionState.selection?.platformIdentifier) {
             switch connectionState {
             case .identified, .connecting, .retrying:
                 return .connecting
@@ -502,8 +548,13 @@ struct GarageRouteView: View {
                 break
             }
         }
-        if case .failed = scanStatus, lastAttemptedPlatformID == vehicle.platformIdentifier {
-            return .retry
+        if matchesID(lastAttemptedPlatformID) {
+            if case .failed = connectionPhase {
+                return .retry
+            }
+            if case .failed = scanStatus {
+                return .retry
+            }
         }
         return .connect
     }
@@ -528,6 +579,7 @@ struct GarageVehicleDetailView: View {
 
     @State private var draftNickname: String
     @State private var confirmsRemoval = false
+    @State private var statusMessage: String?
 
     init(
         vehicle: MobileGarageVehicleDto,
@@ -547,9 +599,22 @@ struct GarageVehicleDetailView: View {
         _draftNickname = State(initialValue: (existing?.isEmpty == false ? existing : nil) ?? vehicle.displayName)
     }
 
+    static func normalizedNickname(draft: String, displayName: String) -> String? {
+        let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty || cleaned == displayName ? nil : cleaned
+    }
+
+    private var trimmedCurrentNickname: String? {
+        let cleaned = vehicle.nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned?.isEmpty == false ? cleaned : nil
+    }
+
+    private var canSaveNickname: Bool {
+        Self.normalizedNickname(draft: draftNickname, displayName: vehicle.displayName) != trimmedCurrentNickname
+    }
+
     private var titleText: String {
-        let trimmed = vehicle.nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (trimmed?.isEmpty == false ? trimmed : nil) ?? vehicle.displayName
+        trimmedCurrentNickname ?? vehicle.displayName
     }
 
     var body: some View {
@@ -590,11 +655,20 @@ struct GarageVehicleDetailView: View {
                 HorizonPrimaryButton(actionState.title, isEnabled: actionState.isActionable, action: onConnect)
                     .accessibilityIdentifier("garage.detail.connect")
 
-                HorizonSecondaryButton(localizedAppText("garage.detail.save_nickname")) {
-                    let cleaned = draftNickname.trimmingCharacters(in: .whitespacesAndNewlines)
-                    onSaveNickname(cleaned.isEmpty || cleaned == vehicle.displayName ? nil : cleaned)
+                HorizonSecondaryButton(localizedAppText("garage.detail.save_nickname"), isEnabled: canSaveNickname) {
+                    let normalized = Self.normalizedNickname(draft: draftNickname, displayName: vehicle.displayName)
+                    onSaveNickname(normalized)
+                    draftNickname = normalized ?? vehicle.displayName
+                    statusMessage = normalized == nil ? "Using default vehicle name." : "Nickname saved."
                 }
                 .accessibilityIdentifier("garage.detail.save-nickname")
+
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(.footnote)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
+                        .accessibilityIdentifier("garage.detail.status")
+                }
 
                 Button(role: .destructive) {
                     confirmsRemoval = true

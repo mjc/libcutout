@@ -727,18 +727,11 @@ struct ContentView: View {
         }
     }
 
-    private func isRideMapDetail(_ destination: CutoutAppRoute) -> Bool {
-        if case .rideMapDetail = destination { return true }
-        return false
-    }
-
     private func usesOwnHorizonHeader(_ destination: CutoutAppRoute) -> Bool {
         switch destination {
-        case .devicePicker, .nearbyScan, .more, .tune, .rideMap, .lighting, .camera, .eucPack, .vescDebug, .garage,
-            .garageVehicle, .music, .watches, .captures, .permissions, .phoneSettings, .rideDisplay, .account, .help,
-            .capture:
-            true
-        case .rideMapDetail:
+        case .devicePicker, .nearbyScan, .more, .tune, .rideMap, .rideMapDetail, .lighting, .camera, .eucPack,
+            .vescDebug, .garage, .garageVehicle, .music, .watches, .captures, .permissions, .phoneSettings,
+            .rideDisplay, .account, .help, .capture:
             true
         case .eucRide:
             !dynamicTypeSize.isAccessibilitySize
@@ -750,7 +743,7 @@ struct ContentView: View {
     private func showsNestedHorizonBackBar(for destination: CutoutAppRoute) -> Bool {
         guard !CutoutAppRoute.stackNavigationPath(for: navigationPath).isEmpty else { return false }
         switch destination {
-        case .camera, .vescDebug:
+        case .vescDebug:
             return true
         case .eucPack(let packScreen):
             switch packScreen {
@@ -926,7 +919,7 @@ struct ContentView: View {
         case .camera:
             VStack(alignment: .leading, spacing: 0) {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: back),
                     title: localizedAppText("navigation.section.camera"),
                     subtitle: localizedAppText("camera.action_camera")
                 )
@@ -1047,12 +1040,6 @@ struct ContentView: View {
                 navigate: navigate,
                 garageVehicles: model.garageVehicles,
                 connectGarageVehicle: connectGarageVehicle,
-                renameGarageVehicle: { id, nickname in
-                    model.renameGarageVehicle(platformIdentifier: id, nickname: nickname)
-                },
-                removeGarageVehicle: { id in
-                    model.removeGarageVehicle(platformIdentifier: id)
-                },
                 startDemo: { profile in
                     model.startDemoSession(profile: profile)
                     navigate(to: CutoutAppRoute.rideShell(for: model.device.connectionState.connectedSelection?.route))
@@ -1067,6 +1054,12 @@ struct ContentView: View {
                         ?? model.device.rideMapVehicleName(for: identity)
                 },
                 autoConnectEnabled: model.autoConnectEnabled,
+                rideAutostartEnabled: model.rideAutostartEnabled,
+                rideAutostartSettingsBusy: model.rideAutostartSettingsBusy,
+                rideAutostartSettingsError: model.rideAutostartSettingsError,
+                onLoadRideAutostart: { await model.loadRideAutostartSetting() },
+                onSetRideAutostart: { enabled in Task { await model.setRideAutostartEnabled(enabled) } },
+                onRetryRideAutostart: { Task { await model.loadRideAutostartSetting() } },
                 onLoadDevicesData: { await model.loadDevicesTabState() },
                 onSetAutoConnect: { enabled in
                     model.setAutoConnectEnabled(enabled)
@@ -1074,7 +1067,7 @@ struct ContentView: View {
                 onOpenGarage: { pushRoute(.garage) },
                 onFindAnotherVehicle: { pushRoute(.nearbyScan) },
                 onOpenLastRide: { rideID in
-                    navigate(to: .rideMapDetail(rideID: rideID))
+                    pushRoute(.rideMapDetail(rideID: rideID))
                 },
                 onOpenPermissions: {
                     pushRoute(.permissions)
@@ -1228,7 +1221,7 @@ struct MoreToolsView: View {
 
     @FocusState private var isSearchFieldFocused: Bool
 
-    private enum ShortcutKind: String, Identifiable {
+    enum ShortcutKind: String, Identifiable, Equatable {
         case lighting
         case camera
         case watches
@@ -1236,16 +1229,126 @@ struct MoreToolsView: View {
         var id: String { rawValue }
     }
 
-    private enum RowKind: String, Identifiable {
+    enum RowKind: String, Identifiable, Equatable {
         case garage
         case music
         case captures
         case permissions
         case account
-        case help
         case report
+        case help
 
         var id: String { rawValue }
+    }
+
+    static func normalizedSearchQuery(_ query: String) -> String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func matchesSearch(query: String, keywords: [String]) -> Bool {
+        let normalized = normalizedSearchQuery(query)
+        guard !normalized.isEmpty else { return true }
+        return keywords.contains { $0.localizedCaseInsensitiveContains(normalized) }
+    }
+
+    static func filteredShortcuts(for query: String) -> [ShortcutKind] {
+        let all: [(ShortcutKind, [String])] = [
+            (
+                .lighting,
+                [
+                    localizedAppText("navigation.section.lighting"),
+                    "lights", "led", "strip", "rgb", "color", "schedule",
+                ]
+            ),
+            (
+                .camera,
+                [
+                    localizedAppText("navigation.section.camera"),
+                    "action cam", "video", "recording", "preview", "media", "clips",
+                ]
+            ),
+            (
+                .watches,
+                [
+                    localizedAppText("more.watches.title"),
+                    "watch", "apple watch", "wearable", "wrist", "companion",
+                ]
+            ),
+        ]
+        return all.compactMap { kind, keywords in
+            matchesSearch(query: query, keywords: keywords) ? kind : nil
+        }
+    }
+
+    static func filteredRows(for query: String, musicSubtitle: String) -> [RowKind] {
+        let all: [(RowKind, [String])] = [
+            (
+                .garage,
+                [
+                    pevLocalizedText("garage.section.title"),
+                    localizedAppText("more.garage.subtitle"),
+                    "wheel", "board", "vehicle", "vehicles", "switch", "manage", "nickname",
+                ]
+            ),
+            (
+                .music,
+                [
+                    localizedAppText("more.music.title"),
+                    musicSubtitle,
+                    "player", "playback", "spotify", "soundcloud", "apple music", "history", "audio", "now playing",
+                ]
+            ),
+            (
+                .captures,
+                [
+                    localizedAppText("captures.title"),
+                    "bluetooth", "pcap", "logs", "diagnostics", "record",
+                ]
+            ),
+            (
+                .permissions,
+                [
+                    localizedAppText("more.permissions.title"),
+                    "location", "bluetooth", "notifications", "access", "settings",
+                ]
+            ),
+            (
+                .account,
+                [
+                    localizedAppText("setup.account.section"),
+                    "community", "delete", "charging", "sync", "issues",
+                ]
+            ),
+            (
+                .report,
+                [
+                    "report a bug", "bug", "issue", "feedback", "support",
+                    "unknown device", "device support", "add device",
+                ]
+            ),
+            (
+                .help,
+                [
+                    localizedAppText("more.help.title"),
+                    "help", "privacy", "support", "policy", "contact",
+                ]
+            ),
+        ]
+        return all.compactMap { kind, keywords in
+            matchesSearch(query: query, keywords: keywords) ? kind : nil
+        }
+    }
+
+    static func matchesPhoneSettings(query: String) -> Bool {
+        matchesSearch(
+            query: query,
+            keywords: [
+                localizedAppText("setup.record_on_connect"),
+                localizedAppText("tune.section.on_this_phone"),
+                localizedAppText("phone_alarm.title"), pevLocalizedText("ride.display.title"),
+                "record", "connect", "autostart", "ride", "alarms", "display", "settings",
+            ]
+        )
     }
 
     static func vehicleSubtitle(
@@ -1271,105 +1374,17 @@ struct MoreToolsView: View {
         )
     }
 
-    private var normalizedQuery: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    private func matchesSearch(keywords: [String]) -> Bool {
-        guard !normalizedQuery.isEmpty else { return true }
-        return keywords.contains { $0.localizedCaseInsensitiveContains(normalizedQuery) }
-    }
-
     private var visibleShortcuts: [ShortcutKind] {
-        let all: [(ShortcutKind, [String])] = [
-            (
-                .lighting,
-                [
-                    localizedAppText("navigation.section.lighting"),
-                    "lights", "led", "strip", "rgb", "color", "schedule",
-                ]
-            ),
-            (
-                .camera,
-                [
-                    localizedAppText("navigation.section.camera"),
-                    "action cam", "video", "recording", "preview", "media", "clips",
-                ]
-            ),
-            (
-                .watches,
-                [
-                    localizedAppText("more.watches.title"),
-                    "watch", "apple watch", "wearable", "wrist", "companion",
-                ]
-            ),
-        ]
-        return all.compactMap { kind, keywords in
-            matchesSearch(keywords: keywords) ? kind : nil
-        }
+        Self.filteredShortcuts(for: searchText)
     }
 
     private var visibleRows: [RowKind] {
         let musicSubtitle = model.music.nowPlaying?.title ?? model.music.selectedProvider.title
-        let all: [(RowKind, [String])] = [
-            (
-                .garage,
-                [
-                    pevLocalizedText("garage.section.title"),
-                    localizedAppText("more.garage.subtitle"),
-                    "wheel", "board", "vehicle", "vehicles", "switch", "manage", "nickname",
-                ]
-            ),
-            (
-                .music,
-                [
-                    localizedAppText("more.music.title"),
-                    musicSubtitle,
-                    "player", "spotify", "soundcloud", "apple music", "history", "audio", "now playing",
-                ]
-            ),
-            (
-                .captures,
-                [
-                    localizedAppText("captures.title"),
-                    "bluetooth", "pcap", "logs", "diagnostics", "record",
-                ]
-            ),
-            (
-                .permissions,
-                [
-                    localizedAppText("more.permissions.title"),
-                    "location", "bluetooth", "notifications", "access", "settings",
-                ]
-            ),
-            (
-                .account,
-                [
-                    localizedAppText("setup.account.section"),
-                    "community", "delete", "charging", "sync", "issues",
-                ]
-            ),
-            (
-                .help,
-                [
-                    localizedAppText("more.help.title"),
-                    "help", "privacy", "support", "policy", "contact",
-                ]
-            ),
-            (.report, ["report a bug", "bug", "issue", "feedback"]),
-        ]
-        return all.compactMap { kind, keywords in
-            matchesSearch(keywords: keywords) ? kind : nil
-        }
+        return Self.filteredRows(for: searchText, musicSubtitle: musicSubtitle)
     }
 
     private var showsPhoneSettings: Bool {
-        matchesSearch(keywords: [
-            localizedAppText("setup.record_on_connect"),
-            localizedAppText("tune.section.on_this_phone"),
-            localizedAppText("phone_alarm.title"), pevLocalizedText("ride.display.title"),
-            "record", "connect", "autostart", "ride",
-        ])
+        Self.matchesPhoneSettings(query: searchText)
     }
 
     var body: some View {
@@ -1490,7 +1505,7 @@ struct MoreToolsView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(RideHorizonTheme.mutedInk)
-                            .frame(minWidth: 32, minHeight: 32)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

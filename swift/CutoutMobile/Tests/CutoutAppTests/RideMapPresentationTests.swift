@@ -1,4 +1,5 @@
 import CoreGraphics
+import CutoutMobileFFI
 import Foundation
 import ImageIO
 import MapKit
@@ -1199,5 +1200,99 @@ final class RideMapPresentationTests: XCTestCase {
             localizedAppText("charging.recording_banner.accessibility", "Recording", "2:05", "1.0 mi"),
             "Recording, elapsed 2:05, distance 1.0 mi"
         )
+    }
+
+    func testHistoryDetailRouteAbsenceAndCursorClampContracts() {
+        XCTAssertTrue(
+            RideMapHistoryDetailView.hasConfirmedAbsentRoute(
+                routeError: nil,
+                isLoading: false,
+                recordedPointCount: 0,
+                displayedPointCount: 0
+            )
+        )
+        XCTAssertFalse(
+            RideMapHistoryDetailView.hasConfirmedAbsentRoute(
+                routeError: nil,
+                isLoading: true,
+                recordedPointCount: 0,
+                displayedPointCount: 0
+            ),
+            "Loading state must not claim confirmed absence"
+        )
+        XCTAssertFalse(
+            RideMapHistoryDetailView.hasConfirmedAbsentRoute(
+                routeError: .storageError("failed"),
+                isLoading: false,
+                recordedPointCount: 0,
+                displayedPointCount: 0
+            ),
+            "Load or refresh error must not claim confirmed absence"
+        )
+        XCTAssertFalse(
+            RideMapHistoryDetailView.hasConfirmedAbsentRoute(
+                routeError: nil,
+                isLoading: false,
+                recordedPointCount: 12,
+                displayedPointCount: 0
+            ),
+            "Recorded points outside viewport are not a route-less ride"
+        )
+
+        let timeline = MobileRideDetailTimelineDto(
+            points: [
+                MobileRideDetailPointDto(
+                    elapsedMs: 5_000,
+                    latitudeE7: nil,
+                    longitudeE7: nil,
+                    speedMmPerS: 4_000,
+                    headroomPermille: nil,
+                    batteryPercent: nil,
+                    segmentId: 1,
+                    connectedToPrevious: true
+                ),
+                MobileRideDetailPointDto(
+                    elapsedMs: 60_000,
+                    latitudeE7: nil,
+                    longitudeE7: nil,
+                    speedMmPerS: 6_000,
+                    headroomPermille: nil,
+                    batteryPercent: nil,
+                    segmentId: 1,
+                    connectedToPrevious: true
+                ),
+            ],
+            totalDurationMs: 60_000,
+            gapCount: 0,
+            gapThresholdMs: 5_000
+        )
+        XCTAssertEqual(
+            RideMapHistoryDetailView.clampedCursorElapsedMs(
+                25_000,
+                timeline: timeline,
+                listeningEvents: []
+            ),
+            25_000
+        )
+        XCTAssertEqual(
+            RideMapHistoryDetailView.clampedCursorElapsedMs(
+                90_000,
+                timeline: timeline,
+                listeningEvents: []
+            ),
+            60_000
+        )
+        XCTAssertEqual(
+            RideMapHistoryDetailView.clampedCursorElapsedMs(
+                10_000,
+                timeline: nil,
+                listeningEvents: []
+            ),
+            0
+        )
+
+        XCTAssertEqual(RideMapHistoryDetailView.mapHeight(for: 0), 0)
+        XCTAssertEqual(RideMapHistoryDetailView.mapHeight(for: 800), 336, accuracy: 0.5)
+        XCTAssertEqual(RideMapLiveContentView.drawerCornerRadius, 24)
     }
 }

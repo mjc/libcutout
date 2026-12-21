@@ -1118,7 +1118,7 @@ final class CutoutAppModelTests: XCTestCase {
         let driver = SessionDriverSpy(rows: [])
         let model = CutoutAppModel(core: driver)
         let picker = DevicePickerRouteView(
-            device: model.device, pair: { _ in }, navigate: { _ in }, openSetup: {})
+            device: model.device, pair: { _ in }, navigate: { _ in })
         let capture = CaptureRouteView(capture: model.capture)
 
         XCTAssertFalse(
@@ -1136,7 +1136,7 @@ final class CutoutAppModelTests: XCTestCase {
         let driver = SessionDriverSpy(rows: [])
         let model = CutoutAppModel(core: driver)
         let picker = DevicePickerRouteView(
-            device: model.device, pair: { _ in }, navigate: { _ in }, openSetup: {})
+            device: model.device, pair: { _ in }, navigate: { _ in })
 
         XCTAssertTrue(
             observesChange({ _ = picker.body }) {
@@ -1191,7 +1191,7 @@ final class CutoutAppModelTests: XCTestCase {
             observesProgressChange {
                 _ =
                     DevicePickerRouteView(
-                        device: $0.device, pair: { _ in }, navigate: { _ in }, openSetup: {}
+                        device: $0.device, pair: { _ in }, navigate: { _ in }
                     ).body
             })
         XCTAssertFalse(

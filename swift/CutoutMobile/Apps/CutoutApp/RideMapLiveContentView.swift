@@ -114,7 +114,6 @@ struct RideMapLiveContentView: View {
                 .overlay(alignment: .bottomTrailing) {
                     RideMapCameraControlsView(
                         mode: cameraActionMode,
-                        palette: palette,
                         action: performCameraAction
                     )
                     .padding(.trailing, 16)
@@ -130,7 +129,6 @@ struct RideMapLiveContentView: View {
                             isInitialSnapshotPending: isInitialSnapshotPending,
                             availability: availability,
                             storageError: storageError,
-                            vehicleName: vehicleName,
                             mapError: mapError,
                             telemetryState: telemetryState,
                             pointsTruncated: pointsTruncated,
@@ -171,7 +169,27 @@ struct RideMapLiveContentView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: panelHeight)
                 .frame(maxWidth: .infinity)
-                .background(Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255))
+                .background(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: Self.drawerCornerRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: Self.drawerCornerRadius,
+                        style: .continuous
+                    )
+                    .fill(RideHorizonTheme.canvas)
+                )
+                .overlay(alignment: .top) {
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: Self.drawerCornerRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: Self.drawerCornerRadius,
+                        style: .continuous
+                    )
+                    .strokeBorder(RideHorizonTheme.divider, lineWidth: 1)
+                    .allowsHitTesting(false)
+                }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("ride-map.live-viewport")
             }
@@ -256,6 +274,7 @@ struct RideMapLiveContentView: View {
                     },
                     onConfirmDiscard: triggerDiscard
                 )
+                .interactiveDismissDisabled(isCommandInFlight)
             }
         }
         .sheet(isPresented: $isDiscardConfirmationPresented) {
@@ -270,6 +289,7 @@ struct RideMapLiveContentView: View {
                     },
                     onConfirmDiscard: triggerDiscard
                 )
+                .interactiveDismissDisabled(isCommandInFlight)
             }
         }
         .onAppear { onVisibilityChange(true) }
@@ -584,7 +604,6 @@ struct RideMapLiveContentView: View {
 
 private struct RideMapCameraControlsView: View {
     let mode: RideMapLiveContentView.CameraActionMode
-    let palette: RideCockpitPaletteTokens
     let action: () -> Void
 
     var body: some View {
@@ -634,7 +653,6 @@ private struct RideMapLiveStatusView: View {
     let isInitialSnapshotPending: Bool
     let availability: MobileRideMapAvailability
     let storageError: String?
-    let vehicleName: String?
     let mapError: MobileRideMapError?
     let telemetryState: MobileRideMapTelemetryStateDto?
     let pointsTruncated: Bool
@@ -1326,6 +1344,12 @@ private struct RideMapReviewMetricsRow: View {
             label: localizedAppText("ride_map.metric_elapsed_time"),
             value: RideMapMetricFormatting.elapsedTimeText(for: snapshot.summary),
             spokenValue: RideMapMetricFormatting.elapsedTimeSpokenValue(for: snapshot.summary),
+            valueColor: palette.ink
+        )
+        metric(
+            label: localizedAppText("ride_map.metric_moving_time"),
+            value: RideMapMetricFormatting.movingTimeText(for: snapshot.summary),
+            spokenValue: RideMapMetricFormatting.movingTimeSpokenValue(for: snapshot.summary),
             valueColor: palette.ink
         )
         if let climbText {

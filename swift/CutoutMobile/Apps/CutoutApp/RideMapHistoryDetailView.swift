@@ -248,7 +248,29 @@ struct RideMapHistoryDetailView: View {
 
     static func mapHeight(for availableHeight: CGFloat) -> CGFloat {
         guard availableHeight > 0 else { return 0 }
-        return min(availableHeight, min(max(availableHeight * 0.58, 240), 520))
+        return min(availableHeight, min(max(availableHeight * 0.42, 220), 420))
+    }
+
+    static func hasConfirmedAbsentRoute(
+        routeError: MobileRideMapError?,
+        isLoading: Bool,
+        recordedPointCount: UInt64?,
+        displayedPointCount: Int
+    ) -> Bool {
+        routeError == nil && !isLoading && recordedPointCount == 0 && displayedPointCount == 0
+    }
+
+    static func clampedCursorElapsedMs(
+        _ current: UInt64,
+        timeline: MobileRideDetailTimelineDto?,
+        listeningEvents: [MobileRideDetailListeningEventInputDto]
+    ) -> UInt64 {
+        let maxMs = max(
+            timeline?.totalDurationMs ?? 0,
+            listeningEvents.map(\.elapsedMs).max() ?? 0
+        )
+        guard maxMs > 0 else { return timeline?.points.first?.elapsedMs ?? 0 }
+        return min(current, maxMs)
     }
 
     static func routeID(for historyID: String?, cameraFitVersion: UInt64 = 0) -> String {
@@ -291,42 +313,65 @@ struct RideMapHistoryDetailView: View {
                                     .frame(maxWidth: .infinity)
                                     .frame(height: Self.mapHeight(for: visibleHeight))
                             } else if projectionRideID == activeHistoryID {
-                                RideMapHistoryDetailMap(
-                                    points: displayPoints,
-                                    showsRecordedEnd: Self.showsRecordedEnd(for: selectedRide?.state),
-                                    showsCurrentMarker: Self.showsCurrentMarker(for: selectedRide?.state),
-                                    routeID: Self.routeID(
-                                        for: activeHistoryID,
-                                        cameraFitVersion: cameraFitVersion
-                                    ),
-                                    projectionVersion: projectionVersion,
-                                    endpointMetadata: endpointMetadata,
-                                    cameraRegion: cameraRegion,
-                                    segments: segments,
-                                    state: routeState,
-                                    cameraFitID: Self.routeID(
-                                        for: activeHistoryID,
-                                        cameraFitVersion: cameraFitVersion
-                                    ),
-                                    mapPosition: $mapPosition,
-                                    isApplyingCamera: $isApplyingCamera,
-                                    cameraDidChange: cameraDidChange,
-                                    scrubCursorCoordinate: scrubCursorCoordinate,
-                                    scrubCursorInGap: detailCursor?.inGap ?? false,
-                                    coloredRouteSegments: coloredRouteSegments,
-                                    mapLayerStyle: $mapLayerStyle
-                                )
-                                .frame(height: visibleHeight * 0.42)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if Self.shouldShowRetainedRouteRetry(
-                                        hasMatchingProjection: projectionRideID == activeHistoryID,
-                                        hasError: routeError != nil || historyError != nil
-                                    ) {
-                                        Button(localizedAppText("ride_map.history_retry"), action: retry)
-                                            .buttonStyle(HorizonPeachActionStyle())
-                                            .tint(RideHorizonTheme.peach)
-                                            .padding(12)
-                                            .accessibilityIdentifier("ride-map.detail-retained-route-retry")
+                                if Self.hasConfirmedAbsentRoute(
+                                    routeError: routeError,
+                                    isLoading: isLoading,
+                                    recordedPointCount: selectedRide?.summary.pointCount,
+                                    displayedPointCount: displayPoints.count
+                                ) {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "location.slash")
+                                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                                            .accessibilityHidden(true)
+                                        Text(localizedAppText("ride_map.no_points"))
+                                            .font(.subheadline)
+                                            .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RideHorizonTheme.infoCardFill)
+                                    .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityIdentifier("ride-map.detail-no-points")
+                                } else {
+                                    RideMapHistoryDetailMap(
+                                        points: displayPoints,
+                                        showsRecordedEnd: Self.showsRecordedEnd(for: selectedRide?.state),
+                                        showsCurrentMarker: Self.showsCurrentMarker(for: selectedRide?.state),
+                                        routeID: Self.routeID(
+                                            for: activeHistoryID,
+                                            cameraFitVersion: cameraFitVersion
+                                        ),
+                                        projectionVersion: projectionVersion,
+                                        endpointMetadata: endpointMetadata,
+                                        cameraRegion: cameraRegion,
+                                        segments: segments,
+                                        state: routeState,
+                                        cameraFitID: Self.routeID(
+                                            for: activeHistoryID,
+                                            cameraFitVersion: cameraFitVersion
+                                        ),
+                                        mapPosition: $mapPosition,
+                                        isApplyingCamera: $isApplyingCamera,
+                                        cameraDidChange: cameraDidChange,
+                                        scrubCursorCoordinate: scrubCursorCoordinate,
+                                        scrubCursorInGap: detailCursor?.inGap ?? false,
+                                        coloredRouteSegments: coloredRouteSegments,
+                                        mapLayerStyle: $mapLayerStyle
+                                    )
+                                    .frame(height: Self.mapHeight(for: visibleHeight))
+                                    .overlay(alignment: .bottomTrailing) {
+                                        if Self.shouldShowRetainedRouteRetry(
+                                            hasMatchingProjection: projectionRideID == activeHistoryID,
+                                            hasError: routeError != nil || historyError != nil
+                                        ) {
+                                            Button(localizedAppText("ride_map.history_retry"), action: retry)
+                                                .buttonStyle(HorizonPeachActionStyle())
+                                                .tint(RideHorizonTheme.peach)
+                                                .padding(12)
+                                                .accessibilityIdentifier("ride-map.detail-retained-route-retry")
+                                        }
                                     }
                                 }
                             }
@@ -428,7 +473,11 @@ struct RideMapHistoryDetailView: View {
             ensureSelection(initialHistoryID)
         }
         .onChange(of: detailTimeline) { _, updatedTimeline in
-            cursorElapsedMs = updatedTimeline?.points.first?.elapsedMs ?? 0
+            cursorElapsedMs = Self.clampedCursorElapsedMs(
+                cursorElapsedMs,
+                timeline: updatedTimeline,
+                listeningEvents: timelineListeningEvents
+            )
             resetTimelineProjection()
         }
         .onChange(of: timelineListeningEvents) { _, _ in

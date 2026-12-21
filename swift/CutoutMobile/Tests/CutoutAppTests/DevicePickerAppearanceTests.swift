@@ -64,10 +64,76 @@ final class DevicePickerAppearanceTests: XCTestCase {
         let view = DevicePickerView(
             scanState: DevicePickerScanState(status: .idle, rows: [savedRow, otherRow]),
             pair: { _ in },
-            openSetup: {},
             garageVehicles: [savedGarage]
         )
 
         XCTAssertEqual(view.visibleNearbyRows.map(\.id), [otherRow.id])
+    }
+
+    @MainActor
+    func testGarageActionStateMatchesCaseInsensitivelyAndHandlesFailedPhase() {
+        let vehicle = MobileGarageVehicleDto(
+            platformIdentifier: "11111111-2222-3333-4444-555555555555",
+            displayName: "Lynx",
+            nickname: "Daily Wheel",
+            vehicleKind: .electricUnicycle,
+            lastConnectedAtMs: 1_800_000_000_000,
+            lastBatteryPercent: 80,
+            lastVoltageMv: 148_000,
+            lastOdometerMm: nil,
+            batteryObservedAtMs: 1_800_000_000_000
+        )
+        let upperSelection = ConnectionSelection(
+            platformIdentifier: vehicle.platformIdentifier.uppercased(),
+            title: "Lynx",
+            route: .electricUnicycle,
+            protocolFamily: .veteranLeaperkimNosfet
+        )
+
+        XCTAssertEqual(
+            GarageRouteView.actionState(
+                for: vehicle,
+                connectionState: .connecting(upperSelection, phase: .discoveringServices),
+                scanStatus: .idle
+            ),
+            .connecting
+        )
+        XCTAssertEqual(
+            GarageRouteView.actionState(
+                for: vehicle,
+                connectionState: .connected(upperSelection),
+                scanStatus: .idle
+            ),
+            .connected
+        )
+        XCTAssertEqual(
+            GarageRouteView.actionState(
+                for: vehicle,
+                connectionState: .picker,
+                scanStatus: .idle,
+                lastAttemptedPlatformID: vehicle.platformIdentifier.uppercased(),
+                connectionPhase: .failed(.connectFailed("Out of reach"))
+            ),
+            .retry
+        )
+        XCTAssertEqual(
+            GarageRouteView.actionState(
+                for: vehicle,
+                connectionState: .picker,
+                scanStatus: .idle,
+                lastAttemptedPlatformID: "other-vehicle",
+                connectionPhase: .failed(.connectFailed("Out of reach"))
+            ),
+            .connect
+        )
+    }
+
+    func testGarageNicknameNormalizationTrimsWhitespaceAndClearsDefaultName() {
+        XCTAssertNil(GarageVehicleDetailView.normalizedNickname(draft: "   ", displayName: "Lynx"))
+        XCTAssertNil(GarageVehicleDetailView.normalizedNickname(draft: " Lynx ", displayName: "Lynx"))
+        XCTAssertEqual(
+            GarageVehicleDetailView.normalizedNickname(draft: "  Trail Wheel  ", displayName: "Lynx"),
+            "Trail Wheel"
+        )
     }
 }
