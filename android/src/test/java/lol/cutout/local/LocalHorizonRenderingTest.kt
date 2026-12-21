@@ -69,22 +69,63 @@ class LocalHorizonRenderingTest {
 
     @Test
     fun changingLeftSignalLeavesRightRidgeFixedAndProducesDistinctContinuousLevels() {
-        val frames = listOf(0, 1, 200, 550, 950, 1000).map { render(projection(it, 500)) }
+        assertRidgeSweep(left = true)
+    }
+
+    @Test
+    fun changingRightSignalLeavesLeftRidgeFixedAndProducesDistinctContinuousLevels() {
+        assertRidgeSweep(left = false)
+    }
+
+    private fun assertRidgeSweep(left: Boolean) {
+        // #pressure examples in mV, normalized using only the viewer's sample range.
+        val pressures = listOf(660, 1810, 3130).map { it * 1000 / 3300 }
+        val sweep = listOf(0, 1) + pressures + 1000
+        val scene = HorizonBackdropDrawable(RuntimeEnvironment.getApplication())
+        val bitmap = Bitmap.createBitmap(390, 470, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        scene.setBounds(0, 0, bitmap.width, bitmap.height)
+
+        fun ridge(start: Int, width: Int) = IntArray(width * 110).also {
+            bitmap.getPixels(it, 0, width, start, 360, width, 110)
+        }
+
+        // Keep one live drawable across rising and falling inputs so a latched peak is observable.
+        fun frame(level: Int): Pair<IntArray, IntArray> {
+            bitmap.eraseColor(Color.TRANSPARENT)
+            val sample = if (left) projection(level, 500) else projection(500, level)
+            scene.setFootpadRidge(sample, false, "Both active")
+            scene.draw(canvas)
+            val l = ridge(0, 160)
+            val r = ridge(240, 150)
+            return if (left) l to r else r to l
+        }
+
         try {
-            frames.zipWithNext().forEach { (before, after) ->
-                var changed = 0
-                for (y in 360 until 470) {
-                    for (x in 0 until 160) {
-                        if (before.getPixel(x, y) != after.getPixel(x, y)) changed++
-                    }
-                    for (x in 240 until 390) {
-                        assertEquals("Independent right ridge at $x,$y", before.getPixel(x, y), after.getPixel(x, y))
-                    }
-                }
-                assertTrue("Every independent signal level must produce a different ridge", changed > 0)
+            val up = sweep.associateWith { frame(it) }
+            val fixed = up.getValue(0).second
+            sweep.zipWithNext().forEach { (before, after) ->
+                val (moving, other) = up.getValue(after)
+                assertTrue("No response at $before → $after", !moving.contentEquals(up.getValue(before).first))
+                assertTrue("Opposite ridge changed at $after", fixed.contentEquals(other))
+            }
+            for (level in sweep.dropLast(1).asReversed()) {
+                val (moving, other) = frame(level)
+                assertTrue("Reversal at $level", moving.contentEquals(up.getValue(level).first))
+                assertTrue("Opposite ridge changed on reversal at $level", fixed.contentEquals(other))
+            }
+
+            val grayscale = pressures.map { level ->
+                val pixels = up.getValue(level).first
+                pixels.sumOf { 299L * Color.red(it) + 587L * Color.green(it) + 114L * Color.blue(it) } /
+                    (1000.0 * pixels.size)
+            }
+            grayscale.zipWithNext().forEach { (dim, bright) ->
+                assertTrue("Expected distinct light, medium and firm ridges in grayscale: $grayscale", bright - dim >= 1.0)
             }
         } finally {
-            frames.forEach { it.recycle() }
+            scene.release()
+            bitmap.recycle()
         }
     }
 
