@@ -82,35 +82,6 @@ impl ChargeEstimatorApplication {
         Self::default()
     }
 
-    /// Configures the confirmed NOSFET Aero pack basis: 30s2p Samsung 50S,
-    /// with a 10 Ah profile capacity. Charge-flow polarity remains unverified
-    /// until the device hardware matrix is complete.
-    pub fn configure_nosfet_aero_30s2p_samsung_50s_profile(&self) {
-        self.configure_profile(ChargeProfile {
-            session_id: 43,
-            profile_id: 43,
-            capacity_milliamp_hours: 10_000,
-            capacity_source: CapacitySource::ProtocolProfile,
-            verification: VerificationStatus::SourceVerified,
-            charge_flow_verification: VerificationStatus::Unverified,
-        });
-    }
-
-    /// Configures the current Falcon battery basis: 24s2p Samsung 50S,
-    /// 100.8 V full-charge class and approximately 900 Wh nominal energy.
-    /// Charge-flow polarity remains unverified until the device hardware
-    /// matrix is complete.
-    pub fn configure_begode_falcon_24s2p_samsung_50s_profile(&self) {
-        self.configure_profile(ChargeProfile {
-            session_id: 44,
-            profile_id: 44,
-            capacity_milliamp_hours: 10_000,
-            capacity_source: CapacitySource::ProtocolProfile,
-            verification: VerificationStatus::SourceVerified,
-            charge_flow_verification: VerificationStatus::Unverified,
-        });
-    }
-
     /// Replaces the usable pack profile and resets bounded history.
     pub fn configure_profile(&self, profile: ChargeProfile) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);

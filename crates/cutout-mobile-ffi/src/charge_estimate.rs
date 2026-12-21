@@ -14,11 +14,11 @@ use cutout_core::{
 };
 
 use crate::{
-    BatteryCurrentReading, BatteryLevel, BatteryLevelReading, DiscoveryElectricUnicycleModel,
-    MobileMonotonicMillisDto, MobileTelemetrySnapshotDto, MobileValueQualityDto,
-    MobileValueSourceDto, MobileVerificationStatusDto, PowerFlowDirection, VescBoardProfile,
-    core_battery_level, core_measured, core_measured_battery_current, core_measured_voltage,
-    core_ride_operating_state, core_temperature,
+    BatteryCurrentReading, BatteryLevel, BatteryLevelReading, MobileMonotonicMillisDto,
+    MobileTelemetrySnapshotDto, MobileValueQualityDto, MobileValueSourceDto,
+    MobileVerificationStatusDto, PowerFlowDirection, VescBoardProfile, core_battery_level,
+    core_measured, core_measured_battery_current, core_measured_voltage, core_ride_operating_state,
+    core_temperature,
 };
 
 /// Fixed-unit duration used by the charging estimator boundary.
@@ -389,30 +389,6 @@ impl MobileChargeEstimator {
     #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
-    }
-
-    /// Selects the shared battery profile for a supported EUC model.
-    pub fn configure_electric_unicycle_profile(&self, model: DiscoveryElectricUnicycleModel) {
-        match model {
-            DiscoveryElectricUnicycleModel::Aero => {
-                self.configure_nosfet_aero_30s2p_samsung_50s_profile();
-            }
-            DiscoveryElectricUnicycleModel::Falcon => {
-                self.configure_begode_falcon_24s2p_samsung_50s_profile();
-            }
-        }
-    }
-
-    /// Selects the Aero pack profile with independently unverified flow polarity.
-    pub fn configure_nosfet_aero_30s2p_samsung_50s_profile(&self) {
-        self.application
-            .configure_nosfet_aero_30s2p_samsung_50s_profile();
-    }
-
-    /// Selects the Falcon pack profile with independently unverified flow polarity.
-    pub fn configure_begode_falcon_24s2p_samsung_50s_profile(&self) {
-        self.application
-            .configure_begode_falcon_24s2p_samsung_50s_profile();
     }
 
     /// Replaces the usable pack profile and resets bounded history.
@@ -1319,7 +1295,14 @@ pub(crate) mod tests {
             }
         );
 
-        estimator.configure_nosfet_aero_30s2p_samsung_50s_profile();
+        estimator.configure_profile(MobileChargeProfileDto {
+            session_id: 43,
+            profile_id: 43,
+            capacity_milliamp_hours: 10_000,
+            capacity_source: MobileChargeCapacitySourceDto::ProtocolProfile,
+            verification: MobileVerificationStatusDto::SourceVerified,
+            charge_flow_verification: MobileVerificationStatusDto::Unverified,
+        });
         let default_profile = update(0, PowerFlowDirection::Charging);
         assert_eq!(
             default_profile.phase,
@@ -1333,7 +1316,14 @@ pub(crate) mod tests {
     #[test]
     fn aero_charge_profile_handles_zero_current_and_inferred_soc() {
         let estimator = MobileChargeEstimator::new();
-        estimator.configure_nosfet_aero_30s2p_samsung_50s_profile();
+        estimator.configure_profile(MobileChargeProfileDto {
+            session_id: 43,
+            profile_id: 43,
+            capacity_milliamp_hours: 10_000,
+            capacity_source: MobileChargeCapacitySourceDto::ProtocolProfile,
+            verification: MobileVerificationStatusDto::SourceVerified,
+            charge_flow_verification: MobileVerificationStatusDto::Unverified,
+        });
         let update = |at, level, current| {
             let mut snapshot = charge_estimator_snapshot(at, PowerFlowDirection::Zero);
             snapshot.battery_level_reported = None;

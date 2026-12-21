@@ -93,10 +93,10 @@
           "amp_hours": null,
           "topology": {
             "series_cells": 24,
-            "parallel_cells": 2,
+            "parallel_cells": null,
             "battery_groups": null,
             "cell_chemistry": "50GB",
-            "evidence": "Current code identifies the supported 900 Wh 100.8 V profile as 24S and two parallel cell strings. Begode currently publishes an ambiguous “2P2S” phrase; model-specific code/telemetry profile takes precedence for this supported 50S variant."
+            "evidence": "Protocol evidence establishes 24S (100.8 V full charge) for the supported 900 Wh Falcon platform. Begode's currently published '2P2S' wording does not establish the cell parallel count, so parallel_cells remains unknown."
           },
           "sources": [
             {
@@ -144,10 +144,10 @@
           "amp_hours": null,
           "topology": {
             "series_cells": 24,
-            "parallel_cells": 2,
+            "parallel_cells": null,
             "battery_groups": null,
             "cell_chemistry": "50S",
-            "evidence": "Current code identifies the supported 900 Wh 100.8 V profile as 24S and two parallel cell strings. Begode currently publishes an ambiguous “2P2S” phrase; model-specific code/telemetry profile takes precedence for this supported 50S variant."
+            "evidence": "Protocol evidence establishes 24S (100.8 V full charge) for the supported 900 Wh Falcon platform. Begode's currently published '2P2S' wording does not establish the cell parallel count, so parallel_cells remains unknown."
           },
           "sources": [
             {

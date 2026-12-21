@@ -19,6 +19,7 @@ const SERIES_CELLS_20: SeriesCount = SeriesCount::new(20);
 const SERIES_CELLS_24: SeriesCount = SeriesCount::new(24);
 #[cfg(test)]
 const PARALLEL_PACKS_1: ParallelCount = ParallelCount::new(1);
+#[cfg(test)]
 const PARALLEL_PACKS_2: ParallelCount = ParallelCount::new(2);
 
 /// Begode speed/distance unit mode inferred from Live B settings bit 0.
@@ -376,74 +377,6 @@ pub enum BegodePackEvidenceConsistency {
     Inconsistent,
 }
 
-/// Explicit Falcon battery variant selected from voltage/capacity/layout evidence.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BegodeFalconBatteryVariant {
-    /// Current live target hardware: 100.8 V / 24S / 900 Wh Samsung 50S.
-    Current100V24S900WhSamsung50S,
-}
-
-impl BegodeFalconBatteryVariant {
-    /// Voltage profile selected for this Falcon variant.
-    #[must_use]
-    pub const fn voltage_profile(self) -> BegodePackVoltageProfile {
-        match self {
-            Self::Current100V24S900WhSamsung50S => BegodePackVoltageProfile::Begode100VFullCharge,
-        }
-    }
-
-    /// Series cell count selected for this Falcon variant.
-    #[must_use]
-    pub const fn series_cells(self) -> SeriesCount {
-        self.voltage_profile().series_cells()
-    }
-
-    /// Cell model selected for this Falcon variant, when evidence-backed.
-    #[must_use]
-    pub const fn cell_model(self) -> Option<BegodeCellModel> {
-        match self {
-            Self::Current100V24S900WhSamsung50S => Some(BegodeCellModel::Samsung50S),
-        }
-    }
-
-    /// Parallel pack count selected for this Falcon variant, when evidence-backed.
-    #[must_use]
-    pub const fn parallel_count(self) -> Option<ParallelCount> {
-        match self {
-            Self::Current100V24S900WhSamsung50S => Some(PARALLEL_PACKS_2),
-        }
-    }
-
-    /// Nominal pack capacity selected for this Falcon variant, when evidence-backed.
-    #[must_use]
-    pub const fn nominal_capacity(self) -> Option<Capacity> {
-        match self {
-            Self::Current100V24S900WhSamsung50S => Some(Capacity::from_milliamp_hours(10_000)),
-        }
-    }
-
-    /// Pack energy selected for this Falcon variant, when evidence-backed.
-    #[must_use]
-    pub const fn reported_energy(self) -> Option<Energy> {
-        match self {
-            Self::Current100V24S900WhSamsung50S => Some(Energy::from_watt_hours(900)),
-        }
-    }
-}
-
-/// Result of selecting a Falcon-specific battery variant.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BegodeFalconBatteryVariantSelection {
-    /// No variant could be selected from evidence.
-    Missing,
-
-    /// Evidence contradicted itself or selected no known Falcon variant.
-    Conflicting,
-
-    /// Evidence selected exactly one Falcon battery variant.
-    Selected(BegodeFalconBatteryVariant),
-}
-
 impl BegodePackVoltageProfile {
     const fn scaler_milli(self) -> i32 {
         match self {
@@ -487,24 +420,6 @@ impl BegodePackVoltageProfile {
 #[must_use]
 pub const fn begode_falcon_target_voltage_profile() -> BegodePackVoltageProfile {
     BEGODE_FALCON_TARGET_VOLTAGE_PROFILE
-}
-
-/// Selects a Falcon-specific battery variant from already parsed evidence.
-#[must_use]
-pub fn select_begode_falcon_battery_variant(
-    profile: BegodeVoltageProfileSelection,
-    capacity: BegodeCapacitySelection,
-    layout: BegodePackLayoutSelection,
-) -> BegodeFalconBatteryVariantSelection {
-    match validate_begode_pack_evidence(profile, capacity, layout) {
-        BegodePackEvidenceConsistency::Inconsistent => {
-            BegodeFalconBatteryVariantSelection::Conflicting
-        }
-        BegodePackEvidenceConsistency::Incomplete => BegodeFalconBatteryVariantSelection::Missing,
-        BegodePackEvidenceConsistency::Consistent => {
-            select_consistent_begode_falcon_battery_variant(profile, capacity, layout)
-        }
-    }
 }
 
 /// Selects a Begode pack voltage profile from explicit evidence.
@@ -678,32 +593,6 @@ fn validate_samsung_50s_capacity(
     }
 
     BegodePackEvidenceConsistency::Consistent
-}
-
-fn select_consistent_begode_falcon_battery_variant(
-    profile: BegodeVoltageProfileSelection,
-    capacity: BegodeCapacitySelection,
-    layout: BegodePackLayoutSelection,
-) -> BegodeFalconBatteryVariantSelection {
-    match (profile, capacity, layout) {
-        (
-            BegodeVoltageProfileSelection::Selected(BegodePackVoltageProfile::Begode100VFullCharge),
-            BegodeCapacitySelection::Selected(capacity),
-            BegodePackLayoutSelection::Selected(BegodePackLayoutEvidence {
-                cell_model: Some(BegodeCellModel::Samsung50S),
-                series_cells: Some(SERIES_CELLS_24),
-                parallel_count: Some(PARALLEL_PACKS_2),
-                ..
-            }),
-        ) if capacity.nominal_capacity == Some(Capacity::from_milliamp_hours(10_000))
-            && capacity.reported_energy == Some(Energy::from_watt_hours(900)) =>
-        {
-            BegodeFalconBatteryVariantSelection::Selected(
-                BegodeFalconBatteryVariant::Current100V24S900WhSamsung50S,
-            )
-        }
-        _ => BegodeFalconBatteryVariantSelection::Missing,
-    }
 }
 
 const fn within_percent(value: u32, expected: u32, percent: u32) -> bool {
@@ -1340,14 +1229,12 @@ mod tests {
 
     use super::{
         BEGODE_FALCON_TARGET_VOLTAGE_PROFILE, BegodeAlertFlags, BegodeCapacityEvidence,
-        BegodeCapacitySelection, BegodeCellModel, BegodeFalconBatteryVariant,
-        BegodeFalconBatteryVariantSelection, BegodeLedMode, BegodeLightMode,
+        BegodeCapacitySelection, BegodeCellModel, BegodeLedMode, BegodeLightMode,
         BegodePackLayoutEvidence, BegodePackLayoutSelection, BegodeSettingsBits,
         BegodeVoltageEvidence, BegodeVoltageProfileSelection, PARALLEL_PACKS_1, PARALLEL_PACKS_2,
         SERIES_CELLS_20, SERIES_CELLS_24, begode_falcon_target_voltage_profile,
-        select_begode_falcon_battery_variant, select_begode_pack_capacity_from_annotations,
-        select_begode_pack_layout_from_annotations, select_begode_pack_voltage_profile,
-        select_begode_pack_voltage_profile_from_annotations,
+        select_begode_pack_capacity_from_annotations, select_begode_pack_layout_from_annotations,
+        select_begode_pack_voltage_profile, select_begode_pack_voltage_profile_from_annotations,
     };
     use crate::{
         BEGODE_FIELD_ALERT_FLAGS, BEGODE_FIELD_LED_AND_LIGHT_MODE,
@@ -1359,8 +1246,8 @@ mod tests {
     };
     use cutout_core::{Capacity, Duration, Energy, LightState};
     use cutout_core::{
-        DiagnosticSeverity, Measured, ParallelCount, ProtocolTag, RawFieldValue, ReadOnlyResponse,
-        SeriesCount, TelemetryDelta, ValueQuality, ValueSource, VerificationStatus, Voltage,
+        DiagnosticSeverity, Measured, ProtocolTag, RawFieldValue, ReadOnlyResponse, SeriesCount,
+        TelemetryDelta, ValueQuality, ValueSource, VerificationStatus, Voltage,
     };
     use proptest::prelude::*;
 
@@ -2100,134 +1987,6 @@ mod tests {
                 }),
             ),
             BegodePackEvidenceConsistency::Incomplete
-        );
-    }
-
-    #[test]
-    fn falcon_battery_variant_selects_current_100v_target_from_explicit_voltage_and_layout() {
-        assert_eq!(
-            select_begode_falcon_battery_variant(
-                BegodeVoltageProfileSelection::Selected(
-                    BegodePackVoltageProfile::Begode100VFullCharge,
-                ),
-                BegodeCapacitySelection::Selected(BegodeCapacityEvidence {
-                    nominal_capacity: Some(Capacity::from_milliamp_hours(10_000)),
-                    reported_energy: Some(Energy::from_watt_hours(900)),
-                }),
-                BegodePackLayoutSelection::Selected(BegodePackLayoutEvidence {
-                    cell_model: Some(BegodeCellModel::Samsung50S),
-                    series_cells: Some(SERIES_CELLS_24),
-                    parallel_count: Some(PARALLEL_PACKS_2),
-                }),
-            ),
-            BegodeFalconBatteryVariantSelection::Selected(
-                BegodeFalconBatteryVariant::Current100V24S900WhSamsung50S
-            )
-        );
-    }
-
-    #[test]
-    fn falcon_battery_variant_selects_current_100v_900wh_50s_mapping_from_full_evidence() {
-        assert_eq!(
-            select_begode_falcon_battery_variant(
-                BegodeVoltageProfileSelection::Selected(
-                    BegodePackVoltageProfile::Begode100VFullCharge,
-                ),
-                BegodeCapacitySelection::Selected(BegodeCapacityEvidence {
-                    nominal_capacity: Some(Capacity::from_milliamp_hours(10_000)),
-                    reported_energy: Some(Energy::from_watt_hours(900)),
-                }),
-                BegodePackLayoutSelection::Selected(BegodePackLayoutEvidence {
-                    cell_model: Some(BegodeCellModel::Samsung50S),
-                    series_cells: Some(SERIES_CELLS_24),
-                    parallel_count: Some(PARALLEL_PACKS_2),
-                }),
-            ),
-            BegodeFalconBatteryVariantSelection::Selected(
-                BegodeFalconBatteryVariant::Current100V24S900WhSamsung50S,
-            )
-        );
-    }
-
-    #[test]
-    fn falcon_battery_variant_does_not_select_from_model_name_or_capacity_only() {
-        assert_eq!(
-            select_begode_falcon_battery_variant(
-                BegodeVoltageProfileSelection::Missing,
-                BegodeCapacitySelection::Selected(BegodeCapacityEvidence {
-                    nominal_capacity: Some(Capacity::from_milliamp_hours(10_000)),
-                    reported_energy: Some(Energy::from_watt_hours(900)),
-                }),
-                BegodePackLayoutSelection::Selected(BegodePackLayoutEvidence {
-                    cell_model: Some(BegodeCellModel::Samsung50S),
-                    series_cells: Some(SERIES_CELLS_24),
-                    parallel_count: Some(PARALLEL_PACKS_2),
-                }),
-            ),
-            BegodeFalconBatteryVariantSelection::Missing
-        );
-    }
-
-    #[test]
-    fn falcon_battery_variant_rejects_contradictory_evidence() {
-        assert_eq!(
-            select_begode_falcon_battery_variant(
-                BegodeVoltageProfileSelection::Selected(
-                    BegodePackVoltageProfile::Begode84VFullCharge,
-                ),
-                BegodeCapacitySelection::Selected(BegodeCapacityEvidence {
-                    nominal_capacity: Some(Capacity::from_milliamp_hours(10_000)),
-                    reported_energy: Some(Energy::from_watt_hours(900)),
-                }),
-                BegodePackLayoutSelection::Selected(BegodePackLayoutEvidence {
-                    cell_model: Some(BegodeCellModel::Samsung50S),
-                    series_cells: Some(SERIES_CELLS_24),
-                    parallel_count: Some(PARALLEL_PACKS_2),
-                }),
-            ),
-            BegodeFalconBatteryVariantSelection::Conflicting
-        );
-    }
-
-    #[test]
-    fn falcon_target_100v_variant_metadata_keeps_capacity_known() {
-        let variant = BegodeFalconBatteryVariant::Current100V24S900WhSamsung50S;
-
-        assert_eq!(
-            variant.voltage_profile(),
-            BegodePackVoltageProfile::Begode100VFullCharge
-        );
-        assert_eq!(variant.series_cells(), SeriesCount::new(24));
-        assert_eq!(variant.cell_model(), Some(BegodeCellModel::Samsung50S));
-        assert_eq!(variant.parallel_count(), Some(ParallelCount::new(2)));
-        assert_eq!(
-            variant.nominal_capacity(),
-            Some(Capacity::from_milliamp_hours(10_000))
-        );
-        assert_eq!(
-            variant.reported_energy(),
-            Some(Energy::from_watt_hours(900))
-        );
-    }
-
-    #[test]
-    fn falcon_current_100v_variant_metadata_preserves_source_backed_shape() {
-        let variant = BegodeFalconBatteryVariant::Current100V24S900WhSamsung50S;
-
-        assert_eq!(
-            variant.voltage_profile(),
-            BegodePackVoltageProfile::Begode100VFullCharge
-        );
-        assert_eq!(variant.series_cells(), SeriesCount::new(24));
-        assert_eq!(variant.cell_model(), Some(BegodeCellModel::Samsung50S));
-        assert_eq!(variant.parallel_count(), Some(ParallelCount::new(2)));
-        assert_eq!(
-            variant.nominal_capacity(),
-            Some(Capacity::from_milliamp_hours(10_000))
-        );
-        assert_eq!(
-            variant.reported_energy(),
-            Some(Energy::from_watt_hours(900))
         );
     }
 

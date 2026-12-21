@@ -950,7 +950,11 @@ impl DeviceConnectionSession {
                 .filter(|energy| energy.as_watt_hours() > 0);
         }
         let wh = if let Some(model) = identity.model {
-            crate::stock_pack_capacity_wh(model, series, None)
+            if model == &crate::BEGODE_FALCON_REGISTRY_ENTRY && series.is_none() {
+                None
+            } else {
+                crate::stock_pack_capacity_wh(model, series, None)
+            }
         } else if identity.protocol == ProtocolFamily::VeteranLeaperkimNosfet
             && let cutout_core::ProtocolModelIdentityEvidence::ModelId(id) =
                 self.state.identity.protocol_model
@@ -2796,8 +2800,51 @@ mod tests {
         owner.disconnect();
         assert_eq!(owner.ride_pack_energy(), None);
         let _ = connected_aero(&mut owner);
-        assert_eq!(owner.reported_series_cells, None);
+        owner.reported_series_cells = None;
         assert!(owner.ride_pack_energy().is_some());
+    }
+
+    #[test]
+    fn begode_falcon_ride_pack_energy_requires_reported_24s_series_count() {
+        let mut owner = DeviceConnectionSession::default();
+        let token = begin(&mut owner, "Falcon");
+        let frame = hex_literal::hex!("55aa17750000007602eefb64f4941481000900185a5a5a5a");
+        let _ =
+            owner.observe_for_attempt(&token, DeviceDetectionEvent::Notification { bytes: &frame });
+        let _ = owner.observe_for_attempt(
+            &token,
+            DeviceDetectionEvent::ProbeWrite {
+                probe: cutout_core::PendingProbe::BegodeName,
+            },
+        );
+        let _ = owner.observe_for_attempt(
+            &token,
+            DeviceDetectionEvent::Notification {
+                bytes: b"NAME=Falcon",
+            },
+        );
+        owner.resolve(&token, true, MonotonicTimestamp::new(1));
+        assert!(owner.state.connection.is_verified(&token));
+        assert_eq!(
+            owner
+                .snapshot()
+                .identity
+                .and_then(|identity| identity.model),
+            Some(&crate::BEGODE_FALCON_REGISTRY_ENTRY)
+        );
+        assert_eq!(owner.reported_series_cells, None);
+        assert_eq!(owner.ride_pack_energy(), None);
+
+        owner.reported_series_cells = Some(cutout_core::SeriesCount::new(20));
+        assert_eq!(owner.ride_pack_energy(), None);
+
+        owner.reported_series_cells = Some(cutout_core::SeriesCount::new(24));
+        assert_eq!(
+            owner
+                .ride_pack_energy()
+                .map(cutout_core::Energy::as_watt_hours),
+            Some(900)
+        );
     }
 
     pub(super) fn connected_aero(owner: &mut DeviceConnectionSession) -> ConnectionAttemptToken {
