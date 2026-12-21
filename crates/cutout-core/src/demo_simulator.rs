@@ -608,10 +608,6 @@ fn compute_power_milliwatts(voltage_millivolts: u32, battery_current_milliamps: 
     i32::try_from(mw).unwrap_or(if mw < 0 { i32::MIN } else { i32::MAX })
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "simulated scalar telemetry is bounded well within i32 range"
-)]
 fn apply_parked_override(frame: &mut DemoTelemetryFrame) {
     frame.speed_mm_per_s = 0;
     frame.pwm_permille = frame.pwm_permille.map(|_| 0);
@@ -623,6 +619,10 @@ fn apply_parked_override(frame: &mut DemoTelemetryFrame) {
     frame.warning_message = None;
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "rounded f64 is clamped to i32::MIN..=i32::MAX before conversion"
+)]
 fn round_to_i32(value: f64) -> i32 {
     value
         .round()

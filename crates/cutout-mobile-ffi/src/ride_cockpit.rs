@@ -376,10 +376,12 @@ impl RideCockpitTrackerState {
         let pwm_is_stale = self
             .latest_pwm_at_ms
             .is_some_and(|latest| pwm_at_ms < latest);
-        self.latest_pwm_at_ms = Some(
-            self.latest_pwm_at_ms
-                .map_or(pwm_at_ms, |latest| latest.max(pwm_at_ms)),
-        );
+        if snapshot.pwm.is_some() || self.latest_pwm_at_ms.is_some() {
+            self.latest_pwm_at_ms = Some(
+                self.latest_pwm_at_ms
+                    .map_or(pwm_at_ms, |latest| latest.max(pwm_at_ms)),
+            );
+        }
         // Peaks share the snapshot clock, so a retained older PWM must not raise them.
         let mut peaks_snapshot = *snapshot;
         if pwm_is_stale {
@@ -892,6 +894,42 @@ mod tests {
         replay.pwm = Some(DutyCycle { permille: 900 });
         tracker.observe_snapshot(replay, 500);
         assert_eq!(tracker.session_peaks().peak_pwm_permille, Some(900));
+    }
+
+    #[test]
+    fn initial_non_pwm_snapshot_does_not_block_first_pwm_peak() {
+        let tracker = MobileRideCockpitTracker::new();
+        let mut initial = empty_snapshot();
+        initial.at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 10_000,
+        });
+        initial.speed = Some(SpeedReading {
+            value: Speed { value: 3_000 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        tracker.observe_snapshot(initial, 10_000);
+
+        let mut first_pwm = empty_snapshot();
+        first_pwm.at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 10_000,
+        });
+        first_pwm.pwm_observed_at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 9_990,
+        });
+        first_pwm.pwm = Some(DutyCycle { permille: 300 });
+        tracker.observe_snapshot(first_pwm, 10_000);
+
+        let peaks = tracker.session_peaks();
+        assert_eq!(peaks.peak_pwm_permille, Some(300));
+        assert_eq!(peaks.min_headroom_permille, Some(700));
+        assert_eq!(
+            tracker
+                .project_headroom_trace(10_050, 2_000, 200)
+                .latest_headroom_permille,
+            Some(700)
+        );
     }
 
     #[test]

@@ -514,6 +514,11 @@ fn supplement_demo_power(
     step.telemetry.power_flow = Some(match milliamps.cmp(&0) {
         std::cmp::Ordering::Greater => PowerFlowDirection::Discharge,
         std::cmp::Ordering::Less if frame.speed_mm_per_s > 0 => PowerFlowDirection::Regeneration,
+        std::cmp::Ordering::Less
+            if step.telemetry.operating_state == crate::RideOperatingState::Charging =>
+        {
+            PowerFlowDirection::Charging
+        }
         std::cmp::Ordering::Less => PowerFlowDirection::Unknown,
         std::cmp::Ordering::Equal => PowerFlowDirection::Zero,
     });
@@ -2651,13 +2656,10 @@ mod tests {
                 .is_some_and(|power| power.value.value < 0),
             "supplement_demo_power must keep charging power negative"
         );
-        assert!(
-            matches!(
-                charging.telemetry.power_flow,
-                Some(PowerFlowDirection::Charging | PowerFlowDirection::Unknown)
-            ),
-            "charging must never be labelled discharge, zero or regeneration: {:?}",
-            charging.telemetry.power_flow
+        assert_eq!(
+            charging.telemetry.power_flow,
+            Some(PowerFlowDirection::Charging),
+            "charging must classify incoming current as PowerFlowDirection::Charging"
         );
 
         device.set_charging(false);

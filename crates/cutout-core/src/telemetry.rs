@@ -1156,17 +1156,17 @@ impl TelemetryObservationTimestamps {
     }
 
     const fn vesc_fault(self) -> Option<VescControllerFaultState> {
-        let encoded_code = self.warning_source_bits(VESC_FAULT_CODE_SHIFT, RAW_FAULT_CODE_MASK);
-        if encoded_code == 0 {
-            None
-        } else {
-            Some(VescControllerFaultState {
-                raw_code: (encoded_code - 1) as u8,
-                warning: decode_optional_warning(
-                    self.warning_source_bits(VESC_FAULT_WARNING_SHIFT, WARNING_CODE_MASK),
-                ),
-            })
-        }
+        let Some(raw_code) = decode_raw_fault_code(
+            self.warning_source_bits(VESC_FAULT_CODE_SHIFT, RAW_FAULT_CODE_MASK),
+        ) else {
+            return None;
+        };
+        Some(VescControllerFaultState {
+            raw_code,
+            warning: decode_optional_warning(
+                self.warning_source_bits(VESC_FAULT_WARNING_SHIFT, WARNING_CODE_MASK),
+            ),
+        })
     }
 
     const fn set_vesc_fault(&mut self, fault: Option<VescControllerFaultState>) {
@@ -1194,12 +1194,9 @@ impl TelemetryObservationTimestamps {
     }
 
     const fn refloat_fault_code(self) -> Option<u8> {
-        let encoded_code = self.warning_source_bits(REFLOAT_FAULT_CODE_SHIFT, RAW_FAULT_CODE_MASK);
-        if encoded_code == 0 {
-            None
-        } else {
-            Some((encoded_code - 1) as u8)
-        }
+        decode_raw_fault_code(
+            self.warning_source_bits(REFLOAT_FAULT_CODE_SHIFT, RAW_FAULT_CODE_MASK),
+        )
     }
 
     const fn set_refloat_fault_code(&mut self, code: Option<u8>) {
@@ -1227,6 +1224,18 @@ impl TelemetryObservationTimestamps {
     }
 }
 
+const fn decode_raw_fault_code(encoded_code: u64) -> Option<u8> {
+    if encoded_code == 0 || encoded_code > (u8::MAX as u64 + 1) {
+        None
+    } else {
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "encoded_code is checked to lie within 1..=u8::MAX + 1"
+        )]
+        Some((encoded_code - 1) as u8)
+    }
+}
+
 const fn encode_optional_warning(warning: Option<RideWarning>) -> u64 {
     match warning {
         None => 0,
@@ -1238,7 +1247,7 @@ const fn decode_optional_warning(encoded: u64) -> Option<RideWarning> {
     if encoded == 0 {
         None
     } else {
-        Some(decode_ride_warning((encoded - 1) as u8))
+        Some(decode_ride_warning(encoded - 1))
     }
 }
 
@@ -1262,7 +1271,7 @@ const fn encode_ride_warning(warning: RideWarning) -> u8 {
     }
 }
 
-const fn decode_ride_warning(encoded: u8) -> RideWarning {
+const fn decode_ride_warning(encoded: u64) -> RideWarning {
     match encoded {
         0 => RideWarning::None,
         1 => RideWarning::LowVoltage,
