@@ -1376,18 +1376,40 @@ mod tests {
             Some(MobileHorizonPowerDisplayUnitDto::Watts)
         );
         assert_eq!(tiny.state, MobileHorizonPowerFlowStateDto::Draw);
+    }
 
-        let mut input = power_flow_input();
-        input.power_milliwatts = Some(999_999);
-        assert_eq!(
-            mobile_project_horizon_power_flow(input).display_unit,
-            Some(MobileHorizonPowerDisplayUnitDto::Watts)
-        );
-        input.power_milliwatts = Some(1_000_000);
-        assert_eq!(
-            mobile_project_horizon_power_flow(input).display_unit,
-            Some(MobileHorizonPowerDisplayUnitDto::Kilowatts)
-        );
+    #[test]
+    fn signed_power_changes_units_symmetrically_and_preserves_saturated_values() {
+        use MobileHorizonPowerDisplayUnitDto::{Kilowatts, Watts};
+        for (sign, current, state) in [
+            (
+                1_i64,
+                crate::BatteryCurrent::CurrentOut { milliamps: 100 },
+                MobileHorizonPowerFlowStateDto::Draw,
+            ),
+            (
+                -1,
+                crate::BatteryCurrent::CurrentIn { milliamps: 100 },
+                MobileHorizonPowerFlowStateDto::Regen,
+            ),
+        ] {
+            for (magnitude, unit, track) in [
+                (999_999, Watts, 447),
+                (1_000_000, Kilowatts, 447),
+                (7_000_000, Kilowatts, 1_000),
+            ] {
+                let power = Some(sign * magnitude);
+                let rail = mobile_project_horizon_power_flow(MobileHorizonPowerFlowInputDto {
+                    power_milliwatts: power,
+                    battery_current: Some(current),
+                    ..power_flow_input()
+                });
+                assert_eq!(rail.power_milliwatts, power);
+                assert_eq!(rail.state, state);
+                assert_eq!(rail.display_unit, Some(unit));
+                assert_eq!(rail.normalized_magnitude_permille, track);
+            }
+        }
     }
 
     #[test]
@@ -1412,6 +1434,7 @@ mod tests {
         input.power_milliwatts = Some(-640_000);
         input.battery_current = Some(crate::BatteryCurrent::CurrentIn { milliamps: 100 });
         input.operating_state = RideOperatingState::Charging;
+        input.speed_mm_per_s = Some(0);
         let charging = mobile_project_horizon_power_flow(input);
         assert_eq!(charging.state, MobileHorizonPowerFlowStateDto::Charging);
         assert_eq!(charging.normalized_magnitude_permille, 0);
@@ -1460,6 +1483,7 @@ mod tests {
 
         input.power_milliwatts = Some(-640_000);
         input.battery_current = Some(crate::BatteryCurrent::CurrentIn { milliamps: 100 });
+        input.speed_mm_per_s = Some(0);
         assert_eq!(
             mobile_project_horizon_power_flow(input).state,
             MobileHorizonPowerFlowStateDto::Charging
@@ -2248,6 +2272,7 @@ mod tests {
         assert_eq!(ready.label, MobileHorizonOperatingLabelDto::Ready);
 
         let riding = tracker.update(MobileHorizonOperatingInputDto {
+            is_refloat_package: true,
             speed_mm_per_s: Some(2_000),
             ..operating_input(MobileVehicleKindDto::Onewheel)
         });

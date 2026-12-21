@@ -748,7 +748,8 @@ final class RideCockpitTests: XCTestCase {
             input: horizonPowerFlowInput(
                 powerMilliwatts: -640_000,
                 batteryCurrent: .currentIn(milliamps: 6_400),
-                operatingState: .charging
+                operatingState: .charging,
+                speedMmPerS: 0
             )
         )
         XCTAssertEqual(charging.state, .charging)

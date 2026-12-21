@@ -1470,8 +1470,10 @@ fn horizon_power_flow_state(
             Some(PowerFlowDirection::Discharge) => {
                 if is_stationary(input.operating_state, input.speed_mm_per_s, speed_fresh) {
                     HorizonPowerFlowState::Idle
-                } else {
+                } else if is_moving(input.operating_state, input.speed_mm_per_s, speed_fresh) {
                     HorizonPowerFlowState::Draw
+                } else {
+                    HorizonPowerFlowState::UnknownDirection
                 }
             }
             Some(PowerFlowDirection::Zero) => {
@@ -1483,9 +1485,23 @@ fn horizon_power_flow_state(
                     HorizonPowerFlowState::UnknownDirection
                 }
             }
-            Some(PowerFlowDirection::Charging) => HorizonPowerFlowState::Charging,
-            Some(PowerFlowDirection::Regeneration) => HorizonPowerFlowState::Regen,
-            Some(PowerFlowDirection::Unknown) | None => HorizonPowerFlowState::UnknownDirection,
+            Some(PowerFlowDirection::Charging)
+                if !is_moving(input.operating_state, input.speed_mm_per_s, speed_fresh) =>
+            {
+                HorizonPowerFlowState::Charging
+            }
+            Some(PowerFlowDirection::Regeneration)
+                if is_moving(input.operating_state, input.speed_mm_per_s, speed_fresh)
+                    && input.operating_state != RideOperatingState::Charging =>
+            {
+                HorizonPowerFlowState::Regen
+            }
+            Some(
+                PowerFlowDirection::Charging
+                | PowerFlowDirection::Regeneration
+                | PowerFlowDirection::Unknown,
+            )
+            | None => HorizonPowerFlowState::UnknownDirection,
         }
     } else {
         HorizonPowerFlowState::UnknownDirection
@@ -1494,9 +1510,9 @@ fn horizon_power_flow_state(
 
 fn power_matches_direction(power_milliwatts: i64, direction: Option<PowerFlowDirection>) -> bool {
     match direction {
-        Some(PowerFlowDirection::Discharge) => power_milliwatts >= 0,
+        Some(PowerFlowDirection::Discharge) => power_milliwatts > 0,
         Some(PowerFlowDirection::Charging | PowerFlowDirection::Regeneration) => {
-            power_milliwatts <= 0
+            power_milliwatts < 0
         }
         Some(PowerFlowDirection::Zero) => power_milliwatts == 0,
         Some(PowerFlowDirection::Unknown) | None => true,
@@ -1547,6 +1563,12 @@ fn combined_freshness(
     now: MonotonicTimestamp,
 ) -> HorizonPowerFlowFreshness {
     let [first, second] = observations;
+    // Pack voltage and current must describe the same live interval.
+    if let [Some(a), Some(b)] = observations
+        && a.abs_diff(b) > RIDE_SESSION_STALE_AFTER.as_milliseconds()
+    {
+        return HorizonPowerFlowFreshness::Stale;
+    }
     match (
         observation_freshness(first, now),
         observation_freshness(second, now),
@@ -1941,10 +1963,17 @@ pub struct HorizonOperatingProjection {
     pub pad_glow_engaged: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OperatingIdentity {
+    Refloat,
+    Vehicle(VehicleKind),
+}
+
 /// Stateful per-connection tracker distinguishing `Ready` vs `Parked`,
 /// `Charging stopped` after unplugging/halting, and signal recovery transitions.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HorizonOperatingTracker {
+    identity: Option<OperatingIdentity>,
     has_engaged: bool,
     was_charging: bool,
     was_offline: bool,
@@ -1955,6 +1984,7 @@ impl HorizonOperatingTracker {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            identity: None,
             has_engaged: false,
             was_charging: false,
             was_offline: false,
@@ -1967,8 +1997,30 @@ impl HorizonOperatingTracker {
     }
 
     /// Resolves the next operating state without discarding prior engagement or charging
-    /// continuity across temporary link loss.
+    /// continuity across temporary link loss for the same resolved vehicle identity.
     pub fn update(&mut self, input: HorizonOperatingInput) -> HorizonOperatingProjection {
+        let effective_kind =
+            resolve_horizon_vehicle_kind(input.vehicle_kind, input.is_refloat_package, false);
+        let next_identity = if effective_kind == VehicleKind::Onewheel && input.is_refloat_package {
+            OperatingIdentity::Refloat
+        } else {
+            OperatingIdentity::Vehicle(effective_kind)
+        };
+        if input.condition == HorizonConnectionCondition::Connecting {
+            self.reset();
+        }
+        if input.condition == HorizonConnectionCondition::Live
+            || effective_kind != VehicleKind::Unknown
+        {
+            if self
+                .identity
+                .is_some_and(|previous| previous != next_identity)
+            {
+                self.reset();
+            }
+            self.identity = Some(next_identity);
+        }
+
         let missing_label = match input.condition {
             HorizonConnectionCondition::Live => None,
             HorizonConnectionCondition::Connecting => Some(HorizonOperatingLabel::Connecting),
@@ -1980,9 +2032,7 @@ impl HorizonOperatingTracker {
             HorizonConnectionCondition::SignalLost => Some(HorizonOperatingLabel::SignalLost),
         };
         if let Some(label) = missing_label {
-            if input.condition != HorizonConnectionCondition::Connecting {
-                self.was_offline = true;
-            }
+            self.was_offline = input.condition != HorizonConnectionCondition::Connecting;
             return HorizonOperatingProjection {
                 label,
                 display_text: label.display_text(),
@@ -2007,8 +2057,6 @@ impl HorizonOperatingTracker {
         let explicitly_engaged =
             moving || input.operating_state == Some(RideOperatingState::Riding);
 
-        let effective_kind =
-            resolve_horizon_vehicle_kind(input.vehicle_kind, input.is_refloat_package, false);
         let label = if explicitly_charging {
             self.was_charging = true;
             if input.battery_percent == Some(100) {
@@ -2036,7 +2084,9 @@ impl HorizonOperatingTracker {
         {
             HorizonOperatingLabel::ChargingStopped
         } else if input.operating_state == Some(RideOperatingState::Parked) {
-            if input.is_refloat_package && (!self.has_engaged || input.footpad_active) {
+            if next_identity == OperatingIdentity::Refloat
+                && (!self.has_engaged || input.footpad_active)
+            {
                 HorizonOperatingLabel::Ready
             } else {
                 HorizonOperatingLabel::Parked
@@ -2240,6 +2290,7 @@ mod tests {
         input.power = RiderPowerValue::Reported(Power::from_milliwatts(-640_000));
         input.battery_current = Some(BatteryCurrent::current_in(100));
         input.operating_state = RideOperatingState::Charging;
+        input.speed_mm_per_s = Some(0);
         let charging = project_horizon_power_flow(input);
         assert_eq!(charging.state, HorizonPowerFlowState::Charging);
         assert_eq!(charging.normalized_magnitude_permille, 0);
@@ -2304,6 +2355,7 @@ mod tests {
 
         input.power = RiderPowerValue::Reported(Power::from_milliwatts(-640_000));
         input.battery_current = Some(BatteryCurrent::current_in(100));
+        input.speed_mm_per_s = Some(0);
         assert_eq!(
             project_horizon_power_flow(input).state,
             HorizonPowerFlowState::Charging
@@ -2372,6 +2424,54 @@ mod tests {
         );
         assert_eq!(stale_dependency.power_milliwatts, None);
         assert_eq!(stale_dependency.normalized_magnitude_permille, 0);
+    }
+
+    #[test]
+    fn skewed_pack_power_preserves_fresh_reported_fallback() {
+        let mut input = power_flow_input();
+        input.power = RiderPowerValue::CalculatedPackCurrent(Power::from_milliwatts(1_250_000));
+        input.battery_current_observed_at_ms = Some(10_000);
+        input.voltage_observed_at_ms =
+            Some(10_000 - RIDE_SESSION_STALE_AFTER.as_milliseconds() - 1);
+        assert_eq!(project_horizon_power_flow(input).power_milliwatts, None);
+        input.reported_power_fallback = Some(Power::from_milliwatts(800_000));
+        input.reported_power_fallback_observed_at_ms = Some(10_000);
+        let projection = project_horizon_power_flow(input);
+        assert_eq!(projection.power_milliwatts, Some(800_000));
+        assert_eq!(projection.power_source, Some(HorizonPowerSource::Reported));
+    }
+
+    #[test]
+    fn power_direction_requires_consistent_motion_and_nonzero_power() {
+        let mut input = power_flow_input();
+        input.operating_state = RideOperatingState::Unknown;
+        input.speed_observed_at_ms = None;
+        assert_eq!(
+            project_horizon_power_flow(input).state,
+            HorizonPowerFlowState::UnknownDirection
+        );
+
+        input = power_flow_input();
+        input.battery_current = Some(BatteryCurrent::current_in(100));
+        input.power = RiderPowerValue::Reported(Power::from_milliwatts(-640_000));
+        input.speed_mm_per_s = Some(0);
+        assert_eq!(
+            project_horizon_power_flow(input).state,
+            HorizonPowerFlowState::UnknownDirection
+        );
+        input.speed_mm_per_s = Some(5_000);
+        input.operating_state = RideOperatingState::Charging;
+        assert_eq!(
+            project_horizon_power_flow(input).state,
+            HorizonPowerFlowState::UnknownDirection
+        );
+
+        input = power_flow_input();
+        input.power = RiderPowerValue::Reported(Power::from_milliwatts(0));
+        assert_eq!(
+            project_horizon_power_flow(input).state,
+            HorizonPowerFlowState::UnknownDirection
+        );
     }
 
     #[test]
@@ -3078,6 +3178,63 @@ mod tests {
         });
         assert_eq!(stationary_riding.label, HorizonOperatingLabel::Stopped);
         assert!(!stationary_riding.pad_glow_engaged);
+    }
+
+    #[test]
+    fn only_a_refloat_onewheel_can_be_ready_and_history_follows_identity() {
+        let mut tracker = HorizonOperatingTracker::new();
+        let parked = HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::Onewheel,
+            operating_state: Some(RideOperatingState::Parked),
+            speed_mm_per_s: Some(0),
+            is_refloat_package: true,
+            ..HorizonOperatingInput::default()
+        };
+        let offline = HorizonOperatingInput {
+            condition: HorizonConnectionCondition::SignalLost,
+            ..HorizonOperatingInput::default()
+        };
+        for vehicle_kind in [
+            VehicleKind::Eskate,
+            VehicleKind::Scooter,
+            VehicleKind::Ebike,
+            VehicleKind::Emoto,
+            VehicleKind::ElectricUnicycle,
+        ] {
+            let _ = tracker.update(HorizonOperatingInput {
+                operating_state: Some(RideOperatingState::Charging),
+                ..parked
+            });
+            let _ = tracker.update(offline);
+            let replacement = tracker.update(HorizonOperatingInput {
+                vehicle_kind,
+                footpad_active: true,
+                ..parked
+            });
+            assert_eq!(
+                replacement.label,
+                HorizonOperatingLabel::Parked,
+                "{vehicle_kind:?}"
+            );
+            assert!(!replacement.is_restored_transition);
+            assert!(!replacement.pad_glow_engaged);
+        }
+        let _ = tracker.update(HorizonOperatingInput {
+            vehicle_kind: VehicleKind::Unknown,
+            operating_state: Some(RideOperatingState::Riding),
+            ..parked
+        });
+        let _ = tracker.update(offline);
+        let recovered = tracker.update(parked);
+        assert_eq!(recovered.label, HorizonOperatingLabel::Parked);
+        assert!(recovered.is_restored_transition);
+        let plain = tracker.update(HorizonOperatingInput {
+            is_refloat_package: false,
+            ..parked
+        });
+        assert_eq!(plain.label, HorizonOperatingLabel::Parked);
+        assert_eq!(tracker.update(parked).label, HorizonOperatingLabel::Ready);
     }
 
     #[test]
