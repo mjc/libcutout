@@ -34,7 +34,7 @@ struct PhoneSettingsView: View {
                 NavigationLink {
                     PhoneRideAlarmSettingsView(model: model)
                 } label: {
-                    phoneSettingsRow(title: localizedAppText("controls.alarms.title"), systemImage: "bell")
+                    phoneSettingsRow(title: localizedAppText("phone_alarm.title"), systemImage: "bell")
                 }
                 .accessibilityIdentifier("settings.open-alarms")
                 NavigationLink(value: CutoutAppRoute.rideDisplay) {

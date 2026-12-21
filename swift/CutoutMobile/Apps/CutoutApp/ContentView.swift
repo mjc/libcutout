@@ -1367,7 +1367,7 @@ struct MoreToolsView: View {
         matchesSearch(keywords: [
             localizedAppText("setup.record_on_connect"),
             localizedAppText("tune.section.on_this_phone"),
-            localizedAppText("controls.alarms.title"), pevLocalizedText("ride.display.title"),
+            localizedAppText("phone_alarm.title"), pevLocalizedText("ride.display.title"),
             "record", "connect", "autostart", "ride",
         ])
     }

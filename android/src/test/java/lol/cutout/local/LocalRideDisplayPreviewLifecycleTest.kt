@@ -70,6 +70,42 @@ class LocalRideDisplayPreviewLifecycleTest {
     }
 
     @Test
+    fun morePhoneSettingsReturnsFromDrivePreviewWithTheSameDraftAndCommitsOnBack() {
+        val host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            val activity = host.get()
+            val root = activity.window.decorView
+            val looper = shadowOf(activity.mainLooper)
+            fun tap(tag: String, parent: View = root) {
+                val control = checkNotNull(parent.findViewWithTag<View>(tag)) { tag }
+                assertTrue(tag, control.isShown && control.performClick())
+                looper.idle()
+            }
+            fun editor() = checkNotNull(ShadowAlertDialog.getLatestAlertDialog().window).decorView
+            fun sessionStrip() = checkNotNull(editor().findViewWithTag<Switch>("ride.display.session_strip"))
+            activity.startDemoMode(MobileDemoVehicleProfileDto.ELECTRIC_SCOOTER)
+            looper.idle()
+            tap("navigation.${R.string.more}")
+            tap("more.on_this_phone")
+            tap("phone.preferences.ride_display")
+            assertTrue(checkNotNull(editor().findViewWithTag<View>("ride.display.drive_note")).isShown)
+            assertNull(editor().findViewWithTag<View>("ride.display.alarm_seekbar"))
+            val updated = !sessionStrip().isChecked
+            sessionStrip().isChecked = updated
+            tap("ride.display.preview", editor())
+            tap("ride.display.preview.close")
+            assertEquals(updated, sessionStrip().isChecked)
+            tap("nested.back", editor())
+            tap("phone.preferences.ride_display")
+            assertEquals(updated, sessionStrip().isChecked)
+            ShadowAlertDialog.getLatestAlertDialog().dismiss()
+        } finally {
+            host.pause().stop().destroy()
+            ShadowLooper.idleMainLooper()
+        }
+    }
+
+    @Test
     fun savingAndResumingKeepsPreviewAndRecreationRestoresItsDraft() {
         var host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
         try {

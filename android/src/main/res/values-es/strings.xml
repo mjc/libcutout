@@ -53,8 +53,7 @@
     <string name="ride_display_settings">Pantalla de recorrido</string>
     <string name="phone_preferences_title">En este teléfono</string>
     <string name="phone_preferences_summary">Grabación, alarmas y pantalla de recorrido</string>
-    <string name="phone_preferences_alarm_summary">Configura los umbrales de aviso y las notificaciones del teléfono.</string>
-    <string name="phone_preferences_display_summary">Elige qué lecturas aparecen en Recorrido.</string>
+    <string name="phone_preferences_subtitle">Ajustes de CutOut en este dispositivo</string>
     <string name="ride_display_customize">Personalizar pantalla de recorrido</string>
     <string name="ride_display_face_style">Estilo del panel</string>
     <string name="ride_face_horizon">Horizon</string>

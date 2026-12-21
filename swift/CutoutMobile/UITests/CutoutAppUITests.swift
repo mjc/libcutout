@@ -4603,6 +4603,29 @@ final class CutoutAppUITests: XCTestCase {
         add(screenshot)
     }
 
+    func testMorePhoneSettingsReturnsFromDrivePreviewToRideDisplay() throws {
+        _ = try launchStandardEskateRide()
+        tapNavigationTab("more", title: "More")
+        let more = app.descendants(matching: .any)["more.screen"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        let phone = app.buttons["more.phone-settings"]
+        scrollElementFrameIntoViewport(phone, in: more, maxScrolls: 8)
+        phone.tap()
+        let display = app.descendants(matching: .any)["setup.ride-display"]
+        XCTAssertTrue(display.waitForExistence(timeout: 5))
+        display.tap()
+        let settings = app.descendants(matching: .any)["ride.display.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let preview = app.buttons["ride.display.preview-ride"]
+        scrollElementFrameIntoViewport(preview, in: settings, maxScrolls: 8)
+        preview.tap()
+        let close = app.buttons["ride.display.close-preview"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+    }
+
     func testTuneRideDisplayPreviewShowsSelectedLiveRideWithoutDriveBalanceMarker() throws {
         _ = try launchStandardEskateRide()
         tapNavigationTab("tune", title: "Tune")

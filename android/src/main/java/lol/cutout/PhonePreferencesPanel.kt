@@ -1,7 +1,6 @@
 package lol.cutout
 
 import android.content.Context
-import android.graphics.Typeface
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -16,18 +15,16 @@ internal class PhonePreferencesPanel(
     private val onRideDisplay: () -> Unit,
     onBack: () -> Unit,
 ) : LinearLayout(context), HorizonTopInsetTarget {
-    private val ui = CutoutUi(context)
     private val header: HorizonScreenHeaderView
     private var bindingRecordSwitch = false
     private val recordRow = HorizonScreenChrome.buildToggleRow(
         context = context,
         title = context.getString(R.string.picker_record_on_connect),
-        leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
         rowTag = "phone.preferences.record_on_connect_row",
         switchTag = "phone.preferences.record_on_connect",
         switchContentDescription = context.getString(R.string.picker_record_on_connect),
         titleBold = true,
-        minHeightDp = 64,
+        minHeightDp = 52,
         verticalPaddingDp = 12,
     ) { checked ->
         if (!bindingRecordSwitch) onRecordOnConnect(checked)
@@ -40,7 +37,7 @@ internal class PhonePreferencesPanel(
         val scaffold = HorizonScreenChrome.attachScreenScaffold(
             this,
             title = context.getString(R.string.phone_preferences_title),
-            subtitle = context.getString(R.string.phone_preferences_summary),
+            subtitle = context.getString(R.string.phone_preferences_subtitle),
             style = HorizonHeaderStyle.DETAIL,
             onBack = onBack,
             bottomPaddingDp = 24,
@@ -49,47 +46,26 @@ internal class PhonePreferencesPanel(
             tag = "phone.preferences.header"
         }
         val body = scaffold.body
-        body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.tune_on_this_phone)).apply {
-            isAccessibilityHeading = true
-        }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = ui.dp(18)
-        })
         body.addView(recordRow.row)
-        body.addView(
-            HorizonScreenChrome.buildFlatRow(
-                context = context,
-                title = context.getString(R.string.phone_alarm_title),
-                subtitle = context.getString(R.string.phone_preferences_alarm_summary),
-                leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
-                showChevron = true,
-                tag = "phone.preferences.alarms",
-                onClick = onPhoneAlarms,
-            ).apply {
-                minimumHeight = ui.dp(64)
-                setPadding(0, ui.dp(12), 0, ui.dp(12))
-                contentDescription = "${context.getString(R.string.phone_alarm_title)}. ${context.getString(R.string.phone_preferences_alarm_summary)}"
-                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },
-        )
-        body.addView(
-            HorizonScreenChrome.buildFlatRow(
-                context = context,
-                title = context.getString(R.string.ride_display_settings),
-                subtitle = context.getString(R.string.phone_preferences_display_summary),
-                leadingIcon = CutoutIcon(CutoutSymbol.SETTINGS, HorizonChromeColors.PEACH),
-                showChevron = true,
-                tag = "phone.preferences.ride_display",
-                onClick = onRideDisplay,
-            ).apply {
-                minimumHeight = ui.dp(64)
-                setPadding(0, ui.dp(12), 0, ui.dp(12))
-                contentDescription = "${context.getString(R.string.ride_display_settings)}. ${context.getString(R.string.phone_preferences_display_summary)}"
-                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },
-        )
+        body.addView(preferenceRow(R.string.phone_alarm_title, CutoutSymbol.BELL, "phone.preferences.alarms", onPhoneAlarms))
+        body.addView(preferenceRow(R.string.ride_display_settings, CutoutSymbol.RIDE, "phone.preferences.ride_display", onRideDisplay))
         setRecordOnConnect(initialRecordOnConnect, initialBusy)
+    }
+
+    private fun preferenceRow(titleId: Int, symbol: CutoutSymbol, rowTag: String, action: () -> Unit): View {
+        val title = context.getString(titleId)
+        return HorizonScreenChrome.buildFlatRow(
+            context = context,
+            title = title,
+            leadingIcon = CutoutIcon(symbol, HorizonChromeColors.PEACH),
+            showChevron = true,
+            tag = rowTag,
+            onClick = action,
+        ).apply {
+            contentDescription = title
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
     }
 
     /** Extends the header backdrop into the status-bar inset. */
