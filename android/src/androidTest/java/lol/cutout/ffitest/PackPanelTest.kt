@@ -42,19 +42,20 @@ open class PackPanelTest {
                     "No live snapshot must not be described as a reported empty pack"
                 }
                 panel.render(productionReplayPresentation())
-                check(texts(panel).contains(activity.getString(R.string.pack_no_readback)))
+                check(texts(panel).any { it == "Waiting for pack data" })
+                check(!texts(panel).contains(activity.getString(R.string.pack_no_readback)))
 
                 val verified = productionReplayPresentation()
                 val base = snapshot().copy(groups = emptyList())
                 panel.render(verified.copy(bms = base.copy(availability = MobileReadbackAvailabilityDto.UNSUPPORTED)))
                 check(texts(panel).contains(activity.getString(R.string.pack_unsupported)))
                 panel.render(verified.copy(bms = base.copy(availability = MobileReadbackAvailabilityDto.UNAVAILABLE)))
-                check(texts(panel).contains(activity.getString(R.string.pack_unavailable)))
+                check(texts(panel).any { it == "Waiting for pack data" })
                 panel.render(verified.copy(bms = base.copy(
                     availability = MobileReadbackAvailabilityDto.AVAILABLE,
                     topology = MobileBmsTopologyDto("Unknown", null, null, 0u, 0u, MobileBmsTopologyConfidenceDto.UNVERIFIED),
                 )))
-                check(texts(panel).contains(activity.getString(R.string.pack_unknown_topology)))
+                check(texts(panel).any { it == "Waiting for pack data" })
             }
         } finally { instrumentation.runOnMainSync { activity.finish() } }
     }
@@ -74,6 +75,8 @@ open class PackPanelTest {
                 val panel = PackPanel(activity)
                 activity.setContentView(panel)
                 panel.render(descriptor)
+                check(panel.findViewWithTag<View>("pack.group.1") == null)
+                check(panel.findViewWithTag<View>("pack.explore-cell-map").performClick())
                 val first = panel.findViewWithTag<View>("pack.group.1")
                     ?: error("The BMS map did not render its first observed group")
                 first.performClick()

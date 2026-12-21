@@ -172,6 +172,13 @@ class ChargingSpotEditorPanel(
         supplyRows.forEachIndexed { index, row ->
             putBundle("$KEY_SUPPLY_PREFIX$index", row.saveDraftState())
         }
+        editorFields(body).forEachIndexed { index, editor ->
+            putBundle("editor_selection_$index", Bundle().apply {
+                putInt("start", editor.selectionStart.coerceAtLeast(0))
+                putInt("end", editor.selectionEnd.coerceAtLeast(0))
+                putBoolean("focused", editor.hasFocus())
+            })
+        }
     }
 
     fun restoreDraftState(saved: Bundle?) {
@@ -219,10 +226,24 @@ class ChargingSpotEditorPanel(
         }
         updateCost()
         updateSelectors()
+        editorFields(body).forEachIndexed { index, editor ->
+            val selection = saved.getBundle("editor_selection_$index") ?: return@forEachIndexed
+            if (selection.getBoolean("focused")) editor.requestFocus()
+            editor.setSelection(
+                selection.getInt("start").coerceIn(0, editor.length()),
+                selection.getInt("end").coerceIn(0, editor.length()),
+            )
+        }
         val targetScroll = saved.getInt(KEY_SCROLL_Y, 0).coerceAtLeast(0)
         if (targetScroll > 0) {
             post { scrollTo(0, targetScroll) }
         }
+    }
+
+    private fun editorFields(root: View): List<EditText> = when (root) {
+        is EditText -> listOf(root)
+        is ViewGroup -> (0 until root.childCount).flatMap { editorFields(root.getChildAt(it)) }
+        else -> emptyList()
     }
 
     fun close() {

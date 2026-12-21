@@ -157,6 +157,7 @@ class PackPanel(
         return listOf(
             verified,
             snapshot?.availability,
+            snapshot?.observedGroupCount,
             snapshot?.topology?.confidence,
             snapshot?.topology?.seriesGroupCount,
             snapshot?.topology?.parallelCount,
@@ -201,8 +202,7 @@ class PackPanel(
     }
 
     private fun isUnknownTopology(snapshot: MobileBmsSnapshotDto): Boolean =
-        snapshot.topology.confidence == MobileBmsTopologyConfidenceDto.UNVERIFIED &&
-            snapshot.topology.seriesGroupCount == null
+        (snapshot.topology.seriesGroupCount?.toInt() ?: 0) <= 0
 
     private fun group(index: UShort): MobileBmsGroupSnapshotDto? =
         allGroups.firstOrNull { it.index == index }
@@ -236,14 +236,14 @@ class PackPanel(
         body.removeAllViews()
         val currentBms = bms
         val packSubtitle = when {
-            currentBms == null || isUnknownTopology(currentBms) -> context.getString(R.string.pack_controller_readings)
+            currentBms == null || currentBms.groups.isEmpty() || isUnknownTopology(currentBms) -> context.getString(R.string.pack_controller_readings)
             else -> currentBms.topology.seriesGroupCount?.let { count -> "${count.toInt()} series groups" }
                 ?: topologyLabel(currentBms)
         }
         val headerGroup = selectedGroup?.let(::group)
-        val headerTitle = headerGroup?.let(::groupName) ?: selectedGroup?.let { context.getString(R.string.pack_group, it.toInt()) } ?: resolveString(context, "pack_horizon_title", "Battery pack")
+        val headerTitle = headerGroup?.let(::groupName) ?: selectedGroup?.let { context.getString(R.string.pack_group, it.toInt()) } ?: if (showCells) context.getString(R.string.pack_cell_map) else resolveString(context, "pack_horizon_title", "Battery pack")
         val headerSubtitle = if (selectedGroup != null) "${currentBms?.let(::topologyLabel) ?: packSubtitle} · ${context.getString(R.string.pack_cell_map)}" else packSubtitle
-        val header = HorizonScreenChrome.buildHeader(context, headerTitle, headerSubtitle, HorizonHeaderStyle.DETAIL, onBack = if (selectedGroup != null) ({ handleBack() }) else null).apply {
+        val header = HorizonScreenChrome.buildHeader(context, headerTitle, headerSubtitle, HorizonHeaderStyle.DETAIL, onBack = if (selectedGroup != null || showCells) ({ handleBack() }) else null).apply {
             if (selectedGroup != null) tag = "pack.detail.back"
         }
         headerInsets.clear()
@@ -253,22 +253,11 @@ class PackPanel(
         body.addView(ui.space(8))
         val snapshot = bms
         val activeGroup = selectedGroup
-        if (activeGroup != null && snapshot != null && verified) {
+        if (activeGroup != null && snapshot != null && verified && !isUnknownTopology(snapshot)) {
             renderDetail(snapshot, activeGroup)
             return
         }
         renderMain(snapshot)
-    }
-
-    private fun renderControllerMeasurements() {
-        val card = card()
-        card.addView(ui.text(context.getString(R.string.pack_controller_readings), 17f, true))
-        card.addView(ui.space(8))
-        metric(card, context.getString(R.string.battery)) { controllerBatteryText() }
-        metric(card, context.getString(R.string.voltage)) {
-            telemetry?.voltage?.value?.value?.let { number(it.toDouble() / 1000, 2) + " V" }
-        }
-        metric(card, ui.label("bms.pack.current")) { telemetry?.batteryCurrent?.value?.let(::currentText) }
     }
 
     private fun controllerBatteryPercent(): Int? =
@@ -291,8 +280,7 @@ class PackPanel(
                 )
             }
             snapshot == null -> {
-                renderRecoveryMeasurements(null)
-                body.addView(ui.text(context.getString(R.string.pack_no_readback), 16f, true, HorizonChromeColors.PEACH))
+                renderRecoveryMeasurements()
                 body.addView(ui.text(resolveString(context, "pack_waiting_for_data_title", "Waiting for pack data"), 14f, true, HorizonChromeColors.PEACH).apply {
                     setPadding(0, ui.dp(20), 0, ui.dp(8))
                 })
@@ -303,22 +291,23 @@ class PackPanel(
                 addReturnToRideButton()
             }
             snapshot.availability == MobileReadbackAvailabilityDto.UNSUPPORTED -> {
+                renderRecoveryMeasurements()
                 emptyState(
                     context.getString(R.string.pack_unsupported),
                     context.getString(R.string.pack_unsupported_detail),
                 )
                 addReturnToRideButton()
             }
-            snapshot.availability == MobileReadbackAvailabilityDto.UNAVAILABLE && snapshot.groups.isEmpty() -> {
-                renderMeasurements(snapshot)
+            snapshot.groups.isEmpty() -> {
+                renderRecoveryMeasurements()
                 emptyState(
-                    context.getString(R.string.pack_unavailable),
-                    context.getString(R.string.pack_unavailable_detail),
+                    resolveString(context, "pack_waiting_for_data_title", "Waiting for pack data"),
+                    resolveString(context, "pack_waiting_for_data_detail", "The controller is connected. Cell voltages haven’t arrived yet."),
                 )
                 addReturnToRideButton()
             }
             isUnknownTopology(snapshot) -> {
-                renderRecoveryMeasurements(snapshot)
+                renderRecoveryMeasurements()
                 val reported = snapshot.observedGroupCount.toInt()
                 val detailText = if (reported > 0) {
                     resolveString(
@@ -339,32 +328,6 @@ class PackPanel(
                 addReturnToRideButton()
             }
             else -> {
-                heading(topologyLabel(snapshot))
-                val counts = ui.text("", 14f, color = ui.muted)
-                bind { counts.text = context.getString(R.string.pack_observed_groups, bms?.observedGroupCount?.toInt() ?: 0) }
-                body.addView(counts)
-                body.addView(ui.space(12))
-                body.addView(ui.row().apply {
-                    addView(
-                        HorizonScreenChrome.buildActionButton(context, context.getString(R.string.pack_overview), primary = !showCells, minHeightDp = 44) {
-                            saveListScroll()
-                            showCells = false
-                            rebuild()
-                            restoreListScroll()
-                        },
-                        LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = ui.dp(6) },
-                    )
-                    addView(
-                        HorizonScreenChrome.buildActionButton(context, context.getString(R.string.pack_cell_map), primary = showCells, minHeightDp = 44) {
-                            saveListScroll()
-                            showCells = true
-                            rebuild()
-                            restoreListScroll()
-                        },
-                        LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                    )
-                })
-                body.addView(ui.space(10))
                 if (showCells) renderCellMap(snapshot) else renderOverview(snapshot)
             }
         }
@@ -418,12 +381,6 @@ class PackPanel(
                 )
             }
 
-        if (snapshot.groups.isNotEmpty() && snapshot.groups.size <= 24) {
-            body.addView(ui.space(12))
-            sectionTitle(context.getString(R.string.pack_cells))
-            renderGroups(snapshot.groups)
-        }
-
         if (snapshot.temperatures.isNotEmpty()) {
             body.addView(ui.space(10))
             sectionTitle(context.getString(R.string.pack_temperatures))
@@ -470,8 +427,10 @@ class PackPanel(
             val currentBms = bms
             val pct = currentBms?.energyPercent?.value?.value?.toInt()?.coerceIn(0, 100) ?: controllerBatteryPercent()
             val prefix = if (currentBms?.energyPercent?.source == MobileValueSourceDto.ESTIMATED) "≈" else ""
-            energyView.text = pct?.let { "$prefix$it%" } ?: "—"
-            bar.updatePercent(pct ?: 0)
+            energyView.visibility = if (pct == null) View.GONE else View.VISIBLE
+            bar.visibility = if (pct == null) View.GONE else View.VISIBLE
+            energyView.text = pct?.let { "$prefix$it%" }.orEmpty()
+            if (pct != null) bar.updatePercent(pct)
         }
         hero.addView(energyView)
         hero.addView(bar)
@@ -493,14 +452,14 @@ class PackPanel(
         body.addView(hero, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    private fun renderRecoveryMeasurements(snapshot: MobileBmsSnapshotDto?) {
+    private fun renderRecoveryMeasurements() {
         val row = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         row.addView(summaryColumn(context.getString(R.string.battery), "pack.metric.battery") {
-            snapshot?.energyPercent?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + "${it.value.value}%" }
+            bms?.energyPercent?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + "${it.value.value}%" }
                 ?: controllerBatteryText()
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(summaryColumn(context.getString(R.string.voltage), "pack.metric.${context.getString(R.string.voltage)}") {
-            (snapshot?.voltage?.value?.value ?: telemetry?.voltage?.value?.value)?.let { "${rideVoltageDisplay(it).text} V" }
+            (bms?.voltage?.value?.value ?: telemetry?.voltage?.value?.value)?.let { "${rideVoltageDisplay(it).text} V" }
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         body.addView(row)
         body.addView(HorizonScreenChrome.buildDivider(context))
@@ -515,22 +474,21 @@ class PackPanel(
             addView(valueView)
         }
 
-    private fun renderMeasurements(snapshot: MobileBmsSnapshotDto, includeControllerFallback: Boolean = false) {
+    private fun renderMeasurements(snapshot: MobileBmsSnapshotDto) {
         val currents = displayedPackCurrents(snapshot.bmsPackCurrent0?.value, snapshot.bmsPackCurrent1?.value, snapshot.current?.value)
-        val hasBattery = snapshot.energyPercent != null || (includeControllerFallback && controllerBatteryPercent() != null)
-        val hasVoltage = snapshot.voltage != null || (includeControllerFallback && telemetry?.voltage != null)
+        val hasBattery = snapshot.energyPercent != null
+        val hasVoltage = snapshot.voltage != null
         if (!hasBattery && !hasVoltage && currents.isEmpty() && snapshot.balancingSummary == null && snapshot.faultSummary == null) return
         val card = card()
         if (hasBattery) {
             metric(card, context.getString(R.string.battery)) {
                 bms?.energyPercent?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + "${it.value.value} %" }
-                    ?: if (includeControllerFallback) controllerBatteryText() else null
             }
         }
         if (hasVoltage) {
             val voltageLabel = context.getString(R.string.voltage)
             metric(card, voltageLabel) {
-                (bms?.voltage?.value?.value ?: if (includeControllerFallback) telemetry?.voltage?.value?.value else null)
+                bms?.voltage?.value?.value
                     ?.let { number(it.toDouble() / 1000, 2) + " V" }
             }
         }
@@ -628,9 +586,6 @@ class PackPanel(
         holder.addView(container, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    private fun renderGroups(groups: List<MobileBmsGroupSnapshotDto>) =
-        slotGrid(body, groups.map(CellSlot::Reported))
-
     private fun slotGrid(
         parent: LinearLayout,
         slots: List<CellSlot>,
@@ -676,7 +631,12 @@ class PackPanel(
                 val mv = current?.voltage?.value?.value
                 val isLowest = currentSnapshot?.lowestGroupIndex == index && mv != null
                 val isHighest = currentSnapshot?.highestGroupIndex == index && mv != null
-                indexView.text = index.toString()
+                val markers = buildList {
+                    if (isLowest) add("↓")
+                    if (isHighest) add("↑")
+                    if (mv == null) add("?")
+                }
+                indexView.text = (listOf(index.toString()) + markers).joinToString(" ")
                 voltageView.text = current?.let(::groupVoltage)?.removeSuffix(" V") ?: "—"
                 statusView.setBackgroundColor(when {
                     current?.alertLevel == MobileBmsAlertLevelDto.CRITICAL -> ui.red
@@ -692,10 +652,10 @@ class PackPanel(
                         else -> 0xFF2F273B.toInt()
                     },
                 )
-                val a11yMarker = when { isLowest -> ", lowest"; isHighest -> ", highest"; else -> "" }
+                val a11yMarker = (if (isLowest) ", lowest" else "") + (if (isHighest) ", highest" else "")
                 button.contentDescription = context.getString(
                     R.string.pack_group_accessibility,
-                    current?.let(::groupName) ?: context.getString(R.string.pack_group, index.toInt()),
+                    listOfNotNull(context.getString(R.string.pack_group, index.toInt()), current?.label).distinct().joinToString(" · "),
                     current?.let(::groupVoltage) ?: context.getString(R.string.unavailable),
                 ) + a11yMarker
             }
@@ -851,7 +811,7 @@ class PackPanel(
                 selectedGroup = null
                 showCells = true
                 rebuild()
-                post { scrollTo(0, 0) }
+                restoreListScroll()
             },
             LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT),
         )
@@ -909,13 +869,6 @@ class PackPanel(
 
     private fun primaryButton(label: String, tagValue: String, onClick: () -> Unit): Button =
         HorizonScreenChrome.buildActionButton(context, label, primary = true, tag = tagValue, onClick = onClick)
-
-    private fun heading(value: String) {
-        val label = ui.text(value, 17f, true)
-        bind { label.text = bms?.let { if (isUnknownTopology(it)) value else topologyLabel(it) } ?: value }
-        body.addView(label)
-        body.addView(ui.space(4))
-    }
 
     private fun sectionTitle(value: String) {
         body.addView(ui.text(value, 18f, true))

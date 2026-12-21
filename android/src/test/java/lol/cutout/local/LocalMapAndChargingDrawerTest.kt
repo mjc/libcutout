@@ -22,6 +22,7 @@ import lol.cutout.CutoutUi
 import lol.cutout.R
 import lol.cutout.RideMapPanel
 import lol.cutout.RideMapRuntime
+import lol.cutout.ChargingMapPanel
 import lol.cutout.RideMapSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,6 +63,40 @@ import java.util.concurrent.atomic.AtomicReference
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalMapAndChargingDrawerTest {
+    @Test
+    fun conflictSummariesKeepPowerAndAccessDifferencesVisibleWhenOutletCountsMatch() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val runtime = RideMapRuntime(activity)
+        val client = AndroidChargingClient(activity, runtime)
+        val panel = ChargingMapPanel(activity, client, FakeMapSurface(activity), {})
+        try {
+            val local = MobileChargingInputDto(
+                coordinate = MobileMapCoordinateDto(40.0, -105.0),
+                accessNote = "West wall", cost = MobileChargingCostDto.FREE,
+                name = "Creekside", venue = null, hours = "Dawn to dusk", terms = null, price = null,
+                supplies = listOf(MobileChargingSupplyDto(120u, listOf(MobileChargingConnectorDto.Nema515), 2u)),
+            )
+            val remote = local.copy(
+                supplies = listOf(MobileChargingSupplyDto(240u, listOf(MobileChargingConnectorDto.Unknown), 2u)),
+                hours = "Closed at dusk",
+            )
+            val yourEdit = panel.compactConflictSummary(local)
+            val community = panel.compactConflictSummary(remote)
+            assertTrue(yourEdit.contains("120 V"))
+            assertTrue(community.contains("240 V"))
+            assertTrue(yourEdit.contains("Dawn to dusk"))
+            assertTrue(community.contains("Closed at dusk"))
+            assertTrue(yourEdit.contains("Creekside"))
+            assertFalse(yourEdit == community)
+        } finally {
+            panel.dispose()
+            client.close()
+            runtime.close()
+            host.pause().stop().destroy()
+        }
+    }
+
     @Test
     fun liveMapRecordingControlsMeetFiftySixDpTargetAndPreserveActionsAndDialogs() {
         val host = Robolectric.buildActivity(Activity::class.java).setup()

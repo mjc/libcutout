@@ -564,6 +564,70 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
         }
     }
 
+    @Test
+    fun groupReadbackUpdatesInPlaceAndUnreadBooleanNeverLooksLikeOff() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val replay = productionReplayPresentation()
+            val settings = requireNotNull(replay.settings)
+            val descriptor = settings.settingDescriptors.first {
+                it.access == MobileSettingAccessDto.WRITABLE && it.control is MobileSettingControlDto.Boolean
+            }.copy(id = MobileSettingIdDto.HEADLIGHT)
+            val unread = MobileSettingSnapshotDto(
+                id = descriptor.id, current = null, currentSource = null, evidence = null,
+                requested = null, requestId = null, status = MobileSettingStatusDto.IDLE,
+                transport = null, ageMs = null, refusal = null,
+            )
+            val seeded = settings.copy(settingDescriptors = listOf(descriptor), settings = listOf(unread), actionDescriptors = emptyList())
+            var submissions = 0
+            val panel = SettingsPanel(activity, "unread-live-group", submit = { _, _, _, _ -> submissions++ })
+            activity.setContentView(panel)
+            panel.render(seeded)
+            panel.renderVehicleSetup(replay.copy(settings = seeded))
+            val waiting = panel.findViewWithTag<TextView>("settings.unread.${descriptor.id}")
+            assertTrue(waiting.isShown)
+            assertEquals("Waiting for data", waiting.text.toString())
+            val root = panel.findViewWithTag<ViewGroup>(descriptor.id)
+            assertTrue(descendants(root).filter { it.tag is Boolean }.none { it.isSelected })
+            val shortcut = descendants(panel).first {
+                it.tag?.toString()?.startsWith("settings.shortcut.") == true && it.contentDescription == "All wheel settings"
+            }
+            shortcut.performClick()
+            val value = panel.findViewWithTag<TextView>("settings.group.value.${descriptor.id}")
+            assertEquals("Waiting for data", value.text.toString())
+            panel.render(seeded.copy(settings = listOf(unread.copy(current = MobileSettingValueDto.Boolean(false)))))
+            assertTrue(panel.findViewWithTag<TextView>("settings.group.value.${descriptor.id}") === value)
+            assertEquals(CutoutUi(activity).label("settings.choice.off"), value.text.toString())
+            assertEquals(0, submissions)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun highBeamStaysInItsDescriptorGroupAndDisabledAlarmsStillShowBothThresholds() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val replay = productionReplayPresentation()
+            val settings = requireNotNull(replay.settings)
+            val descriptor = settings.settingDescriptors.first {
+                it.access == MobileSettingAccessDto.WRITABLE && it.control is MobileSettingControlDto.Boolean
+            }.copy(id = MobileSettingIdDto.HIGH_BEAM)
+            val panel = SettingsPanel(activity, "high-beam", submit = { _, _, _, _ -> })
+            activity.setContentView(panel)
+            panel.render(settings.copy(settingDescriptors = listOf(descriptor), actionDescriptors = emptyList()))
+            assertEquals(0, panel.findViewWithTag<ViewGroup>("settings.spotlight").childCount)
+            panel.renderTuneContext(replay, phoneAlarmPreferences = MobilePhoneAlarmPreferencesDto("id", false, 80u, 20u))
+            val subtitle = panel.findViewWithTag<TextView>("settings.open-alarms.subtitle").text.toString()
+            assertTrue(subtitle.contains("80% duty"))
+            assertTrue(subtitle.contains("20% headroom"))
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
     private fun descendants(view: View): Sequence<View> = sequence {
         yield(view)
         if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))

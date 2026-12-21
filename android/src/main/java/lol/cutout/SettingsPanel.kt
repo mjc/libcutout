@@ -783,7 +783,7 @@ class SettingsPanel(
         phoneAlarmsSubtitle.text = when {
             prefs == null -> resolveString(context, "tune_phone_alarms_default_summary", "PWM duty & headroom alerts")
             prefs.enabled -> "${prefs.pwmDutyPercent.toInt()}% duty · ${prefs.pwmHeadroomPercent.toInt()}% headroom"
-            else -> "${context.getString(R.string.off)} · ${prefs.pwmDutyPercent.toInt()}% duty"
+            else -> "${context.getString(R.string.off)} · ${prefs.pwmDutyPercent.toInt()}% duty · ${prefs.pwmHeadroomPercent.toInt()}% headroom"
         }
 
         rideDisplaySubtitle.text = rideDisplaySummary
@@ -807,10 +807,6 @@ class SettingsPanel(
     private fun spotlightDescriptor(descriptors: List<MobileSettingDescriptorDto>): MobileSettingDescriptorDto? =
         descriptors.firstOrNull {
             it.id == MobileSettingIdDto.HEADLIGHT &&
-                it.access == MobileSettingAccessDto.WRITABLE &&
-                it.control is MobileSettingControlDto.Boolean
-        } ?: descriptors.firstOrNull {
-            it.id == MobileSettingIdDto.HIGH_BEAM &&
                 it.access == MobileSettingAccessDto.WRITABLE &&
                 it.control is MobileSettingControlDto.Boolean
         }
@@ -1094,6 +1090,12 @@ class SettingsPanel(
 
     private fun updateSubpageState() {
         val current = route
+        if (current is TuneRoute.Group) {
+            currentDescriptors.forEach { descriptor ->
+                subpageView.findViewWithTag<TextView>("settings.group.value.${descriptor.id}")?.text =
+                    rows[descriptor.id]?.currentSummaryText() ?: context.getString(R.string.setting_unknown)
+            }
+        }
         if (current is TuneRoute.SettingEdit) {
             val row = rows[current.id] ?: return
             val valueView = subpageView.findViewWithTag<TextView>("settings.detail.current-value") ?: return
@@ -1227,6 +1229,7 @@ class SettingsPanel(
                 }
                 addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(ui.text(currentText, 14.5f, true, HorizonChromeColors.PEACH).apply {
+                    tag = "settings.group.value.${descriptor.id}"
                     setPadding(ui.dp(8), 0, ui.dp(8), 0)
                 })
                 addView(ui.icon(CutoutSymbol.CHEVRON, HorizonChromeColors.MUTED_INK, 16))
@@ -1772,7 +1775,8 @@ class SettingsPanel(
         fun hasUnsentDraft(): Boolean = invalidNumericInput || (draft != null && draft != state?.current)
         fun isInteractableNow(): Boolean = interactable
         fun formatValue(value: MobileSettingValueDto?): String = valueText(value)
-        fun currentSummaryText(): String = valueText(state?.current)
+        fun currentSummaryText(): String = state?.current?.let(::valueText)
+            ?: resolveString(context, "tune_waiting_for_data", "Waiting for data")
 
         fun setDraftFromDetail(value: MobileSettingValueDto?, invalid: Boolean) {
             invalidNumericInput = invalid
@@ -1852,7 +1856,10 @@ class SettingsPanel(
         private fun buildControls() {
             if (descriptor.access == MobileSettingAccessDto.READ_ONLY) return
             when (val shape = control) {
-                is MobileSettingControlDto.Boolean -> Unit
+                is MobileSettingControlDto.Boolean -> {
+                    summary.tag = "settings.unread.${descriptor.id}"
+                    controls.addView(summary)
+                }
                 is MobileSettingControlDto.Choices -> {
                     val buttons = ui.row().apply {
                         gravity = Gravity.END
@@ -2317,6 +2324,10 @@ class SettingsPanel(
                 summary.text = if (displayed == null) "" else ui.label(
                     if (draft != null && draft != current) "settings.value.draft" else sourceKey(state?.currentSource),
                 )
+            }
+            if (control is MobileSettingControlDto.Boolean) {
+                summary.visibility = if (chosen == null) View.VISIBLE else View.GONE
+                if (chosen == null) summary.text = resolveString(context, "tune_waiting_for_data", "Waiting for data")
             }
             val selected = when {
                 failure != null || state?.transport == MobileSettingTransportStatusDto.REJECTED -> current

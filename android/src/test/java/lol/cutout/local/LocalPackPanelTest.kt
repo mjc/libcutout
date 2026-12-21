@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.cutout_mobile_ffi.BatteryLevel
@@ -85,7 +86,8 @@ class LocalPackPanelTest : PackPanelTest() {
 
             val allTexts = texts(panel)
             assertTrue(allTexts.contains(activity.getString(R.string.pack_controller_readings)))
-            assertTrue(allTexts.any { it.contains("Waiting for pack data") })
+            assertEquals(1, allTexts.count { it == "Waiting for pack data" })
+            assertFalse(allTexts.contains(activity.getString(R.string.pack_no_readback)))
             assertTrue(panel.findViewWithTag<Button>("pack.return-to-ride").performClick())
             assertEquals(1, returnedToRide)
         } finally {
@@ -133,6 +135,7 @@ class LocalPackPanelTest : PackPanelTest() {
             assertTrue(checkNotNull(cell3.contentDescription).contains("highest", ignoreCase = true))
             assertTrue(checkNotNull(missing2.contentDescription).contains(activity.getString(R.string.unavailable)))
             assertFalse(missing2.isEnabled)
+            assertTrue(texts(missing2).any { it.contains("?") })
 
             assertTrue(cell3.performClick())
             assertEquals("+16 mV", panel.findViewWithTag<TextView>("pack.detail.above-lowest").text.toString())
@@ -148,6 +151,90 @@ class LocalPackPanelTest : PackPanelTest() {
             assertTrue(panel.handleBack())
             assertTrue(panel.handleBack())
             assertNotNull(panel.findViewWithTag<View>("pack.explore-cell-map"))
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun emptyAvailableReadbackRetainsControllerMeasurementsWithoutPercentageOrGrid() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val panel = PackPanel(activity)
+            activity.setContentView(panel)
+            panel.render(productionReplayPresentation().copy(bms = baseSnapshot(emptyList()).copy(
+                energyPercent = null, voltage = null,
+            )))
+            assertTrue(texts(panel).any { it == "Waiting for pack data" })
+            assertNotNull(panel.findViewWithTag<View>("pack.metric.${activity.getString(R.string.voltage)}"))
+            assertNull(panel.findViewWithTag<View>("pack.overview.energy"))
+            assertNull(panel.findViewWithTag<View>("pack.explore-cell-map"))
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun absentBatteryPercentageHidesHeroAndBarAndCellMarkersRemainVisibleWithoutColor() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val panel = PackPanel(activity)
+            activity.setContentView(panel)
+            val replay = productionReplayPresentation()
+            val snapshot = baseSnapshot(listOf(group(1, 3968))).copy(energyPercent = null)
+            panel.render(replay.copy(bms = snapshot, telemetry = null))
+            assertEquals(View.GONE, panel.findViewWithTag<View>("pack.overview.energy").visibility)
+            assertEquals(View.GONE, panel.findViewWithTag<View>("pack.overview.segmented-bar").visibility)
+            panel.findViewWithTag<View>("pack.explore-cell-map").performClick()
+            val cell = panel.findViewWithTag<View>("pack.group.1")
+            assertTrue(texts(cell).any { it.contains("↓") && it.contains("↑") })
+            assertTrue(cell.contentDescription.toString().contains("Group 1"))
+            assertTrue(cell.contentDescription.toString().contains("3.968 V"))
+            assertTrue(cell.contentDescription.toString().contains("lowest"))
+            assertTrue(cell.contentDescription.toString().contains("highest"))
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun cellDetailNextAndSeeAllRestoreGridPositionAndRecoveryValuesStayLive() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            val panel = PackPanel(activity)
+            activity.setContentView(panel)
+            val replay = productionReplayPresentation()
+            val snapshot = baseSnapshot((1..80).map { group(it, 3960 + it) })
+            panel.render(replay.copy(bms = snapshot))
+            panel.findViewWithTag<View>("pack.explore-cell-map").performClick()
+            val width = activity.resources.displayMetrics.density.times(393).toInt()
+            val height = activity.resources.displayMetrics.density.times(400).toInt()
+            fun layout() {
+                panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                panel.layout(0, 0, width, height)
+                shadowOf(activity.mainLooper).idle()
+            }
+            layout()
+            panel.scrollTo(0, 160)
+            val expectedScroll = panel.scrollY
+            assertTrue(expectedScroll > 0)
+            panel.findViewWithTag<View>("pack.group.50").performClick()
+            panel.findViewWithTag<View>("pack.detail.next").performClick()
+            assertTrue(texts(panel).contains("Group 51"))
+            panel.findViewWithTag<View>("pack.detail.see-all").performClick()
+            layout()
+            assertEquals(expectedScroll, panel.scrollY)
+
+            val empty = snapshot.copy(groups = emptyList())
+            panel.render(replay.copy(bms = empty))
+            val voltageTag = "pack.metric.${activity.getString(R.string.voltage)}"
+            val voltage = panel.findViewWithTag<TextView>(voltageTag)
+            panel.render(replay.copy(bms = empty.copy(voltage = empty.voltage?.copy(value = Voltage(160_000)))))
+            assertTrue(panel.findViewWithTag<TextView>(voltageTag) === voltage)
+            assertEquals("160.0 V", voltage.text.toString())
         } finally {
             host.pause().stop().destroy()
         }

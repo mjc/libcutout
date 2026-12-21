@@ -1139,7 +1139,7 @@ class ChargingMapPanel(
         parent.addView(ui.divider())
     }
 
-    private fun compactConflictSummary(input: MobileChargingInputDto): String {
+    internal fun compactConflictSummary(input: MobileChargingInputDto): String {
         val outlets = totalOutletCount(input)
         val outletLabel = outlets?.let {
             if (it == 1) context.getString(R.string.charging_outlet_one)
@@ -1147,7 +1147,16 @@ class ChargingMapPanel(
         }
         val power = input.supplies.joinToString(" · ") { supplyText(it) }.takeIf(String::isNotBlank)
         val costLabel = context.getString(if (input.cost == MobileChargingCostDto.FREE) R.string.charging_cost_free else R.string.charging_cost_paid)
-        return listOfNotNull(outletLabel ?: power, input.accessNote.takeIf(String::isNotBlank), costLabel)
+        return listOfNotNull(
+            input.name?.takeIf(String::isNotBlank),
+            "${input.coordinate.latitudeDegrees}, ${input.coordinate.longitudeDegrees}",
+            outletLabel, power,
+            input.accessNote.takeIf(String::isNotBlank), costLabel,
+            input.hours?.takeIf(String::isNotBlank),
+            input.venue?.let { context.getString(venueString(it)) },
+            input.terms?.let { context.getString(termsString(it)) },
+            input.price?.let(::priceSummary),
+        )
             .distinct()
             .joinToString(" · ")
     }
