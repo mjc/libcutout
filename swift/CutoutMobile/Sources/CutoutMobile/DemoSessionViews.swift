@@ -64,7 +64,6 @@ public enum DemoVehicleProfileCatalog {
 
 /// Picker section on Connect / Garage allowing riders to preview any demo vehicle profile.
 public struct DevicePickerDemoSection: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showsProfiles = false
 
     public let onSelectProfile: (MobileDemoVehicleProfileDto) -> Void
@@ -93,96 +92,253 @@ public struct DevicePickerDemoSection: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("demo.picker.section")
-        .sheet(isPresented: $showsProfiles) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    HorizonScreenHeader(
-                        style: .detail(onBack: { showsProfiles = false }),
-                        title: pevLocalizedText("demo.section.title"),
-                        subtitle: pevLocalizedText("demo.section.subtitle")
-                    )
-                    .padding(.horizontal, -20)
-
-                    ForEach(DemoVehicleProfileCatalog.allProfiles, id: \.self) { profile in
-                        let kind = DemoVehicleProfileCatalog.vehicleKind(for: profile)
-                        let title = DemoVehicleProfileCatalog.displayName(for: profile)
-                        let subtitle = DemoVehicleProfileCatalog.subtitle(for: profile)
-                        let key = DemoVehicleProfileCatalog.accessibilityKey(for: profile)
-
-                        Button {
-                            showsProfiles = false
-                            onSelectProfile(profile)
-                        } label: {
-                            HStack(spacing: 12) {
-                                profileSummary(kind: kind, title: title, subtitle: subtitle)
-                                startBadge
-                            }
-                            .padding(.horizontal, 4)
-                            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(title)
-                        .accessibilityValue(subtitle)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityIdentifier("demo.picker.profile.\(key)")
-                    }
+        .navigationDestination(isPresented: $showsProfiles) {
+            DemoVehicleProfilesView(
+                onBack: { showsProfiles = false },
+                onSelectProfile: { profile in
+                    showsProfiles = false
+                    onSelectProfile(profile)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 28)
-            }
-            .horizonScreenCanvas()
-            .foregroundStyle(RideHorizonTheme.ink)
-            .tint(RideHorizonTheme.peach)
-            #if os(iOS)
-                .toolbar(.hidden, for: .navigationBar)
-            #endif
-            .accessibilityIdentifier("demo.picker.profiles")
-        }
-    }
-
-    private func profileSummary(kind: MobileVehicleKindDto, title: String, subtitle: String) -> some View {
-        HStack(spacing: 12) {
-            HorizonVehicleGlyph(horizonVehicle(for: kind))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(RideHorizonTheme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func horizonVehicle(for kind: MobileVehicleKindDto) -> HorizonVehicle {
-        switch kind {
-        case .electricUnicycle: .euc
-        case .onewheel: .onewheel
-        case .eskate: .skateboard
-        case .scooter: .scooter
-        case .ebike: .ebike
-        case .emoto: .emoto
-        case .unknown: .euc
-        }
-    }
-
-    private var startBadge: some View {
-        Text(pevLocalizedText("demo.action.start"))
-            .font(.subheadline.weight(.bold))
-            .foregroundStyle(RideHorizonTheme.bannerInk)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .frame(minHeight: 36)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(RideHorizonTheme.peach)
             )
+        }
+    }
+}
+
+/// In-stack Horizon chooser listing all six simulated Demo Mode vehicle profiles.
+public struct DemoVehicleProfilesView: View {
+    public let onBack: () -> Void
+    public let onSelectProfile: (MobileDemoVehicleProfileDto) -> Void
+
+    public init(
+        onBack: @escaping () -> Void,
+        onSelectProfile: @escaping (MobileDemoVehicleProfileDto) -> Void
+    ) {
+        self.onBack = onBack
+        self.onSelectProfile = onSelectProfile
+    }
+
+    private static let trailingChevronColor = Color(red: 0x9D / 255.0, green: 0x95 / 255.0, blue: 0xAE / 255.0)
+
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HorizonScreenHeader(
+                    style: .detail(onBack: onBack),
+                    title: pevLocalizedText("demo.section.title"),
+                    subtitle: pevLocalizedText("demo.section.subtitle")
+                )
+                .padding(.horizontal, -20)
+                .accessibilityIdentifier("dashboard.back")
+
+                ForEach(DemoVehicleProfileCatalog.allProfiles, id: \.self) { profile in
+                    let title = DemoVehicleProfileCatalog.displayName(for: profile)
+                    let subtitle = DemoVehicleProfileCatalog.subtitle(for: profile)
+                    let key = DemoVehicleProfileCatalog.accessibilityKey(for: profile)
+
+                    Button {
+                        onSelectProfile(profile)
+                    } label: {
+                        HStack(spacing: 12) {
+                            DemoVehicleGraphic(profile: profile)
+                                .frame(width: 72, height: 59)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(title)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(RideHorizonTheme.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(subtitle)
+                                    .font(.subheadline)
+                                    .foregroundStyle(RideHorizonTheme.mutedInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Self.trailingChevronColor)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(subtitle)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("demo.picker.profile.\(key)")
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 28)
+        }
+        .horizonScreenCanvas()
+        .foregroundStyle(RideHorizonTheme.ink)
+        .tint(RideHorizonTheme.peach)
+        #if os(iOS)
+            .navigationBarBackButtonHidden(true)
+            .toolbarVisibility(.hidden, for: .navigationBar)
+        #endif
+        .accessibilityIdentifier("demo.picker.profiles")
+    }
+}
+
+/// Side-profile vehicle artwork matching `horizon-app.html` `vehicle(kind, c)` (`viewBox="0 0 100 82"`).
+private struct DemoVehicleGraphic: View {
+    let profile: MobileDemoVehicleProfileDto
+
+    private var accentColor: Color {
+        switch profile {
+        case .electricUnicycle, .electricMotorcycle:
+            RideHorizonTheme.peach
+        case .vescBalanceBoard, .electricScooter:
+            Color(red: 0x95 / 255.0, green: 0xE5 / 255.0, blue: 0xD9 / 255.0)
+        case .electricSkateboard, .electricBike:
+            Color(red: 0xC3 / 255.0, green: 0x9A / 255.0, blue: 0xFD / 255.0)
+        }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = min(size.width / 100, size.height / 82)
+            let originX = (size.width - 100 * scale) / 2
+            let originY = (size.height - 82 * scale) / 2
+            let accent = accentColor
+
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: originX + x * scale, y: originY + y * scale)
+            }
+
+            func fillCircle(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat, _ color: Color) {
+                let d = r * 2 * scale
+                let rect = CGRect(x: originX + (cx - r) * scale, y: originY + (cy - r) * scale, width: d, height: d)
+                context.fill(Path(ellipseIn: rect), with: .color(color))
+            }
+
+            func strokeCircle(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat, _ color: Color, lineWidth: CGFloat) {
+                let d = r * 2 * scale
+                let rect = CGRect(x: originX + (cx - r) * scale, y: originY + (cy - r) * scale, width: d, height: d)
+                context.stroke(Path(ellipseIn: rect), with: .color(color), lineWidth: lineWidth * scale)
+            }
+
+            func fillRect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ rx: CGFloat, _ color: Color) {
+                let rect = CGRect(x: originX + x * scale, y: originY + y * scale, width: w * scale, height: h * scale)
+                context.fill(Path(roundedRect: rect, cornerRadius: rx * scale), with: .color(color))
+            }
+
+            func drawWheel(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat) {
+                fillCircle(cx, cy, r, Color(red: 0x09 / 255.0, green: 0x09 / 255.0, blue: 0x11 / 255.0))
+                strokeCircle(
+                    cx, cy, r, Color(red: 0x48 / 255.0, green: 0x44 / 255.0, blue: 0x55 / 255.0), lineWidth: 2
+                )
+                fillCircle(cx, cy, r * 0.71, Color(red: 0x28 / 255.0, green: 0x25 / 255.0, blue: 0x34 / 255.0))
+                fillCircle(cx, cy, r * 0.45, Color(red: 0x0F / 255.0, green: 0x10 / 255.0, blue: 0x19 / 255.0))
+                fillCircle(cx, cy, r * 0.21, accent)
+            }
+
+            func polygon(_ points: [(CGFloat, CGFloat)], closed: Bool = true) -> Path {
+                var path = Path()
+                guard let first = points.first else { return path }
+                path.move(to: pt(first.0, first.1))
+                for point in points.dropFirst() {
+                    path.addLine(to: pt(point.0, point.1))
+                }
+                if closed { path.closeSubpath() }
+                return path
+            }
+
+            switch profile {
+            case .electricUnicycle:
+                drawWheel(50, 47, 32)
+                let shell = polygon([
+                    (16, 43), (21, 22), (31, 9), (66, 9), (79, 20),
+                    (84, 50), (74, 49), (68, 35), (40, 32), (30, 53), (16, 49),
+                ])
+                context.fill(shell, with: .color(Color(red: 0x27 / 255.0, green: 0x25 / 255.0, blue: 0x34 / 255.0)))
+                context.stroke(
+                    shell,
+                    with: .color(Color(red: 0x70 / 255.0, green: 0x6E / 255.0, blue: 0x81 / 255.0)),
+                    lineWidth: 1.6 * scale
+                )
+                let trim = polygon([
+                    (28, 18), (37, 10), (65, 10), (77, 23), (56, 23), (51, 47), (37, 49), (44, 22),
+                ])
+                context.fill(trim, with: .color(accent))
+                fillRect(33, 48, 37, 6, 3, Color(red: 0xA9 / 255.0, green: 0xA6 / 255.0, blue: 0xB5 / 255.0))
+                fillRect(26, 26, 7, 11, 2, Color(red: 0xFF / 255.0, green: 0xF2 / 255.0, blue: 0xCA / 255.0))
+                fillRect(70, 28, 7, 10, 2, Color(red: 0xFF / 255.0, green: 0x6F / 255.0, blue: 0x5F / 255.0))
+
+            case .vescBalanceBoard:
+                drawWheel(50, 48, 23)
+                let deck = polygon([
+                    (3, 39), (23, 45), (77, 45), (97, 39), (97, 47), (75, 54), (25, 54), (3, 47),
+                ])
+                context.fill(deck, with: .color(accent))
+                var fender = Path()
+                fender.move(to: pt(28, 44))
+                fender.addQuadCurve(to: pt(72, 44), control: pt(49, 3))
+                fender.closeSubpath()
+                context.fill(fender, with: .color(Color(red: 0x35 / 255.0, green: 0x34 / 255.0, blue: 0x43 / 255.0)))
+                context.stroke(
+                    fender,
+                    with: .color(Color(red: 0xAA / 255.0, green: 0xA5 / 255.0, blue: 0xBD / 255.0)),
+                    lineWidth: 2 * scale
+                )
+                fillRect(7, 39, 17, 3, 1, Color(red: 0xFF / 255.0, green: 0xF7 / 255.0, blue: 0xCD / 255.0))
+
+            case .electricSkateboard:
+                drawWheel(20, 59, 11)
+                drawWheel(80, 59, 11)
+                var deck = Path()
+                deck.move(to: pt(2, 35))
+                deck.addQuadCurve(to: pt(98, 35), control: pt(50, 54))
+                deck.addLine(to: pt(92, 45))
+                deck.addQuadCurve(to: pt(8, 45), control: pt(50, 58))
+                deck.closeSubpath()
+                context.fill(deck, with: .color(accent))
+                fillRect(28, 48, 44, 7, 2, Color(red: 0x49 / 255.0, green: 0x48 / 255.0, blue: 0x59 / 255.0))
+
+            case .electricScooter:
+                drawWheel(17, 58, 10)
+                drawWheel(83, 58, 10)
+                var outline = polygon([(15, 60), (65, 60), (76, 46), (72, 12), (59, 12)], closed: false)
+                outline.move(to: pt(72, 12))
+                outline.addLine(to: pt(84, 60))
+                context.stroke(
+                    outline,
+                    with: .color(accent),
+                    style: StrokeStyle(lineWidth: 4 * scale, lineCap: .round, lineJoin: .round)
+                )
+
+            case .electricBike, .electricMotorcycle:
+                drawWheel(17, 58, 14)
+                drawWheel(83, 58, 14)
+                var outline = polygon([(18, 57), (35, 31), (48, 57)], closed: true)
+                outline.move(to: pt(35, 31))
+                outline.addLine(to: pt(70, 31))
+                outline.addLine(to: pt(48, 57))
+                outline.move(to: pt(84, 57))
+                outline.addLine(to: pt(65, 16))
+                outline.addLine(to: pt(78, 16))
+                outline.move(to: pt(35, 31))
+                outline.addLine(to: pt(29, 19))
+                outline.move(to: pt(22, 19))
+                outline.addLine(to: pt(38, 19))
+                context.stroke(
+                    outline,
+                    with: .color(accent),
+                    style: StrokeStyle(lineWidth: 4 * scale, lineCap: .round, lineJoin: .round)
+                )
+                if profile == .electricMotorcycle {
+                    let body = polygon([(22, 23), (47, 28), (65, 19), (70, 35), (51, 50), (36, 45)])
+                    context.fill(body, with: .color(accent))
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

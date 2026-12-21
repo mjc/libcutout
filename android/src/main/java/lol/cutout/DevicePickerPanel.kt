@@ -621,9 +621,9 @@ class DevicePickerPanel(
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
-        demoProfileButtons.forEachIndexed { index, spec ->
+        demoProfileButtons.forEach { spec ->
             val label = appContext.getString(spec.labelRes)
-            val demoRow = buildDemoVehicleRow(spec, index, label)
+            val demoRow = buildDemoVehicleRow(spec, label)
             demoSection.addView(
                 demoRow,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -1045,28 +1045,49 @@ class DevicePickerPanel(
             }
         }
 
-    private fun buildDemoVehicleRow(spec: DemoProfileButtonSpec, index: Int, label: String): LinearLayout {
-        val kindText = vehicleKindLabel(spec.vehicleKind)
+    private fun buildDemoVehicleRow(spec: DemoProfileButtonSpec, label: String): LinearLayout {
+        val kindText = appContext.getString(when (spec.vehicleKind) {
+            MobileVehicleKindDto.ELECTRIC_UNICYCLE -> R.string.demo_kind_euc
+            MobileVehicleKindDto.ONEWHEEL -> R.string.demo_kind_onewheel
+            MobileVehicleKindDto.ESKATE -> R.string.demo_kind_skateboard
+            MobileVehicleKindDto.SCOOTER -> R.string.demo_kind_scooter
+            MobileVehicleKindDto.EBIKE -> R.string.demo_kind_ebike
+            MobileVehicleKindDto.EMOTO -> R.string.demo_kind_emoto
+            MobileVehicleKindDto.UNKNOWN -> R.string.demo_kind_euc
+        })
+        val artworkIndex = when (spec.vehicleKind) {
+            MobileVehicleKindDto.ONEWHEEL -> 1
+            MobileVehicleKindDto.ESKATE -> 2
+            MobileVehicleKindDto.SCOOTER -> 4
+            MobileVehicleKindDto.EBIKE -> 5
+            MobileVehicleKindDto.EMOTO -> 6
+            else -> 0
+        }
         return ui.row().apply {
             tag = spec.buttonTag
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = ui.dp(60)
+            minimumHeight = ui.dp(82)
             setPadding(0, ui.dp(10), 0, ui.dp(10))
             background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.CANVAS, radiusDp = 0f)
             HorizonScreenChrome.applyBottomHairline(this)
             isClickable = true
             isFocusable = true
             contentDescription = "$label, $kindText"
-            setOnClickListener { onStartDemo(spec.profile) }
+            setOnClickListener {
+                // The selected profile enters the shared Rust demo session; keep
+                // its picker return destination at the Devices root.
+                navigateTo(PageMode.DEVICES)
+                onStartDemo(spec.profile)
+            }
             accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             addView(
                 GarageVehicleIcon(appContext).apply {
                     kind = horizonVehicleKind(spec.vehicleKind)
-                    accentColor = VEHICLE_ROW_ACCENTS[index % VEHICLE_ROW_ACCENTS.size]
+                    accentColor = VEHICLE_ROW_ACCENTS[artworkIndex % VEHICLE_ROW_ACCENTS.size]
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 },
-                LinearLayout.LayoutParams(ui.dp(52), ui.dp(36)),
+                LinearLayout.LayoutParams(ui.dp(74), ui.dp(61)),
             )
             val labels = ui.column().apply {
                 addView(
@@ -1092,7 +1113,7 @@ class DevicePickerPanel(
             addView(
                 labels,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = ui.dp(8)
+                    marginStart = ui.dp(12)
                     marginEnd = ui.dp(8)
                 },
             )
