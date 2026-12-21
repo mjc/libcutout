@@ -148,9 +148,18 @@ final class RideHorizonParityTests: XCTestCase {
         XCTAssertEqual(status(.caution).visualAlert, .caution)
         XCTAssertEqual(status(.critical).visualAlert, .alarm)
         XCTAssertEqual(status(.caution, stale: true), .stale)
+        let simultaneous = RideHorizonStatusState.resolve(
+            isStale: false, warningTitle: "Power limited", warningSeverity: .caution,
+            headroomPermille: 150, trend: .nearLimit, alarmThresholdPermille: 200)
+        XCTAssertEqual(simultaneous, .alarm(title: "Headroom alarm"))
     }
 
     func testPowerPulseRepeatsWhileSkyKeepsDriftingAcrossTravelerCycles() {
+        for time in [0.0, 0.51, 1.65] {
+            let stationary = HorizonMotion.powerPulse(elapsed: time, reduceMotion: true)
+            XCTAssertEqual(stationary.opacity, 1)
+            XCTAssertEqual(stationary.scale, 1)
+        }
         XCTAssertEqual(HorizonMotion.powerPulse(elapsed: 0).scale, 0.05, accuracy: 0.001)
         XCTAssertEqual(HorizonMotion.powerPulse(elapsed: 0.51).opacity, 1, accuracy: 0.001)
         XCTAssertEqual(HorizonMotion.powerPulse(elapsed: 0.85).scale, 0.525, accuracy: 0.001)
@@ -159,6 +168,32 @@ final class RideHorizonParityTests: XCTestCase {
         XCTAssertEqual(HorizonMotion.alternateEased(7, duration: 14), 0.5, accuracy: 0.001)
         XCTAssertEqual(HorizonMotion.alternateEased(14, duration: 14), 1, accuracy: 0.001)
         XCTAssertEqual(HorizonMotion.alternateEased(28, duration: 14), 0, accuracy: 0.001)
+    }
+
+    func testRenderedRoadShowsTravelAndChargeSparkOnlyWhileActive() throws {
+        func frame(
+            _ time: Double, moving: Bool = false, charging: Bool = false, spark: Bool = false, stale: Bool = false
+        ) throws -> Data {
+            let renderer = ImageRenderer(
+                content: RideHorizonBackdrop(
+                    isStale: stale, animationPhase: time, isMoving: moving, isCharging: charging,
+                    chargeProgressPercent: 68, chargeSparkActive: spark
+                ).frame(width: 390, height: 470)
+            )
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+        // Hold the sky clock fixed so a moving cloud cannot satisfy a road assertion.
+        func roadDiffers(_ a: Data, _ b: Data) -> Bool {
+            zip(a.suffix(130 * 390 * 4), b.suffix(130 * 390 * 4)).contains { abs(Int($0) - Int($1)) > 8 }
+        }
+        XCTAssertTrue(try roadDiffers(frame(3.5, moving: true), frame(3.5)))
+        XCTAssertTrue(try roadDiffers(frame(1.8, charging: true, spark: true), frame(1.8, charging: true)))
+        XCTAssertFalse(try roadDiffers(frame(3.6, charging: true, spark: true), frame(3.6, charging: true)))
+        XCTAssertFalse(
+            try roadDiffers(frame(1.8, charging: true, spark: true, stale: true), frame(3.5, moving: true, stale: true))
+        )
     }
 
     func testHorizonMotionEaseInOutMatchesEndpointsAndSymmetry() {

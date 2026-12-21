@@ -176,10 +176,8 @@ enum RideHorizonStatusState: Equatable {
         trend: MobileHeadroomTrendDto,
         alarmThresholdPermille: UInt16
     ) -> RideHorizonStatusState {
-        if !isStale, warningSeverity == .caution, let warningTitle, !warningTitle.isEmpty {
-            return .deviceCaution(title: warningTitle)
-        }
-        let hasActiveWarning = warningTitle.map { !$0.isEmpty } ?? false
+        let title = warningTitle.flatMap { $0.isEmpty ? nil : $0 }
+        let critical = title != nil && warningSeverity != .caution
         let clampedHeadroom = headroomPermille.map { UInt16(max(0, min(1_000, $0))) }
         let severity = mobileResolveHorizonMarginSeverity(
             input: MobileHorizonMarginInputDto(
@@ -187,20 +185,20 @@ enum RideHorizonStatusState: Equatable {
                 alarmThresholdPermille: alarmThresholdPermille,
                 trend: trend,
                 isStale: isStale,
-                hasActiveWarning: hasActiveWarning
+                hasActiveWarning: critical
             )
         )
+        if severity != .alarm && severity != .stale, let title, warningSeverity == .caution {
+            return .deviceCaution(title: title)
+        }
         switch severity {
         case .healthy:
             return .healthy
         case .caution:
             return .caution
         case .alarm:
-            let title =
-                hasActiveWarning
-                ? (warningTitle ?? pevLocalizedText("ride.cockpit.horizon.headroom_alarm"))
-                : pevLocalizedText("ride.cockpit.horizon.headroom_alarm")
-            return .alarm(title: title)
+            if critical, let title { return .alarm(title: title) }
+            return .alarm(title: pevLocalizedText("ride.cockpit.horizon.headroom_alarm"))
         case .stale:
             return .stale
         case .unavailable:
@@ -686,15 +684,13 @@ struct HorizonPowerFlowInstrument: View {
                                     .frame(width: amount, height: 8)
                                     .position(x: center + direction * amount / 2, y: midY)
 
-                                if !reduceMotion {
-                                    let pulse = HorizonMotion.powerPulse(
-                                        elapsed: timeline.date.timeIntervalSince(pulseStart))
-                                    let pulseWidth = amount * pulse.scale
-                                    Capsule()
-                                        .fill(RideHorizonTheme.instrumentIvory.opacity(pulse.opacity))
-                                        .frame(width: pulseWidth, height: 3)
-                                        .position(x: center + direction * pulseWidth / 2, y: midY)
-                                }
+                                let pulse = HorizonMotion.powerPulse(
+                                    elapsed: timeline.date.timeIntervalSince(pulseStart), reduceMotion: reduceMotion)
+                                let pulseWidth = amount * pulse.scale
+                                Capsule()
+                                    .fill(RideHorizonTheme.instrumentIvory.opacity(pulse.opacity))
+                                    .frame(width: pulseWidth, height: 3)
+                                    .position(x: center + direction * pulseWidth / 2, y: midY)
                             }
 
                             Rectangle()

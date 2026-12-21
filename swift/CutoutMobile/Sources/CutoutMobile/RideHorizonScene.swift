@@ -955,7 +955,8 @@ enum HorizonMotion {
     }
 
     /// The CSS scale spans the whole cycle. Opacity has its own peak at 30%.
-    static func powerPulse(elapsed: TimeInterval) -> (scale: Double, opacity: Double) {
+    static func powerPulse(elapsed: TimeInterval, reduceMotion: Bool = false) -> (scale: Double, opacity: Double) {
+        if reduceMotion { return (1, 1) }
         let phase = positiveMod(max(0, elapsed), 1.7) / 1.7
         let opacity = phase < 0.30 ? easeInOut(phase / 0.30) : 1 - easeInOut((phase - 0.30) / 0.70)
         return (0.05 + 0.95 * easeInOut(phase), opacity)
@@ -1023,6 +1024,26 @@ enum HorizonMotion {
     }
 }
 
+/// A Canvas and a pre-trimmed Path both need an interpolated fraction on every frame.
+struct HorizonChargeProgress<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let percent: Int?
+    @ViewBuilder let content: (Double) -> Content
+
+    var body: some View {
+        let target = Double(max(0, min(100, percent ?? 0))) / 100
+        if reduceMotion || percent == nil {
+            content(target)
+        } else {
+            KeyframeAnimator(initialValue: target, trigger: target) { fraction in
+                content(fraction)
+            } keyframes: { _ in
+                LinearKeyframe(target, duration: 0.45, timingCurve: .easeOut)
+            }
+        }
+    }
+}
+
 /// Deterministic cached seasonal backdrop for the Horizon cockpit face.
 ///
 /// Desaturation uses a single view-level `.saturation(0.18)` pass matching
@@ -1044,8 +1065,9 @@ public struct RideHorizonBackdrop: View, Equatable {
     public var chargeProgressPercent: Int?
     public var chargeSparkActive: Bool
     public var isRestoringColor: Bool
-    @State private var animatedChargeFraction: Double? = nil
-    @State private var colorSaturation: Double = 1.0
+    private enum Signal { case missing, live, restored }
+    private var signal: Signal { isStale ? .missing : isRestoringColor ? .restored : .live }
+    @State private var recoverySequence = 0
 
     public init(
         isStale: Bool = false,
@@ -1080,19 +1102,20 @@ public struct RideHorizonBackdrop: View, Equatable {
 
     @ViewBuilder
     public var body: some View {
-        Group {
+        HorizonChargeProgress(percent: isCharging && !isStale ? chargeProgressPercent : nil) { fraction in
             if reduceMotion {
-                backdropCanvas(phase: 0.0, isReducedMotion: true)
+                backdropCanvas(chargeFraction: fraction, phase: 0.0, isReducedMotion: true)
                     .accessibilityHidden(true)
             } else if isStale {
-                backdropCanvas(phase: 0.0, isReducedMotion: false)
+                backdropCanvas(chargeFraction: fraction, phase: 0.0, isReducedMotion: false)
                     .accessibilityHidden(true)
             } else if let animationPhase {
-                backdropCanvas(phase: animationPhase, isReducedMotion: false)
+                backdropCanvas(chargeFraction: fraction, phase: animationPhase, isReducedMotion: false)
                     .accessibilityHidden(true)
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { timeline in
                     backdropCanvas(
+                        chargeFraction: fraction,
                         phase: timeline.date.timeIntervalSinceReferenceDate,
                         isReducedMotion: false
                     )
@@ -1100,40 +1123,21 @@ public struct RideHorizonBackdrop: View, Equatable {
                 .accessibilityHidden(true)
             }
         }
-        .saturation(isStale ? 0.18 : colorSaturation)
-        .onAppear {
-            animatedChargeFraction = Double(max(0, min(100, chargeProgressPercent ?? 0))) / 100.0
-            colorSaturation = isStale ? 0.18 : 1.0
-        }
-        .onChange(of: chargeProgressPercent) { _, newValue in
-            let next = Double(max(0, min(100, newValue ?? 0))) / 100.0
-            if reduceMotion {
-                animatedChargeFraction = next
-            } else {
-                withAnimation(.easeOut(duration: 0.45)) {
-                    animatedChargeFraction = next
-                }
+        .keyframeAnimator(initialValue: 1.0, trigger: recoverySequence) { content, saturation in
+            content.saturation(isStale ? 0.18 : reduceMotion ? 1.0 : saturation)
+        } keyframes: { _ in
+            KeyframeTrack {
+                MoveKeyframe(0.16)
+                LinearKeyframe(1.0, duration: 0.45, timingCurve: .easeOut)
             }
         }
-        .onChange(of: isStale) { oldStale, newStale in
-            if newStale {
-                colorSaturation = 0.18
-            } else if oldStale || isRestoringColor {
-                colorSaturation = 0.16
-                if reduceMotion {
-                    colorSaturation = 1.0
-                } else {
-                    withAnimation(.easeOut(duration: 0.45)) {
-                        colorSaturation = 1.0
-                    }
-                }
-            } else {
-                colorSaturation = 1.0
-            }
+        .onChange(of: signal, initial: true) { previous, current in
+            guard !reduceMotion, current != .missing else { return }
+            if previous == .missing || current == .restored { recoverySequence &+= 1 }
         }
     }
 
-    private func backdropCanvas(phase: Double, isReducedMotion: Bool) -> some View {
+    private func backdropCanvas(chargeFraction fraction: Double, phase: Double, isReducedMotion: Bool) -> some View {
         Canvas(rendersAsynchronously: false) { context, size in
             guard size.width > 0, size.height > 0 else { return }
 
@@ -1629,8 +1633,6 @@ public struct RideHorizonBackdrop: View, Equatable {
                     with: .color(Color(red: 0x18 / 255.0, green: 0x15 / 255.0, blue: 0x27 / 255.0).opacity(0.65)),
                     style: StrokeStyle(lineWidth: 6 * uniformScale, lineCap: .round, lineJoin: .round)
                 )
-                let targetFraction = Double(max(0, min(100, chargeProgressPercent ?? 0))) / 100.0
-                let fraction = reduceMotion ? targetFraction : (animatedChargeFraction ?? targetFraction)
                 let aquaColor = Color(red: 0x86 / 255.0, green: 0xFF / 255.0, blue: 0xE1 / 255.0)
                 if fraction > 0.001 {
                     let litRoad = geometry.trailGlowPath.trimmedPath(from: 0, to: fraction).applying(ridgeTransform)

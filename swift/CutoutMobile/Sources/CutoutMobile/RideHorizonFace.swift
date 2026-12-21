@@ -2521,11 +2521,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 }
 
 private struct HorizonChargingArcView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let percent: Int
     let trackColor: Color
     let progressColor: Color
-    @State private var animatedFraction: Double? = nil
 
     var body: some View {
         GeometryReader { proxy in
@@ -2551,26 +2549,13 @@ private struct HorizonChargingArcView: View {
                     }
                 }
             }
-            let targetFraction = Double(max(0, min(100, percent))) / 100.0
-            let activeFraction = reduceMotion ? targetFraction : (animatedFraction ?? targetFraction)
-            ZStack {
-                arc.stroke(trackColor, style: StrokeStyle(lineWidth: max(2.5, 4 * scale), lineCap: .round))
-                if activeFraction > 0.001 {
-                    arc.trimmedPath(from: 0, to: activeFraction)
-                        .stroke(progressColor, style: StrokeStyle(lineWidth: max(3, 5 * scale), lineCap: .round))
-                }
-            }
-        }
-        .onAppear {
-            animatedFraction = Double(max(0, min(100, percent))) / 100.0
-        }
-        .onChange(of: percent) { _, newValue in
-            let next = Double(max(0, min(100, newValue))) / 100.0
-            if reduceMotion {
-                animatedFraction = next
-            } else {
-                withAnimation(.easeOut(duration: 0.45)) {
-                    animatedFraction = next
+            HorizonChargeProgress(percent: percent) { fraction in
+                ZStack {
+                    arc.stroke(trackColor, style: StrokeStyle(lineWidth: max(2.5, 4 * scale), lineCap: .round))
+                    if fraction > 0.001 {
+                        arc.trimmedPath(from: 0, to: fraction)
+                            .stroke(progressColor, style: StrokeStyle(lineWidth: max(3, 5 * scale), lineCap: .round))
+                    }
                 }
             }
         }
