@@ -2309,8 +2309,10 @@ final class RideCockpitTests: XCTestCase {
             ),
         ]
 
-        let auditDir = URL(fileURLWithPath: "/Users/mjc/projects/mjc/libcutout/target/parity-audit/ios")
-        let writeFiles = FileManager.default.fileExists(atPath: "/Users/mjc/projects/mjc/libcutout/target/parity-audit")
+        let auditRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../target/parity-audit").standardizedFileURL
+        let auditDir = auditRoot.appendingPathComponent("ios")
+        let writeFiles = FileManager.default.fileExists(atPath: auditRoot.path)
         if writeFiles {
             try FileManager.default.createDirectory(at: auditDir, withIntermediateDirectories: true)
         }
@@ -2339,7 +2341,7 @@ final class RideCockpitTests: XCTestCase {
                 controllerTemperatureObservedAt: sampleAt,
                 controllerTemperatureSource: .reported,
                 controllerTemperatureQuality: .known,
-                pwm: DutyCycle(permille: 1_000 - spec.headroomPermille),
+                pwm: DutyCycle(permille: 1_000 - Int16(spec.headroomPermille)),
                 footpad: spec.footpad,
                 footpadContactObservedAt: spec.footpad?.contactState == nil ? nil : sampleAt,
                 footpadAdc1ObservedAt: spec.footpad?.adc1Milliunits == nil ? nil : sampleAt,
