@@ -54,7 +54,7 @@ open class MusicCompactPlayerTest {
             "Long title and artist should truncate within the compact metadata column"
         }
         val transport = descendants(player).filter { it.tag?.toString()?.startsWith("music.command.") == true }
-        check(transport.map { it.tag.toString() }.toSet() == setOf("music.command.pause", "music.command.next"))
+        check(transport.map { it.tag.toString() }.toSet() == setOf("music.command.pause"))
         val pauseButton = player.findViewWithTag<View>("music.command.pause")
         player.render(presentation.copy(snapshot = presentation.snapshot?.copy(positionMilliseconds = 73_000uL)))
         check(player.findViewWithTag<View>("music.command.pause") === pauseButton) {
@@ -90,7 +90,7 @@ open class MusicCompactPlayerTest {
             state = MobileMusicPlaybackStateDto.UNAVAILABLE,
             capabilities = MobileMusicCapabilitiesDto(previous = false, play = false, pause = false, next = false, openProvider = true),
         ))
-        check(player.findViewWithTag<View>("music.command.open_provider") != null)
+        check(player.findViewWithTag<View>("music.command.open_provider") == null)
         check(player.findViewWithTag<View>("music.command.play")?.visibility != View.VISIBLE)
         player.render(AndroidMusicPresentation(snapshot = presentation().snapshot, listenerAccessGranted = false))
         check(descendants(player).none { it.visibility == View.VISIBLE && it.tag?.toString()?.startsWith("music.command.") == true })
@@ -107,7 +107,7 @@ open class MusicCompactPlayerTest {
     }
 
     @org.junit.Test
-    fun compactVisibilityMatchesSwiftTransientAndStoppedItemRules() {
+    fun compactVisibilityHidesEmptySessionsAndKeepsRecoverableItems() {
         fun state(state: MobileMusicPlaybackStateDto, hasItem: Boolean, canPlay: Boolean = false) = AndroidMusicPresentation(
             snapshot = MobileMusicSnapshotDto(
                 provider = MobileMusicProviderDto.SPOTIFY,
@@ -120,8 +120,8 @@ open class MusicCompactPlayerTest {
                 capabilities = MobileMusicCapabilitiesDto(false, canPlay, false, false, false),
             ),
         )
-        check(state(MobileMusicPlaybackStateDto.PLAYING, false).showsCompactPlayer())
-        check(state(MobileMusicPlaybackStateDto.BUFFERING, false).showsCompactPlayer())
+        check(!state(MobileMusicPlaybackStateDto.PLAYING, false).showsCompactPlayer())
+        check(!state(MobileMusicPlaybackStateDto.BUFFERING, false).showsCompactPlayer())
         check(state(MobileMusicPlaybackStateDto.STALE, true).showsCompactPlayer())
         check(!state(MobileMusicPlaybackStateDto.STALE, false).showsCompactPlayer())
         check(state(MobileMusicPlaybackStateDto.UNAVAILABLE, true, canPlay = true).showsCompactPlayer())
@@ -162,7 +162,7 @@ open class MusicCompactPlayerTest {
                 val value = playing.copy(snapshot = playing.snapshot?.copy(state = state))
                 compact.render(value); expanded.render(value)
                 val middle = if (state == MobileMusicPlaybackStateDto.PAUSED) "play" else "pause"
-                check(visibleCommands(compact) == listOf(middle, "next"))
+                check(visibleCommands(compact) == listOf(middle))
                 check(visibleCommands(expanded) == listOf("previous", middle, "next"))
                 check(compact.findViewWithTag<View>("music.command.next") === compactNext)
                 check(expanded.findViewWithTag<View>("music.command.next") === expandedNext)

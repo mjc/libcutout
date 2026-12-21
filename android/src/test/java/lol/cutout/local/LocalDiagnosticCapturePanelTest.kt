@@ -94,6 +94,9 @@ class LocalDiagnosticCapturePanelTest {
 
         try {
             val row = panel.historyRow(entry)
+            assertEquals(activity.getString(R.string.capture_untitled),
+                findText(row, activity.getString(R.string.capture_untitled)).text)
+
             val review = checkNotNull(row.findViewWithTag<View>("captures.history.interrupted-id.notes"))
             assertTrue(review.isEnabled)
             assertEquals(activity.getString(R.string.capture_review_private_send), (review as android.widget.Button).text)

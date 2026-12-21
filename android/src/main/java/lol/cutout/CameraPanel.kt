@@ -82,26 +82,6 @@ class CameraPanel(
         val recording = currentState.preview?.onboardRecording == MobileCameraOnboardRecordingStateDto.RECORDING
         client.requestRecording(!recording)
     }
-    private val recordingControls = ui.row().apply { visibility = View.GONE }
-    private val recordStartButton = HorizonScreenChrome.buildActionButton(
-        context,
-        ui.label("camera.recording.request_start"),
-        primary = true,
-        tag = "camera.recording.request-start",
-        minHeightDp = 48,
-    ) {
-        client.requestRecording(true)
-    }
-    private val recordStopButton = HorizonScreenChrome.buildActionButton(
-        context,
-        ui.label("camera.recording.request_stop"),
-        primary = false,
-        tag = "camera.recording.request-stop",
-        minHeightDp = 48,
-    ) {
-        client.requestRecording(false)
-    }
-    private val recordingUnavailableLabel = ui.text(ui.label("camera.recording.unavailable"), 14f, color = ui.muted)
     private val recordingStatus = ui.text("", 13f, color = HorizonChromeColors.MUTED_INK)
     private val stillButton = HorizonScreenChrome.buildActionButton(
         context,
@@ -321,16 +301,6 @@ class CameraPanel(
                 bottomMargin = ui.dp(8)
             },
         )
-        recordingControls.addView(
-            recordStartButton,
-            LinearLayout.LayoutParams(0, ui.dp(48), 1f).apply { marginEnd = ui.dp(8) },
-        )
-        recordingControls.addView(
-            recordStopButton,
-            LinearLayout.LayoutParams(0, ui.dp(48), 1f),
-        )
-        recordingControls.addView(recordingUnavailableLabel)
-        captureCard.addView(recordingControls)
         captureCard.addView(recordingStatus)
         captureCard.addView(
             stillButton,
@@ -508,9 +478,7 @@ class CameraPanel(
             )
 
         statusTitle.text = when (state.connection) {
-            CameraConnectionState.NOT_CONFIGURED -> ui.label(
-                if (isLostOrFailed) "camera.connection.not_configured" else "camera.connection.not_configured",
-            )
+            CameraConnectionState.NOT_CONFIGURED -> ui.label("camera.connection.not_configured")
             CameraConnectionState.WIFI_REQUIRED -> ui.label("camera.connection.wifi_required")
             CameraConnectionState.DISCOVERING -> ui.label("camera.connection.discovering")
             CameraConnectionState.CONNECTED -> ui.label("camera.connection.connected")
@@ -591,8 +559,6 @@ class CameraPanel(
             ),
         )
         truthRows.addView(truthRow(context.getString(R.string.camera_truth_phone_downloads), phoneDownloadsSummary()))
-        captureTitle.contentDescription =
-            "${ui.label("camera.truth.title")}, ${ui.label("camera.evidence.firmware")}: ${evidence.firmwareVersion}"
 
         val supportsRecording = evidence.configuration.any { it.commandId.toInt() == 2001 && it.status.toInt() == 0 }
         recordOnCamera.visibility = if (supportsRecording) View.VISIBLE else View.GONE
@@ -604,29 +570,11 @@ class CameraPanel(
         val commandInFlight = state.recordingRequest == CameraRequestState.IN_FLIGHT ||
             state.stillRequest == CameraRequestState.IN_FLIGHT
         recordOnCamera.isEnabled = !commandInFlight
-        // Kept hidden behind the unified recordOnCamera toggle; persistent tagged buttons avoid per-render rebuilds.
-        recordingControls.visibility = View.GONE
-        if (supportsRecording) {
-            recordStartButton.visibility = View.VISIBLE
-            recordStartButton.text = ui.label(
-                if (state.recordingRequest == CameraRequestState.IN_FLIGHT) {
-                    "camera.recording.requesting"
-                } else {
-                    "camera.recording.request_start"
-                },
-            )
-            recordStartButton.isEnabled = !commandInFlight
-            recordStopButton.visibility = View.VISIBLE
-            recordStopButton.isEnabled = !commandInFlight
-            recordingUnavailableLabel.visibility = View.GONE
-            recordingStatus.text = requestLabel(state.recordingRequest, "camera.recording.request_start_sent")
-            recordingStatus.visibility = if (state.recordingRequest == null) View.GONE else View.VISIBLE
-        } else {
-            recordStartButton.visibility = View.GONE
-            recordStopButton.visibility = View.GONE
-            recordingUnavailableLabel.visibility = View.VISIBLE
-            recordingStatus.visibility = View.GONE
-        }
+        recordingStatus.text = listOfNotNull(
+            recordingLabel(state.preview?.onboardRecording),
+            state.recordingRequest?.let { requestLabel(it, "camera.recording.request_start_sent") },
+        ).joinToString(" · ")
+        recordingStatus.visibility = View.VISIBLE
 
         val supportsStill = evidence.configuration.any { it.commandId.toInt() == 1001 && it.status.toInt() == 0 }
         stillButton.visibility = if (supportsStill) View.VISIBLE else View.GONE

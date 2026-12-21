@@ -124,7 +124,7 @@ class LocalLightingPanelTest {
     }
 
     @Test
-    fun readyControlsExposeCompactModesNamedQuickPicksAndPendingFeedback() {
+    fun readyControlsUseOneSearchablePatternPickerWithoutInventedEffectPreview() {
         val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = host.get()
         val client = AndroidMelkLightingClient(activity.applicationContext)
@@ -157,21 +157,29 @@ class LocalLightingPanelTest {
             panel.render(presentation)
             assertNull(panel.findViewWithTag<View>("lighting.page-picker"))
             assertNotNull(panel.findViewWithTag<Switch>("lighting.power"))
-            assertNotNull(panel.findViewWithTag<View>("lighting.sample_strip"))
+            assertNull(panel.findViewWithTag<View>("lighting.sample_strip"))
             assertNull(panel.findViewWithTag<View>("lighting.swatches"))
             assertNotNull(panel.findViewWithTag<View>("lighting.effect.selector"))
+            assertTrue(checkNotNull(panel.findViewWithTag<View>("lighting.effect.selector")).performClick())
+            val patternDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            val patternRoot = checkNotNull(patternDialog.window).decorView
+            val search = checkNotNull(patternRoot.findViewWithTag<android.widget.EditText>("lighting.patterns.search"))
+            val results = checkNotNull(patternRoot.findViewWithTag<android.widget.ListView>("lighting.patterns.list"))
+            search.setText("no matching lighting pattern")
+            assertEquals(0, results.adapter.count)
+            search.setText("")
+            assertTrue(results.adapter.count > 4)
+            patternDialog.cancel()
+
             assertNotNull(panel.findViewWithTag<View>("lighting.mode.selector"))
-            assertNotNull(panel.findViewWithTag<View>("lighting.effect.family"))
+            assertNull(panel.findViewWithTag<View>("lighting.effect.family"))
             listOf(1, 16, 22, 75).forEach { id ->
-                assertNotNull(panel.findViewWithTag<View>("lighting.effect.quick.$id"))
+                assertNull(panel.findViewWithTag<View>("lighting.effect.quick.$id"))
             }
             assertEquals(127, panel.findViewWithTag<SeekBar>("lighting.effect.speed")?.progress)
-            assertEquals(
-                activity.getString(R.string.lighting_preview_unavailable),
-                panel.findViewWithTag<View>("lighting.sample_strip")?.contentDescription,
-            )
+            assertNull(panel.findViewWithTag<View>("lighting.sample_strip"))
             assertNotNull(panel.findViewWithTag<View>("lighting.schedule.row"))
-            assertNotNull(panel.findViewWithTag<View>("lighting.preview_notice"))
+            assertNull(panel.findViewWithTag<View>("lighting.preview_notice"))
             val solid = MobileMelkLightingRestoreStateDto(
                 true, 255u, 138u, 80u, 85u, MobileLightingPlaybackDto.Solid,
             )
@@ -247,10 +255,7 @@ class LocalLightingPanelTest {
             )
             assertEquals(CutoutUi(activity).label("lighting.page.music"),
                 panel.findViewWithTag<TextView>("lighting.mode.current")?.text?.toString())
-            assertEquals(
-                activity.getString(R.string.lighting_preview_unavailable),
-                panel.findViewWithTag<View>("lighting.sample_strip")?.contentDescription,
-            )
+            assertNull(panel.findViewWithTag<View>("lighting.sample_strip"))
             assertTrue(checkNotNull(panel.findViewWithTag<View>("lighting.music.selector")).performClick())
             val musicDialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             assertEquals(8, musicDialog.listView.adapter.count)

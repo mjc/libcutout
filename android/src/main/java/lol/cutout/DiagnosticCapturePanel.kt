@@ -59,7 +59,6 @@ import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchProgressListener
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchReviewListener
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchSourceKindDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
-import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionOriginDto
 import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
@@ -165,6 +164,7 @@ class DiagnosticCapturePanel(
     private var bleState = bluetooth.latestPresentation
     private var disposed = false
     private var batchReview: CaptureSubmissionBatchDialog? = null
+    private val evidenceDrafts = mutableMapOf<uniffi.cutout_mobile_ffi.MobileCaptureSubmissionSourceDto, android.os.Bundle>()
     private var lastRenderStructure: RenderStructureKey? = null
 
     private var screenMode = ScreenMode.HOME
@@ -454,7 +454,7 @@ class DiagnosticCapturePanel(
         }
         body.addView(HorizonScreenChrome.buildSectionLabel(context, if (reportSupport) "Bluetooth capture required" else "Bluetooth capture · Optional"))
         reportAttachedCapture?.let { entry ->
-            body.addView(HorizonScreenChrome.buildFlatRow(context, entry.recording?.advertisedName ?: entry.platformIdentifier,
+            body.addView(HorizonScreenChrome.buildFlatRow(context, entry.recording?.advertisedName?.takeIf(String::isNotBlank) ?: context.getString(R.string.capture_untitled),
                 "${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}",
                 leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
                 trailingText = "Remove", showBottomDivider = true, tag = "reports.capture.remove") {
@@ -646,7 +646,7 @@ class DiagnosticCapturePanel(
         captureState.captures.forEach { entry ->
             body.addView(HorizonScreenChrome.buildFlatRow(
                 context,
-                entry.recording?.advertisedName ?: entry.platformIdentifier,
+                entry.recording?.advertisedName?.takeIf(String::isNotBlank) ?: context.getString(R.string.capture_untitled),
                 "${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}",
                 leadingIcon = CutoutIcon(CutoutSymbol.SIGNAL, HorizonChromeColors.PEACH),
                 showChevron = true,
@@ -690,7 +690,7 @@ class DiagnosticCapturePanel(
             body.addView(ui.space(12))
             body.addView(HorizonScreenChrome.buildCard(context, horizontalPaddingDp = 14, verticalPaddingDp = 12).apply {
                 addView(ui.text("Bluetooth capture · PEVCAP", 13f, true, HorizonChromeColors.PEACH))
-                addView(ui.text("${entry.recording?.advertisedName ?: entry.platformIdentifier} · ${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", 13f, color = HorizonChromeColors.MUTED_INK))
+                addView(ui.text("${entry.recording?.advertisedName?.takeIf(String::isNotBlank) ?: context.getString(R.string.capture_untitled)} · ${entry.eventCount} notifications · ${Formatter.formatShortFileSize(context, entry.storedBytes.toLong())}", 13f, color = HorizonChromeColors.MUTED_INK))
             })
         }
         body.addView(ui.space(12))
@@ -714,7 +714,11 @@ class DiagnosticCapturePanel(
                         onStatusChanged = {
                             bluetooth.diagnostics.refreshHistory()
                         },
-                    ).show()
+                        onDismissedDraft = { draft -> evidenceDrafts[entry.submission.source] = draft },
+                    ).apply {
+                        restoreDraftState(evidenceDrafts[entry.submission.source])
+                        show()
+                    }
                 } else {
                     bluetooth.diagnostics.export(entry.liveCaptureId) { result ->
                         result.onSuccess { file ->
@@ -1511,7 +1515,7 @@ class DiagnosticCapturePanel(
             )
             addView(
                 ui.column().apply {
-                    addView(ui.text(entry.recording?.advertisedName ?: entry.platformIdentifier, 16f, true, HorizonChromeColors.INK))
+                    addView(ui.text(entry.recording?.advertisedName?.takeIf(String::isNotBlank) ?: context.getString(R.string.capture_untitled), 16f, true, HorizonChromeColors.INK))
                     addView(
                         ui.text(
                             "$formattedDate · ${entry.eventCount} events · $sizeText",
@@ -1585,7 +1589,11 @@ class DiagnosticCapturePanel(
                         onStatusChanged = {
                             bluetooth.diagnostics.refreshHistory()
                         },
-                    ).show()
+                        onDismissedDraft = { draft -> evidenceDrafts[entry.submission.source] = draft },
+                    ).apply {
+                        restoreDraftState(evidenceDrafts[entry.submission.source])
+                        show()
+                    }
                 }.apply { textSize = 14f },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = ui.dp(8)

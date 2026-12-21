@@ -4,7 +4,6 @@ import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
@@ -18,7 +17,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import uniffi.cutout_mobile_ffi.CaptureSubmissionClientHandle
@@ -75,6 +73,7 @@ internal class CaptureEvidenceDialog(
     private val onReceiptConfirmed: () -> Unit = {},
     private val onStatusChanged: () -> Unit = {},
     private val testOperations: TestOperations? = null,
+    private val onDismissedDraft: (Bundle) -> Unit = {},
 ) {
     internal class TestOperations(
         val load: () -> Pair<MobileCaptureSubmissionStatusDto?, MobileCaptureEvidenceDto>,
@@ -288,6 +287,7 @@ internal class CaptureEvidenceDialog(
             .create()
         currentDialog = dialog
         dialog.setOnDismissListener {
+            onDismissedDraft(saveDraftState())
             dismissed = true
             confirmationDialog?.dismiss()
             confirmationDialog = null

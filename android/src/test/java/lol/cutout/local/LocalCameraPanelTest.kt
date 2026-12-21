@@ -64,6 +64,9 @@ class LocalCameraPanelTest : CameraPanelTest() {
             )
             assertEquals(View.VISIBLE, panel.findViewWithTag<View>("camera.preview.lost_banner")?.visibility)
             assertNotNull(panel.findViewWithTag<Button>("camera.preview.reconnect"))
+            assertEquals("Stop camera recording", panel.findViewWithTag<Button>("camera.recording.mockup-action")?.text)
+            assertTrue(panel.findViewWithTag<View>("camera.recording.request-start") == null)
+            assertTrue(panel.findViewWithTag<View>("camera.recording.request-stop") == null)
 
             panel.render(
                 CameraPanelState(

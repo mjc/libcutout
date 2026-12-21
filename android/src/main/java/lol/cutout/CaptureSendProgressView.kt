@@ -100,15 +100,16 @@ internal class CaptureSendProgressView(context: Context) : LinearLayout(context)
         visibility = View.VISIBLE
         val fraction = if (value.totalBytes == 0uL) 0.0 else
             value.bytesSent.toDouble() / value.totalBytes.toDouble()
-        val percent = (fraction * 100).toInt()
+        val percent = (fraction * 100).toInt().coerceIn(0, 100)
         val verifying = value.phase == MobileCaptureSubmissionProgressPhaseDto.VERIFYING_RECEIPT
         bar.isIndeterminate = false
-        bar.progress = (fraction * bar.max).toInt()
+        bar.progress = (fraction * bar.max).toInt().coerceIn(0, bar.max)
         label.text = if (verifying) "Verifying receipt…" else "Sending · $percent%"
         label.setTextColor(if (verifying) HorizonChromeColors.MINT else HorizonChromeColors.PEACH)
         bytes.text = "${value.bytesSent} / ${value.totalBytes} bytes"
         receiptSpinner.visibility = if (verifying) View.VISIBLE else View.GONE
-        bar.contentDescription = "${label.text} · ${bytes.text}"
+        bar.contentDescription = label.text
+        bytes.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     fun clear() {

@@ -200,11 +200,13 @@ class LocalCaptureEvidenceDialogTest {
             screenshotLimit = 4u,
             screenshotLimitBytes = 5uL * 1_024uL * 1_024uL,
         )
+        var dismissedDraft: android.os.Bundle? = null
         val dialog = CaptureEvidenceDialog(
             context = activity,
             charging = (activity.application as CutoutApplication).charging,
             source = MobileCaptureSubmissionSourceDto.LiveCapture("live-id"),
             pickImages = null,
+            onDismissedDraft = { dismissedDraft = it },
             testOperations = CaptureEvidenceDialog.TestOperations(
                 load = { null to evidence },
                 prepare = { error("not used") },
@@ -222,8 +224,8 @@ class LocalCaptureEvidenceDialogTest {
                 activity.getString(R.string.capture_evidence_note_too_long, 10),
                 (find(dialog.currentDialog, "captures.send.error") as TextView).text.toString(),
             )
-            val savedDraft = dialog.saveDraftState()
             dialog.currentDialog?.dismiss()
+            val savedDraft = checkNotNull(dismissedDraft)
 
             val recreated = CaptureEvidenceDialog(
                 context = activity,

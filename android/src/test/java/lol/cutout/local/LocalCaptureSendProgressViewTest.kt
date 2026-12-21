@@ -45,7 +45,8 @@ class LocalCaptureSendProgressViewTest {
             assertEquals(2500, bar.progress)
             assertEquals("Sending · 25%", label.text.toString())
             assertEquals("256 / 1024 bytes", bytes.text.toString())
-            assertEquals("Sending · 25% · 256 / 1024 bytes", bar.contentDescription)
+            assertEquals("Sending · 25%", bar.contentDescription)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, bytes.importantForAccessibility)
             assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, label.accessibilityLiveRegion)
             NativeSurfaceCapture.save(view, "capture-send-progress-dark")
 

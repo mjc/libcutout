@@ -91,18 +91,15 @@ open class CameraPanelTest {
                 check(panel.findViewWithTag<Button>("camera.connect")?.visibility == View.GONE) {
                     "A connected session must not offer the initial evidence-read action again"
                 }
-                check(panel.findViewWithTag<Button>("camera.recording.request-start")?.isEnabled == false)
-                check(panel.findViewWithTag<Button>("camera.recording.request-stop")?.isEnabled == false)
+                check(panel.findViewWithTag<Button>("camera.recording.mockup-action")?.isEnabled == false)
                 check(panel.findViewWithTag<Button>("camera.still.request")?.isEnabled == false)
 
                 panel.render(panelState(evidence, CameraRequestState.ACKNOWLEDGED, CameraRequestState.IN_FLIGHT))
-                check(panel.findViewWithTag<Button>("camera.recording.request-start")?.isEnabled == false)
-                check(panel.findViewWithTag<Button>("camera.recording.request-stop")?.isEnabled == false)
+                check(panel.findViewWithTag<Button>("camera.recording.mockup-action")?.isEnabled == false)
                 check(panel.findViewWithTag<Button>("camera.still.request")?.isEnabled == false)
 
                 panel.render(panelState(evidence, null, null))
-                check(panel.findViewWithTag<Button>("camera.recording.request-start")?.isEnabled == true)
-                check(panel.findViewWithTag<Button>("camera.recording.request-stop")?.isEnabled == true)
+                check(panel.findViewWithTag<Button>("camera.recording.mockup-action")?.isEnabled == true)
                 check(panel.findViewWithTag<Button>("camera.still.request")?.isEnabled == true)
             }
         } finally {

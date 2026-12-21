@@ -1,6 +1,5 @@
 package lol.cutout
 
-import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.app.TimePickerDialog
 import android.content.Context
@@ -9,15 +8,16 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.ArrayAdapter
+import android.widget.ListView
 import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.LinearInterpolator
-import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -38,7 +38,6 @@ import uniffi.cutout_mobile_ffi.mobileMelkCommandStatus
 import uniffi.cutout_mobile_ffi.mobileMelkMusicEffects
 import java.util.Calendar
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -418,7 +417,7 @@ class LightingPanel(
         val guidanceText = if (value.permissionMissing) {
             context.getString(R.string.lighting_bluetooth_permission)
         } else {
-            context.getString(R.string.lighting_pair_guidance)
+            if (value.pairedIdentifier == null) "Power on your lights and keep them close to the phone." else "Your lights are disconnected. Reconnect to change them."
         }
         guidanceCard.addView(HorizonScreenChrome.buildInfoBox(context, guidanceText))
         value.error?.let { errorMessage ->
@@ -534,11 +533,6 @@ class LightingPanel(
         val state = value.requested ?: value.confirmed ?: defaultReadyState()
         val confirmed = value.confirmed
         val commandStatus = mobileMelkCommandStatus(value.snapshot.commandStatus)
-        val anyPending = commandStatus == MobileMelkLightingCommandStatusDto.REQUESTED ||
-            commandStatus == MobileMelkLightingCommandStatusDto.UNCONFIRMED ||
-            confirmed == null ||
-            confirmed != state
-
         val mainCard = card()
         val powerPending = isFieldPending(commandStatus, confirmed) { it.powerOn == state.powerOn }
         mainCard.addView(powerControl(state, powerPending))
@@ -548,53 +542,19 @@ class LightingPanel(
         val mode = selectedMode ?: modeFor(state.playback)
         val solidPlayback = mode == LightingMode.COLOR &&
             (state.playback == null || state.playback == MobileLightingPlaybackDto.Solid)
-        val effectTempoMs = when (mode) {
-            LightingMode.MUSIC -> 680L
-            LightingMode.EFFECTS -> {
-                val speed = (state.playback as? MobileLightingPlaybackDto.Effect)?.speed?.toInt() ?: 127
-                (1800L - (1560L * (255 - speed) / 255L)).coerceAtLeast(240L)
-            }
-            LightingMode.COLOR -> 1000L
-        }
-
-        mainCard.addView(
-            ColorStripSampleView(
-                context = context,
-                red = if (solidPlayback) state.red.toInt() else NEUTRAL_PREVIEW_CHANNEL,
-                green = if (solidPlayback) state.green.toInt() else NEUTRAL_PREVIEW_CHANNEL,
-                blue = if (solidPlayback) state.blue.toInt() else NEUTRAL_PREVIEW_CHANNEL,
-                powerOn = state.powerOn,
-                solidMode = mode == LightingMode.COLOR,
-                brightness = state.brightness.toInt(),
-                tempoMs = effectTempoMs,
+        // Only a solid RGB value describes an observed/requested color. Effects and
+        // controller music do not provide frames from which to invent a preview.
+        if (solidPlayback) {
+            mainCard.addView(ColorStripSampleView(
+                context, state.red.toInt(), state.green.toInt(), state.blue.toInt(),
+                state.powerOn, state.brightness.toInt(),
             ).apply {
                 tag = "lighting.sample_strip"
-                contentDescription = if (solidPlayback) {
-                    context.getString(R.string.lighting_sample_strip_description)
-                } else {
-                    context.getString(R.string.lighting_preview_unavailable)
-                }
+                contentDescription = context.getString(R.string.lighting_sample_strip_description)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(84))
-            },
-        )
-        if (mode != LightingMode.COLOR) {
-            mainCard.addView(
-                ui.text(
-                    if (mode == LightingMode.MUSIC) {
-                        "Controller microphone · Sample rhythm"
-                    } else {
-                        "Tempo preview · The strip sets the colors"
-                    },
-                    12f,
-                    color = HorizonChromeColors.MUTED_INK,
-                ).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(0, ui.dp(6), 0, 0)
-                },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
+            })
+            mainCard.addView(ui.space(18))
         }
-        mainCard.addView(ui.space(18))
 
         val effectPending = isFieldPending(commandStatus, confirmed) { it.playback == state.playback }
         mainCard.addView(modePicker(mode, effectPending))
@@ -644,31 +604,6 @@ class LightingPanel(
 
         mainCard.addView(ui.space(14))
         renderScheduleRow(mainCard, commandStatus)
-
-        if (anyPending) {
-            mainCard.addView(ui.space(12))
-            mainCard.addView(
-                HorizonScreenChrome.buildCard(
-                    context,
-                    horizontalPaddingDp = 12,
-                    verticalPaddingDp = 10,
-                    tag = "lighting.preview_notice",
-                ).apply {
-                    val notice = if (commandStatus == MobileMelkLightingCommandStatusDto.UNCONFIRMED) {
-                        context.getString(R.string.lighting_unconfirmed_note)
-                    } else {
-                        context.getString(R.string.lighting_preview_only_note)
-                    }
-                    addView(ui.text(notice, 13f, color = ui.muted))
-                },
-            )
-        } else {
-            mainCard.addView(ui.space(10))
-            mainCard.addView(
-                ui.text(context.getString(R.string.lighting_confirmed_status), 13f, color = HorizonChromeColors.MUTED_INK)
-                    .apply { tag = "lighting.confirmed_notice" },
-            )
-        }
 
         value.error?.let { err ->
             mainCard.addView(ui.space(8))
@@ -734,48 +669,8 @@ class LightingPanel(
             addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
             isClickable = true
             isFocusable = true
-            setOnClickListener { showPatternPicker(state, patterns, activePattern?.group) }
+            setOnClickListener { showPatternPicker(state, patterns) }
         })
-        parent.addView(ui.space(8))
-        parent.addView(ui.row().apply {
-            tag = "lighting.effect.family"
-            minimumHeight = ui.dp(44)
-            addView(ui.text(context.getString(R.string.lighting_effect_family), 14f, true),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(ui.text(activePattern?.group?.let(::familyLabel) ?: context.getString(R.string.lighting_all_patterns), 14f, color = HorizonChromeColors.PEACH))
-            addView(ui.icon(CutoutSymbol.CHEVRON, ui.muted, 16))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { showPatternFamilyPicker(state, patterns, activePattern?.group) }
-        })
-
-        val quickPicks = listOf(1, 16, 22, 75).mapNotNull { id -> patterns.firstOrNull { it.id.toInt() == id } }
-        if (quickPicks.isNotEmpty()) {
-            parent.addView(ui.space(10))
-            parent.addView(ui.text(context.getString(R.string.lighting_quick_picks), 13f, true, color = ui.muted))
-            parent.addView(ui.space(4))
-            val quickRow = ui.row().apply { tag = "lighting.effect.quick-picks" }
-            quickPicks.forEachIndexed { index, pattern ->
-                if (index > 0) quickRow.addView(View(context), LinearLayout.LayoutParams(ui.dp(6), 1))
-                quickRow.addView(ui.text(pattern.name, 13f, true, color = HorizonChromeColors.PEACH).apply {
-                    tag = "lighting.effect.quick.${pattern.id}"
-                    HorizonScreenChrome.applyChipStyle(this)
-                    minHeight = ui.dp(44)
-                    isClickable = true
-                    isFocusable = true
-                    accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate(activePattern?.id == pattern.id)
-                    setOnClickListener {
-                        selectedMode = LightingMode.EFFECTS
-                        client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, playback?.speed ?: 0u))
-                    }
-                })
-            }
-            parent.addView(HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(quickRow)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-
         if (playback != null) {
             parent.addView(ui.space(8))
             parent.addView(ui.text(ui.label("lighting.effect.speed"), 14f, true))
@@ -801,46 +696,52 @@ class LightingPanel(
         }
     }
 
-    private fun showPatternFamilyPicker(
-        state: MobileMelkLightingRestoreStateDto,
-        patterns: List<MobileMelkLightingPatternDto>,
-        selectedFamily: String?,
-    ) {
-        val families = patterns.map(MobileMelkLightingPatternDto::group).distinct()
-        HorizonScreenChrome.showStyledDialog(
-            context,
-            AlertDialog.Builder(context)
-                .setTitle(context.getString(R.string.lighting_effect_family))
-                .setSingleChoiceItems(families.map(::familyLabel).toTypedArray(), families.indexOf(selectedFamily)) { dialog, which ->
-                    dialog.dismiss()
-                    showPatternPicker(state, patterns, families[which])
-                }
-                .setNegativeButton(android.R.string.cancel, null),
-        )
-    }
-
     private fun showPatternPicker(
         state: MobileMelkLightingRestoreStateDto,
         patterns: List<MobileMelkLightingPatternDto>,
-        family: String?,
     ) {
-        val choices = patterns.filter { family == null || it.group == family }
         val speed = (state.playback as? MobileLightingPlaybackDto.Effect)?.speed ?: 0u
-        HorizonScreenChrome.showStyledDialog(
+        val search = HorizonScreenChrome.buildInputField(context, "Search patterns", tag = "lighting.patterns.search")
+        val list = ListView(context).apply { tag = "lighting.patterns.list" }
+        val choices = patterns.toMutableList()
+        val adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, choices.map { it.name }.toMutableList()) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getView(position, convertView, parent).apply {
+                    (this as? TextView)?.setTextColor(HorizonChromeColors.INK)
+                }
+        }
+        list.adapter = adapter
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val query = s?.toString()?.trim().orEmpty()
+                choices.clear()
+                choices.addAll(patterns.filter { it.name.contains(query, ignoreCase = true) || it.group.contains(query, ignoreCase = true) })
+                adapter.clear()
+                adapter.addAll(choices.map { it.name })
+                adapter.notifyDataSetChanged()
+            }
+        })
+        val content = ui.column().apply {
+            setPadding(ui.dp(16), 0, ui.dp(16), 0)
+            addView(search)
+            addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(320)))
+        }
+        val dialog = HorizonScreenChrome.showStyledDialog(
             context,
             AlertDialog.Builder(context)
-                .setTitle(family?.let(::familyLabel) ?: ui.label("lighting.patterns"))
-                .setItems(choices.map { it.name }.toTypedArray()) { _, index ->
-                    selectedMode = LightingMode.EFFECTS
-                    client.applyPlayback(MobileLightingPlaybackDto.Effect(choices[index].id, speed))
-                }
+                .setTitle(ui.label("lighting.patterns"))
+                .setView(content)
                 .setNegativeButton(android.R.string.cancel, null),
         )
+        list.setOnItemClickListener { _, _, index, _ ->
+            val pattern = choices.getOrNull(index) ?: return@setOnItemClickListener
+            selectedMode = LightingMode.EFFECTS
+            client.applyPlayback(MobileLightingPlaybackDto.Effect(pattern.id, speed))
+            dialog.dismiss()
+        }
     }
-
-    private fun familyLabel(name: String): String = ui.label(
-        "lighting.effect.group.${name.lowercase(Locale.ROOT).replace(' ', '_')}",
-    )
 
     private fun renderMusic(parent: LinearLayout, state: MobileMelkLightingRestoreStateDto, pending: Boolean) {
         val playback = state.playback as? MobileLightingPlaybackDto.Music
@@ -916,6 +817,7 @@ class LightingPanel(
             color = if (pending) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK,
         ).apply {
             tag = tagValue
+            visibility = if (pending) View.VISIBLE else View.GONE
             setPadding(ui.dp(8), 0, ui.dp(8), 0)
         }
 
@@ -1318,7 +1220,7 @@ class LightingPanel(
                 context,
                 AlertDialog.Builder(context)
                     .setTitle(ui.label("lighting.pairing.nearby_title"))
-                    .setMessage(context.getString(R.string.lighting_pair_guidance))
+                    .setMessage(if (value.pairedIdentifier == null) "Power on your lights and keep them close to the phone." else "Your lights are disconnected. Reconnect to change them.")
                     .setPositiveButton(ui.label("lighting.choose_accessory")) { _, _ -> runWithBluetooth { client.resume() } }
                     .setNegativeButton(android.R.string.cancel, null),
             )
@@ -1454,8 +1356,6 @@ class LightingPanel(
             ColorSwatch("white", R.string.lighting_swatch_white, 255, 255, 255),
         )
 
-        const val NEUTRAL_PREVIEW_CHANNEL = 128
-
         val WEEKDAY_BITS = listOf(
             R.string.lighting_day_mon to 1,
             R.string.lighting_day_tue to 2,
@@ -1468,48 +1368,21 @@ class LightingPanel(
     }
 }
 
-/** Illustrative LED strip: dual glowing sine strands for solid color or equalizer meters for effects/music. */
+/** Displays only the selected solid RGB color. */
 private class ColorStripSampleView(
     context: Context,
     private val red: Int,
     private val green: Int,
     private val blue: Int,
     private val powerOn: Boolean,
-    private val solidMode: Boolean = true,
-    private val brightness: Int = 100,
-    private val tempoMs: Long = 1000L,
+    private val brightness: Int,
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val backgroundRect = RectF()
-    private val barRect = RectF()
     private val sampleColors = intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT)
     private var radialGradient: android.graphics.RadialGradient? = null
     private var gradientWidth = 0f
     private var gradientHeight = 0f
-    private var phase = 0f
-    private var animator: ValueAnimator? = null
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        if (!solidMode && powerOn && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            animator = ValueAnimator.ofFloat(0f, (2.0 * PI).toFloat()).apply {
-                duration = tempoMs.coerceAtLeast(240L)
-                repeatCount = ValueAnimator.INFINITE
-                interpolator = LinearInterpolator()
-                addUpdateListener {
-                    phase = it.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        animator?.cancel()
-        animator = null
-        super.onDetachedFromWindow()
-    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -1517,35 +1390,7 @@ private class ColorStripSampleView(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         val density = resources.displayMetrics.density
-        val outputFactor = if (powerOn) (brightness.coerceIn(0, 100) / 100f) else 0f
-
-        if (!solidMode) {
-            val count = 30
-            val padX = 8f * density
-            val usableW = (w - padX * 2f).coerceAtLeast(1f)
-            val step = usableW / (count - 1).coerceAtLeast(1)
-            val barWidth = 4f * density
-            val radius = 2f * density
-            paint.shader = null
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(0xAA, 0xA6, 0xB2)
-            paint.alpha = (outputFactor * 255f).toInt()
-            for (index in 0 until count) {
-                val base = (11f + 38f * sin(index * 0.33).let { it * it }.toFloat()) * density * 0.9f
-                val pulse = if (powerOn && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    0.55f + 0.45f * sin(phase + index * 0.55f)
-                } else {
-                    1f
-                }
-                val barHeight = (base * pulse).coerceAtMost(h * 0.85f)
-                val cx = padX + index * step
-                barRect.set(cx - barWidth * 0.5f, (h - barHeight) * 0.5f, cx + barWidth * 0.5f, (h + barHeight) * 0.5f)
-                canvas.drawRoundRect(barRect, radius, radius, paint)
-            }
-            paint.alpha = 255
-            return
-        }
-
+        val outputFactor = if (powerOn) brightness.coerceIn(0, 100) / 100f else 0f
         backgroundRect.set(0f, 0f, w, h)
         paint.color = Color.rgb(22, 18, 28)
         paint.style = Paint.Style.FILL

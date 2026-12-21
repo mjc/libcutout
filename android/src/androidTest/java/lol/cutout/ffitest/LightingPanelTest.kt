@@ -191,10 +191,10 @@ open class LightingPanelTest {
                     check(panel.findViewWithTag<View>("lighting.effect.selector") != null) {
                         "Effect controls must appear when the requested playback is an effect"
                     }
-                    check(panel.findViewWithTag<View>("lighting.effect.quick.1") != null)
-                    check(panel.findViewWithTag<View>("lighting.effect.quick.16") != null)
-                    check(panel.findViewWithTag<View>("lighting.effect.quick.22") != null)
-                    check(panel.findViewWithTag<View>("lighting.effect.quick.75") != null)
+                    check(panel.findViewWithTag<View>("lighting.effect.quick.1") == null)
+                    check(panel.findViewWithTag<View>("lighting.effect.quick.16") == null)
+                    check(panel.findViewWithTag<View>("lighting.effect.quick.22") == null)
+                    check(panel.findViewWithTag<View>("lighting.effect.quick.75") == null)
                     check(panel.findViewWithTag<View>("lighting.effect.speed") != null)
 
                     panel.render(snapshot.copy(alias = "Updated accessory"))

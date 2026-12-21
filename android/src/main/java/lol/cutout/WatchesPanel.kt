@@ -86,7 +86,7 @@ internal class WatchesPanel(
     subtitle = context.getString(R.string.watches_android_subtitle),
     bodyTopPaddingDp = 6,
 ) {
-    private enum class WatchState { NOT_CONNECTED, CONNECTED, ERROR }
+    private enum class WatchState { NOT_CONNECTED, CONNECTED }
 
     private data class WatchCompanionRow(
         val status: TextView,
@@ -256,7 +256,6 @@ internal class WatchesPanel(
                 wearState = if (connected) WatchState.CONNECTED else WatchState.NOT_CONNECTED
                 wearErrorMessage = null
             }.onFailure { error ->
-                wearState = WatchState.ERROR
                 wearErrorMessage = error.message?.takeIf(String::isNotBlank)
                     ?: context.getString(R.string.watches_check_failed)
             }
@@ -275,7 +274,6 @@ internal class WatchesPanel(
                 garminState = if (connected) WatchState.CONNECTED else WatchState.NOT_CONNECTED
                 garminErrorMessage = null
             }.onFailure { error ->
-                garminState = WatchState.ERROR
                 garminErrorMessage = error.message?.takeIf(String::isNotBlank)
                     ?: context.getString(R.string.watches_check_failed)
             }
@@ -311,14 +309,12 @@ internal class WatchesPanel(
         val statusRes = when (state) {
             WatchState.CONNECTED -> R.string.connected
             WatchState.NOT_CONNECTED -> R.string.watches_not_connected
-            WatchState.ERROR -> R.string.watches_check_failed
         }
         views.status.setText(statusRes)
         views.status.setTextColor(
             when (state) {
                 WatchState.CONNECTED -> HorizonChromeColors.MINT
                 WatchState.NOT_CONNECTED -> HorizonChromeColors.PEACH
-                WatchState.ERROR -> HorizonTokens.CORAL
             },
         )
         views.checking.visibility = if (checking) View.VISIBLE else View.GONE

@@ -19,10 +19,12 @@ import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.musicPlaybackTitleKey
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 
-/** Swift keeps a compact row for a live/transient session, or for a stopped item. */
+/** Show a compact player only when there is an item to display. */
 internal fun AndroidMusicPresentation.showsCompactPlayer(): Boolean {
-    val state = snapshot?.state ?: MobileMusicPlaybackStateDto.UNAVAILABLE
-    val hasItem = snapshot?.item != null
+    val current = snapshot ?: return false
+    val hasItem = current.item != null
+    if (!hasItem) return false
+    val state = current.state
     return when (state) {
         MobileMusicPlaybackStateDto.PLAYING,
         MobileMusicPlaybackStateDto.PAUSED,
@@ -173,7 +175,8 @@ class MusicCompactPlayer(
         contentLink.setOnClickListener {
             spotifyUrl?.let(::openExternalLink)
         }
-        val visibleCommands = state.availableCommands(includePrevious = false, includeOpenProvider = true).toSet()
+        val visibleCommands = state.availableCommands(includePrevious = false, includeOpenProvider = false)
+            .filter { it == MobileMusicCommandDto.PLAY || it == MobileMusicCommandDto.PAUSE }.toSet()
         val symbols = mapOf(
             MobileMusicCommandDto.PLAY to "▶",
             MobileMusicCommandDto.PAUSE to "Ⅱ",
