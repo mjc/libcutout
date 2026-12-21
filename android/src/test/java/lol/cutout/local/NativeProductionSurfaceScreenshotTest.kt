@@ -348,7 +348,7 @@ class NativeProductionSurfaceScreenshotTest {
             val activity = controller.get()
             try {
                 val context = configuredContext(app, dark)
-                val panel = DevicePickerPanel(context, {}, {}, {}, {})
+                val panel = DevicePickerPanel(context, {}, {}, {})
                 panel.render(BlePresentation(devices = devices), permitted = true, enabled = true, hasScanned = true)
                 activity.setContentView(panel)
                 controller.visible()

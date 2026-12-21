@@ -26,7 +26,7 @@ open class DevicePickerPanelTest {
         var settings = 0
         lateinit var panel: DevicePickerPanel
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            panel = DevicePickerPanel(context, { scans++ }, { settings++ }, {}, {})
+            panel = DevicePickerPanel(context, { scans++ }, { settings++ }, {})
             panel.render(BlePresentation(), permitted = false, enabled = false, hasScanned = false)
 
             check(tagged<Button>(panel, "picker_recovery_primary").performClick())
@@ -50,7 +50,7 @@ open class DevicePickerPanelTest {
         ))
         lateinit var panel: DevicePickerPanel
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            panel = DevicePickerPanel(context, {}, {}, {}, {})
+            panel = DevicePickerPanel(context, {}, {}, {})
             panel.render(first, permitted = true, enabled = true, hasScanned = true)
             val nordicRow = tagged<View>(panel, "picker_row:nordic-device")
             val ffe0Row = tagged<View>(panel, "picker_row:ffe0-device")
@@ -73,7 +73,7 @@ open class DevicePickerPanelTest {
         val nearby = nearby(candidate, -54)
         lateinit var panel: DevicePickerPanel
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            panel = DevicePickerPanel(context, {}, {}, {}, {})
+            panel = DevicePickerPanel(context, {}, {}, {})
             panel.render(BlePresentation(devices = listOf(nearby)), permitted = true, enabled = true, hasScanned = true)
 
             val card = tagged<View>(panel, "picker_row:device-internal-id")
@@ -102,7 +102,7 @@ open class DevicePickerPanelTest {
         }
         lateinit var panel: DevicePickerPanel
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            panel = DevicePickerPanel(context, {}, {}, {}, {})
+            panel = DevicePickerPanel(context, {}, {}, {})
             panel.render(replay.copy(phase = NativePhase.IDENTIFYING), permitted = true, enabled = true, hasScanned = true)
             check(tagged<ProgressBar>(panel, "picker_spinner").visibility == View.GONE) {
                 "Verified connection remained in a connecting state after native phase lagged"
