@@ -1479,6 +1479,11 @@ final class CutoutAppModel {
         }
         _ = rideEfficiencyTracker.observeHorizon(
             input: horizonPowerFlowInput(telemetry: telemetry, now: snapshotAt),
+            scope: MobileRideEfficiencyScopeDto(
+                attempt: device.deviceSessionSnapshot?.connection.token,
+                vehicleKind: currentCockpitVehicleKind,
+                packRevision: batterySetupPackRevision
+            ),
             chargeMode: telemetry.chargeMode?.mobileValue,
             batteryPercent: batteryReading.map { UInt8(clamping: $0.percent) },
             packCapacityWh: telemetry.packCapacityWh,

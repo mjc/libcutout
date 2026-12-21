@@ -288,7 +288,17 @@ pub struct RideEfficiencyTracker {
     window: VecDeque<MovingSecond>,
     previous: Option<EfficiencySample>,
     last_known_capacity_wh: Option<u32>,
-    paused: bool,
+    sampling: EfficiencySampling,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum EfficiencySampling {
+    #[default]
+    Tracking,
+    /// A fresh session with no usable power can retain completed consumption only.
+    HoldConsumption,
+    /// Missing or expired motion evidence withholds all readings.
+    Stale,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -329,7 +339,7 @@ impl RideEfficiencyTracker {
             window: VecDeque::new(),
             previous: None,
             last_known_capacity_wh: None,
-            paused: false,
+            sampling: EfficiencySampling::Tracking,
         }
     }
 
@@ -340,7 +350,7 @@ impl RideEfficiencyTracker {
 
     /// Withholds readings and prevents integration across a charging or missing-data interval.
     pub fn pause(&mut self) {
-        self.paused = true;
+        self.sampling = EfficiencySampling::Stale;
     }
 
     /// Use the same measured pack power for the flow rail and rolling consumption.
@@ -354,10 +364,21 @@ impl RideEfficiencyTracker {
         capacity_wh: Option<u32>,
     ) -> HorizonPowerFlowProjection {
         let flow = project_horizon_power_flow(input);
-        if let Some((at, power, speed)) = efficiency_observation(input, flow, charge_mode) {
-            self.record_sample_with_battery(at, power, speed, battery, capacity_wh);
-        } else {
+        if !ride_observation_is_fresh(input.speed_observed_at_ms, input.now_ms)
+            || input.speed_mm_per_s.is_none()
+        {
             self.pause();
+        } else if let Some((at, power, speed)) = efficiency_observation(input, flow, charge_mode) {
+            // A single new field cannot advance or replace the previous paired endpoint.
+            if self.previous.is_none_or(|sample| at > sample.timestamp_ms) {
+                self.record_sample_with_battery(at, power, speed, battery, capacity_wh);
+            }
+        } else if flow.power_freshness == HorizonPowerFlowFreshness::Stale
+            || flow.current_freshness == HorizonPowerFlowFreshness::Stale
+        {
+            self.pause();
+        } else {
+            self.sampling = EfficiencySampling::HoldConsumption;
         }
         flow
     }
@@ -391,7 +412,8 @@ impl RideEfficiencyTracker {
     ) {
         if self.previous.is_some_and(|sample| {
             timestamp_ms < sample.timestamp_ms
-                || (self.paused && timestamp_ms == sample.timestamp_ms)
+                || (self.sampling != EfficiencySampling::Tracking
+                    && timestamp_ms == sample.timestamp_ms)
         }) {
             return;
         }
@@ -421,7 +443,7 @@ impl RideEfficiencyTracker {
         {
             self.window.pop_front();
         }
-        let was_paused = std::mem::take(&mut self.paused);
+        let was_paused = std::mem::take(&mut self.sampling) != EfficiencySampling::Tracking;
         let Some(previous) = self.previous.replace(current) else {
             return;
         };
@@ -459,12 +481,10 @@ impl RideEfficiencyTracker {
         let Some(sample) = self.previous else {
             return unavailable_efficiency();
         };
-        if self.paused
+        if self.sampling != EfficiencySampling::Tracking
             || is_stale
             || sample.speed_mm_s > 100_000
-            || now_ms
-                .checked_sub(sample.timestamp_ms)
-                .is_none_or(|age| age > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS)
+            || !ride_observation_is_fresh(Some(sample.timestamp_ms), now_ms)
         {
             return unavailable_efficiency();
         }
@@ -475,7 +495,7 @@ impl RideEfficiencyTracker {
     /// or unknown power. Never carry range or a partial learning window across that gap.
     #[must_use]
     pub fn ride_projection(&self, now_ms: u64, is_stale: bool) -> RideEfficiencyProjection {
-        if !self.paused || is_stale {
+        if self.sampling != EfficiencySampling::HoldConsumption || is_stale {
             return self.projection(now_ms, is_stale);
         }
         if self.previous.is_none_or(|last| now_ms < last.timestamp_ms) {
@@ -517,7 +537,7 @@ impl RideEfficiencyTracker {
             };
         }
         let battery_percent = sample.and_then(|s| s.battery).and_then(|(percent, at)| {
-            (now_ms.checked_sub(at)? <= RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS).then_some(percent)
+            ride_observation_is_fresh(Some(at), now_ms).then_some(percent)
         });
         estimate_ride_efficiency(
             u64::try_from(energy.max(0) / 7_200_000).unwrap_or(u64::MAX),
@@ -556,15 +576,12 @@ fn efficiency_observation(
         | HorizonPowerFlowState::StoppedZero
         | HorizonPowerFlowState::Idle => {}
     }
-    let speed_at = input.speed_observed_at_ms?;
-    if input.now_ms.checked_sub(speed_at)? > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS {
-        return None;
-    }
-    Some((
-        speed_at.max(flow.power_observed_at_ms?),
-        flow.power_milliwatts?,
-        input.speed_mm_per_s?,
-    ))
+    // Do not let fresh speed, voltage or direction renew another field's clock.
+    let at = input
+        .speed_observed_at_ms?
+        .min(flow.power_observed_at_ms?)
+        .min(flow.battery_current_observed_at_ms?);
+    Some((at, flow.power_milliwatts?, input.speed_mm_per_s?))
 }
 
 fn unavailable_efficiency() -> RideEfficiencyProjection {
@@ -1181,11 +1198,8 @@ fn fresh_range_battery_reading(
     reading: HorizonBatteryReading,
     now_ms: u64,
 ) -> Option<HorizonBatteryReading> {
-    let observed_at_ms = reading.observed_at_ms?;
-    (reading.percent <= 100
-        && observed_at_ms <= now_ms
-        && now_ms.saturating_sub(observed_at_ms) <= RIDE_SESSION_STALE_AFTER.as_milliseconds())
-    .then_some(reading)
+    (reading.percent <= 100 && ride_observation_is_fresh(reading.observed_at_ms, now_ms))
+        .then_some(reading)
 }
 
 /// Inputs required to determine whether estimated range learning and calculation are eligible.
@@ -1286,7 +1300,7 @@ pub fn resolve_horizon_range_slot_decision(
             if input.estimated_range_meters.is_some() {
                 HorizonRangeSlotDecision::ShowRange
             } else {
-                HorizonRangeSlotDecision::LearningEligible
+                HorizonRangeSlotDecision::Unavailable
             }
         }
     }
@@ -1638,7 +1652,7 @@ pub struct HorizonFootpadRidgeInput {
     pub now_ms: u64,
 }
 
-fn footpad_observation_is_fresh(observed_at_ms: Option<u64>, now_ms: u64) -> bool {
+fn ride_observation_is_fresh(observed_at_ms: Option<u64>, now_ms: u64) -> bool {
     observed_at_ms.is_some_and(|observed_at| {
         now_ms >= observed_at
             && now_ms.saturating_sub(observed_at) <= RIDE_SESSION_STALE_AFTER.as_milliseconds()
@@ -1675,9 +1689,9 @@ pub fn project_horizon_footpad_ridge_input(
     let Some(pad) = input.footpad else {
         return empty(HorizonFootpadRidgeMode::Unavailable);
     };
-    let contact_fresh = footpad_observation_is_fresh(input.contact_observed_at_ms, input.now_ms);
-    let adc1_fresh = footpad_observation_is_fresh(input.adc1_observed_at_ms, input.now_ms);
-    let adc2_fresh = footpad_observation_is_fresh(input.adc2_observed_at_ms, input.now_ms);
+    let contact_fresh = ride_observation_is_fresh(input.contact_observed_at_ms, input.now_ms);
+    let adc1_fresh = ride_observation_is_fresh(input.adc1_observed_at_ms, input.now_ms);
+    let adc2_fresh = ride_observation_is_fresh(input.adc2_observed_at_ms, input.now_ms);
 
     let left_glow_permille = if adc1_fresh {
         footpad_glow_permille(pad.adc1)
@@ -2131,6 +2145,40 @@ mod tests {
             speed_observed_at_ms: Some(9_000),
             now_ms: 10_000,
         }
+    }
+
+    #[test]
+    fn speed_updates_cannot_extend_pack_power_or_keep_stale_efficiency_visible() {
+        let mut tracker = RideEfficiencyTracker::new();
+        let mut input = power_flow_input();
+        input.speed_mm_per_s = Some(25_000);
+        for at in (0..=10_000).step_by(1_000) {
+            input.now_ms = at;
+            input.speed_observed_at_ms = Some(at);
+            input.power_observed_at_ms = Some(at);
+            input.battery_current_observed_at_ms = Some(at);
+            let _ = tracker.observe_horizon(input, None, Some((50, at)), Some(900));
+        }
+        let measured = tracker.ride_projection(10_000, false);
+        assert_eq!(measured.status, RideEfficiencyStatus::Ready);
+        input.now_ms = 11_000;
+        input.speed_observed_at_ms = Some(11_000);
+        input.speed_mm_per_s = Some(90_000);
+        let _ = tracker.observe_horizon(input, None, Some((50, 10_000)), Some(900));
+        assert_eq!(tracker.ride_projection(11_000, false), measured);
+        assert_eq!(
+            tracker.ride_projection(12_001, false),
+            unavailable_efficiency()
+        );
+        input.now_ms = 13_001;
+        input.power_observed_at_ms = Some(input.now_ms);
+        input.battery_current_observed_at_ms = Some(input.now_ms);
+        let rail = tracker.observe_horizon(input, None, None, None);
+        assert_eq!(rail.state, HorizonPowerFlowState::Draw);
+        assert_eq!(
+            tracker.ride_projection(input.now_ms, false),
+            unavailable_efficiency()
+        );
     }
 
     #[test]
@@ -3792,14 +3840,16 @@ mod tests {
             }),
             HorizonRangeSlotDecision::LearningEligible
         );
-        assert_eq!(
-            resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
-                efficiency_status: None,
-                estimated_range_meters: None,
-                ..base_slot
-            }),
-            HorizonRangeSlotDecision::LearningEligible
-        );
+        for efficiency_status in [None, Some(RideEfficiencyStatus::Ready)] {
+            assert_eq!(
+                resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
+                    efficiency_status,
+                    estimated_range_meters: None,
+                    ..base_slot
+                }),
+                HorizonRangeSlotDecision::Unavailable
+            );
+        }
         assert_eq!(
             resolve_horizon_range_slot_decision(HorizonRangeSlotInput {
                 efficiency_status: Some(RideEfficiencyStatus::Recovering),

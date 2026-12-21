@@ -240,9 +240,23 @@ impl From<RideEfficiencyProjection> for MobileRideEfficiencyProjectionDto {
     }
 }
 
+/// Session identity bounding a rolling ride-efficiency estimate.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideEfficiencyScopeDto {
+    pub attempt: Option<crate::MobileConnectionAttemptTokenDto>,
+    pub vehicle_kind: MobileVehicleKindDto,
+    pub pack_revision: Option<u64>,
+}
+
+#[derive(Debug, Default)]
+struct ScopedRideEfficiencyTracker {
+    scope: Option<MobileRideEfficiencyScopeDto>,
+    tracker: RideEfficiencyTracker,
+}
+
 #[derive(Debug, Default, uniffi::Object)]
 pub struct MobileRideEfficiencyTrackerHandle {
-    inner: Mutex<RideEfficiencyTracker>,
+    inner: Mutex<ScopedRideEfficiencyTracker>,
 }
 
 #[uniffi::export]
@@ -258,18 +272,22 @@ impl MobileRideEfficiencyTrackerHandle {
     pub fn observe_horizon(
         &self,
         input: MobileHorizonPowerFlowInputDto,
+        scope: MobileRideEfficiencyScopeDto,
         charge_mode: Option<MobileChargeModeDto>,
         battery_percent: Option<u8>,
         pack_capacity_wh: Option<u32>,
         battery_observed_at_ms: Option<u64>,
     ) -> MobileHorizonPowerFlowDto {
-        if !crate::telemetry_sample_is_fresh(input.speed_observed_at_ms, input.now_ms) {
-            self.pause();
-            return mobile_project_horizon_power_flow(input);
-        }
-        self.inner
+        let mut inner = self
+            .inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner.scope.as_ref() != Some(&scope) {
+            inner.tracker.reset();
+            inner.scope = Some(scope);
+        }
+        inner
+            .tracker
             .observe_horizon(
                 input.into(),
                 charge_mode.map(core_charge_mode),
@@ -289,31 +307,9 @@ impl MobileRideEfficiencyTrackerHandle {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .tracker
             .ride_projection(now_ms, is_stale)
             .into()
-    }
-
-    /// Adds one live telemetry sample to the rolling energy and distance estimate.
-    pub fn record_sample(
-        &self,
-        timestamp_ms: u64,
-        power_mw: i64,
-        speed_mm_per_s: u32,
-        battery_percent: Option<u8>,
-        pack_capacity_wh: Option<u32>,
-        battery_observed_at_ms: Option<u64>,
-    ) {
-        let mut inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.record_sample_with_battery(
-            timestamp_ms,
-            power_mw,
-            speed_mm_per_s,
-            battery_percent.zip(battery_observed_at_ms),
-            pack_capacity_wh,
-        );
     }
 
     /// Returns the rolling projection at the supplied monotonic time.
@@ -321,6 +317,7 @@ impl MobileRideEfficiencyTrackerHandle {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .tracker
             .projection(now_ms, is_stale)
             .into()
     }
@@ -330,15 +327,18 @@ impl MobileRideEfficiencyTrackerHandle {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .tracker
             .pause();
     }
 
     /// Clears the rolling estimate for a new ride session.
     pub fn reset(&self) {
-        self.inner
+        let mut inner = self
+            .inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.scope = None;
+        inner.tracker.reset();
     }
 }
 
@@ -1320,19 +1320,81 @@ mod tests {
         }
     }
 
+    fn efficiency_scope(
+        generation: u64,
+        vehicle_kind: MobileVehicleKindDto,
+        pack_revision: Option<u64>,
+    ) -> MobileRideEfficiencyScopeDto {
+        MobileRideEfficiencyScopeDto {
+            attempt: Some(crate::MobileConnectionAttemptTokenDto {
+                generation,
+                platform_identifier: "wheel-a".to_owned(),
+            }),
+            vehicle_kind,
+            pack_revision,
+        }
+    }
+
+    fn default_efficiency_scope() -> MobileRideEfficiencyScopeDto {
+        efficiency_scope(1, MobileVehicleKindDto::Onewheel, Some(1))
+    }
+
+    fn observe_efficiency(
+        tracker: &MobileRideEfficiencyTrackerHandle,
+        scope: MobileRideEfficiencyScopeDto,
+        at: u64,
+        power_mw: i64,
+        speed_mm_per_s: u32,
+        battery: Option<(u8, Option<u64>)>,
+        pack_capacity_wh: Option<u32>,
+    ) -> MobileHorizonPowerFlowDto {
+        let battery_current = match power_mw.cmp(&0) {
+            std::cmp::Ordering::Greater => crate::BatteryCurrent::CurrentOut { milliamps: 100 },
+            std::cmp::Ordering::Less => crate::BatteryCurrent::CurrentIn { milliamps: 100 },
+            std::cmp::Ordering::Equal => crate::BatteryCurrent::Zero,
+        };
+        let (battery_percent, battery_observed_at_ms) = match battery {
+            Some((percent, observed_at_ms)) => (Some(percent), observed_at_ms),
+            None => (None, None),
+        };
+        tracker.observe_horizon(
+            MobileHorizonPowerFlowInputDto {
+                power_milliwatts: Some(power_mw),
+                power_source: Some(crate::MobileRiderPowerSourceDto::Reported),
+                power_domain: crate::MobilePowerMeasurementDomainDto::BatteryPack,
+                power_observed_at_ms: Some(at),
+                reported_power_fallback_milliwatts: None,
+                reported_power_fallback_observed_at_ms: None,
+                battery_current: Some(battery_current),
+                battery_current_observed_at_ms: Some(at),
+                voltage_observed_at_ms: Some(at),
+                operating_state: RideOperatingState::Riding,
+                speed_mm_per_s: Some(speed_mm_per_s),
+                speed_observed_at_ms: Some(at),
+                now_ms: at,
+            },
+            scope,
+            None,
+            battery_percent,
+            pack_capacity_wh,
+            battery_observed_at_ms,
+        )
+    }
+
     #[test]
     fn ride_efficiency_uses_the_speed_clock_and_preserves_the_independent_rail() {
         let tracker = MobileRideEfficiencyTrackerHandle::new();
+        let scope = default_efficiency_scope();
         let mut input = power_flow_input();
         input.speed_observed_at_ms = Some(input.now_ms - 2_001);
-        let rail = tracker.observe_horizon(input, None, None, None, None);
+        let rail = tracker.observe_horizon(input, scope.clone(), None, None, None, None);
         assert_eq!(rail, mobile_project_horizon_power_flow(input));
         assert_eq!(
             tracker.ride_projection(input.now_ms, false).status,
             MobileRideEfficiencyStatusDto::Unavailable
         );
         input.speed_observed_at_ms = Some(input.now_ms - 2_000);
-        let _ = tracker.observe_horizon(input, None, None, None, None);
+        let _ = tracker.observe_horizon(input, scope, None, None, None, None);
         assert_eq!(
             tracker.ride_projection(input.now_ms, false).status,
             MobileRideEfficiencyStatusDto::Learning
@@ -1999,8 +2061,17 @@ mod tests {
     #[test]
     fn efficiency_pause_prevents_integration_across_unusable_inputs() {
         let tracker = MobileRideEfficiencyTrackerHandle::new();
+        let scope = default_efficiency_scope();
         let ride = |at, watts| {
-            tracker.record_sample(at, watts, 50_000, Some(50), Some(900), Some(at));
+            let _ = observe_efficiency(
+                &tracker,
+                scope.clone(),
+                at,
+                watts,
+                50_000,
+                Some((50, Some(at))),
+                Some(900),
+            );
         };
         ride(0, 3_600_000);
         ride(5_000, 3_600_000);
@@ -2030,34 +2101,84 @@ mod tests {
     #[test]
     fn range_expires_between_speed_packets_without_losing_efficiency() {
         let tracker = MobileRideEfficiencyTrackerHandle::new();
-        tracker.record_sample(0, 720_000, 50_000, Some(50), Some(900), Some(0));
-        tracker.record_sample(5_000, 720_000, 50_000, Some(50), Some(900), Some(0));
+        let scope = default_efficiency_scope();
+        let _ = observe_efficiency(
+            &tracker,
+            scope.clone(),
+            0,
+            720_000,
+            50_000,
+            Some((50, Some(0))),
+            Some(900),
+        );
+        let _ = observe_efficiency(
+            &tracker,
+            scope.clone(),
+            5_000,
+            720_000,
+            50_000,
+            Some((50, Some(3_000))),
+            Some(900),
+        );
         let ready = tracker.projection(5_000, false);
         assert!(ready.estimated_range_meters.is_some());
         let expired = tracker.projection(5_001, false);
         assert_eq!(expired.estimated_range_meters, None);
         assert_eq!(expired.wh_per_mile_tenths, ready.wh_per_mile_tenths);
         assert_eq!(expired.wh_per_km_tenths, ready.wh_per_km_tenths);
-        tracker.record_sample(6_000, 720_000, 50_000, Some(0), Some(900), Some(6_000));
+        let _ = observe_efficiency(
+            &tracker,
+            scope.clone(),
+            6_000,
+            720_000,
+            50_000,
+            Some((0, Some(6_000))),
+            Some(900),
+        );
         assert_eq!(
             tracker.projection(6_000, false).estimated_range_meters,
             Some(0)
         );
-        for observed_at in [None, Some(7_001)] {
-            tracker.record_sample(7_000, 720_000, 50_000, Some(50), Some(900), observed_at);
-            assert_eq!(tracker.projection(7_001, false), expired);
+        for (at, observed_at) in [(7_000, None), (8_000, Some(8_001))] {
+            let _ = observe_efficiency(
+                &tracker,
+                scope.clone(),
+                at,
+                720_000,
+                50_000,
+                Some((50, observed_at)),
+                Some(900),
+            );
+            assert_eq!(tracker.projection(at + 1, false), expired);
         }
     }
 
     #[test]
     fn efficiency_tracker_learns_then_readies_and_resets() {
         let tracker = MobileRideEfficiencyTrackerHandle::new();
-        tracker.record_sample(0, 1_000_000, 100_000, Some(50), Some(1_000), Some(0));
+        let scope = default_efficiency_scope();
+        let _ = observe_efficiency(
+            &tracker,
+            scope.clone(),
+            0,
+            1_000_000,
+            100_000,
+            Some((50, Some(0))),
+            Some(1_000),
+        );
         assert_eq!(
             tracker.projection(0, false).status,
             MobileRideEfficiencyStatusDto::Learning
         );
-        tracker.record_sample(5_000, 1_000_000, 100_000, Some(50), Some(1_000), Some(0));
+        let _ = observe_efficiency(
+            &tracker,
+            scope.clone(),
+            5_000,
+            1_000_000,
+            100_000,
+            Some((50, Some(3_000))),
+            Some(1_000),
+        );
         assert_eq!(
             tracker.projection(5_000, false).status,
             MobileRideEfficiencyStatusDto::Ready
@@ -2072,13 +2193,82 @@ mod tests {
                 .estimated_range_meters
                 .is_some()
         );
-        tracker.record_sample(5_001, 1_000_000, 100_000, Some(50), Some(1_000), Some(0));
+        let _ = observe_efficiency(
+            &tracker,
+            scope,
+            5_001,
+            1_000_000,
+            100_000,
+            Some((50, Some(3_000))),
+            Some(1_000),
+        );
         let stale_battery = tracker.projection(5_001, false);
         assert!(stale_battery.wh_per_km_tenths.is_some());
         assert_eq!(stale_battery.estimated_range_meters, None);
         tracker.reset();
         assert_eq!(
+            tracker.ride_projection(35_000, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+        assert_eq!(
             tracker.projection(5_000, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+    }
+
+    #[test]
+    fn efficiency_tracker_resets_across_scope_changes_even_with_same_capacity() {
+        let tracker = MobileRideEfficiencyTrackerHandle::new();
+        let scopes = [
+            efficiency_scope(1, MobileVehicleKindDto::Onewheel, Some(1)),
+            efficiency_scope(2, MobileVehicleKindDto::Onewheel, Some(1)),
+            efficiency_scope(2, MobileVehicleKindDto::Scooter, Some(1)),
+            efficiency_scope(2, MobileVehicleKindDto::Scooter, Some(2)),
+            efficiency_scope(2, MobileVehicleKindDto::Scooter, None),
+            MobileRideEfficiencyScopeDto {
+                attempt: None,
+                vehicle_kind: MobileVehicleKindDto::Scooter,
+                pack_revision: None,
+            },
+        ];
+        for (index, scope) in scopes.into_iter().enumerate() {
+            let base = (index as u64) * 6_000;
+            let _ = observe_efficiency(
+                &tracker,
+                scope.clone(),
+                base,
+                720_000,
+                50_000,
+                Some((50, Some(base))),
+                Some(900),
+            );
+            assert_eq!(
+                tracker.projection(base, false).status,
+                MobileRideEfficiencyStatusDto::Learning,
+                "scope change {scope:?} must reset even with unchanged capacity"
+            );
+            let _ = observe_efficiency(
+                &tracker,
+                scope.clone(),
+                base + 5_000,
+                720_000,
+                50_000,
+                Some((50, Some(base + 5_000))),
+                Some(900),
+            );
+            assert_eq!(
+                tracker.projection(base + 5_000, false).status,
+                MobileRideEfficiencyStatusDto::Ready,
+                "unchanged scope {scope:?} must continue integrating"
+            );
+            assert_eq!(
+                tracker.projection(base + 5_000, false).wh_per_km_tenths,
+                Some(40)
+            );
+        }
+        tracker.reset();
+        assert_eq!(
+            tracker.ride_projection(35_000, false).status,
             MobileRideEfficiencyStatusDto::Unavailable
         );
     }

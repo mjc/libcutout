@@ -1418,18 +1418,43 @@ mod tests {
                 .battery_level_estimated_observed_at_ms
                 .unwrap()
                 .milliseconds;
-            let power = crate::mobile_rider_dashboard_projection(telemetry)
+            let (power, source) = crate::mobile_rider_dashboard_projection(telemetry.clone())
                 .dashboard_metrics
                 .into_iter()
                 .find_map(|metric| match metric {
-                    crate::MobileRiderDashboardMetricDescriptorDto::Power { power, .. } => power,
+                    crate::MobileRiderDashboardMetricDescriptorDto::Power {
+                        power: Some(power),
+                        source,
+                    } => Some((power, source)),
                     _ => None,
                 })
                 .expect("Ride receives power calculated from pack voltage and current");
-            tracker.record_sample(
-                at,
-                power.value,
-                speed,
+            let _ = tracker.observe_horizon(
+                crate::MobileHorizonPowerFlowInputDto {
+                    power_milliwatts: Some(power.value),
+                    power_source: source,
+                    power_domain: telemetry.power_domain,
+                    power_observed_at_ms: telemetry.power_observed_at_ms.map(|v| v.milliseconds),
+                    reported_power_fallback_milliwatts: None,
+                    reported_power_fallback_observed_at_ms: None,
+                    battery_current: telemetry.battery_current.map(|v| v.value),
+                    battery_current_observed_at_ms: telemetry
+                        .battery_current_observed_at_ms
+                        .map(|v| v.milliseconds),
+                    voltage_observed_at_ms: telemetry
+                        .voltage_observed_at_ms
+                        .map(|v| v.milliseconds),
+                    operating_state: telemetry.operating_state,
+                    speed_mm_per_s: Some(speed),
+                    speed_observed_at_ms: telemetry.speed_observed_at_ms.map(|v| v.milliseconds),
+                    now_ms: at,
+                },
+                crate::MobileRideEfficiencyScopeDto {
+                    attempt: Some(token.clone()),
+                    vehicle_kind: crate::MobileVehicleKindDto::Onewheel,
+                    pack_revision: None,
+                },
+                telemetry.charge_mode.map(|v| v.value),
                 Some(battery),
                 capacity,
                 Some(measured_at),

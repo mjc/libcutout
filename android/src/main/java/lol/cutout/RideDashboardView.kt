@@ -67,6 +67,7 @@ import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyProjectionDto
+import uniffi.cutout_mobile_ffi.MobileRideEfficiencyScopeDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyStatusDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryDisplayUnitDto
@@ -739,6 +740,11 @@ class RideDashboardView(
         val powerFlow = if (canObserve && liveSnapshot != null && efficiencyTrackerForFrame != null) {
             efficiencyTrackerForFrame.observeHorizon(
                 powerInput,
+                MobileRideEfficiencyScopeDto(
+                    attempt = token,
+                    vehicleKind = incomingVehicleKind,
+                    packRevision = batteryPackRevision ?: lastBatteryPackRevision,
+                ),
                 liveSnapshot.chargeMode?.value,
                 preferredBatteryReading?.value?.value,
                 liveSnapshot.packCapacityWh,

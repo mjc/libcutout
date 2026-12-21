@@ -7,11 +7,15 @@ import lol.cutout.smoke.checkNativeGattQueue
 import lol.cutout.smoke.checkProductionSessionReplay
 import uniffi.cutout_mobile_ffi.BatteryCurrent
 import uniffi.cutout_mobile_ffi.BatteryCurrentReading
+import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowInputDto
+import uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto
+import uniffi.cutout_mobile_ffi.MobileRiderPowerSourceDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailListeningEventInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailSampleInputDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
 import uniffi.cutout_mobile_ffi.MobileRideDisplayUnitDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyStatusDto
+import uniffi.cutout_mobile_ffi.MobileRideEfficiencyScopeDto
 import uniffi.cutout_mobile_ffi.MobileRideEfficiencyTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileRideReplayClockHandle
 import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
@@ -101,7 +105,29 @@ private fun checkRollingEfficiency() {
     MobileRideEfficiencyTrackerHandle().use { tracker ->
         fun sample(second: Int, power: Long, capacity: UInt?) {
             val at = second.toULong() * 1_000uL
-            tracker.recordSample(at, power, 10_000u, 50u, capacity, at)
+            val current = if (power < 0) BatteryCurrent.CurrentIn((-power / 100).toUInt())
+                else BatteryCurrent.CurrentOut((power / 100).toUInt())
+            tracker.observeHorizon(
+                input = MobileHorizonPowerFlowInputDto(
+                    powerMilliwatts = power,
+                    powerSource = MobileRiderPowerSourceDto.REPORTED,
+                    powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
+                    powerObservedAtMs = at,
+                    batteryCurrent = current,
+                    batteryCurrentObservedAtMs = at,
+                    voltageObservedAtMs = at,
+                    operatingState = RideOperatingState.RIDING,
+                    speedMmPerS = 10_000u,
+                    speedObservedAtMs = at,
+                    nowMs = at,
+                ),
+                scope = MobileRideEfficiencyScopeDto(
+                    attempt = null, vehicleKind = MobileVehicleKindDto.ELECTRIC_UNICYCLE,
+                    packRevision = 1uL,
+                ),
+                chargeMode = null, batteryPercent = 50u,
+                packCapacityWh = capacity, batteryObservedAtMs = at,
+            )
         }
 
         for (second in 0..30) sample(second, 720_000, null)

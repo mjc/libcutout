@@ -18,7 +18,8 @@ final class BatteryCapacitySessionTests: XCTestCase {
         // Feed its actual zero-speed, zero-power measurements and attempt-resolved capacity.
         let tracker = MobileRideEfficiencyTrackerHandle()
         for timestampMs: UInt64 in [100, 5_100] {
-            tracker.recordSample(
+            observeSample(
+                on: tracker,
                 timestampMs: timestampMs,
                 powerMw: Int64(telemetry.power?.value ?? 0),
                 speedMmPerS: UInt32(telemetry.speed?.value ?? 0),
@@ -62,7 +63,8 @@ final class BatteryCapacitySessionTests: XCTestCase {
         let tracker = MobileRideEfficiencyTrackerHandle()
         let speed = RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: -10_000)
         for second in 0...30 {
-            tracker.recordSample(
+            observeSample(
+                on: tracker,
                 timestampMs: UInt64(second * 1_000), powerMw: 720_000,
                 speedMmPerS: speed, batteryPercent: 50, packCapacityWh: 900,
                 batteryObservedAtMs: UInt64(second * 1_000)
@@ -143,7 +145,8 @@ final class BatteryCapacitySessionTests: XCTestCase {
         XCTAssertEqual(tracker.projection(nowMs: 31_000, isStale: false).status, .unavailable)
 
         func recordRegen(at time: UInt64) {
-            tracker.recordSample(
+            observeSample(
+                on: tracker,
                 timestampMs: time, powerMw: -720_000, speedMmPerS: 10_000,
                 batteryPercent: 50, packCapacityWh: 900, batteryObservedAtMs: time
             )
@@ -170,12 +173,45 @@ final class BatteryCapacitySessionTests: XCTestCase {
         XCTAssertEqual(tracker.projection(nowMs: 30_000, isStale: false).estimatedRangeMeters, 22_500)
     }
 
+    private func observeSample(
+        on tracker: MobileRideEfficiencyTrackerHandle,
+        timestampMs: UInt64,
+        powerMw: Int64,
+        speedMmPerS: UInt32,
+        batteryPercent: UInt8?,
+        packCapacityWh: UInt32?,
+        batteryObservedAtMs: UInt64?
+    ) {
+        let current: BatteryCurrent =
+            powerMw == 0
+            ? .zero
+            : powerMw < 0
+                ? .currentIn(milliamps: UInt32(-powerMw / 100))
+                : .currentOut(milliamps: UInt32(powerMw / 100))
+        _ = tracker.observeHorizon(
+            input: MobileHorizonPowerFlowInputDto(
+                powerMilliwatts: powerMw, powerSource: .reported,
+                powerDomain: .batteryPack, powerObservedAtMs: timestampMs,
+                batteryCurrent: current, batteryCurrentObservedAtMs: timestampMs,
+                voltageObservedAtMs: timestampMs, operatingState: .riding,
+                speedMmPerS: speedMmPerS, speedObservedAtMs: timestampMs,
+                nowMs: timestampMs
+            ),
+            scope: MobileRideEfficiencyScopeDto(
+                attempt: nil, vehicleKind: .electricUnicycle, packRevision: 1
+            ),
+            chargeMode: nil, batteryPercent: batteryPercent,
+            packCapacityWh: packCapacityWh, batteryObservedAtMs: batteryObservedAtMs
+        )
+    }
+
     private func recordSteadyRide(
         on tracker: MobileRideEfficiencyTrackerHandle,
         capacityWh: UInt32?
     ) {
         for second in 0...30 {
-            tracker.recordSample(
+            observeSample(
+                on: tracker,
                 timestampMs: UInt64(second * 1_000), powerMw: 720_000,
                 speedMmPerS: 10_000, batteryPercent: 50, packCapacityWh: capacityWh,
                 batteryObservedAtMs: UInt64(second * 1_000)
