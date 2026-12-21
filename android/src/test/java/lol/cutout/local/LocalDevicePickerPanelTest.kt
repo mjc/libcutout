@@ -48,6 +48,39 @@ import uniffi.cutout_mobile_ffi.mobileDiscoveryCandidateFromAdvertisement
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
     @Test
+    fun recordingPreferenceUsesPersistedReadbackAndNeverConnects() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val writes = mutableListOf<Boolean>()
+            var connections = 0
+            val panel = DevicePickerPanel(host.get(), onScan = {}, onOpenSettings = {},
+                onConnect = { connections++ }, onToggleRecordOnConnect = { writes += it })
+            host.get().setContentView(panel)
+            panel.render(BlePresentation(), permitted = false, enabled = false, hasScanned = false)
+            val toggle = checkNotNull(panel.findViewWithTag<Switch>("picker_record_on_connect"))
+            assertFalse(toggle.isEnabled)
+            panel.setRecordOnConnect(false)
+            assertTrue(writes.isEmpty())
+            toggle.performClick()
+            assertEquals(listOf(true), writes)
+            assertFalse(toggle.isEnabled)
+            // Failed persistence restores the prior value; a retry remains available.
+            panel.setRecordOnConnect(false)
+            assertFalse(toggle.isChecked)
+            assertTrue(toggle.isEnabled)
+            toggle.performClick()
+            panel.setRecordOnConnect(true)
+            assertTrue(toggle.isChecked)
+            assertEquals(listOf(true, true), writes)
+            assertEquals(0, connections)
+            panel.openMode(DevicePickerPanel.PageMode.GARAGE)
+            assertEquals(View.GONE, panel.findViewWithTag<View>("picker_record_on_connect_row").visibility)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
     override fun recoveryActionsRequestPermissionAndOpenSettingsSeparately() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()
@@ -120,6 +153,10 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             val heroCard = checkNotNull(panel.findViewWithTag<View>("picker_last_vehicle_card"))
             assertEquals(View.VISIBLE, heroCard.visibility)
             assertEquals("Trail Rig", panel.findViewWithTag<TextView>("picker_last_name")?.text?.toString())
+            panel.setGarageVehicles(listOf(heroVehicle.copy(nickname = null)))
+            assertEquals(View.VISIBLE, panel.findViewWithTag<TextView>("picker_last_subtitle").visibility)
+            assertTrue(panel.findViewWithTag<TextView>("picker_last_subtitle").text.isNotBlank())
+            panel.setGarageVehicles(listOf(heroVehicle))
             assertEquals(
                 activity.getString(R.string.picker_out_of_reach_status),
                 panel.findViewWithTag<TextView>("picker_last_presence")?.text?.toString(),

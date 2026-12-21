@@ -1812,11 +1812,8 @@ class RideMapPanel(
         }
     }
 
-    private fun formatSnapshotElapsed(snapshot: MobileRideMapCoreSnapshotDto): String = when (val elapsed = snapshot.summary.elapsedTime) {
-        is MobileRideElapsedTimeDto.Complete -> duration(elapsed.durationMilliseconds)
-        is MobileRideElapsedTimeDto.Partial -> "≥ ${duration(elapsed.durationMilliseconds)}"
-        MobileRideElapsedTimeDto.Unavailable -> duration(snapshot.summary.durationMilliseconds)
-    }
+    private fun formatSnapshotElapsed(snapshot: MobileRideMapCoreSnapshotDto): String =
+        formatRideMapElapsed(snapshot.summary.elapsedTime)
 
     private fun loadStoppedRideClimb(rideId: String) {
         if (stoppedRideElevationId == rideId) return
@@ -2057,4 +2054,11 @@ class RideMapPanel(
 
     private data class ActionStyle(val fill: Int, val textColor: Int, val borderColor: Int, val borderDp: Float)
 
+}
+
+/** Format Rust's canonical elapsed-time availability for stop, retry and discard summaries. */
+internal fun formatRideMapElapsed(elapsed: MobileRideElapsedTimeDto): String = when (elapsed) {
+    is MobileRideElapsedTimeDto.Complete -> RideMetricFormatting.duration(elapsed.durationMilliseconds)
+    is MobileRideElapsedTimeDto.Partial -> "≥ ${RideMetricFormatting.duration(elapsed.durationMilliseconds)}"
+    MobileRideElapsedTimeDto.Unavailable -> "—"
 }

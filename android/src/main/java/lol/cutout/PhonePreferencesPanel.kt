@@ -24,7 +24,7 @@ internal class PhonePreferencesPanel(
         switchTag = "phone.preferences.record_on_connect",
         switchContentDescription = context.getString(R.string.picker_record_on_connect),
         titleBold = true,
-        minHeightDp = 52,
+        minHeightDp = 56,
         verticalPaddingDp = 12,
     ) { checked ->
         if (!bindingRecordSwitch) onRecordOnConnect(checked)

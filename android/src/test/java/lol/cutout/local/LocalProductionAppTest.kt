@@ -53,7 +53,7 @@ class LocalProductionAppTest : ProductionAppTest() {
             assertNull(decor.findViewWithTag<View>("navigation.${R.string.ride}"))
             assertNull(decor.findViewWithTag<View>("navigation.${R.string.configuration}"))
             assertNotNull(decor.findViewWithTag<View>("picker_auto_connect"))
-            assertNull(decor.findViewWithTag<View>("picker_record_on_connect"))
+            assertNotNull(decor.findViewWithTag<View>("picker_record_on_connect"))
             assertNull(decor.findViewWithTag<View>("picker_setup"))
 
             clickDescription(activity, activity.getString(R.string.more))
@@ -191,12 +191,19 @@ class LocalProductionAppTest : ProductionAppTest() {
 
             scroll.scrollTo(0, 120)
             search.setText("pcap")
+            search.requestFocus()
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.captures")).performClick())
             assertTrue(children(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
 
+            shadowOf(activity.mainLooper).idle()
+            assertTrue(search.hasFocus())
             assertEquals("pcap", checkNotNull(decor.findViewWithTag<EditText>("more.search")).text.toString())
             assertNotNull(decor.findViewWithTag<View>("more.captures"))
 
+            for (term in listOf("support", "feedback", "unknown device")) {
+                search.setText(term)
+                assertNotNull(decor.findViewWithTag<View>("more.report_bug"))
+            }
             for (term in listOf("autostart", "record", "connect", "ride")) {
                 search.setText(term)
                 assertTrue(

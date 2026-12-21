@@ -12,7 +12,6 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -22,7 +21,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -187,11 +185,14 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     private val chartView = TimelineChartCanvasView(context).apply {
         tag = "ride_detail_timeline_canvas"
         contentDescription = context.getString(R.string.ride_detail_timeline_scrubber)
-        isFocusable = true
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val seekBar = SeekBar(context).apply {
         tag = "ride_detail_timeline_seekbar"
+        minimumHeight = ui.dp(56)
+        isFocusable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription = context.getString(R.string.ride_detail_timeline_scrubber)
         min = 0
         max = 1
@@ -275,42 +276,6 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
         )
 
         chartView.onScrub = { elapsedMs -> seekToElapsedMs(elapsedMs) }
-        chartView.accessibilityDelegate = object : AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                val total = effectiveDurationMs()
-                if ((timeline.points.isNotEmpty() || listeningEvents.isNotEmpty()) && total > 0uL) {
-                    val elapsed = currentCursor?.cursorElapsedMs ?: 0uL
-                    if (elapsed < total) {
-                        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
-                    }
-                    if (elapsed > 0uL) {
-                        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
-                    }
-                }
-            }
-
-            override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
-                val total = effectiveDurationMs()
-                if ((timeline.points.isEmpty() && listeningEvents.isEmpty()) || total == 0uL) {
-                    return super.performAccessibilityAction(host, action, args)
-                }
-                val step = (total / 20uL).coerceAtLeast(1_000uL)
-                val current = currentCursor?.cursorElapsedMs ?: 0uL
-                return when (action) {
-                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> {
-                        seekToElapsedMs(if (current + step > total) total else current + step)
-                        true
-                    }
-                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> {
-                        seekToElapsedMs(if (current > step) current - step else 0uL)
-                        true
-                    }
-                    else -> super.performAccessibilityAction(host, action, args)
-                }
-            }
-        }
-
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (updatingSeekBar) return

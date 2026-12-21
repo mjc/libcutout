@@ -77,6 +77,7 @@ class DevicePickerPanel(
     private val onOpenLastRide: ((MobileRideRecordDto) -> Unit)? = null,
     private val onFindAnother: () -> Unit = {},
     private val onStopScan: () -> Unit = {},
+    private val onToggleRecordOnConnect: (Boolean) -> Unit = {},
 ) : ScrollView(context), HorizonTopInsetTarget {
     private val appContext = context
     private val ui = CutoutUi(appContext)
@@ -184,6 +185,37 @@ class DevicePickerPanel(
         setOnCheckedChangeListener { _, checked ->
             if (bindingAutoConnect) return@setOnCheckedChangeListener
             onToggleAutoConnect(checked)
+        }
+    }
+
+    private var bindingRecordOnConnect = false
+    private val recordOnConnectRow = HorizonScreenChrome.buildToggleRow(
+        appContext,
+        title = appContext.getString(R.string.picker_record_on_connect),
+        rowTag = "picker_record_on_connect_row",
+        switchTag = "picker_record_on_connect",
+        switchContentDescription = appContext.getString(R.string.picker_record_on_connect),
+        titleBold = true,
+        minHeightDp = 56,
+        verticalPaddingDp = 12,
+    ) { checked ->
+        if (!bindingRecordOnConnect) {
+            recordOnConnectRowEnabled(false)
+            onToggleRecordOnConnect(checked)
+        }
+    }
+
+    private fun recordOnConnectRowEnabled(enabled: Boolean) {
+        recordOnConnectRow.toggle.isEnabled = enabled
+    }
+
+    fun setRecordOnConnect(enabled: Boolean?, busy: Boolean = false) {
+        bindingRecordOnConnect = true
+        try {
+            recordOnConnectRow.toggle.isChecked = enabled == true
+            recordOnConnectRowEnabled(enabled != null && !busy)
+        } finally {
+            bindingRecordOnConnect = false
         }
     }
 
@@ -492,6 +524,7 @@ class DevicePickerPanel(
             },
         )
 
+        setRecordOnConnect(null)
         buildLastConnectedCard()
         bodyContent.addView(
             lastVehicleCard,
@@ -504,6 +537,8 @@ class DevicePickerPanel(
                 topMargin = ui.dp(6)
             },
         )
+
+        bodyContent.addView(recordOnConnectRow.row)
 
         bodyContent.addView(
             garageNavRow,
@@ -924,6 +959,7 @@ class DevicePickerPanel(
 
         lastVehicleCard.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
         autoConnectCard.visibility = if (isDevices && hasGarage) View.VISIBLE else View.GONE
+        recordOnConnectRow.row.visibility = if (isDevices) View.VISIBLE else View.GONE
         garageNavRow.visibility = if (isDevices) View.VISIBLE else View.GONE
         scanNavRow.visibility = if (isDevices) View.VISIBLE else View.GONE
         lastRideSectionLabel.visibility = if (isDevices && hasLastRide) View.VISIBLE else View.GONE
@@ -1239,20 +1275,15 @@ class DevicePickerPanel(
         val primaryName = customNickname ?: hero.displayName
         lastVehicleName.text = primaryName
         val kindText = vehicleKindLabel(hero.vehicleKind)
-        val showSubtitle = customNickname != null &&
-            !customNickname.equals(hero.displayName, ignoreCase = true) &&
-            !hero.displayName.equals(primaryName, ignoreCase = true)
-        if (showSubtitle) {
-            lastVehicleSubtitle.text = if (kindText.equals(hero.displayName, ignoreCase = true)) {
-                hero.displayName
-            } else {
-                "$kindText · ${hero.displayName}"
-            }
-            lastVehicleSubtitle.visibility = View.VISIBLE
+        lastVehicleSubtitle.text = if (customNickname != null &&
+            !hero.displayName.equals(primaryName, ignoreCase = true) &&
+            !hero.displayName.equals(kindText, ignoreCase = true)
+        ) {
+            "$kindText · ${hero.displayName}"
         } else {
-            lastVehicleSubtitle.text = ""
-            lastVehicleSubtitle.visibility = View.GONE
+            kindText
         }
+        lastVehicleSubtitle.visibility = View.VISIBLE
 
         val heroId = hero.platformIdentifier
         val isNearby = lastPresentation.session?.connection?.token?.platformIdentifier

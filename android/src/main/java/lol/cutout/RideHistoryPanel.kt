@@ -897,16 +897,7 @@ class RideHistoryPanel(
         detailContainer.addView(photos, spaced())
         detailContainer.addView(importVideo, spaced())
 
-        val layerSwitcher = RideMapLayerSwitcherView(context).apply {
-            setSelectedMode(state.mapLayerMode)
-            onModeSelected = { selectedLayer ->
-                mapView.setLayerMode(selectedLayer)
-                controller.setMapLayerMode(selectedLayer)
-            }
-        }
-        layerSwitcher.visibility = View.GONE
         mapView.setLayerMode(state.mapLayerMode)
-        detailContainer.addView(layerSwitcher, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
 
         val timelineView = if (detailTimeline != null && detailTimeline.points.isNotEmpty()) {
             RideDetailTimelineView(context).also { view ->

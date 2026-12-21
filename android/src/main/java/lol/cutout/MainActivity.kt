@@ -161,6 +161,7 @@ class MainActivity : Activity() {
     private var musicHidden = false
     private var moreSearchQuery = ""
     private var moreScrollY = 0
+    private var moreFocusTag: String? = null
     private var morePanelInitialized = false
     private var moreHeader: HorizonScreenHeaderView? = null
     private var moreMusicSubtitleView: TextView? = null
@@ -244,6 +245,7 @@ class MainActivity : Activity() {
         rideDetailReturnPage = savedInstanceState?.getInt("ride-detail-return", 0)?.takeIf { it != 0 }
         moreSearchQuery = savedInstanceState?.getString("more-search").orEmpty()
         moreScrollY = savedInstanceState?.getInt("more-scroll", 0) ?: 0
+        moreFocusTag = savedInstanceState?.getString("more-focus")
         musicHidden = preferences.getBoolean("music.hidden", false)
         autoConnectEnabled = preferences.getBoolean(AUTO_CONNECT_KEY, true)
         rootContainer = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
@@ -322,6 +324,7 @@ class MainActivity : Activity() {
                     attemptStoredDeviceAutoConnect(latest)
                 }
             },
+            onToggleRecordOnConnect = { toggleRecordOnConnect(it) },
             onOpenLastRide = ::openLastSavedRide,
             onFindAnother = {
                 scanStoppedByUser = false
@@ -635,6 +638,7 @@ class MainActivity : Activity() {
         outState.putString("more-search", moreSearchQuery)
         val currentMoreScroll = (panels[R.string.more] as? ScrollView)?.scrollY ?: moreScrollY
         outState.putInt("more-scroll", currentMoreScroll)
+        outState.putString("more-focus", (panels[R.string.more]?.findFocus()?.tag as? String) ?: moreFocusTag)
         outState.putBundle("settings-ui", settings.saveUiState())
         super.onSaveInstanceState(outState)
     }
@@ -1462,6 +1466,7 @@ class MainActivity : Activity() {
         recordOnConnectBusy = busy
         settings.bindRecordOnConnect(enabled, busy)
         phonePreferences?.setRecordOnConnect(enabled, busy)
+        picker.setRecordOnConnect(enabled, busy)
     }
 
     private fun toggleRecordOnConnect(enabled: Boolean, done: (Result<Unit>) -> Unit = {}) {
@@ -1477,6 +1482,7 @@ class MainActivity : Activity() {
                     onFailure = {
                         Log.w(TAG, "Failed to update ride autostart preference", it)
                         applyRecordOnConnectState(previous, busy = false)
+                        Toast.makeText(this, "Couldn’t save recording preference. Try again.", Toast.LENGTH_LONG).show()
                     },
                 )
             }
@@ -1938,6 +1944,7 @@ class MainActivity : Activity() {
         } else requestedId
         if (page == R.string.more && id != R.string.more) {
             moreScrollY = (panels[R.string.more] as? ScrollView)?.scrollY ?: moreScrollY
+            moreFocusTag = panels[R.string.more]?.findFocus()?.tag as? String
         }
         if (id != R.string.map) {
             pendingLastRideTag = null
@@ -2312,8 +2319,11 @@ class MainActivity : Activity() {
         moreHeader?.updateSubtitle(moreHeaderSubtitle())
         updateMoreMusicSubtitle(app.music.latestPresentation)
         val targetScrollY = moreScrollY
-        if (targetScrollY > 0) {
-            scroll.post { scroll.scrollTo(0, targetScrollY) }
+        scroll.post {
+            if (page == R.string.more) {
+                moreFocusTag?.let { scroll.findViewWithTag<View>(it)?.requestFocus() }
+                scroll.scrollTo(0, targetScrollY)
+            }
         }
     }
 
@@ -2536,7 +2546,7 @@ class MainActivity : Activity() {
                 titleRes = R.string.captures,
                 subtitleRes = null,
                 symbol = CutoutSymbol.SETTINGS,
-                keywords = listOf("report", "bug", "device support", "feedback"),
+                keywords = listOf("report", "bug", "support", "unknown device", "device support", "feedback"),
                 titleOverride = "Report a bug",
                 onClick = {
                     showPage(R.string.captures)

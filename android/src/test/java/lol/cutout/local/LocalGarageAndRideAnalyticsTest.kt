@@ -394,6 +394,11 @@ class LocalGarageAndRideAnalyticsTest {
             }
 
             val seekBar = tagged<SeekBar>(timelineView, "ride_detail_timeline_seekbar")
+            val chart = tagged<View>(timelineView, "ride_detail_timeline_canvas")
+            assertFalse(chart.isFocusable)
+            assertTrue(seekBar.isFocusable)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, seekBar.importantForAccessibility)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, chart.importantForAccessibility)
             val speedText = tagged<TextView>(timelineView, "ride_detail_cursor_speed")
             val headroomText = tagged<TextView>(timelineView, "ride_detail_cursor_headroom")
             val batteryText = tagged<TextView>(timelineView, "ride_detail_cursor_battery")

@@ -31,6 +31,16 @@ import uniffi.cutout_mobile_ffi.mobileMapSpeedSegmentsGeojson
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalRideMapPanelLayoutTest : RideMapPanelLayoutTest() {
     @org.junit.Test
+    fun stoppedRideTimeKeepsCanonicalAvailabilityAndPartialCoverage() {
+        org.junit.Assert.assertEquals(lol.cutout.RideMetricFormatting.duration(0uL), lol.cutout.formatRideMapElapsed(uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto.Complete(0uL)))
+        val complete = uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto.Complete(61_000uL)
+        val partial = uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto.Partial(61_000uL)
+        org.junit.Assert.assertEquals(lol.cutout.RideMetricFormatting.duration(61_000uL), lol.cutout.formatRideMapElapsed(complete))
+        org.junit.Assert.assertEquals("≥ ${lol.cutout.RideMetricFormatting.duration(61_000uL)}", lol.cutout.formatRideMapElapsed(partial))
+        org.junit.Assert.assertEquals("—", lol.cutout.formatRideMapElapsed(uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto.Unavailable))
+    }
+
+    @org.junit.Test
     fun rustGeoJsonBuildersFilterInvalidCoordinatesAndPreserveContinuityAndSingletonProperties() {
         val projection = MobileRideMapRouteProjectionDto(
             points = listOf(
