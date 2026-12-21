@@ -1382,7 +1382,8 @@ final class CutoutAppModel {
         telemetry: TelemetrySnapshot?,
         now: MonotonicMilliseconds
     ) -> Int64? {
-        guard let projection = horizonPowerFlowProjection(telemetry: telemetry, now: now) else { return nil }
+        guard let telemetry else { return nil }
+        let projection = mobileProjectHorizonPowerFlow(input: horizonPowerFlowInput(telemetry: telemetry, now: now))
         return switch projection.state {
         case .draw, .coasting, .regen, .charging, .idle, .stoppedZero:
             projection.powerMilliwatts
@@ -1391,11 +1392,10 @@ final class CutoutAppModel {
         }
     }
 
-    private func horizonPowerFlowProjection(
-        telemetry: TelemetrySnapshot?,
+    private func horizonPowerFlowInput(
+        telemetry: TelemetrySnapshot,
         now: MonotonicMilliseconds
-    ) -> MobileHorizonPowerFlowDto? {
-        guard let telemetry else { return nil }
+    ) -> MobileHorizonPowerFlowInputDto {
         let presentation = telemetry.powerPresentation
         let source: MobileRiderPowerSourceDto?
         switch presentation {
@@ -1405,24 +1405,22 @@ final class CutoutAppModel {
         case .reported: source = .reported
         case .unavailable: source = nil
         }
-        return mobileProjectHorizonPowerFlow(
-            input: MobileHorizonPowerFlowInputDto(
-                powerMilliwatts: presentation.power?.value,
-                powerSource: source,
-                powerDomain: telemetry.powerDomain,
-                powerObservedAtMs: telemetry.powerObservedAt?.rawValue,
-                reportedPowerFallbackMilliwatts: telemetry.reportedPowerFallback?.value,
-                reportedPowerFallbackObservedAtMs: telemetry.reportedPowerFallbackObservedAt?.rawValue,
-                batteryCurrent: telemetry.batteryCurrent,
-                batteryCurrentObservedAtMs: telemetry.batteryCurrentObservedAt?.rawValue,
-                voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue,
-                operatingState: telemetry.operatingState,
-                speedMmPerS: telemetry.speed.map {
-                    RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value)
-                },
-                speedObservedAtMs: telemetry.speedObservedAt?.rawValue,
-                nowMs: now.rawValue
-            )
+        return MobileHorizonPowerFlowInputDto(
+            powerMilliwatts: presentation.power?.value,
+            powerSource: source,
+            powerDomain: telemetry.powerDomain,
+            powerObservedAtMs: telemetry.powerObservedAt?.rawValue,
+            reportedPowerFallbackMilliwatts: telemetry.reportedPowerFallback?.value,
+            reportedPowerFallbackObservedAtMs: telemetry.reportedPowerFallbackObservedAt?.rawValue,
+            batteryCurrent: telemetry.batteryCurrent,
+            batteryCurrentObservedAtMs: telemetry.batteryCurrentObservedAt?.rawValue,
+            voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue,
+            operatingState: telemetry.operatingState,
+            speedMmPerS: telemetry.speed.map {
+                RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value)
+            },
+            speedObservedAtMs: telemetry.speedObservedAt?.rawValue,
+            nowMs: now.rawValue
         )
     }
 
@@ -1446,37 +1444,6 @@ final class CutoutAppModel {
             )
         }
 
-        let powerProjection = horizonPowerFlowProjection(telemetry: telemetry, now: snapshotAt)
-        let isBatteryPackPower =
-            powerProjection?.powerDomain == .batteryPack
-            || powerProjection?.powerSource == .calculatedPackCurrent
-        let powerMw = powerProjection?.powerMilliwatts
-        let powerObservedAt = powerProjection?.powerObservedAtMs.map(MonotonicMilliseconds.init)
-        let powerIsFresh = powerProjection?.powerFreshness == .fresh
-        let hasTrustedDirection =
-            switch powerProjection?.state {
-            case .some(.draw), .some(.regen), .some(.coasting), .some(.idle), .some(.stoppedZero):
-                true
-            case .some(.charging), .some(.unknownDirection), .some(.unavailable), .none:
-                false
-            }
-        let speedObservedAt = telemetry.speedObservedAt
-        guard telemetry.operatingState != .charging,
-            telemetry.chargeMode != .charging,
-            isBatteryPackPower,
-            hasTrustedDirection,
-            let powerMw,
-            let powerObservedAt,
-            let speed = telemetry.speed,
-            let speedObservedAt,
-            powerIsFresh,
-            RideDisplayPolicy.telemetryIsFresh(observedAt: speedObservedAt, now: snapshotAt)
-        else {
-            rideEfficiencyTracker.pause()
-            if !isDemoActive { maybePersistGarageSnapshot(from: displayState) }
-            return
-        }
-        let sampleTimestamp = max(powerObservedAt.rawValue, speedObservedAt.rawValue)
         let batteryReading = RideCockpitTelemetryFormatter.horizonBatteryReading(
             telemetry: telemetry,
             now: now
@@ -1486,10 +1453,9 @@ final class CutoutAppModel {
                 ? telemetry.batteryLevelEstimatedObservedAt
                 : telemetry.batteryLevelReportedObservedAt
         }
-        rideEfficiencyTracker.recordSample(
-            timestampMs: sampleTimestamp,
-            powerMw: powerMw,
-            speedMmPerS: RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: speed.value),
+        _ = rideEfficiencyTracker.observeHorizon(
+            input: horizonPowerFlowInput(telemetry: telemetry, now: snapshotAt),
+            chargeMode: telemetry.chargeMode,
             batteryPercent: batteryReading.map { UInt8(clamping: $0.percent) },
             packCapacityWh: telemetry.packCapacityWh,
             batteryObservedAtMs: batteryObservedAt?.rawValue

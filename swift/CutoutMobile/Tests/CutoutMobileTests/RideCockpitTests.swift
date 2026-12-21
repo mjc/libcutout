@@ -1971,6 +1971,72 @@ final class RideCockpitTests: XCTestCase {
             pevLocalizedText("ride.horizon.more_readings"),
             "More readings"
         )
+        XCTAssertEqual(
+            RideDisplayPreferencesCatalog.headerSubtitle(vehicleTitle: "Sherman-L"),
+            "Sherman-L · Horizon"
+        )
+        XCTAssertEqual(
+            RideDisplayPreferencesCatalog.headerSubtitle(vehicleTitle: "   "),
+            "Horizon"
+        )
+        XCTAssertEqual(
+            RideDisplayPreferencesCatalog.headerSubtitle(vehicleTitle: nil),
+            "Horizon"
+        )
+        XCTAssertEqual(
+            RideDisplayPreferencesCatalog.previewSpeedText(
+                millimetersPerSecond: nil,
+                useMetricUnits: false
+            ),
+            "— mph"
+        )
+        XCTAssertEqual(
+            RideDisplayPreferencesCatalog.previewSpeedText(
+                millimetersPerSecond: nil,
+                useMetricUnits: true
+            ),
+            "— km/h"
+        )
+        XCTAssertEqual(
+            RideDisplayPreferencesCatalog.previewSpeedText(
+                millimetersPerSecond: 0,
+                useMetricUnits: false
+            ),
+            "0.0 mph"
+        )
+        XCTAssertEqual(
+            RideDisplayPreferencesCatalog.previewSpeedAccessibilityValue(
+                millimetersPerSecond: nil,
+                useMetricUnits: false
+            ),
+            "Speed unavailable"
+        )
+        XCTAssertEqual(
+            pevLocalizedText("ride.display.headroom_indicator", Int64(25)),
+            "Headroom indicator · 25%"
+        )
+        XCTAssertEqual(pevLocalizedText("ride.display.preview_ride"), "Preview Ride")
+        XCTAssertEqual(pevLocalizedText("ride.display.more_options"), "More display options")
+        XCTAssertEqual(
+            pevLocalizedText("ride.display.drive_note"),
+            "Power flow shows when you draw power, coast or regenerate."
+        )
+        XCTAssertNotEqual(
+            pevLocalizedText("ride.display.unavailable_note"),
+            "ride.display.unavailable_note"
+        )
+        for season in RideDisplayPreferencesCatalog.allSeasons {
+            XCTAssertNotEqual(
+                RideDisplayPreferencesCatalog.seasonTitle(for: season),
+                "ride.display.season.\(season)"
+            )
+        }
+        for skyTime in RideDisplayPreferencesCatalog.allSkyTimes {
+            XCTAssertNotEqual(
+                RideDisplayPreferencesCatalog.skyTitle(for: skyTime),
+                "ride.display.sky.\(skyTime)"
+            )
+        }
     }
 
     func testBatteryCurrentUnknownFormatsHonestlyInsteadOfNormalDischarge() {

@@ -234,9 +234,22 @@ struct AppSetupView: View {
                                 updated,
                                 expectedDeviceIdentity: targetIdentity
                             )
+                        },
+                        scenePreferences: model.horizonScenePreferences,
+                        onUpdateScene: { updated in
+                            model.saveHorizonScenePreferences(
+                                updated,
+                                expectedDeviceIdentity: targetIdentity
+                            )
+                        },
+                        vehicleTitle: HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model),
+                        previewSpeedProvider: { [model] in
+                            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+                                model: model,
+                                now: model.currentMonotonicTime
+                            )
                         }
                     )
-                    .toolbar { doneToolbar }
                 case .captures:
                     BluetoothCapturesView(model: model)
                         .toolbar { doneToolbar }

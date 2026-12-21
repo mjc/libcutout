@@ -5839,6 +5839,67 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
+    func testRideDisplayPreviewUsesSelectedVehicleIdentityAndFreshSpeedWithoutTuneTelemetryObservation() {
+        let now = MonotonicMilliseconds(50_000)
+        let model = CutoutAppModel(core: SessionDriverSpy(rows: []))
+
+        XCTAssertNil(HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model))
+        XCTAssertNil(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+                model: model,
+                now: now
+            )
+        )
+
+        model.startDemoSession(profile: .electricUnicycle, baseMonotonicMs: 50_000)
+        XCTAssertNotNil(HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model))
+        XCTAssertNotNil(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+                model: model,
+                now: model.currentMonotonicTime
+            )
+        )
+
+        let tune = DeviceTuneRouteView(
+            model: model,
+            submitSetting: model.submitDeviceSetting,
+            submitAction: model.submitDeviceAction
+        )
+        XCTAssertFalse(
+            observesChange({ _ = tune.body }) {
+                model.device.displayState = RideDisplayState(
+                    speed: SpeedReadout(millimetersPerSecond: 11_000),
+                    telemetry: TelemetrySnapshot(
+                        at: now,
+                        speed: Speed(value: 11_000),
+                        speedObservedAt: now,
+                        operatingState: .riding
+                    ),
+                    lastUpdate: now
+                )
+            }
+        )
+
+        model.demoInjectDropout()
+        XCTAssertNil(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+                model: model,
+                now: model.currentMonotonicTime
+            )
+        )
+
+        model.startDemoSession(profile: .electricSkateboard, baseMonotonicMs: 50_000)
+        XCTAssertNotNil(HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model))
+        XCTAssertNotNil(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+                model: model,
+                now: model.currentMonotonicTime
+            )
+        )
+        model.exitDemoSession()
+    }
+
+    @MainActor
     func testHorizonOperatingSubtitleRequiresTrustedPowerDirection() {
         let model = CutoutAppModel(core: SessionDriverSpy(rows: []))
         let drawAt = MonotonicMilliseconds(10_000)

@@ -335,7 +335,7 @@ struct EucRideRouteView: View {
                     displayPreferences: model.rideDisplayPreferences,
                     scenePreferences: model.horizonScenePreferences,
                     rideLayoutProjection: rideLayoutProjection,
-                    efficiencyProjection: model.rideEfficiencyTracker.projection(
+                    efficiencyProjection: model.rideEfficiencyTracker.rideProjection(
                         nowMs: now.rawValue,
                         isStale: !telemetryFresh
                     ),
@@ -457,6 +457,62 @@ enum HorizonRideRouteProjection {
             connectionPhase: state?.phase ?? model.device.phase,
             freshReadingsAt: now
         )
+    }
+
+    @MainActor
+    static func rideDisplayVehicleTitle(model: CutoutAppModel) -> String? {
+        if let title = model.selectedRideTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !title.isEmpty
+        {
+            return title
+        }
+        let kind = model.currentCockpitVehicleKind
+        return kind == .unknown ? nil : vescVehicleKindText(kind)
+    }
+
+    @MainActor
+    static func rideDisplayPreviewSpeedMillimetersPerSecond(
+        model: CutoutAppModel,
+        now: MonotonicMilliseconds
+    ) -> Int32? {
+        guard !model.isDemoTelemetryLost, model.device.phase == .live else { return nil }
+        let identity = model.device.deviceSessionSnapshot?.identity
+        let isBoard =
+            identity?.protocol == .vesc
+            || identity?.protocol == .backfire
+            || identity?.protocol == .catalog
+            || opensBoardRideShell(
+                route: model.device.selectedConnectionRoute,
+                protocolFamily: model.device.selectedProtocolFamily
+            )
+        if isBoard {
+            let snapshot = model.vescRideSnapshot
+            let telemetry = model.displayState.telemetry
+            let aggregateFresh = RideDisplayPolicy.telemetryIsFresh(
+                observedAt: telemetry?.at ?? model.displayState.lastUpdate,
+                now: now
+            )
+            guard
+                vescSpeedAvailable(
+                    snapshot: snapshot,
+                    telemetry: telemetry,
+                    aggregateIsFresh: aggregateFresh,
+                    now: now
+                ),
+                let speed = snapshot?.boardSpeed ?? telemetry?.speed
+            else { return nil }
+            let isRefloat = (snapshot?.application ?? identity?.vescApplication) == .refloat
+            return isRefloat ? Int32(clamping: speed.value.magnitude) : speed.value
+        }
+        let state = model.device.eucRidePresentationState
+        let aggregateFresh =
+            state.map {
+                $0.updateAge(at: now, staleAfter: RideTelemetryFreshnessPolicy.staleAfter).freshness == .fresh
+            } == true
+        guard eucSpeedAvailable(state: state, aggregateIsFresh: aggregateFresh, now: now),
+            let speed = state?.telemetry?.speed
+        else { return nil }
+        return speed.value
     }
 
     private static func speedAvailable(
@@ -724,24 +780,8 @@ struct DeviceTuneRouteView: View {
             BatteryCapacitySetupView(model: model, token: presentation.token)
         }
         .sheet(isPresented: $showsDisplaySettings) {
-            let targetIdentity = model.effectiveRideDisplayDeviceIdentity
-            RideDisplaySettingsSheet(
-                vehicleKind: model.currentCockpitVehicleKind,
-                preferences: model.rideDisplayPreferences,
-                isLoading: model.isRideDisplayPreferencesLoading,
-                loadError: model.rideDisplayPreferencesLoadError,
-                saveError: model.rideDisplayPreferencesError,
-                onRetryLoad: model.loadRideDisplayPreferencesForSetup,
-                onUpdate: { updated in
-                    model.saveRideDisplayPreferences(
-                        updated,
-                        expectedDeviceIdentity: targetIdentity
-                    )
-                },
-                scenePreferences: model.horizonScenePreferences,
-                onUpdateScene: { updated in
-                    model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
-                },
+            TuneRideDisplaySettingsHost(
+                model: model,
                 onPreviewRide: ridePreviewDestination.map { rideDestination in
                     {
                         reopensDisplaySettingsAfterPreview = true
@@ -780,6 +820,41 @@ struct DeviceTuneRouteView: View {
             onOpenBatterySetup: { batterySetupToken = $0 },
             onOpenDisplaySettings: { showsDisplaySettings = true },
             onOpenPhoneDriveSettings: { showsPhoneDriveSettings = true }
+        )
+    }
+}
+
+private struct TuneRideDisplaySettingsHost: View {
+    let model: CutoutAppModel
+    let onPreviewRide: (() -> Void)?
+
+    var body: some View {
+        let targetIdentity = model.effectiveRideDisplayDeviceIdentity
+        RideDisplaySettingsSheet(
+            vehicleKind: model.currentCockpitVehicleKind,
+            preferences: model.rideDisplayPreferences,
+            isLoading: model.isRideDisplayPreferencesLoading,
+            loadError: model.rideDisplayPreferencesLoadError,
+            saveError: model.rideDisplayPreferencesError,
+            onRetryLoad: model.loadRideDisplayPreferencesForSetup,
+            onUpdate: { updated in
+                model.saveRideDisplayPreferences(
+                    updated,
+                    expectedDeviceIdentity: targetIdentity
+                )
+            },
+            scenePreferences: model.horizonScenePreferences,
+            onUpdateScene: { updated in
+                model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
+            },
+            onPreviewRide: onPreviewRide,
+            vehicleTitle: HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model),
+            previewSpeedProvider: { [model] in
+                HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+                    model: model,
+                    now: model.currentMonotonicTime
+                )
+            }
         )
     }
 }
@@ -1179,7 +1254,7 @@ struct VescRideRouteView: View {
                             displayPreferences: model.rideDisplayPreferences,
                             scenePreferences: model.horizonScenePreferences,
                             rideLayoutProjection: rideLayoutProjection,
-                            efficiencyProjection: model.rideEfficiencyTracker.projection(
+                            efficiencyProjection: model.rideEfficiencyTracker.rideProjection(
                                 nowMs: now.rawValue,
                                 isStale: !telemetryFresh
                             ),
