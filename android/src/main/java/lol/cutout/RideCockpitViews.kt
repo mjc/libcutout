@@ -157,7 +157,6 @@ internal class HorizonWarningWashDrawable(
     context: Context,
     private val includeBottomEdge: Boolean = true,
 ) : Drawable() {
-    private val density = context.resources.displayMetrics.density
     private var level: HorizonAlertLevel = HorizonAlertLevel.NONE
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
@@ -188,6 +187,8 @@ internal class HorizonWarningWashDrawable(
         fillPaint.color = cockpitColorWithAlpha(tint, washAlpha)
         canvas.drawRect(0f, 0f, w, h, fillPaint)
 
+        // Shader stops already carry opacity; the flat wash alpha must not multiply them.
+        fillPaint.alpha = 255
         sideShader?.let {
             fillPaint.shader = it
             canvas.drawRect(0f, 0f, w, h, fillPaint)
@@ -227,8 +228,8 @@ internal class HorizonWarningWashDrawable(
         val clearColor = cockpitColorWithAlpha(tint, 0f)
         val colors = intArrayOf(edgeColor, midColor, clearColor, clearColor, midColor, edgeColor)
 
-        val xInner = (w * 0.08f).coerceAtMost(32f * density) / w.coerceAtLeast(1f)
-        val xOuter = (w * 0.24f).coerceAtMost(96f * density) / w.coerceAtLeast(1f)
+        val xInner = 0.08f
+        val xOuter = 0.24f
         sideShader = LinearGradient(
             0f, 0f, w, 0f,
             colors,
@@ -236,8 +237,8 @@ internal class HorizonWarningWashDrawable(
             Shader.TileMode.CLAMP,
         )
 
-        val yInner = (h * 0.05f).coerceAtMost(40f * density) / h.coerceAtLeast(1f)
-        val yOuter = (h * 0.17f).coerceAtMost(132f * density) / h.coerceAtLeast(1f)
+        val yInner = 0.05f
+        val yOuter = 0.17f
         val endBottomMid = if (includeBottomEdge) midColor else clearColor
         val endBottomEdge = if (includeBottomEdge) edgeColor else clearColor
         endShader = LinearGradient(
@@ -259,7 +260,6 @@ internal class HorizonWarningWashDrawable(
  * and alarm (5dp coral) states.
  */
 internal class HorizonWarningEdgeView(context: Context) : View(context) {
-    private val density = context.resources.displayMetrics.density
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private var level: HorizonAlertLevel = HorizonAlertLevel.NONE
 
@@ -285,12 +285,17 @@ internal class HorizonWarningEdgeView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         val strokeDp = if (level == HorizonAlertLevel.ALARM) 5f else 2.5f
-        val strokePx = strokeDp * density
+        val sx = w / 390f
+        val sy = h / 814f
+        val save = canvas.save()
+        canvas.scale(sx, sy)
+        val strokePx = strokeDp
         strokePaint.strokeWidth = strokePx
         strokePaint.color = if (level == HorizonAlertLevel.ALARM) HorizonTokens.WARNING_ALARM else HorizonTokens.WARNING_CAUTION
         val inset = strokePx / 2f
-        val radius = (29f * density - inset).coerceAtLeast(0f)
-        canvas.drawRoundRect(RectF(inset, inset, w - inset, h - inset), radius, radius, strokePaint)
+        val radius = (29f - inset).coerceAtLeast(0f)
+        canvas.drawRoundRect(RectF(inset, inset, 390f - inset, 814f - inset), radius, radius, strokePaint)
+        canvas.restoreToCount(save)
     }
 }
 
@@ -624,7 +629,7 @@ internal class HorizonBackdropDrawable(
     private fun decorativeAnimationsAllowed(): Boolean {
         if (!ValueAnimator.areAnimatorsEnabled() || !isVisible) return false
         val owner = callback as? View ?: return false
-        return owner.isAttachedToWindow && owner.isShown
+        return owner.isAttachedToWindow && owner.isShown && owner.windowVisibility == View.VISIBLE
     }
 
     override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
@@ -1168,31 +1173,32 @@ internal class HorizonBackdropDrawable(
     private fun drawFootpadRidges(canvas: Canvas, width: Int, height: Int) {
         val projection = footpadRidge ?: return
         if (projection.mode == MobileHorizonFootpadRidgeModeDto.HIDDEN) return
-        val sx = cachedSx
-        val sy = cachedSy
-        val offsetY = cachedOffsetY
-        val circleScale = cachedCircleScale
+        // Render in the SVG's coordinate system. Transforming a sampled, already-scaled
+        // curve changes its arc-length fractions on wide/short viewports.
+        val save = canvas.save()
+        canvas.translate(0f, cachedOffsetY)
+        canvas.scale(cachedSx, cachedSy)
         if (footpadWidth != width || footpadHeight != height) {
             footpadWidth = width
             footpadHeight = height
             footpadPath.reset()
-            footpadPath.moveTo(0f, offsetY + 382f * sy)
-            footpadPath.quadTo(32f * sx, offsetY + 390f * sy, 65f * sx, offsetY + 414f * sy)
-            footpadPath.cubicTo(98f * sx, offsetY + 438f * sy, 134f * sx, offsetY + 441f * sy, 183f * sx, offsetY + 464f * sy)
+            footpadPath.moveTo(0f, 382f)
+            footpadPath.quadTo(32f, 390f, 65f, 414f)
+            footpadPath.cubicTo(98f, 438f, 134f, 441f, 183f, 464f)
             footpadBankPath.set(footpadPath)
-            footpadBankPath.lineTo(184f * sx, offsetY + 471f * sy)
-            footpadBankPath.lineTo(-4f * sx, offsetY + 471f * sy)
+            footpadBankPath.lineTo(184f, 471f)
+            footpadBankPath.lineTo(-4f, 471f)
             footpadBankPath.close()
             footpadMeasure.setPath(footpadPath, false)
-            footpadUnavailableEffect = DashPathEffect(floatArrayOf(4f * sx, 6f * sx), 0f)
-            footpadContactEffect = DashPathEffect(floatArrayOf(3f * sx, 4f * sx), 0f)
-            footpadGlowBlur = BlurMaskFilter(5f * circleScale, BlurMaskFilter.Blur.NORMAL)
+            footpadUnavailableEffect = DashPathEffect(floatArrayOf(4f, 6f), 0f)
+            footpadContactEffect = DashPathEffect(floatArrayOf(3f, 4f), 0f)
+            footpadGlowBlur = BlurMaskFilter(5f, BlurMaskFilter.Blur.NORMAL)
             footpadGlowShader = null
         }
         if (footpadSeason != season || footpadGlowShader == null) {
             footpadSeason = season
             footpadGlowShader = LinearGradient(
-                0f, 0f, 183f * sx, 0f,
+                0f, 0f, 183f, 0f,
                 intArrayOf(0xFFEF603E.toInt(), LANDSCAPES.getValue(season).accent, 0xFFFFF5CC.toInt()),
                 floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP,
             )
@@ -1201,21 +1207,21 @@ internal class HorizonBackdropDrawable(
         val contactUnavailable = projection.contactSummary == MobileHorizonFootpadContactSummaryDto.UNAVAILABLE
         fun side(index: Int, amountPermille: UShort, active: Boolean) {
             canvas.save()
-            if (index == 1) canvas.scale(-1f, 1f, width / 2f, 0f)
+            if (index == 1) canvas.scale(-1f, 1f, 195f, 0f)
             canvas.drawPath(footpadBankPath, footpadFillPaint)
             footpadPaint.style = Paint.Style.STROKE
-            footpadPaint.color = 0xFF71667A.toInt(); footpadPaint.strokeWidth = 1.5f * circleScale
+            footpadPaint.color = 0xFF71667A.toInt(); footpadPaint.strokeWidth = 1.5f
             footpadPaint.pathEffect = if (contactUnavailable) footpadUnavailableEffect else null
             canvas.drawPath(footpadPath, footpadPaint); footpadPaint.pathEffect = null
             if (projection.mode == MobileHorizonFootpadRidgeModeDto.ANALOG) {
                 val amount = (amountPermille.toFloat() / 1000f).coerceIn(0f, 1f)
                 if (amount > 0f) {
                     footpadGlowSegmentPath.reset()
-                    footpadMeasure.getSegment(0f, length * amount * padGlowReveal, footpadGlowSegmentPath, true)
-                    footpadGlowMatrix.setScale(amount.coerceAtLeast(0.01f), 1f)
+                    footpadMeasure.getSegment(0f, length * amount * (if (decorativeAnimationsAllowed()) padGlowReveal else 1f), footpadGlowSegmentPath, true)
+                    footpadGlowMatrix.setScale(amount, 1f)
                     footpadGlowShader?.setLocalMatrix(footpadGlowMatrix)
                     footpadPaint.shader = footpadGlowShader
-                    footpadPaint.strokeWidth = (12f + 18f * amount) * circleScale
+                    footpadPaint.strokeWidth = (12f + 18f * amount)
                     footpadPaint.alpha = (255 * (.2f + .55f * amount)).roundToInt()
                     footpadPaint.maskFilter = footpadGlowBlur
                     canvas.drawPath(footpadGlowSegmentPath, footpadPaint)
@@ -1223,7 +1229,7 @@ internal class HorizonBackdropDrawable(
 
                     footpadSegmentPath.reset()
                     footpadMeasure.getSegment(0f, length * amount, footpadSegmentPath, true)
-                    footpadPaint.strokeWidth = (3f + 8f * amount) * circleScale
+                    footpadPaint.strokeWidth = (3f + 8f * amount)
                     footpadPaint.alpha = (255 * (.65f + .35f * amount)).roundToInt()
                     canvas.drawPath(footpadSegmentPath, footpadPaint)
                     for (ripple in 0..2) {
@@ -1231,8 +1237,8 @@ internal class HorizonBackdropDrawable(
                         footpadEchoPath.reset()
                         footpadMeasure.getSegment(0f, length * amount * echoExtent, footpadEchoPath, true)
                         canvas.save()
-                        canvas.translate(0f, (10f + ripple * 7f) * sy)
-                        footpadPaint.strokeWidth = 2f * circleScale
+                        canvas.translate(0f, (10f + ripple * 7f))
+                        footpadPaint.strokeWidth = 2f
                         footpadPaint.alpha = (255f * .8f * amount / (ripple + 1)).roundToInt()
                         canvas.drawPath(footpadEchoPath, footpadPaint)
                         canvas.restore()
@@ -1242,27 +1248,32 @@ internal class HorizonBackdropDrawable(
                 }
             }
             canvas.restore()
-            val x = if (index == 0) 35f * sx else 355f * sx; val y = offsetY + 436f * sy; val radius = 16f * circleScale
+            val x = if (index == 0) 35f else 355f; val y = 436f; val radius = 16f
             footpadPaint.style = Paint.Style.FILL; footpadPaint.color = if (active) 0xFFFFF6EC.toInt() else 0xFF181622.toInt(); canvas.drawCircle(x, y, radius, footpadPaint)
             footpadPaint.style = Paint.Style.STROKE
             footpadPaint.color = if (active) 0xFFFFF6EC.toInt() else 0xFFC4BCCF.toInt()
-            footpadPaint.strokeWidth = 2f * circleScale
+            footpadPaint.strokeWidth = 2f
             if (contactUnavailable) footpadPaint.pathEffect = footpadContactEffect
             canvas.drawCircle(x, y, radius, footpadPaint)
             footpadPaint.pathEffect = null
-            footpadPaint.style = Paint.Style.FILL; footpadPaint.shader = null; footpadPaint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); footpadPaint.textAlign = Paint.Align.CENTER; footpadPaint.textSize = 17f * circleScale; footpadPaint.typeface = FOOTPAD_TYPEFACE; canvas.drawText(if (contactUnavailable) "?" else if (index == 0) "L" else "R", x, y + 6f * sy, footpadPaint)
+            footpadPaint.style = Paint.Style.FILL; footpadPaint.shader = null; footpadPaint.color = if (active) 0xFF211522.toInt() else 0xFFFFF6EC.toInt(); footpadPaint.textAlign = Paint.Align.CENTER; footpadPaint.textSize = 17f; footpadPaint.typeface = FOOTPAD_TYPEFACE; canvas.drawText(if (contactUnavailable) "?" else if (index == 0) "L" else "R", x, y + 6f, footpadPaint)
         }
         side(0, projection.leftGlowPermille, projection.leftContact)
         side(1, projection.rightGlowPermille, projection.rightContact)
         val badgePaint = footpadBadgePaint
-        val cx = width * 0.5f
-        val baseline = offsetY + 432f * sy
-        badgePaint.textSize = 16f * circleScale
-        badgePaint.style = Paint.Style.FILL
-        badgePaint.setShadowLayer(2.5f * circleScale, 0f, 0f, 0xFF151220.toInt())
-        badgePaint.color = HorizonTokens.INK
+        val cx = 195f
+        val baseline = 432f
+        badgePaint.textSize = 16f
+        badgePaint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        badgePaint.style = Paint.Style.STROKE
+        badgePaint.strokeWidth = 5f
+        badgePaint.strokeJoin = Paint.Join.ROUND
+        badgePaint.color = 0xFF151220.toInt()
         canvas.drawText(footpadContactLabel, cx, baseline, badgePaint)
-        badgePaint.clearShadowLayer()
+        badgePaint.style = Paint.Style.FILL
+        badgePaint.color = 0xFFFFF6EC.toInt()
+        canvas.drawText(footpadContactLabel, cx, baseline, badgePaint)
+        canvas.restoreToCount(save)
     }
 
     /**
@@ -2330,6 +2341,9 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
     private var flowPulseProgress = 1f
     private var flowPulseOpacity = 1f
     private var flowAnimator: ValueAnimator? = null
+    private val flowEase = PathInterpolator(0.42f, 0f, 0.58f, 1f)
+    private val canAnimateFlow: Boolean
+        get() = isAttachedToWindow && isShown && windowVisibility == VISIBLE && ValueAnimator.areAnimatorsEnabled()
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -2344,6 +2358,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
     }
 
     fun update(value: MobileHorizonPowerFlowDto?, text: String, signalLost: Boolean = false) {
+        if (projection?.state != value?.state) stopFlowAnimator()
         projection = value
         this.signalLost = signalLost
         summary = if (signalLost) context.getString(R.string.ride_horizon_power_label) else when (value?.state) {
@@ -2399,7 +2414,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
                 state == MobileHorizonPowerFlowStateDto.REGEN ||
                 state == MobileHorizonPowerFlowStateDto.IDLE
             )
-        if (!isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled() || !hasDirectionalPower) {
+        if (!canAnimateFlow || !hasDirectionalPower) {
             stopFlowAnimator()
             flowPulseProgress = 1f
             flowPulseOpacity = 1f
@@ -2414,7 +2429,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
             repeatCount = ValueAnimator.INFINITE
             interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener { animator ->
-                if (!isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
+                if (!canAnimateFlow) {
                     stopFlowAnimator()
                     flowPulseProgress = 1f
                     flowPulseOpacity = 1f
@@ -2422,7 +2437,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
                     return@addUpdateListener
                 }
                 val progress = animator.animatedFraction.coerceIn(0f, 1f)
-                val ease = PathInterpolator(0.42f, 0f, 0.58f, 1f)
+                val ease = flowEase
                 flowPulseProgress = 0.05f + 0.95f * ease.getInterpolation(progress)
                 flowPulseOpacity = if (progress < 0.3f) {
                     ease.getInterpolation(progress / 0.3f)
@@ -3008,8 +3023,8 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
         background = cockpitCardDrawable(context, palette.alert, ink, radiusDp = 12f, strokeDp = 1.5f)
         glyphView.setTint(ink, palette.alert)
         textView.setTextColor(ink)
-        textView.text = message
-        contentDescription = message
+        if (textView.text.toString() != message) textView.text = message
+        if (contentDescription != message) contentDescription = message
         visibility = VISIBLE
     }
 
@@ -3037,14 +3052,14 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
             if (params is android.widget.FrameLayout.LayoutParams) {
                 params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             }
-            params.height = ui.dp(34)
+            params.height = ui.dp((34f * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt())
             layoutParams = params
         }
         background = cockpitCardDrawable(context, backgroundColor, backgroundColor, radiusDp = 17f, strokeDp = 0f)
         glyphView.setTint(0xFF241520.toInt(), backgroundColor)
         textView.setTextColor(0xFF241520.toInt())
-        textView.text = message
-        contentDescription = message
+        if (textView.text.toString() != message) textView.text = message
+        if (contentDescription != message) contentDescription = message
         visibility = VISIBLE
     }
 

@@ -408,6 +408,22 @@ class LocalHorizonClassificationAndInvalidationTest {
     }
 
     @Test
+    fun landscapeKeepsIndependentTimeAcrossTravelerLoopsAndPausesWhenHidden() = withRide { _, ride ->
+        ride.render(freshAeroPresentation())
+        layoutRide(ride)
+        val clock = checkNotNull(privateField<android.animation.ValueAnimator?>(ride, "horizonAnimator"))
+        val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
+        for (ms in listOf(1_750L, 6_995L, 7_005L, 14_000L, 27_500L)) {
+            clock.currentPlayTime = ms
+            assertEquals(ms / 1_000f, backdrop.phaseSeconds, 0.002f)
+        }
+        ride.visibility = View.INVISIBLE
+        assertTrue(clock.isPaused)
+        ride.visibility = View.VISIBLE
+        assertFalse(clock.isPaused)
+    }
+
+    @Test
     fun unresolvedVehicleShowsUnavailableInstrumentBesideBattery() = withRide { activity, ride ->
         val base = freshAeroPresentation()
         val session = checkNotNull(base.session)

@@ -183,6 +183,43 @@ class LocalHorizonCockpitComponentsTest {
     }
 
     @Test
+    fun powerPulseReachesPeakThenFadesAndStopsOnInvalidation() {
+        val host = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        val flow = HorizonPowerFlowView(host.get())
+        fun animator() = privateField(flow, "flowAnimator") as? android.animation.ValueAnimator
+        try {
+            host.get().setContentView(flow)
+            host.visible()
+            val draw = powerFlow(MobileHorizonPowerFlowStateDto.DRAW, 600)
+            flow.update(draw, "1.8 kW")
+            val pulse = checkNotNull(animator())
+            assertEquals(1_700L, pulse.duration)
+            pulse.currentPlayTime = 510L
+            assertEquals(1f, privateField(flow, "flowPulseOpacity") as Float, 0.01f)
+            pulse.currentPlayTime = 850L
+            assertEquals(0.525f, privateField(flow, "flowPulseProgress") as Float, 0.01f)
+            pulse.currentPlayTime = 1_650L
+            assertTrue((privateField(flow, "flowPulseOpacity") as Float) < 0.03f)
+            flow.update(draw, "1.7 kW")
+            assertTrue(pulse === animator())
+            flow.update(powerFlow(MobileHorizonPowerFlowStateDto.REGEN, 300), "−450 W")
+            assertFalse(pulse.isStarted)
+            assertTrue(checkNotNull(animator()) !== pulse)
+            flow.update(draw, "1.8 kW", signalLost = true)
+            assertNull(animator())
+            flow.update(draw, "1.8 kW")
+            assertTrue(checkNotNull(animator()).isStarted)
+            flow.visibility = View.INVISIBLE
+            assertNull(animator())
+            flow.visibility = View.VISIBLE
+            flow.update(powerFlow(MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION), "1.8 kW")
+            assertNull(animator())
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun powerFlowAccessibilityKeepsEnglishLabels() {
         val context = RuntimeEnvironment.getApplication()
         val flow = HorizonPowerFlowView(context)
