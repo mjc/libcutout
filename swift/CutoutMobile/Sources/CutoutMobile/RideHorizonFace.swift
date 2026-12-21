@@ -4989,28 +4989,18 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         efficiencyMetric: RideHorizonSummaryMetric,
         lastMetric: RideHorizonSummaryMetric
     ) -> [RideHorizonSummaryMetric] {
-        switch mode {
-        case .unavailable:
+        guard mode != .unavailable else { return [tripMetric] }
+        if isOperatingMissing {
             return [tripMetric]
-        case .balance:
-            if isOperatingMissing {
-                let unavailableEfficiency = RideHorizonSummaryMetric(
-                    label: efficiencyMetric.label, value: "—", unit: "", accessibilityValue: "—")
-                let unavailableLast = RideHorizonSummaryMetric(
-                    label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—")
-                return [tripMetric, unavailableEfficiency, unavailableLast]
-            }
-            return [tripMetric, powerMetric, efficiencyMetric, lastMetric]
-        case .drive:
-            if isOperatingMissing {
-                let unavailableEfficiency = RideHorizonSummaryMetric(
-                    label: efficiencyMetric.label, value: "—", unit: "", accessibilityValue: "—")
-                let unavailableLast = RideHorizonSummaryMetric(
-                    label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—")
-                return [tripMetric, unavailableEfficiency, unavailableLast]
-            }
-            return [tripMetric, efficiencyMetric, lastMetric]
+                + [efficiencyMetric, lastMetric].map {
+                    RideHorizonSummaryMetric(
+                        label: $0.label, value: "—", unit: "",
+                        accessibilityValue: pevLocalizedText("ride.horizon.unavailable"))
+                }
         }
+        return mode == .balance
+            ? [tripMetric, powerMetric, efficiencyMetric, lastMetric]
+            : [tripMetric, efficiencyMetric, lastMetric]
     }
 
     private var secondarySummary: (mode: MobileHorizonRideModeDto, balance: Bool, metrics: [RideHorizonSummaryMetric]) {
@@ -5214,7 +5204,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     unit: distanceUnit,
                     fractionDigits: 0
                 )
-                value = pevLocalizedText("ride.horizon.range.approximate_value", rounded)
+                value = rounded
                 showsEstimatedRange = true
                 let spokenUnit =
                     useMetricUnits

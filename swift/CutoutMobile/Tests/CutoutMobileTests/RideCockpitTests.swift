@@ -1232,8 +1232,8 @@ final class RideCockpitTests: XCTestCase {
             efficiencyMetric: efficiency,
             lastMetric: range
         )
-        XCTAssertEqual(balanceMissing.map(\.label), ["Trip", "Power", "Efficiency", "Est. range"])
-        XCTAssertEqual(balanceMissing.map(\.value), ["1.4", "—", "—", "—"])
+        XCTAssertEqual(balanceMissing.map(\.label), ["Trip", "Efficiency", "Est. range"])
+        XCTAssertEqual(balanceMissing.map(\.value), ["1.4", "—", "—"])
         XCTAssertEqual(balanceMissing.first?.unit, "mi")
 
         let driveMissing = RideHorizonCockpitView<EmptyView, EmptyView>.resolveSecondaryMetrics(
@@ -2358,14 +2358,9 @@ final class RideCockpitTests: XCTestCase {
                     estimatedRangeMeters: spec.rangeMeters
                 )
             }
-            let powerVal =
-                spec.powerMw.map { mw in
-                    if abs(mw) >= 1_000_000 {
-                        return String(format: "%.2f", Double(mw) / 1_000_000.0).replacingOccurrences(of: "-", with: "−")
-                    }
-                    return "\(Int((Double(mw) / 1_000.0).rounded()))".replacingOccurrences(of: "-", with: "−")
-                } ?? "—"
-            let powerUnit = spec.powerMw.map { abs($0) >= 1_000_000 ? "kW" : "W" } ?? ""
+            let power = spec.powerMw.map { RideUnits.horizonPowerFlowDisplay(milliwatts: $0) }
+            let powerVal = power?.text ?? "—"
+            let powerUnit = power?.unitSymbol ?? ""
 
             let screen = RideHorizonCockpitView(
                 heroSpeed: RideCockpitHeroSpeed(
@@ -2413,7 +2408,6 @@ final class RideCockpitTests: XCTestCase {
                 RideHorizonTopBar(
                     title: spec.title,
                     statusText: spec.statusText,
-                    onOpenDisplaySettings: {},
                     onDisconnect: {}
                 )
             }

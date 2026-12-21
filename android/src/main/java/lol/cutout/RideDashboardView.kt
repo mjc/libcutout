@@ -1305,7 +1305,7 @@ class RideDashboardView(
             sessionPeaks = sessionPeaks,
             headroom = headroom,
             voltageText = voltageText,
-            powerText = powerText,
+            powerText = power?.let { rideHorizonPowerFlowDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable,
             thermalText = thermalText,
             batteryReading = battery,
             vescVoltage = vescVoltageText,
@@ -2399,21 +2399,22 @@ class RideDashboardView(
 
     private fun populateHorizonLowerPanel(panel: LinearLayout) {
         val summary = ui.row().apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = ui.dp(108) }
+        val railGap = if (horizonRideLayoutProjection?.showsPowerFlow == true) 26 else 42
         if (horizonRideLayoutProjection?.showsPowerFlow == true) {
             horizonPowerFlowView = HorizonPowerFlowView(context).also { flow ->
-                summary.addView(flow, LinearLayout.LayoutParams(0, ui.dp(108), 1f).apply { marginEnd = ui.dp(18) })
+                summary.addView(flow, LinearLayout.LayoutParams(0, ui.dp(108), 166f).apply { marginEnd = ui.dp(railGap) })
             }
             horizonHeadroomView = null
         } else if (horizonRideLayoutProjection?.showsHeadroom == true) {
             val headroom = HorizonHeadroomView(context).also { horizonHeadroomView = it }
-            summary.addView(headroom, LinearLayout.LayoutParams(0, ui.dp(108), 1f).apply { marginEnd = ui.dp(18) })
+            summary.addView(headroom, LinearLayout.LayoutParams(0, ui.dp(108), 1f).apply { marginEnd = ui.dp(railGap) })
             horizonPowerFlowView = null
         } else if (
             classificationRequirement == MobileVehicleClassificationRequirementDto.PENDING ||
             classificationRequirement == MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED
         ) {
             val pending = buildHorizonPendingInstrument().also { horizonPendingInstrumentView = it }
-            summary.addView(pending, LinearLayout.LayoutParams(0, ui.dp(108), 1f).apply { marginEnd = ui.dp(18) })
+            summary.addView(pending, LinearLayout.LayoutParams(0, ui.dp(108), 1f).apply { marginEnd = ui.dp(railGap) })
             horizonPowerFlowView = null
             horizonHeadroomView = null
         } else {
@@ -2422,7 +2423,7 @@ class RideDashboardView(
             horizonPendingInstrumentView = null
         }
         val battery = HorizonBatteryView(context, ::showDetails).also { horizonBatteryView = it }
-        summary.addView(battery, LinearLayout.LayoutParams(0, ui.dp(108), 1f))
+        summary.addView(battery, LinearLayout.LayoutParams(0, ui.dp(108), if (horizonRideLayoutProjection?.showsPowerFlow == true) 150f else 1f))
         horizonStandardSummaryRow = summary
         panel.addView(summary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (classificationRequirement == MobileVehicleClassificationRequirementDto.PENDING) {
@@ -2441,7 +2442,23 @@ class RideDashboardView(
             )
         }
 
-        val chargeSummary = ui.row().apply {
+        val chargeSummary = object : LinearLayout(context) {
+            override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                super.onLayout(changed, left, top, right, bottom)
+                if (resources.configuration.fontScale > 1.1f) return
+                for (i in 0 until childCount) {
+                    val col = getChildAt(i) as? LinearLayout ?: continue
+                    col.layout(col.left, 0, col.right, height)
+                    for (j in 0 until col.childCount) {
+                        val child = col.getChildAt(j)
+                        val baseline = when (j) { 0 -> 15; 1 -> 72; else -> 104 }
+                        val y = if (child is TextView) ui.dp(baseline) - child.baseline else ui.dp(95)
+                        child.layout(child.left, y, child.right, y + child.measuredHeight)
+                    }
+                }
+            }
+        }.apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = ui.dp(108)
             visibility = GONE
@@ -2518,12 +2535,19 @@ class RideDashboardView(
                             1 -> if (balance) 50f else 63f
                             else -> 73f
                         }
-                        val cellWidth = cell.width
+                        val cellWidth = if (childIndex != 1) cell.width else if (alignment == Gravity.CENTER_HORIZONTAL) {
+                            minOf(cell.width, (2f * minOf(anchor, width - anchor)).roundToInt())
+                        } else if (alignment == Gravity.END) minOf(cell.width, anchor.roundToInt())
+                        else minOf(cell.width, (width - anchor).roundToInt())
+                        text.measure(
+                            View.MeasureSpec.makeMeasureSpec(cellWidth.coerceAtLeast(1), View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                        )
                         val x = when (alignment) {
                             Gravity.CENTER_HORIZONTAL -> (anchor - cellWidth / 2f).roundToInt()
                             Gravity.END -> (anchor - cellWidth).roundToInt()
                             else -> anchor.roundToInt()
-                        }
+                        }.coerceIn(0, (width - cellWidth).coerceAtLeast(0))
                         val y = ui.dp(baseline.toInt()) - text.baseline
                         text.layout(x - cell.left, y, x - cell.left + cellWidth, y + text.measuredHeight)
                     }
@@ -3072,7 +3096,10 @@ class RideDashboardView(
             horizonStandardSummaryRow?.visibility = GONE
             horizonChargeSummaryRow?.visibility = VISIBLE
             val activeVoltage = if (displayKind == DisplayKind.VESC) vescVoltage else voltageText
-            horizonChargeVoltageView?.text = activeVoltage
+            horizonChargeVoltageView?.text = android.text.SpannableStringBuilder(activeVoltage).apply {
+                val unitStart = activeVoltage.lastIndexOf(' ')
+                if (unitStart >= 0) setSpan(android.text.style.RelativeSizeSpan(0.58f), unitStart, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
             if (opProjection.label == MobileHorizonOperatingLabelDto.CHARGING_STOPPED) {
                 horizonChargeRightLabelView?.setText(R.string.battery)
                 horizonChargeRightValueView?.text = batteryPercent?.let { "$it%" } ?: "—"

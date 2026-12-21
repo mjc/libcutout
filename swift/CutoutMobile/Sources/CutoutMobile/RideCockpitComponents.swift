@@ -645,10 +645,6 @@ public enum RideCockpitTelemetryFormatter {
         now: MonotonicMilliseconds = MonotonicMilliseconds(0)
     ) -> (trip: RideHorizonSummaryMetric, power: RideHorizonSummaryMetric, temperature: RideHorizonSummaryMetric) {
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
-        let emptyLocation = PhoneLocationReadback(
-            snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
-        )
-
         let tripReading: RideCockpitTileReading = {
             if let preservedTripMm = rideDistanceMillimetres ?? vescSnapshot?.tripDistance?.value
                 ?? telemetry?.tripDistance?.value
@@ -672,11 +668,15 @@ public enum RideCockpitTelemetryFormatter {
 
         let liveMetrics: [RideCockpitTileReading]
         if vescSnapshot != nil || telemetry != nil {
-            let power = tileReadings(
-                for: [.power], vescSnapshot: vescSnapshot, telemetry: telemetry,
-                bmsSnapshot: nil, phoneLocation: emptyLocation, now: now, isStale: isStale,
-                rideDistanceMillimetres: rideDistanceMillimetres
-            )
+            let power: RideCockpitTileReading
+            if !isStale, powerIsFresh(telemetry: telemetry, now: now),
+                let measurement = telemetry?.powerPresentation.power
+            {
+                let display = RideUnits.horizonPowerFlowDisplay(milliwatts: measurement.value)
+                power = availableReading(kind: .power, value: display.text, unit: display.unitSymbol)
+            } else {
+                power = unavailableReading(kind: .power)
+            }
             let temperature = summaryTemperatureReading(
                 telemetry: telemetry,
                 vescSnapshot: vescSnapshot,
@@ -684,7 +684,7 @@ public enum RideCockpitTelemetryFormatter {
                 warning: warning,
                 now: now
             )
-            liveMetrics = power + [temperature]
+            liveMetrics = [power, temperature]
         } else {
             liveMetrics = tileReadings(
                 for: [.power, .temperature],
