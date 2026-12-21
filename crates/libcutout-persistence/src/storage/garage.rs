@@ -392,7 +392,15 @@ pub(super) fn dispatch(connection: &Connection, command: Command) {
                 )?;
                 transaction.execute(
                     "DELETE FROM garage_vehicles WHERE platform_identifier = ?1",
-                    [platform_identifier],
+                    [&platform_identifier],
+                )?;
+                transaction.execute(
+                    "DELETE FROM selected_device WHERE platform_identifier = ?1",
+                    [&platform_identifier],
+                )?;
+                transaction.execute(
+                    "DELETE FROM last_connected_device WHERE platform_identifier = ?1",
+                    [&platform_identifier],
                 )?;
                 transaction.commit()?;
                 Ok(())

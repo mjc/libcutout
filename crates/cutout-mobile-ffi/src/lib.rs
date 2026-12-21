@@ -9629,6 +9629,28 @@ impl RideDatabaseHandle {
             .map_err(map_ride_database_error)
     }
 
+    /// Loads the last verified platform-local device identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the worker cannot query the value.
+    pub fn last_connected_device(&self) -> Result<Option<String>, MobileRideDatabaseError> {
+        self.inner
+            .last_connected_device()
+            .map_err(map_ride_database_error)
+    }
+
+    /// Clears the Rust-owned last-connected-device identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the worker cannot clear the value.
+    pub fn clear_last_connected_device(&self) -> Result<(), MobileRideDatabaseError> {
+        self.inner
+            .clear_last_connected_device()
+            .map_err(map_ride_database_error)
+    }
+
     /// Loads a learned voltage-sag model for one device identity.
     ///
     /// # Errors

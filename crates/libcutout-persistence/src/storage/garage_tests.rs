@@ -412,3 +412,44 @@ fn garage_upsert_guards_same_ms_merge_stale_nickname_and_u64_bounds() {
 
     db.shutdown().unwrap();
 }
+
+#[test]
+fn remove_garage_vehicle_clears_matching_device_pointers_only() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("garage-remove-pointers.sqlite");
+    let db = RideDatabase::open(&db_path).unwrap();
+
+    for (id, name) in [("wheel-a", "Wheel A"), ("wheel-b", "Wheel B")] {
+        db.upsert_garage_vehicle(GarageVehicleRecord {
+            platform_identifier: id.to_owned(),
+            display_name: name.to_owned(),
+            nickname: None,
+            vehicle_kind: VehicleKind::ElectricUnicycle,
+            last_connected_at_ms: 10_000,
+            last_battery_percent: None,
+            last_voltage_mv: None,
+            last_odometer_mm: None,
+            battery_observed_at_ms: None,
+        })
+        .unwrap();
+    }
+
+    db.save_selected_device("wheel-a", 11_000).unwrap();
+    db.remember_last_connected_device("wheel-a", 11_000)
+        .unwrap();
+    // Removing a different vehicle must leave wheel-a pointers intact.
+    db.remove_garage_vehicle("wheel-b").unwrap();
+    assert_eq!(db.selected_device().unwrap().as_deref(), Some("wheel-a"));
+    assert_eq!(
+        db.last_connected_device().unwrap().as_deref(),
+        Some("wheel-a")
+    );
+
+    // Removing the active vehicle clears both pointers atomically.
+    db.remove_garage_vehicle("wheel-a").unwrap();
+    assert_eq!(db.selected_device().unwrap(), None);
+    assert_eq!(db.last_connected_device().unwrap(), None);
+
+    db.shutdown().unwrap();
+}
