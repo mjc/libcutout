@@ -168,7 +168,7 @@ struct BatteryCapacitySetupView: View {
                 HorizonScreenHeader(
                     style: .detail(onBack: { dismiss() }),
                     title: localizedAppText("battery.estimator.screen_title"),
-                    subtitle: model.selectedRideTitle ?? ""
+                    subtitle: headerSubtitle
                 ) {
                     if !isEditing {
                         Button {
@@ -272,14 +272,13 @@ struct BatteryCapacitySetupView: View {
                                 isEditing = false
                                 isReplacing = false
                                 draftChemistry = nil
+                                ampHours = ""
+                                nominalVolts = ""
+                                selectedVariantID = setup?.selectedVariantId
                                 errorText = nil
                                 _ = model.loadBatterySetup(token: token)
                                 setup = model.batterySetup
                                 model.startBatteryEstimatorObservationIfNeeded()
-                            }
-
-                            if setup?.savedWh != nil {
-                                resetRowButton
                             }
                         }
                     } else if setup == nil {
@@ -290,6 +289,13 @@ struct BatteryCapacitySetupView: View {
                             Spacer()
                         }
                         .padding(.vertical, 12)
+                    } else if setup?.needsReview == true {
+                        VStack(alignment: .leading, spacing: 12) {
+                            conflictCallout
+                            HorizonPrimaryButton(localizedAppText("battery.setup.review")) {
+                                beginEditing(replacing: false)
+                            }
+                        }
                     } else {
                         VStack(spacing: 12) {
                             if setup?.capacityWh != nil {
@@ -307,24 +313,10 @@ struct BatteryCapacitySetupView: View {
                                     resetRowButton
                                 }
                             } else {
-                                HorizonPrimaryButton(
-                                    localizedAppText(
-                                        setup?.capacityWh == nil
-                                            ? "battery.setup.set_capacity" : "battery.setup.edit"
-                                    )
-                                ) {
-                                    beginEditing(replacing: setup?.capacityWh == nil)
+                                HorizonPrimaryButton(localizedAppText("battery.setup.set_capacity")) {
+                                    beginEditing(replacing: false)
                                 }
                                 .accessibilityIdentifier("battery.setup.edit")
-                            }
-                        }
-                    }
-
-                    if setup?.needsReview == true && !isEditing {
-                        VStack(alignment: .leading, spacing: 12) {
-                            conflictCallout
-                            HorizonPrimaryButton(localizedAppText("battery.setup.review")) {
-                                beginEditing(replacing: false)
                             }
                         }
                     }
@@ -375,18 +367,27 @@ struct BatteryCapacitySetupView: View {
         setup?.candidates.isEmpty == false ? EntryMode.allCases : [.wattHours, .ampHours]
     }
 
+    private var headerSubtitle: String {
+        let base = model.selectedRideTitle ?? ""
+        guard setup?.capacityWh == nil, let series = setup?.seriesCells, series > 0 else {
+            return base
+        }
+        return base.isEmpty ? "\(series)S" : "\(base) · \(series)S"
+    }
+
     private func beginEditing(replacing: Bool) {
         isEditing = true
         isReplacing = replacing
+        draftChemistry = nil
+        ampHours = ""
+        nominalVolts = ""
+        errorText = nil
         if replacing {
-            draftChemistry = nil
             selectedVariantID = nil
             wattHours = ""
-            ampHours = ""
-            nominalVolts = ""
             mode = setup?.candidates.isEmpty == false ? .variant : .wattHours
         } else {
-            draftChemistry = nil
+            selectedVariantID = setup?.selectedVariantId
             wattHours = (setup?.savedWh ?? setup?.capacityWh).map(String.init) ?? ""
             mode =
                 setup?.savedWh != nil && setup?.selectedVariantId != nil && setup?.candidates.isEmpty == false
@@ -397,6 +398,10 @@ struct BatteryCapacitySetupView: View {
     private func refreshReadbackIfIdle() {
         guard model.device.deviceSessionSnapshot?.connection.token == token else { return }
         setup = model.batterySetup
+        if mode == .variant && setup?.candidates.isEmpty != false {
+            mode = .wattHours
+            selectedVariantID = nil
+        }
         model.startBatteryEstimatorObservationIfNeeded()
     }
 

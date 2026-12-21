@@ -24,6 +24,8 @@ final class WatchSnapshotTests: XCTestCase {
             XCTAssertNil(preview.battery)
             XCTAssertNil(preview.margin)
             XCTAssertNil(preview.duration)
+            XCTAssertEqual(preview.rideMode, .unavailable)
+            XCTAssertFalse(preview.canShowHeadroomDetail)
         }
         assertEmpty(frame.speedFace(at: frame.expires))
         for state in [WatchSnapshot.State.idle, .delayed, .disconnected, .charging, .connecting] {
@@ -120,6 +122,22 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertTrue(changed.complicationObservationChanged(comparedTo: baseline))
         XCTAssertFalse(baseline.complicationObservationChanged(comparedTo: baseline))
         XCTAssertTrue(changed.complicationObservationChanged(comparedTo: nil))
+
+        var voltageChanged = baseline
+        voltageChanged.voltage = "94.8 V"
+        XCTAssertTrue(voltageChanged.complicationObservationChanged(comparedTo: baseline))
+
+        var powerChanged = baseline
+        powerChanged.power = "0.87 kW"
+        XCTAssertTrue(powerChanged.complicationObservationChanged(comparedTo: baseline))
+
+        var wattsChanged = baseline
+        wattsChanged.watts = 872
+        XCTAssertTrue(wattsChanged.complicationObservationChanged(comparedTo: baseline))
+
+        var parkedChanged = baseline
+        parkedChanged.isParkedState = true
+        XCTAssertTrue(parkedChanged.complicationObservationChanged(comparedTo: baseline))
     }
 
     func testRideTimeMakesAStaleComplicationObservationAvailable() {
@@ -366,6 +384,75 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(dropout.state, .delayed)
         XCTAssertNil(dropout.footpad)
         XCTAssertFalse(dropout.isBalancing)
+    }
+
+    func testReusedSnapshotClearsTelemetryAndWarningsOnDropoutAndConnecting() {
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        let telemetry = TelemetrySnapshot(
+            at: .init(4900),
+            speed: .init(value: 8_000),
+            speedObservedAt: .init(4900),
+            operatingState: .riding,
+            vescWarning: .mosfetTemperature,
+            voltage: .init(value: 84_000),
+            batteryCurrent: .currentOut(milliamps: 10_000),
+            batteryCurrentObservedAt: .init(4900),
+            voltageObservedAt: .init(4900),
+            pwmObservedAt: .init(4900),
+            controllerTemperature: .init(value: 43_000),
+            controllerTemperatureObservedAt: .init(4900),
+            motorTemperature: .init(value: 54_000),
+            motorTemperatureObservedAt: .init(4900),
+            pwm: .init(permille: 920),
+            batteryLevelReported: .init(value: 64),
+            batteryLevelReportedObservedAt: .init(4900)
+        )
+        frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(frame.state, .live)
+        XCTAssertNotNil(frame.speed)
+        XCTAssertNotNil(frame.warningTitle)
+        XCTAssertTrue(frame.warningCritical)
+
+        frame.setTelemetry(
+            .init(telemetry: telemetry),
+            now: .init(5100),
+            board: true,
+            vehicleKind: .onewheel,
+            isDemoTelemetryLost: true
+        )
+        XCTAssertEqual(frame.state, .delayed)
+        XCTAssertNil(frame.operatingState)
+        XCTAssertNil(frame.isParkedState)
+        XCTAssertNil(frame.isMovingState)
+        XCTAssertNil(frame.speed)
+        XCTAssertNil(frame.speedText)
+        XCTAssertEqual(frame.unit, "")
+        XCTAssertNil(frame.battery)
+        XCTAssertNil(frame.voltage)
+        XCTAssertNil(frame.current)
+        XCTAssertNil(frame.power)
+        XCTAssertNil(frame.watts)
+        XCTAssertNil(frame.motor)
+        XCTAssertNil(frame.controller)
+        XCTAssertNil(frame.margin)
+        XCTAssertNil(frame.marginText)
+        XCTAssertNil(frame.duty)
+        XCTAssertNil(frame.footpad)
+        XCTAssertFalse(frame.isBalancing)
+        XCTAssertNil(frame.warningTitle)
+        XCTAssertFalse(frame.warningCritical)
+        XCTAssertNil(frame.resolvedHeadroomSeverity)
+        XCTAssertNil(frame.showsWarningRing)
+
+        frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(frame.state, .live)
+        XCTAssertNotNil(frame.speed)
+        frame.setTelemetry(.init(), now: .init(5100), board: true, vehicleKind: .onewheel)
+        XCTAssertEqual(frame.state, .connecting)
+        XCTAssertNil(frame.speed)
+        XCTAssertNil(frame.battery)
+        XCTAssertNil(frame.warningTitle)
+        XCTAssertNil(frame.operatingState)
     }
 
     func testRefloatFootpadKeepsValidZeroDistinctFromUntrustedADC() {

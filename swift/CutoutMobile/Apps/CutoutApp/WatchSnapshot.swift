@@ -275,7 +275,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     /// Only the phone's current ride can populate the speed face preview.
     func speedFace(at date: Date) -> Self {
         guard state == .live, fresh(at: date) else {
-            return Self(sent: sent, expires: expires, state: .idle)
+            return Self(sent: sent, expires: expires, state: .idle, rideMode: .unavailable)
         }
         return self
     }
@@ -305,10 +305,14 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
             || previous.unit != unit
             || previous.speed != speed
             || previous.battery != battery
+            || previous.voltage != voltage
+            || previous.power != power
+            || previous.watts != watts
             || previous.margin != margin
             || previous.duration != duration
             || previous.distance != distance
             || previous.operatingState != operatingState
+            || previous.isParkedState != isParkedState
     }
 
     static func receive(_ data: Data, after previous: Self?, at date: Date) -> Self? {

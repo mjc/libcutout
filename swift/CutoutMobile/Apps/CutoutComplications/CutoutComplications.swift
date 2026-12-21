@@ -78,15 +78,6 @@ private enum Instrument: String, CaseIterable {
         }
     }
 
-    func circularPrimaryValue(_ frame: WatchSnapshot, stale: Bool) -> String {
-        switch self {
-        case .speed where !stale:
-            return frame.speed.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—"
-        default:
-            return value(frame)
-        }
-    }
-
     func circularLabel(for frame: WatchSnapshot?) -> String {
         switch self {
         case .battery: return "BATT"
@@ -103,33 +94,19 @@ private enum Instrument: String, CaseIterable {
         case .speed, .time: return nil
         }
     }
-
-    func accentColor(for frame: WatchSnapshot?) -> Color {
-        switch self {
-        case .battery: return WatchHorizonPalette.green
-        case .margin: return WatchHorizonPalette.headroomColor(for: frame)
-        case .speed, .time: return WatchHorizonPalette.gold
-        }
-    }
 }
 
 private struct ComplicationView: View {
     @Environment(\.widgetFamily) private var family
-    @Environment(\.isLuminanceReduced) private var dimmed
-    @Environment(\.widgetRenderingMode) private var renderingMode
     let entry: RideEntry
     let instrument: Instrument
     var nightSummary = false
-
-    private var monochrome: Bool {
-        dimmed || renderingMode != .fullColor
-    }
 
     var body: some View {
         Group {
             if family == .accessoryRectangular {
                 if let frame = entry.rectangularObserved {
-                    rectangularSummary(frame, stale: true)
+                    rectangularSummary(frame)
                 } else {
                     emptyView
                 }
@@ -165,14 +142,13 @@ private struct ComplicationView: View {
                 color: WatchHorizonPalette.mutedInk)
         case .accessoryCircular:
             circularView(
-                value: instrument.circularPrimaryValue(frame, stale: true),
+                value: instrument.value(frame),
                 label: "Last",
                 progress: instrument.progress(for: frame),
                 color: WatchHorizonPalette.mutedInk,
-                showScenery: false,
                 compactValue: instrument == .speed)
         default:
-            rectangularSummary(frame, stale: true)
+            rectangularSummary(frame)
         }
     }
 
@@ -193,7 +169,6 @@ private struct ComplicationView: View {
                 label: instrument.circularLabel(for: nil),
                 progress: nil,
                 color: WatchHorizonPalette.mutedInk,
-                showScenery: false,
                 compactValue: false)
         default:
             GeometryReader { geometry in
@@ -225,14 +200,13 @@ private struct ComplicationView: View {
         label: String,
         progress: Double?,
         color: Color,
-        showScenery: Bool,
         compactValue: Bool
     ) -> some View {
         GeometryReader { geometry in
             let s = min(geometry.size.width, geometry.size.height) / 58.0
             ZStack {
-                WatchHorizonCircularBackdrop(showScenery: showScenery, progress: progress, accent: color)
-                VStack(spacing: (showScenery ? 4 : 1) * s) {
+                WatchHorizonCircularBackdrop(showScenery: false, progress: progress, accent: color)
+                VStack(spacing: 1 * s) {
                     Text(value)
                         .font(.system(size: (compactValue ? 12 : 16) * s, weight: .bold, design: .rounded))
                         .foregroundStyle(color)
@@ -263,25 +237,18 @@ private struct ComplicationView: View {
             }
     }
 
-    private func rectangularSummary(_ frame: WatchSnapshot, stale: Bool) -> some View {
-        let quiet = stale || monochrome
-        return GeometryReader { geometry in
+    private func rectangularSummary(_ frame: WatchSnapshot) -> some View {
+        GeometryReader { geometry in
             let u = min(geometry.size.width / 188.0, geometry.size.height / 98.0)
             VStack(alignment: .leading, spacing: 2 * u) {
                 HStack {
-                    Text(stale ? "Last observed" : "CutOut")
+                    Text("Last observed")
                         .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
-                        .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                        .foregroundStyle(WatchHorizonPalette.mutedInk)
                     Spacer()
-                    if stale {
-                        Text(frame.sent, style: .relative)
-                            .font(.system(size: max(10, 12 * u), weight: .medium, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.ink)
-                    } else {
-                        Text(frame.sent, style: .time)
-                            .font(.system(size: max(10, 12 * u), weight: .medium, design: .rounded))
-                            .foregroundStyle(WatchHorizonPalette.ink)
-                    }
+                    Text(frame.sent, style: .relative)
+                        .font(.system(size: max(10, 12 * u), weight: .medium, design: .rounded))
+                        .foregroundStyle(WatchHorizonPalette.ink)
                 }
 
                 Spacer(minLength: 0)
@@ -317,32 +284,31 @@ private struct ComplicationView: View {
                     if frame.state == .charging {
                         Text("Pack \(frame.voltage ?? "—")")
                             .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
-                            .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                            .foregroundStyle(WatchHorizonPalette.mutedInk)
                     } else if frame.isParked {
                         Text("Power \(frame.wristPowerText ?? "—")")
                             .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
-                            .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                            .foregroundStyle(WatchHorizonPalette.mutedInk)
                     } else {
                         switch frame.rideMode {
                         case .drive:
                             Text("Power \(frame.wristPowerText ?? "—")")
                                 .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
-                                .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.gold)
+                                .foregroundStyle(WatchHorizonPalette.mutedInk)
                         case .balance:
                             Text("\(frame.marginName) \(Instrument.margin.value(frame))")
                                 .font(.system(size: max(10.5, 13 * u), weight: .semibold, design: .rounded))
-                                .foregroundStyle(
-                                    quiet
-                                        ? WatchHorizonPalette.mutedInk
-                                        : WatchHorizonPalette.headroomColor(for: frame))
+                                .foregroundStyle(WatchHorizonPalette.mutedInk)
                         case .unavailable:
                             EmptyView()
                         }
                     }
                     Spacer()
-                    Text(Instrument.battery.value(frame))
-                        .font(.system(size: max(11, 14 * u), weight: .semibold, design: .rounded))
-                        .foregroundStyle(quiet ? WatchHorizonPalette.mutedInk : WatchHorizonPalette.green)
+                    if frame.state != .charging {
+                        Text(Instrument.battery.value(frame))
+                            .font(.system(size: max(11, 14 * u), weight: .semibold, design: .rounded))
+                            .foregroundStyle(WatchHorizonPalette.mutedInk)
+                    }
                 }
             }
         }

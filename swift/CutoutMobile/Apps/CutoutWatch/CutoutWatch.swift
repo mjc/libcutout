@@ -64,7 +64,7 @@ private struct WristDashboard: View {
 
     private func displayModeKey(at date: Date) -> String {
         guard let frame = link.frame else { return "none" }
-        return "\(frame.state.rawValue)-\(frame.fresh(at: date))"
+        return "\(frame.state.rawValue)-\(frame.rideMode.rawValue)-\(frame.fresh(at: date))"
     }
 
     @ViewBuilder
@@ -412,7 +412,10 @@ struct WatchHorizonRideView: View {
         } else {
             let speedText = frame.speedText ?? "—"
             let unitBase = frame.unit
-            let subtitle = frame.isBalancing ? "\(unitBase) · Balancing" : unitBase
+            let subtitle =
+                frame.isBalancing
+                ? (unitBase.isEmpty ? "Balancing" : "\(unitBase) · Balancing")
+                : unitBase
             VStack(spacing: -4 * v) {
                 Text(speedText)
                     .font(.system(size: max(46, 68 * v), weight: .bold, design: .rounded))

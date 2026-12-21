@@ -230,18 +230,25 @@ struct PhoneRideAlarmSettingsView: View {
                                 Capsule().fill(RideHorizonTheme.secondaryButtonFill)
                                     .frame(width: 34, height: 116)
                                 VStack(spacing: 3) {
-                                    Text(face.speed?.formatted(.number.precision(.fractionLength(1))) ?? "—")
-                                        .font(.system(size: 31, weight: .bold, design: .rounded))
-                                        .monospacedDigit()
+                                    Text(
+                                        face.speedText
+                                            ?? face.speed?.formatted(.number.precision(.fractionLength(1))) ?? "—"
+                                    )
+                                    .font(.system(size: 31, weight: .bold, design: .rounded))
+                                    .monospacedDigit()
                                     Text(face.unit).font(.caption.weight(.semibold))
                                         .foregroundStyle(RideHorizonTheme.mutedInk)
-                                    if face.canShowHeadroomDetail {
-                                        Text(
-                                            "\(face.margin?.formatted(.number.precision(.fractionLength(0))) ?? "—")% headroom"
-                                        )
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(RideHorizonTheme.peach)
-                                        .padding(.top, 7)
+                                    if face.state == .live && face.canShowHeadroomDetail {
+                                        let headroomValue =
+                                            face.marginText
+                                            ?? face.margin.map {
+                                                "\($0.formatted(.number.precision(.fractionLength(0))))%"
+                                            }
+                                            ?? "—"
+                                        Text("\(headroomValue) headroom")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(RideHorizonTheme.peach)
+                                            .padding(.top, 7)
                                     }
                                 }
                                 .frame(width: 124, height: 124)

@@ -4,7 +4,6 @@ enum WatchHorizonPalette {
     static let canvas = Color(red: 0x12 / 255, green: 0x10 / 255, blue: 0x19 / 255)
     static let valleyFloor = Color(red: 0x10 / 255, green: 0x0E / 255, blue: 0x18 / 255)
     static let padBank = Color(red: 0x11 / 255, green: 0x0F / 255, blue: 0x19 / 255)
-    static let card = Color(red: 0x19 / 255, green: 0x19 / 255, blue: 0x1B / 255)
     static let circularCard = Color(red: 0x19 / 255, green: 0x16 / 255, blue: 0x22 / 255)
     static let ink = Color(red: 0xFF / 255, green: 0xF6 / 255, blue: 0xEC / 255)
     static let mutedInk = Color(red: 0xC4 / 255, green: 0xBC / 255, blue: 0xCF / 255)
@@ -23,7 +22,6 @@ enum WatchHorizonPalette {
     static let padCrest = Color(red: 0x71 / 255, green: 0x67 / 255, blue: 0x7B / 255)
     static let padRingOff = Color(red: 0x6A / 255, green: 0x60 / 255, blue: 0x79 / 255)
     static let toggleOn = Color(red: 0x32 / 255, green: 0xBB / 255, blue: 0x57 / 255)
-    static let toggleOff = Color(red: 0x38 / 255, green: 0x38 / 255, blue: 0x3D / 255)
     static let readoutShadow = Color(red: 0x16 / 255, green: 0x0D / 255, blue: 0x2C / 255).opacity(0.45)
 
     static func hex(_ value: UInt32, opacity: Double = 1.0) -> Color {
@@ -32,14 +30,6 @@ enum WatchHorizonPalette {
             green: Double((value >> 8) & 0xFF) / 255,
             blue: Double(value & 0xFF) / 255
         ).opacity(opacity)
-    }
-
-    static func headroomColor(_ margin: Double?, criticalThreshold: Double = 10, warningThreshold: Double = 15) -> Color
-    {
-        guard let margin else { return mutedInk }
-        if margin < criticalThreshold { return red }
-        if margin < warningThreshold { return amber }
-        return blue
     }
 
     static func headroomColor(for frame: WatchSnapshot?) -> Color {

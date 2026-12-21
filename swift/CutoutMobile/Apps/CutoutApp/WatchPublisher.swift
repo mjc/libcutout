@@ -53,11 +53,28 @@ extension WatchSnapshot {
         isRefloatPackage: Bool = false,
         isDemoTelemetryLost: Bool = false
     ) {
+        operatingState = nil
+        isParkedState = nil
+        isMovingState = nil
+        speed = nil
+        speedText = nil
+        unit = ""
+        battery = nil
+        voltage = nil
+        current = nil
+        power = nil
+        watts = nil
+        motor = nil
+        controller = nil
         margin = nil
         marginText = nil
         duty = nil
         footpad = nil
         isBalancing = false
+        warningTitle = nil
+        warningCritical = false
+        resolvedHeadroomSeverity = nil
+        showsWarningRing = nil
         if isDemoTelemetryLost {
             state = .delayed
             return
@@ -407,9 +424,12 @@ extension RideOperatingState {
         private var lastState: WatchSnapshot.State?
         private var lastRideMode: WatchSnapshot.RideMode?
         private var lastOperatingState: WatchSnapshot.OperatingState?
+        private var lastRecording: Bool?
         private var lastIsParked: Bool?
         private var lastIsBalancing: Bool?
         private var lastWarningTitle: String?
+        private var lastWarningCritical: Bool?
+        private var lastShowsWarningRing: Bool?
         private let log = Logger(subsystem: "lol.cutout.app", category: "Watch")
 
         init(snapshot: @escaping () -> WatchSnapshot?) {
@@ -431,30 +451,45 @@ extension RideOperatingState {
                 lastState != frame.state
                 || lastRideMode != frame.rideMode
                 || lastOperatingState != frame.operatingState
+                || lastRecording != frame.recording
                 || lastIsParked != frame.isParked
                 || lastIsBalancing != frame.isBalancing
                 || lastWarningTitle != frame.warningTitle
+                || lastWarningCritical != frame.warningCritical
+                || lastShowsWarningRing != frame.showsWarningRing
             guard
                 force || notice != nil || changed || contextDue
                     || (session.isReachable && now.timeIntervalSince(lastSent) >= 0.5)
             else { return }
             do {
-                if notice == nil && (contextDue || changed || force) {
-                    try session.updateApplicationContext([WatchSnapshot.key: try JSONEncoder().encode(frame)])
+                let shouldUpdateContext = notice == nil && (contextDue || changed || force)
+                var sent = false
+                if shouldUpdateContext {
+                    let encoded = try JSONEncoder().encode(frame)
+                    try session.updateApplicationContext([WatchSnapshot.key: encoded])
                     lastContext = now
                     lastState = frame.state
                     lastRideMode = frame.rideMode
                     lastOperatingState = frame.operatingState
+                    lastRecording = frame.recording
                     lastIsParked = frame.isParked
                     lastIsBalancing = frame.isBalancing
                     lastWarningTitle = frame.warningTitle
-                }
-                if session.isReachable {
+                    lastWarningCritical = frame.warningCritical
+                    lastShowsWarningRing = frame.showsWarningRing
+                    if session.isReachable {
+                        Self.sendFrameData(encoded, session: session, log: log)
+                        sent = true
+                    }
+                } else if session.isReachable {
                     frame.notice = notice
                     let encoded = try JSONEncoder().encode(frame)
                     Self.sendFrameData(encoded, session: session, log: log)
+                    sent = true
                 }
-                lastSent = now
+                if shouldUpdateContext || sent {
+                    lastSent = now
+                }
             } catch {
                 log.error("Watch update failed: \(error.localizedDescription)")
             }
