@@ -5576,7 +5576,7 @@ extension CutoutAppModelTests {
         model.start()
 
         let footpadBoth = FootpadTelemetry(state: 0x03, contactState: .both)
-        let footpadOff = FootpadTelemetry(state: 0x00, contactState: .none)
+        let footpadOff = FootpadTelemetry(state: 0x00, contactState: FootpadContactState.none)
 
         let ready = model.resolveHorizonOperatingProjection(
             vehicleKind: .onewheel,
@@ -5982,16 +5982,27 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
-    func testRideEfficiencyDoesNotIntegratePowerOutsideBatteryPackDomain() {
-        func modelForRide() -> (CutoutAppModel, SessionDriverSpy) {
-            let driver = SessionDriverSpy(rows: [])
-            let model = CutoutAppModel(core: driver)
-            model.start()
-            driver.emitPhase(.live)
-            model.device.phase = .live
-            return (model, driver)
+    private func efficiencyRide(vehicleKnown: Bool = true) -> (CutoutAppModel, SessionDriverSpy) {
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+        driver.emitPhase(.live)
+        model.device.phase = .live
+        if vehicleKnown {
+            driver.onDeviceSessionSnapshotChange?(
+                MobileDeviceSessionSnapshotDto(
+                    connection: driver.rideSessionStateHandle.connectionAttemptSnapshot(),
+                    identity: MobileDeviceIdentityDto(
+                        protocol: .veteranLeaperkimNosfet, vehicleKind: .electricUnicycle,
+                        classificationProvenance: .protocol, classificationRequirement: .resolved,
+                        vescApplication: .absent, vescApplicationQuery: .resolved, model: nil)))
         }
+        XCTAssertEqual(model.currentCockpitVehicleKind, vehicleKnown ? .electricUnicycle : .unknown)
+        return (model, driver)
+    }
 
+    @MainActor
+    func testRideEfficiencyDoesNotIntegratePowerOutsideBatteryPackDomain() {
         func sendMovingSample(
             to model: CutoutAppModel,
             driver: SessionDriverSpy,
@@ -6023,7 +6034,7 @@ extension CutoutAppModelTests {
         }
 
         for powerDomain in [MobilePowerMeasurementDomainDto.unknown, .motor, .rider] {
-            let (nonPackModel, nonPackDriver) = modelForRide()
+            let (nonPackModel, nonPackDriver) = efficiencyRide()
             sendMovingSample(to: nonPackModel, driver: nonPackDriver, timestamp: 20_000, powerDomain: powerDomain)
             sendMovingSample(to: nonPackModel, driver: nonPackDriver, timestamp: 50_000, powerDomain: powerDomain)
             let nonPackEfficiency = nonPackModel.rideEfficiencyTracker.projection(nowMs: 50_000, isStale: false)
@@ -6031,20 +6042,22 @@ extension CutoutAppModelTests {
             XCTAssertNil(nonPackEfficiency.whPerKmTenths, "Unexpected efficiency for \(powerDomain)")
         }
 
-        let (packModel, packDriver) = modelForRide()
-        for timestamp in stride(from: 20_000, through: 50_000, by: 1_000) {
-            sendMovingSample(
-                to: packModel,
-                driver: packDriver,
-                timestamp: UInt64(timestamp),
-                powerDomain: .batteryPack
-            )
+        for known in [false, true] {
+            let (packModel, packDriver) = efficiencyRide(vehicleKnown: known)
+            for timestamp in stride(from: 20_000, through: 50_000, by: 1_000) {
+                sendMovingSample(
+                    to: packModel, driver: packDriver, timestamp: UInt64(timestamp), powerDomain: .batteryPack)
+            }
+            let packEfficiency = packModel.rideEfficiencyTracker.projection(nowMs: 50_000, isStale: false)
+            XCTAssertEqual(packEfficiency.status, known ? .ready : .unavailable)
+            if known {
+                XCTAssertNotNil(packEfficiency.whPerKmTenths)
+            } else {
+                XCTAssertNil(packEfficiency.whPerKmTenths)
+            }
         }
-        let packEfficiency = packModel.rideEfficiencyTracker.projection(nowMs: 50_000, isStale: false)
-        XCTAssertEqual(packEfficiency.status, .ready)
-        XCTAssertNotNil(packEfficiency.whPerKmTenths)
 
-        let (contradictoryModel, contradictoryDriver) = modelForRide()
+        let (contradictoryModel, contradictoryDriver) = efficiencyRide()
         sendMovingSample(
             to: contradictoryModel,
             driver: contradictoryDriver,
@@ -6067,11 +6080,7 @@ extension CutoutAppModelTests {
 
     @MainActor
     func testRideEfficiencyUsesFreshEstimatedBatteryWhenReportedSourceIsStale() {
-        let driver = SessionDriverSpy(rows: [])
-        let model = CutoutAppModel(core: driver)
-        model.start()
-        driver.emitPhase(.live)
-        model.device.phase = .live
+        let (model, driver) = efficiencyRide()
 
         for timestamp in stride(from: 20_000, through: 50_000, by: 1_000) {
             driver.nowValue = UInt64(timestamp)

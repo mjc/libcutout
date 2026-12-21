@@ -2226,7 +2226,7 @@ final class RideCockpitTests: XCTestCase {
             state: 0x03, contactState: .both, adc1Milliunits: nil, adc2Milliunits: nil
         )
         let padClear = FootpadTelemetry(
-            state: 0x00, contactState: .none, adc1Milliunits: 0, adc2Milliunits: 0,
+            state: 0x00, contactState: FootpadContactState.none, adc1Milliunits: 0, adc2Milliunits: 0,
             adc1ScaleMaxMilliunits: 3_300, adc2ScaleMaxMilliunits: 3_300
         )
 
