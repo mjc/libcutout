@@ -49,15 +49,16 @@ class PevSession(
     private var telemetry: MobileTelemetrySnapshotDto? = null
     val isCurrent: Boolean get() = state.connectionAttemptIsCurrent(token)
 
-    fun identify(complete: Boolean = false) {
+    fun identify(complete: Boolean = false, publishAfter: Boolean = true) {
         if (!isCurrent) return
         val session = state.resolveDeviceSession(token, complete, now())
         if (session.connection.readiness == MobileConnectionReadinessDto.VERIFIED && !protocolLinked) {
             onVerified(token)
             protocolLinked = true
             input(MobileSessionInputKindDto.LINK_UP, writeLimit = writeLimit)
+            return
         }
-        publish()
+        if (publishAfter) publish()
     }
 
     var writeLimit: UShort = 20U
@@ -73,7 +74,7 @@ class PevSession(
         if (!isCurrent) return
         val receivedAtMs = now()
         state.observeConnectionNotificationOnChannel(token, channel, service, bytes)
-        identify()
+        identify(publishAfter = false)
         val step = if (protocolLinked) input(
             MobileSessionInputKindDto.NOTIFICATION, channel, bytes, service = service, receivedAtMs = receivedAtMs,
         ) else null
@@ -82,7 +83,8 @@ class PevSession(
             step?.captureNotificationEvidence ?: MobileCaptureNotificationEvidenceDto.UNCLASSIFIED,
             receivedAtMs,
         )
-        publish()
+        // `input` already published the decoded step; publish here only when none was decoded.
+        if (step == null) publish()
     }
 
     /** Compatibility for session-only fixtures without native service metadata. */

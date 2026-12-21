@@ -138,6 +138,8 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     fun publish(presentation: BlePresentation, headroomPermille: Int?, useMetricUnits: Boolean = false) {
+        // No installed watch app can consume this frame; skip the FFI formatting entirely.
+        if (!hasConnectedApp) return
         val connected = presentation.session?.connection?.let {
             it.readiness == MobileConnectionReadinessDto.VERIFIED &&
                 it.transport == MobileConnectionTransportStateDto.CONNECTED

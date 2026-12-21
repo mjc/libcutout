@@ -385,15 +385,21 @@ internal class HorizonBackdropDrawable(
     private var skyTime: MobileHorizonSkyTimeDto = MobileHorizonSkyTimeDto.SUNSET,
     private var headerCrop: Boolean = false,
 ) : Drawable() {
-    /** Animation time is deliberately opt-in; static previews and Robolectric start at phase zero. */
+    /** Latest applied animation time, independent of how often the landscape is redrawn. */
     var phaseSeconds: Float = 0f
         set(value) {
             val normalized = if (value.isFinite()) value.coerceAtLeast(0f) else 0f
-            if (field != normalized) {
-                field = normalized
+            if (field == normalized) return
+            field = normalized
+            // Coalesce 60-120 Hz callbacks into at most 30 landscape redraws per second.
+            if (normalized - lastInvalidatedPhase >= MINIMUM_REDRAW_STEP_SECONDS ||
+                normalized < lastInvalidatedPhase
+            ) {
+                lastInvalidatedPhase = normalized
                 invalidateSelf()
             }
         }
+    private var lastInvalidatedPhase: Float = 0f
 
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -1514,6 +1520,7 @@ internal class HorizonBackdropDrawable(
     private data class CanopyClusterSpec(val x: Float, val y: Float, val size: Float)
 
     private companion object {
+        const val MINIMUM_REDRAW_STEP_SECONDS = 1f / 30f
         val FOOTPAD_TYPEFACE: Typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
         const val REF_W = 390f
         const val REF_H = 470f
@@ -3305,6 +3312,10 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif", Typeface.BOLD)
     }
+    private val percentUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -3437,9 +3448,6 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
 
         val cx = w * 0.5f
         val pText = percent?.toString() ?: "—"
-        val percentUnitPaint = Paint(textPaint).apply {
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
         textPaint.color = inkColor
         textPaint.textSize = (if (percent == 100) 90f else 102f) * scale * resources.configuration.fontScale
         textPaint.fontFeatureSettings = "tnum"

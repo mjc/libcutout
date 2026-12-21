@@ -25,6 +25,8 @@ class RideForegroundService : Service() {
     private val observers = mutableListOf<AutoCloseable>()
     private var started = false
     private var closing = false
+    // Repeated identical posts are a 10 Hz Binder round trip; cache the last published content.
+    private var lastNotificationKey: String? = null
     private var lightingObservation: AutoCloseable? = null
     private var musicObservation: AutoCloseable? = null
     private var mediaAdmissionObservation: AutoCloseable? = null
@@ -77,25 +79,36 @@ class RideForegroundService : Service() {
                     Log.w("CutoutRide", "Could not satisfy transient foreground start", error)
                 }
             }
+            lastNotificationKey = null
             stopSelf()
             return
         }
-        try {
-            val media = app.existingSoundCloudMusic?.takeIf {
-                types and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK != 0 && it.latest.snapshot.track != null
+        val media = app.existingSoundCloudMusic?.takeIf {
+            types and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK != 0 && it.latest.snapshot.track != null
+        }
+        val key = notificationKey(types, media)
+        if (started && key == lastNotificationKey) {
+            if (types and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK != 0) {
+                app.mediaPlaybackAdmission.foregroundReady()
             }
-            startForeground(NOTIFICATION, media?.let(::mediaNotification) ?: notification(), types)
+            return
+        }
+        try {
+            val base = notification()
+            startForeground(NOTIFICATION, media?.let(::mediaNotification) ?: base, types)
             val notifications = getSystemService(NotificationManager::class.java)
             if (media != null && app.latestRide.snapshot?.liveActivityStatistics != null) {
-                notifications?.notify(RIDE_NOTIFICATION, notification())
+                notifications?.notify(RIDE_NOTIFICATION, base)
             } else notifications?.cancel(RIDE_NOTIFICATION)
             if (!started) {
                 started = true
                 app.foregroundServiceChanged(true)
             }
             app.foregroundServiceError = null
+            lastNotificationKey = key
             if (types and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK != 0) app.mediaPlaybackAdmission.foregroundReady()
         } catch (error: RuntimeException) {
+            lastNotificationKey = null
             app.mediaPlaybackAdmission.foregroundFailed()
             app.existingSoundCloudMusic?.onForegroundPlaybackServiceLost()
             app.foregroundServiceError = getString(R.string.ride_service_failed)
@@ -145,13 +158,33 @@ class RideForegroundService : Service() {
             .setOnlyAlertOnce(true)
             .build()
 
-    private fun notification(): Notification {
-        val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).putExtra("page", R.string.map)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    /** Everything the foreground and ride notifications display, without posting them. */
+    private fun notificationKey(types: Int, media: AndroidSoundCloudPlayer?): String {
         val snapshot = app.latestRide.snapshot
-        val stateText = snapshot?.takeIf { it.liveActivityStatistics != null }?.let { getString(when (it.state) {
+        val statistics = snapshot?.liveActivityStatistics
+        val metrics = statistics?.let {
+            getString(R.string.ride_notification_metrics,
+                RideMetricFormatting.rideDistance(this, it.distanceMillimetres, useMetricUnits = useMetricUnits),
+                RideMetricFormatting.duration(it.durationMilliseconds))
+        }
+        val mediaSnapshot = media?.latest?.snapshot
+        return buildString {
+            append(types)
+            append('|').append(rideStateText())
+            append('|').append(metrics)
+            append('|').append(snapshot?.allowedActions.orEmpty())
+            append('|').append(mediaSnapshot?.track?.title)
+            append('|').append(mediaSnapshot?.track?.uploader)
+            append('|').append(mediaSnapshot?.state)
+            append('|').append(mediaSnapshot?.hasPrevious)
+            append('|').append(mediaSnapshot?.hasNext)
+            append('|').append(media?.mediaSessionToken)
+        }
+    }
+
+    private fun rideStateText(): String {
+        val snapshot = app.latestRide.snapshot
+        return snapshot?.takeIf { it.liveActivityStatistics != null }?.let { getString(when (it.state) {
             uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.DRAFT -> R.string.ride_recording_active
             uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.ACTIVE -> R.string.ride_recording_active
             uniffi.cutout_mobile_ffi.MobileRideLifecycleStateDto.PAUSED -> R.string.ride_notification_paused
@@ -163,6 +196,15 @@ class RideForegroundService : Service() {
         }) }
             ?: app.bluetooth.latestPresentation.session?.identity?.model
             ?: getString(R.string.app_name)
+    }
+
+    private fun notification(): Notification {
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).putExtra("page", R.string.map)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val snapshot = app.latestRide.snapshot
+        val stateText = rideStateText()
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_cutout).setContentTitle(getString(R.string.app_name))
             .setContentText(stateText).setContentIntent(open).setOngoing(true)

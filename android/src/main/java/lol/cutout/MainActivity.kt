@@ -182,6 +182,7 @@ class MainActivity : Activity() {
     private var garageVehiclesById: Map<String, MobileGarageVehicleDto> = emptyMap()
     private var garageSnapshotRecorder: MobileGarageSnapshotRecorder? = null
     private var garageSessionMaybeActive = false
+    private var lastGarageObserveAtMs = 0UL
     private var garageSyncInFlight = false
     private val pendingGarageCommands = ArrayDeque<GarageSyncCommand>()
     private lateinit var demoController: DemoModeController
@@ -1282,10 +1283,13 @@ class MainActivity : Activity() {
             }
             ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
             persistGarageSnapshotIfNeeded(value)
-            settings.render(value.settings)
-            renderTuneContext(value)
-            pack?.render(value)
-            debug?.render(value)
+            // Hidden panels are rendered when their page is shown, not at telemetry rate.
+            if (page == R.string.configuration) {
+                settings.render(value.settings)
+                renderTuneContext(value)
+            }
+            if (page == R.string.pack) pack?.render(value)
+            if (page == R.string.vesc_debug) debug?.render(value)
             phoneAlarms?.setBalanceVehicleSupported(phoneAlarmSupportsBalance(value))
         } else {
             navigation[R.string.devices]?.visibility = View.GONE
@@ -1601,6 +1605,12 @@ class MainActivity : Activity() {
     private fun persistGarageSnapshotIfNeeded(value: BlePresentation) {
         val nowWallMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
         val nowMonotonicMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+        // Telemetry arrives at 10 Hz; the garage recorder only needs the latest observation.
+        if (garageSessionMaybeActive &&
+            nowMonotonicMs - lastGarageObserveAtMs < GARAGE_OBSERVE_INTERVAL_MS
+        ) {
+            return
+        }
         val knownDisplayName = value.session?.connection?.token?.platformIdentifier?.let { id ->
             garageVehiclesById[id]?.displayName
         }
@@ -1613,10 +1623,11 @@ class MainActivity : Activity() {
         if (observation == null) {
             if (!garageSessionMaybeActive) return
             garageSessionMaybeActive = false
+            lastGarageObserveAtMs = 0UL
             enqueueGarageSync(GarageSyncCommand.Disconnect(nowWallMs, nowMonotonicMs))
             return
         }
-
+        lastGarageObserveAtMs = nowMonotonicMs
         garageSessionMaybeActive = true
         enqueueGarageSync(GarageSyncCommand.Observe(observation))
     }
@@ -2236,6 +2247,8 @@ class MainActivity : Activity() {
             settings.render(active.settings)
             renderTuneContext(active)
         }
+        if (id == R.string.pack) pack?.render(activePresentation())
+        if (id == R.string.vesc_debug) debug?.render(activePresentation())
         if (resumed) (panels[id] as? WatchesPanel)?.refresh()
         if (id == R.string.more_permissions) permissionsPanel?.refresh()
         if (id == R.string.setup_account_section) communityAccountPanel?.refresh()
@@ -3053,6 +3066,7 @@ class MainActivity : Activity() {
         private const val RIDE_MEDIA_PICKER_REQUEST = 7402
         private const val BLUETOOTH_ENABLE_REQUEST = 7403
         private const val TAG = "CutoutMainActivity"
+        private const val GARAGE_OBSERVE_INTERVAL_MS = 1_000UL
         private const val AUTO_CONNECT_KEY = "auto_connect_enabled"
         private const val BLUETOOTH_ASKED_KEY = "bluetooth.asked"
         private const val LOCATION_ASKED_KEY = "location.asked"

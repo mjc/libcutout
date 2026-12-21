@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -33,9 +34,13 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     @Volatile private var sessionState: CutoutSessionStateHandle? = null
     @Volatile private var useMetricUnits: Boolean = false
     @Volatile private var closed = false
+    // A watch frame is only worth building while some companion can receive it.
+    @Volatile private var wearReachable: Boolean = false
+    private var lastWearCheckAtMs: Long = 0L
+    private var lastRidePublishAtMs: Long = 0L
     private val sessionStateRequested = AtomicBoolean(false)
     private val observers = listOf(
-        app.bluetooth.addObserver(::publish),
+        app.bluetooth.addObserver { presentation -> publish(presentation) },
         app.phoneAlarms.addAlarmObserver { requestId, event ->
             publishAlarm(requestId, event)
             garmin.publishAlarm(event)
@@ -47,14 +52,14 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         if (closed) return
         garmin.start()
         ensureSessionState()
-        publish(app.bluetooth.latestPresentation)
+        publish(app.bluetooth.latestPresentation, force = true)
     }
 
     fun setUseMetricUnits(enabled: Boolean) {
         if (useMetricUnits == enabled) return
         useMetricUnits = enabled
         if (!closed) {
-            publish(app.bluetooth.latestPresentation)
+            publish(app.bluetooth.latestPresentation, force = true)
         }
     }
 
@@ -80,7 +85,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             result.onSuccess { handle ->
                 sessionState = handle
                 if (!closed) {
-                    publish(app.bluetooth.latestPresentation)
+                    publish(app.bluetooth.latestPresentation, force = true)
                 }
             }.onFailure {
                 sessionStateRequested.set(false)
@@ -88,11 +93,32 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         }
     }
 
-    private fun publish(presentation: BlePresentation) {
+    private fun refreshWearReachability(elapsedMs: Long) {
+        if (elapsedMs - lastWearCheckAtMs < WEAR_RECHECK_MS) return
+        lastWearCheckAtMs = elapsedMs
+        try {
+            Wearable.getCapabilityClient(context)
+                .getCapability(CAPABILITY, CapabilityClient.FILTER_REACHABLE)
+                .addOnSuccessListener { capability ->
+                    wearReachable = capability.nodes.isNotEmpty()
+                }
+                .addOnFailureListener { wearReachable = false }
+        } catch (error: Exception) {
+            wearReachable = false
+            Log.w(TAG, "Could not check Wear OS reachability", error)
+        }
+    }
+
+    private fun publish(presentation: BlePresentation, force: Boolean = false) {
         if (closed) return
+        val elapsedMs = SystemClock.elapsedRealtime()
+        refreshWearReachability(elapsedMs)
+        if (!wearReachable && !garmin.hasConnectedApp) return
+        if (!force && elapsedMs - lastRidePublishAtMs < RIDE_PUBLISH_INTERVAL_MS) return
+        lastRidePublishAtMs = elapsedMs
         val metric = useMetricUnits
         val snapshot = presentation.telemetry
-        val now = SystemClock.elapsedRealtime().toULong()
+        val now = elapsedMs.toULong()
         val connected = presentation.session?.connection?.let {
             it.readiness == MobileConnectionReadinessDto.VERIFIED &&
                 it.transport == MobileConnectionTransportStateDto.CONNECTED
@@ -123,7 +149,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             nowEpochMs + (MAX_TELEMETRY_AGE_MS - (now - observedAtMs).toLong()).coerceAtLeast(0L)
         } ?: nowEpochMs
         val headroom = if (connected && pwmFresh) {
-            resolveSessionState()?.deviceCockpitHeadroomTrace(now, 2_000UL, 0.toUShort())?.latestHeadroomPermille
+            resolveSessionState()?.deviceCockpitHeadroomSummary(now, 2_000UL, 0.toUShort())?.latestHeadroomPermille
         } else null
         val margin = mobileResolveHorizonWristMargin(
             headroom,
@@ -219,6 +245,9 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         private const val TAG = "WearablePhoneBridge"
         const val RIDE_PATH = "/cutout/ride/v1"
         const val ALARM_PATH = "/cutout/alarm/v1"
+        private const val CAPABILITY = "cutout_ride_v1"
+        private const val WEAR_RECHECK_MS = 15_000L
+        private const val RIDE_PUBLISH_INTERVAL_MS = 500L
         private const val MAX_TELEMETRY_AGE_MS = 2_000L
         private const val WEAR_ALARM_MAX_AGE_MS = 30_000L
     }
