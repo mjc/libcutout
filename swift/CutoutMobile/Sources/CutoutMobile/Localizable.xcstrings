@@ -4679,6 +4679,61 @@
         "es": { "stringUnit": { "state": "translated", "value": "Tipo de vehículo sin confirmar" } }
       }
     },
+    "ride.horizon.pads.both": {
+      "comment": "Contact caption on the Horizon Ride footpad ridges.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Both active"
+          }
+        }
+      }
+    },
+    "ride.horizon.pads.left": {
+      "comment": "Contact caption on the Horizon Ride footpad ridges.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left only"
+          }
+        }
+      }
+    },
+    "ride.horizon.pads.none": {
+      "comment": "Contact caption on the Horizon Ride footpad ridges.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No contact"
+          }
+        }
+      }
+    },
+    "ride.horizon.pads.right": {
+      "comment": "Contact caption on the Horizon Ride footpad ridges.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Right only"
+          }
+        }
+      }
+    },
+    "ride.horizon.pads.unavailable": {
+      "comment": "Contact caption on the Horizon Ride footpad ridges.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pads unavailable"
+          }
+        }
+      }
+    },
     "ride.horizon.range": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Est. range" } },

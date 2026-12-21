@@ -2611,6 +2611,16 @@ enum RideHorizonFootpadAccessibility {
         }
     }
 
+    static func ridgeCaption(_ state: MobileHorizonFootpadContactSummaryDto) -> String {
+        switch state {
+        case .bothActive: pevLocalizedText("ride.horizon.pads.both")
+        case .leftOnly: pevLocalizedText("ride.horizon.pads.left")
+        case .rightOnly: pevLocalizedText("ride.horizon.pads.right")
+        case .noContact: pevLocalizedText("ride.horizon.pads.none")
+        case .unavailable: pevLocalizedText("ride.horizon.pads.unavailable")
+        }
+    }
+
     static func value(
         contactSummary: MobileHorizonFootpadContactSummaryDto,
         leftChannelAvailable: Bool,
@@ -2839,7 +2849,7 @@ private struct HorizonFootpadRidgeOverlay: View {
                                 .foregroundColor(markerColor)
                             context.draw(marker, at: center)
                         }
-                        let captionText = RideHorizonFootpadAccessibility.contactText(state.contactSummary)
+                        let captionText = RideHorizonFootpadAccessibility.ridgeCaption(state.contactSummary)
                         let caption = Text(captionText)
                             .font(.system(size: 16 * scaleX, weight: .semibold))
                             .foregroundColor(cream)
