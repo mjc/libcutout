@@ -997,7 +997,7 @@ class RideDashboardView(
         )
         val rangeText = when (rangeSlotDecision) {
             MobileHorizonRangeSlotDecisionDto.SHOW_RANGE -> efficiencyProjection?.estimatedRangeMeters?.let {
-                RideMetricFormatting.rideDistance(context, it.toLong() * 1_000L, useMetricUnits)
+                RideMetricFormatting.estimatedRange(context, it, useMetricUnits)
             } ?: context.getString(R.string.ride_efficiency_unavailable)
             MobileHorizonRangeSlotDecisionDto.LEARNING_ELIGIBLE ->
                 context.getString(R.string.ride_efficiency_learning)

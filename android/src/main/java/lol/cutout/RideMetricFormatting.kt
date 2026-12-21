@@ -8,6 +8,7 @@ import uniffi.cutout_mobile_ffi.rideDurationText
 import uniffi.cutout_mobile_ffi.ridePowerDisplay
 import uniffi.cutout_mobile_ffi.rideSpeedDisplay
 import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
+import kotlin.math.pow
 import kotlin.math.roundToLong
 
 /** Presentation of canonical Rust totals shared by Live, history, and notifications. */
@@ -29,6 +30,12 @@ internal object RideMetricFormatting {
 
     fun rideDistance(context: Context, millimetres: ULong, useMetricUnits: Boolean): String =
         rideDistance(context, millimetres.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), useMetricUnits)
+
+    fun estimatedRange(context: Context, metres: UInt, useMetricUnits: Boolean): String {
+        val quantity = rideDistanceDisplayForUnits(metres.toLong() * 1_000L, useMetricUnits)
+        val wholeUnits = (quantity.scaled / 10.0.pow(quantity.fractionDigits.toInt())).roundToLong()
+        return "$wholeUnits ${unitWord(context, quantity.unit)}"
+    }
 
     fun duration(milliseconds: ULong): String = rideDurationText(milliseconds)
 

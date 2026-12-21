@@ -140,6 +140,12 @@ class LocalRideHorizonInstrumentPanelTest {
         assertEquals(Gravity.CENTER_HORIZONTAL, metrics.rangeCell.labelView.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
         assertCellsConfinedAndDisjoint(metrics)
 
+        val columns = listOf(metrics.tripCell, metrics.powerCell, metrics.efficiencyCell, metrics.rangeCell)
+        columns.zip(listOf(53, 143, 239, 332)).forEach { (cell, center) ->
+            val actual = dp(context, 24) + cell.left + cell.valueView.left + cell.valueView.width / 2
+            assertTrue("Expected center at $center dp, got $actual px", kotlin.math.abs(dp(context, center) - actual) <= 2)
+        }
+
         // Transition to signal loss: power hides while remaining findable by tag, trip stays inline.
         panel.bind(
             baseState(

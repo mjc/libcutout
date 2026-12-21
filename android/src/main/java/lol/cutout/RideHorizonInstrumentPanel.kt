@@ -430,8 +430,8 @@ internal class HorizonInstrumentPanelView(
         private const val DRIVE_RAIL_GAP_DP = 26
         private const val BALANCE_RAIL_GAP_DP = 42
         private const val CLASSIFICATION_TOP_MARGIN_DP = 18
-        private const val DIVIDER_TOP_MARGIN_DP = 23
-        private const val DIVIDER_BOTTOM_MARGIN_DP = 14
+        private const val DIVIDER_TOP_MARGIN_DP = 20
+        private const val DIVIDER_BOTTOM_MARGIN_DP = 11
         private const val MIN_TOUCH_TARGET_DP = 44
         private const val DISCLOSURE_RIPPLE_COLOR = 0x18FFF5E8
     }
@@ -932,16 +932,15 @@ internal class HorizonMetricsPanelView(
                 val cells = buildBalanceCells()
                 cells.forEachIndexed { index, cell ->
                     cell.visibility = VISIBLE
-                    val startPad = if (index == 0) 0 else BALANCE_CELL_PAD_DP
-                    val endPad = if (index == cells.lastIndex) 0 else BALANCE_CELL_PAD_DP
+                    val slot = balanceSlots.getOrNull(index)?.takeIf { cells.size == balanceSlots.size }
                     cell.configurePresentation(
                         alignment = Gravity.CENTER_HORIZONTAL,
                         stacked = true,
                         labelMaxLines = singleRowLabelLines,
-                        paddingStartDp = startPad,
-                        paddingEndDp = endPad,
+                        paddingStartDp = slot?.startInset ?: 0,
+                        paddingEndDp = slot?.endInset ?: 0,
                     )
-                    row.addView(cell, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    row.addView(cell, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, slot?.weight ?: 1f))
                 }
                 addView(row, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
@@ -1014,7 +1013,14 @@ internal class HorizonMetricsPanelView(
         private const val BALANCE_UNIT_TOP_MARGIN_DP = 2
         private const val BOTTOM_PADDING_DP = 4
         private const val CELL_INNER_GAP_DP = 4
-        private const val BALANCE_CELL_PAD_DP = 2
+        // At 390dp the panel starts at 24dp. These columns center the readings at x=53,143,239,332.
+        private data class BalanceSlot(val weight: Float, val startInset: Int = 0, val endInset: Int = 0)
+        private val balanceSlots = listOf(
+            BalanceSlot(74f, endInset = 16),
+            BalanceSlot(93f, endInset = 3),
+            BalanceSlot(95f, startInset = 1),
+            BalanceSlot(80f, startInset = 12),
+        )
         private const val TWO_ROW_HALF_GAP_DP = 6
         private const val TWO_ROW_VERTICAL_GAP_DP = 12
         private const val TWO_ROW_FONT_SCALE_THRESHOLD = 1.35f

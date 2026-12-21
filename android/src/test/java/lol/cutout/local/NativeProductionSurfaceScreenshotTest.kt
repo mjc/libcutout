@@ -176,6 +176,10 @@ class NativeProductionSurfaceScreenshotTest {
                 org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
             }
             activity.render(baseReplay.copy(session = onewheelSession, telemetry = stampTelemetry(riding, nowTs())))
+            val root = activity.window.decorView
+            fun metric(name: String) = checkNotNull(root.findViewWithTag<android.widget.TextView>("ride.horizon.metric.$name")).text.toString()
+            check(metric("efficiency") == "18.4")
+            check(metric("range") == "14" && metric("range.unit") == "mi")
             NativeSurfaceCapture.save(activity.window.decorView, "app-ride-onewheel", widthDp = 390, heightDp = 814)
 
             val chargePadClear = uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto(
