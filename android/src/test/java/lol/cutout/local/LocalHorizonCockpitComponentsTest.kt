@@ -198,6 +198,47 @@ class LocalHorizonCockpitComponentsTest {
     }
 
     @Test
+    fun chargeAndRecoveryAdvanceThroughUpdatesAndStopOnLoss() {
+        val host = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        val owner = View(host.get())
+        val backdrop = HorizonBackdropDrawable(host.get())
+        fun animator(name: String) = privateField(backdrop, name) as? android.animation.ValueAnimator
+        fun update(percent: Int? = 68, offline: Boolean = false, restored: Boolean = false) {
+            backdrop.setOperatingVisuals(
+                moving = false, charging = !offline, percent = percent, sparkActive = !offline,
+                offline = offline, restoredTrigger = restored,
+            )
+        }
+        try {
+            owner.background = backdrop
+            host.get().setContentView(owner)
+            host.visible()
+            update()
+            update(100)
+            val charge = checkNotNull(animator("chargeAnimator"))
+            assertEquals(450L, charge.duration)
+            charge.currentPlayTime = 225
+            assertEquals(0.899f, privateField(backdrop, "animatedChargeFrac") as Float, 0.002f)
+            update(offline = true)
+            assertNull(animator("chargeAnimator"))
+            assertEquals(0.16f, privateField(backdrop, "colorSaturation") as Float, 0.001f)
+            update(restored = true)
+            val recovery = checkNotNull(animator("saturationAnimator"))
+            assertEquals(450L, recovery.duration)
+            recovery.currentPlayTime = 225
+            update(restored = true)
+            update()
+            assertTrue(recovery === animator("saturationAnimator"))
+            assertEquals(0.735f, privateField(backdrop, "colorSaturation") as Float, 0.002f)
+            update(offline = true)
+            assertNull(animator("saturationAnimator"))
+        } finally {
+            backdrop.release()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun powerPulseReachesPeakThenFadesAndStopsOnInvalidation() {
         val host = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
         val flow = HorizonPowerFlowView(host.get())

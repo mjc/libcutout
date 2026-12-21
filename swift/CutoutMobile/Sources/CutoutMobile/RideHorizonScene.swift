@@ -1652,9 +1652,10 @@ public struct RideHorizonBackdrop: View, Equatable {
                     if chargeSparkActive && !isReducedMotion {
                         let p = HorizonMotion.positiveMod(phase, 3.6) / 3.6
                         let span = 0.04
-                        let pos = fraction * p
+                        // SVG dash offset travels from +4 to -percent in pathLength=100 space.
+                        let pos = (fraction + span) * p
                         let start = max(0.0, pos - span)
-                        let end = min(fraction, pos)
+                        let end = min(1.0, pos)
                         let sparkOpacity: Double
                         if p < 0.12 {
                             sparkOpacity = p / 0.12

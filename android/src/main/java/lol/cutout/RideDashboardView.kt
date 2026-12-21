@@ -2452,8 +2452,8 @@ class RideDashboardView(
         }
         val condition = mobileResolveHorizonConnectionCondition(connectionState)
         val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
-        val currentFootpadSnapshot = footpadSnapshot.takeUnless {
-            condition == MobileHorizonConnectionConditionDto.SIGNAL_LOST
+        val currentFootpadSnapshot = footpadSnapshot.takeIf {
+            telemetryFresh && condition == MobileHorizonConnectionConditionDto.LIVE
         }
         val footpadTelemetry = currentFootpadSnapshot?.footpad.takeIf { horizonRideLayoutProjection?.showsFootpad == true }
         val footpadContactFresh = currentFootpadSnapshot?.footpadContactObservedAtMs?.milliseconds

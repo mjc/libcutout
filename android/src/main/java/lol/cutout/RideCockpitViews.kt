@@ -27,7 +27,6 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.Space
@@ -56,6 +55,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
+
+private val horizonEaseOut = PathInterpolator(0f, 0f, 0.58f, 1f)
 
 /** Screen-wide visual warning & telemetry-loss state for the Horizon cockpit surface. */
 internal enum class HorizonAlertLevel {
@@ -445,6 +446,7 @@ internal class HorizonBackdropDrawable(
     private var chargePercent: Int? = null
     private var chargeSparkActive: Boolean = false
     private var isOfflineDesaturated: Boolean = false
+    private var wasRestored = false
     private var colorSaturation: Float = 1f
     private var saturationAnimator: ValueAnimator? = null
     private var animatedChargeFrac: Float = 0f
@@ -545,7 +547,7 @@ internal class HorizonBackdropDrawable(
                 padGlowReveal = 0f
                 padGlowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 800L
-                    interpolator = PathInterpolator(0f, 0f, .58f, 1f)
+                    interpolator = horizonEaseOut
                     addUpdateListener { anim ->
                         if (!decorativeAnimationsAllowed()) {
                             padGlowAnimator?.cancel()
@@ -580,11 +582,11 @@ internal class HorizonBackdropDrawable(
             chargePercent = clampedPercent
             chargeAnimator?.cancel()
             chargeAnimator = null
-            if (charging && wasCharging && hadPercent && !offline && decorativeAnimationsAllowed()) {
+            if (charging && wasCharging && hadPercent && clampedPercent != null && !offline && decorativeAnimationsAllowed()) {
                 val startFrac = animatedChargeFrac
                 chargeAnimator = ValueAnimator.ofFloat(startFrac, targetChargeFrac).apply {
                     duration = 450L
-                    interpolator = DecelerateInterpolator()
+                    interpolator = horizonEaseOut
                     addUpdateListener { anim ->
                         if (!decorativeAnimationsAllowed()) {
                             chargeAnimator?.cancel()
@@ -605,13 +607,16 @@ internal class HorizonBackdropDrawable(
             animatedChargeFrac = targetChargeFrac
         }
         val wasOffline = isOfflineDesaturated
+        // Cached Rust projections may be rendered more than once for a single recovery.
+        val recovering = !offline && (wasOffline || (restoredTrigger && !wasRestored))
+        wasRestored = restoredTrigger && !offline
         isOfflineDesaturated = offline
         if (offline) {
             saturationAnimator?.cancel()
             saturationAnimator = null
             colorSaturation = 0.16f
             syncColorFilters()
-        } else if (wasOffline || restoredTrigger) {
+        } else if (recovering) {
             saturationAnimator?.cancel()
             saturationAnimator = null
             if (decorativeAnimationsAllowed()) {
@@ -619,7 +624,7 @@ internal class HorizonBackdropDrawable(
                 syncColorFilters()
                 saturationAnimator = ValueAnimator.ofFloat(0.16f, 1f).apply {
                     duration = 450L
-                    interpolator = DecelerateInterpolator()
+                    interpolator = horizonEaseOut
                     addUpdateListener { anim ->
                         if (!decorativeAnimationsAllowed()) {
                             saturationAnimator?.cancel()
@@ -639,15 +644,12 @@ internal class HorizonBackdropDrawable(
                 colorSaturation = 1f
                 syncColorFilters()
             }
-        } else {
-            colorSaturation = 1f
-            syncColorFilters()
         }
         val changed = operatingMoving != moving ||
             operatingCharging != charging ||
             chargeSparkActive != sparkActive ||
             wasOffline != offline ||
-            restoredTrigger
+            recovering
         operatingMoving = moving
         operatingCharging = charging
         chargeSparkActive = sparkActive
@@ -1155,9 +1157,10 @@ internal class HorizonBackdropDrawable(
             if (chargeSparkActive && phaseSeconds > 0f && ValueAnimator.areAnimatorsEnabled()) {
                 val p = (phaseSeconds % 3.6f) / 3.6f
                 val span = 0.04f
-                val pos = frac * p
+                // SVG dash offset travels from +4 to -percent in pathLength=100 space.
+                val pos = (frac + span) * p
                 val startFrac = (pos - span).coerceAtLeast(0f)
-                val endFrac = pos.coerceAtMost(frac)
+                val endFrac = pos.coerceAtMost(1f)
                 val opacity = when {
                     p < 0.12f -> p / 0.12f
                     p <= 0.82f -> 1f
@@ -3461,11 +3464,11 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
         val target = (clamped ?: 0) / 100f
         progressAnimator?.cancel()
         progressAnimator = null
-        if (hadPercent && isAttachedToWindow && isShown && ValueAnimator.areAnimatorsEnabled()) {
+        if (hadPercent && clamped != null && isAttachedToWindow && isShown && ValueAnimator.areAnimatorsEnabled()) {
             val start = arcProgressFraction
             progressAnimator = ValueAnimator.ofFloat(start, target).apply {
                 duration = 450L
-                interpolator = DecelerateInterpolator()
+                interpolator = horizonEaseOut
                 addUpdateListener { anim ->
                     if (!isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
                         progressAnimator?.cancel()

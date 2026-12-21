@@ -44,6 +44,30 @@ class LocalHorizonRenderingTest {
     }
 
     @Test
+    fun chargeSparkAndTravelerPaintOnlyDuringTheirActiveCycles() {
+        fun road(time: Float, moving: Boolean = false, charging: Boolean = false, spark: Boolean = false): IntArray {
+            val pixels = IntArray(390 * 130)
+            val bitmap = Bitmap.createBitmap(390, 470, Bitmap.Config.ARGB_8888)
+            val scene = HorizonBackdropDrawable(RuntimeEnvironment.getApplication())
+            try {
+                scene.setBounds(0, 0, 390, 470)
+                scene.phaseSeconds = time
+                scene.setOperatingVisuals(moving, charging, 68, spark, offline = false, restoredTrigger = false)
+                scene.draw(Canvas(bitmap))
+                bitmap.getPixels(pixels, 0, 390, 0, 340, 390, 130)
+                return pixels
+            } finally {
+                scene.release()
+                bitmap.recycle()
+            }
+        }
+        // Compare equal sky phases to isolate the moving road strokes.
+        assertTrue(!road(3.5f, moving = true).contentEquals(road(3.5f)))
+        assertTrue(!road(1.8f, charging = true, spark = true).contentEquals(road(1.8f, charging = true)))
+        assertTrue(road(3.6f, charging = true, spark = true).contentEquals(road(3.6f, charging = true)))
+    }
+
+    @Test
     fun changingLeftSignalLeavesRightRidgeFixedAndProducesDistinctContinuousLevels() {
         val frames = listOf(0, 1, 200, 550, 950, 1000).map { render(projection(it, 500)) }
         try {
