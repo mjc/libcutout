@@ -295,8 +295,10 @@ pub struct RideEfficiencyTracker {
 enum EfficiencySampling {
     #[default]
     Tracking,
-    /// A fresh session with no usable power can retain completed consumption only.
-    HoldConsumption,
+    /// A brief interruption can retain completed consumption until the last sample expires.
+    Interrupted,
+    /// While charging, keep only the completed rolling consumption until its window expires.
+    Charging,
     /// Missing or expired motion evidence withholds all readings.
     Stale,
 }
@@ -368,23 +370,25 @@ impl RideEfficiencyTracker {
             || input.speed_mm_per_s.is_none()
         {
             self.pause();
-        } else if let Some((at, power, speed)) = efficiency_observation(input, flow, charge_mode) {
-            // A single new field cannot advance or replace the previous paired endpoint.
-            if self.previous.is_none_or(|sample| at > sample.timestamp_ms) {
-                self.record_sample_with_battery(at, power, speed, battery, capacity_wh);
-            }
+        } else if charge_mode == Some(ChargeMode::Charging)
+            || input.operating_state == RideOperatingState::Charging
+        {
+            self.sampling = EfficiencySampling::Charging;
+        } else if let Some(sample) = efficiency_observation(input, flow, battery, capacity_wh) {
+            self.record(sample);
         } else if flow.power_freshness == HorizonPowerFlowFreshness::Stale
             || flow.current_freshness == HorizonPowerFlowFreshness::Stale
         {
             self.pause();
         } else {
-            self.sampling = EfficiencySampling::HoldConsumption;
+            self.sampling = EfficiencySampling::Interrupted;
         }
         flow
     }
 
-    /// Integrates a sample whose battery reading was taken at the same time.
-    pub fn record_sample(
+    /// Test fixture with synchronized, qualified samples.
+    #[cfg(test)]
+    fn record_sample(
         &mut self,
         timestamp_ms: u64,
         power_mw: i64,
@@ -392,32 +396,30 @@ impl RideEfficiencyTracker {
         battery_percent: Option<u8>,
         pack_capacity_wh: Option<u32>,
     ) {
-        self.record_sample_with_battery(
+        self.record(EfficiencySample {
             timestamp_ms,
             power_mw,
             speed_mm_s,
-            battery_percent.map(|percent| (percent, timestamp_ms)),
+            battery: battery_percent.map(|percent| (percent, timestamp_ms)),
             pack_capacity_wh,
-        );
+        });
     }
 
-    /// Integrates motion with an optional (battery percent, observation time in ms) reading.
-    pub fn record_sample_with_battery(
-        &mut self,
-        timestamp_ms: u64,
-        power_mw: i64,
-        speed_mm_s: u32,
-        battery: Option<(u8, u64)>,
-        pack_capacity_wh: Option<u32>,
-    ) {
-        if self.previous.is_some_and(|sample| {
-            timestamp_ms < sample.timestamp_ms
-                || (self.sampling != EfficiencySampling::Tracking
-                    && timestamp_ms == sample.timestamp_ms)
-        }) {
+    fn record(&mut self, current: EfficiencySample) {
+        let EfficiencySample {
+            timestamp_ms,
+            power_mw,
+            speed_mm_s,
+            pack_capacity_wh,
+            ..
+        } = current;
+        // Never replace an endpoint when only a faster field has advanced.
+        if self
+            .previous
+            .is_some_and(|sample| timestamp_ms <= sample.timestamp_ms)
+        {
             return;
         }
-        let pack_capacity_wh = pack_capacity_wh.filter(|wh| *wh > 0);
         // A temporary loss of pack evidence affects range alone. Keep the last
         // known rating solely to detect a different pack after the gap.
         if let Some(wh) = pack_capacity_wh {
@@ -429,13 +431,6 @@ impl RideEfficiencyTracker {
             }
             self.last_known_capacity_wh = Some(wh);
         }
-        let current = EfficiencySample {
-            timestamp_ms,
-            power_mw,
-            speed_mm_s,
-            battery: battery.filter(|&(percent, at)| percent <= 100 && at <= timestamp_ms),
-            pack_capacity_wh,
-        };
         while self
             .window
             .front()
@@ -449,7 +444,6 @@ impl RideEfficiencyTracker {
         };
         let elapsed = timestamp_ms.saturating_sub(previous.timestamp_ms);
         if was_paused
-            || elapsed == 0
             || elapsed > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS
             || !(1..=100_000).contains(&speed_mm_s)
             || !(1..=100_000).contains(&previous.speed_mm_s)
@@ -495,10 +489,20 @@ impl RideEfficiencyTracker {
     /// or unknown power. Never carry range or a partial learning window across that gap.
     #[must_use]
     pub fn ride_projection(&self, now_ms: u64, is_stale: bool) -> RideEfficiencyProjection {
-        if self.sampling != EfficiencySampling::HoldConsumption || is_stale {
+        if matches!(
+            self.sampling,
+            EfficiencySampling::Tracking | EfficiencySampling::Stale
+        ) {
             return self.projection(now_ms, is_stale);
         }
-        if self.previous.is_none_or(|last| now_ms < last.timestamp_ms) {
+        let Some(last) = self.previous else {
+            return unavailable_efficiency();
+        };
+        if is_stale
+            || now_ms < last.timestamp_ms
+            || (self.sampling == EfficiencySampling::Interrupted
+                && !ride_observation_is_fresh(Some(last.timestamp_ms), now_ms))
+        {
             return unavailable_efficiency();
         }
         let recent = self.window_projection(now_ms, None);
@@ -522,6 +526,11 @@ impl RideEfficiencyTracker {
             distance += bucket.twice_distance_um;
         }
         let distance_mm = distance / 2_000;
+        if distance_mm < RIDE_EFFICIENCY_MIN_DISTANCE_MM
+            && sample.is_some_and(|s| s.speed_mm_s == 0)
+        {
+            return unavailable_efficiency();
+        }
         if distance_mm >= RIDE_EFFICIENCY_MIN_DISTANCE_MM && energy < 0 {
             return RideEfficiencyProjection {
                 status: RideEfficiencyStatus::Recovering,
@@ -552,12 +561,10 @@ impl RideEfficiencyTracker {
 fn efficiency_observation(
     input: HorizonPowerFlowInput,
     flow: HorizonPowerFlowProjection,
-    charge_mode: Option<ChargeMode>,
-) -> Option<(u64, i64, u32)> {
-    if charge_mode == Some(ChargeMode::Charging)
-        || input.operating_state == RideOperatingState::Charging
-        || flow.power_domain != PowerMeasurementDomain::BatteryPack
-    {
+    battery: Option<(u8, u64)>,
+    capacity_wh: Option<u32>,
+) -> Option<EfficiencySample> {
+    if flow.power_domain != PowerMeasurementDomain::BatteryPack {
         return None;
     }
     match flow.power_source? {
@@ -581,7 +588,17 @@ fn efficiency_observation(
         .speed_observed_at_ms?
         .min(flow.power_observed_at_ms?)
         .min(flow.battery_current_observed_at_ms?);
-    Some((at, flow.power_milliwatts?, input.speed_mm_per_s?))
+    if !ride_observation_is_fresh(Some(at), input.now_ms) {
+        return None;
+    }
+    Some(EfficiencySample {
+        timestamp_ms: at,
+        power_mw: flow.power_milliwatts?,
+        speed_mm_s: input.speed_mm_per_s?,
+        // A battery update has its own clock and can follow the paired motion sample.
+        battery: battery.filter(|&(percent, observed)| percent <= 100 && observed <= input.now_ms),
+        pack_capacity_wh: capacity_wh.filter(|wh| *wh > 0),
+    })
 }
 
 fn unavailable_efficiency() -> RideEfficiencyProjection {
@@ -1334,8 +1351,21 @@ pub fn project_horizon_power_flow(input: HorizonPowerFlowInput) -> HorizonPowerF
     let power_milliwatts = (selected_power.freshness == HorizonPowerFlowFreshness::Fresh)
         .then_some(selected_power.milliwatts)
         .flatten();
-    let state =
-        horizon_power_flow_state(input, now, power_milliwatts, current_freshness, speed_fresh);
+    // A fresh scalar can still lack matching current evidence for a directional rail.
+    let direction_freshness = combined_freshness(
+        [
+            selected_power.observed_at_ms,
+            input.battery_current_observed_at_ms,
+        ],
+        now,
+    );
+    let state = horizon_power_flow_state(
+        input,
+        now,
+        power_milliwatts,
+        direction_freshness,
+        speed_fresh,
+    );
     let track_active = match state {
         HorizonPowerFlowState::Draw
         | HorizonPowerFlowState::Idle
@@ -1469,13 +1499,13 @@ fn horizon_power_flow_state(
     input: HorizonPowerFlowInput,
     now: MonotonicTimestamp,
     power_milliwatts: Option<i64>,
-    current_freshness: HorizonPowerFlowFreshness,
+    direction_freshness: HorizonPowerFlowFreshness,
     speed_fresh: bool,
 ) -> HorizonPowerFlowState {
     let Some(power) = power_milliwatts else {
         return HorizonPowerFlowState::Unavailable;
     };
-    if current_freshness != HorizonPowerFlowFreshness::Fresh {
+    if direction_freshness != HorizonPowerFlowFreshness::Fresh {
         return HorizonPowerFlowState::UnknownDirection;
     }
     let direction = input.battery_current.map(|current| {
@@ -1585,7 +1615,7 @@ fn combined_freshness(
     now: MonotonicTimestamp,
 ) -> HorizonPowerFlowFreshness {
     let [first, second] = observations;
-    // Pack voltage and current must describe the same live interval.
+    // Both inputs must describe the same live interval.
     if let [Some(a), Some(b)] = observations
         && a.abs_diff(b) > RIDE_SESSION_STALE_AFTER.as_milliseconds()
     {
@@ -2153,6 +2183,68 @@ mod tests {
             speed_observed_at_ms: Some(9_000),
             now_ms: 10_000,
         }
+    }
+
+    #[test]
+    fn skewed_report_and_current_keep_watts_without_direction_or_motion() {
+        for (power_at, current_at) in [(5_000, 10_000), (10_000, 7_000)] {
+            let mut input = power_flow_input();
+            input.battery_current_observed_at_ms = Some(current_at);
+            input.power_observed_at_ms = Some(power_at);
+            let reported = project_horizon_power_flow(input);
+            input.power = RiderPowerValue::CalculatedPackCurrent(Power::from_milliwatts(12_000));
+            input.voltage_observed_at_ms = None;
+            input.reported_power_fallback = Some(Power::from_milliwatts(900_000));
+            input.reported_power_fallback_observed_at_ms = Some(power_at);
+            for flow in [reported, project_horizon_power_flow(input)] {
+                assert_eq!(flow.power_milliwatts, Some(900_000));
+                assert_eq!(flow.state, HorizonPowerFlowState::UnknownDirection);
+                assert_eq!(flow.normalized_magnitude_permille, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn expired_power_cannot_seed_a_new_window_and_missing_current_expires() {
+        let mut tracker = RideEfficiencyTracker::new();
+        let mut input = power_flow_input();
+        input.speed_mm_per_s = Some(50_000);
+        for (now, power_at) in [(5_000, 500), (5_500, 5_500), (10_500, 10_500)] {
+            input.now_ms = now;
+            input.speed_observed_at_ms = Some(now);
+            input.power_observed_at_ms = Some(power_at);
+            input.battery_current_observed_at_ms = Some(power_at);
+            let _ = tracker.observe_horizon(input, None, None, None);
+            if now == 5_500 {
+                assert_eq!(
+                    tracker.ride_projection(now, false).status,
+                    RideEfficiencyStatus::Learning
+                );
+            }
+        }
+        assert_eq!(
+            tracker.ride_projection(10_500, false).status,
+            RideEfficiencyStatus::Ready
+        );
+        input.battery_current = None;
+        let _ = tracker.observe_horizon(input, None, None, None);
+        assert_eq!(
+            tracker.ride_projection(12_501, false),
+            unavailable_efficiency()
+        );
+    }
+
+    #[test]
+    fn parked_without_motion_is_not_learning() {
+        let mut tracker = RideEfficiencyTracker::new();
+        let mut input = power_flow_input();
+        input.speed_mm_per_s = Some(0);
+        input.operating_state = RideOperatingState::Parked;
+        let _ = tracker.observe_horizon(input, None, Some((50, 9_000)), Some(900));
+        assert_eq!(
+            tracker.ride_projection(input.now_ms, false),
+            unavailable_efficiency()
+        );
     }
 
     #[test]

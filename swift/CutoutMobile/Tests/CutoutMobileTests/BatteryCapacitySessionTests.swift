@@ -28,7 +28,7 @@ final class BatteryCapacitySessionTests: XCTestCase {
                 batteryObservedAtMs: telemetry.batteryLevelEstimatedObservedAt?.rawValue
             )
         }
-        XCTAssertEqual(tracker.projection(nowMs: 5_100, isStale: false).status, .learning)
+        XCTAssertEqual(tracker.projection(nowMs: 5_100, isStale: false).status, .unavailable)
         XCTAssertNotNil(state.connectionTelemetrySnapshot(token: token))
     }
 
