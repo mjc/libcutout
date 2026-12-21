@@ -60,6 +60,8 @@ enum CutoutAppRoute: Hashable {
     case music
     case captures
     case permissions
+    case phoneSettings
+    case rideDisplay
     case account
     case help
 
@@ -138,14 +140,22 @@ enum CutoutAppRoute: Hashable {
             [.nearbyScan]
         case .rideMapDetail(let rideID):
             [.rideMap, .rideMapDetail(rideID: rideID)]
-        case .eucPack, .vescDebug:
+        case .eucPack, .vescDebug, .rideDisplay:
             [.tune, route]
         case .garageVehicle(let platformIdentifier):
             [.more, .garage, .garageVehicle(platformIdentifier: platformIdentifier)]
-        case .camera, .lighting, .garage, .watches, .music, .captures, .permissions, .account, .help:
+        case .camera, .lighting, .garage, .watches, .music, .captures, .permissions, .phoneSettings, .account, .help:
             [.more, route]
         case .more, .eucRide, .tune, .vescRide, .capture, .rideMap:
             [route]
+        }
+    }
+
+    static func ridePreview(in path: [Self]) -> Self? {
+        guard path.dropLast().last == .rideDisplay else { return nil }
+        switch path.last {
+        case .eucRide, .vescRide: return path.last
+        default: return nil
         }
     }
 
@@ -155,7 +165,8 @@ enum CutoutAppRoute: Hashable {
         case .eucRide?, .vescRide?, .tune?, .rideMap?, .more?:
             navigationPath[0]
         case .devicePicker?, .nearbyScan?, .capture?, .lighting?, .eucPack?, .vescDebug?, .camera?, .rideMapDetail?,
-            .garage?, .garageVehicle?, .watches?, .music?, .captures?, .permissions?, .account?, .help?, nil:
+            .garage?, .garageVehicle?, .watches?, .music?, .captures?, .permissions?, .phoneSettings?, .rideDisplay?,
+            .account?, .help?, nil:
             .devicePicker
         }
     }
@@ -177,9 +188,9 @@ enum CutoutAppRoute: Hashable {
     var preservesNavigationOnConnectionLoss: Bool {
         switch self {
         case .nearbyScan, .capture, .camera, .rideMap, .rideMapDetail, .lighting, .more,
-            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
+            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .phoneSettings, .account, .help:
             true
-        case .devicePicker, .eucRide, .eucPack, .tune, .vescRide, .vescDebug:
+        case .devicePicker, .eucRide, .eucPack, .tune, .rideDisplay, .vescRide, .vescDebug:
             false
         }
     }
@@ -191,7 +202,7 @@ enum CutoutAppRoute: Hashable {
         let board = opensBoardRideShell(route: connectionRoute, protocolFamily: protocolFamily)
         switch self {
         case .devicePicker, .nearbyScan, .capture, .camera, .rideMap, .rideMapDetail, .more,
-            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
+            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .phoneSettings, .account, .help:
             return []
         case .eucRide:
             return PevRideTabs.eucRideTabs(selected: .eucRide)
@@ -204,7 +215,7 @@ enum CutoutAppRoute: Hashable {
             }
         case .eucPack:
             return PevRideTabs.eucRideTabs(isTuneSelected: true)
-        case .tune:
+        case .tune, .rideDisplay:
             if board {
                 return PevRideTabs.vescRideTabs(isTuneSelected: true)
             }
@@ -248,7 +259,7 @@ enum CutoutAppRoute: Hashable {
         let tabs: [PevScreenTab]
         switch self {
         case .camera, .rideMap, .rideMapDetail, .more,
-            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
+            .garage, .garageVehicle, .watches, .music, .captures, .permissions, .phoneSettings, .account, .help:
             guard connectionRoute != nil || board else {
                 return [
                     PevScreenTab(
@@ -270,7 +281,8 @@ enum CutoutAppRoute: Hashable {
                     disabledReason: tab.disabledReason
                 )
             }
-        case .devicePicker, .nearbyScan, .capture, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug:
+        case .devicePicker, .nearbyScan, .capture, .eucRide, .lighting, .eucPack, .tune, .rideDisplay, .vescRide,
+            .vescDebug:
             tabs = routeTabs(for: connectionRoute, protocolFamily: protocolFamily)
         }
         guard !tabs.isEmpty else { return tabs }
@@ -320,9 +332,11 @@ enum CutoutAppRoute: Hashable {
 
     var isMoreDestination: Bool {
         switch self {
-        case .camera, .lighting, .garage, .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
+        case .camera, .lighting, .garage, .garageVehicle, .watches, .music, .captures, .permissions, .phoneSettings,
+            .account, .help:
             true
-        case .devicePicker, .nearbyScan, .more, .eucRide, .eucPack, .tune, .vescRide, .vescDebug, .capture, .rideMap,
+        case .devicePicker, .nearbyScan, .more, .eucRide, .eucPack, .tune, .rideDisplay, .vescRide, .vescDebug,
+            .capture, .rideMap,
             .rideMapDetail:
             false
         }
@@ -366,8 +380,9 @@ enum CutoutAppRoute: Hashable {
         switch self {
         case .eucRide, .eucPack, .lighting(.euc): .euc
         case .vescRide, .vescDebug, .lighting(.vesc): .vesc
-        case .devicePicker, .nearbyScan, .more, .tune, .capture, .camera, .rideMap, .rideMapDetail, .garage,
-            .garageVehicle, .watches, .music, .captures, .permissions, .account, .help:
+        case .devicePicker, .nearbyScan, .more, .tune, .rideDisplay, .capture, .camera, .rideMap, .rideMapDetail,
+            .garage,
+            .garageVehicle, .watches, .music, .captures, .permissions, .phoneSettings, .account, .help:
             nil
         }
     }

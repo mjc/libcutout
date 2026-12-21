@@ -17,7 +17,6 @@ struct ContentView: View {
     @State private var connectionAnnouncements = ConnectionAccessibilityAnnouncements()
     @State private var presentedSheet: Sheet?
     @State private var horizonVisualAlert: RideHorizonVisualAlert = .none
-    @State private var ridePreviewDestination: CutoutAppRoute?
     @State private var moreSearchText = ""
     @State private var moreScrollPosition = ScrollPosition(idType: String.self)
     @State private var restoreMoreSearchFocus = false
@@ -115,11 +114,7 @@ struct ContentView: View {
                 model.chargingStops.setBatteryMonitoring(false)
                 model.chargingStops.dismiss()
             }
-            .onChange(of: route, initial: true) { previousRoute, route in
-                if let ridePreviewDestination, previousRoute == ridePreviewDestination, route != ridePreviewDestination
-                {
-                    self.ridePreviewDestination = nil
-                }
+            .onChange(of: route, initial: true) { _, route in
                 model.phoneDrive.cancel(.navigation)
                 focusedRoute = route
             }
@@ -354,10 +349,12 @@ struct ContentView: View {
         navigationPath.removeLast()
     }
 
+    private var ridePreviewDestination: CutoutAppRoute? {
+        CutoutAppRoute.ridePreview(in: navigationPath)
+    }
+
     private func closeRidePreview() {
-        guard let ridePreviewDestination else { return }
-        self.ridePreviewDestination = nil
-        guard navigationPath.last == ridePreviewDestination else { return }
+        guard ridePreviewDestination != nil else { return }
         closeNestedDestination()
     }
 
@@ -712,7 +709,8 @@ struct ContentView: View {
         case .capture, .music:
             true
         case .devicePicker, .nearbyScan, .more, .eucRide, .lighting, .eucPack, .tune, .vescRide, .vescDebug, .camera,
-            .rideMap, .rideMapDetail, .garage, .garageVehicle, .watches, .captures, .permissions, .account, .help:
+            .rideMap, .rideMapDetail, .garage, .garageVehicle, .watches, .captures, .permissions, .phoneSettings,
+            .rideDisplay, .account, .help:
             false
         }
     }
@@ -737,7 +735,8 @@ struct ContentView: View {
     private func usesOwnHorizonHeader(_ destination: CutoutAppRoute) -> Bool {
         switch destination {
         case .devicePicker, .nearbyScan, .more, .tune, .rideMap, .lighting, .camera, .eucPack, .vescDebug, .garage,
-            .garageVehicle, .music, .watches, .captures, .permissions, .account, .help, .capture:
+            .garageVehicle, .music, .watches, .captures, .permissions, .phoneSettings, .rideDisplay, .account, .help,
+            .capture:
             true
         case .rideMapDetail:
             true
@@ -762,7 +761,8 @@ struct ContentView: View {
             }
         case .devicePicker, .nearbyScan, .more, .eucRide, .lighting, .tune, .vescRide, .rideMap, .rideMapDetail,
             .garage,
-            .garageVehicle, .watches, .music, .captures, .permissions, .account, .help, .capture:
+            .garageVehicle, .watches, .music, .captures, .permissions, .phoneSettings, .rideDisplay, .account, .help,
+            .capture:
             return false
         }
     }
@@ -903,12 +903,15 @@ struct ContentView: View {
                 model: model,
                 submitSetting: model.submitDeviceSetting,
                 submitAction: model.submitDeviceAction,
-                onOpenGarage: { pushRoute(.garage) },
-                onPreviewRide: { rideDestination in
-                    ridePreviewDestination = rideDestination
-                    pushRoute(rideDestination)
-                }
+                onOpenGarage: { pushRoute(.garage) }
             )
+        case .phoneSettings:
+            PhoneSettingsView(model: model)
+        case .rideDisplay:
+            RideDisplayRouteView(model: model) { destination in
+                guard route == .rideDisplay else { return }
+                pushRoute(destination)
+            }
         case .vescRide:
             VescRideRouteView(
                 model: model,
@@ -1112,6 +1115,10 @@ struct ContentView: View {
             localizedAppText("more.music.title")
         case .captures:
             localizedAppText("captures.title")
+        case .phoneSettings:
+            localizedAppText("tune.section.on_this_phone")
+        case .rideDisplay:
+            pevLocalizedText("ride.display.title")
         case .permissions:
             localizedAppText("more.permissions.title")
         case .account:
@@ -1167,7 +1174,7 @@ struct ContentView: View {
         case nil, .some(.devicePicker), .some(.nearbyScan), .some(.more), .some(.lighting), .some(.eucPack),
             .some(.tune), .some(.vescDebug), .some(.capture), .some(.camera), .some(.rideMap), .some(.rideMapDetail),
             .some(.garage), .some(.garageVehicle), .some(.watches), .some(.music), .some(.captures),
-            .some(.permissions), .some(.account), .some(.help):
+            .some(.permissions), .some(.phoneSettings), .some(.rideDisplay), .some(.account), .some(.help):
             return false
         }
     }
@@ -1356,10 +1363,11 @@ struct MoreToolsView: View {
         }
     }
 
-    private var showsRecordOnConnectRow: Bool {
+    private var showsPhoneSettings: Bool {
         matchesSearch(keywords: [
             localizedAppText("setup.record_on_connect"),
             localizedAppText("tune.section.on_this_phone"),
+            localizedAppText("controls.alarms.title"), pevLocalizedText("ride.display.title"),
             "record", "connect", "autostart", "ride",
         ])
     }
@@ -1379,7 +1387,7 @@ struct MoreToolsView: View {
                 searchBar
                     .id("more.search-bar")
 
-                if visibleShortcuts.isEmpty && visibleRows.isEmpty && !showsRecordOnConnectRow {
+                if visibleShortcuts.isEmpty && visibleRows.isEmpty && !showsPhoneSettings {
                     noMatchesCard
                         .id("more.no-matches")
                 } else {
@@ -1399,17 +1407,21 @@ struct MoreToolsView: View {
                         .id("more.rows")
                     }
 
-                    if showsRecordOnConnectRow {
+                    if showsPhoneSettings {
                         VStack(alignment: .leading, spacing: 8) {
                             HorizonSectionLabel(localizedAppText("tune.section.on_this_phone"))
-                            RecordOnConnectToggleRow(
-                                enabled: model.rideAutostartEnabled,
-                                busy: model.rideAutostartSettingsBusy,
-                                error: model.rideAutostartSettingsError,
-                                onLoad: { await model.loadRideAutostartSetting() },
-                                onSet: { enabled in Task { await model.setRideAutostartEnabled(enabled) } },
-                                onRetry: { Task { await model.loadRideAutostartSetting() } }
-                            )
+                            Button {
+                                restoreSearchFocus = isSearchFieldFocused
+                                onPush(.phoneSettings)
+                            } label: {
+                                phoneSettingsRow(
+                                    title: localizedAppText("tune.section.on_this_phone"),
+                                    subtitle: localizedAppText("more.phone_settings.summary"),
+                                    systemImage: "gearshape"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("more.phone-settings")
                         }
                         .id("more.on-this-phone")
                     }

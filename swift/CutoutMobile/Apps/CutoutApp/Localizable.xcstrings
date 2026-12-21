@@ -22106,6 +22106,38 @@
         }
       }
     },
+    "more.phone_settings.summary": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording, alarms and Ride display"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grabación, alarmas y pantalla de viaje"
+          }
+        }
+      }
+    },
+    "more.phone_settings.subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings for CutOut on this device"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajustes de CutOut en este dispositivo"
+          }
+        }
+      }
+    },
     "more.permissions.title": {
       "localizations": {
         "en": {

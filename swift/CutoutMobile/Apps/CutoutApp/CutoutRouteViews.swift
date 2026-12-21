@@ -471,10 +471,25 @@ enum HorizonRideRouteProjection {
     }
 
     @MainActor
-    static func rideDisplayPreviewSpeedMillimetersPerSecond(
+    static func ridePreviewDestination(model: CutoutAppModel) -> CutoutAppRoute? {
+        if let route = model.device.selectedConnectionRoute {
+            return CutoutAppRoute.rideShell(for: route)
+        }
+        switch model.currentCockpitVehicleKind {
+        case .electricUnicycle:
+            return .eucRide
+        case .onewheel, .eskate, .scooter, .ebike, .emoto:
+            return .vescRide
+        case .unknown:
+            return nil
+        }
+    }
+
+    @MainActor
+    static func rideDisplayPreviewSpeedReading(
         model: CutoutAppModel,
         now: MonotonicMilliseconds
-    ) -> Int32? {
+    ) -> RideDisplayPreviewSpeedReading? {
         guard !model.isDemoTelemetryLost, model.device.phase == .live else { return nil }
         let identity = model.device.deviceSessionSnapshot?.identity
         let isBoard =
@@ -488,10 +503,12 @@ enum HorizonRideRouteProjection {
         if isBoard {
             let snapshot = model.vescRideSnapshot
             let telemetry = model.displayState.telemetry
+            let aggregateObservedAt = telemetry?.at ?? model.displayState.lastUpdate
             let aggregateFresh = RideDisplayPolicy.telemetryIsFresh(
-                observedAt: telemetry?.at ?? model.displayState.lastUpdate,
+                observedAt: aggregateObservedAt,
                 now: now
             )
+            let speedObservedAt = snapshot?.boardSpeed != nil ? snapshot?.speedObservedAt : telemetry?.speedObservedAt
             guard
                 vescSpeedAvailable(
                     snapshot: snapshot,
@@ -499,10 +516,18 @@ enum HorizonRideRouteProjection {
                     aggregateIsFresh: aggregateFresh,
                     now: now
                 ),
-                let speed = snapshot?.boardSpeed ?? telemetry?.speed
+                let speed = snapshot?.boardSpeed ?? telemetry?.speed,
+                let aggregateObservedAt,
+                let speedObservedAt
             else { return nil }
             let isRefloat = (snapshot?.application ?? identity?.vescApplication) == .refloat
-            return isRefloat ? Int32(clamping: speed.value.magnitude) : speed.value
+            let value = isRefloat ? Int32(clamping: speed.value.magnitude) : speed.value
+            return makePreviewSpeedReading(
+                millimetersPerSecond: value,
+                aggregateObservedAt: aggregateObservedAt,
+                speedObservedAt: speedObservedAt,
+                now: now
+            )
         }
         let state = model.device.eucRidePresentationState
         let aggregateFresh =
@@ -510,9 +535,41 @@ enum HorizonRideRouteProjection {
                 $0.updateAge(at: now, staleAfter: RideTelemetryFreshnessPolicy.staleAfter).freshness == .fresh
             } == true
         guard eucSpeedAvailable(state: state, aggregateIsFresh: aggregateFresh, now: now),
-            let speed = state?.telemetry?.speed
+            let speed = state?.telemetry?.speed,
+            let aggregateObservedAt = state?.lastUpdate,
+            let speedObservedAt = state?.telemetry?.speedObservedAt
         else { return nil }
-        return speed.value
+        return makePreviewSpeedReading(
+            millimetersPerSecond: speed.value,
+            aggregateObservedAt: aggregateObservedAt,
+            speedObservedAt: speedObservedAt,
+            now: now
+        )
+    }
+
+    private static func makePreviewSpeedReading(
+        millimetersPerSecond: Int32,
+        aggregateObservedAt: MonotonicMilliseconds,
+        speedObservedAt: MonotonicMilliseconds,
+        now: MonotonicMilliseconds
+    ) -> RideDisplayPreviewSpeedReading {
+        let limitingObservedAt = min(aggregateObservedAt.rawValue, speedObservedAt.rawValue)
+        let (staleBoundary, staleOverflow) = limitingObservedAt.addingReportingOverflow(
+            RideTelemetryFreshnessPolicy.staleAfter.rawValue
+        )
+        let expiresAtMs: UInt64
+        if staleOverflow {
+            expiresAtMs = UInt64.max
+        } else {
+            let (firstInvalidAt, invalidOverflow) = staleBoundary.addingReportingOverflow(1)
+            expiresAtMs = invalidOverflow ? UInt64.max : firstInvalidAt
+        }
+        let remainingMs = expiresAtMs > now.rawValue ? expiresAtMs - now.rawValue : 1
+        return RideDisplayPreviewSpeedReading(
+            millimetersPerSecond: millimetersPerSecond,
+            expiresAtMilliseconds: expiresAtMs,
+            remainingMilliseconds: remainingMs
+        )
     }
 
     private static func speedAvailable(
@@ -646,12 +703,9 @@ struct DeviceTuneRouteView: View {
     let submitSetting: (ConnectionAttemptToken, DeviceSettingID, DeviceSettingValue) throws -> Void
     let submitAction: (ConnectionAttemptToken, DeviceActionID) throws -> Void
     var onOpenGarage: (() -> Void)? = nil
-    var onPreviewRide: ((CutoutAppRoute) -> Void)? = nil
     var reviewBeforeSubmit: Bool = false
     @State private var drivetrainEditor: VescDrivetrainEditor?
     @State private var vehicleKindChoice: VehicleKindChoice?
-    @State private var showsDisplaySettings = false
-    @State private var reopensDisplaySettingsAfterPreview = false
     @State private var showsPhoneDriveSettings = false
     @State private var batterySetupToken: ConnectionAttemptToken?
 
@@ -671,20 +725,6 @@ struct DeviceTuneRouteView: View {
             name: model.selectedRideTitle,
             kind: model.currentCockpitVehicleKind
         )
-    }
-
-    private var ridePreviewDestination: CutoutAppRoute? {
-        if let route = model.device.selectedConnectionRoute {
-            return CutoutAppRoute.rideShell(for: route)
-        }
-        switch model.currentCockpitVehicleKind {
-        case .electricUnicycle:
-            return .eucRide
-        case .onewheel, .eskate, .scooter, .ebike, .emoto:
-            return .vescRide
-        case .unknown:
-            return nil
-        }
     }
 
     var body: some View {
@@ -779,18 +819,6 @@ struct DeviceTuneRouteView: View {
         ) { presentation in
             BatteryCapacitySetupView(model: model, token: presentation.token)
         }
-        .sheet(isPresented: $showsDisplaySettings) {
-            TuneRideDisplaySettingsHost(
-                model: model,
-                onPreviewRide: ridePreviewDestination.map { rideDestination in
-                    {
-                        reopensDisplaySettingsAfterPreview = true
-                        showsDisplaySettings = false
-                        onPreviewRide?(rideDestination)
-                    }
-                }
-            )
-        }
         .sheet(
             isPresented: $showsPhoneDriveSettings,
             onDismiss: {
@@ -805,11 +833,6 @@ struct DeviceTuneRouteView: View {
                 showsPhoneDriveSettings = false
             }
         }
-        .onAppear {
-            guard reopensDisplaySettingsAfterPreview else { return }
-            reopensDisplaySettingsAfterPreview = false
-            showsDisplaySettings = true
-        }
     }
 
     private var additionalControlsView: some View {
@@ -818,19 +841,18 @@ struct DeviceTuneRouteView: View {
             onOpenDrivetrainEditor: { drivetrainEditor = $0 },
             onOpenVehicleKindChoice: { vehicleKindChoice = $0 },
             onOpenBatterySetup: { batterySetupToken = $0 },
-            onOpenDisplaySettings: { showsDisplaySettings = true },
             onOpenPhoneDriveSettings: { showsPhoneDriveSettings = true }
         )
     }
 }
 
-private struct TuneRideDisplaySettingsHost: View {
+struct RideDisplayRouteView: View {
     let model: CutoutAppModel
-    let onPreviewRide: (() -> Void)?
+    let onPreviewRide: (CutoutAppRoute) -> Void
 
     var body: some View {
         let targetIdentity = model.effectiveRideDisplayDeviceIdentity
-        RideDisplaySettingsSheet(
+        RideDisplaySettingsView(
             vehicleKind: model.currentCockpitVehicleKind,
             preferences: model.rideDisplayPreferences,
             isLoading: model.isRideDisplayPreferencesLoading,
@@ -847,10 +869,12 @@ private struct TuneRideDisplaySettingsHost: View {
             onUpdateScene: { updated in
                 model.saveHorizonScenePreferences(updated, expectedDeviceIdentity: targetIdentity)
             },
-            onPreviewRide: onPreviewRide,
+            onPreviewRide: HorizonRideRouteProjection.ridePreviewDestination(model: model).map { destination in
+                { onPreviewRide(destination) }
+            },
             vehicleTitle: HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model),
-            previewSpeedProvider: { [model] in
-                HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+            previewSpeedReadingProvider: { [model] in
+                HorizonRideRouteProjection.rideDisplayPreviewSpeedReading(
                     model: model,
                     now: model.currentMonotonicTime
                 )
@@ -864,7 +888,6 @@ private struct TuneAdditionalControlsView: View {
     let onOpenDrivetrainEditor: (VescDrivetrainEditor) -> Void
     let onOpenVehicleKindChoice: (DeviceTuneRouteView.VehicleKindChoice) -> Void
     let onOpenBatterySetup: (ConnectionAttemptToken) -> Void
-    let onOpenDisplaySettings: () -> Void
     let onOpenPhoneDriveSettings: () -> Void
 
     private var isBoardVehicle: Bool {
@@ -924,7 +947,9 @@ private struct TuneAdditionalControlsView: View {
         case .unavailable:
             return style
         case .balance:
-            let thresholdPercent = max(5, min(50, Int(model.rideDisplayPreferences.alarmHeadroomPermille / 10)))
+            let thresholdPercent = RideDisplayPreferencesCatalog.headroomIndicatorPercent(
+                permille: model.rideDisplayPreferences.alarmHeadroomPermille
+            )
             return localizedAppText("tune.ride_display.summary", style, Int64(thresholdPercent))
         }
     }
@@ -933,7 +958,7 @@ private struct TuneAdditionalControlsView: View {
         VStack(alignment: .leading, spacing: 12) {
             if showsBatteryPackRow {
                 NavigationLink(value: CutoutAppRoute.eucPack(.root)) {
-                    tuneNavigationRow(
+                    phoneSettingsRow(
                         title: localizedAppText("bms.pack.screen_title"),
                         subtitle: batteryPackSummary,
                         systemImage: "battery.100percent"
@@ -947,7 +972,7 @@ private struct TuneAdditionalControlsView: View {
                 Button {
                     onOpenDrivetrainEditor(editor)
                 } label: {
-                    tuneNavigationRow(
+                    phoneSettingsRow(
                         title: localizedAppText("vesc.drivetrain.title"),
                         subtitle: nil,
                         systemImage: "gearshape"
@@ -963,7 +988,7 @@ private struct TuneAdditionalControlsView: View {
                 Button {
                     onOpenVehicleKindChoice(DeviceTuneRouteView.VehicleKindChoice(token: token, kind: kind))
                 } label: {
-                    tuneNavigationRow(
+                    phoneSettingsRow(
                         title: localizedAppText("device.type.edit"),
                         subtitle: vescVehicleKindText(kind),
                         systemImage: "tag")
@@ -978,7 +1003,7 @@ private struct TuneAdditionalControlsView: View {
                         onOpenPhoneDriveSettings()
                     }
                 } label: {
-                    tuneNavigationRow(
+                    phoneSettingsRow(
                         title: localizedAppText("phone_control.title"),
                         subtitle: nil,
                         systemImage: "iphone"
@@ -990,7 +1015,7 @@ private struct TuneAdditionalControlsView: View {
 
             if showsVescDebugRow {
                 NavigationLink(value: CutoutAppRoute.vescDebug) {
-                    tuneNavigationRow(
+                    phoneSettingsRow(
                         title: localizedAppText("vesc.debug.title"),
                         subtitle: nil,
                         systemImage: "waveform.path.ecg"
@@ -1015,7 +1040,7 @@ private struct TuneAdditionalControlsView: View {
                 Button {
                     onOpenBatterySetup(token)
                 } label: {
-                    tuneNavigationRow(
+                    phoneSettingsRow(
                         title: localizedAppText("battery.setup.title"),
                         subtitle: model.batteryCapacitySummary,
                         systemImage: "battery.100percent"
@@ -1028,7 +1053,7 @@ private struct TuneAdditionalControlsView: View {
             NavigationLink {
                 PhoneRideAlarmSettingsView(model: model)
             } label: {
-                tuneNavigationRow(
+                phoneSettingsRow(
                     title: localizedAppText("controls.alarms.title"),
                     subtitle: phoneAlarmSummary,
                     systemImage: "bell.badge"
@@ -1037,10 +1062,8 @@ private struct TuneAdditionalControlsView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("settings.open-alarms")
 
-            Button {
-                onOpenDisplaySettings()
-            } label: {
-                tuneNavigationRow(
+            NavigationLink(value: CutoutAppRoute.rideDisplay) {
+                phoneSettingsRow(
                     title: pevLocalizedText("ride.display.title"),
                     subtitle: rideDisplaySummary,
                     systemImage: "iphone"
@@ -1060,21 +1083,22 @@ private struct TuneAdditionalControlsView: View {
         }
     }
 
-    private func tuneNavigationRow(title: String, subtitle: String?, systemImage: String) -> some View {
-        HorizonFlatRow(title: title, subtitle: subtitle) {
-            Image(systemName: systemImage)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(RideHorizonTheme.peach)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-        } trailing: {
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(RideHorizonTheme.mutedInk)
-                .accessibilityHidden(true)
-        }
-        .contentShape(Rectangle())
+}
+
+func phoneSettingsRow(title: String, subtitle: String? = nil, systemImage: String) -> some View {
+    HorizonFlatRow(title: title, subtitle: subtitle) {
+        Image(systemName: systemImage)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(RideHorizonTheme.peach)
+            .frame(width: 24)
+            .accessibilityHidden(true)
+    } trailing: {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(RideHorizonTheme.mutedInk)
+            .accessibilityHidden(true)
     }
+    .contentShape(Rectangle())
 }
 
 private struct BatterySetupSheetToken: Identifiable {

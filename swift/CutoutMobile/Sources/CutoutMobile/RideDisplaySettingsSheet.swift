@@ -51,6 +51,10 @@ public enum RideDisplayPreferencesCatalog {
         }
     }
 
+    public static func headroomIndicatorPercent(permille: UInt16) -> Int {
+        max(5, min(50, (Int(permille) + 5) / 10))
+    }
+
     public static func headerSubtitle(
         vehicleTitle: String?,
         faceStyle: MobileRideFaceStyleDto = .horizon
@@ -112,6 +116,25 @@ public enum RideDisplayPreferencesCatalog {
     }
 }
 
+/// Live speed sample for the ride-display preview card, paired with its monotonic expiry deadline.
+public struct RideDisplayPreviewSpeedReading: Equatable, Sendable {
+    public let millimetersPerSecond: Int32
+    /// Monotonic timestamp (ms) at which this sample becomes stale.
+    public let expiresAtMilliseconds: UInt64
+    /// Monotonic milliseconds remaining until `expiresAtMilliseconds` at evaluation time.
+    public let remainingMilliseconds: UInt64
+
+    public init(
+        millimetersPerSecond: Int32,
+        expiresAtMilliseconds: UInt64,
+        remainingMilliseconds: UInt64
+    ) {
+        self.millimetersPerSecond = millimetersPerSecond
+        self.expiresAtMilliseconds = expiresAtMilliseconds
+        self.remainingMilliseconds = remainingMilliseconds
+    }
+}
+
 /// Horizon Ride display settings matching the Tune → Ride display walkthrough.
 ///
 /// Additional persisted controls absent from the primary walkthrough (units, estimated range,
@@ -130,7 +153,7 @@ public struct RideDisplaySettingsView: View {
     let onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)?
     let onPreviewRide: (() -> Void)?
     let previewSpeedMillimetersPerSecond: Int32?
-    let previewSpeedProvider: (() -> Int32?)?
+    let previewSpeedReadingProvider: (() -> RideDisplayPreviewSpeedReading?)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var showsMoreOptions = false
@@ -148,7 +171,7 @@ public struct RideDisplaySettingsView: View {
         onPreviewRide: (() -> Void)? = nil,
         vehicleTitle: String? = nil,
         previewSpeedMillimetersPerSecond: Int32? = nil,
-        previewSpeedProvider: (() -> Int32?)? = nil
+        previewSpeedReadingProvider: (() -> RideDisplayPreviewSpeedReading?)? = nil
     ) {
         self.vehicleKind = vehicleKind
         self.vehicleTitle = vehicleTitle
@@ -162,7 +185,7 @@ public struct RideDisplaySettingsView: View {
         self.onUpdateScene = onUpdateScene
         self.onPreviewRide = onPreviewRide
         self.previewSpeedMillimetersPerSecond = previewSpeedMillimetersPerSecond
-        self.previewSpeedProvider = previewSpeedProvider
+        self.previewSpeedReadingProvider = previewSpeedReadingProvider
     }
 
     private var editsDisabled: Bool {
@@ -170,7 +193,7 @@ public struct RideDisplaySettingsView: View {
     }
 
     private var alarmPercent: Int {
-        max(5, min(50, Int(preferences.alarmHeadroomPermille / 10)))
+        RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: preferences.alarmHeadroomPermille)
     }
 
     private var rideMode: MobileHorizonRideModeDto {
@@ -212,31 +235,27 @@ public struct RideDisplaySettingsView: View {
 
                 previewCard
 
-                HorizonFlatRow(title: pevLocalizedText("ride.display.session_strip")) {
-                    EmptyView()
-                } trailing: {
-                    Toggle(
-                        pevLocalizedText("ride.display.session_strip"),
-                        isOn: Binding(
-                            get: { preferences.showSessionStrip },
-                            set: { enabled in update { $0.showSessionStrip = enabled } }
-                        )
-                    )
-                    .labelsHidden()
-                    .accessibilityIdentifier("ride.display.session-strip")
-                }
+                displayToggleRow(
+                    title: pevLocalizedText("ride.display.session_strip"),
+                    isOn: Binding(
+                        get: { preferences.showSessionStrip },
+                        set: { enabled in update { $0.showSessionStrip = enabled } }
+                    ),
+                    identifier: "ride.display.session-strip"
+                )
                 .disabled(editsDisabled)
 
                 modeSpecificSection
                     .disabled(editsDisabled)
 
-                HorizonPrimaryButton(
-                    pevLocalizedText("ride.display.preview_ride"),
-                    isEnabled: !editsDisabled && onPreviewRide != nil
-                ) {
-                    onPreviewRide?()
+                if let onPreviewRide {
+                    HorizonPrimaryButton(
+                        pevLocalizedText("ride.display.preview_ride"),
+                        isEnabled: !editsDisabled,
+                        action: onPreviewRide
+                    )
+                    .accessibilityIdentifier("ride.display.preview-ride")
                 }
-                .accessibilityIdentifier("ride.display.preview-ride")
 
                 secondaryOptionsDisclosure
             }
@@ -287,7 +306,7 @@ public struct RideDisplaySettingsView: View {
                 useMetricUnits: preferences.useMetricUnits,
                 ink: RideHorizonTheme.ink,
                 staticSpeedMillimetersPerSecond: previewSpeedMillimetersPerSecond,
-                speedProvider: previewSpeedProvider
+                speedReadingProvider: previewSpeedReadingProvider
             )
         }
         .frame(maxWidth: .infinity)
@@ -335,35 +354,25 @@ public struct RideDisplaySettingsView: View {
         DisclosureGroup(isExpanded: $showsMoreOptions) {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(spacing: 0) {
-                    HorizonFlatRow(title: pevLocalizedText("ride.display.metric_units")) {
-                        Image(systemName: "speedometer")
-                            .foregroundStyle(RideHorizonTheme.peach)
-                    } trailing: {
-                        Toggle(
-                            pevLocalizedText("ride.display.metric_units"),
-                            isOn: Binding(
-                                get: { preferences.useMetricUnits },
-                                set: { enabled in update { $0.useMetricUnits = enabled } }
-                            )
-                        )
-                        .labelsHidden()
-                        .accessibilityIdentifier("ride.display.metric-units")
-                    }
+                    displayToggleRow(
+                        title: pevLocalizedText("ride.display.metric_units"),
+                        systemImage: "speedometer",
+                        isOn: Binding(
+                            get: { preferences.useMetricUnits },
+                            set: { enabled in update { $0.useMetricUnits = enabled } }
+                        ),
+                        identifier: "ride.display.metric-units"
+                    )
 
-                    HorizonFlatRow(title: pevLocalizedText("ride.display.show_estimated_range")) {
-                        Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
-                            .foregroundStyle(RideHorizonTheme.peach)
-                    } trailing: {
-                        Toggle(
-                            pevLocalizedText("ride.display.show_estimated_range"),
-                            isOn: Binding(
-                                get: { preferences.showEstimatedRange },
-                                set: { enabled in update { $0.showEstimatedRange = enabled } }
-                            )
-                        )
-                        .labelsHidden()
-                        .accessibilityIdentifier("ride.display.show-estimated-range")
-                    }
+                    displayToggleRow(
+                        title: pevLocalizedText("ride.display.show_estimated_range"),
+                        systemImage: "point.topleft.down.curvedto.point.bottomright.up",
+                        isOn: Binding(
+                            get: { preferences.showEstimatedRange },
+                            set: { enabled in update { $0.showEstimatedRange = enabled } }
+                        ),
+                        identifier: "ride.display.show-estimated-range"
+                    )
                 }
                 .disabled(editsDisabled)
 
@@ -507,32 +516,53 @@ public struct RideDisplaySettingsView: View {
                 HorizonSectionLabel(pevLocalizedText("ride.display.section.tiles"))
                     .padding(.bottom, 6)
                 ForEach(availableTiles, id: \.self) { tile in
-                    HorizonFlatRow(title: RideCockpitTelemetryFormatter.title(for: tile)) {
-                        EmptyView()
-                    } trailing: {
-                        Toggle(
-                            RideCockpitTelemetryFormatter.title(for: tile),
-                            isOn: Binding(
-                                get: { preferences.tiles.contains(tile) },
-                                set: { enabled in
-                                    update { prefs in
-                                        if enabled {
-                                            if !prefs.tiles.contains(tile) {
-                                                prefs.tiles.append(tile)
-                                            }
-                                        } else {
-                                            prefs.tiles.removeAll { $0 == tile }
+                    displayToggleRow(
+                        title: RideCockpitTelemetryFormatter.title(for: tile),
+                        isOn: Binding(
+                            get: { preferences.tiles.contains(tile) },
+                            set: { enabled in
+                                update { prefs in
+                                    if enabled {
+                                        if !prefs.tiles.contains(tile) {
+                                            prefs.tiles.append(tile)
                                         }
+                                    } else {
+                                        prefs.tiles.removeAll { $0 == tile }
                                     }
                                 }
-                            )
-                        )
-                        .labelsHidden()
-                        .accessibilityIdentifier("ride.display.tile.\(tile)")
-                    }
+                            }
+                        ),
+                        identifier: "ride.display.tile.\(tile)"
+                    )
                 }
             }
         }
+    }
+
+    private func displayToggleRow(
+        title: String,
+        systemImage: String? = nil,
+        isOn: Binding<Bool>,
+        identifier: String
+    ) -> some View {
+        Toggle(isOn: isOn) {
+            HStack(spacing: 12) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .foregroundStyle(RideHorizonTheme.peach)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(RideHorizonTheme.ink)
+            }
+        }
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) { RideHorizonTheme.divider.frame(height: 1) }
+        .background(RideHorizonTheme.canvas)
+        .accessibilityIdentifier(identifier)
     }
 
     private func sceneChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -570,19 +600,32 @@ public struct RideDisplaySettingsView: View {
 }
 
 /// Keeps live telemetry observation isolated to the preview card speed readout so
-/// incoming packets never invalidate the surrounding settings tree.
+/// incoming packets never invalidate the surrounding settings tree. A one-shot sleep
+/// clears the displayed reading only when its monotonic freshness window expires.
 private struct RideDisplayPreviewSpeedLabel: View {
     let useMetricUnits: Bool
     let ink: Color
     let staticSpeedMillimetersPerSecond: Int32?
-    let speedProvider: (() -> Int32?)?
+    let speedReadingProvider: (() -> RideDisplayPreviewSpeedReading?)?
     @ScaledMetric(relativeTo: .largeTitle) private var speedSize: CGFloat = 43
+    @State private var expiryRevision: UInt64 = 0
 
     var body: some View {
-        if let speedProvider {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                speedText(speedProvider())
-            }
+        if let speedReadingProvider {
+            let _ = expiryRevision
+            let reading = speedReadingProvider()
+            speedText(reading?.millimetersPerSecond)
+                .task(id: reading?.expiresAtMilliseconds) {
+                    guard let remainingMs = reading?.remainingMilliseconds else { return }
+                    let sleepMs = min(UInt64(Int64.max), max(1, remainingMs))
+                    do {
+                        try await Task.sleep(for: .milliseconds(Int64(sleepMs)))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
+                    expiryRevision &+= 1
+                }
         } else {
             speedText(staticSpeedMillimetersPerSecond)
         }
@@ -610,70 +653,5 @@ private struct RideDisplayPreviewSpeedLabel: View {
             )
         )
         .accessibilityIdentifier("ride.display.preview-speed")
-    }
-}
-
-/// Sheet wrapper presenting `RideDisplaySettingsView` with its compact Horizon back button.
-public struct RideDisplaySettingsSheet: View {
-    let vehicleKind: MobileVehicleKindDto
-    let vehicleTitle: String?
-    let preferences: MobileRideDisplayPreferencesDto
-    let isLoading: Bool
-    let loadError: String?
-    let saveError: String?
-    let onRetryLoad: (() -> Void)?
-    let onUpdate: (MobileRideDisplayPreferencesDto) -> Void
-    let scenePreferences: MobileHorizonScenePreferencesDto
-    let onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)?
-    let onPreviewRide: (() -> Void)?
-    let previewSpeedMillimetersPerSecond: Int32?
-    let previewSpeedProvider: (() -> Int32?)?
-
-    public init(
-        vehicleKind: MobileVehicleKindDto,
-        preferences: MobileRideDisplayPreferencesDto,
-        isLoading: Bool = false,
-        loadError: String? = nil,
-        saveError: String? = nil,
-        onRetryLoad: (() -> Void)? = nil,
-        onUpdate: @escaping (MobileRideDisplayPreferencesDto) -> Void,
-        scenePreferences: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset),
-        onUpdateScene: ((MobileHorizonScenePreferencesDto) -> Void)? = nil,
-        onPreviewRide: (() -> Void)? = nil,
-        vehicleTitle: String? = nil,
-        previewSpeedMillimetersPerSecond: Int32? = nil,
-        previewSpeedProvider: (() -> Int32?)? = nil
-    ) {
-        self.vehicleKind = vehicleKind
-        self.vehicleTitle = vehicleTitle
-        self.preferences = preferences
-        self.isLoading = isLoading
-        self.loadError = loadError
-        self.saveError = saveError
-        self.onRetryLoad = onRetryLoad
-        self.onUpdate = onUpdate
-        self.scenePreferences = scenePreferences
-        self.onUpdateScene = onUpdateScene
-        self.onPreviewRide = onPreviewRide
-        self.previewSpeedMillimetersPerSecond = previewSpeedMillimetersPerSecond
-        self.previewSpeedProvider = previewSpeedProvider
-    }
-
-    public var body: some View {
-        RideDisplaySettingsView(
-            vehicleKind: vehicleKind,
-            preferences: preferences,
-            isLoading: isLoading,
-            loadError: loadError,
-            saveError: saveError,
-            onRetryLoad: onRetryLoad,
-            onUpdate: onUpdate,
-            scenePreferences: scenePreferences,
-            onUpdateScene: onUpdateScene,
-            onPreviewRide: onPreviewRide,
-            vehicleTitle: vehicleTitle,
-            previewSpeedMillimetersPerSecond: previewSpeedMillimetersPerSecond,
-            previewSpeedProvider: previewSpeedProvider
-        )
     }
 }

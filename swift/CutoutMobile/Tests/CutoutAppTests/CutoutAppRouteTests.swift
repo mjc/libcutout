@@ -653,9 +653,24 @@ final class CutoutAppRouteTests: XCTestCase {
         )
     }
 
+    func testPreviewPopRestoresTheDisplayScreenOnItsOriginalTab() {
+        for origin: [CutoutAppRoute] in [[.tune], [.more, .phoneSettings]] {
+            for vehicle in [CutoutAppRoute.eucRide, .vescRide] {
+                var path = origin + [.rideDisplay, vehicle]
+                XCTAssertEqual(CutoutAppRoute.ridePreview(in: path), vehicle)
+                XCTAssertEqual(CutoutAppRoute.navigationRoot(for: path), origin.first)
+                path.removeLast()
+                XCTAssertEqual(path.last, .rideDisplay)
+                XCTAssertNil(CutoutAppRoute.ridePreview(in: path))
+                XCTAssertNil(CutoutAppRoute.ridePreview(in: [vehicle]))
+            }
+        }
+    }
+
     func testMoreDestinationsSelectMoreTabAcrossConnectionStates() {
         let moreDestinations: [CutoutAppRoute] = [
-            .music, .camera, .lighting(.euc), .garage, .watches, .captures, .permissions, .account, .help,
+            .music, .camera, .lighting(.euc), .garage, .watches, .captures, .permissions, .phoneSettings, .account,
+            .help,
         ]
         for route in moreDestinations {
             XCTAssertTrue(route.preservesNavigationOnConnectionLoss)

@@ -5867,7 +5867,7 @@ extension CutoutAppModelTests {
 
         XCTAssertNil(HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model))
         XCTAssertNil(
-            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedReading(
                 model: model,
                 now: now
             )
@@ -5876,11 +5876,20 @@ extension CutoutAppModelTests {
         model.startDemoSession(profile: .electricUnicycle, baseMonotonicMs: 50_000)
         XCTAssertNotNil(HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model))
         XCTAssertNotNil(
-            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedReading(
                 model: model,
                 now: model.currentMonotonicTime
             )
         )
+
+        let sampleTime = model.currentMonotonicTime
+        let sample = HorizonRideRouteProjection.rideDisplayPreviewSpeedReading(model: model, now: sampleTime)
+        XCTAssertEqual(sample?.remainingMilliseconds, 2_001)
+        XCTAssertEqual(sample?.expiresAtMilliseconds, sampleTime.rawValue + 2_001)
+        XCTAssertNil(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedReading(
+                model: model, now: MonotonicMilliseconds(sampleTime.rawValue + 2_001)
+            ))
 
         let tune = DeviceTuneRouteView(
             model: model,
@@ -5904,7 +5913,7 @@ extension CutoutAppModelTests {
 
         model.demoInjectDropout()
         XCTAssertNil(
-            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedReading(
                 model: model,
                 now: model.currentMonotonicTime
             )
@@ -5913,7 +5922,7 @@ extension CutoutAppModelTests {
         model.startDemoSession(profile: .electricSkateboard, baseMonotonicMs: 50_000)
         XCTAssertNotNil(HorizonRideRouteProjection.rideDisplayVehicleTitle(model: model))
         XCTAssertNotNil(
-            HorizonRideRouteProjection.rideDisplayPreviewSpeedMillimetersPerSecond(
+            HorizonRideRouteProjection.rideDisplayPreviewSpeedReading(
                 model: model,
                 now: model.currentMonotonicTime
             )

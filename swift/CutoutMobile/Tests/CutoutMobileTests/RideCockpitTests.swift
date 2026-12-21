@@ -2011,6 +2011,15 @@ final class RideCockpitTests: XCTestCase {
             ),
             "Speed unavailable"
         )
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 0), 5)
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 49), 5)
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 50), 5)
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 194), 19)
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 195), 20)
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 199), 20)
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 205), 21)
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 495), 50)
+        XCTAssertEqual(RideDisplayPreferencesCatalog.headroomIndicatorPercent(permille: 900), 50)
         XCTAssertEqual(
             pevLocalizedText("ride.display.headroom_indicator", Int64(25)),
             "Headroom indicator · 25%"
