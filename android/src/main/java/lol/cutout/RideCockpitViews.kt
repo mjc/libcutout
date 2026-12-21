@@ -499,6 +499,7 @@ internal class HorizonBackdropDrawable(
         val ridgeChanged = footpadRidge != projection
         val labelChanged = footpadContactLabel != contactLabel
         if (!engagedChanged && !ridgeChanged && !labelChanged) return
+        val hadRidge = footpadRidge != null
         val wasEngaged = padGlowEngaged
         padGlowEngaged = engaged
         footpadRidge = projection
@@ -507,7 +508,7 @@ internal class HorizonBackdropDrawable(
             padGlowAnimator?.cancel()
             padGlowAnimator = null
             padGlowReveal = 1f
-            if (engaged && !wasEngaged && decorativeAnimationsAllowed()) {
+            if (hadRidge && engaged && !wasEngaged && decorativeAnimationsAllowed()) {
                 padGlowReveal = 0f
                 padGlowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 800L
@@ -1258,13 +1259,11 @@ internal class HorizonBackdropDrawable(
         val cx = width * 0.5f
         val baseline = offsetY + 432f * sy
         badgePaint.textSize = 16f * circleScale
-        badgePaint.style = Paint.Style.STROKE
-        badgePaint.strokeWidth = 5f * circleScale
-        badgePaint.color = 0xFF151220.toInt()
-        canvas.drawText(footpadContactLabel, cx, baseline, badgePaint)
         badgePaint.style = Paint.Style.FILL
+        badgePaint.setShadowLayer(2.5f * circleScale, 0f, 0f, 0xFF151220.toInt())
         badgePaint.color = HorizonTokens.INK
         canvas.drawText(footpadContactLabel, cx, baseline, badgePaint)
+        badgePaint.clearShadowLayer()
     }
 
     /**
@@ -2747,7 +2746,7 @@ internal class HorizonBatteryView(
     init {
         orientation = VERTICAL
         gravity = Gravity.END
-        setPadding(0, ui.dp(2), 0, ui.dp(4))
+        setPadding(0, ui.dp(2), 0, 0)
         tag = "ride.readings.open"
         isClickable = true
         isFocusable = true
@@ -2854,7 +2853,7 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
     init {
         orientation = VERTICAL
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
-        setPadding(0, dp(context, 2), 0, dp(context, 4))
+        setPadding(0, dp(context, 2), 0, 0)
         tag = "euc.ride.headroom"
         addView(label, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(value, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
