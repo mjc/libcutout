@@ -22,7 +22,6 @@ import lol.cutout.CutoutUi
 import lol.cutout.R
 import lol.cutout.RideMapPanel
 import lol.cutout.RideMapRuntime
-import lol.cutout.ChargingMapPanel
 import lol.cutout.RideMapSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
