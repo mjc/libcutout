@@ -73,7 +73,7 @@ internal object HorizonTokens {
     const val CARD = 0xFF1C1725.toInt()
     const val STROKE = 0xFF241D2D.toInt()
     const val DIVIDER = 0x21FFECD6
-    const val TRACK = 0xFF413648.toInt()
+    const val TRACK = 0xFF40394C.toInt()
     const val INK = 0xFFFFF5E8.toInt()
     const val MUTED = 0xFFC2B9CF.toInt()
     const val PEACH = 0xFFFFAD83.toInt()
@@ -2576,7 +2576,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         density: Float,
     ) {
         trackRect.set(0f, trackY - radius, centerX * 2f, trackY + radius)
-        railPaint.color = 0xFF40394C.toInt()
+        railPaint.color = HorizonTokens.TRACK
         canvas.drawRoundRect(trackRect, radius, radius, railPaint)
 
         val endX = when (state) {

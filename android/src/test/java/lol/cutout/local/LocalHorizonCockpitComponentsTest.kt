@@ -371,9 +371,8 @@ class LocalHorizonCockpitComponentsTest {
     }
 
     private fun trackCenterY(height: Int, density: Float): Int {
-        val paddingBottom = 4f * density
-        val trackAreaHeight = 18f * density
-        return (height - paddingBottom - trackAreaHeight / 2f).roundToInt()
+        // The rail is centered on the 18dp zero tick at the bottom of the instrument.
+        return (height - 9f * density).roundToInt()
     }
 
     private fun powerFlow(
