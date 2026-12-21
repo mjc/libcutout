@@ -20,7 +20,6 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import uniffi.cutout_mobile_ffi.MobileRidePaletteDto
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.cos
@@ -39,27 +38,7 @@ data class RideCockpitPalette(
     val caution: Int,
     val alert: Int,
     val dark: Boolean,
-) {
-    companion object {
-        private val HORIZON = RideCockpitPalette(
-            canvas = HorizonTokens.CANVAS,
-            card = HorizonTokens.CARD,
-            stroke = HorizonTokens.STROKE,
-            ink = HorizonTokens.INK,
-            muted = HorizonTokens.MUTED,
-            accent = HorizonTokens.PEACH,
-            safe = HorizonTokens.MINT,
-            caution = HorizonTokens.AMBER,
-            alert = HorizonTokens.CORAL,
-            dark = true,
-        )
-
-        fun resolve(palette: MobileRidePaletteDto): RideCockpitPalette = HORIZON
-        fun resolve(palette: MobileRidePaletteDto, dark: Boolean): RideCockpitPalette = HORIZON
-        fun resolve(palette: MobileRidePaletteDto, context: Context): RideCockpitPalette = HORIZON
-        fun resolve(palette: MobileRidePaletteDto, ui: CutoutUi): RideCockpitPalette = HORIZON
-    }
-}
+)
 
 /** Native equivalents of PevDashboardColors and the shared SwiftUI surface treatment. */
 class CutoutUi(val context: Context) {

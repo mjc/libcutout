@@ -39,12 +39,8 @@ import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
 import uniffi.cutout_mobile_ffi.MobileHorizonWarningSeverityDto
-import uniffi.cutout_mobile_ffi.MobileHeadroomTraceProjectionDto
-import uniffi.cutout_mobile_ffi.MobileHeadroomTrendDto
-import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
-import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
 import uniffi.cutout_mobile_ffi.ridePermillePercentLabel
 import kotlin.math.PI
 import kotlin.math.abs
@@ -350,27 +346,6 @@ internal fun cockpitCardDrawable(
 internal fun cockpitColorWithAlpha(color: Int, alphaFraction: Float): Int {
     val alpha = (alphaFraction.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
     return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
-}
-
-private const val COCKPIT_DARK_INK = 0xFF0F1F17.toInt()
-
-internal fun cockpitContrastInk(background: Int, lightInk: Int = Color.WHITE, darkInk: Int = COCKPIT_DARK_INK): Int {
-    fun channel(c: Int): Double {
-        val s = c / 255.0
-        return if (s <= 0.03928) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
-    }
-    val luminance = 0.2126 * channel(Color.red(background)) +
-        0.7152 * channel(Color.green(background)) +
-        0.0722 * channel(Color.blue(background))
-    return if (luminance > 0.36) darkInk else lightInk
-}
-
-internal fun cockpitHeadroomTrendLabel(context: Context, trend: MobileHeadroomTrendDto): String = when (trend) {
-    MobileHeadroomTrendDto.UNAVAILABLE -> context.getString(R.string.ride_cockpit_trend_unavailable)
-    MobileHeadroomTrendDto.NEAR_LIMIT -> context.getString(R.string.ride_cockpit_trend_near_limit)
-    MobileHeadroomTrendDto.DIPPING -> context.getString(R.string.ride_cockpit_trend_dipping)
-    MobileHeadroomTrendDto.RECOVERING -> context.getString(R.string.ride_cockpit_trend_recovering)
-    MobileHeadroomTrendDto.STEADY -> context.getString(R.string.ride_cockpit_trend_steady)
 }
 
 internal fun cockpitTileLabel(
@@ -3008,142 +2983,55 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
     }
 }
 
-/** High-contrast geometric warning plate with live TalkBack announcement support. */
-class CockpitWarningBanner(context: Context) : LinearLayout(context) {
+/** Centered, text-only Horizon warning pill. The scene carries warning severity. */
+internal class HorizonWarningBadgeView(context: Context) : TextView(context) {
     private val ui = CutoutUi(context)
-    private val glyphView = WarningGlyphView(context)
-    private val textView = TextView(context).apply {
-        textSize = 14f
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        includeFontPadding = false
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-        setSingleLine(false)
-    }
-    private var horizonMode = false
 
     init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
+        gravity = Gravity.CENTER
+        textSize = 16f
+        typeface = Typeface.DEFAULT_BOLD
+        includeFontPadding = false
+        setPadding(ui.dp(16), ui.dp(7), ui.dp(16), ui.dp(7))
+        setTextColor(HorizonTokens.BAND_INK)
         tag = "ride.cockpit.warning"
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-        addView(glyphView, LayoutParams(ui.dp(20), ui.dp(20)).apply { marginEnd = ui.dp(8) })
-        addView(textView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         visibility = GONE
-    }
-
-    fun update(message: String?, palette: RideCockpitPalette) {
-        if (message.isNullOrBlank()) {
-            visibility = GONE
-            contentDescription = null
-            return
-        }
-        if (horizonMode) {
-            horizonMode = false
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8))
-            glyphView.visibility = VISIBLE
-            textView.textSize = 14f
-            textView.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            textView.maxLines = 2
-            textView.setSingleLine(false)
-            textView.maxWidth = Int.MAX_VALUE
-            textView.layoutParams = LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val ink = cockpitContrastInk(palette.alert)
-        background = cockpitCardDrawable(context, palette.alert, ink, radiusDp = 12f, strokeDp = 1.5f)
-        glyphView.setTint(ink, palette.alert)
-        textView.setTextColor(ink)
-        if (textView.text.toString() != message) textView.text = message
-        if (contentDescription != message) contentDescription = message
-        visibility = VISIBLE
     }
 
     fun updateHorizon(message: String?, backgroundColor: Int) {
         if (message.isNullOrBlank()) {
             visibility = GONE
             contentDescription = null
+            text = ""
             return
         }
-        if (!horizonMode) {
-            horizonMode = true
-            gravity = Gravity.CENTER
-            setPadding(ui.dp(16), ui.dp(7), ui.dp(16), ui.dp(7))
-            glyphView.visibility = GONE
-            textView.textSize = 16f
-            textView.gravity = Gravity.CENTER
-            textView.maxLines = 1
-            textView.setSingleLine(true)
-            textView.maxWidth = ui.dp(320)
-            textView.layoutParams = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        minimumWidth = ui.dp((message.length * 9 + 42).coerceIn(122, 358))
+        // Wrap at the available width, including large text, instead of estimating
+        // glyph widths or truncating the rider's warning.
         layoutParams?.let { params ->
-            params.width = minimumWidth
+            params.width = ViewGroup.LayoutParams.WRAP_CONTENT
+            params.height = ViewGroup.LayoutParams.WRAP_CONTENT
             if (params is android.widget.FrameLayout.LayoutParams) {
                 params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                params.leftMargin = ui.dp(16)
+                params.rightMargin = ui.dp(16)
             }
-            params.height = ui.dp((34f * resources.configuration.fontScale.coerceAtLeast(1f)).roundToInt())
             layoutParams = params
         }
         background = cockpitCardDrawable(context, backgroundColor, backgroundColor, radiusDp = 17f, strokeDp = 0f)
-        glyphView.setTint(0xFF241520.toInt(), backgroundColor)
-        textView.setTextColor(0xFF241520.toInt())
-        if (textView.text.toString() != message) textView.text = message
+        if (text.toString() != message) text = message
         if (contentDescription != message) contentDescription = message
         visibility = VISIBLE
     }
 
     fun updateHorizon(message: String?, severity: MobileHorizonWarningSeverityDto?) {
-        val backgroundColor = when (severity) {
-            MobileHorizonWarningSeverityDto.CAUTION -> HorizonTokens.WARNING_CAUTION
-            MobileHorizonWarningSeverityDto.CRITICAL -> HorizonTokens.WARNING_ALARM
-            null -> {
-                updateHorizon(null, HorizonTokens.WARNING_CAUTION)
-                return
-            }
-        }
-        updateHorizon(message, backgroundColor)
-    }
-
-    private class WarningGlyphView(context: Context) : View(context) {
-        private var tint = Color.WHITE
-        private var cutout = Color.BLACK
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val path = Path()
-
-        fun setTint(color: Int, cutoutColor: Int) {
-            if (tint != color || cutout != cutoutColor) {
-                tint = color
-                cutout = cutoutColor
-                invalidate()
-            }
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val cx = w / 2f
-            path.reset()
-            path.moveTo(cx, h * 0.1f)
-            path.lineTo(w * 0.92f, h * 0.88f)
-            path.lineTo(w * 0.08f, h * 0.88f)
-            path.close()
-            fillPaint.color = tint
-            canvas.drawPath(path, fillPaint)
-
-            cutPaint.color = cutout
-            cutPaint.strokeWidth = (w * 0.11f).coerceAtLeast(2f)
-            canvas.drawLine(cx, h * 0.36f, cx, h * 0.62f, cutPaint)
-            canvas.drawPoint(cx, h * 0.76f, cutPaint)
-        }
+        updateHorizon(
+            message.takeIf { severity != null },
+            when (severity) {
+                MobileHorizonWarningSeverityDto.CAUTION, null -> HorizonTokens.WARNING_CAUTION
+                MobileHorizonWarningSeverityDto.CRITICAL -> HorizonTokens.WARNING_ALARM
+            },
+        )
     }
 }
 

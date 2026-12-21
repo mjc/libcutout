@@ -68,7 +68,6 @@ class DevicePickerPanel(
     context: Context,
     private val onScan: () -> Unit,
     private val onOpenSettings: () -> Unit,
-    @Suppress("unused") private val onOpenConfiguration: () -> Unit = {},
     private val onConnect: (String) -> Unit,
     private val onRenameGarageVehicle: (String, String?) -> Unit = { _, _ -> },
     private val onRemoveGarageVehicle: (String) -> Unit = {},

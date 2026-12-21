@@ -221,7 +221,7 @@ class RideDashboardView(
     private var customizeView: ImageView? = null
     private var closeView: TextView? = null
     private var emptyStatusView: TextView? = null
-    private var warningBanner: CockpitWarningBanner? = null
+    private var warningBanner: HorizonWarningBadgeView? = null
     private var horizonHeroContainer: View? = null
     private var horizonBackdropAccessibilityHost: View? = null
     private var horizonHeaderView: View? = null
@@ -235,15 +235,15 @@ class RideDashboardView(
     private var currentHorizonAlertLevel: HorizonAlertLevel = HorizonAlertLevel.NONE
     internal var hostOwnsWarningChrome: Boolean = false
     internal var onHorizonChromeChanged: (() -> Unit)? = null
-    private var horizonInstrumentPanel: HorizonInstrumentPanelView? = null
     private var horizonBatteryView: HorizonBatteryView? = null
     private var horizonHeadroomView: HorizonHeadroomView? = null
+    private var horizonPowerFlowView: HorizonPowerFlowView? = null
+    private var horizonInstrumentPanel: HorizonInstrumentPanelView? = null
     private var horizonPendingInstrumentView: LinearLayout? = null
     private var horizonPowerValueView: TextView? = null
     private var horizonRangeValueView: TextView? = null
     private var horizonRangeLabelView: TextView? = null
     private var horizonStatusPill: TextView? = null
-    private var horizonPowerFlowView: HorizonPowerFlowView? = null
     private var resolvedVehicleKind = MobileVehicleKindDto.UNKNOWN
     private var horizonRideMode = MobileHorizonRideModeDto.UNAVAILABLE
     private var horizonRideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = null
@@ -252,7 +252,6 @@ class RideDashboardView(
     private var sceneIdentity: String? = null
     private var lastSceneInk: Int? = null
     private var lastSceneLogoColor: Int? = null
-    private var lastDemoBannerStyled = false
     private var horizonMoreReadingsExpanded = false
     private var lastKnownHorizonTripMm: ULong? = null
     private var speedView: TextView? = null
@@ -277,9 +276,6 @@ class RideDashboardView(
     private var detachedAfterAttach = false
     private var demoState: DemoDashboardState? = null
     private var demoBannerView: LinearLayout? = null
-    private var demoBannerBadgeView: TextView? = null
-    private var demoDropoutButton: TextView? = null
-    private var demoExitButton: TextView? = null
     private var demoParkedButton: TextView? = null
     private var demoChargingButton: TextView? = null
 
@@ -1578,11 +1574,11 @@ class RideDashboardView(
         headingPillView = null
         headingLogoView = null
         headingView = null
-        horizonInstrumentPanel = null
         horizonBatteryView = null
         horizonHeadroomView = null
-        horizonPendingInstrumentView = null
         horizonPowerFlowView = null
+        horizonInstrumentPanel = null
+        horizonPendingInstrumentView = null
         horizonPowerValueView = null
         horizonRangeValueView = null
         horizonRangeLabelView = null
@@ -1599,14 +1595,10 @@ class RideDashboardView(
         speedView = null
         emptyStatusView = null
         demoBannerView = null
-        demoBannerBadgeView = null
-        demoDropoutButton = null
-        demoExitButton = null
         demoParkedButton = null
         demoChargingButton = null
         lastSceneInk = null
         lastSceneLogoColor = null
-        lastDemoBannerStyled = false
 
         val palette = HorizonTokens.PALETTE
         val isDemo = demoState != null
@@ -1772,76 +1764,58 @@ class RideDashboardView(
         )
     }
 
-    private fun buildDemoBanner(palette: RideCockpitPalette): LinearLayout {
+    private fun buildDemoBanner(): LinearLayout {
         val banner = ui.row().apply {
             tag = "demo_mode_banner"
             gravity = Gravity.CENTER_VERTICAL
             setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4))
-            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         }.also { demoBannerView = it }
-        val badge = ui.text(context.getString(R.string.demo_banner_badge), 11f, true).apply {
+        val badge = ui.text(context.getString(R.string.demo_banner_badge), 11f, true, HorizonChromeColors.BANNER_INK).apply {
             setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5))
             setSingleLine(true)
-            maxLines = 1
-        }.also { demoBannerBadgeView = it }
-        val parked = ui.action("", primary = false) {
+            background = cockpitCardDrawable(context, HorizonChromeColors.PEACH, HorizonChromeColors.PEACH, radiusDp = 14f, strokeDp = 0f)
+        }
+        fun control(label: String, controlTag: String, primary: Boolean = false, action: () -> Unit): TextView =
+            ui.action(label, primary = primary, onClick = action).apply {
+                tag = controlTag
+                textSize = 11.5f
+                setSingleLine(true)
+                includeFontPadding = false
+                minimumHeight = ui.dp(34)
+                minHeight = ui.dp(34)
+                setPadding(ui.dp(9), 0, ui.dp(9), 0)
+                setTextColor(if (primary) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
+                val fill = if (primary) HorizonChromeColors.PEACH else HorizonChromeColors.ELEVATED_SURFACE
+                background = RippleDrawable(
+                    ColorStateList.valueOf(if (primary) 0x2217121E else 0x22FFF5E8),
+                    cockpitCardDrawable(context, fill, if (primary) fill else HorizonChromeColors.DIVIDER, radiusDp = 17f, strokeDp = if (primary) 0f else 1f),
+                    null,
+                )
+            }
+        val parked = control("", "demo_mode_parked_toggle") {
             demoState?.onSetParked?.invoke(demoState?.parked != true)
-        }.apply {
-            tag = "demo_mode_parked_toggle"
-            textSize = 11.5f
-            setSingleLine(true)
-            maxLines = 1
-            includeFontPadding = false
-            minimumHeight = ui.dp(34)
-            minHeight = ui.dp(34)
-            setPadding(ui.dp(9), 0, ui.dp(9), 0)
         }.also { demoParkedButton = it }
-        val charging = ui.action("", primary = false) {
+        val charging = control("", "demo.charging") {
             demoState?.onSetCharging?.invoke(demoState?.charging != true)
-        }.apply {
-            tag = "demo.charging"
-            textSize = 11.5f
-            setSingleLine(true)
-            maxLines = 1
-            includeFontPadding = false
-            minimumHeight = ui.dp(34)
-            minHeight = ui.dp(34)
-            setPadding(ui.dp(9), 0, ui.dp(9), 0)
         }.also { demoChargingButton = it }
-        val dropout = ui.action(context.getString(R.string.demo_signal_dropout), primary = false) {
+        val dropout = control(context.getString(R.string.demo_signal_dropout), "demo_trigger_dropout") {
             demoState?.onTriggerDropout?.invoke()
-        }.apply {
-            tag = "demo_trigger_dropout"
-            textSize = 11.5f
-            setSingleLine(true)
-            maxLines = 1
-            includeFontPadding = false
-            minimumHeight = ui.dp(34)
-            minHeight = ui.dp(34)
-            setPadding(ui.dp(9), 0, ui.dp(9), 0)
-        }.also { demoDropoutButton = it }
-        val exit = ui.action(context.getString(R.string.demo_exit_button), primary = false) {
+        }
+        val exit = control(context.getString(R.string.demo_exit_button), "demo_exit_button", primary = true) {
             demoState?.onExitDemo?.invoke()
-        }.apply {
-            tag = "demo_exit_button"
-            textSize = 11.5f
-            setSingleLine(true)
-            maxLines = 1
-            includeFontPadding = false
-            minimumHeight = ui.dp(34)
-            minHeight = ui.dp(34)
-            setPadding(ui.dp(9), 0, ui.dp(9), 0)
-        }.also { demoExitButton = it }
-        banner.addView(badge, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
-        banner.addView(parked, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
-        banner.addView(charging, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = ui.dp(5) })
-        banner.addView(dropout, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ui.dp(5) })
-        banner.addView(exit, LinearLayout.LayoutParams(-2, -2))
-        styleDemoBanner(palette)
+        }
+        listOf(badge, parked, charging, dropout, exit).forEachIndexed { index, view ->
+            banner.addView(view, LinearLayout.LayoutParams(
+                if (view === dropout) 0 else ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                if (view === dropout) 1f else 0f,
+            ).apply { if (index < 4) marginEnd = ui.dp(5) })
+        }
+        updateDemoControls()
         return banner
     }
 
-    private fun styleDemoBanner(palette: RideCockpitPalette) {
+    private fun updateDemoControls() {
         if (demoBannerView == null) return
         val parkedLabel = context.getString(if (demoState?.parked == true) R.string.demo_parked else R.string.demo_riding)
         demoParkedButton?.apply {
@@ -1867,61 +1841,6 @@ class RideDashboardView(
                 contentDescription = expectedDescription
             }
         }
-        if (lastDemoBannerStyled) return
-        lastDemoBannerStyled = true
-        demoBannerView?.background = null
-        demoBannerBadgeView?.apply {
-            background = cockpitCardDrawable(context, HorizonChromeColors.PEACH, HorizonChromeColors.PEACH, radiusDp = 14f, strokeDp = 0f)
-            setTextColor(HorizonChromeColors.BANNER_INK)
-        }
-        demoParkedButton?.apply {
-            setTextColor(HorizonChromeColors.INK)
-            background = cockpitCardDrawable(
-                context,
-                HorizonChromeColors.ELEVATED_SURFACE,
-                HorizonChromeColors.DIVIDER,
-                radiusDp = 17f,
-                strokeDp = 1f,
-            )
-        }
-        demoChargingButton?.apply {
-            setTextColor(HorizonChromeColors.INK)
-            background = cockpitCardDrawable(
-                context,
-                HorizonChromeColors.ELEVATED_SURFACE,
-                HorizonChromeColors.DIVIDER,
-                radiusDp = 17f,
-                strokeDp = 1f,
-            )
-        }
-        demoDropoutButton?.apply {
-            setTextColor(HorizonChromeColors.INK)
-            background = RippleDrawable(
-                ColorStateList.valueOf(0x22FFF5E8),
-                cockpitCardDrawable(
-                    context,
-                    HorizonChromeColors.ELEVATED_SURFACE,
-                    HorizonChromeColors.DIVIDER,
-                    radiusDp = 17f,
-                    strokeDp = 1f,
-                ),
-                null,
-            )
-        }
-        demoExitButton?.apply {
-            setTextColor(HorizonChromeColors.BANNER_INK)
-            background = RippleDrawable(
-                ColorStateList.valueOf(0x2217121E),
-                cockpitCardDrawable(
-                    context,
-                    HorizonChromeColors.PEACH,
-                    HorizonChromeColors.PEACH,
-                    radiusDp = 17f,
-                    strokeDp = 0f,
-                ),
-                null,
-            )
-        }
     }
 
     private fun createHorizonSurface(
@@ -1935,13 +1854,13 @@ class RideDashboardView(
         val backdrop = HorizonBackdropDrawable(context, season = horizonSeason, skyTime = horizonSkyTime).also { horizonBackdropDrawable = it }
         val wash = HorizonWarningWashDrawable(context).also { horizonWashDrawable = it }
         root.background = LayerDrawable(arrayOf(ColorDrawable(HorizonTokens.CANVAS), wash))
-        val warning = CockpitWarningBanner(context).also { warningBanner = it }
+        val warning = HorizonWarningBadgeView(context).also { warningBanner = it }
 
         if (landscape) {
             root.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(48)))
             if (isDemo) {
                 root.addView(
-                    buildDemoBanner(palette),
+                    buildDemoBanner(),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         leftMargin = ui.dp(16)
                         rightMargin = ui.dp(16)
@@ -2004,7 +1923,32 @@ class RideDashboardView(
                 descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             }
             val content = ui.column()
-            val heroContainer = FrameLayout(context).apply {
+            val heroContainer = object : FrameLayout(context) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    val speed = horizonSpeedContainerView ?: return
+                    val speedTop = (speed.layoutParams as FrameLayout.LayoutParams).topMargin
+                    val warningHeight = warningBanner?.takeIf { it.visibility != GONE }?.measuredHeight ?: 0
+                    val contentBottom = speedTop + speed.measuredHeight + ui.dp(12) + warningHeight
+                    setMeasuredDimension(measuredWidth, maxOf(measuredHeight, contentBottom + ui.dp(16)))
+                }
+
+                override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                    super.onLayout(changed, left, top, right, bottom)
+                    val speed = horizonSpeedContainerView ?: return
+                    val badge = warningBanner ?: return
+                    val anchor = if (horizonChargingArcView?.visibility == VISIBLE) {
+                        speed.top + (horizonChargingArcView?.bottom ?: 0)
+                    } else {
+                        val subtitle = horizonUnitView?.parent as? View ?: return
+                        val rect = android.graphics.Rect(0, 0, subtitle.width, subtitle.height)
+                        offsetDescendantRectToMyCoords(subtitle, rect)
+                        rect.bottom
+                    }
+                    val badgeTop = anchor + ui.dp(12)
+                    badge.layout(badge.left, badgeTop, badge.right, badgeTop + badge.measuredHeight)
+                }
+            }.apply {
                 background = backdrop
                 minimumHeight = ui.dp(295)
                 tag = "ride.horizon.backdrop"
@@ -2026,7 +1970,6 @@ class RideDashboardView(
                 .roundToInt()
                 .coerceIn(96, 154)
             val speedBlock = horizonSpeedBlock(maxTextWidthPx = maxSpeedWidth, maxPointSizeSp = speedPointSizeSp)
-                .also { horizonSpeedContainerView = it }
             val demoBannerTop = headerTop + ui.dp(46)
             val speedTop = if (isDemo) {
                 maxOf(horizonTopInsetPx + (108f * sy).roundToInt(), demoBannerTop + ui.dp(44))
@@ -2041,7 +1984,7 @@ class RideDashboardView(
             )
             if (isDemo) {
                 heroContainer.addView(
-                    buildDemoBanner(palette),
+                    buildDemoBanner(),
                     FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
                         leftMargin = ui.dp(16)
                         rightMargin = ui.dp(16)
@@ -2050,15 +1993,9 @@ class RideDashboardView(
                 )
             }
             warning.minimumHeight = (34f * sy).roundToInt()
-            val warningTop = maxOf(
-                horizonTopInsetPx + (240f * sy).roundToInt(),
-                horizonTopInsetPx + (244f * sy).roundToInt(),
-            )
             heroContainer.addView(
                 warning,
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
-                    topMargin = warningTop
-                },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
             )
             content.addView(heroContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heroHeightPx))
 
@@ -2112,10 +2049,6 @@ class RideDashboardView(
                 changed = true
             }
         }
-        val effectiveWidth = widthPx.coerceAtLeast(ui.dp(140))
-        val speedPointSizeSp = ((effectiveWidth / resources.displayMetrics.density) * (139f / 390f))
-            .roundToInt()
-            .coerceIn(96, 154)
         val speedTop = if (isDemo) {
             maxOf(horizonTopInsetPx + (108f * sy).roundToInt(), demoBannerTop + ui.dp(44))
         } else {
@@ -2128,18 +2061,6 @@ class RideDashboardView(
                 changed = true
             }
         }
-        (warningBanner?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-            val targetTop = maxOf(
-                horizonTopInsetPx + (240f * sy).roundToInt(),
-                horizonTopInsetPx + (244f * sy).roundToInt(),
-            )
-            if (params.topMargin != targetTop) {
-                params.topMargin = targetTop
-                warningBanner?.layoutParams = params
-                changed = true
-            }
-        }
-        warningBanner?.minimumHeight = (34f * sy).roundToInt()
         return changed
     }
 
@@ -2151,7 +2072,36 @@ class RideDashboardView(
         return horizonTopInsetPx + minOf(naturalHeroHeight, (safeH * maxShare).roundToInt()).coerceAtLeast(ui.dp(300))
     }
 
-    private fun horizonSpeedBlock(maxTextWidthPx: Int, maxPointSizeSp: Int): FrameLayout = FrameLayout(context).apply {
+    private fun horizonSpeedBlock(maxTextWidthPx: Int, maxPointSizeSp: Int): FrameLayout = object : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val subtitle = horizonUnitView?.parent as? View ?: return
+            val speed = speedView ?: return
+            val scale = measuredWidth.toFloat() / ui.dp(390)
+            val subtitleTop = if (resources.configuration.fontScale > 1.1f) {
+                (ui.dp(129) * scale).roundToInt() - speed.baseline + speed.measuredHeight
+            } else {
+                (ui.dp(161) * scale).roundToInt() - (horizonUnitView?.baseline ?: 0)
+            }
+            val anchor = if (horizonChargingArcView?.visibility == VISIBLE) ui.dp(186)
+                else subtitleTop + subtitle.measuredHeight
+            val pill = horizonStatusPill
+            val pillHeight = pill?.takeIf { it.visibility != GONE }?.measuredHeight ?: 0
+            setMeasuredDimension(measuredWidth, maxOf(measuredHeight, anchor + ui.dp(6) + pillHeight))
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            val subtitle = horizonUnitView?.parent as? View ?: return
+            val anchor = if (horizonChargingArcView?.visibility == VISIBLE) {
+                horizonChargingArcView?.bottom ?: 0
+            } else subtitle.bottom
+            val pill = horizonStatusPill ?: return
+            val pillTop = anchor + ui.dp(6)
+            pill.layout(pill.left, pillTop, pill.right, pillTop + pill.measuredHeight)
+        }
+    }.apply {
+        tag = "ride.hero.announcement"
         // Match SVG baselines independently of Android font ascent and descent.
         // Larger accessibility text retains its natural height and can scroll.
         val speedStack = object : FrameLayout(context) {
@@ -2166,9 +2116,6 @@ class RideDashboardView(
                 val subtitleY = if (resources.configuration.fontScale > 1.1f) speed.bottom
                     else (ui.dp(161) * scale).roundToInt() - unit.baseline
                 subtitle.layout(subtitle.left, subtitleY, subtitle.right, subtitleY + subtitle.measuredHeight)
-                val pill = horizonStatusPill ?: return
-                val pillY = maxOf((ui.dp(182) * scale).roundToInt(), subtitle.bottom + ui.dp(6))
-                pill.layout(pill.left, pillY, pill.right, pillY + pill.measuredHeight)
             }
         }.apply {
             minimumHeight = ui.dp(222)
@@ -2231,14 +2178,7 @@ class RideDashboardView(
                 subtitleRow,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = ui.dp(142) },
             )
-            horizonStatusPill = ui.text("", 16f, true, HorizonTokens.INK).apply {
-                gravity = Gravity.CENTER
-                setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6))
-                background = cockpitCardDrawable(context, 0xB51B1B24.toInt(), 0x00FFFFFF, radiusDp = 14f, strokeDp = 0f)
-                visibility = GONE
-                tag = "ride.hero.context"
-            }
-            addView(horizonStatusPill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = ui.dp(182) })
+
         }.also { horizonSpeedStackView = it }
         val chargingArc = HorizonChargingArcView(context).apply {
             visibility = GONE
@@ -2246,7 +2186,15 @@ class RideDashboardView(
         }.also { horizonChargingArcView = it }
         addView(chargingArc, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(186), Gravity.CENTER_HORIZONTAL or Gravity.TOP))
         addView(speedStack, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.TOP))
-    }
+        horizonStatusPill = ui.text("", 16f, true, HorizonTokens.INK).apply {
+            gravity = Gravity.CENTER
+            setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6))
+            background = cockpitCardDrawable(context, 0xB51B1B24.toInt(), 0x00FFFFFF, radiusDp = 14f, strokeDp = 0f)
+            visibility = GONE
+            tag = "ride.hero.context"
+        }
+        addView(horizonStatusPill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+    }.also { horizonSpeedContainerView = it }
 
     private fun updateHorizonSceneInk() {
         val backdrop = horizonBackdropDrawable
@@ -2313,12 +2261,12 @@ class RideDashboardView(
             onOpenDetails = ::showDetails,
             onToggleMoreReadings = ::toggleHorizonMoreReadings,
         )
+        horizonBatteryView = panel.batteryView
+        horizonHeadroomView = panel.headroomView
+        horizonPowerFlowView = panel.powerFlowView
         horizonInstrumentPanel = panel
         horizonStandardSummaryRow = panel.standardSummaryRow
-        horizonPowerFlowView = panel.powerFlowView
-        horizonHeadroomView = panel.headroomView
         horizonPendingInstrumentView = panel.pendingInstrumentView
-        horizonBatteryView = panel.batteryView
         horizonPowerValueView = panel.powerValueView
         horizonRangeLabelView = panel.rangeLabelView
         horizonRangeValueView = panel.rangeValueView
@@ -2433,7 +2381,7 @@ class RideDashboardView(
                 else -> R.string.choose_device
             },
         )
-        styleDemoBanner(HorizonTokens.PALETTE)
+        updateDemoControls()
 
         val isBalanceMode = horizonRideLayoutProjection?.allowsHeadroomWarnings == true
         val connectionState = when {
@@ -2545,9 +2493,20 @@ class RideDashboardView(
         warningBanner?.updateHorizon(warning?.message, warning?.severity)
         val previousLevel = currentHorizonAlertLevel
         currentHorizonAlertLevel = warning?.level?.takeIf { useHorizon } ?: HorizonAlertLevel.NONE
-        horizonStateLabelView?.accessibilityLiveRegion = if (effectiveMissing) {
-            View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-        } else View.ACCESSIBILITY_LIVE_REGION_POLITE
+        horizonSpeedContainerView?.apply {
+            val announcement = when {
+                effectiveMissing -> opProjection.displayText
+                restoredBannerVisible -> context.getString(R.string.ride_horizon_signal_restored)
+                else -> null
+            }
+            // Telemetry descendants update on every tick. Announce the combined
+            // transition once; a live region on this group would repeat it.
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_NONE
+            if (contentDescription?.toString() != announcement) {
+                contentDescription = announcement
+                if (announcement != null && isAttachedToWindow) announceForAccessibility(announcement)
+            }
+        }
         horizonBackdropDrawable?.setAlertLevel(currentHorizonAlertLevel)
         horizonWashDrawable?.setAlertLevel(currentHorizonAlertLevel)
         horizonEdgeView?.setAlertLevel(if (hostOwnsWarningChrome) HorizonAlertLevel.NONE else currentHorizonAlertLevel)

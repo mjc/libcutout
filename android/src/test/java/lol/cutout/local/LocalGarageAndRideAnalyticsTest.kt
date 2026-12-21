@@ -127,7 +127,6 @@ class LocalGarageAndRideAnalyticsTest {
                 context = activity,
                 onScan = {},
                 onOpenSettings = {},
-                onOpenConfiguration = {},
                 onConnect = {},
                 onRenameGarageVehicle = { id, nickname ->
                     val updated = await<List<MobileGarageVehicleDto>> { done ->
@@ -918,7 +917,6 @@ class LocalGarageAndRideAnalyticsTest {
                 context = activity,
                 onScan = {},
                 onOpenSettings = {},
-                onOpenConfiguration = {},
                 onConnect = {},
                 nowWallClockMs = { nowMs },
             )
@@ -1151,7 +1149,6 @@ class LocalGarageAndRideAnalyticsTest {
             context = activity,
             onScan = {},
             onOpenSettings = {},
-            onOpenConfiguration = {},
             onConnect = {},
         )
         activity.setContentView(panel)

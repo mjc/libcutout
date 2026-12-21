@@ -862,20 +862,16 @@ class LocalPhase2AnalyticsAndDemoTest {
     fun demoChargingToggleIsOnlySupportedForVescBalanceBoard() {
         val demo = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
         try {
-            demo.start(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE)
-            demo.pauseTicker()
-            assertFalse(checkNotNull(demo.currentState()).supportsCharging)
-            assertFalse(demo.isCharging())
-            demo.setCharging(true)
-            assertFalse("Non-balance demo profiles must ignore charging toggles", demo.isCharging())
-            assertFalse(checkNotNull(demo.currentState()).charging)
-
-            demo.start(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD)
-            demo.pauseTicker()
-            assertFalse(checkNotNull(demo.currentState()).supportsCharging)
-            assertFalse(demo.isCharging())
-            demo.setCharging(true)
-            assertFalse(demo.isCharging())
+            for (profile in MobileDemoVehicleProfileDto.entries.filterNot {
+                it == MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD
+            }) {
+                demo.start(profile)
+                demo.pauseTicker()
+                assertFalse(checkNotNull(demo.currentState()).supportsCharging)
+                demo.setCharging(true)
+                assertFalse("$profile must ignore charging toggles", demo.isCharging())
+                assertFalse(checkNotNull(demo.currentState()).charging)
+            }
 
             demo.start(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD)
             demo.pauseTicker()

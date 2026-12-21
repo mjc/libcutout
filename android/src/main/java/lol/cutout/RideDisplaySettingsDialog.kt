@@ -97,11 +97,6 @@ object RideDisplaySettingsDialog {
         originalPreferencesKnown: Boolean,
     ): Boolean = readyToEdit && sceneReady && !saving && (!hasPreviewHandler || originalPreferencesKnown)
 
-    private class ChipBinding(
-        val container: LinearLayout,
-        val labelView: TextView,
-    )
-
     private class RidePreviewSky(context: Context) : View(context) {
         private val banner = HorizonHeaderBannerDrawable(context)
 
@@ -154,10 +149,10 @@ object RideDisplaySettingsDialog {
         private var draft: MobileRideDisplayPreferencesDto =
             initialPreferences ?: mobileDefaultRideDisplayPreferences(vehicleKind)
         private var originalPreferences: MobileRideDisplayPreferencesDto = initialOriginalPreferences ?: draft
-        private var originalPreferencesKnown = initialOriginalPreferences != null || initialPreferences != null
+        private var originalPreferencesKnown = initialOriginalPreferences != null || initialPreferences != null || !persistChanges
         private var dismissed = false
         private var saving = false
-        private var readyToEdit = initialPreferences != null
+        private var readyToEdit = initialPreferences != null || !persistChanges
         private var prefsLoadFailed = false
         private var sceneLoadFailed = false
         private val loadFailed: Boolean get() = prefsLoadFailed || sceneLoadFailed
@@ -166,7 +161,7 @@ object RideDisplaySettingsDialog {
         private var sceneDraft = initialScenePreferences
             ?: MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.SUMMER, MobileHorizonSkyTimeDto.SUNSET)
         private var originalScenePreferences = initialOriginalScenePreferences ?: sceneDraft
-        private var sceneReady = initialScenePreferences != null
+        private var sceneReady = initialScenePreferences != null || !persistChanges
         private var previewSky: RidePreviewSky? = null
         private var previewSpeed: TextView? = null
         private val expireSpeed = Runnable { if (!dismissed) refreshPreviewSpeed() }
@@ -185,8 +180,8 @@ object RideDisplaySettingsDialog {
             setTextColor(HorizonTokens.AMBER)
             visibility = View.GONE
         }
-        private val seasonChips = linkedMapOf<MobileHorizonSeasonDto, ChipBinding>()
-        private val skyChips = linkedMapOf<MobileHorizonSkyTimeDto, ChipBinding>()
+        private val seasonChips = linkedMapOf<MobileHorizonSeasonDto, TextView>()
+        private val skyChips = linkedMapOf<MobileHorizonSkyTimeDto, TextView>()
         private val alarmValueLabel: TextView
         private val alarmSeekBar: SeekBar
         private val sessionStripSwitch: Switch
@@ -335,7 +330,6 @@ object RideDisplaySettingsDialog {
                     items = MobileHorizonSeasonDto.entries,
                     chips = seasonChips,
                     labelFor = ::seasonLabel,
-                    accentFor = ::seasonAccent,
                     onSelect = { season -> sceneDraft = MobileHorizonScenePreferencesDto(season, sceneDraft.skyTime) },
                 ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -348,7 +342,6 @@ object RideDisplaySettingsDialog {
                     items = MobileHorizonSkyTimeDto.entries,
                     chips = skyChips,
                     labelFor = ::skyLabel,
-                    accentFor = ::skyAccent,
                     onSelect = { sky -> sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, sky) },
                 ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -414,9 +407,8 @@ object RideDisplaySettingsDialog {
             stripTag: String,
             stripDescription: String,
             items: List<T>,
-            chips: MutableMap<T, ChipBinding>,
+            chips: MutableMap<T, TextView>,
             labelFor: (T) -> String,
-            accentFor: (T) -> Int,
             onSelect: (T) -> Unit,
         ): LinearLayout {
             val section = ui.column().apply {
@@ -431,15 +423,15 @@ object RideDisplaySettingsDialog {
             }
             items.forEachIndexed { index, item ->
                 val label = labelFor(item)
-                val chip = buildPaletteChip(label, accentFor(item)) {
-                    if (!readyToEdit || !sceneReady || saving) return@buildPaletteChip
+                val chip = buildSceneChip(label) {
+                    if (!readyToEdit || !sceneReady || saving) return@buildSceneChip
                     onSelect(item)
                     refreshPreviewScene()
                     refreshUi()
                 }
                 chips[item] = chip
                 strip.addView(
-                    chip.container,
+                    chip,
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         if (index > 0) marginStart = ui.dp(8)
                     },
@@ -453,26 +445,16 @@ object RideDisplaySettingsDialog {
             return section
         }
 
-        private fun buildPaletteChip(label: String, swatchColor: Int, onClick: () -> Unit): ChipBinding {
-            val dot = View(context).apply {
-                background = HorizonScreenChrome.roundedDrawable(context, swatchColor, radiusDp = 5f)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            val textView = ui.text(label, 13.5f, true, HorizonChromeColors.INK)
-            val container = ui.row().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = ui.dp(38)
-                setPadding(ui.dp(12), ui.dp(8), ui.dp(14), ui.dp(8))
+        private fun buildSceneChip(label: String, onClick: () -> Unit): TextView =
+            ui.text(label, 13.5f, true, HorizonChromeColors.INK).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = ui.dp(44)
+                setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8))
                 isClickable = true
                 isFocusable = true
-                contentDescription = label
                 accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
-                addView(dot, LinearLayout.LayoutParams(ui.dp(10), ui.dp(10)).apply { marginEnd = ui.dp(7) })
-                addView(textView)
                 setOnClickListener { onClick() }
             }
-            return ChipBinding(container, textView)
-        }
 
         private fun horizonToggle(label: String, tagValue: String, onChanged: (Boolean) -> Unit): Switch =
             HorizonScreenChrome.buildSwitch(context, label = label, tag = tagValue, minHeightDp = 52).apply {
@@ -512,11 +494,11 @@ object RideDisplaySettingsDialog {
             }
             dialog.show()
 
-            if (initialPreferences == null) {
+            if (persistChanges && initialPreferences == null) {
                 startLoad()
             }
             refreshPreviewScene()
-            if (initialScenePreferences == null) {
+            if (persistChanges && initialScenePreferences == null) {
                 startLoadScene()
             }
             return dialog
@@ -682,30 +664,8 @@ object RideDisplaySettingsDialog {
         private fun refreshUi() {
             binding = true
             val interactive = readyToEdit && sceneReady && !saving
-            seasonChips.forEach { (season, chip) ->
-                val selected = season == sceneDraft.season
-                chip.container.isSelected = selected
-                chip.container.isEnabled = interactive
-                chip.container.alpha = if (interactive) 1f else 0.45f
-                chip.container.background = HorizonScreenChrome.clickableBackground(
-                    context,
-                    if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
-                    18f,
-                )
-                chip.labelView.setTextColor(if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
-            }
-            skyChips.forEach { (sky, chip) ->
-                val selected = sky == sceneDraft.skyTime
-                chip.container.isSelected = selected
-                chip.container.isEnabled = interactive
-                chip.container.alpha = if (interactive) 1f else 0.45f
-                chip.container.background = HorizonScreenChrome.clickableBackground(
-                    context,
-                    if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
-                    18f,
-                )
-                chip.labelView.setTextColor(if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
-            }
+            bindSceneChips(seasonChips, sceneDraft.season, interactive)
+            bindSceneChips(skyChips, sceneDraft.skyTime, interactive)
             val alarmPct = ((draft.alarmHeadroomPermille.toInt() + 5) / 10).coerceIn(5, 50)
             alarmValueLabel.text = alarmIndicatorLabel(alarmPct)
             alarmSeekBar.progress = alarmPct - 5
@@ -730,6 +690,21 @@ object RideDisplaySettingsDialog {
             retryButton.visibility = if (loadFailed && !saving) View.VISIBLE else View.GONE
             rebuildTileRows()
             binding = false
+        }
+
+        private fun <T> bindSceneChips(chips: Map<T, TextView>, selected: T, interactive: Boolean) {
+            chips.forEach { (value, chip) ->
+                val active = value == selected
+                chip.isSelected = active
+                chip.isEnabled = interactive
+                chip.alpha = if (interactive) 1f else 0.45f
+                chip.background = HorizonScreenChrome.clickableBackground(
+                    context,
+                    if (active) HorizonChromeColors.PEACH else HorizonChromeColors.SECONDARY_BUTTON_FILL,
+                    18f,
+                )
+                chip.setTextColor(if (active) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
+            }
         }
 
         private fun alarmIndicatorLabel(pct: Int): String =
@@ -854,23 +829,6 @@ object RideDisplaySettingsDialog {
             MobileHorizonSkyTimeDto.NIGHT -> context.getString(R.string.ride_sky_night)
         }
 
-        private fun seasonAccent(season: MobileHorizonSeasonDto): Int = when (season) {
-            MobileHorizonSeasonDto.SPRING -> 0xFFFFADCA.toInt()
-            MobileHorizonSeasonDto.SUMMER -> HorizonChromeColors.PEACH
-            MobileHorizonSeasonDto.AUTUMN -> 0xFFFFC066.toInt()
-            MobileHorizonSeasonDto.WINTER -> 0xFFA4E4FF.toInt()
-        }
-
-        private fun skyAccent(sky: MobileHorizonSkyTimeDto): Int = when (sky) {
-            MobileHorizonSkyTimeDto.DAWN -> 0xFFE69CA7.toInt()
-            MobileHorizonSkyTimeDto.SUNRISE -> 0xFFFFAC66.toInt()
-            MobileHorizonSkyTimeDto.MORNING -> 0xFFA9DEF1.toInt()
-            MobileHorizonSkyTimeDto.NOON -> 0xFF7DD4F9.toInt()
-            MobileHorizonSkyTimeDto.AFTERNOON -> 0xFFFFCD78.toInt()
-            MobileHorizonSkyTimeDto.SUNSET -> 0xFFFF966E.toInt()
-            MobileHorizonSkyTimeDto.DUSK -> 0xFFA2539C.toInt()
-            MobileHorizonSkyTimeDto.NIGHT -> 0xFF3D7399.toInt()
-        }
 
     }
 

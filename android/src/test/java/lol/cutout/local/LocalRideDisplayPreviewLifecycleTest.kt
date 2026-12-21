@@ -27,6 +27,33 @@ import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalRideDisplayPreviewLifecycleTest {
     @Test
+    fun demoDisplayWithoutSuppliedDraftIsImmediatelyEditableInMemory() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as lol.cutout.CutoutApplication
+        val host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            var saved = false
+            val dialog = lol.cutout.RideDisplaySettingsDialog.show(
+                context = host.get(),
+                app = app,
+                deviceIdentity = "isolated-demo-display",
+                vehicleKind = uniffi.cutout_mobile_ffi.MobileVehicleKindDto.ONEWHEEL,
+                persistChanges = false,
+                onPreferencesSaved = { saved = true },
+            )
+            val decor = checkNotNull(dialog.window).decorView
+            val toggle = checkNotNull(decor.findViewWithTag<Switch>("ride.display.session_strip"))
+            assertTrue("Demo defaults must be ready without a SQLite load", toggle.isEnabled)
+            toggle.isChecked = !toggle.isChecked
+            dialog.cancel()
+            assertTrue("Back must apply the in-memory draft", saved)
+            assertFalse(dialog.isShowing)
+        } finally {
+            host.pause().stop().destroy()
+            ShadowLooper.idleMainLooper()
+        }
+    }
+
+    @Test
     fun previewExpiryFollowsTheOlderObservationAcrossUnrelatedPackets() {
         assertEquals(501L, PreviewSpeed.read(7500, 2500uL, 1000uL, 2500uL, false)?.expiresInMs)
         assertEquals(1L, PreviewSpeed.read(7500, 3000uL, 1000uL, 3000uL, false)?.expiresInMs)

@@ -467,7 +467,7 @@ class LocalRideCockpitTest {
             val staleHero = tagged<TextView>(ride, "ride.hero.speed.state")
             assertEquals(View.VISIBLE, staleHero.visibility)
             assertEquals("Data stale", staleHero.text.toString())
-            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
+            assertEquals(staleHero.text.toString(), tagged<View>(ride, "ride.hero.announcement").contentDescription?.toString())
             assertEquals("$cruiseTrip $cruiseUnit", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
             val unavailable = context.getString(R.string.unavailable)
             assertEquals(unavailable, tagged<TextView>(ride, "ride.horizon.metric.power").text.toString())
@@ -545,7 +545,7 @@ class LocalRideCockpitTest {
             val staleHero = tagged<TextView>(ride, "ride.hero.speed.state")
             assertEquals(View.VISIBLE, staleHero.visibility)
             assertEquals("Data stale", staleHero.text.toString())
-            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
+            assertEquals(staleHero.text.toString(), tagged<View>(ride, "ride.hero.announcement").contentDescription?.toString())
             assertEquals("2.0 mi", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
             ride.applyDisplayPreferences(
                 mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE).copy(useMetricUnits = true),
@@ -1125,7 +1125,7 @@ class LocalRideCockpitTest {
             val staleHero = tagged<TextView>(ride, "ride.hero.speed.state")
             assertEquals(View.VISIBLE, staleHero.visibility)
             assertEquals("Data stale", staleHero.text.toString())
-            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
+            assertEquals(staleHero.text.toString(), tagged<View>(ride, "ride.hero.announcement").contentDescription?.toString())
             assertFalse("Stale battery card retained old battery reading", hasText(currentBatteryCard, "78%"))
             assertTrue("Stale battery card should show unavailable", hasText(currentBatteryCard, unavailable))
             check(currentFootpad.contentDescription.toString().contains(footpadUnavailable)) {
@@ -1230,7 +1230,7 @@ class LocalRideCockpitTest {
             val staleHero = tagged<TextView>(ride, "ride.hero.speed.state")
             assertEquals(View.VISIBLE, staleHero.visibility)
             assertEquals("Data stale", staleHero.text.toString())
-            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
+            assertEquals(staleHero.text.toString(), tagged<View>(ride, "ride.hero.announcement").contentDescription?.toString())
             assertEquals(context.getString(R.string.unavailable), tagged<TextView>(ride, "ride.hero.speed").text.toString())
             assertTrue(tagged<View>(ride, "ride.hero.speed").width > 0)
             assertTrue(tagged<View>(ride, "ride.readings.open").width > 0)
@@ -1532,6 +1532,17 @@ class LocalRideCockpitTest {
             assertEquals("  ·  Riding", tagged<TextView>(ride, "ride.hero.speed.state").text.toString())
             assertEquals(View.VISIBLE, tagged<View>(ride, "ride.hero.context").visibility)
             assertEquals("Signal restored", tagged<TextView>(ride, "ride.hero.context").text.toString())
+
+            // Recovery is shared by the speed and charge heroes (#states/charge).
+            ride.render(frame(RideOperatingState.UNKNOWN, 0, chargeMode = MobileChargeModeDto.CHARGING))
+            layoutView(ride, 1080, 2200)
+            val chargeArc = tagged<View>(ride, "ride.hero.charging_arc")
+            val restored = tagged<TextView>(ride, "ride.hero.context")
+            assertTrue(chargeArc.isShown)
+            assertTrue("Charging must not hide Signal restored", restored.isShown)
+            assertEquals("Signal restored", restored.text.toString())
+            assertTrue("Recovery pill belongs below the charging arc", restored.top >= chargeArc.bottom)
+
         } finally {
             (ride.parent as? ViewGroup)?.removeView(ride)
             Shadows.shadowOf(Looper.getMainLooper()).idle()

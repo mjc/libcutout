@@ -6,7 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.View
-import lol.cutout.CockpitWarningBanner
+import lol.cutout.HorizonWarningBadgeView
 import lol.cutout.HorizonAlertLevel
 import lol.cutout.HorizonBackdropDrawable
 import lol.cutout.HorizonChargingArcView
@@ -40,6 +40,24 @@ import kotlin.math.roundToInt
 class LocalHorizonCockpitComponentsTest {
 
     @Test
+    fun warningBadgeWrapsFullGuidanceAtLargeTextSize() {
+        val app = RuntimeEnvironment.getApplication()
+        val config = Configuration(app.resources.configuration).apply { fontScale = 2f }
+        val badge = HorizonWarningBadgeView(app.createConfigurationContext(config))
+        val guidance = "Controller hot · Reduce acceleration and allow the controller to cool"
+        badge.updateHorizon(guidance, MobileHorizonWarningSeverityDto.CRITICAL)
+        badge.measure(
+            View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        badge.layout(0, 0, badge.measuredWidth, badge.measuredHeight)
+        assertEquals(guidance, badge.text.toString())
+        assertEquals(guidance, badge.contentDescription.toString())
+        assertTrue("Warnings must wrap rather than truncate at large text sizes", badge.lineCount > 1)
+        assertNull(badge.ellipsize)
+    }
+
+    @Test
     fun alarmOverridesDeviceCautionUntilTheMarginRecovers() {
         val context = RuntimeEnvironment.getApplication()
         fun badge(margin: HorizonAlertLevel, missing: Boolean = false) = HorizonWarningBadge.resolve(
@@ -56,7 +74,7 @@ class LocalHorizonCockpitComponentsTest {
     @Test
     fun warningPlateAndEdgeKeepRoundedShapeAcrossSeverityAndRecovery() {
         val context = RuntimeEnvironment.getApplication()
-        val banner = CockpitWarningBanner(context)
+        val banner = HorizonWarningBadgeView(context)
 
         banner.updateHorizon("Controller warm · 72°C", Color.rgb(255, 189, 96))
         assertPill(banner, 17f * context.resources.displayMetrics.density)
@@ -77,7 +95,7 @@ class LocalHorizonCockpitComponentsTest {
     @Test
     fun typedWarningSeveritySelectsHorizonColorAndMissingWarningHidesPlate() {
         val context = RuntimeEnvironment.getApplication()
-        val banner = CockpitWarningBanner(context)
+        val banner = HorizonWarningBadgeView(context)
 
         banner.updateHorizon("Controller warm · 72°C", MobileHorizonWarningSeverityDto.CAUTION)
         assertEquals(HorizonTokens.WARNING_CAUTION, checkNotNull((banner.background as GradientDrawable).color).defaultColor)
@@ -98,7 +116,7 @@ class LocalHorizonCockpitComponentsTest {
     @Test
     fun warningAccessibilityAndEdgeDecorativeSemanticsAreExplicit() {
         val context = RuntimeEnvironment.getApplication()
-        val banner = CockpitWarningBanner(context)
+        val banner = HorizonWarningBadgeView(context)
 
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, banner.accessibilityLiveRegion)
 
@@ -397,11 +415,11 @@ class LocalHorizonCockpitComponentsTest {
         assertEquals("Power, —, Signal lost", lost.view.contentDescription.toString())
     }
 
-    private fun assertPill(banner: CockpitWarningBanner, expectedRadius: Float) {
+    private fun assertPill(banner: HorizonWarningBadgeView, expectedRadius: Float) {
         assertEquals(View.VISIBLE, banner.visibility)
         assertTrue(banner.background is GradientDrawable)
         assertEquals(expectedRadius, (banner.background as GradientDrawable).cornerRadius, 0.1f)
-        assertEquals(View.GONE, (banner.getChildAt(0)).visibility)
+        assertTrue(banner.text.toString().isNotBlank())
         assertTrue(banner.contentDescription.toString().isNotBlank())
     }
 

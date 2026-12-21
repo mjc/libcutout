@@ -76,6 +76,46 @@ import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalRideFreshnessProjectionTest {
     @Test
+    fun portraitDemoWarningFollowsSubtitleAtNormalAndLargeTextSizes() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val demo = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            demo.start(MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD)
+            demo.pauseTicker()
+            val state = checkNotNull(demo.currentState())
+            val telemetry = checkNotNull(state.presentation.telemetry).copy(
+                vescWarning = MobileVescRideWarningDto.MOSFET_TEMPERATURE,
+                rideWarningSeverity = MobileHorizonWarningSeverityDto.CRITICAL,
+            )
+            for (fontScale in listOf(1f, 2f)) {
+                val config = android.content.res.Configuration(activity.resources.configuration).apply {
+                    this.fontScale = fontScale
+                }
+                val ride = RideDashboardView(activity.createConfigurationContext(config), {}, {})
+                activity.setContentView(ride)
+                ride.renderDemo(state.copy(presentation = state.presentation.copy(telemetry = telemetry)))
+                ride.measure(
+                    View.MeasureSpec.makeMeasureSpec(786, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1704, View.MeasureSpec.EXACTLY),
+                )
+                ride.layout(0, 0, 786, 1704)
+                val badge = tagged<View>(ride, "ride.cockpit.warning")
+                val subtitle = tagged<View>(ride, "ride.hero.speed.state").parent as View
+                val hero = tagged<ViewGroup>(ride, "ride.horizon.backdrop")
+                val subtitleBounds = android.graphics.Rect(0, 0, subtitle.width, subtitle.height)
+                hero.offsetDescendantRectToMyCoords(subtitle, subtitleBounds)
+                assertTrue("Demo warning must be shown at font scale $fontScale", badge.isShown)
+                assertTrue("Warning overlaps subtitle at font scale $fontScale", badge.top > subtitleBounds.bottom)
+                assertTrue("Warning must fit within the scrolling hero", badge.bottom <= hero.height)
+            }
+        } finally {
+            demo.close()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun explicitDemoDropoutReprojectsFreshFootpadAsUnavailableForAccessibility() = withRide { activity, ride ->
         val demo = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
         try {

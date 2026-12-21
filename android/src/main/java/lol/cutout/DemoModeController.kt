@@ -43,12 +43,14 @@ data class DemoDashboardState(
     val inDropout: Boolean,
     val parked: Boolean,
     val charging: Boolean = false,
-    val supportsCharging: Boolean = false,
     val onTriggerDropout: () -> Unit,
     val onSetParked: (Boolean) -> Unit,
     val onSetCharging: (Boolean) -> Unit = {},
     val onExitDemo: () -> Unit,
-)
+) {
+    val supportsCharging: Boolean
+        get() = profile == MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD
+}
 
 /**
  * Isolated interactive Demo Mode driver backed by [MobileFakeDemoDevice] and its in-memory
@@ -425,7 +427,6 @@ class DemoModeController(
             inDropout = inDropout,
             parked = device.isParked(),
             charging = supportsCharging && device.isCharging(),
-            supportsCharging = supportsCharging,
             onTriggerDropout = { triggerDropout() },
             onSetParked = ::setParked,
             onSetCharging = ::setCharging,
