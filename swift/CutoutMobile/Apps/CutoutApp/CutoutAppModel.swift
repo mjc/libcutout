@@ -1458,7 +1458,7 @@ final class CutoutAppModel {
             rideEfficiencyTracker.pause()
             return
         }
-        let now = core.now()
+        let now = demoDriver?.now() ?? core.now()
         let snapshotAt = telemetry.at ?? displayState.lastUpdate ?? now
         let observedAt = snapshotAt.rawValue
         if !activeCore.usesRustSessionCockpitTracking, demoDriver == nil {
@@ -1477,12 +1477,14 @@ final class CutoutAppModel {
                 ? telemetry.batteryLevelEstimatedObservedAt
                 : telemetry.batteryLevelReportedObservedAt
         }
+        let session = device.deviceSessionSnapshot
         _ = rideEfficiencyTracker.observeHorizon(
-            input: horizonPowerFlowInput(telemetry: telemetry, now: snapshotAt),
+            input: horizonPowerFlowInput(telemetry: telemetry, now: now),
             scope: MobileRideEfficiencyScopeDto(
-                attempt: device.deviceSessionSnapshot?.connection.token,
+                attempt: session?.connection.token,
                 vehicleKind: currentCockpitVehicleKind,
-                packRevision: batterySetupPackRevision
+                packRevision: batterySetupPackRevision,
+                vescApplication: session?.identity?.protocol == .vesc ? session?.identity?.vescApplication : nil
             ),
             chargeMode: telemetry.chargeMode?.mobileValue,
             batteryPercent: batteryReading.map { UInt8(clamping: $0.percent) },

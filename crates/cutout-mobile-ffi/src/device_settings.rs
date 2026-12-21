@@ -1453,6 +1453,7 @@ mod tests {
                     attempt: Some(token.clone()),
                     vehicle_kind: crate::MobileVehicleKindDto::Onewheel,
                     pack_revision: None,
+                    vesc_application: None,
                 },
                 telemetry.charge_mode.map(|v| v.value),
                 Some(battery),

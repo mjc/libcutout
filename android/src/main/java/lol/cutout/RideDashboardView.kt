@@ -744,6 +744,7 @@ class RideDashboardView(
                     attempt = token,
                     vehicleKind = incomingVehicleKind,
                     packRevision = batteryPackRevision ?: lastBatteryPackRevision,
+                    vescApplication = identity?.takeIf { it.protocol == MobileProtocolFamilyDto.VESC }?.vescApplication,
                 ),
                 liveSnapshot.chargeMode?.value,
                 preferredBatteryReading?.value?.value,

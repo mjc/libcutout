@@ -373,11 +373,21 @@ impl RideEfficiencyTracker {
         } else if charge_mode == Some(ChargeMode::Charging)
             || input.operating_state == RideOperatingState::Charging
         {
-            self.sampling = EfficiencySampling::Charging;
+            // Keep a paused tracker withheld until a fresh valid observation arrives.
+            if self.sampling != EfficiencySampling::Stale {
+                self.sampling = EfficiencySampling::Charging;
+            }
         } else if let Some(sample) = efficiency_observation(input, flow, battery, capacity_wh) {
             self.record(sample);
-        } else if flow.power_freshness == HorizonPowerFlowFreshness::Stale
+        } else if self.sampling == EfficiencySampling::Stale
+            || flow.power_freshness == HorizonPowerFlowFreshness::Stale
             || flow.current_freshness == HorizonPowerFlowFreshness::Stale
+            || flow
+                .power_observed_at_ms
+                .is_some_and(|at| !ride_observation_is_fresh(Some(at), input.now_ms))
+            || flow
+                .battery_current_observed_at_ms
+                .is_some_and(|at| !ride_observation_is_fresh(Some(at), input.now_ms))
         {
             self.pause();
         } else {
@@ -489,11 +499,10 @@ impl RideEfficiencyTracker {
     /// or unknown power. Never carry range or a partial learning window across that gap.
     #[must_use]
     pub fn ride_projection(&self, now_ms: u64, is_stale: bool) -> RideEfficiencyProjection {
-        if matches!(
-            self.sampling,
-            EfficiencySampling::Tracking | EfficiencySampling::Stale
-        ) {
-            return self.projection(now_ms, is_stale);
+        match self.sampling {
+            EfficiencySampling::Tracking => return self.projection(now_ms, is_stale),
+            EfficiencySampling::Stale => return unavailable_efficiency(),
+            EfficiencySampling::Charging | EfficiencySampling::Interrupted => {}
         }
         let Some(last) = self.previous else {
             return unavailable_efficiency();
@@ -2048,6 +2057,28 @@ impl HorizonOperatingTracker {
         *self = Self::new();
     }
 
+    /// Waiting for a first packet is not a loss. During reconnect it must retain
+    /// the loss until a live frame can consume the restoration transition.
+    fn missing_label(
+        &mut self,
+        condition: HorizonConnectionCondition,
+    ) -> Option<HorizonOperatingLabel> {
+        let label = match condition {
+            HorizonConnectionCondition::Live => return None,
+            HorizonConnectionCondition::Connecting => {
+                return Some(HorizonOperatingLabel::Connecting);
+            }
+            HorizonConnectionCondition::WaitingForData => {
+                return Some(HorizonOperatingLabel::WaitingForData);
+            }
+            HorizonConnectionCondition::Reconnecting => HorizonOperatingLabel::Reconnecting,
+            HorizonConnectionCondition::DataStale => HorizonOperatingLabel::DataStale,
+            HorizonConnectionCondition::SignalLost => HorizonOperatingLabel::SignalLost,
+        };
+        self.was_offline = true;
+        Some(label)
+    }
+
     /// Resolves the next operating state without discarding prior engagement or charging
     /// continuity across temporary link loss for the same resolved vehicle identity.
     pub fn update(&mut self, input: HorizonOperatingInput) -> HorizonOperatingProjection {
@@ -2073,18 +2104,7 @@ impl HorizonOperatingTracker {
             self.identity = Some(next_identity);
         }
 
-        let missing_label = match input.condition {
-            HorizonConnectionCondition::Live => None,
-            HorizonConnectionCondition::Connecting => Some(HorizonOperatingLabel::Connecting),
-            HorizonConnectionCondition::WaitingForData => {
-                Some(HorizonOperatingLabel::WaitingForData)
-            }
-            HorizonConnectionCondition::Reconnecting => Some(HorizonOperatingLabel::Reconnecting),
-            HorizonConnectionCondition::DataStale => Some(HorizonOperatingLabel::DataStale),
-            HorizonConnectionCondition::SignalLost => Some(HorizonOperatingLabel::SignalLost),
-        };
-        if let Some(label) = missing_label {
-            self.was_offline = input.condition != HorizonConnectionCondition::Connecting;
+        if let Some(label) = self.missing_label(input.condition) {
             return HorizonOperatingProjection {
                 label,
                 display_text: label.display_text(),
@@ -2245,6 +2265,84 @@ mod tests {
             tracker.ride_projection(input.now_ms, false),
             unavailable_efficiency()
         );
+    }
+
+    #[test]
+    fn stale_efficiency_cannot_be_resurrected_by_missing_current_or_charging() {
+        let mut tracker = RideEfficiencyTracker::new();
+        let mut input = power_flow_input();
+        input.speed_mm_per_s = Some(50_000);
+        for at in [0, 5_000] {
+            input.now_ms = at;
+            input.speed_observed_at_ms = Some(at);
+            input.power_observed_at_ms = Some(at);
+            input.battery_current_observed_at_ms = Some(at);
+            let _ = tracker.observe_horizon(input, None, Some((50, at)), Some(900));
+        }
+        assert_eq!(
+            tracker.ride_projection(5_000, false).status,
+            RideEfficiencyStatus::Ready
+        );
+        tracker.pause();
+        assert_eq!(
+            tracker.ride_projection(5_000, false),
+            unavailable_efficiency()
+        );
+
+        // Fresh speed with missing current must not resurrect the paused window.
+        input.now_ms = 5_500;
+        input.speed_observed_at_ms = Some(5_500);
+        input.power_observed_at_ms = Some(5_500);
+        input.battery_current = None;
+        input.battery_current_observed_at_ms = Some(5_500);
+        let _ = tracker.observe_horizon(input, None, Some((50, 5_500)), Some(900));
+        assert_eq!(
+            tracker.ride_projection(5_500, false),
+            unavailable_efficiency()
+        );
+
+        // A charging frame while already stale must also keep readings withheld.
+        input.now_ms = 6_000;
+        input.speed_observed_at_ms = Some(6_000);
+        input.speed_mm_per_s = Some(0);
+        let _ = tracker.observe_horizon(input, Some(ChargeMode::Charging), None, None);
+        assert_eq!(
+            tracker.ride_projection(6_000, false),
+            unavailable_efficiency()
+        );
+    }
+
+    #[test]
+    fn power_or_current_older_than_two_seconds_pauses_efficiency_even_when_flow_is_fresh() {
+        for (power_at, current_at) in [(7_500, 10_000), (10_000, 7_500), (7_500, 7_500)] {
+            let mut tracker = RideEfficiencyTracker::new();
+            let mut input = power_flow_input();
+            input.speed_mm_per_s = Some(50_000);
+            for at in [4_000, 9_000] {
+                input.now_ms = at;
+                input.speed_observed_at_ms = Some(at);
+                input.power_observed_at_ms = Some(at);
+                input.battery_current_observed_at_ms = Some(at);
+                let _ = tracker.observe_horizon(input, None, Some((50, at)), Some(900));
+            }
+            assert_eq!(
+                tracker.ride_projection(9_000, false).status,
+                RideEfficiencyStatus::Ready
+            );
+
+            input.now_ms = 10_000;
+            input.speed_observed_at_ms = Some(10_000);
+            input.power_observed_at_ms = Some(power_at);
+            input.battery_current_observed_at_ms = Some(current_at);
+            let flow = tracker.observe_horizon(input, None, Some((50, 10_000)), Some(900));
+            assert_eq!(flow.power_freshness, HorizonPowerFlowFreshness::Fresh);
+            assert_eq!(flow.current_freshness, HorizonPowerFlowFreshness::Fresh);
+            assert_eq!(
+                tracker.ride_projection(10_000, false),
+                unavailable_efficiency(),
+                "power_at={power_at}, current_at={current_at}"
+            );
+        }
     }
 
     #[test]
@@ -3271,6 +3369,44 @@ mod tests {
         assert_eq!(restored.label, HorizonOperatingLabel::Riding);
 
         assert!(!tracker.update(live).is_restored_transition);
+    }
+
+    #[test]
+    fn initial_connecting_and_waiting_for_data_is_not_a_restored_transition() {
+        let mut tracker = HorizonOperatingTracker::new();
+        let connecting = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Connecting,
+            ..HorizonOperatingInput::default()
+        });
+        assert!(!connecting.is_restored_transition);
+
+        let waiting = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::WaitingForData,
+            ..HorizonOperatingInput::default()
+        });
+        assert_eq!(waiting.label, HorizonOperatingLabel::WaitingForData);
+        assert!(!waiting.is_restored_transition);
+
+        let live = HorizonOperatingInput {
+            condition: HorizonConnectionCondition::Live,
+            vehicle_kind: VehicleKind::Eskate,
+            operating_state: Some(RideOperatingState::Riding),
+            speed_mm_per_s: Some(5_000),
+            power_milliwatts: Some(120_000),
+            ..HorizonOperatingInput::default()
+        };
+        assert!(!tracker.update(live).is_restored_transition);
+
+        // WaitingForData after a real link drop still reports restoration on recovery.
+        let _ = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::SignalLost,
+            ..HorizonOperatingInput::default()
+        });
+        let _ = tracker.update(HorizonOperatingInput {
+            condition: HorizonConnectionCondition::WaitingForData,
+            ..HorizonOperatingInput::default()
+        });
+        assert!(tracker.update(live).is_restored_transition);
     }
 
     #[test]

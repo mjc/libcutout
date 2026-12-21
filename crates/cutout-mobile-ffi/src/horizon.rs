@@ -241,11 +241,16 @@ impl From<RideEfficiencyProjection> for MobileRideEfficiencyProjectionDto {
 }
 
 /// Session identity bounding a rolling ride-efficiency estimate.
+///
+/// Mirrors `CockpitIdentity` so a VESC application change (for example Refloat vs non-Refloat)
+/// resets rolling efficiency even when the attempt token, vehicle kind, and pack revision match.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileRideEfficiencyScopeDto {
     pub attempt: Option<crate::MobileConnectionAttemptTokenDto>,
     pub vehicle_kind: MobileVehicleKindDto,
     pub pack_revision: Option<u64>,
+    #[uniffi(default = None)]
+    pub vesc_application: Option<crate::MobileVescApplicationDiscoveryDto>,
 }
 
 #[derive(Debug, Default)]
@@ -282,9 +287,18 @@ impl MobileRideEfficiencyTrackerHandle {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let is_refloat =
+            scope.vesc_application == Some(crate::MobileVescApplicationDiscoveryDto::Refloat);
+        let resolved_kind =
+            resolve_horizon_vehicle_kind(VehicleKind::from(scope.vehicle_kind), is_refloat, false);
         if inner.scope.as_ref() != Some(&scope) {
             inner.tracker.reset();
             inner.scope = Some(scope);
+        }
+        if horizon_ride_mode(resolved_kind) == HorizonRideMode::Unavailable {
+            inner.tracker.reset();
+            drop(inner);
+            return project_horizon_power_flow(input.into()).into();
         }
         inner
             .tracker
@@ -1346,6 +1360,7 @@ mod tests {
             }),
             vehicle_kind,
             pack_revision,
+            vesc_application: None,
         }
     }
 
@@ -2243,6 +2258,7 @@ mod tests {
                 attempt: None,
                 vehicle_kind: MobileVehicleKindDto::Scooter,
                 pack_revision: None,
+                vesc_application: None,
             },
         ];
         for (index, scope) in scopes.into_iter().enumerate() {
@@ -2284,6 +2300,185 @@ mod tests {
         assert_eq!(
             tracker.ride_projection(35_000, false).status,
             MobileRideEfficiencyStatusDto::Unavailable
+        );
+    }
+
+    #[test]
+    fn efficiency_tracker_withholds_unresolved_unknown_vehicle_kind() {
+        let tracker = MobileRideEfficiencyTrackerHandle::new();
+        let unresolved = efficiency_scope(1, MobileVehicleKindDto::Unknown, Some(1));
+        let _ = observe_efficiency(
+            &tracker,
+            unresolved.clone(),
+            0,
+            720_000,
+            50_000,
+            Some((50, Some(0))),
+            Some(900),
+        );
+        let _ = observe_efficiency(
+            &tracker,
+            unresolved,
+            5_000,
+            720_000,
+            50_000,
+            Some((50, Some(5_000))),
+            Some(900),
+        );
+        assert_eq!(
+            tracker.projection(5_000, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+        assert_eq!(
+            tracker.ride_projection(5_000, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+    }
+
+    #[test]
+    fn efficiency_tracker_resets_on_vesc_application_change_with_same_kind_and_pack() {
+        use crate::MobileVescApplicationDiscoveryDto::{Absent, Pending, Refloat};
+        let tracker = MobileRideEfficiencyTrackerHandle::new();
+        let base_scope = efficiency_scope(1, MobileVehicleKindDto::Onewheel, Some(1));
+        for (index, application) in [
+            Some(Refloat),
+            Some(Pending),
+            Some(Absent),
+            Some(Refloat),
+            None,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let base = (index as u64) * 6_000;
+            let scope = MobileRideEfficiencyScopeDto {
+                vesc_application: application,
+                ..base_scope.clone()
+            };
+            let _ = observe_efficiency(
+                &tracker,
+                scope.clone(),
+                base,
+                720_000,
+                50_000,
+                Some((50, Some(base))),
+                Some(900),
+            );
+            assert_eq!(
+                tracker.projection(base, false).status,
+                MobileRideEfficiencyStatusDto::Learning,
+                "application {application:?} must reset rolling efficiency"
+            );
+            let _ = observe_efficiency(
+                &tracker,
+                scope,
+                base + 5_000,
+                720_000,
+                50_000,
+                Some((50, Some(base + 5_000))),
+                Some(900),
+            );
+            assert_eq!(
+                tracker.projection(base + 5_000, false).status,
+                MobileRideEfficiencyStatusDto::Ready
+            );
+        }
+
+        // Unknown + Refloat resolves to Balance and integrates; losing Refloat resets and withholds.
+        let unknown_refloat = MobileRideEfficiencyScopeDto {
+            vehicle_kind: MobileVehicleKindDto::Unknown,
+            vesc_application: Some(Refloat),
+            ..base_scope.clone()
+        };
+        let _ = observe_efficiency(
+            &tracker,
+            unknown_refloat.clone(),
+            40_000,
+            720_000,
+            50_000,
+            Some((50, Some(40_000))),
+            Some(900),
+        );
+        let _ = observe_efficiency(
+            &tracker,
+            unknown_refloat,
+            45_000,
+            720_000,
+            50_000,
+            Some((50, Some(45_000))),
+            Some(900),
+        );
+        assert_eq!(
+            tracker.ride_projection(45_000, false).status,
+            MobileRideEfficiencyStatusDto::Ready
+        );
+        let unknown_pending = MobileRideEfficiencyScopeDto {
+            vehicle_kind: MobileVehicleKindDto::Unknown,
+            vesc_application: Some(Pending),
+            ..base_scope.clone()
+        };
+        let _ = observe_efficiency(
+            &tracker,
+            unknown_pending,
+            46_000,
+            720_000,
+            50_000,
+            Some((50, Some(46_000))),
+            Some(900),
+        );
+        assert_eq!(
+            tracker.ride_projection(46_000, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+        let unknown_absent = MobileRideEfficiencyScopeDto {
+            vehicle_kind: MobileVehicleKindDto::Unknown,
+            vesc_application: Some(Absent),
+            ..base_scope.clone()
+        };
+        let _ = observe_efficiency(
+            &tracker,
+            unknown_absent,
+            47_000,
+            720_000,
+            50_000,
+            Some((50, Some(47_000))),
+            Some(900),
+        );
+        assert_eq!(
+            tracker.ride_projection(47_000, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+        // Late Scooter classification on the same attempt starts cleanly from Learning.
+        let scooter = MobileRideEfficiencyScopeDto {
+            vehicle_kind: MobileVehicleKindDto::Scooter,
+            vesc_application: Some(Absent),
+            ..base_scope
+        };
+        let _ = observe_efficiency(
+            &tracker,
+            scooter.clone(),
+            48_000,
+            720_000,
+            50_000,
+            Some((50, Some(48_000))),
+            Some(900),
+        );
+        assert_eq!(
+            tracker.ride_projection(48_000, false).status,
+            MobileRideEfficiencyStatusDto::Learning
+        );
+        let _ = observe_efficiency(
+            &tracker,
+            scooter,
+            53_000,
+            720_000,
+            50_000,
+            Some((50, Some(53_000))),
+            Some(900),
+        );
+        assert_eq!(
+            tracker.ride_projection(53_000, false).status,
+            MobileRideEfficiencyStatusDto::Ready
         );
     }
 
