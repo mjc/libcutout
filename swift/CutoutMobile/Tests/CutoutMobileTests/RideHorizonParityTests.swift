@@ -109,6 +109,56 @@ final class RideHorizonParityTests: XCTestCase {
         }
     }
 
+    func testDecodedContactDrivesMarkersWithoutChangingFreshAsymmetricGlow() {
+        let now = MonotonicMilliseconds(20_000)
+        // Onewheel FM status bits: 0x02 left, 0x04 right. Every raw state below
+        // contradicts its decoded contact, so only the decoded value may drive markers.
+        let cases:
+            [(
+                contact: FootpadContactState?,
+                rawState: UInt8,
+                summary: MobileHorizonFootpadContactSummaryDto,
+                left: Bool,
+                right: Bool
+            )] = [
+                (.left, 0x06, .leftOnly, true, false),
+                (.right, 0x02, .rightOnly, false, true),
+                (.both, 0x00, .bothActive, true, true),
+                (FootpadContactState.none, 0x04, .noContact, false, false),
+                (nil, 0x06, .unavailable, false, false),
+            ]
+
+        // 1200 / 3300 and 2400 / 3300 truncated to permille.
+        let expectedLeftGlow: UInt16 = 363
+        let expectedRightGlow: UInt16 = 727
+
+        for testCase in cases {
+            let sample = TelemetrySnapshot(
+                at: now,
+                footpad: FootpadTelemetry(
+                    state: testCase.rawState,
+                    contactState: testCase.contact,
+                    adc1Milliunits: 1_200,
+                    adc2Milliunits: 2_400,
+                    adc1ScaleMaxMilliunits: 3_300,
+                    adc2ScaleMaxMilliunits: 3_300),
+                footpadContactObservedAt: now,
+                footpadAdc1ObservedAt: now,
+                footpadAdc2ObservedAt: now)
+            let overlay = HorizonFootpadRidgeOverlay(vehicleKind: .onewheel, telemetry: sample, now: now)
+            let projection = overlay.projection(at: now)
+            let label = "contact \(String(describing: testCase.contact))"
+
+            XCTAssertEqual(projection.mode, .analog, label)
+            // Contact changes never disturb the two fresh, asymmetric ADC channels.
+            XCTAssertEqual(projection.leftGlowPermille, expectedLeftGlow, label)
+            XCTAssertEqual(projection.rightGlowPermille, expectedRightGlow, label)
+            XCTAssertEqual(projection.contactSummary, testCase.summary, label)
+            XCTAssertEqual(projection.leftContact, testCase.left, label)
+            XCTAssertEqual(projection.rightContact, testCase.right, label)
+        }
+    }
+
     func testFootpadChannelQualificationAllowsValidZeroAndRejectsStaleOrUntrustedScale() {
         let now = MonotonicMilliseconds(5_000)
         XCTAssertTrue(
