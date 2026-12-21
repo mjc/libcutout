@@ -225,6 +225,7 @@ class LocalCaptureEvidenceDialogTest {
                 (find(dialog.currentDialog, "captures.send.error") as TextView).text.toString(),
             )
             dialog.currentDialog?.dismiss()
+            shadowOf(Looper.getMainLooper()).idle()
             val savedDraft = checkNotNull(dismissedDraft)
 
             val recreated = CaptureEvidenceDialog(
