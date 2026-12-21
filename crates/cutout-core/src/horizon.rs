@@ -2723,6 +2723,43 @@ mod tests {
     }
 
     #[test]
+    fn rolling_efficiency_integrates_varying_power_independently_of_sample_spacing() {
+        fn record_ramp(tracker: &mut RideEfficiencyTracker, times: impl IntoIterator<Item = u32>) {
+            for time in times {
+                tracker.record_sample(
+                    u64::from(time),
+                    360_000 + 72 * i64::from(time),
+                    25_000 + time,
+                    Some(50),
+                    Some(900),
+                );
+            }
+        }
+
+        let mut fixed = RideEfficiencyTracker::new();
+        let mut irregular = RideEfficiencyTracker::new();
+        record_ramp(&mut fixed, (0..=10_000).step_by(1_000));
+        let irregular_times = [0, 700, 2_300, 5_100, 6_500, 10_000];
+        record_ramp(&mut irregular, irregular_times);
+
+        // Linear ramps: mean power 720 W for 10 s = 2 Wh and mean speed
+        // 30 m/s for 10 s = 300 m. Thus 6 2/3 Wh/km and 10.72896 Wh/mile.
+        let measured = irregular.projection(10_000, false);
+        assert_eq!(measured.status, RideEfficiencyStatus::Ready);
+        assert_eq!(measured.wh_per_km_tenths, Some(67));
+        assert_eq!(measured.wh_per_mile_tenths, Some(107));
+        assert_eq!(measured.estimated_range_meters, Some(67_500));
+        assert_eq!(fixed.projection(10_000, false), measured);
+
+        irregular.reset();
+        record_ramp(&mut irregular, irregular_times.into_iter().take(2));
+        let restarted = irregular.projection(700, false);
+        assert_eq!(restarted.status, RideEfficiencyStatus::Learning);
+        record_ramp(&mut irregular, irregular_times.into_iter().skip(2));
+        assert_eq!(irregular.projection(10_000, false), measured);
+    }
+
+    #[test]
     fn efficiency_units_are_rounded_from_the_same_unrounded_measurements() {
         let projection = estimate_ride_efficiency(20_000, 1_609_344, None, None, false);
 
