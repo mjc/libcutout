@@ -1123,7 +1123,7 @@ public struct RideHorizonBackdrop: View, Equatable {
                 .accessibilityHidden(true)
             }
         }
-        .keyframeAnimator(initialValue: 1.0, trigger: recoverySequence) { content, saturation in
+        .keyframeAnimator(initialValue: 1.0, trigger: recoverySequence) { [isStale, reduceMotion] content, saturation in
             content.saturation(isStale ? 0.18 : reduceMotion ? 1.0 : saturation)
         } keyframes: { _ in
             KeyframeTrack {

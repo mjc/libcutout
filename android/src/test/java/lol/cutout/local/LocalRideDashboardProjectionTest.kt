@@ -413,7 +413,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         layoutRide(ride)
         val clock = checkNotNull(privateField<android.animation.ValueAnimator?>(ride, "horizonAnimator"))
         val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
-        for (ms in listOf(1_750L, 6_995L, 7_005L, 14_000L, 27_500L)) {
+        for (ms in listOf(1_750L, 6_995L, 7_005L, 14_000L, 27_500L, clock.duration - 5, clock.duration + 5)) {
             clock.currentPlayTime = ms
             assertEquals(ms / 1_000f, backdrop.phaseSeconds, 0.002f)
         }

@@ -2755,15 +2755,14 @@ class RideDashboardView(
             horizonAnimator?.takeIf { it.isStarted && !it.isPaused }?.pause()
             return
         }
-        // The traveler loops in 7 seconds, but the sky takes 28 seconds to drift
-        // out and back. Supply elapsed time and let each layer own its period.
-        // 504 s is a whole number of 7 s, 28 s, 8 s, 12 s and 3.6 s cycles.
-        val animator = horizonAnimator ?: ValueAnimator.ofFloat(0f, 504f).apply {
+        // Use elapsed play time across repeats. The traveler loops in 7 s, the sky
+        // takes 28 s and the particles each have a different period.
+        val animator = horizonAnimator ?: ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 504_000L
             repeatCount = ValueAnimator.INFINITE
             interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener { clock ->
-                horizonBackdropDrawable?.phaseSeconds = clock.animatedValue as Float
+                horizonBackdropDrawable?.phaseSeconds = clock.currentPlayTime / 1_000f
             }
         }.also { horizonAnimator = it }
         if (animator.isPaused) animator.resume() else if (!animator.isStarted) animator.start()
