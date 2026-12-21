@@ -552,23 +552,22 @@ class LocalPhase2AnalyticsAndDemoTest {
                 mapSurface.lastSpeedSegments.isNotEmpty(),
             )
 
-            // Switching map layers preserves the scrubbed timeline cursor instead of resetting to 0:00.
+            // Hidden detail layer switcher was removed; controller layer state stays driven cleanly without resetting the cursor.
             val initialTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
             initialTimeline.seekToElapsedMs(2_000uL)
             assertEquals(2_000uL, initialTimeline.currentCursor()?.cursorElapsedMs)
 
-            val switcher = tagged<RideMapLayerSwitcherView>(panel, "ride_detail_map_layer_switcher")
-            assertEquals(RideMapLayerMode.STANDARD, switcher.currentMode())
-            assertTrue(tagged<Button>(switcher, "ride_detail_layer_satellite").performClick())
+            assertNull(findTag(panel, "ride_detail_map_layer_switcher"))
+            assertEquals(RideMapLayerMode.STANDARD, mapSurface.currentLayerMode())
+            assertEquals(RideMapLayerMode.STANDARD, controller.state.mapLayerMode)
+            controller.setMapLayerMode(RideMapLayerMode.SATELLITE)
             assertEquals(RideMapLayerMode.SATELLITE, mapSurface.currentLayerMode())
             assertEquals(RideMapLayerMode.SATELLITE, controller.state.mapLayerMode)
-            assertTrue(tagged<Button>(switcher, "ride_detail_layer_satellite").isSelected)
             val afterSatelliteTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
             assertEquals(2_000uL, afterSatelliteTimeline.currentCursor()?.cursorElapsedMs)
 
-            assertTrue(tagged<Button>(switcher, "ride_detail_layer_hybrid").performClick())
+            controller.setMapLayerMode(RideMapLayerMode.HYBRID)
             assertEquals(RideMapLayerMode.HYBRID, mapSurface.currentLayerMode())
-            assertTrue(tagged<Button>(switcher, "ride_detail_layer_hybrid").isSelected)
             val afterHybridTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
             assertEquals(2_000uL, afterHybridTimeline.currentCursor()?.cursorElapsedMs)
 

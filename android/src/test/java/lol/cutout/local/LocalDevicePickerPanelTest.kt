@@ -253,7 +253,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             val lastRideCard = checkNotNull(panel.findViewWithTag<View>("picker_last_ride_card"))
             assertEquals(View.GONE, lastRideCard.visibility)
 
-            assertNull(panel.findViewWithTag<View>("picker_record_on_connect"))
+            assertNotNull(panel.findViewWithTag<Switch>("picker_record_on_connect"))
             panel.setAutoConnect(false)
             val switch = checkNotNull(panel.findViewWithTag<Switch>("picker_auto_connect"))
             assertTrue(switch.isEnabled)
