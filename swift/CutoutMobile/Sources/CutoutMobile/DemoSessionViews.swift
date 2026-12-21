@@ -140,7 +140,7 @@ public struct DemoVehicleProfilesView: View {
                     } label: {
                         HStack(spacing: 12) {
                             DemoVehicleGraphic(profile: profile)
-                                .frame(width: 72, height: 59)
+                                .frame(width: 74, height: 61)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(title)
@@ -418,18 +418,18 @@ public struct DemoSessionHeaderStrip: View {
 
     private var controlsRow: some View {
         HStack(spacing: 8) {
-            parkedButton
-            chargingButton
-            dropoutButton
-            exitButton
+            parkedButton()
+            chargingButton()
+            dropoutButton()
+            exitButton()
         }
     }
 
     private var controlsWithoutExit: some View {
         HStack(spacing: 8) {
-            parkedButton
-            chargingButton
-            dropoutButton
+            parkedButton()
+            chargingButton()
+            dropoutButton()
         }
     }
 
@@ -447,19 +447,14 @@ public struct DemoSessionHeaderStrip: View {
             HStack(spacing: 8) {
                 demoBadge
                 Spacer(minLength: 4)
-                exitButton
+                exitButton()
             }
             controlsWithoutExit
         }
     }
 
     @ViewBuilder
-    private var parkedButton: some View {
-        parkedButton(horizontalPadding: 10)
-    }
-
-    @ViewBuilder
-    private func parkedButton(horizontalPadding: CGFloat) -> some View {
+    private func parkedButton(horizontalPadding: CGFloat = 10) -> some View {
         if let onToggleParked {
             Button(action: onToggleParked) {
                 Label(
@@ -481,12 +476,7 @@ public struct DemoSessionHeaderStrip: View {
     }
 
     @ViewBuilder
-    private var chargingButton: some View {
-        chargingButton(horizontalPadding: 10)
-    }
-
-    @ViewBuilder
-    private func chargingButton(horizontalPadding: CGFloat) -> some View {
+    private func chargingButton(horizontalPadding: CGFloat = 10) -> some View {
         if let onToggleCharging {
             Button(action: onToggleCharging) {
                 Label(
@@ -508,12 +498,7 @@ public struct DemoSessionHeaderStrip: View {
     }
 
     @ViewBuilder
-    private var dropoutButton: some View {
-        dropoutButton(horizontalPadding: 10)
-    }
-
-    @ViewBuilder
-    private func dropoutButton(horizontalPadding: CGFloat) -> some View {
+    private func dropoutButton(horizontalPadding: CGFloat = 10) -> some View {
         if let onInjectDropout {
             Button(action: onInjectDropout) {
                 Label(pevLocalizedText("demo.dropout"), systemImage: "antenna.radiowaves.left.and.right.slash")
@@ -531,11 +516,7 @@ public struct DemoSessionHeaderStrip: View {
         }
     }
 
-    private var exitButton: some View {
-        exitButton(horizontalPadding: 10)
-    }
-
-    private func exitButton(horizontalPadding: CGFloat) -> some View {
+    private func exitButton(horizontalPadding: CGFloat = 10) -> some View {
         Button(action: onExit) {
             Text(pevLocalizedText("demo.exit"))
                 .font(.caption.weight(.bold))

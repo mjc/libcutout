@@ -793,8 +793,7 @@ public enum RideCockpitTelemetryFormatter {
                     observedAt: telemetry.batteryTemperatureObservedAt
                 ),
             ].compactMap { $0 }
-        } else if warning != .temperaturePushback,
-            let vescSnapshot,
+        } else if let vescSnapshot,
             RideDisplayPolicy.telemetryIsFresh(observedAt: vescSnapshot.lastUpdate, now: now)
         {
             values += [vescSnapshot.controllerTemperature?.value, vescSnapshot.motorTemperature?.value]

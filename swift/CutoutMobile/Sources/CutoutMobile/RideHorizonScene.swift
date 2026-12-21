@@ -186,53 +186,13 @@ public enum RideHorizonTheme {
     public static let elevatedSurface = Color(red: 0x1B / 255.0, green: 0x16 / 255.0, blue: 0x24 / 255.0)
     public static let cardSurface = Color(red: 0x17 / 255.0, green: 0x13 / 255.0, blue: 0x20 / 255.0)
 
-    public static let skyStops: [Gradient.Stop] = [
-        .init(color: Color(red: 0x16 / 255.0, green: 0x13 / 255.0, blue: 0x26 / 255.0), location: 0.0),
-        .init(color: Color(red: 0x3C / 255.0, green: 0x2E / 255.0, blue: 0x54 / 255.0), location: 0.25),
-        .init(color: Color(red: 0x7C / 255.0, green: 0x47 / 255.0, blue: 0x64 / 255.0), location: 0.61),
-        .init(color: Color(red: 0xFF / 255.0, green: 0x96 / 255.0, blue: 0x6E / 255.0), location: 0.82),
-        .init(color: Color(red: 0xFF / 255.0, green: 0xCC / 255.0, blue: 0x82 / 255.0), location: 1.0),
-    ]
-
-    public static let haloInner = Color(red: 0xFF / 255.0, green: 0xE9 / 255.0, blue: 0x97 / 255.0).opacity(0.87)
-    public static let haloOuter = Color(red: 0xFF / 255.0, green: 0x93 / 255.0, blue: 0x45 / 255.0).opacity(0.0)
-
-    public static let sunColors: [Color] = [
-        Color(red: 0xFF / 255.0, green: 0xFE / 255.0, blue: 0xCD / 255.0),
-        Color(red: 0xFF / 255.0, green: 0xE5 / 255.0, blue: 0xA1 / 255.0),
-        Color(red: 0xFF / 255.0, green: 0xA3 / 255.0, blue: 0x6A / 255.0),
-    ]
-
-    public static let cloudStreak = Color(red: 0xFF / 255.0, green: 0xF1 / 255.0, blue: 0xBE / 255.0)
-    public static let foregroundDot = Color(red: 0xFF / 255.0, green: 0xC5 / 255.0, blue: 0x97 / 255.0)
-    public static let fireflyGlow = Color(red: 0xFF / 255.0, green: 0xE6 / 255.0, blue: 0x80 / 255.0)
-    public static let fireflyCore = Color(red: 0xFF / 255.0, green: 0xF0 / 255.0, blue: 0xA6 / 255.0)
-
-    public static let ridgeColors: [Color] = [
-        Color(red: 0xDC / 255.0, green: 0x75 / 255.0, blue: 0x65 / 255.0),
-        Color(red: 0xA5 / 255.0, green: 0x4F / 255.0, blue: 0x5E / 255.0),
-        Color(red: 0x73 / 255.0, green: 0x3B / 255.0, blue: 0x56 / 255.0),
-        Color(red: 0x45 / 255.0, green: 0x2A / 255.0, blue: 0x47 / 255.0),
-    ]
-    public static let nearRidgeTop = Color(red: 0x26 / 255.0, green: 0x1D / 255.0, blue: 0x34 / 255.0)
-
-    public static let trailGlow = Color(red: 0xFF / 255.0, green: 0x80 / 255.0, blue: 0x5C / 255.0)
-    public static let trailEndpointGlow = Color(red: 0xFA / 255.0, green: 0x77 / 255.0, blue: 0x53 / 255.0)
-    public static let trailColors: [Color] = [
-        Color(red: 0xFF / 255.0, green: 0xF1 / 255.0, blue: 0xBF / 255.0),
-        Color(red: 0xFF / 255.0, green: 0xAD / 255.0, blue: 0x79 / 255.0),
-        Color(red: 0xF7 / 255.0, green: 0x6A / 255.0, blue: 0x58 / 255.0),
-    ]
-
     public static let ink = Color(red: 0xFF / 255.0, green: 0xF5 / 255.0, blue: 0xE8 / 255.0)
     public static let mutedInk = Color(red: 0xC9 / 255.0, green: 0xBD / 255.0, blue: 0xCA / 255.0)
     public static let peach = Color(red: 0xFF / 255.0, green: 0xAD / 255.0, blue: 0x83 / 255.0)
     public static let amber = Color(red: 0xFF / 255.0, green: 0xC2 / 255.0, blue: 0x48 / 255.0)
     public static let coral = Color(red: 0xFF / 255.0, green: 0x68 / 255.0, blue: 0x59 / 255.0)
-    public static let stalePlate = Color(red: 0xC1 / 255.0, green: 0xC6 / 255.0, blue: 0xC9 / 255.0)
     public static let bannerInk = Color(red: 0x11 / 255.0, green: 0x0E / 255.0, blue: 0x10 / 255.0)
     public static let barTrack = Color(red: 0x41 / 255.0, green: 0x36 / 255.0, blue: 0x48 / 255.0)
-    public static let alarmTick = Color(red: 0xFF / 255.0, green: 0x66 / 255.0, blue: 0x57 / 255.0)
     public static let divider = Color(red: 0x38 / 255.0, green: 0x2E / 255.0, blue: 0x3B / 255.0)
 
     /// Exact reference instrument colors from `docs/mockups/ride-cockpit/horizon-drive.html`.
@@ -243,41 +203,6 @@ public enum RideHorizonTheme {
     static let instrumentBase = Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0)
     static let badgeDarkFill = Color(red: 0x19 / 255.0, green: 0x15 / 255.0, blue: 0x24 / 255.0).opacity(0.88)
     static let badgeWarningInk = Color(red: 0x24 / 255.0, green: 0x15 / 255.0, blue: 0x20 / 255.0)
-
-    /// Palette tokens aligned with Horizon's sunset surface for nested shared cockpit components.
-    public static let cockpitPalette = RideCockpitPaletteTokens(
-        palette: .graphiteSignal,
-        colorScheme: .dark,
-        contrast: .standard,
-        canvas: canvas,
-        card: cardSurface,
-        elevatedCard: elevatedSurface,
-        border: divider,
-        ink: ink,
-        mutedInk: mutedInk,
-        accent: peach,
-        accentInk: bannerInk,
-        safe: peach,
-        caution: amber,
-        alert: coral,
-        barTrack: barTrack,
-        staleFill: stalePlate,
-        staleInk: bannerInk,
-        staleBorder: stalePlate,
-        warningFill: coral,
-        warningInk: bannerInk,
-        warningBorder: coral,
-        controlFill: Color.white.opacity(0.14),
-        controlInk: ink,
-        borderWidth: 1,
-        canvasRgba: RideCockpitRgba(red: 0x12, green: 0x10, blue: 0x19),
-        cardRgba: RideCockpitRgba(red: 0x17, green: 0x13, blue: 0x20),
-        inkRgba: RideCockpitRgba(red: 0xFF, green: 0xF5, blue: 0xE8),
-        safeRgba: RideCockpitRgba(red: 0xFF, green: 0xAD, blue: 0x83),
-        cautionRgba: RideCockpitRgba(red: 0xFF, green: 0xC2, blue: 0x48),
-        alertRgba: RideCockpitRgba(red: 0xFF, green: 0x68, blue: 0x59),
-        accentRgba: RideCockpitRgba(red: 0xFF, green: 0xAD, blue: 0x83)
-    )
 }
 
 /// Precomputed deterministic geometry for the Horizon backdrop in 390x470 reference coordinates,

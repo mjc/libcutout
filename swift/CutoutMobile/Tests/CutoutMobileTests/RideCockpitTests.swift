@@ -1938,28 +1938,8 @@ final class RideCockpitTests: XCTestCase {
             RideDisplayPreferencesCatalog.title(for: MobileRideFaceStyleDto.horizon),
             "Horizon"
         )
-        let balanceDescription = RideDisplayPreferencesCatalog.description(
-            for: .horizon,
-            vehicleKind: .electricUnicycle
-        )
-        let driveDescription = RideDisplayPreferencesCatalog.description(
-            for: .horizon,
-            vehicleKind: .scooter
-        )
-        let unknownDescription = RideDisplayPreferencesCatalog.description(
-            for: .horizon,
-            vehicleKind: .unknown
-        )
-        XCTAssertTrue(balanceDescription.lowercased().contains("headroom"))
-        XCTAssertTrue(driveDescription.lowercased().contains("power flow"))
-        XCTAssertFalse(unknownDescription.lowercased().contains("headroom"))
-        XCTAssertFalse(unknownDescription.lowercased().contains("power flow"))
         XCTAssertEqual(pevLocalizedText("ride.horizon.controls"), "Ride controls")
         XCTAssertEqual(pevLocalizedText("ride.horizon.vehicle_type_not_confirmed"), "Vehicle type not confirmed")
-        XCTAssertNotEqual(
-            RideDisplayPreferencesCatalog.description(for: MobileRideFaceStyleDto.horizon),
-            "ride.display.face.horizon.description"
-        )
         XCTAssertEqual(
             pevLocalizedText("ride.cockpit.horizon.low_headroom"),
             "Low headroom"
@@ -2673,5 +2653,168 @@ final class RideCockpitTests: XCTestCase {
             ),
             "Stale cockpit must remain frozen across injected timestamps"
         )
+    }
+
+    func testSpeedHeroAccessibilityValueCombinesUnitAndStatusOnce() {
+        XCTAssertEqual(
+            RideHorizonCockpitView<EmptyView, EmptyView>.speedHeroAccessibilityValue(
+                baseValue: "28.4 mph",
+                statusLabel: "Riding"
+            ),
+            rideAccessibilityValue(["28.4 mph", "Riding"])
+        )
+        XCTAssertEqual(
+            RideHorizonCockpitView<EmptyView, EmptyView>.speedHeroAccessibilityValue(
+                baseValue: "28.4 mph",
+                statusLabel: nil
+            ),
+            "28.4 mph"
+        )
+        XCTAssertEqual(
+            RideHorizonCockpitView<EmptyView, EmptyView>.speedHeroAccessibilityValue(
+                baseValue: "Signal lost",
+                statusLabel: "Signal lost"
+            ),
+            "Signal lost"
+        )
+        XCTAssertEqual(
+            RideHorizonCockpitView<EmptyView, EmptyView>.speedHeroAccessibilityValue(
+                baseValue: "unavailable",
+                statusLabel: "Signal lost"
+            ),
+            rideAccessibilityValue(["unavailable", "Signal lost"])
+        )
+    }
+
+    func testWarningBadgeAndRestoredPillRenderAcrossChargingDemoHeightAndLargeText() throws {
+        let emptyPeaks = MobileRideSessionPeaksDto(
+            maxSpeedMmPerS: nil,
+            minHeadroomPermille: nil,
+            peakPwmPermille: nil,
+            startBatteryPercent: nil,
+            latestBatteryPercent: nil,
+            batteryUsedPercent: nil,
+            maxPowerMilliwatts: nil,
+            maxTemperatureMillicelsius: nil
+        )
+        let trip = RideHorizonSummaryMetric(label: "Trip", value: "14.8", unit: "mi", accessibilityValue: "14.8 mi")
+        let power = RideHorizonSummaryMetric(label: "Power", value: "—", unit: "", accessibilityValue: "unavailable")
+        let temperature = RideHorizonSummaryMetric(
+            label: "Controller", value: "41", unit: "°C", accessibilityValue: "41 °C"
+        )
+
+        func makeView(
+            battery: Int,
+            operating: MobileHorizonOperatingProjectionDto,
+            warning: String? = nil,
+            size: CGSize = CGSize(width: 390, height: 814),
+            dynamicType: DynamicTypeSize = .large
+        ) -> some View {
+            RideHorizonCockpitView(
+                heroSpeed: RideCockpitHeroSpeed(
+                    valueText: "24.0",
+                    unitText: "mph",
+                    captionText: "Speed",
+                    accessibilityValue: "24.0 mph"
+                ),
+                vehicleKind: .onewheel,
+                projection: makeSampleProjection(permille: 580, trend: .steady, isStale: false),
+                isStale: false,
+                warningTitle: warning,
+                headroomLabel: "PWM headroom",
+                headroomAccessibilityValue: "58%",
+                batteryPercent: battery,
+                isBatteryEstimated: false,
+                packVoltageText: battery == 100 ? "83.9" : "78.5",
+                cellSpreadMillivolts: nil,
+                tripMetric: trip,
+                powerMetric: power,
+                temperatureMetric: temperature,
+                additionalTiles: [],
+                showSessionStrip: false,
+                rideDistanceMillimetres: 23_818_000,
+                sessionPeaks: emptyPeaks,
+                showsFootpads: true,
+                operatingProjection: operating
+            ) {
+                RideHorizonTopBar(title: "Onewheel", statusText: operating.displayText)
+            }
+            .environment(\.dynamicTypeSize, dynamicType)
+            .frame(width: size.width, height: size.height)
+        }
+
+        let chargingRestored = MobileHorizonOperatingProjectionDto(
+            label: .charging,
+            displayText: "Charging",
+            isMissing: false,
+            isOfflineDesaturated: false,
+            isRestoredTransition: true,
+            usesChargeHero: true,
+            usesChargePanel: true,
+            chargeSparkActive: true,
+            isMoving: false,
+            padGlowEngaged: false
+        )
+        let fullRestored = MobileHorizonOperatingProjectionDto(
+            label: .batteryFull,
+            displayText: "Battery full",
+            isMissing: false,
+            isOfflineDesaturated: false,
+            isRestoredTransition: true,
+            usesChargeHero: true,
+            usesChargePanel: true,
+            chargeSparkActive: false,
+            isMoving: false,
+            padGlowEngaged: false
+        )
+        let riding = MobileHorizonOperatingProjectionDto(
+            label: .riding,
+            displayText: "Riding",
+            isMissing: false,
+            isOfflineDesaturated: false,
+            isRestoredTransition: false,
+            usesChargeHero: false,
+            usesChargePanel: false,
+            chargeSparkActive: false,
+            isMoving: true,
+            padGlowEngaged: true
+        )
+
+        let cases = [
+            makeView(battery: 68, operating: chargingRestored),
+            makeView(battery: 100, operating: fullRestored),
+            makeView(
+                battery: 68,
+                operating: riding,
+                warning: "Motor hot · 89°C",
+                size: CGSize(width: 390, height: 636)
+            ),
+            makeView(
+                battery: 68,
+                operating: riding,
+                warning: "Motor hot · 89°C",
+                size: CGSize(width: 320, height: 480)
+            ),
+            makeView(
+                battery: 68,
+                operating: riding,
+                warning: "Motor hot · 89°C",
+                size: CGSize(width: 390, height: 814),
+                dynamicType: .accessibility3
+            ),
+        ]
+        for view in cases {
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertGreaterThan(image.width, 0)
+            XCTAssertGreaterThan(image.height, 0)
+        }
+
+        // Verify the portrait scenic-height threshold keeps short demo-bar viewports in vertical reflow.
+        let tinyLayout = HorizonPortraitLayout(visibleHeight: 480, dynamicTypeSize: .large)
+        XCTAssertLessThan(tinyLayout.scenicHeight, 320)
+        let demoLayout = HorizonPortraitLayout(visibleHeight: 636, dynamicTypeSize: .large)
+        XCTAssertGreaterThanOrEqual(demoLayout.scenicHeight, 320)
     }
 }

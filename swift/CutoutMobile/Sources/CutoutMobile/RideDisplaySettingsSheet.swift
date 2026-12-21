@@ -31,26 +31,6 @@ public enum RideDisplayPreferencesCatalog {
         }
     }
 
-    public static func description(for faceStyle: MobileRideFaceStyleDto) -> String {
-        switch faceStyle {
-        case .horizon: pevLocalizedText("ride.display.face.horizon.description")
-        }
-    }
-
-    public static func description(
-        for faceStyle: MobileRideFaceStyleDto,
-        vehicleKind: MobileVehicleKindDto
-    ) -> String {
-        switch mobileHorizonRideMode(vehicleKind: vehicleKind) {
-        case .balance:
-            description(for: faceStyle)
-        case .drive:
-            pevLocalizedText("ride.display.face.horizon.description.drive")
-        case .unavailable:
-            pevLocalizedText("ride.display.face.horizon.description.unavailable")
-        }
-    }
-
     public static func headroomIndicatorPercent(permille: UInt16) -> Int {
         max(5, min(50, (Int(permille) + 5) / 10))
     }

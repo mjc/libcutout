@@ -127,19 +127,6 @@ public struct RideCockpitPaletteTokens: Equatable, Sendable {
             accentRgba: accent
         )
     }
-
-    public func headroomColor(permille: Int?, alarmThresholdPermille: UInt16) -> Color {
-        guard let permille else { return mutedInk }
-        let alarm = Int(alarmThresholdPermille)
-        if permille <= alarm {
-            return alert
-        }
-        let cautionCeiling = max(alarm + 150, 350)
-        if permille <= cautionCeiling {
-            return caution
-        }
-        return safe
-    }
 }
 
 private struct RideCockpitPaletteTokensEnvironmentKey: EnvironmentKey {

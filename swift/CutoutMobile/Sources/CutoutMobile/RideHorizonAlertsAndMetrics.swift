@@ -278,10 +278,6 @@ enum RideHorizonStatusState: Equatable {
             )
         }
     }
-
-    var bannerSpec: (text: String, fill: Color, identifier: String)? {
-        pillSpec.map { ($0.text, $0.fill, $0.identifier) }
-    }
 }
 
 /// Unified rounded pill badge matching `badge()` in `horizon-drive.html` (`122..358 × 34`).

@@ -570,6 +570,9 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .foregroundStyle(RideHorizonTheme.ink)
         .preference(key: RideHorizonAlertPreferenceKey.self, value: visualAlert)
+        .onAppear {
+            restoredBannerLifecycle.update(from: nil, to: operatingProjection)
+        }
         .onChange(of: operatingProjection) { previous, updated in
             restoredBannerLifecycle.update(from: previous, to: updated)
         }
@@ -603,7 +606,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                 compact: compact,
                 includesTopBar: true,
                 topSafeAreaInset: topSafeAreaInset,
-                portraitMetrics: layout.usesLargeTextReflow || metrics.scenicHeight < 290 ? nil : metrics
+                portraitMetrics: layout.usesLargeTextReflow || metrics.scenicHeight < 320 ? nil : metrics
             )
 
             if layout.usesLargeTextReflow {
@@ -855,6 +858,19 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .frame(height: scenicHeight, alignment: .top)
     }
 
+    static func speedHeroAccessibilityValue(
+        baseValue: String,
+        statusLabel: String?
+    ) -> String {
+        let trimmedStatus = statusLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmedStatus.isEmpty,
+            !baseValue.localizedCaseInsensitiveContains(trimmedStatus)
+        else {
+            return baseValue
+        }
+        return rideAccessibilityValue([baseValue, trimmedStatus])
+    }
+
     private func speedHeroReferenceReadout(metrics: HorizonPortraitLayout.PortraitMetrics) -> some View {
         let heroInk = RideHorizonSceneColors.resolve(scenePreferences, isStale: commonStale).ink
         let statusLabel = operatingProjection.flatMap { $0.displayText.isEmpty ? nil : $0.displayText }
@@ -907,9 +923,14 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .frame(width: metrics.width, height: metrics.scenicHeight, alignment: .topLeading)
         .transaction { $0.animation = nil }
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(heroSpeed.captionText)
-        .accessibilityValue(heroSpeed.accessibilityValue)
+        .accessibilityValue(
+            Self.speedHeroAccessibilityValue(
+                baseValue: heroSpeed.accessibilityValue,
+                statusLabel: statusLabel
+            )
+        )
         .accessibilityIdentifier("ride.hero.speed")
     }
 
@@ -982,7 +1003,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             }
         }
         .frame(width: metrics.width, height: metrics.scenicHeight, alignment: .topLeading)
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(percentAccessibility)
         .accessibilityIdentifier("ride.hero.speed")
@@ -1711,7 +1732,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             .padding(.top, compact ? 30 : 38)
         }
         .frame(maxWidth: .infinity, maxHeight: heroHeight)
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(percentText)
         .accessibilityIdentifier("ride.hero.speed")
@@ -1719,11 +1740,12 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
 
     private func speedHeroReadout(pointSize: CGFloat, compact: Bool) -> some View {
         let heroInk = RideHorizonSceneColors.resolve(scenePreferences, isStale: commonStale).ink
-        let missingText = isOperatingMissing ? operatingProjection?.displayText : nil
+        let statusLabel = operatingProjection.flatMap { $0.displayText.isEmpty ? nil : $0.displayText }
+        let missingText = isOperatingMissing ? statusLabel : nil
         let subtitleText: String =
             if let missingText {
                 missingText
-            } else if let statusLabel = operatingProjection?.displayText {
+            } else if let statusLabel {
                 "\(heroSpeed.unitText)  ·  \(statusLabel)"
             } else {
                 heroSpeed.unitText
@@ -1758,9 +1780,14 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
         .frame(maxWidth: .infinity)
         .transaction { $0.animation = nil }
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(heroSpeed.captionText)
-        .accessibilityValue(heroSpeed.accessibilityValue)
+        .accessibilityValue(
+            Self.speedHeroAccessibilityValue(
+                baseValue: heroSpeed.accessibilityValue,
+                statusLabel: statusLabel
+            )
+        )
         .accessibilityIdentifier("ride.hero.speed")
     }
 

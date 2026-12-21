@@ -210,6 +210,19 @@ final class RideHorizonParityTests: XCTestCase {
         XCTAssertNil(RideHorizonVisualAlert.stale.edgeColor)
         XCTAssertEqual(RideHorizonVisualAlert.stale.edgeWidth, 0)
         XCTAssertEqual(RideHorizonVisualAlert.stale.badgeForeground, RideHorizonTheme.instrumentIvory)
+
+        XCTAssertEqual(
+            RideHorizonStatusState.stale.pillSpec?.text,
+            pevLocalizedText("ride.cockpit.telemetry_lost")
+        )
+        XCTAssertEqual(RideHorizonStatusState.stale.pillSpec?.identifier, "ride.cockpit.stale")
+        XCTAssertEqual(RideHorizonStatusState.caution.pillSpec?.identifier, "ride.cockpit.caution")
+        XCTAssertEqual(
+            RideHorizonStatusState.alarm(title: "Motor hot · 89°C").pillSpec?.identifier,
+            "ride.cockpit.warning"
+        )
+        XCTAssertNil(RideHorizonStatusState.healthy.pillSpec)
+        XCTAssertNil(RideHorizonStatusState.unavailable.pillSpec)
     }
 
     func testDeviceCautionKeepsItsOwnTitleAndYieldsToSignalLoss() {
