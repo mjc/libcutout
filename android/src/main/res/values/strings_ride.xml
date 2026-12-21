@@ -35,6 +35,10 @@
     <string name="ride_efficiency_wh_per_km">Wh/km</string>
     <string name="ride_efficiency_value">%1$s %2$s</string>
     <string name="ride_footpad_contact_unavailable">Pads unavailable</string>
+    <string name="ride_footpad_both">Both active</string>
+    <string name="ride_footpad_left">Left only</string>
+    <string name="ride_footpad_right">Right only</string>
+    <string name="ride_footpad_none">No contact</string>
     <string name="ride_footpad_channel_unavailable">unavailable</string>
     <string name="ride_footpad_channel_zero">available at zero normalized signal</string>
     <string name="ride_footpad_channel_percent">available; normalized signal %1$d.%2$d%%</string>

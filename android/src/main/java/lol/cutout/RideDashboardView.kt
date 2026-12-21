@@ -1109,8 +1109,7 @@ class RideDashboardView(
         )
         val rangeText = when (rangeSlotDecision) {
             MobileHorizonRangeSlotDecisionDto.SHOW_RANGE -> efficiencyProjection?.estimatedRangeMeters?.let {
-                val distance = RideMetricFormatting.rideDistance(context, it.toLong() * 1_000L, useMetricUnits)
-                context.getString(R.string.ride_range_approximation, distance)
+                RideMetricFormatting.rideDistance(context, it.toLong() * 1_000L, useMetricUnits)
             } ?: context.getString(R.string.ride_efficiency_unavailable)
             MobileHorizonRangeSlotDecisionDto.LEARNING_ELIGIBLE ->
                 context.getString(R.string.ride_efficiency_learning)
@@ -3228,7 +3227,15 @@ class RideDashboardView(
         horizonBackdropDrawable?.setFootpadRidge(
             ridgeProjection,
             opProjection.padGlowEngaged,
-            footpadContactLabel,
+            context.getString(
+                when (ridgeProjection.contactSummary) {
+                    MobileHorizonFootpadContactSummaryDto.BOTH_ACTIVE -> R.string.ride_footpad_both
+                    MobileHorizonFootpadContactSummaryDto.LEFT_ONLY -> R.string.ride_footpad_left
+                    MobileHorizonFootpadContactSummaryDto.RIGHT_ONLY -> R.string.ride_footpad_right
+                    MobileHorizonFootpadContactSummaryDto.NO_CONTACT -> R.string.ride_footpad_none
+                    MobileHorizonFootpadContactSummaryDto.UNAVAILABLE -> R.string.ride_footpad_contact_unavailable
+                },
+            ),
         )
 
         footpadCockpitView?.update(palette, footpadTelemetry.takeIf { footpadContactFresh }, footpad)
