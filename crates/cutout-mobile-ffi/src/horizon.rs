@@ -253,6 +253,46 @@ impl MobileRideEfficiencyTrackerHandle {
         Arc::new(Self::default())
     }
 
+    /// Project the rail and admit at most one measured interval for both native clients.
+    #[must_use]
+    pub fn observe_horizon(
+        &self,
+        input: MobileHorizonPowerFlowInputDto,
+        charge_mode: Option<MobileChargeModeDto>,
+        battery_percent: Option<u8>,
+        pack_capacity_wh: Option<u32>,
+        battery_observed_at_ms: Option<u64>,
+    ) -> MobileHorizonPowerFlowDto {
+        if !crate::telemetry_sample_is_fresh(input.speed_observed_at_ms, input.now_ms) {
+            self.pause();
+            return mobile_project_horizon_power_flow(input);
+        }
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .observe_horizon(
+                input.into(),
+                charge_mode.map(core_charge_mode),
+                battery_percent.zip(battery_observed_at_ms),
+                pack_capacity_wh,
+            )
+            .into()
+    }
+
+    /// Dashboard-only rolling history. Stale sessions always withhold it.
+    #[must_use]
+    pub fn ride_projection(
+        &self,
+        now_ms: u64,
+        is_stale: bool,
+    ) -> MobileRideEfficiencyProjectionDto {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ride_projection(now_ms, is_stale)
+            .into()
+    }
+
     /// Adds one live telemetry sample to the rolling energy and distance estimate.
     pub fn record_sample(
         &self,
@@ -993,37 +1033,48 @@ pub fn mobile_resolve_horizon_range_slot_decision(
 pub fn mobile_project_horizon_power_flow(
     input: MobileHorizonPowerFlowInputDto,
 ) -> MobileHorizonPowerFlowDto {
-    let v = project_horizon_power_flow(HorizonPowerFlowInput {
-        power: core_horizon_power_value(input.power_milliwatts, input.power_source),
-        power_domain: input.power_domain.into(),
-        power_observed_at_ms: input.power_observed_at_ms,
-        reported_power_fallback: input
-            .reported_power_fallback_milliwatts
-            .map(Power::from_milliwatts),
-        reported_power_fallback_observed_at_ms: input.reported_power_fallback_observed_at_ms,
-        battery_current: input.battery_current.map(cutout_core::BatteryCurrent::from),
-        battery_current_observed_at_ms: input.battery_current_observed_at_ms,
-        voltage_observed_at_ms: input.voltage_observed_at_ms,
-        operating_state: core_operating_state(input.operating_state),
-        speed_mm_per_s: input.speed_mm_per_s,
-        speed_observed_at_ms: input.speed_observed_at_ms,
-        now_ms: input.now_ms,
-    });
-    MobileHorizonPowerFlowDto {
-        power_milliwatts: v.power_milliwatts,
-        power_source: v.power_source.map(Into::into),
-        power_domain: v.power_domain.into(),
-        power_observed_at_ms: v.power_observed_at_ms,
-        battery_current_observed_at_ms: v.battery_current_observed_at_ms,
-        battery_current: v.battery_current.map(Into::into),
-        voltage_observed_at_ms: v.voltage_observed_at_ms,
-        speed_observed_at_ms: v.speed_observed_at_ms,
-        power_freshness: v.power_freshness.into(),
-        current_freshness: v.current_freshness.into(),
-        display_unit: v.display_unit.map(Into::into),
-        normalized_magnitude_permille: v.normalized_magnitude_permille,
-        scale_basis_milliwatts: v.scale_basis_milliwatts,
-        state: v.state.into(),
+    project_horizon_power_flow(input.into()).into()
+}
+
+impl From<MobileHorizonPowerFlowInputDto> for HorizonPowerFlowInput {
+    fn from(input: MobileHorizonPowerFlowInputDto) -> Self {
+        Self {
+            power: core_horizon_power_value(input.power_milliwatts, input.power_source),
+            power_domain: input.power_domain.into(),
+            power_observed_at_ms: input.power_observed_at_ms,
+            reported_power_fallback: input
+                .reported_power_fallback_milliwatts
+                .map(Power::from_milliwatts),
+            reported_power_fallback_observed_at_ms: input.reported_power_fallback_observed_at_ms,
+            battery_current: input.battery_current.map(cutout_core::BatteryCurrent::from),
+            battery_current_observed_at_ms: input.battery_current_observed_at_ms,
+            voltage_observed_at_ms: input.voltage_observed_at_ms,
+            operating_state: core_operating_state(input.operating_state),
+            speed_mm_per_s: input.speed_mm_per_s,
+            speed_observed_at_ms: input.speed_observed_at_ms,
+            now_ms: input.now_ms,
+        }
+    }
+}
+
+impl From<cutout_core::HorizonPowerFlowProjection> for MobileHorizonPowerFlowDto {
+    fn from(v: cutout_core::HorizonPowerFlowProjection) -> Self {
+        Self {
+            power_milliwatts: v.power_milliwatts,
+            power_source: v.power_source.map(Into::into),
+            power_domain: v.power_domain.into(),
+            power_observed_at_ms: v.power_observed_at_ms,
+            battery_current_observed_at_ms: v.battery_current_observed_at_ms,
+            battery_current: v.battery_current.map(Into::into),
+            voltage_observed_at_ms: v.voltage_observed_at_ms,
+            speed_observed_at_ms: v.speed_observed_at_ms,
+            power_freshness: v.power_freshness.into(),
+            current_freshness: v.current_freshness.into(),
+            display_unit: v.display_unit.map(Into::into),
+            normalized_magnitude_permille: v.normalized_magnitude_permille,
+            scale_basis_milliwatts: v.scale_basis_milliwatts,
+            state: v.state.into(),
+        }
     }
 }
 
@@ -1267,6 +1318,25 @@ mod tests {
             speed_observed_at_ms: Some(9_000),
             now_ms: 10_000,
         }
+    }
+
+    #[test]
+    fn ride_efficiency_uses_the_speed_clock_and_preserves_the_independent_rail() {
+        let tracker = MobileRideEfficiencyTrackerHandle::new();
+        let mut input = power_flow_input();
+        input.speed_observed_at_ms = Some(input.now_ms - 2_001);
+        let rail = tracker.observe_horizon(input, None, None, None, None);
+        assert_eq!(rail, mobile_project_horizon_power_flow(input));
+        assert_eq!(
+            tracker.ride_projection(input.now_ms, false).status,
+            MobileRideEfficiencyStatusDto::Unavailable
+        );
+        input.speed_observed_at_ms = Some(input.now_ms - 2_000);
+        let _ = tracker.observe_horizon(input, None, None, None, None);
+        assert_eq!(
+            tracker.ride_projection(input.now_ms, false).status,
+            MobileRideEfficiencyStatusDto::Learning
+        );
     }
 
     #[test]

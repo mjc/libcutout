@@ -343,6 +343,25 @@ impl RideEfficiencyTracker {
         self.paused = true;
     }
 
+    /// Use the same measured pack power for the flow rail and rolling consumption.
+    /// A change in the rendering clock alone must never extend the measured interval.
+    #[must_use]
+    pub fn observe_horizon(
+        &mut self,
+        input: HorizonPowerFlowInput,
+        charge_mode: Option<ChargeMode>,
+        battery: Option<(u8, u64)>,
+        capacity_wh: Option<u32>,
+    ) -> HorizonPowerFlowProjection {
+        let flow = project_horizon_power_flow(input);
+        if let Some((at, power, speed)) = efficiency_observation(input, flow, charge_mode) {
+            self.record_sample_with_battery(at, power, speed, battery, capacity_wh);
+        } else {
+            self.pause();
+        }
+        flow
+    }
+
     /// Integrates a sample whose battery reading was taken at the same time.
     pub fn record_sample(
         &mut self,
@@ -449,6 +468,33 @@ impl RideEfficiencyTracker {
         {
             return unavailable_efficiency();
         }
+        self.window_projection(now_ms, Some(sample))
+    }
+
+    /// Ride keeps a completed rolling measurement when fresh telemetry reports charging
+    /// or unknown power. Never carry range or a partial learning window across that gap.
+    #[must_use]
+    pub fn ride_projection(&self, now_ms: u64, is_stale: bool) -> RideEfficiencyProjection {
+        if !self.paused || is_stale {
+            return self.projection(now_ms, is_stale);
+        }
+        if self.previous.is_none_or(|last| now_ms < last.timestamp_ms) {
+            return unavailable_efficiency();
+        }
+        let recent = self.window_projection(now_ms, None);
+        match recent.status {
+            RideEfficiencyStatus::Ready | RideEfficiencyStatus::Recovering => recent,
+            RideEfficiencyStatus::Learning | RideEfficiencyStatus::Unavailable => {
+                unavailable_efficiency()
+            }
+        }
+    }
+
+    fn window_projection(
+        &self,
+        now_ms: u64,
+        sample: Option<EfficiencySample>,
+    ) -> RideEfficiencyProjection {
         let mut energy = 0_i128;
         let mut distance = 0_u64;
         for bucket in self.window.iter().filter(|bucket| !bucket.expired(now_ms)) {
@@ -470,17 +516,55 @@ impl RideEfficiencyTracker {
                 estimated_range_meters: None,
             };
         }
-        let battery_percent = sample.battery.and_then(|(percent, at)| {
+        let battery_percent = sample.and_then(|s| s.battery).and_then(|(percent, at)| {
             (now_ms.checked_sub(at)? <= RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS).then_some(percent)
         });
         estimate_ride_efficiency(
             u64::try_from(energy.max(0) / 7_200_000).unwrap_or(u64::MAX),
             distance_mm,
             battery_percent,
-            sample.pack_capacity_wh,
+            sample.and_then(|s| s.pack_capacity_wh),
             false,
         )
     }
+}
+
+fn efficiency_observation(
+    input: HorizonPowerFlowInput,
+    flow: HorizonPowerFlowProjection,
+    charge_mode: Option<ChargeMode>,
+) -> Option<(u64, i64, u32)> {
+    if charge_mode == Some(ChargeMode::Charging)
+        || input.operating_state == RideOperatingState::Charging
+        || flow.power_domain != PowerMeasurementDomain::BatteryPack
+    {
+        return None;
+    }
+    match flow.power_source? {
+        HorizonPowerSource::Estimated => return None,
+        HorizonPowerSource::Reported
+        | HorizonPowerSource::Calculated
+        | HorizonPowerSource::CalculatedPackCurrent => {}
+    }
+    match flow.state {
+        HorizonPowerFlowState::UnknownDirection
+        | HorizonPowerFlowState::Unavailable
+        | HorizonPowerFlowState::Charging => return None,
+        HorizonPowerFlowState::Draw
+        | HorizonPowerFlowState::Coasting
+        | HorizonPowerFlowState::Regen
+        | HorizonPowerFlowState::StoppedZero
+        | HorizonPowerFlowState::Idle => {}
+    }
+    let speed_at = input.speed_observed_at_ms?;
+    if input.now_ms.checked_sub(speed_at)? > RIDE_EFFICIENCY_MAX_SAMPLE_GAP_MS {
+        return None;
+    }
+    Some((
+        speed_at.max(flow.power_observed_at_ms?),
+        flow.power_milliwatts?,
+        input.speed_mm_per_s?,
+    ))
 }
 
 fn unavailable_efficiency() -> RideEfficiencyProjection {
@@ -1997,6 +2081,79 @@ mod tests {
             speed_observed_at_ms: Some(9_000),
             now_ms: 10_000,
         }
+    }
+
+    #[test]
+    fn horizon_charge_keeps_recent_consumption_without_range_or_charging_energy() {
+        let mut tracker = RideEfficiencyTracker::new();
+        let mut input = power_flow_input();
+        input.speed_mm_per_s = Some(25_000);
+        for at in (0..=10_000).step_by(1_000) {
+            input.now_ms = at;
+            input.power_observed_at_ms = Some(at);
+            input.speed_observed_at_ms = Some(at);
+            input.battery_current_observed_at_ms = Some(at);
+            let _ = tracker.observe_horizon(input, None, Some((50, at)), Some(1_000));
+        }
+        let riding = tracker.ride_projection(10_000, false);
+        assert_eq!(riding.status, RideEfficiencyStatus::Ready);
+        assert_eq!(riding.wh_per_km_tenths, Some(100));
+        assert_eq!(riding.estimated_range_meters, Some(50_000));
+
+        // Independent charge evidence wins even if the motion packet still says riding.
+        input.now_ms = 10_100;
+        let _ = tracker.observe_horizon(input, Some(ChargeMode::Charging), None, None);
+        assert_eq!(
+            tracker.projection(10_100, false).status,
+            RideEfficiencyStatus::Unavailable
+        );
+        let charging = tracker.ride_projection(17_000, false);
+        assert_eq!(charging.wh_per_km_tenths, Some(100));
+        assert_eq!(charging.estimated_range_meters, None);
+        assert_eq!(
+            tracker.ride_projection(17_000, true).status,
+            RideEfficiencyStatus::Unavailable
+        );
+        assert_eq!(
+            tracker.ride_projection(131_000, false).status,
+            RideEfficiencyStatus::Unavailable
+        );
+    }
+
+    #[test]
+    fn horizon_efficiency_excludes_estimates_and_does_not_bridge_unknown_flow() {
+        let mut tracker = RideEfficiencyTracker::new();
+        let mut input = power_flow_input();
+        input.speed_mm_per_s = Some(100_000);
+        input.power =
+            RiderPowerValue::Measured(crate::Measured::estimated(Power::from_milliwatts(900_000)));
+        let _ = tracker.observe_horizon(input, None, None, None);
+        assert_eq!(
+            tracker.projection(10_000, false).status,
+            RideEfficiencyStatus::Unavailable
+        );
+        input.power = power_flow_input().power;
+        let _ = tracker.observe_horizon(input, None, None, None);
+        assert_eq!(
+            tracker.projection(10_000, false).status,
+            RideEfficiencyStatus::Learning
+        );
+        input.battery_current = None;
+        let _ = tracker.observe_horizon(input, None, None, None);
+        assert_eq!(
+            tracker.ride_projection(10_000, false).status,
+            RideEfficiencyStatus::Unavailable
+        );
+        input.battery_current = power_flow_input().battery_current;
+        input.power_observed_at_ms = Some(12_000);
+        input.battery_current_observed_at_ms = Some(12_000);
+        input.speed_observed_at_ms = Some(12_000);
+        input.now_ms = 12_000;
+        let _ = tracker.observe_horizon(input, None, None, None);
+        assert_eq!(
+            tracker.projection(12_000, false).status,
+            RideEfficiencyStatus::Learning
+        );
     }
 
     #[test]
