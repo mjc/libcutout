@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Insets
 import android.view.View
+import android.view.WindowInsets
 import lol.cutout.BlePresentation
 import lol.cutout.DevicePickerPanel
 import lol.cutout.NearbyPev
@@ -84,6 +86,13 @@ class NativeProductionSurfaceScreenshotTest {
                 it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.ride)
             }
             check(navigation.performClick())
+            // horizon-drive.html#states has a 722dp face, a 66dp navigation row
+            // including its divider, and 26dp reserved for the system gesture area.
+            val density = activity.resources.displayMetrics.density
+            val bars = WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, (26 * density).toInt()))
+                .build()
+            activity.findViewById<View>(android.R.id.content).dispatchApplyWindowInsets(bars)
             NativeSurfaceCapture.save(activity.window.decorView, "app-ride-dark", widthDp = 390, heightDp = 814)
 
             val baseReplay = productionReplayPresentation()
@@ -181,6 +190,10 @@ class NativeProductionSurfaceScreenshotTest {
             check(metric("efficiency") == "18.4")
             check(metric("range") == "14" && metric("range.unit") == "mi")
             NativeSurfaceCapture.save(activity.window.decorView, "app-ride-onewheel", widthDp = 390, heightDp = 814)
+            val face = descendants(root).filterIsInstance<RideDashboardView>().single { it.isShown }
+            check(face.height == (722 * density).toInt()) {
+                "Ride viewport height was ${face.height / density}dp with the reference navigation inset"
+            }
 
             val chargePadClear = uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto(
                 state = 0x00u,
