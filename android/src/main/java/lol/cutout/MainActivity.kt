@@ -102,6 +102,7 @@ class MainActivity : Activity() {
     private var musicReturnPage = R.string.more
     private var soundCloudReturnPage = R.string.music_settings
     private var rideDetailReturnPage: Int? = null
+    private var refreshDisplayCard: (() -> Unit)? = null
     private var rideDisplayPreview: RideDisplayPreview? = null
     private var pendingLastRideTag: String? = null
     private var latest = BlePresentation()
@@ -571,6 +572,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        refreshDisplayCard = null
         AndroidSideloadUpdateChecker.clearListener(sideloadUpdateListener)
         sideloadUpdateDialog?.dismiss()
         sideloadUpdateDialog = null
@@ -1232,6 +1234,7 @@ class MainActivity : Activity() {
             autoConnectAttemptedId = null
         }
         latest = value
+        refreshDisplayCard?.invoke()
         val active = activePresentation()
         app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
         val connected = isVerifiedConnection(value)
@@ -1326,6 +1329,7 @@ class MainActivity : Activity() {
             }
         }
         latestDemoState = state
+        refreshDisplayCard?.invoke()
         if (state != null) {
             navigation[R.string.devices]?.visibility = View.GONE
             navigation[R.string.ride]?.visibility = View.VISIBLE
@@ -1707,16 +1711,39 @@ class MainActivity : Activity() {
         if (demoActive != demoController.isActive || activeDisplayVehicle() != target) return
         val liveDemoScene = ride.currentScenePreferences().takeIf { demoActive }
         failedDisplayVehicle = null
+        val previewToken = activePresentation().session?.connection?.token
         RideDisplaySettingsDialog.show(
             context = this,
             app = app,
             deviceIdentity = target.deviceIdentity,
             vehicleKind = target.resolvedVehicleKind,
+            vehicleName = activeVehicleNickname(activePresentation()),
             initialPreferences = draftPreferences ?: if (demoActive) ride.currentDisplayPreferences() else null,
             originalPreferences = originalPreferences ?: if (demoActive) ride.currentDisplayPreferences() else null,
             initialScenePreferences = draftScenePreferences ?: liveDemoScene,
             originalScenePreferences = originalScenePreferences ?: liveDemoScene,
             persistChanges = !demoActive,
+            observePreviewSpeed = { refresh ->
+                refreshDisplayCard = refresh
+                val unsubscribe: () -> Unit = {
+                    if (refreshDisplayCard === refresh) refreshDisplayCard = null
+                }
+                unsubscribe
+            },
+            previewSpeedProvider = {
+                val presentation = activePresentation()
+                val demo = latestDemoState.takeIf { demoActive }
+                val now = demo?.monotonicNowMs
+                    ?: SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+                val snapshot = presentation.telemetry
+                if (demoController.isActive != demoActive || activeDisplayVehicle() != target ||
+                    (demoActive && (demo == null || demo.inDropout)) ||
+                    (!demoActive && !isVerifiedConnection(presentation)) ||
+                    presentation.session?.connection?.token != previewToken ||
+                    !telemetrySampleIsFresh(snapshot?.atMs?.milliseconds, now) ||
+                    !telemetrySampleIsFresh(snapshot?.speedObservedAtMs?.milliseconds, now)
+                ) null else snapshot?.speed?.value?.value?.toLong()
+            },
             onScenePreferencesSaved = { saved ->
                 if (demoController.isActive == demoActive && activeDisplayVehicle() == target) {
                     if (demoActive) ride.applyScenePreferences(saved)

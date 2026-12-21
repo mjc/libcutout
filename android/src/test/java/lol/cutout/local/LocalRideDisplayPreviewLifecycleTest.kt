@@ -1,7 +1,6 @@
 package lol.cutout.local
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.view.View
 import android.widget.Switch
 import lol.cutout.DemoModeController
@@ -27,6 +26,39 @@ import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalRideDisplayPreviewLifecycleTest {
     @Test
+    fun displayCardTracksUnitsAndDropoutWithoutReplacingItsViewAndStopsOnDismiss() {
+        val host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
+        try {
+            val activity = host.get()
+            activity.startDemoMode(MobileDemoVehicleProfileDto.ELECTRIC_UNICYCLE)
+            shadowOf(activity.mainLooper).idle()
+            val root = activity.window.decorView
+            checkNotNull(root.findViewWithTag<View>("navigation.${R.string.configuration}")).performClick()
+            shadowOf(activity.mainLooper).idle()
+            checkNotNull(root.findViewWithTag<View>("settings.open-ride-display")).performClick()
+            shadowOf(activity.mainLooper).idle()
+            val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            val decor = checkNotNull(dialog.window).decorView
+            val speed = checkNotNull(decor.findViewWithTag<android.widget.TextView>("ride.display.preview.speed"))
+            assertTrue(checkNotNull(decor.findViewWithTag<View>("ride.display.additional")).performClick())
+            val units = checkNotNull(decor.findViewWithTag<Switch>("ride.display.metric_units"))
+            val previous = speed.text.toString()
+            units.isChecked = !units.isChecked
+            assertFalse(previous == speed.text.toString())
+            activity.demoControllerForTest().triggerDropout()
+            shadowOf(activity.mainLooper).idleFor(java.time.Duration.ofMillis(100))
+            assertTrue(speed.text.toString().contains(activity.getString(R.string.unavailable)))
+            assertTrue(speed === decor.findViewWithTag<View>("ride.display.preview.speed"))
+            dialog.dismiss()
+            val dismissedText = speed.text.toString()
+            shadowOf(activity.mainLooper).idleFor(java.time.Duration.ofMillis(300))
+            assertEquals(dismissedText, speed.text.toString())
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun savingAndResumingKeepsPreviewAndRecreationRestoresItsDraft() {
         var host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
         try {
@@ -42,9 +74,10 @@ class LocalRideDisplayPreviewLifecycleTest {
 
             val settings = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             val settingsView = checkNotNull(settings.window?.decorView)
+            assertTrue(checkNotNull(settingsView.findViewWithTag<View>("ride.display.additional")).performClick())
             val metricUnits = checkNotNull(settingsView.findViewWithTag<Switch>("ride.display.metric_units"))
             metricUnits.isChecked = true
-            val previewButton = settings.getButton(AlertDialog.BUTTON_POSITIVE)
+            val previewButton = checkNotNull(settingsView.findViewWithTag<View>("ride.display.preview"))
             assertTrue(previewButton.isEnabled)
             previewButton.performClick()
             assertFalse(settings.isShowing)

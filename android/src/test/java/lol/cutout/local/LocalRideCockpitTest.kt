@@ -827,14 +827,15 @@ class LocalRideCockpitTest {
             ShadowLooper.idleMainLooper()
             val decor = checkNotNull(dialog.window?.decorView)
             assertTrue("Timed out waiting for scene preferences", awaitCondition {
-                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled
+                tagged<View>(decor, "ride.display.save").isEnabled
             })
-            assertTrue(hasText(decor, activity.getString(R.string.ride_face_horizon)))
+            assertTrue(children(decor).filterIsInstance<TextView>().any { it.text.endsWith(" · Horizon") })
             assertFalse(hasText(decor, "Trail Pine"))
             assertFalse(hasText(decor, "Graphite Signal"))
             assertFalse(children(decor).any { it.tag == "ride.display.palette.trail_pine" })
             assertNull(children(decor).firstOrNull { it.tag == "ride.display.envelope_ribbon" })
-            tagged<View>(decor, "ride.display.face.horizon").performClick()
+            assertNull(children(decor).firstOrNull { it.tag == "ride.display.face.horizon" })
+            assertTrue(tagged<View>(decor, "ride.display.additional").performClick())
             tagged<SeekBar>(decor, "ride.display.alarm_seekbar").progress = 10 // 15% = 150 permille
             tagged<Switch>(decor, "ride.display.session_strip").isChecked = true
             tagged<Switch>(decor, "ride.display.estimated_range").isChecked = true
@@ -842,7 +843,7 @@ class LocalRideCockpitTest {
             tagged<Switch>(decor, "ride.display.metric_units").isChecked = false
             val motorTempCheck = tagged<CheckBox>(decor, "ride.display.tile.motor_temperature")
             motorTempCheck.isChecked = true
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+            tagged<View>(decor, "ride.display.save").performClick()
 
             assertTrue(
                 "Timed out waiting for dialog save",
@@ -1308,7 +1309,7 @@ class LocalRideCockpitTest {
                 "Expected Wheel A prefs $prefsA, got ${ride.currentDisplayPreferences()}"
             }
 
-            // 2. Open display settings on Wheel A via Tune, change face style, click Save, and switch to Wheel B
+            // 2. Open display settings on Wheel A via Tune, change the session strip, click Save, and switch to Wheel B
             // BEFORE draining the async save/load callbacks.
             assertNull(children(ride).firstOrNull { it.tag == "ride.customize-display" })
             tagged<View>(activity.window.decorView, "navigation.${R.string.configuration}").performClick()
@@ -1317,11 +1318,11 @@ class LocalRideCockpitTest {
             ShadowLooper.idleMainLooper()
             val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             val decor = checkNotNull(dialog.window?.decorView)
-            check(awaitCondition { dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled }) {
+            check(awaitCondition { tagged<View>(decor, "ride.display.save").isEnabled }) {
                 "Scene preferences did not finish loading before the display settings were edited"
             }
-            tagged<View>(decor, "ride.display.face.horizon").performClick()
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+            tagged<Switch>(decor, "ride.display.session_strip").isChecked = !prefsA.showSessionStrip
+            tagged<View>(decor, "ride.display.save").performClick()
 
             // Immediately switch to Wheel B while Wheel A's async save is still in flight.
             activity.render(presentationFor(wheelB, MobileVehicleKindDto.ONEWHEEL, MobileProtocolFamilyDto.VESC))

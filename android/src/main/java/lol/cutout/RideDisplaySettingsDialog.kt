@@ -14,7 +14,6 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -25,7 +24,6 @@ import uniffi.cutout_mobile_ffi.MobileHorizonScenePreferencesDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSkyTimeDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
-import uniffi.cutout_mobile_ffi.MobileRideFaceStyleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.mobileAllRideTelemetryTiles
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
@@ -42,11 +40,14 @@ object RideDisplaySettingsDialog {
         app: CutoutApplication,
         deviceIdentity: String,
         vehicleKind: MobileVehicleKindDto,
+        vehicleName: String? = null,
         initialPreferences: MobileRideDisplayPreferencesDto? = null,
         originalPreferences: MobileRideDisplayPreferencesDto? = null,
         initialScenePreferences: MobileHorizonScenePreferencesDto? = null,
         originalScenePreferences: MobileHorizonScenePreferencesDto? = null,
         persistChanges: Boolean = true,
+        previewSpeedProvider: () -> Long? = { null },
+        observePreviewSpeed: ((() -> Unit) -> (() -> Unit))? = null,
         onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
         onScenePreferencesSaved: (MobileHorizonScenePreferencesDto) -> Unit = {},
         onPreviewRide: ((
@@ -61,11 +62,14 @@ object RideDisplaySettingsDialog {
             app = app,
             normalizedIdentity = deviceIdentity.ifBlank { DEFAULT_DEVICE_IDENTITY },
             vehicleKind = vehicleKind,
+            vehicleName = vehicleName,
             initialPreferences = initialPreferences,
             initialOriginalPreferences = originalPreferences,
             initialScenePreferences = initialScenePreferences,
             initialOriginalScenePreferences = originalScenePreferences,
             persistChanges = persistChanges,
+            previewSpeedProvider = previewSpeedProvider,
+            observePreviewSpeed = observePreviewSpeed,
             onPreferencesSaved = onPreferencesSaved,
             onScenePreferencesSaved = onScenePreferencesSaved,
             onPreviewRide = onPreviewRide,
@@ -80,13 +84,6 @@ object RideDisplaySettingsDialog {
         saving: Boolean,
         originalPreferencesKnown: Boolean,
     ): Boolean = readyToEdit && sceneReady && !saving && (!hasPreviewHandler || originalPreferencesKnown)
-
-    private class FaceRowBinding(
-        val container: LinearLayout,
-        val titleView: TextView,
-        val descriptionView: TextView,
-        val checkView: ImageView,
-    )
 
     private class ChipBinding(
         val container: LinearLayout,
@@ -131,11 +128,14 @@ object RideDisplaySettingsDialog {
         private val app: CutoutApplication,
         private val normalizedIdentity: String,
         private val vehicleKind: MobileVehicleKindDto,
+        private val vehicleName: String?,
         private val initialPreferences: MobileRideDisplayPreferencesDto?,
         initialOriginalPreferences: MobileRideDisplayPreferencesDto?,
         private val initialScenePreferences: MobileHorizonScenePreferencesDto?,
         initialOriginalScenePreferences: MobileHorizonScenePreferencesDto?,
         private val persistChanges: Boolean,
+        private val previewSpeedProvider: () -> Long?,
+        private val observePreviewSpeed: ((() -> Unit) -> (() -> Unit))?,
         private val onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
         private val onScenePreferencesSaved: (MobileHorizonScenePreferencesDto) -> Unit,
         private val onPreviewRide: ((
@@ -163,8 +163,8 @@ object RideDisplaySettingsDialog {
         private var originalScenePreferences = initialOriginalScenePreferences ?: sceneDraft
         private var sceneReady = initialScenePreferences != null
         private var previewSwatch: HorizonPreviewSwatch? = null
-        private val facePreviewSwatches = mutableListOf<HorizonPreviewSwatch>()
         private var previewSpeed: TextView? = null
+        private val expireSpeed = Runnable { if (!dismissed) refreshPreviewSpeed() }
         private var activeDialog: AlertDialog? = null
         private var previewButton: Button? = null
 
@@ -182,7 +182,6 @@ object RideDisplaySettingsDialog {
         }
         private val seasonChips = linkedMapOf<MobileHorizonSeasonDto, ChipBinding>()
         private val skyChips = linkedMapOf<MobileHorizonSkyTimeDto, ChipBinding>()
-        private val faceRows = linkedMapOf<MobileRideFaceStyleDto, FaceRowBinding>()
         private val alarmValueLabel: TextView
         private val alarmSeekBar: SeekBar
         private val sessionStripSwitch: Switch
@@ -194,7 +193,7 @@ object RideDisplaySettingsDialog {
         private var saveButton: Button? = null
 
         init {
-            val vehicleSubtitle = "${vehicleLabel(vehicleKind)} · Horizon"
+            val vehicleSubtitle = "${vehicleName?.takeIf { it.isNotBlank() } ?: vehicleLabel(vehicleKind)} · Horizon"
             root.addView(
                 HorizonScreenChrome.buildHeader(
                     context,
@@ -216,11 +215,12 @@ object RideDisplaySettingsDialog {
                 }
                 previewSwatch = HorizonPreviewSwatch(context).also { addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
                 previewSpeed = ui.text(
-                    "${RideMetricFormatting.rideSpeed(12_700L, draft.useMetricUnits)} ${RideMetricFormatting.rideSpeedUnit(context, draft.useMetricUnits)}",
+                    "${context.getString(R.string.unavailable)} ${RideMetricFormatting.rideSpeedUnit(context, draft.useMetricUnits)}",
                     34f,
                     true,
                     HorizonChromeColors.INK,
                 ).apply {
+                    tag = "ride.display.preview.speed"
                     setShadowLayer(ui.dp(4).toFloat(), 0f, ui.dp(1).toFloat(), 0x990A0710.toInt())
                 }.also {
                     addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
@@ -232,76 +232,6 @@ object RideDisplaySettingsDialog {
             body.addView(horizonPreview, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(152)).apply { bottomMargin = ui.dp(8) })
 
             body.addView(statusMessage, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(8) })
-
-            body.addView(
-                buildChipStripRow(
-                    title = context.getString(R.string.ride_display_season),
-                    stripTag = "ride.display.horizon.season",
-                    stripDescription = context.getString(R.string.ride_display_season),
-                    items = MobileHorizonSeasonDto.entries,
-                    chips = seasonChips,
-                    labelFor = ::seasonLabel,
-                    accentFor = ::seasonAccent,
-                    onSelect = { season -> sceneDraft = MobileHorizonScenePreferencesDto(season, sceneDraft.skyTime) },
-                ),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-            body.addView(
-                buildChipStripRow(
-                    title = context.getString(R.string.ride_display_sky),
-                    stripTag = "ride.display.horizon.sky_time",
-                    stripDescription = context.getString(R.string.ride_display_sky_time),
-                    items = MobileHorizonSkyTimeDto.entries,
-                    chips = skyChips,
-                    labelFor = ::skyLabel,
-                    accentFor = ::skyAccent,
-                    onSelect = { sky -> sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, sky) },
-                ),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
-
-            body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_face_style)))
-            MobileRideFaceStyleDto.entries.forEach { face ->
-                val label = faceLabel(face)
-                val description = faceDescription(face)
-                val swatch = HorizonPreviewSwatch(context).also { facePreviewSwatches += it }
-                val titleView = ui.text(label, 15.5f, true, HorizonChromeColors.INK)
-                val descriptionView = ui.text(description, 12.5f, false, HorizonChromeColors.MUTED_INK).apply {
-                    maxLines = 2
-                }
-                val checkView = ui.icon(CutoutSymbol.CHECK, HorizonChromeColors.PEACH, 20)
-                val textCol = ui.column().apply {
-                    addView(titleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                    addView(
-                        descriptionView,
-                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            topMargin = ui.dp(2)
-                        },
-                    )
-                }
-                val row = ui.row().apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, ui.dp(10), 0, ui.dp(10))
-                    minimumHeight = ui.dp(58)
-                    setBackgroundColor(HorizonChromeColors.CANVAS)
-                    HorizonScreenChrome.applyBottomHairline(this)
-                    tag = "ride.display.face.${face.name.lowercase()}"
-                    contentDescription = "$label, $description"
-                    isClickable = true
-                    isFocusable = true
-                    accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
-                    setOnClickListener {
-                        if (!readyToEdit || saving) return@setOnClickListener
-                        draft = draft.copy(faceStyle = face)
-                        refreshUi()
-                    }
-                    addView(swatch, LinearLayout.LayoutParams(ui.dp(52), ui.dp(38)).apply { marginEnd = ui.dp(12) })
-                    addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(checkView, LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply { marginStart = ui.dp(10) })
-                }
-                faceRows[face] = FaceRowBinding(row, titleView, descriptionView, checkView)
-                body.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            }
 
             val alarmSection = ui.column().apply {
                 setPadding(0, ui.dp(16), 0, ui.dp(12))
@@ -356,7 +286,53 @@ object RideDisplaySettingsDialog {
                     draft = draft.copy(showSessionStrip = checked)
                 }
             }
-            body.addView(sessionStripSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            body.addView(sessionStripSwitch, 2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            if (onPreviewRide != null) {
+                previewButton = HorizonScreenChrome.buildActionButton(
+                    context, context.getString(R.string.ride_display_preview_ride),
+                    primary = true, tag = "ride.display.preview",
+                ) { activeDialog?.let(::preview) }.also { button ->
+                    body.addView(button, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = ui.dp(14) })
+                }
+            }
+            val additional = ui.column().apply { visibility = View.GONE }
+            val disclosure = horizonSecondaryButton(
+                context.getString(R.string.ride_display_additional_settings),
+                "ride.display.additional",
+            ) {
+                additional.visibility = if (additional.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+            body.addView(disclosure)
+            body.addView(additional)
+            additional.addView(
+                buildChipStripRow(
+                    title = context.getString(R.string.ride_display_season),
+                    stripTag = "ride.display.horizon.season",
+                    stripDescription = context.getString(R.string.ride_display_season),
+                    items = MobileHorizonSeasonDto.entries,
+                    chips = seasonChips,
+                    labelFor = ::seasonLabel,
+                    accentFor = ::seasonAccent,
+                    onSelect = { season -> sceneDraft = MobileHorizonScenePreferencesDto(season, sceneDraft.skyTime) },
+                ),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+            additional.addView(
+                buildChipStripRow(
+                    title = context.getString(R.string.ride_display_sky),
+                    stripTag = "ride.display.horizon.sky_time",
+                    stripDescription = context.getString(R.string.ride_display_sky_time),
+                    items = MobileHorizonSkyTimeDto.entries,
+                    chips = skyChips,
+                    labelFor = ::skyLabel,
+                    accentFor = ::skyAccent,
+                    onSelect = { sky -> sceneDraft = MobileHorizonScenePreferencesDto(sceneDraft.season, sky) },
+                ),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
 
             estimatedRangeSwitch = horizonToggle(
                 context.getString(R.string.ride_display_estimated_range),
@@ -366,7 +342,7 @@ object RideDisplaySettingsDialog {
                     draft = draft.copy(showEstimatedRange = checked)
                 }
             }
-            body.addView(estimatedRangeSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            additional.addView(estimatedRangeSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
             metricUnitsSwitch = horizonToggle(
                 context.getString(R.string.ride_display_metric_units),
@@ -377,10 +353,10 @@ object RideDisplaySettingsDialog {
                     refreshPreviewSpeed()
                 }
             }
-            body.addView(metricUnitsSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            additional.addView(metricUnitsSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-            body.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_tiles)))
-            body.addView(
+            additional.addView(HorizonScreenChrome.buildSectionLabel(context, context.getString(R.string.ride_display_tiles)))
+            additional.addView(
                 tilesContainer,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
@@ -400,7 +376,7 @@ object RideDisplaySettingsDialog {
                 "ride.display.reset",
                 ::resetToDefaults,
             )
-            body.addView(
+            additional.addView(
                 resetButton,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = ui.dp(14)
@@ -503,45 +479,27 @@ object RideDisplaySettingsDialog {
             }
             val dialog = AlertDialog.Builder(context)
                 .setView(scroll)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.ride_display_preview_ride, null)
                 .create()
             activeDialog = dialog
 
-            dialog.setOnDismissListener { dismissed = true }
-            dialog.setOnShowListener {
-                HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
-                val negative = dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-                val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                previewButton = positive
-                (positive?.parent as? View)?.setBackgroundColor(HorizonChromeColors.CANVAS)
-                ((positive?.parent as? View)?.parent as? View)?.setBackgroundColor(HorizonChromeColors.CANVAS)
-                negative?.apply {
-                    isAllCaps = false
-                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
-                    setTextColor(HorizonChromeColors.INK)
-                    background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.SECONDARY_BUTTON_FILL, 12f)
-                    setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10))
-                    (layoutParams as? ViewGroup.MarginLayoutParams)?.marginEnd = ui.dp(8)
-                }
-                positive?.apply {
-                    isAllCaps = false
-                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
-                    setTextColor(HorizonChromeColors.BANNER_INK)
-                    background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.PEACH, 12f)
-                    setPadding(ui.dp(20), ui.dp(10), ui.dp(20), ui.dp(10))
-                    tag = "ride.display.preview"
-                    isEnabled = RideDisplaySettingsDialog.rideDisplaySettingsActionEnabled(
-                        hasPreviewHandler = onPreviewRide != null,
-                        readyToEdit = readyToEdit,
-                        sceneReady = sceneReady,
-                        saving = saving,
-                        originalPreferencesKnown = originalPreferencesKnown,
-                    )
-                    setOnClickListener { preview(dialog) }
+            val unsubscribe = observePreviewSpeed?.invoke {
+                if (!dismissed) {
+                    refreshPreviewSpeed()
+                    // Live packets drive the label. Recheck once if the stream falls silent.
+                    previewSpeed?.removeCallbacks(expireSpeed)
+                    previewSpeed?.postDelayed(expireSpeed, 2_001L)
                 }
             }
+            dialog.setOnDismissListener {
+                dismissed = true
+                unsubscribe?.invoke()
+                previewSpeed?.removeCallbacks(expireSpeed)
+            }
+            dialog.setOnShowListener {
+                HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
+            }
             dialog.show()
+            previewSpeed?.postDelayed(expireSpeed, 2_001L)
 
             if (initialPreferences == null) {
                 startLoad()
@@ -684,11 +642,7 @@ object RideDisplaySettingsDialog {
                     originalPreferencesKnown = originalPreferencesKnown,
                 )
             ) return
-            val preview = onPreviewRide
-            if (preview == null) {
-                save(dialog)
-                return
-            }
+            val preview = onPreviewRide ?: return
             val accepted = preview(
                 mobileNormalizeRideDisplayPreferences(draft),
                 sceneDraft,
@@ -749,16 +703,6 @@ object RideDisplaySettingsDialog {
                 )
                 chip.labelView.setTextColor(if (selected) HorizonChromeColors.BANNER_INK else HorizonChromeColors.INK)
             }
-            faceRows.forEach { (face, row) ->
-                val selected = face == draft.faceStyle
-                row.container.isSelected = selected
-                row.container.isEnabled = interactive
-                row.container.alpha = if (interactive) 1f else 0.45f
-                row.container.background = HorizonScreenChrome.clickableBackground(context, HorizonChromeColors.CANVAS, 0f, 0x22FFF5E8)
-                row.titleView.setTextColor(if (selected) HorizonChromeColors.PEACH else HorizonChromeColors.INK)
-                row.descriptionView.setTextColor(HorizonChromeColors.MUTED_INK)
-                row.checkView.visibility = if (selected) View.VISIBLE else View.INVISIBLE
-            }
             val alarmPct = ((draft.alarmHeadroomPermille.toInt() + 5) / 10).coerceIn(5, 50)
             alarmValueLabel.text = alarmIndicatorLabel(alarmPct)
             alarmSeekBar.progress = alarmPct - 5
@@ -779,8 +723,8 @@ object RideDisplaySettingsDialog {
             )
             previewButton?.isEnabled = positiveActionEnabled
             previewButton?.alpha = if (positiveActionEnabled) 1f else 0.45f
-            saveButton?.isEnabled = interactive
-            saveButton?.alpha = if (interactive) 1f else 0.45f
+            saveButton?.isEnabled = interactive && sceneReady
+            saveButton?.alpha = if (interactive && sceneReady) 1f else 0.45f
             resetButton.isEnabled = !saving && (readyToEdit || loadFailed)
             retryButton.visibility = if (loadFailed && !saving) View.VISIBLE else View.GONE
             rebuildTileRows()
@@ -795,12 +739,14 @@ object RideDisplaySettingsDialog {
             val sky = sceneDraft.skyTime
             previewSwatch?.setScene(season, sky)
             previewSpeed?.setTextColor(previewSwatch?.sceneInk() ?: HorizonChromeColors.INK)
-            facePreviewSwatches.forEach { it.setScene(season, sky) }
         }
 
         private fun refreshPreviewSpeed() {
             val unit = RideMetricFormatting.rideSpeedUnit(context, draft.useMetricUnits)
-            previewSpeed?.text = "${RideMetricFormatting.rideSpeed(12_700L, draft.useMetricUnits)} $unit"
+            val speed = previewSpeedProvider()?.let { RideMetricFormatting.rideSpeed(it, draft.useMetricUnits) }
+                ?: context.getString(R.string.unavailable)
+            val text = "$speed $unit"
+            if (previewSpeed?.text?.toString() != text) previewSpeed?.text = text
         }
 
         private fun vehicleLabel(kind: MobileVehicleKindDto): String = when (kind) {
@@ -923,13 +869,6 @@ object RideDisplaySettingsDialog {
             MobileHorizonSkyTimeDto.NIGHT -> 0xFF3D7399.toInt()
         }
 
-        private fun faceLabel(face: MobileRideFaceStyleDto): String = when (face) {
-            MobileRideFaceStyleDto.HORIZON -> context.getString(R.string.ride_face_horizon)
-        }
-
-        private fun faceDescription(face: MobileRideFaceStyleDto): String = when (face) {
-            MobileRideFaceStyleDto.HORIZON -> context.getString(R.string.ride_face_horizon_description)
-        }
     }
 
     private fun smallOrderButton(ui: CutoutUi, label: String, accessibility: String, onClick: () -> Unit): Button =
