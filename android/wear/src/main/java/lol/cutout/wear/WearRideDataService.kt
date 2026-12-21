@@ -44,8 +44,13 @@ class WearApplication : Application() {
 class WearRideDataService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         dataEvents.forEach { event ->
-            if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == RIDE_PATH) {
-                WearRideState.write(this, DataMapItem.fromDataItem(event.dataItem).dataMap)
+            if (event.dataItem.uri.path == RIDE_PATH &&
+                (event.type == DataEvent.TYPE_CHANGED || event.type == DataEvent.TYPE_DELETED)
+            ) {
+                val frame = if (event.type == DataEvent.TYPE_CHANGED) {
+                    DataMapItem.fromDataItem(event.dataItem).dataMap
+                } else DataMap()
+                WearRideState.write(this, frame)
                 androidx.wear.tiles.TileService.getUpdater(this).requestUpdate(RideTileService::class.java)
                 ComplicationDataSourceUpdateRequester.create(
                     this,
@@ -93,9 +98,9 @@ class WearRideDataService : WearableListenerService() {
             return
         }
         if (!rememberAlarm(tag, now)) return
-        val title = data.getString("title") ?: "Ride alert"
-        val body = data.getString("body") ?: "Check your ride"
-        val channel = NotificationChannel(ALARM_CHANNEL, "Ride alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+        val title = data.getString("title") ?: getString(R.string.ride_alert)
+        val body = data.getString("body") ?: getString(R.string.check_ride)
+        val channel = NotificationChannel(ALARM_CHANNEL, getString(R.string.ride_alerts), NotificationManager.IMPORTANCE_HIGH).apply {
             enableVibration(false)
         }
         manager.createNotificationChannel(channel)

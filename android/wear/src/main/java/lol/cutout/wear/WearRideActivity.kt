@@ -26,12 +26,10 @@ import android.view.View
 import android.view.animation.LinearInterpolator
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.DataClient
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.sin
 
 class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     private val content: RideDial by lazy(LazyThreadSafetyMode.NONE) { RideDial(this) }
@@ -87,8 +85,13 @@ class WearRideActivity : Activity(), DataClient.OnDataChangedListener {
     }
 
     override fun onDataChanged(events: DataEventBuffer) {
-        events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path == "/cutout/ride/v1" }
-            .forEach { WearRideState.write(this, DataMapItem.fromDataItem(it.dataItem).dataMap) }
+        events.filter {
+            it.dataItem.uri.path == "/cutout/ride/v1" &&
+                (it.type == DataEvent.TYPE_CHANGED || it.type == DataEvent.TYPE_DELETED)
+        }.forEach {
+            val frame = if (it.type == DataEvent.TYPE_CHANGED) DataMapItem.fromDataItem(it.dataItem).dataMap else DataMap()
+            WearRideState.write(this, frame)
+        }
         runOnUiThread(::render)
     }
 
@@ -124,7 +127,6 @@ private class RideDial(context: Context) : View(context) {
     private val roadPath = Path()
     private val roadMeasure = PathMeasure()
     private val riderSegment = Path()
-    private var roadLength = 0f
     private var cachedWidth = 0
     private var cachedHeight = 0
     private var skyGradient: LinearGradient? = null
@@ -185,7 +187,7 @@ private class RideDial(context: Context) : View(context) {
 
     fun show(ride: WearRideState, fresh: Boolean) {
         bind(ride, fresh)
-        syncMotion(fresh && (ride.speedMmPerSecond ?: 0) > 0)
+        syncMotion(fresh && (ride.speedMmPerSecond?.toLong()?.let { kotlin.math.abs(it) } ?: 0L) > 0L)
         invalidate()
     }
 
@@ -315,7 +317,7 @@ private class RideDial(context: Context) : View(context) {
         roadPath.cubicTo(82f * sx, 168f * sy, 98f * sx, 167f * sy, 115f * sx, 166f * sy)
         roadPath.cubicTo(113f * sx, 162f * sy, 120f * sx, 160f * sy, 126f * sx, 158f * sy)
         roadMeasure.setPath(roadPath, false)
-        roadLength = roadMeasure.length
+        val roadLength = roadMeasure.length
         strokePaint.color = 0xFF433955.toInt()
         strokePaint.strokeWidth = 2.9f * u
         canvas.drawPath(roadPath, strokePaint)
@@ -328,7 +330,7 @@ private class RideDial(context: Context) : View(context) {
             strokePaint.color = 0xFFFF9D66.toInt()
             strokePaint.strokeWidth = 2.4f * u
             canvas.drawPath(roadPath, strokePaint)
-            if ((liveRide?.speedMmPerSecond ?: 0) > 0 && phaseSeconds > 0f && ValueAnimator.areAnimatorsEnabled()) {
+            if ((liveRide?.speedMmPerSecond?.toLong()?.let { kotlin.math.abs(it) } ?: 0L) > 0L && phaseSeconds > 0f && ValueAnimator.areAnimatorsEnabled()) {
                 val p = (phaseSeconds % 4f) / 4f
                 val start = ((p - 0.06f) * roadLength).coerceIn(0f, roadLength)
                 val end = (p * roadLength).coerceIn(0f, roadLength)
@@ -374,7 +376,7 @@ private class RideDial(context: Context) : View(context) {
         }
 
         label(canvas, speed, 105f * sx, 96f * sy, 68f * u, 145f * sx, ink)
-        label(canvas, liveRide?.speedUnit() ?: "mph", 105f * sx, 117f * sy, 15f * u, 70f * sx, ink)
+        label(canvas, liveRide?.speedUnit().orEmpty(), 105f * sx, 117f * sy, 15f * u, 70f * sx, ink)
         paint.setShadowLayer(0f, 0f, 0f, 0)
 
         paint.color = 0x38FFFFFF

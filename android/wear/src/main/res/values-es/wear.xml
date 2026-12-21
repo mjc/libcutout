@@ -1,0 +1,16 @@
+<resources>
+    <string name="live">VIAJE EN DIRECTO</string>
+    <string name="offline">SIN CONEXIÓN</string>
+    <string name="delayed">DATOS RETRASADOS</string>
+    <string name="open_phone">Revisa CutOut en el teléfono</string>
+    <string name="margin">Margen</string>
+    <string name="battery">Batería</string>
+    <string name="readings">%1$s. %2$s. Margen %3$s. Batería %4$s.</string>
+    <string name="speed_unavailable">Velocidad de CutOut no disponible</string>
+    <string name="speed_reading">Velocidad de CutOut %1$s %2$s</string>
+    <string name="last_observed">Última lectura: %1$s</string>
+    <string name="waiting_for_data">Esperando datos</string>
+    <string name="ride_alert">Alerta del viaje</string>
+    <string name="ride_alerts">Alertas del viaje</string>
+    <string name="check_ride">Revisa tu vehículo</string>
+</resources>

@@ -23,7 +23,7 @@ data class WearRideState(
     val showsWarningRing: Boolean = false,
 ) {
     fun speedText() = speedDisplayText ?: "--"
-    fun speedUnit() = if (speedDisplayText == null) "" else speedDisplayUnit ?: "mph"
+    fun speedUnit() = if (speedDisplayText == null) "" else speedDisplayUnit.orEmpty()
     fun remainingLifetimeMs(
         nowEpochMs: Long = 0L,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
@@ -46,7 +46,6 @@ data class WearRideState(
         private const val PREFS = "wear_ride"
         fun read(context: Context): WearRideState {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val updated = p.getLong("receivedAtElapsedMs", 0)
             val publishedAt = p.getLong("publishedAtEpochMs", 0L)
             val validUntil = p.getLong("validUntilEpochMs", publishedAt + MAX_AGE_MS)
             val receivedAt = p.getLong("receivedAtElapsedMs", 0L)
@@ -70,10 +69,11 @@ data class WearRideState(
                 },
                 publishedAtEpochMs = publishedAt,
                 validUntilEpochMs = validUntil,
-                receivedAtElapsedMs = receivedAt.takeIf { it > 0L } ?: updated,
-                validUntilElapsedMs = storedDeadline.takeIf { it > 0L }
-                    ?: (SystemClock.elapsedRealtime() + remainingFromWall).takeIf { remainingFromWall > 0L }
-                    ?: 0L,
+                receivedAtElapsedMs = receivedAt,
+                // Preferences survive reboot; an elapsed deadline alone cannot validate that history.
+                validUntilElapsedMs = (SystemClock.elapsedRealtime() + remainingFromWall).let { wallDeadline ->
+                    if (storedDeadline > 0L) minOf(storedDeadline, wallDeadline) else wallDeadline
+                },
                 speedDisplayText = p.getString("speedDisplayText", null),
                 speedDisplayUnit = p.getString("speedDisplayUnit", null),
                 distanceDisplayText = p.getString("distanceDisplayText", null),
@@ -96,10 +96,16 @@ data class WearRideState(
             preferences.edit().apply {
                 putBoolean("connected", data.getBoolean("connected", false))
                 putBoolean("stale", data.getBoolean("stale", true))
-                putLong("updatedAtElapsedMs", data.getLong("updatedAtElapsedMs", 0L))
                 putLong("receivedAtElapsedMs", receivedAtElapsed)
                 putLong("validUntilElapsedMs", receivedAtElapsed + remainingFromWall)
-                if (hasObservation) {
+                // A disconnected/empty frame supersedes the preceding ride, including Tile history.
+                if (!hasObservation) {
+                    listOf("publishedAtEpochMs", "validUntilEpochMs", "hasSpeed", "speedMmPerSecond",
+                        "hasBattery", "batteryPercent", "hasPwm", "dutyPermille", "hasHeadroom",
+                        "headroomPermille", "speedDisplayText", "speedDisplayUnit",
+                        "distanceDisplayText", "distanceDisplayUnit", "marginSeverity",
+                        "showsWarningRing").forEach { remove(it) }
+                } else {
                     putLong("publishedAtEpochMs", data.getLong("publishedAtEpochMs", 0L))
                     putLong("validUntilEpochMs", data.getLong("validUntilEpochMs", 0L))
                     putBoolean("hasSpeed", data.getBoolean("hasSpeed", false))

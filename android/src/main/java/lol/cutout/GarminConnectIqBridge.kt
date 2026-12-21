@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import java.util.UUID
 import com.garmin.android.connectiq.ConnectIQ
 import com.garmin.android.connectiq.IQApp
 import com.garmin.android.connectiq.IQDevice
@@ -35,6 +36,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
         if (closed || !ready) return@Runnable
         discoverDevices()
     }
+    private val phoneSession = UUID.randomUUID().toString()
     @Volatile private var latestTelemetry: Map<String, Any> = emptyMap()
     @Volatile private var ready = false
     @Volatile private var closed = false
@@ -169,7 +171,10 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             nowEpochMs + (MAX_TELEMETRY_AGE_MS - frameAgeMs).coerceAtLeast(0L)
         } ?: nowEpochMs
         val frameFresh = connected && oldestIncludedSampleAtMs != null && validUntilEpochMs > nowEpochMs
+        val token = presentation.session?.connection?.token
+        val rideSession = token?.let { "$phoneSession:${it.generation}" }
         val message = hashMapOf<String, Any>(
+            "rideSession" to rideSession.orEmpty(),
             "connected" to connected,
             "fresh" to frameFresh,
             "publishedAtEpochMs" to (nowEpochMs - frameAgeMs),
@@ -200,7 +205,6 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             }
         }
         battery?.takeIf { hasBattery }?.let { message["battery"] = it.value.value.toInt() }
-        pwm?.takeIf { hasPwm }?.let { message["duty"] = it.permille.toInt() / 10 }
         if (hasPwm && headroomPermille != null) message["headroom"] = headroomPermille / 10
         message["type"] = "ride"
         latestTelemetry = message.toMap()
@@ -208,9 +212,14 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     }
 
     fun publishAlarm(event: uniffi.cutout_mobile_ffi.MobilePhoneAlarmEventDto) {
+        val snapshot = latestTelemetry
+        if (snapshot["connected"] != true) return
+        val rideSession = snapshot["rideSession"] as? String ?: return
+        if (rideSession.isEmpty()) return
         send(
             hashMapOf(
                 "type" to "alert",
+                "rideSession" to rideSession,
                 "alert" to event.notificationText(context).second,
                 "createdAtEpochSeconds" to System.currentTimeMillis() / 1_000L,
             ),
@@ -225,12 +234,10 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
             clearDiscoveryRetry()
             val instance = connectIq
             connectIq = null
-            try {
-                instance?.unregisterAllForEvents()
-                instance?.shutdown(context)
-            } catch (error: Exception) {
-                Log.i(TAG, "Connect IQ shutdown skipped", error)
-            }
+            runCatching { instance?.unregisterAllForEvents() }
+                .onFailure { Log.w(TAG, "Could not unregister Connect IQ events", it) }
+            runCatching { instance?.shutdown(context) }
+                .onFailure { Log.w(TAG, "Could not shut down Connect IQ", it) }
             clearRegisteredDevices()
         }
         if (Looper.myLooper() == discoveryHandler.looper) {
@@ -375,6 +382,7 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
         if (fresh) send(snapshot)
         else send(hashMapOf(
             "type" to "ride",
+            "rideSession" to (snapshot["rideSession"] as? String).orEmpty(),
             "connected" to (snapshot["connected"] == true),
             "fresh" to false,
             "publishedAtEpochMs" to now,

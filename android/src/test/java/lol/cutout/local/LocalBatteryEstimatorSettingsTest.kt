@@ -640,6 +640,9 @@ class LocalBatteryEstimatorSettingsTest {
             // Tapping Replace hides estimator controls during the explicit edit and stages chemistry.
             assertTrue(panel.findViewWithTag<View>("battery.setup.replace").performClick())
             assertEquals(View.GONE, panel.findViewWithTag<View>("battery.estimator.container").visibility)
+            assertEquals(View.GONE, panel.findViewWithTag<View>("battery.setup.values").visibility)
+            assertEquals(View.GONE, panel.findViewWithTag<View>("battery.setup.series-value").visibility)
+            assertEquals(View.GONE, panel.findViewWithTag<View>("battery.setup.reset").visibility)
             spinner.setSelection(1) // Li-ion
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(savedPrefs.isEmpty())
@@ -649,6 +652,10 @@ class LocalBatteryEstimatorSettingsTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(2, spinner.selectedItemPosition)
             assertTrue(savedPrefs.isEmpty())
+
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("battery.setup.values").visibility)
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("battery.setup.series-value").visibility)
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("battery.setup.reset").visibility)
 
             // Replace again, stage Li-ion, save 500 Wh -> persists staged chemistry after save succeeds.
             assertTrue(panel.findViewWithTag<View>("battery.setup.replace").performClick())

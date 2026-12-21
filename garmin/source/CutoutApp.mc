@@ -11,10 +11,12 @@ import Toybox.WatchUi;
 class CutoutApp extends Application.AppBase {
     var _timer;
     var _alertExpiresAt = 0;
+    var _alertReceivedAt = 0;
     var _rideExpiresAt = 0;
 
     function initialize() {
         AppBase.initialize();
+        Application.Storage.setValue("rideSession", null);
         Application.Storage.setValue("connected", false);
         Application.Storage.setValue("fresh", false);
         Application.Storage.setValue("speed", null);
@@ -40,6 +42,12 @@ class CutoutApp extends Application.AppBase {
         }
         var messageType = data.get("type");
         if ("alert".equals(messageType)) {
+            var rideSession = data.get("rideSession");
+            var currentSession = Application.Storage.getValue("rideSession");
+            if (!(rideSession instanceof Lang.String) || currentSession == null ||
+                !rideSession.equals(currentSession) || Application.Storage.getValue("connected") != true) {
+                return;
+            }
             var alert = data.get("alert");
             var createdAtSeconds = data.get("createdAtEpochSeconds");
             var nowEpochSeconds = Time.now().value().toLong();
@@ -51,7 +59,8 @@ class CutoutApp extends Application.AppBase {
                     remainingAlertMs = 1000;
                 }
                 Application.Storage.setValue("alert", alert);
-                _alertExpiresAt = System.getTimer() + remainingAlertMs;
+                _alertReceivedAt = System.getTimer();
+                _alertExpiresAt = _alertReceivedAt.toLong() + remainingAlertMs;
                 Attention.vibrate([ new Attention.VibeProfile(60, 450) ]);
                 WatchUi.requestUpdate();
             }
@@ -60,13 +69,20 @@ class CutoutApp extends Application.AppBase {
         if (!"ride".equals(messageType)) {
             return;
         }
+        var rideSession = data.get("rideSession");
+        var previousSession = Application.Storage.getValue("rideSession");
+        if (data.get("connected") != true || rideSession == null || !rideSession.equals(previousSession)) {
+            Application.Storage.setValue("alert", null);
+            _alertExpiresAt = 0;
+        }
+        Application.Storage.setValue("rideSession", rideSession);
         Application.Storage.setValue("connected", data.get("connected"));
         var publishedAtSeconds = data.get("publishedAtEpochSeconds");
         var nowEpochSeconds = Time.now().value().toLong();
         var ageSeconds = publishedAtSeconds == null ? null : nowEpochSeconds - publishedAtSeconds.toLong();
         // Both timestamps have one-second precision. Allow bounded clock skew and
         // whole-second boundary rounding while keeping a short monotonic TTL.
-        var fresh = data.get("fresh") == true && ageSeconds != null && ageSeconds >= -2 && ageSeconds <= 2;
+        var fresh = data.get("connected") == true && data.get("fresh") == true && ageSeconds != null && ageSeconds >= -2 && ageSeconds <= 2;
         var remainingMs = fresh ? 1000 : 0;
         var rawSpeedUnit = data.get("speedUnit");
         var speedUnit = "mph";
@@ -74,23 +90,27 @@ class CutoutApp extends Application.AppBase {
             speedUnit = rawSpeedUnit;
         }
         Application.Storage.setValue("fresh", fresh);
-        Application.Storage.setValue("speed", data.get("speed"));
+        Application.Storage.setValue("speed", fresh ? data.get("speed") : null);
         Application.Storage.setValue("speedUnit", speedUnit);
-        Application.Storage.setValue("battery", data.get("battery"));
-        Application.Storage.setValue("duty", data.get("duty"));
-        Application.Storage.setValue("headroom", data.get("headroom"));
+        Application.Storage.setValue("battery", fresh ? data.get("battery") : null);
+        Application.Storage.setValue("headroom", fresh ? data.get("headroom") : null);
         Application.Storage.setValue("receivedAt", System.getTimer());
-        _rideExpiresAt = fresh ? System.getTimer() + remainingMs : 0;
+        _rideExpiresAt = fresh ? System.getTimer().toLong() + remainingMs : 0;
         Application.Storage.setValue("rideExpiresAt", _rideExpiresAt);
         WatchUi.requestUpdate();
     }
 
     function onTimer() as Void {
         var receivedAt = Application.Storage.getValue("receivedAt");
-        if (receivedAt == null || _rideExpiresAt == 0 || System.getTimer() >= _rideExpiresAt) {
+        var now = System.getTimer();
+        // Timer rollover fails closed instead of retaining a frame until the next wrap.
+        if (receivedAt == null || _rideExpiresAt == 0 || now < receivedAt || now >= _rideExpiresAt) {
             Application.Storage.setValue("fresh", false);
+            Application.Storage.setValue("speed", null);
+            Application.Storage.setValue("battery", null);
+            Application.Storage.setValue("headroom", null);
         }
-        if (_alertExpiresAt != 0 && System.getTimer() >= _alertExpiresAt) {
+        if (_alertExpiresAt != 0 && (now < _alertReceivedAt || now >= _alertExpiresAt)) {
             Application.Storage.setValue("alert", null);
             _alertExpiresAt = 0;
         }
@@ -104,7 +124,8 @@ class CutoutView extends WatchUi.View {
         var fresh = Application.Storage.getValue("fresh");
         var now = System.getTimer();
         var rideExpiresAt = Application.Storage.getValue("rideExpiresAt");
-        var live = connected == true && fresh == true && rideExpiresAt != null &&
+        var receivedAt = Application.Storage.getValue("receivedAt");
+        var live = receivedAt != null && now >= receivedAt && connected == true && fresh == true && rideExpiresAt != null &&
             rideExpiresAt.toLong() != 0 && now < rideExpiresAt.toLong();
         var status = live ? "LIVE RIDE" : (connected == true ? "STALE" : "DISCONNECTED");
         var speed = live ? Application.Storage.getValue("speed") : null;
@@ -120,7 +141,7 @@ class CutoutView extends WatchUi.View {
         dc.clear();
         dc.drawText(dc.getWidth() / 2, 12, Graphics.FONT_SMALL, status, Graphics.TEXT_JUSTIFY_CENTER);
         dc.drawText(dc.getWidth() / 2, dc.getHeight() / 2 - 28, Graphics.FONT_LARGE,
-            speed == null ? "-- " + speedUnit : speed.toString() + " " + speedUnit, Graphics.TEXT_JUSTIFY_CENTER);
+            speed == null ? "-- " + speedUnit : speed.format("%.0f") + " " + speedUnit, Graphics.TEXT_JUSTIFY_CENTER);
         dc.setColor(Graphics.COLOR_GREEN, Graphics.COLOR_BLACK);
         dc.drawText(dc.getWidth() / 2, dc.getHeight() / 2 + 16,
             Graphics.FONT_SMALL, battery == null ? "--% battery" : battery.toString() + "% battery", Graphics.TEXT_JUSTIFY_CENTER);

@@ -11,6 +11,8 @@ import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileSettingsDto
 import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 
 /** Android presentation adapter for the Rust-owned charge estimator. */
 class ChargeEstimateRuntime(
@@ -32,7 +34,10 @@ class ChargeEstimateRuntime(
     ): MobileChargeEstimateStateDto? {
         check(!closed) { "Charge estimate runtime is closed" }
         val connection = session?.connection
-        if (session == null || connection == null) {
+        if (session == null || connection == null ||
+            connection.readiness != MobileConnectionReadinessDto.VERIFIED ||
+            connection.transport != MobileConnectionTransportStateDto.CONNECTED
+        ) {
             clear()
             return null
         }
@@ -48,7 +53,7 @@ class ChargeEstimateRuntime(
                 settingsToken.platformIdentifier == token.platformIdentifier
         }?.defaultChargeProfile
         if (configuredToken != tokenKey || configuredProfile != profile) {
-            if (configuredToken != null && configuredToken != tokenKey) {
+            if (configuredToken != null) {
                 estimator.clearVoltageSagModel()
             }
             if (profile == null) estimator.clearProfile() else estimator.configureProfile(profile)
@@ -68,7 +73,10 @@ class ChargeEstimateRuntime(
 
     @Synchronized
     private fun clear() {
-        if (configuredToken != null || configuredProfile != null) estimator.clearProfile()
+        if (configuredToken != null || configuredProfile != null) {
+            estimator.clearProfile()
+            estimator.clearVoltageSagModel()
+        }
         configuredToken = null
         configuredProfile = null
     }

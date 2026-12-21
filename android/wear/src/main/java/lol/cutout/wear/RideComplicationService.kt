@@ -13,7 +13,8 @@ import androidx.wear.watchface.complications.data.TimeRange
 import java.time.Instant
 
 class RideComplicationService : ComplicationDataSourceService() {
-    override fun getPreviewData(type: ComplicationType) = fallbackData()
+    override fun getPreviewData(type: ComplicationType) =
+        if (type == ComplicationType.SHORT_TEXT) fallbackData() else null
 
     override fun onComplicationRequest(
         request: ComplicationRequest,
@@ -46,13 +47,13 @@ class RideComplicationService : ComplicationDataSourceService() {
 
     private fun fallbackData() = ShortTextComplicationData.Builder(
         text = PlainComplicationText.Builder("--").build(),
-        contentDescription = PlainComplicationText.Builder("CutOut speed unavailable").build(),
+        contentDescription = PlainComplicationText.Builder(getString(R.string.speed_unavailable)).build(),
     ).setValidTimeRange(TimeRange.ALWAYS).build()
 
     private fun speedData(state: WearRideState) = ShortTextComplicationData.Builder(
         text = PlainComplicationText.Builder(state.speedText()).build(),
         contentDescription = PlainComplicationText.Builder(
-            "CutOut speed ${state.speedText()} ${state.speedUnit()}, margin ${state.marginSeverity}",
+            getString(R.string.speed_reading, state.speedText(), state.speedUnit()),
         ).build(),
     ).setTitle(PlainComplicationText.Builder(state.speedUnit()).build())
         .setValidTimeRange(TimeRange.ALWAYS).build()

@@ -61,7 +61,6 @@ class BatterySetupPanel(
     private var estimatorBusy = false
     private var errorText: String? = null
     private var estimatorErrorText: String? = null
-    private var confirmConflict = false
     private var inputMode = "variant"
     private var editing = false
     private var userInitiatedEdit = false
@@ -88,6 +87,7 @@ class BatterySetupPanel(
     private val nominalVolts = edit("nominal-volts")
     private val status = ui.text("", 14f, color = ui.red).apply {
         tag = "battery.setup.status"
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         visibility = View.GONE
     }
     private val saveButton = HorizonScreenChrome.buildPrimaryButton(
@@ -234,7 +234,6 @@ class BatterySetupPanel(
         adapter = chemistrySpinnerAdapter()
     }
     private val currentCapacityHeader = ui.text(label("battery.setup.current", "Current battery"), 18f, true)
-    private val currentSourceHeader = ui.text(label("battery.setup.source", "Battery source"), 14f, color = ui.muted)
     private val seriesHeader = ui.text(label("battery.setup.series", "BMS-reported series cells"), 15f, true)
 
     private val header: HorizonScreenHeaderView
@@ -271,7 +270,6 @@ class BatterySetupPanel(
         content.addView(chemistryRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(ui.space(10))
         content.addView(currentCapacityHeader)
-        content.addView(currentSourceHeader)
         content.addView(values)
         actions.addView(editButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         actions.addView(replaceButton, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -503,7 +501,6 @@ class BatterySetupPanel(
         replacingPack = replace
         draftReplaceChemistry = null
         errorText = null
-        confirmConflict = false
         selectedVariant = null
         wattHours.setText("")
         ampHours.setText("")
@@ -537,7 +534,6 @@ class BatterySetupPanel(
         ampHours.setText("")
         nominalVolts.setText("")
         selectedVariant = setup?.selectedVariantId
-        confirmConflict = false
     }
 
     private fun render() {
@@ -577,7 +573,7 @@ class BatterySetupPanel(
         saveButton.text = if (confirm) label("battery.setup.conflict.confirm_action", "Confirm battery")
             else label("battery.setup.save", "Save battery capacity")
         saveButton.isEnabled = available && (inputMode != "variant" || selectedVariant != null)
-        resetButton.visibility = if (current != null && canEdit && current.savedWh != null) View.VISIBLE else View.GONE
+        resetButton.visibility = if (current != null && canEdit && !editing && current.savedWh != null) View.VISIBLE else View.GONE
         resetButton.isEnabled = available
         cancelButton.visibility = if (editing) View.VISIBLE else View.GONE
         status.text = when {
@@ -598,6 +594,10 @@ class BatterySetupPanel(
         renderEstimator(current, known, canEdit)
 
         values.removeAllViews()
+        currentCapacityHeader.visibility = if (replacingPack) View.GONE else View.VISIBLE
+        values.visibility = if (replacingPack) View.GONE else View.VISIBLE
+        seriesHeader.visibility = if (known && !replacingPack && canEdit) View.VISIBLE else View.GONE
+        seriesValue.visibility = seriesHeader.visibility
         val sourceLabel = when (current?.source?.name?.lowercase(Locale.ROOT)) {
             "stock" -> label("battery.setup.source.stock", "Stock specification")
             "controller" -> label("battery.setup.source.controller", "Controller configuration")
@@ -652,23 +652,22 @@ class BatterySetupPanel(
         }
     }
 
-    private fun submit(variantId: String? = null) {
+    private fun submit() {
         val current = setup ?: return
         val currentToken = token ?: return
         if (!current.canEdit || busy) return
         val wasReplacing = replacingPack
         val nextReplaceChemistry = draftReplaceChemistry
         errorText = null
-        confirmConflict = current.needsReview
         busy = true
         render()
         val draft = MobileBatteryDraftDto(
             expectedRevision = current.revision,
-            wattHours = if (variantId == null && inputMode == "wh") wattHours.text.toString().trim() else "",
-            ampHours = if (variantId == null && inputMode == "ah_voltage") ampHours.text.toString().trim() else "",
-            nominalVolts = if (variantId == null && inputMode == "ah_voltage") nominalVolts.text.toString().trim() else "",
-            variantId = variantId ?: selectedVariant.takeIf { inputMode == "variant" },
-            confirmConflict = confirmConflict,
+            wattHours = if (inputMode == "wh") wattHours.text.toString().trim() else "",
+            ampHours = if (inputMode == "ah_voltage") ampHours.text.toString().trim() else "",
+            nominalVolts = if (inputMode == "ah_voltage") nominalVolts.text.toString().trim() else "",
+            variantId = selectedVariant.takeIf { inputMode == "variant" },
+            confirmConflict = current.needsReview,
         )
         save(currentToken, draft) { result ->
             if (token != currentToken) return@save
@@ -677,7 +676,6 @@ class BatterySetupPanel(
                 onSuccess = {
                     setup = it
                     selectedVariant = it.selectedVariantId
-                    confirmConflict = false
                     editing = false
                     userInitiatedEdit = false
                     clearDraft()

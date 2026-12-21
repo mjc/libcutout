@@ -56,7 +56,7 @@ public final class RideTileService extends TileService {
                 .build();
     }
 
-    private static LayoutElementBuilders.Layout lastObservedLayout(WearRideState state) {
+    private LayoutElementBuilders.Layout lastObservedLayout(WearRideState state) {
         final int canvas = 0xFF121019;
         final int gold = 0xFFFFAC76;
         final int green = 0xFF69E7D0;
@@ -64,8 +64,9 @@ public final class RideTileService extends TileService {
         final int white = 0xFFFFF6EC;
         final int gray = 0xFFC4BCCF;
         String status = state.getPublishedAtEpochMs() > 0L
-                ? "LAST OBSERVED " + android.text.format.DateFormat.format("HH:mm", state.getPublishedAtEpochMs())
-                : state.getConnected() ? "WAITING FOR DATA" : "DISCONNECTED";
+                ? getString(R.string.last_observed, android.text.format.DateFormat.getTimeFormat(this)
+                        .format(new java.util.Date(state.getPublishedAtEpochMs())))
+                : getString(state.getConnected() ? R.string.waiting_for_data : R.string.offline);
         String speedLabel = state.getSpeedDisplayText() == null
                 ? "--"
                 : state.speedText() + (state.speedUnit().isEmpty() ? "" : " " + state.speedUnit());
@@ -73,10 +74,9 @@ public final class RideTileService extends TileService {
                 .addContent(text("CutOut", 14f, gold))
                 .addContent(text(status, 11f, gray))
                 .addContent(text(speedLabel, 28f, white))
-                .addContent(text("Battery " + (state.getBatteryPercent() == null
+                .addContent(text(getString(R.string.battery) + " " + (state.getBatteryPercent() == null
                         ? "--" : state.getBatteryPercent() + "%"), 14f, green))
-                .addContent(text("Margin " + state.getMarginSeverity() + " "
-                        + (state.getHeadroomPermille() == null
+                .addContent(text(getString(R.string.margin) + " " + (state.getHeadroomPermille() == null
                         ? "--" : (state.getHeadroomPermille() / 10) + "%"), 14f, blue))
                 .build();
         LayoutElementBuilders.Box root = new LayoutElementBuilders.Box.Builder()

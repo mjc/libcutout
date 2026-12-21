@@ -18,6 +18,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
 import java.util.Locale
@@ -256,8 +259,15 @@ internal class WatchesPanel(
                 wearState = if (connected) WatchState.CONNECTED else WatchState.NOT_CONNECTED
                 wearErrorMessage = null
             }.onFailure { error ->
-                wearErrorMessage = error.message?.takeIf(String::isNotBlank)
-                    ?: context.getString(R.string.watches_check_failed)
+                Log.w(TAG, "Could not check the Wear OS companion", error)
+                val unavailable = (error as? ApiException)?.statusCode in setOf(
+                    ConnectionResult.API_UNAVAILABLE, CommonStatusCodes.API_NOT_CONNECTED,
+                ) ||
+                    error.message.orEmpty().contains("Wearable.API is not available", ignoreCase = true)
+                if (unavailable) wearState = WatchState.NOT_CONNECTED
+                wearErrorMessage = context.getString(
+                    if (unavailable) R.string.watches_wear_unavailable else R.string.watches_check_failed,
+                )
             }
             renderRows()
         }
@@ -274,8 +284,8 @@ internal class WatchesPanel(
                 garminState = if (connected) WatchState.CONNECTED else WatchState.NOT_CONNECTED
                 garminErrorMessage = null
             }.onFailure { error ->
-                garminErrorMessage = error.message?.takeIf(String::isNotBlank)
-                    ?: context.getString(R.string.watches_check_failed)
+                Log.w(TAG, "Could not check the Garmin companion", error)
+                garminErrorMessage = context.getString(R.string.watches_check_failed)
             }
             renderRows()
         }

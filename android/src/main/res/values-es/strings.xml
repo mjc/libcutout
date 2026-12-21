@@ -224,4 +224,5 @@
     <string name="watches_allow_notifications">Ajustes de notificaciones</string>
     <string name="watches_open_garmin_connect">Abrir Garmin Connect</string>
     <string name="watches_retry_check">Reintentar</string>
+    <string name="watches_wear_unavailable">Wear OS no está disponible en este teléfono</string>
 </resources>

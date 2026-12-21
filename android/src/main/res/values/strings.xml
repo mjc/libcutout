@@ -228,4 +228,5 @@
     <string name="watches_open_garmin_connect">Open Garmin Connect</string>
     <string name="watches_retry_check">Retry</string>
     <string name="ride_display_additional_settings">More display settings</string>
+    <string name="watches_wear_unavailable">Wear OS isn’t available on this phone</string>
 </resources>

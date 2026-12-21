@@ -25,6 +25,7 @@ import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.MobileChargeEstimateUnavailableReasonDto
 import uniffi.cutout_mobile_ffi.MobileChargeEstimatePhaseDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.RideOperatingState
 
 /** Exercises charge sampling and the dashboard using Rust replay telemetry only. */
@@ -141,6 +142,23 @@ open class ChargeEstimateRuntimeTest {
                     check(hasText(dashboard, "≈$percent")) { "The dashboard did not replace the battery estimate" }
                 }
             }
+        }
+    }
+
+    @Test
+    fun retainedConnectionTokenCannotKeepAnOfflineChargeEstimateAlive() {
+        val replay = productionReplayPresentation()
+        val session = checkNotNull(replay.session)
+        ChargeEstimateRuntime().use { runtime ->
+            val connected = session.copy(connection = session.connection.copy(
+                readiness = MobileConnectionReadinessDto.VERIFIED,
+                transport = MobileConnectionTransportStateDto.CONNECTED,
+            ))
+            checkNotNull(runtime.observe(connected, replay.settings, replay.telemetry))
+            val offline = connected.copy(connection = connected.connection.copy(
+                transport = MobileConnectionTransportStateDto.DISCONNECTED,
+            ))
+            check(runtime.observe(offline, replay.settings, replay.telemetry) == null)
         }
     }
 

@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -23,7 +22,7 @@ import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
 /** Publishes only Rust-owned presentation values and Rust-approved alarm events to paired watches. */
-class WearablePhoneBridge(context: Context, private val app: CutoutApplication) : DataClient.OnDataChangedListener {
+class WearablePhoneBridge(context: Context, private val app: CutoutApplication) {
     private val context = context.applicationContext
     private val dataClient = Wearable.getDataClient(context)
     // Rust allocates request IDs monotonically within one phone process.
@@ -45,8 +44,8 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     )
 
     fun start() {
+        if (closed) return
         garmin.start()
-        dataClient.addListener(this)
         ensureSessionState()
         publish(app.bluetooth.latestPresentation)
     }
@@ -60,13 +59,11 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     }
 
     fun close() {
+        if (closed) return
         closed = true
-        dataClient.removeListener(this)
         observers.forEach(AutoCloseable::close)
         garmin.close()
     }
-
-    override fun onDataChanged(events: com.google.android.gms.wearable.DataEventBuffer) = Unit
 
     private fun resolveSessionState(): CutoutSessionStateHandle? {
         sessionState?.let { return it }

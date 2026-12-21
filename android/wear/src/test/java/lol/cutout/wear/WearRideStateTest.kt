@@ -29,4 +29,21 @@ class WearRideStateTest {
         assertEquals(0L, ride.copy(connected = false).remainingLifetimeMs(10_500L, 4_500L))
         assertEquals(0L, ride.copy(stale = true).remainingLifetimeMs(10_500L, 4_500L))
     }
+    @Test fun monotonicDeadlineExpiresEvenWhenWallClockMovesBack() {
+        val pinned = ride.copy(validUntilElapsedMs = 4_600L)
+        assertEquals(100L, pinned.remainingLifetimeMs(1L, 4_500L))
+        assertEquals(0L, pinned.remainingLifetimeMs(1L, 4_600L))
+        assertEquals(0L, pinned.remainingLifetimeMs(1L, 3_999L))
+        assertEquals(0L, pinned.remainingLifetimeMs(1L, 6_000L))
+    }
+
+    @Test fun missingSpeedUnitIsNeverInventedAndMeasuredZeroRemainsVisible() {
+        assertEquals("--", ride.speedText())
+        assertEquals("", ride.speedUnit())
+        val zero = ride.copy(speedMmPerSecond = 0, speedDisplayText = "0")
+        assertEquals("0", zero.speedText())
+        assertEquals("", zero.speedUnit())
+        assertEquals("km/h", zero.copy(speedDisplayUnit = "km/h").speedUnit())
+    }
+
 }
