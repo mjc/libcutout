@@ -224,10 +224,16 @@ struct HorizonFootpadRidgeOverlay: View {
     let now: MonotonicMilliseconds?
     var scene: MobileHorizonScenePreferencesDto = .init(season: .summer, skyTime: .sunset)
     var isStale: Bool = false
+    var operatingLabel: MobileHorizonOperatingLabelDto? = nil
     var padGlowEngaged: Bool = false
 
-    private func projection(at nowMs: MonotonicMilliseconds) -> MobileHorizonFootpadRidgeDto {
-        let effectiveTelemetry = isStale ? nil : telemetry
+    // Only a verified link can report newer contact or ADC samples after the
+    // aggregate expires. Let the Rust projection age those channels separately.
+    private var effectiveTelemetry: TelemetrySnapshot? {
+        !isStale || operatingLabel == .dataStale ? telemetry : nil
+    }
+
+    func projection(at nowMs: MonotonicMilliseconds) -> MobileHorizonFootpadRidgeDto {
         return mobileProjectHorizonFootpadRidgeTimed(
             input: MobileHorizonFootpadRidgeInputDto(
                 vehicleKind: vehicleKind,
@@ -246,7 +252,6 @@ struct HorizonFootpadRidgeOverlay: View {
         if state.mode == .hidden {
             EmptyView()
         } else {
-            let effectiveTelemetry = isStale ? nil : telemetry
             let footpad = effectiveTelemetry?.footpad
             let leftChannelAvailable = HorizonFootpadRidgeGeometry.hasQualifiedChannel(
                 value: footpad?.adc1Milliunits,

@@ -85,6 +85,30 @@ final class RideHorizonParityTests: XCTestCase {
         }
     }
 
+    func testFreshPadChannelsSurviveAggregateExpiryAndClearOnLinkLoss() {
+        let now = MonotonicMilliseconds(10_000)
+        let old = MonotonicMilliseconds(5_000)
+        let sample = TelemetrySnapshot(
+            at: old,
+            footpad: FootpadTelemetry(
+                state: 3, contactState: .both, adc1Milliunits: 3_100, adc2Milliunits: 3_000,
+                adc1ScaleMaxMilliunits: 3_300, adc2ScaleMaxMilliunits: 3_300),
+            footpadContactObservedAt: now, footpadAdc1ObservedAt: now, footpadAdc2ObservedAt: old)
+        var overlay = HorizonFootpadRidgeOverlay(
+            vehicleKind: .onewheel, telemetry: sample, now: now, isStale: true, operatingLabel: .dataStale)
+        let partial = overlay.projection(at: now)
+        XCTAssertEqual(partial.mode, .analog)
+        XCTAssertEqual(partial.contactSummary, .bothActive)
+        XCTAssertGreaterThan(partial.leftGlowPermille, 0)
+        XCTAssertEqual(partial.rightGlowPermille, 0)
+        for label in [MobileHorizonOperatingLabelDto.signalLost, .reconnecting, .waitingForData] {
+            overlay.operatingLabel = label
+            let missing = overlay.projection(at: now)
+            XCTAssertEqual(missing.mode, .unavailable)
+            XCTAssertEqual(missing.contactSummary, .unavailable)
+        }
+    }
+
     func testFootpadChannelQualificationAllowsValidZeroAndRejectsStaleOrUntrustedScale() {
         let now = MonotonicMilliseconds(5_000)
         XCTAssertTrue(
