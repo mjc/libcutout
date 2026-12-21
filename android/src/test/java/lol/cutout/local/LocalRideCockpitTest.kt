@@ -440,6 +440,7 @@ class LocalRideCockpitTest {
             val warning = tagged<View>(ride, "ride.cockpit.warning")
             assertEquals(View.GONE, warning.visibility)
             val cruiseTrip = tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString()
+            val cruiseUnit = tagged<TextView>(ride, "ride.horizon.metric.trip.unit").text.toString()
             assertFalse(cruiseTrip == context.getString(R.string.unavailable))
 
             // 2. Push / Low headroom (26% headroom <= 20% + 12%, above alarm and before ReduceAcceleration at 25%): amber Low headroom band
@@ -461,9 +462,12 @@ class LocalRideCockpitTest {
                 it.copy(telemetry = checkNotNull(it.telemetry).copy(atMs = oldTs, speedObservedAtMs = oldTs))
             })
             layoutView(ride, 1080, 2200)
-            assertEquals(View.VISIBLE, warning.visibility)
-            assertTrue(hasText(warning, context.getString(R.string.ride_cockpit_telemetry_lost)))
-            assertEquals(cruiseTrip, tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
+            assertEquals(View.GONE, warning.visibility)
+            val staleHero = tagged<TextView>(ride, "ride.hero.speed.state")
+            assertEquals(View.VISIBLE, staleHero.visibility)
+            assertEquals("Data stale", staleHero.text.toString())
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
+            assertEquals("$cruiseTrip $cruiseUnit", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
             val unavailable = context.getString(R.string.unavailable)
             assertEquals(unavailable, tagged<TextView>(ride, "ride.horizon.metric.power").text.toString())
             assertEquals("—", tagged<TextView>(ride, "ride.horizon.metric.efficiency").text.toString())
@@ -535,16 +539,18 @@ class LocalRideCockpitTest {
             check(speed.text.toString() == context.getString(R.string.unavailable)) {
                 "Stale telemetry did not clear speed readout, got ${speed.text}"
             }
-            val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
             val warning = tagged<View>(ride, "ride.cockpit.warning")
-            assertEquals(View.VISIBLE, warning.visibility)
-            assertTrue(hasText(warning, lostText))
-            assertEquals("2.0", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
+            assertEquals(View.GONE, warning.visibility)
+            val staleHero = tagged<TextView>(ride, "ride.hero.speed.state")
+            assertEquals(View.VISIBLE, staleHero.visibility)
+            assertEquals("Data stale", staleHero.text.toString())
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
+            assertEquals("2.0 mi", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
             ride.applyDisplayPreferences(
                 mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE).copy(useMetricUnits = true),
             )
-            assertEquals("3.2", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
-            assertEquals("km", tagged<TextView>(ride, "ride.horizon.metric.trip.unit").text.toString())
+            assertEquals("3.2 km", tagged<TextView>(ride, "ride.horizon.metric.trip").text.toString())
+            assertEquals(View.GONE, tagged<TextView>(ride, "ride.horizon.metric.trip.unit").visibility)
             assertEquals(context.getString(R.string.unavailable), speed.text.toString())
         } finally {
             controller.pause().stop().destroy()
@@ -1092,7 +1098,6 @@ class LocalRideCockpitTest {
             ride.renderPhoneSpeed(locState.currentReadbackAt(tAfter))
             layoutView(ride, 1080, 2200)
 
-            val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
             val footpadUnavailable = context.getString(R.string.ride_footpad_contact_unavailable)
             val currentSpeed = tagged<TextView>(ride, "ride.hero.speed")
             val currentBatteryCard = tagged<View>(ride, "ride.readings.open")
@@ -1105,9 +1110,11 @@ class LocalRideCockpitTest {
                 "Expected cleared speed after staleness timer, got ${currentSpeed.text}"
             }
             val warningBanner = tagged<View>(ride, "ride.cockpit.warning")
-            check(warningBanner.visibility == View.VISIBLE && hasText(warningBanner, lostText)) {
-                "Expected Telemetry lost warning banner"
-            }
+            assertEquals(View.GONE, warningBanner.visibility)
+            val staleHero = tagged<TextView>(ride, "ride.hero.speed.state")
+            assertEquals(View.VISIBLE, staleHero.visibility)
+            assertEquals("Data stale", staleHero.text.toString())
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
             assertFalse("Stale battery card retained old battery reading", hasText(currentBatteryCard, "78%"))
             assertTrue("Stale battery card should show unavailable", hasText(currentBatteryCard, unavailable))
             check(currentFootpad.text.toString() == footpadUnavailable) {
@@ -1207,14 +1214,13 @@ class LocalRideCockpitTest {
 
             ShadowLooper.idleMainLooper(2_100, TimeUnit.MILLISECONDS)
             layoutView(ride, 1080, 2200)
-            val lostText = context.getString(R.string.ride_cockpit_telemetry_lost)
             val staleWarningBanner = tagged<View>(ride, "ride.cockpit.warning")
-            check(staleWarningBanner.visibility == View.VISIBLE && hasText(staleWarningBanner, lostText)) {
-                "Large-text warning banner did not announce Telemetry lost when stale"
-            }
-            check(staleWarningBanner.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE) {
-                "Accessible warning banner lacked ACCESSIBILITY_LIVE_REGION_ASSERTIVE"
-            }
+            assertEquals(View.GONE, staleWarningBanner.visibility)
+            val staleHero = tagged<TextView>(ride, "ride.hero.speed.state")
+            assertEquals(View.VISIBLE, staleHero.visibility)
+            assertEquals("Data stale", staleHero.text.toString())
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
+            assertEquals(context.getString(R.string.unavailable), tagged<TextView>(ride, "ride.hero.speed").text.toString())
             assertTrue(tagged<View>(ride, "ride.hero.speed").width > 0)
             assertTrue(tagged<View>(ride, "ride.readings.open").width > 0)
         } finally {

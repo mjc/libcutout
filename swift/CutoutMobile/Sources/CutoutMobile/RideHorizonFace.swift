@@ -1083,8 +1083,35 @@ struct HorizonPortraitLayout: Sendable {
         case stacked
     }
 
+    static let referenceWidth: CGFloat = 390
     static let referenceContentHeight: CGFloat = 722
     static let referenceScenicHeight: CGFloat = 470
+    static let referenceLowerHeight: CGFloat = 252
+    static let balanceSummaryX: [CGFloat] = [53, 143, 239, 332]
+    static let driveSummaryX: [CGFloat] = [24, 141, 366]
+
+    struct PortraitMetrics: Sendable {
+        let width: CGFloat
+        let scenicHeight: CGFloat
+        let lowerHeight: CGFloat
+        let widthScale: CGFloat
+        let scenicScaleY: CGFloat
+        let lowerScaleY: CGFloat
+        let heroScale: CGFloat
+        let lowerFontScale: CGFloat
+
+        func x(_ referenceX: CGFloat) -> CGFloat {
+            referenceX * widthScale
+        }
+
+        func scenicY(_ referenceY: CGFloat) -> CGFloat {
+            referenceY * scenicScaleY
+        }
+
+        func lowerY(_ referenceSvgY: CGFloat) -> CGFloat {
+            (referenceSvgY - HorizonPortraitLayout.referenceScenicHeight) * lowerScaleY
+        }
+    }
 
     let compact: Bool
     let scale: CGFloat
@@ -1102,6 +1129,26 @@ struct HorizonPortraitLayout: Sendable {
             ? (Self.referenceContentHeight - visibleHeight) * 0.36
             : 0
         scenicHeight = (Self.referenceScenicHeight * scale - summaryClearance).rounded()
+    }
+
+    func portraitMetrics(width: CGFloat, visibleHeight: CGFloat) -> PortraitMetrics {
+        let safeWidth = max(1, width)
+        let lowerHeight = max(0, visibleHeight - scenicHeight)
+        let widthScale = safeWidth / Self.referenceWidth
+        let scenicScaleY = scenicHeight / Self.referenceScenicHeight
+        let lowerScaleY = min(1.0, max(0.52, lowerHeight / Self.referenceLowerHeight))
+        let heroScale = min(widthScale, scenicScaleY)
+        let lowerFontScale = min(widthScale, lowerScaleY)
+        return PortraitMetrics(
+            width: safeWidth,
+            scenicHeight: scenicHeight,
+            lowerHeight: lowerHeight,
+            widthScale: widthScale,
+            scenicScaleY: scenicScaleY,
+            lowerScaleY: lowerScaleY,
+            heroScale: heroScale,
+            lowerFontScale: lowerFontScale
+        )
     }
 
     static func summaryMetricColumnCount(for dynamicTypeSize: DynamicTypeSize) -> Int {
@@ -1932,8 +1979,8 @@ public enum RideHorizonVisualAlert: Equatable, Sendable {
 
     var edgeColor: Color? {
         switch self {
-        case .caution: RideHorizonTheme.amber
-        case .alarm: RideHorizonTheme.coral
+        case .caution: Color(red: 1, green: 0xc0 / 255.0, blue: 0x63 / 255.0)
+        case .alarm: Color(red: 1, green: 0x77 / 255.0, blue: 0x6d / 255.0)
         case .none, .stale: nil
         }
     }
@@ -2001,13 +2048,11 @@ struct RideHorizonWarningWashOverlay: View {
 
     var body: some View {
         if let tint = alert.washTint {
-            GeometryReader { proxy in
-                let w = max(1, proxy.size.width)
-                let h = max(1, proxy.size.height)
-                let xInner = min(0.08, 32.0 / w)
-                let xOuter = min(0.24, 96.0 / w)
-                let yInner = min(0.05, 36.0 / h)
-                let yOuter = min(0.14, 112.0 / h)
+            GeometryReader { _ in
+                let xInner = 0.08
+                let xOuter = 0.24
+                let yInner = 0.05
+                let yOuter = 0.17
                 let edgeAlpha = alert.edgeGlowOpacity
                 let bottomInnerAlpha = includeBottomFade ? 0.10 : 0.0
                 let bottomEdgeAlpha = includeBottomFade ? edgeAlpha : 0.0
@@ -2163,15 +2208,15 @@ enum RideHorizonStatusState: Equatable {
         case .caution:
             (
                 pevLocalizedText("ride.cockpit.horizon.low_headroom"),
-                RideHorizonTheme.amber,
+                RideHorizonVisualAlert.caution.edgeColor ?? RideHorizonTheme.amber,
                 "ride.cockpit.caution"
             )
         case .alarm(let title):
-            (title, RideHorizonTheme.coral, "ride.cockpit.warning")
+            (title, RideHorizonVisualAlert.alarm.edgeColor ?? RideHorizonTheme.coral, "ride.cockpit.warning")
         case .stale:
             (
                 pevLocalizedText("ride.cockpit.telemetry_lost"),
-                RideHorizonTheme.stalePlate,
+                Color(red: 0x19 / 255.0, green: 0x15 / 255.0, blue: 0x24 / 255.0).opacity(0.88),
                 "ride.cockpit.stale"
             )
         case .unavailable:
@@ -2187,23 +2232,21 @@ struct RideHorizonStatusBanner: View {
     let compact: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font((compact ? Font.caption : Font.subheadline).weight(.bold))
-                .foregroundStyle(RideHorizonTheme.bannerInk)
-                .accessibilityHidden(true)
-            Text(text)
-                .font((compact ? Font.caption : Font.subheadline).weight(.bold))
-                .foregroundStyle(RideHorizonTheme.bannerInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, compact ? 6 : 8)
-        .background(fill, in: Capsule())
-        .frame(maxWidth: .infinity, alignment: .center)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
+        Text(text)
+            .font((compact ? Font.caption : Font.body).weight(.semibold))
+            .foregroundStyle(
+                fill == Color(red: 0x19 / 255.0, green: 0x15 / 255.0, blue: 0x24 / 255.0).opacity(0.88)
+                    ? RideHorizonTheme.ink
+                    : Color(red: 0x24 / 255.0, green: 0x15 / 255.0, blue: 0x20 / 255.0)
+            )
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, 21)
+            .frame(minWidth: 122, minHeight: 34)
+            .background(fill, in: Capsule())
+            .frame(maxWidth: .infinity, alignment: .center)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
     }
 }
 
@@ -2329,21 +2372,36 @@ private struct HorizonPowerFlowInstrument: View {
     let labelRowHeight: CGFloat
     let valueRowHeight: CGFloat
 
+    var portraitMetrics: HorizonPortraitLayout.PortraitMetrics? = nil
+
     private static let ivory = Color(red: 1.0, green: 0xF6 / 255.0, blue: 0xEC / 255.0)
     private static let muted = Color(red: 0xC4 / 255.0, green: 0xBC / 255.0, blue: 0xCF / 255.0)
     private static let peach = Color(red: 1.0, green: 0xAC / 255.0, blue: 0x76 / 255.0)
     private static let aqua = Color(red: 0x69 / 255.0, green: 0xE7 / 255.0, blue: 0xD0 / 255.0)
     private static let trackBase = Color(red: 0x40 / 255.0, green: 0x39 / 255.0, blue: 0x4C / 255.0)
 
+    private static func easeInOut(_ progress: Double) -> Double {
+        let x = min(1, max(0, progress))
+        var lower = 0.0
+        var upper = 1.0
+        for _ in 0..<16 {
+            let t = (lower + upper) / 2
+            let curveX = 1.26 * (1 - t) * (1 - t) * t + 1.74 * (1 - t) * t * t + t * t * t
+            if curveX < x { lower = t } else { upper = t }
+        }
+        let t = (lower + upper) / 2
+        return 3 * (1 - t) * t * t + t * t * t
+    }
+
     private var activeColor: Color {
         switch projection.state {
-        case .draw:
+        case .draw, .idle:
             guard let mw = projection.powerMilliwatts, mw != 0 else { return Self.ivory }
             return Self.peach
         case .regen:
             guard let mw = projection.powerMilliwatts, mw != 0 else { return Self.ivory }
             return Self.aqua
-        case .coasting, .idle, .charging, .stoppedZero, .unknownDirection, .unavailable:
+        case .coasting, .charging, .stoppedZero, .unknownDirection, .unavailable:
             return Self.ivory
         }
     }
@@ -2375,7 +2433,7 @@ private struct HorizonPowerFlowInstrument: View {
     }
 
     private var showsStatusCaptionInsteadOfTrack: Bool {
-        projection.state == .unavailable || projection.state == .charging
+        projection.state == .unavailable || projection.state == .unknownDirection || projection.state == .charging
     }
 
     private var usesLargeTextReflow: Bool {
@@ -2407,7 +2465,11 @@ private struct HorizonPowerFlowInstrument: View {
             ? numberText
             : Text("\(numberText)\(unitText)")
 
-        VStack(alignment: .leading, spacing: compact ? 3 : 4) {
+        let instrumentLayout =
+            portraitMetrics.map {
+                AnyLayout(HorizonPowerFlowReferenceLayout(metrics: $0))
+            } ?? AnyLayout(VStackLayout(alignment: .leading, spacing: compact ? 3 : 4))
+        instrumentLayout {
             Text(title)
                 .font(.system(size: labelSize, weight: .semibold))
                 .tracking(-0.3)
@@ -2470,7 +2532,9 @@ private struct HorizonPowerFlowInstrument: View {
                         let maxHalf = max(0, center - 2)
                         let fraction = min(1.0, Double(projection.normalizedMagnitudePermille) / 1_000.0)
                         let amount = maxHalf * CGFloat(fraction)
-                        let isFlowing = (projection.state == .draw || projection.state == .regen) && amount > 0.5
+                        let isFlowing =
+                            (projection.state == .draw || projection.state == .regen || projection.state == .idle)
+                            && amount > 0
                         let tint = projection.state == .regen ? Self.aqua : Self.peach
                         let direction: CGFloat = projection.state == .regen ? -1 : 1
                         let endX = center + direction * amount
@@ -2490,8 +2554,11 @@ private struct HorizonPowerFlowInstrument: View {
                                     let phase =
                                         timeline.date.timeIntervalSinceReferenceDate
                                         .truncatingRemainder(dividingBy: 1.7) / 1.7
-                                    let pulseScale = 0.05 + 0.95 * CGFloat(phase)
-                                    let pulseOpacity = phase < 0.30 ? phase / 0.30 : (1.0 - phase) / 0.70
+                                    let pulseScale = 0.05 + 0.95 * CGFloat(Self.easeInOut(phase))
+                                    let pulseOpacity =
+                                        phase < 0.30
+                                        ? Self.easeInOut(phase / 0.30)
+                                        : 1 - Self.easeInOut((phase - 0.30) / 0.70)
                                     let pulseWidth = max(2, amount * pulseScale)
                                     Capsule()
                                         .fill(Self.ivory.opacity(pulseOpacity))
@@ -2740,7 +2807,7 @@ private struct HorizonFootpadRidgeOverlay: View {
                         let leftCenter = CGPoint(x: 35 * scaleX, y: 436 * scaleY + verticalOffset)
                         let rightCenter = CGPoint(x: 355 * scaleX, y: 436 * scaleY + verticalOffset)
                         let radius = 16 * scaleX
-                        let cream = palette.ink
+                        let cream = Color(red: 1, green: 0xf6 / 255.0, blue: 0xec / 255.0)
                         let leftTitle = unknownContact ? "?" : "L"
                         let rightTitle = unknownContact ? "?" : "R"
                         for (title, center, active) in [
@@ -2781,7 +2848,8 @@ private struct HorizonFootpadRidgeOverlay: View {
                             .font(.system(size: 16 * scaleX, weight: .semibold))
                             .foregroundColor(Color(red: 0x15 / 255, green: 0x12 / 255, blue: 0x20 / 255))
                         for offset in [
-                            CGPoint(x: -1, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 0, y: -1), CGPoint(x: 0, y: 1),
+                            CGPoint(x: -2.5 * scaleX, y: 0), CGPoint(x: 2.5 * scaleX, y: 0),
+                            CGPoint(x: 0, y: -2.5 * scaleY), CGPoint(x: 0, y: 2.5 * scaleY),
                         ] {
                             context.draw(
                                 outline,
@@ -3293,6 +3361,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
     }
 
+    private var isChargePanelActive: Bool {
+        rideMode != .unavailable && operatingProjection?.usesChargePanel == true && !commonStale
+    }
+
     @ViewBuilder
     private func portraitBody(
         visibleHeight: CGFloat,
@@ -3301,40 +3373,50 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
     ) -> some View {
         let layout = HorizonPortraitLayout(visibleHeight: visibleHeight, dynamicTypeSize: dynamicTypeSize)
         let compact = layout.compact
-        let scenicHeight = layout.scenicHeight
+        let metrics = layout.portraitMetrics(width: width, visibleHeight: visibleHeight)
         let speedPointSize: CGFloat =
             dynamicTypeSize.isAccessibilitySize
             ? 56
-            : (compact ? min(116, width * 0.30) : min(132, max(116, width * 0.335)))
+            : (139 * metrics.heroScale)
 
         let content = VStack(spacing: 0) {
             scenicHeaderSection(
-                scenicHeight: scenicHeight,
+                scenicHeight: metrics.scenicHeight,
                 speedPointSize: speedPointSize,
                 compact: compact,
                 includesTopBar: true,
-                topSafeAreaInset: topSafeAreaInset
+                topSafeAreaInset: topSafeAreaInset,
+                portraitMetrics: layout.usesLargeTextReflow || metrics.scenicHeight < 290 ? nil : metrics
             )
 
-            VStack(alignment: .leading, spacing: 0) {
-                primaryInstrumentPair(compact: compact)
+            if layout.usesLargeTextReflow {
+                VStack(alignment: .leading, spacing: 0) {
+                    primaryInstrumentPair(compact: compact)
 
-                Rectangle()
-                    .fill(Self.horizonHairline)
-                    .frame(height: 1)
-                    .accessibilityHidden(true)
-                    .padding(.top, compact ? 10 : 20)
+                    Rectangle()
+                        .fill(Self.horizonHairline)
+                        .frame(height: 1)
+                        .accessibilityHidden(true)
+                        .padding(.top, compact ? 10 : 20)
 
-                secondaryMetricsRow(compact: compact)
-                    .padding(.top, compact ? 10 : 16)
+                    secondaryMetricsRow(compact: compact)
+                        .padding(.top, compact ? 10 : 16)
+
+                    if hasFooter {
+                        footer
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, compact ? 8 : 14)
+                .padding(.bottom, compact ? 8 : 10)
+            } else {
+                portraitLowerPanel(metrics: metrics, compact: compact)
 
                 if hasFooter {
                     footer
+                        .padding(.horizontal, metrics.x(24))
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, compact ? 8 : 14)
-            .padding(.bottom, compact ? 8 : 10)
         }
         .frame(width: width, alignment: .top)
 
@@ -3402,11 +3484,17 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         speedPointSize: CGFloat,
         compact: Bool,
         includesTopBar: Bool,
-        topSafeAreaInset: CGFloat = 0
+        topSafeAreaInset: CGFloat = 0,
+        portraitMetrics: HorizonPortraitLayout.PortraitMetrics? = nil
     ) -> some View {
         let bannerTop = (scenicHeight * (244.0 / 470.0)).rounded()
         let activeChargingHero = (operatingProjection?.usesChargeHero ?? isCharging) && !commonStale
         let isMoving = operatingProjection?.isMoving ?? (!isCharging && (speedMmPerS ?? 0) > 0)
+        let badgeScale = portraitMetrics?.heroScale ?? 1.0
+        let badgeMinHeight: CGFloat = portraitMetrics.map { max(26, 34 * $0.scenicScaleY) } ?? (compact ? 30 : 34)
+        let badgeMinWidth: CGFloat = portraitMetrics.map { 122 * $0.widthScale } ?? (compact ? 104 : 122)
+        let badgeMaxWidth: CGFloat =
+            portraitMetrics.map { min(358 * $0.widthScale, max(122, $0.width - 32)) } ?? 358
         return ZStack(alignment: .top) {
             HorizonFootpadRidgeOverlay(
                 vehicleKind: vehicleKind,
@@ -3416,24 +3504,36 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             )
             .frame(height: scenicHeight)
 
-            VStack(spacing: 0) {
+            if let portraitMetrics {
                 if includesTopBar {
                     topBar
-                        .padding(.horizontal, 16)
-                        .padding(.top, compact ? 2 : 6)
+                        .padding(.top, compact ? max(4, portraitMetrics.scenicY(15)) : portraitMetrics.scenicY(15))
                 }
-
-                Spacer(minLength: 0)
 
                 if activeChargingHero {
-                    chargingHeroReadout(compact: compact)
+                    chargingHeroReferenceReadout(metrics: portraitMetrics)
                 } else {
-                    speedHeroReadout(pointSize: speedPointSize, compact: compact)
+                    speedHeroReferenceReadout(metrics: portraitMetrics)
                 }
+            } else {
+                VStack(spacing: 0) {
+                    if includesTopBar {
+                        topBar
+                            .padding(.top, compact ? 2 : 6)
+                    }
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+
+                    if activeChargingHero {
+                        chargingHeroReadout(compact: compact)
+                    } else {
+                        speedHeroReadout(pointSize: speedPointSize, compact: compact)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .frame(height: max(120, bannerTop - (compact ? 4 : 6)), alignment: .top)
             }
-            .frame(height: max(120, bannerTop - (compact ? 4 : 6)), alignment: .top)
 
             VStack(spacing: 8) {
                 if !isOperatingMissing {
@@ -3443,16 +3543,20 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                             fill: banner.fill,
                             compact: compact
                         )
+                        .frame(maxWidth: badgeMaxWidth)
                         .accessibilityIdentifier(banner.identifier)
                     } else if restoredBannerLifecycle.isVisible {
                         Text("Signal restored")
-                            .font(.system(size: compact ? 13 : 15, weight: .semibold))
-                            .tracking(-0.2)
+                            .font(.system(size: max(12, 16 * badgeScale), weight: .semibold))
+                            .tracking(-0.3 * badgeScale)
                             .foregroundStyle(Self.horizonIvory)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: compact ? 30 : 34)
+                            .padding(.horizontal, 16 * badgeScale)
+                            .frame(minWidth: badgeMinWidth, minHeight: badgeMinHeight)
+                            .fixedSize(horizontal: true, vertical: false)
                             .background(Self.contextPillFill, in: Capsule())
+                            .frame(maxWidth: badgeMaxWidth)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .accessibilityIdentifier("ride.horizon.restored")
                     } else if rideMode != .unavailable,
                         let vehicleContext,
@@ -3460,12 +3564,14 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                         !commonStale
                     {
                         Text(vehicleContext)
-                            .font(.system(size: compact ? 14 : 16, weight: .semibold))
-                            .tracking(-0.3)
+                            .font(.system(size: max(12, 16 * badgeScale), weight: .semibold))
+                            .tracking(-0.3 * badgeScale)
                             .foregroundStyle(Self.horizonIvory)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: compact ? 30 : 34)
+                            .padding(.horizontal, 16 * badgeScale)
+                            .frame(minWidth: badgeMinWidth, minHeight: badgeMinHeight)
+                            .fixedSize(horizontal: true, vertical: false)
                             .background(Self.contextPillFill, in: Capsule())
+                            .frame(maxWidth: badgeMaxWidth)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -3482,7 +3588,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, portraitMetrics == nil ? 16 : 0)
             .padding(.top, bannerTop)
         }
         .frame(height: scenicHeight, alignment: .top)
@@ -3506,6 +3612,791 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             .frame(height: scenicHeight + topSafeAreaInset)
             .clipped()
             .offset(y: -topSafeAreaInset)
+        }
+    }
+
+    private func speedHeroReferenceReadout(metrics: HorizonPortraitLayout.PortraitMetrics) -> some View {
+        let heroInk = RideHorizonSceneColors.resolve(scenePreferences).ink
+        let statusLabel = operatingProjection.flatMap { $0.displayText.isEmpty ? nil : $0.displayText }
+        let subtitleText: String =
+            if isOperatingMissing {
+                statusLabel ?? ""
+            } else if let statusLabel {
+                "\(heroSpeed.unitText)  ·  \(statusLabel)"
+            } else {
+                heroSpeed.unitText
+            }
+        let speedValue =
+            (isOperatingMissing || heroSpeed.isUnavailableOrStale || heroSpeed.valueText == "--")
+            ? "—"
+            : heroSpeed.valueText
+        let speedSize = 139 * metrics.heroScale
+        let subtitleSize = (statusLabel == nil ? 23 : 21) * metrics.heroScale
+
+        return ZStack(alignment: .topLeading) {
+            HorizonBaselineLayout(
+                anchorX: metrics.x(190),
+                baselineY: metrics.scenicY(191),
+                horizontal: .center,
+                maxWidth: max(0, metrics.width - 24)
+            ) {
+                Text(speedValue)
+                    .font(.system(size: speedSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-9 * metrics.heroScale)
+                    .foregroundStyle(heroInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .allowsTightening(true)
+                    .contentTransition(.identity)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(195),
+                baselineY: metrics.scenicY(223),
+                horizontal: .center,
+                maxWidth: max(0, metrics.width - 32)
+            ) {
+                Text(subtitleText)
+                    .font(.system(size: subtitleSize, weight: .semibold))
+                    .tracking(-0.3 * metrics.heroScale)
+                    .foregroundStyle(heroInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .frame(width: metrics.width, height: metrics.scenicHeight, alignment: .topLeading)
+        .transaction { $0.animation = nil }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(heroSpeed.captionText)
+        .accessibilityValue(heroSpeed.accessibilityValue)
+        .accessibilityIdentifier("ride.hero.speed")
+    }
+
+    private func chargingHeroReferenceReadout(metrics: HorizonPortraitLayout.PortraitMetrics) -> some View {
+        let palette = RideHorizonSceneColors.resolve(scenePreferences, isStale: commonStale)
+        let heroInk = palette.ink
+        let arcColor =
+            palette.isDay
+            ? Color(red: 0x07 / 255.0, green: 0x59 / 255.0, blue: 0x58 / 255.0)
+            : Color(red: 0x86 / 255.0, green: 0xFF / 255.0, blue: 0xE1 / 255.0)
+        let percent = batteryPercent.map { max(0, min(100, $0)) }
+        let percentAccessibility = percent.map { "\($0)%" } ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let title = operatingProjection?.displayText ?? (percent == 100 ? "Battery full" : "Charging")
+        let baseValueSize: CGFloat = percent == 100 ? 90 : 102
+        let valueSize = baseValueSize * metrics.heroScale
+        let unitSize = (baseValueSize * 0.48).rounded() * metrics.heroScale
+        let arcScale = min(metrics.widthScale, metrics.scenicScaleY)
+        let arcTop = metrics.scenicY(188) - 123.0 * arcScale
+
+        let readoutText: Text =
+            if let percent {
+                Text(
+                    "\(Text("\(percent)").font(.system(size: valueSize, weight: .semibold)).monospacedDigit().tracking(-valueSize * 0.045))\(Text(" %").font(.system(size: unitSize, weight: .medium)).tracking(-0.2 * metrics.heroScale))"
+                )
+            } else {
+                Text(RideCockpitTelemetryFormatter.unavailablePlaceholder)
+                    .font(.system(size: valueSize, weight: .semibold))
+                    .tracking(-valueSize * 0.045)
+            }
+
+        return ZStack(alignment: .topLeading) {
+            HorizonChargingArcView(
+                percent: percent ?? 0,
+                trackColor: heroInk.opacity(0.19),
+                progressColor: arcColor
+            )
+            .frame(width: metrics.width, height: 185 * metrics.scenicScaleY)
+            .offset(y: arcTop)
+            .accessibilityHidden(true)
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(195),
+                baselineY: metrics.scenicY(181),
+                horizontal: .center,
+                maxWidth: max(0, metrics.width - 64)
+            ) {
+                readoutText
+                    .foregroundStyle(heroInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.identity)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(195),
+                baselineY: metrics.scenicY(222),
+                horizontal: .center,
+                maxWidth: max(0, metrics.width - 64)
+            ) {
+                Text(title)
+                    .font(.system(size: 23 * metrics.heroScale, weight: .semibold))
+                    .tracking(-0.3 * metrics.heroScale)
+                    .foregroundStyle(heroInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .frame(width: metrics.width, height: metrics.scenicHeight, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityValue(percentAccessibility)
+        .accessibilityIdentifier("ride.hero.speed")
+    }
+
+    private func portraitLowerPanel(metrics: HorizonPortraitLayout.PortraitMetrics, compact: Bool) -> some View {
+        let panelHeight =
+            hasFooter
+            ? min(metrics.lowerHeight, 236 * metrics.lowerScaleY)
+            : max(0, metrics.lowerHeight)
+
+        return ZStack(alignment: .topLeading) {
+            portraitPrimaryInstruments(metrics: metrics, compact: compact)
+
+            Rectangle()
+                .fill(Self.horizonHairline)
+                .frame(width: metrics.x(342), height: 1)
+                .offset(x: metrics.x(24), y: metrics.lowerY(609))
+                .accessibilityHidden(true)
+
+            portraitSummaryRow(metrics: metrics, panelHeight: panelHeight)
+        }
+        .frame(width: metrics.width, height: panelHeight, alignment: .topLeading)
+    }
+
+    private func portraitPrimaryInstruments(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        compact: Bool
+    ) -> some View {
+        let leftColumnWidth = metrics.x(190)
+        let rightColumnX = metrics.x(200)
+        let rightColumnWidth = metrics.x(190)
+        let columnHeight = max(0, metrics.lowerY(600))
+
+        return ZStack(alignment: .topLeading) {
+            Group {
+                if rideMode == .unavailable {
+                    portraitUnavailableLeadingColumn(metrics: metrics, height: columnHeight)
+                } else if isChargePanelActive {
+                    portraitChargeLeadingColumn(metrics: metrics, height: columnHeight)
+                } else if isOperatingMissing {
+                    portraitMissingLeadingColumn(metrics: metrics, height: columnHeight)
+                } else {
+                    switch rideMode {
+                    case .balance:
+                        portraitHeadroomLeadingColumn(metrics: metrics, height: columnHeight)
+                    case .drive:
+                        portraitPowerFlowLeadingColumn(metrics: metrics, compact: compact)
+                    case .unavailable:
+                        EmptyView()
+                    }
+                }
+            }
+            .frame(width: leftColumnWidth, height: columnHeight, alignment: .topLeading)
+
+            Group {
+                if isChargePanelActive && operatingProjection?.label != .chargingStopped {
+                    portraitChargeTrailingColumn(metrics: metrics, height: columnHeight)
+                } else {
+                    portraitBatteryTrailingColumn(
+                        metrics: metrics,
+                        height: columnHeight,
+                        isMissing: isOperatingMissing
+                    )
+                }
+            }
+            .frame(width: rightColumnWidth, height: columnHeight, alignment: .topLeading)
+            .offset(x: rightColumnX)
+        }
+        .frame(width: metrics.width, height: columnHeight, alignment: .topLeading)
+    }
+
+    private func portraitHeadroomLeadingColumn(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        height: CGFloat
+    ) -> some View {
+        let headroomPercentText =
+            activeHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }
+            ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let s = metrics.lowerFontScale
+        let valueSize = 51 * s
+        let content = ZStack(alignment: .topLeading) {
+            HorizonBaselineLayout(
+                anchorX: metrics.x(24),
+                baselineY: metrics.lowerY(493),
+                horizontal: .leading,
+                maxWidth: metrics.x(150)
+            ) {
+                Text(headroomLabel)
+                    .font(.system(size: 16 * s, weight: .medium))
+                    .tracking(-0.3 * s)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(23),
+                baselineY: metrics.lowerY(550),
+                horizontal: .leading,
+                maxWidth: metrics.x(152)
+            ) {
+                Text(headroomPercentText)
+                    .font(.system(size: valueSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valueSize * 0.045)
+                    .foregroundStyle(headroomState.headroomColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.identity)
+            }
+
+            RideHorizonHeadroomTrack(
+                headroomPermille: activeHeadroomPermille,
+                alarmThresholdPermille: projection.alarmThresholdPermille,
+                fillColor: headroomState.headroomColor
+            )
+            .frame(width: metrics.x(150), height: 18)
+            .offset(x: metrics.x(24), y: metrics.lowerY(577) - 9)
+        }
+        .frame(width: metrics.x(190), height: height, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .transaction { $0.animation = nil }
+
+        return Group {
+            if let onOpenReadings {
+                Button(action: onOpenReadings) {
+                    content
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(headroomLabel)
+                .accessibilityValue(headroomAccessibilityValue)
+                .accessibilityHint(pevLocalizedText("ride.readings.open"))
+                .accessibilityIdentifier(headroomAccessibilityIdentifier)
+            } else {
+                content
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(headroomLabel)
+                    .accessibilityValue(headroomAccessibilityValue)
+                    .accessibilityIdentifier(headroomAccessibilityIdentifier)
+            }
+        }
+    }
+
+    private func portraitPowerFlowLeadingColumn(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        compact: Bool
+    ) -> some View {
+        let activeCharging = (operatingProjection?.usesChargeHero ?? isCharging) && !commonStale
+        let labelRowHeight = instrumentLabelRowHeight(compact: compact)
+        let valueRowHeight = instrumentValueRowHeight(compact: compact, includesUnit: true)
+        let powerColumn = HorizonPowerFlowInstrument(
+            projection: mobileProjectHorizonPowerFlow(
+                input: powerFlowInput(activeCharging: activeCharging)
+            ),
+            isStale: commonStale,
+            compact: compact,
+            labelRowHeight: labelRowHeight,
+            valueRowHeight: valueRowHeight,
+            portraitMetrics: metrics
+        )
+        .frame(width: metrics.x(166), alignment: .leading)
+        .padding(.leading, metrics.x(24))
+        .frame(height: max(0, metrics.lowerY(600)), alignment: .topLeading)
+        .contentShape(Rectangle())
+
+        return Group {
+            if let onOpenReadings {
+                Button(action: onOpenReadings) {
+                    powerColumn
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(pevLocalizedText("ride.readings.open"))
+            } else {
+                powerColumn
+            }
+        }
+    }
+
+    private func portraitMissingLeadingColumn(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        height: CGFloat
+    ) -> some View {
+        let s = metrics.lowerFontScale
+        let valueSize = 45 * s
+        let labelText = rideMode == .balance ? headroomLabel : "Power"
+        let identifier = rideMode == .balance ? headroomAccessibilityIdentifier : "ride.horizon.power"
+        let accessibilityValue =
+            rideMode == .balance ? headroomAccessibilityValue : pevLocalizedText("metric.availability.unavailable")
+
+        let content = ZStack(alignment: .topLeading) {
+            HorizonBaselineLayout(
+                anchorX: metrics.x(24),
+                baselineY: metrics.lowerY(493),
+                horizontal: .leading,
+                maxWidth: metrics.x(150)
+            ) {
+                Text(labelText)
+                    .font(.system(size: 16 * s, weight: .medium))
+                    .tracking(-0.3 * s)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(23),
+                baselineY: metrics.lowerY(550),
+                horizontal: .leading,
+                maxWidth: metrics.x(152)
+            ) {
+                Text(RideCockpitTelemetryFormatter.unavailablePlaceholder)
+                    .font(.system(size: valueSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valueSize * 0.045)
+                    .foregroundStyle(Self.horizonIvory)
+                    .lineLimit(1)
+            }
+
+            RideHorizonBatteryTrack(batteryPercent: nil)
+                .frame(width: metrics.x(150), height: 18)
+                .offset(x: metrics.x(24), y: metrics.lowerY(577) - 9)
+        }
+        .frame(width: metrics.x(190), height: height, alignment: .topLeading)
+        .contentShape(Rectangle())
+
+        return Group {
+            if let onOpenReadings {
+                Button(action: onOpenReadings) {
+                    content
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(labelText)
+                .accessibilityValue(accessibilityValue)
+                .accessibilityHint(pevLocalizedText("ride.readings.open"))
+                .accessibilityIdentifier(identifier)
+            } else {
+                content
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(labelText)
+                    .accessibilityValue(accessibilityValue)
+                    .accessibilityIdentifier(identifier)
+            }
+        }
+    }
+
+    private func portraitUnavailableLeadingColumn(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        height: CGFloat
+    ) -> some View {
+        let s = metrics.lowerFontScale
+        return ZStack(alignment: .topLeading) {
+            HorizonBaselineLayout(
+                anchorX: metrics.x(24),
+                baselineY: metrics.lowerY(493),
+                horizontal: .leading,
+                maxWidth: metrics.x(166)
+            ) {
+                Text(pevLocalizedText("ride.horizon.controls"))
+                    .font(.system(size: 16 * s, weight: .medium))
+                    .tracking(-0.3 * s)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(24),
+                baselineY: metrics.lowerY(542),
+                horizontal: .leading,
+                maxWidth: metrics.x(166)
+            ) {
+                Text(pevLocalizedText("ride.horizon.unavailable"))
+                    .font(.system(size: 24 * s, weight: .semibold))
+                    .tracking(-0.3 * s)
+                    .foregroundStyle(Self.horizonIvory)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(24),
+                baselineY: metrics.lowerY(568),
+                horizontal: .leading,
+                maxWidth: metrics.x(172)
+            ) {
+                Text(pevLocalizedText("ride.horizon.vehicle_type_not_confirmed"))
+                    .font(.system(size: 14 * s, weight: .medium))
+                    .tracking(-0.3 * s)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .frame(width: metrics.x(190), height: height, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ride.horizon.pending_vehicle")
+    }
+
+    private func portraitChargeLeadingColumn(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        height: CGFloat
+    ) -> some View {
+        let s = metrics.lowerFontScale
+        let valueSize = 47 * s
+        let unitSize = (47 * 0.48).rounded() * s
+        let activePackVoltageText = commonStale ? nil : packVoltageText
+        let voltageNumber = activePackVoltageText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let valueText: Text =
+            if activePackVoltageText != nil {
+                Text(
+                    "\(Text(voltageNumber).font(.system(size: valueSize, weight: .semibold)).monospacedDigit().tracking(-valueSize * 0.045))\(Text(" \(RideUnits.voltageUnit)").font(.system(size: unitSize, weight: .medium)).tracking(-0.2 * s))"
+                )
+            } else {
+                Text(voltageNumber)
+                    .font(.system(size: valueSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valueSize * 0.045)
+            }
+
+        return ZStack(alignment: .topLeading) {
+            HorizonBaselineLayout(
+                anchorX: metrics.x(24),
+                baselineY: metrics.lowerY(493),
+                horizontal: .leading,
+                maxWidth: metrics.x(166)
+            ) {
+                Text("Pack voltage")
+                    .font(.system(size: 16 * s, weight: .medium))
+                    .tracking(-0.3 * s)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(23),
+                baselineY: metrics.lowerY(550),
+                horizontal: .leading,
+                maxWidth: metrics.x(168)
+            ) {
+                valueText
+                    .foregroundStyle(Self.horizonIvory)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            }
+        }
+        .frame(width: metrics.x(190), height: height, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func portraitChargeTrailingColumn(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        height: CGFloat
+    ) -> some View {
+        let s = metrics.lowerFontScale
+        let valueSize = 47 * s
+        let unitSize = (47 * 0.48).rounded() * s
+        let activeChargePowerWattsText = commonStale ? nil : chargePowerWattsText
+        let parts: (value: String, unit: String?) = {
+            let text = activeChargePowerWattsText ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+            let pieces = text.split(separator: " ", maxSplits: 1).map { String($0) }
+            return (pieces.first ?? text, pieces.count > 1 ? pieces[1] : nil)
+        }()
+        let valueText: Text =
+            if let unit = parts.unit {
+                Text(
+                    "\(Text(parts.value).font(.system(size: valueSize, weight: .semibold)).monospacedDigit().tracking(-valueSize * 0.045))\(Text(" \(unit)").font(.system(size: unitSize, weight: .medium)).tracking(-0.2 * s))"
+                )
+            } else {
+                Text(parts.value)
+                    .font(.system(size: valueSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valueSize * 0.045)
+            }
+
+        return ZStack(alignment: .topLeading) {
+            HorizonBaselineLayout(
+                anchorX: metrics.x(166),
+                baselineY: metrics.lowerY(493),
+                horizontal: .trailing,
+                maxWidth: metrics.x(150)
+            ) {
+                Text("Charge power")
+                    .font(.system(size: 16 * s, weight: .medium))
+                    .tracking(-0.3 * s)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(166),
+                baselineY: metrics.lowerY(550),
+                horizontal: .trailing,
+                maxWidth: metrics.x(150)
+            ) {
+                valueText
+                    .foregroundStyle(Self.horizonIvory)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            }
+
+            if activeChargePowerWattsText == nil {
+                HorizonBaselineLayout(
+                    anchorX: metrics.x(166),
+                    baselineY: metrics.lowerY(583),
+                    horizontal: .trailing,
+                    maxWidth: metrics.x(150)
+                ) {
+                    Text("Unavailable")
+                        .font(.system(size: 14 * s, weight: .medium))
+                        .tracking(-0.3 * s)
+                        .foregroundStyle(Self.horizonMuted)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(width: metrics.x(190), height: height, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func portraitBatteryTrailingColumn(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        height: CGFloat,
+        isMissing: Bool
+    ) -> some View {
+        let s = metrics.lowerFontScale
+        let activeBattery = activeBatteryPercent
+        let batteryPercentText =
+            activeBattery.map { "\(RideUnits.percentText($0))%" }
+            ?? RideCockpitTelemetryFormatter.unavailablePlaceholder
+        let valueSize = (isMissing ? 45 : 51) * s
+        let batteryLabelText =
+            (isBatteryEstimated && activeBattery != nil)
+            ? "\(pevLocalizedText("ride.cockpit.estimated")) \(pevLocalizedText("ride.cockpit.battery.label").lowercased())"
+            : pevLocalizedText("ride.cockpit.battery.label")
+        let batteryAccessibilityValue = buildBatteryAccessibilityValue(activeBattery: activeBattery)
+
+        let content = ZStack(alignment: .topLeading) {
+            HorizonBaselineLayout(
+                anchorX: metrics.x(166),
+                baselineY: metrics.lowerY(493),
+                horizontal: .trailing,
+                maxWidth: metrics.x(150)
+            ) {
+                Text(batteryLabelText)
+                    .font(.system(size: 16 * s, weight: .medium))
+                    .tracking(-0.3 * s)
+                    .foregroundStyle(Self.horizonMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            HorizonBaselineLayout(
+                anchorX: metrics.x(166),
+                baselineY: metrics.lowerY(550),
+                horizontal: .trailing,
+                maxWidth: metrics.x(150)
+            ) {
+                Text(batteryPercentText)
+                    .font(.system(size: valueSize, weight: .semibold))
+                    .monospacedDigit()
+                    .tracking(-valueSize * 0.045)
+                    .foregroundStyle(Self.horizonIvory)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.identity)
+            }
+
+            RideHorizonBatteryTrack(batteryPercent: activeBattery)
+                .frame(width: metrics.x(150), height: 18)
+                .offset(x: metrics.x(16), y: metrics.lowerY(577) - 9)
+        }
+        .frame(width: metrics.x(190), height: height, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .transaction { $0.animation = nil }
+
+        return Group {
+            if let onOpenReadings {
+                Button(action: onOpenReadings) {
+                    content
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(pevLocalizedText("ride.cockpit.battery.label"))
+                .accessibilityValue(batteryAccessibilityValue)
+                .accessibilityHint(pevLocalizedText("ride.readings.open"))
+                .accessibilityIdentifier(batteryAccessibilityIdentifier)
+            } else {
+                content
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(pevLocalizedText("ride.cockpit.battery.label"))
+                    .accessibilityValue(batteryAccessibilityValue)
+                    .accessibilityIdentifier(batteryAccessibilityIdentifier)
+            }
+        }
+    }
+
+    private func portraitSummaryRow(
+        metrics: HorizonPortraitLayout.PortraitMetrics,
+        panelHeight: CGFloat
+    ) -> some View {
+        let summary = secondarySummary
+        let balance = summary.balance
+        let resolvedMetrics = summary.metrics
+        let s = metrics.lowerFontScale
+        let valueSize = 29 * s
+        let driveUnitSize = (29 * 0.48).rounded() * s
+        let rowTop = metrics.lowerY(610)
+        let rowHeight = max(0, panelHeight - rowTop)
+
+        let row = ZStack(alignment: .topLeading) {
+            if balance {
+                let slots: [(originX: CGFloat, width: CGFloat, anchorX: CGFloat, maxWidth: CGFloat)] = [
+                    (0, 98, HorizonPortraitLayout.balanceSummaryX[0], 84),
+                    (98, 93, HorizonPortraitLayout.balanceSummaryX[1] - 98, 86),
+                    (191, 95, HorizonPortraitLayout.balanceSummaryX[2] - 191, 88),
+                    (286, 104, HorizonPortraitLayout.balanceSummaryX[3] - 286, 84),
+                ]
+                ForEach(Array(resolvedMetrics.prefix(slots.count).enumerated()), id: \.offset) { index, metric in
+                    let slot = slots[index]
+                    let centerX = metrics.x(slot.anchorX)
+                    let maxWidth = metrics.x(slot.maxWidth)
+                    ZStack(alignment: .topLeading) {
+                        HorizonBaselineLayout(
+                            anchorX: centerX,
+                            baselineY: metrics.lowerY(638) - rowTop,
+                            horizontal: .center,
+                            maxWidth: maxWidth
+                        ) {
+                            Text(metric.label)
+                                .font(.system(size: 15 * s, weight: .medium))
+                                .tracking(-0.3 * s)
+                                .foregroundStyle(Self.horizonMuted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+
+                        HorizonBaselineLayout(
+                            anchorX: centerX,
+                            baselineY: metrics.lowerY(674) - rowTop,
+                            horizontal: .center,
+                            maxWidth: maxWidth
+                        ) {
+                            Text(metric.value)
+                                .font(.system(size: valueSize, weight: .semibold))
+                                .monospacedDigit()
+                                .tracking(-valueSize * 0.045)
+                                .foregroundStyle(Self.horizonIvory)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+
+                        if !metric.unit.isEmpty {
+                            HorizonBaselineLayout(
+                                anchorX: centerX,
+                                baselineY: metrics.lowerY(697) - rowTop,
+                                horizontal: .center,
+                                maxWidth: maxWidth
+                            ) {
+                                Text(metric.unit)
+                                    .font(.system(size: 15 * s, weight: .medium))
+                                    .tracking(-0.3 * s)
+                                    .foregroundStyle(Self.horizonMuted)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                        }
+                    }
+                    .frame(width: metrics.x(slot.width), height: rowHeight, alignment: .topLeading)
+                    .offset(x: metrics.x(slot.originX))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(metric.label)
+                    .accessibilityValue(metric.accessibilityValue)
+                    .accessibilityIdentifier("ride.horizon.metric.\(index)")
+                }
+            } else {
+                let slots:
+                    [(
+                        originX: CGFloat,
+                        width: CGFloat,
+                        anchorX: CGFloat,
+                        horizontal: HorizonPortraitLayout.ColumnAlignment,
+                        maxWidth: CGFloat
+                    )] = [
+                        (0, 136, HorizonPortraitLayout.driveSummaryX[0], .leading, 110),
+                        (136, 146, HorizonPortraitLayout.driveSummaryX[1] - 136, .leading, 144),
+                        (282, 108, HorizonPortraitLayout.driveSummaryX[2] - 282, .trailing, 110),
+                    ]
+                ForEach(Array(resolvedMetrics.prefix(slots.count).enumerated()), id: \.offset) { index, metric in
+                    let slot = slots[index]
+                    let anchorX = metrics.x(slot.anchorX)
+                    let maxWidth = metrics.x(slot.maxWidth)
+                    let numberText = Text(metric.value)
+                        .font(.system(size: valueSize, weight: .semibold))
+                        .monospacedDigit()
+                        .tracking(-valueSize * 0.045)
+                        .foregroundStyle(Self.horizonIvory)
+                    let unitText = Text(" \(metric.unit)")
+                        .font(.system(size: driveUnitSize, weight: .medium))
+                        .tracking(-0.2 * s)
+                        .foregroundStyle(Self.horizonIvory)
+                    let inlineValue: Text =
+                        metric.unit.isEmpty ? numberText : Text("\(numberText)\(unitText)")
+
+                    ZStack(alignment: .topLeading) {
+                        HorizonBaselineLayout(
+                            anchorX: anchorX,
+                            baselineY: metrics.lowerY(647) - rowTop,
+                            horizontal: slot.horizontal,
+                            maxWidth: maxWidth
+                        ) {
+                            Text(metric.label)
+                                .font(.system(size: 15 * s, weight: .medium))
+                                .tracking(-0.3 * s)
+                                .foregroundStyle(Self.horizonMuted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+
+                        HorizonBaselineLayout(
+                            anchorX: anchorX,
+                            baselineY: metrics.lowerY(687) - rowTop,
+                            horizontal: slot.horizontal,
+                            maxWidth: maxWidth
+                        ) {
+                            inlineValue
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                    }
+                    .frame(width: metrics.x(slot.width), height: rowHeight, alignment: .topLeading)
+                    .offset(x: metrics.x(slot.originX))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(metric.label)
+                    .accessibilityValue(metric.accessibilityValue)
+                    .accessibilityIdentifier("ride.horizon.metric.\(index)")
+                }
+            }
+        }
+        .frame(width: metrics.width, height: rowHeight, alignment: .topLeading)
+        .offset(y: rowTop)
+
+        return Group {
+            if let onOpenReadings {
+                row
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onOpenReadings)
+                    .accessibilityAction(named: pevLocalizedText("ride.readings.open"), onOpenReadings)
+            } else {
+                row
+            }
         }
     }
 
@@ -4093,13 +4984,11 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
             return [tripMetric]
         case .balance:
             if isOperatingMissing {
-                let unavailablePower = RideHorizonSummaryMetric(
-                    label: powerMetric.label, value: "—", unit: "", accessibilityValue: "—")
                 let unavailableEfficiency = RideHorizonSummaryMetric(
                     label: efficiencyMetric.label, value: "—", unit: "", accessibilityValue: "—")
                 let unavailableLast = RideHorizonSummaryMetric(
                     label: lastMetric.label, value: "—", unit: "", accessibilityValue: "—")
-                return [tripMetric, unavailablePower, unavailableEfficiency, unavailableLast]
+                return [tripMetric, unavailableEfficiency, unavailableLast]
             }
             return [tripMetric, powerMetric, efficiencyMetric, lastMetric]
         case .drive:
@@ -4114,9 +5003,10 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         }
     }
 
-    private func secondaryMetricsRow(compact: Bool) -> some View {
+    private var secondarySummary: (mode: MobileHorizonRideModeDto, balance: Bool, metrics: [RideHorizonSummaryMetric]) {
         let mode = rideMode
-        let balance = mode == .balance
+        let chargePanel = isChargePanelActive
+        let balance = mode == .balance && !chargePanel && !isOperatingMissing
         let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
         let efficiency = Self.resolveEfficiencyMetric(
             projection: efficiencyProjection,
@@ -4125,23 +5015,41 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         )
         let decision = rangeSlotDecision
         let range = rangeMetric(distanceUnit: distanceUnit, decision: decision)
-        let lastMetric = RideHorizonSummaryMetric.rangeSlot(
-            range: range,
-            temperature: temperatureMetric,
-            showEstimatedRange: showEstimatedRange,
-            decision: decision
-        )
+        let lastMetric =
+            (chargePanel && showEstimatedRange && !hasThermalWarning)
+            ? RideHorizonSummaryMetric(
+                label: pevLocalizedText("ride.horizon.range"),
+                value: RideCockpitTelemetryFormatter.unavailablePlaceholder,
+                unit: "",
+                accessibilityValue: pevLocalizedText("ride.horizon.unavailable")
+            )
+            : RideHorizonSummaryMetric.rangeSlot(
+                range: range,
+                temperature: temperatureMetric,
+                showEstimatedRange: showEstimatedRange,
+                decision: decision
+            )
+        let summaryMode: MobileHorizonRideModeDto =
+            (chargePanel || (isOperatingMissing && mode != .unavailable)) ? .drive : mode
         let metrics = Self.resolveSecondaryMetrics(
-            mode: mode,
+            mode: summaryMode,
             isOperatingMissing: isOperatingMissing,
             tripMetric: tripMetric,
             powerMetric: powerMetric,
             efficiencyMetric: efficiency,
             lastMetric: lastMetric
         )
+        return (summaryMode, balance, metrics)
+    }
+
+    private func secondaryMetricsRow(compact: Bool) -> some View {
+        let summary = secondarySummary
+        let summaryMode = summary.mode
+        let balance = summary.balance
+        let metrics = summary.metrics
         let alignments = metrics.indices.map { index in
             HorizonPortraitLayout.summaryMetricAlignment(
-                mode: mode,
+                mode: summaryMode,
                 index: index,
                 dynamicTypeSize: dynamicTypeSize
             )
@@ -4383,7 +5291,7 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         let unitText = Text(" \(metric.unit)")
             .font(.system(size: unitSize, weight: .medium))
             .tracking(-0.2)
-            .foregroundStyle(Self.horizonMuted)
+            .foregroundStyle(Self.horizonIvory)
         let inlineValue: Text =
             metric.unit.isEmpty
             ? numberText
@@ -4427,6 +5335,56 @@ public struct RideHorizonCockpitView<TopBar: View, Footer: View>: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(metric.label)
         .accessibilityValue(metric.accessibilityValue)
+    }
+}
+
+private struct HorizonPowerFlowReferenceLayout: Layout {
+    let metrics: HorizonPortraitLayout.PortraitMetrics
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, view) in subviews.enumerated() {
+            let dims = view.dimensions(in: ProposedViewSize(width: bounds.width, height: nil))
+            let y: CGFloat =
+                index == 0
+                ? metrics.lowerY(493) - dims[.firstTextBaseline]
+                : index == 1
+                    ? metrics.lowerY(550) - dims[.firstTextBaseline]
+                    : metrics.lowerY(577) - dims.height / 2
+            view.place(
+                at: CGPoint(x: bounds.minX - (index == 1 ? metrics.x(1) : 0), y: bounds.minY + y),
+                anchor: .topLeading, proposal: ProposedViewSize(width: dims.width, height: dims.height))
+        }
+    }
+}
+
+private struct HorizonBaselineLayout: Layout {
+    let anchorX: CGFloat
+    let baselineY: CGFloat
+    let horizontal: HorizonPortraitLayout.ColumnAlignment
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        let constrainedWidth = max(0, min(maxWidth, bounds.width))
+        let dims = subview.dimensions(in: ProposedViewSize(width: constrainedWidth, height: nil))
+        let size = CGSize(width: dims.width, height: dims.height)
+        let baseline = dims[.firstTextBaseline]
+        let x: CGFloat =
+            switch horizontal {
+            case .leading: bounds.minX + anchorX
+            case .center: bounds.minX + anchorX - size.width / 2
+            case .trailing: bounds.minX + anchorX - size.width
+            }
+        let y = bounds.minY + baselineY - baseline
+        subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
     }
 }
 
@@ -4495,15 +5453,15 @@ public struct RideHorizonTopBar: View {
     }
 
     public var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 9) {
+        HStack(spacing: 0) {
+            HStack(spacing: 12) {
                 CutoutBrandMarkShape()
                     .fill(logoColor)
-                    .frame(width: 22, height: 20)
+                    .frame(width: 27, height: 24)
                     .accessibilityHidden(true)
                 Text(title)
-                    .font(.system(size: 18, weight: .semibold))
-                    .tracking(-0.4)
+                    .font(.system(size: 19, weight: .bold))
+                    .tracking(-0.3)
                     .foregroundStyle(inkColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -4518,7 +5476,7 @@ public struct RideHorizonTopBar: View {
             if let onOpenDisplaySettings {
                 Button(action: onOpenDisplaySettings) {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.body.weight(.semibold))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(inkColor)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
@@ -4531,7 +5489,7 @@ public struct RideHorizonTopBar: View {
             if let onOpenPhoneSettings {
                 Button(action: onOpenPhoneSettings) {
                     Image(systemName: "gearshape")
-                        .font(.body.weight(.semibold))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(inkColor)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
@@ -4544,7 +5502,7 @@ public struct RideHorizonTopBar: View {
             if let onDisconnect {
                 Button(action: onDisconnect) {
                     Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundStyle(inkColor)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
@@ -4554,7 +5512,9 @@ public struct RideHorizonTopBar: View {
                 .accessibilityIdentifier("dashboard.disconnect")
             }
         }
-        .frame(minHeight: 40)
+        .padding(.leading, 23)
+        .padding(.trailing, 11)
+        .frame(minHeight: 44)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dashboard.top.navigation")
     }

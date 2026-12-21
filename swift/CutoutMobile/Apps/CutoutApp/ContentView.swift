@@ -458,10 +458,25 @@ struct ContentView: View {
 
     #if os(iOS)
         private var horizonRideTabBar: some View {
-            VStack(spacing: 0) {
+            let useRideParity = isHorizonRideTabActive
+            let inactiveInk =
+                useRideParity
+                ? Color(red: 0xC4 / 255, green: 0xBC / 255, blue: 0xCF / 255)
+                : Color(red: 0x9C / 255, green: 0x8F / 255, blue: 0xA8 / 255)
+            let activeInk =
+                useRideParity
+                ? RideHorizonSceneColors.resolve(model.horizonScenePreferences).accent
+                : RideHorizonTheme.peach
+            let dividerColor =
+                useRideParity
+                ? inactiveInk.opacity(0.25)
+                : Color(red: 0x24 / 255, green: 0x1D / 255, blue: 0x2D / 255)
+
+            return VStack(spacing: 0) {
                 Rectangle()
-                    .fill(Color(red: 0x24 / 255, green: 0x1D / 255, blue: 0x2D / 255))
+                    .fill(dividerColor)
                     .frame(height: 1)
+                    .padding(.horizontal, useRideParity ? 22 : 0)
 
                 HStack(spacing: 0) {
                     ForEach(availableTabs) { tab in
@@ -469,23 +484,11 @@ struct ContentView: View {
                         Button {
                             tabSelection.wrappedValue = tab.id
                         } label: {
-                            VStack(spacing: 5) {
-                                Image(systemName: horizonTabSystemImage(for: tab.id))
-                                    .font(.system(size: 22, weight: .regular))
-                                    .frame(height: 25)
-                                    .accessibilityHidden(true)
-                                Text(tab.title)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
-                            }
-                            .foregroundStyle(
-                                selected
-                                    ? RideHorizonTheme.peach
-                                    : Color(red: 0x9C / 255, green: 0x8F / 255, blue: 0xA8 / 255)
+                            horizonTabLabel(
+                                for: tab,
+                                useRideParity: useRideParity,
+                                tint: selected ? activeInk : inactiveInk
                             )
-                            .frame(maxWidth: .infinity, minHeight: 65)
-                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier(tab.accessibilityIdentifier)
@@ -497,17 +500,66 @@ struct ContentView: View {
                         RidePhoneSettingsGearButton {
                             _ = model.phoneDrive.requestSettingsFromRideNavigation()
                         }
-                        .foregroundStyle(RideHorizonTheme.peach)
+                        .foregroundStyle(activeInk)
                         .frame(width: 54, height: 65)
                     }
                 }
-                .padding(.horizontal, 8)
+                .padding(.leading, useRideParity ? 9.5 : 8)
+                .padding(.trailing, useRideParity ? 8.5 : 8)
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isTabBar)
             }
             .background {
                 RideHorizonTheme.canvas
                     .ignoresSafeArea(edges: .bottom)
+            }
+        }
+
+        @ViewBuilder
+        private func horizonTabLabel(
+            for tab: PevScreenTab,
+            useRideParity: Bool,
+            tint: Color
+        ) -> some View {
+            if useRideParity, let iconKind = RideHorizonTabIconKind(tab: tab.id) {
+                // Match horizon-drive.html tabs() relative to the 1pt divider centerline (y = 722):
+                // icon top at y = 741 (+18.5pt below divider bottom), label baseline at y = 784 (+61.5pt).
+                ZStack(alignment: .top) {
+                    RideHorizonTabIconShape(kind: iconKind)
+                        .stroke(
+                            tint,
+                            style: StrokeStyle(
+                                lineWidth: iconKind.strokeWidth,
+                                lineCap: .round,
+                                lineJoin: .round
+                            )
+                        )
+                        .frame(width: 24, height: 24)
+                        .padding(.top, 18.5)
+                        .accessibilityHidden(true)
+                    Text(tab.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .foregroundStyle(tint)
+                        .alignmentGuide(.top) { $0[.firstTextBaseline] - 61.5 }
+                }
+                .frame(maxWidth: .infinity, minHeight: 65, alignment: .top)
+                .contentShape(Rectangle())
+            } else {
+                VStack(spacing: 5) {
+                    Image(systemName: horizonTabSystemImage(for: tab.id))
+                        .font(.system(size: 22, weight: .regular))
+                        .frame(height: 25)
+                        .accessibilityHidden(true)
+                    Text(tab.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .foregroundStyle(tint)
+                .frame(maxWidth: .infinity, minHeight: 65)
+                .contentShape(Rectangle())
             }
         }
 
@@ -540,6 +592,117 @@ struct ContentView: View {
             case .tune: "slider.vertical.3"
             case .more: "ellipsis"
             case .camera, .lighting, .pack, .debug, .logs: tab.systemImage
+            }
+        }
+
+        private enum RideHorizonTabIconKind {
+            case ride
+            case map
+            case tune
+            case more
+
+            init?(tab: PevScreenTabID) {
+                switch tab {
+                case .ride: self = .ride
+                case .map: self = .map
+                case .tune: self = .tune
+                case .more: self = .more
+                case .devices, .camera, .lighting, .pack, .debug, .logs: return nil
+                }
+            }
+
+            var strokeWidth: CGFloat {
+                switch self {
+                case .more: 4.0
+                case .ride, .map, .tune: 1.9
+                }
+            }
+        }
+
+        /// Exact 24x24 vector outlines from `horizon-drive.html` `icons[0..3]`.
+        private struct RideHorizonTabIconShape: Shape {
+            let kind: RideHorizonTabIconKind
+
+            func path(in rect: CGRect) -> Path {
+                let scale = min(rect.width, rect.height) / 24
+                let originX = rect.midX - 12 * scale
+                let originY = rect.midY - 12 * scale
+                func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                    CGPoint(x: originX + x * scale, y: originY + y * scale)
+                }
+
+                var path = Path()
+                switch kind {
+                case .ride:
+                    // M3 18a10 10 0 1 1 18 0H3ZM12 13l5-6M5 12h1m6-7v1m6 6h1
+                    let dy = 19.0.squareRoot()
+                    let centerY = 18.0 - dy
+                    path.addArc(
+                        center: pt(12, CGFloat(centerY)),
+                        radius: 10 * scale,
+                        startAngle: .radians(atan2(dy, -9.0)),
+                        endAngle: .radians(atan2(dy, 9.0)),
+                        clockwise: false
+                    )
+                    path.addLine(to: pt(3, 18))
+                    path.closeSubpath()
+
+                    path.move(to: pt(12, 13))
+                    path.addLine(to: pt(17, 7))
+                    path.move(to: pt(5, 12))
+                    path.addLine(to: pt(6, 12))
+                    path.move(to: pt(12, 5))
+                    path.addLine(to: pt(12, 6))
+                    path.move(to: pt(18, 12))
+                    path.addLine(to: pt(19, 12))
+                case .map:
+                    // M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17m6-14v17
+                    path.move(to: pt(2, 5))
+                    path.addLine(to: pt(9, 2))
+                    path.addLine(to: pt(15, 5))
+                    path.addLine(to: pt(22, 2))
+                    path.addLine(to: pt(22, 19))
+                    path.addLine(to: pt(15, 22))
+                    path.addLine(to: pt(9, 19))
+                    path.addLine(to: pt(2, 22))
+                    path.closeSubpath()
+
+                    path.move(to: pt(9, 2))
+                    path.addLine(to: pt(9, 19))
+                    path.move(to: pt(15, 5))
+                    path.addLine(to: pt(15, 22))
+                case .tune:
+                    // M4 2v6m0 5v9M12 2v11m0 5v4M20 2v3m0 5v12M2 8h4v5H2zM10 13h4v5h-4zM18 5h4v5h-4z
+                    path.move(to: pt(4, 2))
+                    path.addLine(to: pt(4, 8))
+                    path.move(to: pt(4, 13))
+                    path.addLine(to: pt(4, 22))
+                    path.move(to: pt(12, 2))
+                    path.addLine(to: pt(12, 13))
+                    path.move(to: pt(12, 18))
+                    path.addLine(to: pt(12, 22))
+                    path.move(to: pt(20, 2))
+                    path.addLine(to: pt(20, 5))
+                    path.move(to: pt(20, 10))
+                    path.addLine(to: pt(20, 22))
+
+                    for (x, y) in [(CGFloat(2), CGFloat(8)), (10, 13), (18, 5)] {
+                        path.move(to: pt(x, y))
+                        path.addLine(to: pt(x + 4, y))
+                        path.addLine(to: pt(x + 4, y + 5))
+                        path.addLine(to: pt(x, y + 5))
+                        path.closeSubpath()
+                    }
+                case .more:
+                    // M4 12h.1m7.9 0h.1m7.9 0h.1
+                    path.move(to: pt(4, 12))
+                    path.addLine(to: pt(4.1, 12))
+                    path.move(to: pt(12, 12))
+                    path.addLine(to: pt(12.1, 12))
+                    path.move(to: pt(20, 12))
+                    path.addLine(to: pt(20.1, 12))
+                }
+                return path
             }
         }
     #endif

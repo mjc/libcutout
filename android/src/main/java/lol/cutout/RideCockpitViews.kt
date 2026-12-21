@@ -506,32 +506,27 @@ internal class HorizonBackdropDrawable(
         if (engagedChanged) {
             padGlowAnimator?.cancel()
             padGlowAnimator = null
-            if (!engaged) {
-                padGlowReveal = 1f
-            } else if (!wasEngaged) {
-                if (decorativeAnimationsAllowed()) {
-                    padGlowReveal = 0f
-                    padGlowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                        duration = 800L
-                        interpolator = PathInterpolator(0f, 0f, .58f, 1f)
-                        addUpdateListener { anim ->
-                            if (!decorativeAnimationsAllowed()) {
-                                padGlowAnimator?.cancel()
-                                padGlowAnimator = null
-                                padGlowReveal = 1f
-                                invalidateSelf()
-                                return@addUpdateListener
-                            }
+            padGlowReveal = 1f
+            if (engaged && !wasEngaged && decorativeAnimationsAllowed()) {
+                padGlowReveal = 0f
+                padGlowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 800L
+                    interpolator = PathInterpolator(0f, 0f, .58f, 1f)
+                    addUpdateListener { anim ->
+                        if (!decorativeAnimationsAllowed()) {
+                            padGlowAnimator?.cancel()
+                            padGlowAnimator = null
+                            padGlowReveal = 1f
+                        } else {
                             padGlowReveal = anim.animatedValue as Float
-                            invalidateSelf()
                         }
-                        start()
+                        invalidateSelf()
                     }
-                } else {
-                    padGlowReveal = 1f
+                    start()
                 }
             }
         }
+
         invalidateSelf()
     }
 
@@ -2411,7 +2406,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         flowAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 1_700L
             repeatCount = ValueAnimator.INFINITE
-            interpolator = PathInterpolator(0.42f, 0f, 0.58f, 1f)
+            interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener { animator ->
                 if (!isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
                     stopFlowAnimator()
@@ -2420,12 +2415,13 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
                     invalidate()
                     return@addUpdateListener
                 }
-                val progress = (animator.animatedValue as Float).coerceIn(0f, 1f)
-                flowPulseProgress = 0.05f + 0.95f * progress
+                val progress = animator.animatedFraction.coerceIn(0f, 1f)
+                val ease = PathInterpolator(0.42f, 0f, 0.58f, 1f)
+                flowPulseProgress = 0.05f + 0.95f * ease.getInterpolation(progress)
                 flowPulseOpacity = if (progress < 0.3f) {
-                    progress / 0.3f
+                    ease.getInterpolation(progress / 0.3f)
                 } else {
-                    (1f - progress) / 0.7f
+                    1f - ease.getInterpolation((progress - 0.3f) / 0.7f)
                 }.coerceIn(0f, 1f)
                 invalidate()
             }
@@ -2446,7 +2442,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
 
         val density = resources.displayMetrics.density
         val paddingTop = 2f * density
-        val paddingBottom = 4f * density
+        val paddingBottom = 0f
         val trackAreaHeight = 18f * density
         val trackTopGap = 2f * density
         val trackY = h - paddingBottom - trackAreaHeight / 2f
@@ -2517,7 +2513,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         val barH = 8f * density
         val radius = barH / 2f
         val cx = w / 2f
-        val halfSpan = (cx - radius).coerceAtLeast(1f)
+        val halfSpan = (cx - 2f * density).coerceAtLeast(1f)
         val magnitude = (projection?.normalizedMagnitudePermille?.toFloat()?.div(1000f) ?: 0f).coerceIn(0f, 1f)
         val activeFlow = state == MobileHorizonPowerFlowStateDto.DRAW ||
             state == MobileHorizonPowerFlowStateDto.REGEN ||
@@ -2580,7 +2576,7 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
         density: Float,
     ) {
         trackRect.set(0f, trackY - radius, centerX * 2f, trackY + radius)
-        railPaint.color = HorizonTokens.TRACK
+        railPaint.color = 0xFF40394C.toInt()
         canvas.drawRoundRect(trackRect, radius, radius, railPaint)
 
         val endX = when (state) {
@@ -3017,9 +3013,18 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
             textView.maxWidth = ui.dp(320)
             textView.layoutParams = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
+        minimumWidth = ui.dp((message.length * 9 + 42).coerceIn(122, 358))
+        layoutParams?.let { params ->
+            params.width = minimumWidth
+            if (params is android.widget.FrameLayout.LayoutParams) {
+                params.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            }
+            params.height = ui.dp(34)
+            layoutParams = params
+        }
         background = cockpitCardDrawable(context, backgroundColor, backgroundColor, radiusDp = 17f, strokeDp = 0f)
-        glyphView.setTint(HorizonTokens.BAND_INK, backgroundColor)
-        textView.setTextColor(HorizonTokens.BAND_INK)
+        glyphView.setTint(0xFF241520.toInt(), backgroundColor)
+        textView.setTextColor(0xFF241520.toInt())
         textView.text = message
         contentDescription = message
         visibility = VISIBLE
@@ -3522,16 +3527,7 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
             val radius = 150f * scale
             val cx = w * 0.5f
             val cy = 123f * scale + 38.4057f * scale
-            val startDeg = 194.8395
-            val endDeg = 345.1605
-            val steps = 48
-            for (step in 0..steps) {
-                val t = step.toDouble() / steps
-                val rad = Math.toRadians(startDeg + (endDeg - startDeg) * t)
-                val x = cx + (radius * kotlin.math.cos(rad)).toFloat()
-                val y = cy + (radius * kotlin.math.sin(rad)).toFloat()
-                if (step == 0) arcPath.moveTo(x, y) else arcPath.lineTo(x, y)
-            }
+            arcPath.addArc(cx - radius, cy - radius, cx + radius, cy + radius, 194.8395f, 150.321f)
             arcMeasure.setPath(arcPath, false)
         }
         val length = arcMeasure.length
@@ -3550,23 +3546,36 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
         }
 
         val cx = w * 0.5f
-        val pText = percent?.let { "$it%" } ?: "—"
+        val pText = percent?.toString() ?: "—"
+        val percentUnitPaint = Paint(textPaint).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
         textPaint.color = inkColor
-        textPaint.textSize = (if (percent == 100) 86f else 98f) * scale * resources.configuration.fontScale
+        textPaint.textSize = (if (percent == 100) 90f else 102f) * scale * resources.configuration.fontScale
         textPaint.fontFeatureSettings = "tnum"
+        percentUnitPaint.textSize = kotlin.math.round((if (percent == 100) 90f else 102f) * .48f) * scale * resources.configuration.fontScale
+        val unitText = if (percent == null) "" else " %"
         val percentWidth = w * 0.88f
         val percentMetrics = textPaint.fontMetrics
         val percentHeight = (percentMetrics.descent - percentMetrics.ascent).coerceAtLeast(1f)
         val percentScale = minOf(
             1f,
-            percentWidth / textPaint.measureText(pText).coerceAtLeast(1f),
+            percentWidth / (textPaint.measureText(pText) + percentUnitPaint.measureText(unitText)).coerceAtLeast(1f),
             (118f * scale - 3f * resources.displayMetrics.density).coerceAtLeast(1f) / percentHeight,
         ).coerceAtLeast(0.01f)
         textPaint.textSize *= percentScale
-        canvas.drawText(pText, cx, 118f * scale, textPaint)
+        percentUnitPaint.textSize *= percentScale
+        percentUnitPaint.color = inkColor
+        val numberWidth = textPaint.measureText(pText)
+        val unitWidth = percentUnitPaint.measureText(unitText)
+        val left = cx - (numberWidth + unitWidth) / 2f
+        textPaint.textAlign = Paint.Align.LEFT
+        percentUnitPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(pText, left, 118f * scale, textPaint)
+        canvas.drawText(unitText, left + numberWidth, 118f * scale, percentUnitPaint)
 
         titlePaint.color = inkColor
-        val titleSize = 21f * scale * resources.configuration.fontScale
+        val titleSize = 23f * scale * resources.configuration.fontScale
         titlePaint.textSize = titleSize
         val titleWidth = w * 0.9f
         val titleMetrics = titlePaint.fontMetrics
@@ -3583,7 +3592,7 @@ internal class HorizonChargingArcView(context: Context) : View(context) {
             while (end > 0 && titlePaint.measureText(titleText.substring(0, end) + "…") > titleWidth) end--
             titleText.substring(0, end).trimEnd() + "…"
         }
-        canvas.drawText(title, cx, 154f * scale, titlePaint)
+        canvas.drawText(title, cx, 159f * scale, titlePaint)
     }
 }
 

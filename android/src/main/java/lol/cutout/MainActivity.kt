@@ -13,6 +13,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
@@ -129,6 +130,8 @@ class MainActivity : Activity() {
     private lateinit var compactPlayer: MusicCompactPlayer
     private val panels = linkedMapOf<Int, View>()
     private val navigation = linkedMapOf<Int, LinearLayout>()
+    private val navDefaultIcons = linkedMapOf<Int, Drawable>()
+    private val navHorizonIcons = linkedMapOf<Int, RideHorizonTabIcon>()
     private val navActiveTypeface: Typeface by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             Typeface.create(Typeface.SANS_SERIF, 600, false)
@@ -1718,6 +1721,7 @@ class MainActivity : Activity() {
                 if (demoController.isActive == demoActive && activeDisplayVehicle() == target) {
                     if (demoActive) ride.applyScenePreferences(saved)
                     else ride.applyScenePreferences(saved, target.deviceIdentity)
+                    updateNavigation()
                 }
             },
             onPreferencesSaved = { saved ->
@@ -2767,10 +2771,27 @@ class MainActivity : Activity() {
             rootContainer.setBackgroundColor(HorizonChromeColors.CANVAS)
         }
         bottomNavigationDivider.visibility = if (imeVisible) View.GONE else View.VISIBLE
-        bottomNavigationDivider.setBackgroundColor(0x21FFECD6)
+        bottomNavigationDivider.setBackgroundColor(
+            if (horizonChrome) RideHorizonTabIcon.DIVIDER_COLOR else 0x21FFECD6,
+        )
+        val dividerParams = bottomNavigationDivider.layoutParams as? LinearLayout.LayoutParams
+        val dividerInset = if (horizonChrome) ui.dp(RideHorizonTabIcon.DIVIDER_INSET_DP) else 0
+        if (dividerParams != null && (dividerParams.leftMargin != dividerInset || dividerParams.rightMargin != dividerInset)) {
+            dividerParams.setMargins(dividerInset, 0, dividerInset, 0)
+            bottomNavigationDivider.layoutParams = dividerParams
+        }
         val navParams = bottomNavigation.layoutParams as? LinearLayout.LayoutParams
         bottomNavigation.setBackgroundColor(0xFF121019.toInt())
-        bottomNavigation.setPadding(ui.dp(12), 0, ui.dp(12), 0)
+        if (horizonChrome) {
+            bottomNavigation.setPadding(
+                dpF(RideHorizonTabIcon.LEADING_PADDING_DP),
+                0,
+                dpF(RideHorizonTabIcon.TRAILING_PADDING_DP),
+                0,
+            )
+        } else {
+            bottomNavigation.setPadding(ui.dp(12), 0, ui.dp(12), 0)
+        }
         navParams?.setMargins(0, 0, 0, 0)
         bottomNavigation.layoutParams = navParams
 
@@ -2788,6 +2809,7 @@ class MainActivity : Activity() {
             phoneDrive.bind(target, active.phoneDrive)
         }
         val gear = rideDisplayPreview == null && page == R.string.ride && phoneDrive.hasSettings
+        val gearHeight = ui.dp(if (horizonChrome) RideHorizonTabIcon.BAR_MIN_HEIGHT_DP else 58)
         if (rideDisplayPreview != null) {
             val closeButton = ridePreviewCloseButton ?: HorizonScreenChrome.buildActionButton(
                 this,
@@ -2811,7 +2833,28 @@ class MainActivity : Activity() {
         ) {
             bottomNavigation.removeAllViews()
             items.forEach { bottomNavigation.addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
-            if (gear) bottomNavigation.addView(phoneDrive.gear, LinearLayout.LayoutParams(ui.dp(54), ui.dp(58)))
+            if (gear) bottomNavigation.addView(phoneDrive.gear, LinearLayout.LayoutParams(ui.dp(54), gearHeight))
+        } else if (gear) {
+            val gearParams = phoneDrive.gear.layoutParams
+            if (gearParams != null && gearParams.height != gearHeight) {
+                gearParams.height = gearHeight
+                phoneDrive.gear.layoutParams = gearParams
+            }
+        }
+        val activeTint = if (horizonChrome) {
+            RideHorizonTabIcon.accentFor(ride.currentScenePreferences().season)
+        } else {
+            0xFFFFAD83.toInt()
+        }
+        val inactiveTint = if (horizonChrome) {
+            RideHorizonTabIcon.INACTIVE_INK
+        } else {
+            0xFFC2B9CF.toInt()
+        }
+        if (horizonChrome) {
+            phoneDrive.gear.setColorFilter(activeTint)
+        } else {
+            phoneDrive.gear.clearColorFilter()
         }
         val selectedId = if (rideDisplayPreview != null) R.string.configuration
             else if (page == R.string.phone_alarm_title && alarmReturnPage == R.string.configuration) R.string.configuration
@@ -2821,28 +2864,85 @@ class MainActivity : Activity() {
             else if (page == R.string.ride && !connectedNavigation) R.string.devices
             else if (page == R.string.devices) R.string.devices
             else page
+        val rippleColor = if (horizonChrome) 0x18FFF5E8 else if (ui.dark) 0x22FFFFFF else 0x11000000
         navigation.forEach { (itemId, item) ->
             val selected = itemId == selectedId; item.isSelected = selected
-            val rippleColor = if (horizonChrome) 0x18FFF5E8 else if (ui.dark) 0x22FFFFFF else 0x11000000
             item.background = RippleDrawable(
                 ColorStateList.valueOf(rippleColor),
                 null,
                 null,
             )
-            val tint = if (selected) 0xFFFFAD83.toInt() else 0xFFC2B9CF.toInt()
-            (item.getChildAt(0) as ImageView).setColorFilter(tint)
-            (item.getChildAt(2) as TextView).apply {
-                setTextColor(tint)
-                typeface = if (selected) navActiveTypeface else navInactiveTypeface
+            val tint = if (selected) activeTint else inactiveTint
+            val horizonIcon = if (horizonChrome) navHorizonIcons[itemId] else null
+            val iconView = item.getChildAt(0) as ImageView
+            val spacerView = item.getChildAt(1)
+            val labelView = item.getChildAt(2) as TextView
+            if (horizonIcon != null) {
+                item.minimumHeight = ui.dp(RideHorizonTabIcon.BAR_MIN_HEIGHT_DP)
+                item.setPadding(0, dpF(RideHorizonTabIcon.ICON_TOP_BELOW_DIVIDER_DP), 0, 0)
+                if (iconView.drawable !== horizonIcon) iconView.setImageDrawable(horizonIcon)
+                val iconSize = ui.dp(RideHorizonTabIcon.ICON_SIZE_DP)
+                val iconParams = iconView.layoutParams
+                if (iconParams.width != iconSize || iconParams.height != iconSize) {
+                    iconParams.width = iconSize
+                    iconParams.height = iconSize
+                    iconView.layoutParams = iconParams
+                }
+                iconView.clearColorFilter()
+                horizonIcon.setTint(tint)
+                labelView.textSize = 13f
+                labelView.setTextColor(tint)
+                labelView.typeface = navActiveTypeface
+                labelView.includeFontPadding = false
+                // Place label baseline 19dp below the 24dp icon box (y = 784 vs divider y = 722).
+                val spacerHeight = kotlin.math.round(
+                    RideHorizonTabIcon.ICON_BOTTOM_TO_BASELINE_DP * resources.displayMetrics.density +
+                        labelView.paint.fontMetrics.ascent,
+                ).toInt().coerceAtLeast(0)
+                val spacerParams = spacerView.layoutParams
+                if (spacerParams.height != spacerHeight) {
+                    spacerParams.height = spacerHeight
+                    spacerView.layoutParams = spacerParams
+                }
+            } else {
+                item.minimumHeight = ui.dp(48)
+                item.setPadding(0, ui.dp(10), 0, 0)
+                val defaultIcon = navDefaultIcons[itemId]
+                if (defaultIcon != null && iconView.drawable !== defaultIcon) {
+                    iconView.setImageDrawable(defaultIcon)
+                }
+                val iconSize = ui.dp(22)
+                val iconParams = iconView.layoutParams
+                if (iconParams.width != iconSize || iconParams.height != iconSize) {
+                    iconParams.width = iconSize
+                    iconParams.height = iconSize
+                    iconView.layoutParams = iconParams
+                }
+                iconView.setColorFilter(tint)
+                val spacerHeight = ui.dp(3)
+                val spacerParams = spacerView.layoutParams
+                if (spacerParams.height != spacerHeight) {
+                    spacerParams.height = spacerHeight
+                    spacerView.layoutParams = spacerParams
+                }
+                labelView.textSize = 12f
+                labelView.setTextColor(tint)
+                labelView.typeface = if (selected) navActiveTypeface else navInactiveTypeface
             }
         }
     }
+    private fun dpF(value: Float): Int = kotlin.math.round(value * resources.displayMetrics.density).toInt()
     private fun navigationItem(id: Int, symbol: CutoutSymbol) = ui.column().apply {
         tag = "navigation.$id"
         gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
         minimumHeight = ui.dp(48)
         setPadding(0, ui.dp(10), 0, 0)
-        addView(ui.icon(symbol, size = 22)); addView(ui.space(3))
+        val iconView = ui.icon(symbol, size = 22)
+        navDefaultIcons[id] = iconView.drawable
+        RideHorizonTabIcon.kindForPage(id)?.let { kind ->
+            navHorizonIcons[id] = RideHorizonTabIcon(kind)
+        }
+        addView(iconView); addView(ui.space(3))
         addView(ui.text(if (id == R.string.configuration) getString(R.string.tune) else getString(id), 12f, false).apply {
             typeface = navInactiveTypeface
             setSingleLine(true); gravity = Gravity.CENTER_HORIZONTAL

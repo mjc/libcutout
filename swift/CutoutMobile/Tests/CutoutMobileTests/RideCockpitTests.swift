@@ -2105,12 +2105,16 @@ final class RideCockpitTests: XCTestCase {
             let name: String
             let size: CGSize
             let title: String
+            let statusText: String
             let vehicleKind: MobileVehicleKindDto
             let speed: String
             let speedMmPerS: UInt32?
             let context: String?
             let headroomPermille: UInt16
             let battery: Int?
+            let packVoltageMv: Int32
+            let packVoltageText: String
+            let batteryCurrent: BatteryCurrent
             let powerMw: Int64?
             let tripText: String
             let effWhPerMiTenths: UInt32?
@@ -2118,6 +2122,8 @@ final class RideCockpitTests: XCTestCase {
             let footpad: FootpadTelemetry?
             let warning: String?
             let isStale: Bool
+            let operatingState: RideOperatingState
+            let chargeMode: ChargeMode?
             let operating: MobileHorizonOperatingProjectionDto?
             let chargeWattsText: String?
         }
@@ -2127,32 +2133,37 @@ final class RideCockpitTests: XCTestCase {
             startBatteryPercent: 90, latestBatteryPercent: 78, batteryUsedPercent: 12,
             maxPowerMilliwatts: 2_840_000, maxTemperatureMillicelsius: 62_000
         )
+        // Reference scale and values match docs/mockups/ride-cockpit/horizon-drive.html (sampleMaxMv = 3300).
         let padLight = FootpadTelemetry(
-            state: 0x03, contactState: .both, adc1Milliunits: 2_250, adc2Milliunits: 2_180,
-            adc1ScaleMaxMilliunits: 4_095, adc2ScaleMaxMilliunits: 4_095
+            state: 0x03, contactState: .both, adc1Milliunits: 660, adc2Milliunits: 660,
+            adc1ScaleMaxMilliunits: 3_300, adc2ScaleMaxMilliunits: 3_300
         )
-        let padMedium = FootpadTelemetry(
+        let padRide = FootpadTelemetry(
             state: 0x03, contactState: .both, adc1Milliunits: 2_880, adc2Milliunits: 1_680,
-            adc1ScaleMaxMilliunits: 4_095, adc2ScaleMaxMilliunits: 4_095
+            adc1ScaleMaxMilliunits: 3_300, adc2ScaleMaxMilliunits: 3_300
         )
         let padFirm = FootpadTelemetry(
-            state: 0x03, contactState: .both, adc1Milliunits: 3_250, adc2Milliunits: 3_200,
-            adc1ScaleMaxMilliunits: 4_095, adc2ScaleMaxMilliunits: 4_095
+            state: 0x03, contactState: .both, adc1Milliunits: 3_130, adc2Milliunits: 3_130,
+            adc1ScaleMaxMilliunits: 3_300, adc2ScaleMaxMilliunits: 3_300
         )
         let padDigital = FootpadTelemetry(
-            state: 0x01, contactState: .left, adc1Milliunits: nil, adc2Milliunits: nil
+            state: 0x03, contactState: .both, adc1Milliunits: nil, adc2Milliunits: nil
+        )
+        let padClear = FootpadTelemetry(
+            state: 0x00, contactState: .none, adc1Milliunits: 0, adc2Milliunits: 0,
+            adc1ScaleMaxMilliunits: 3_300, adc2ScaleMaxMilliunits: 3_300
         )
 
         let chargeFullOp = mobileProjectHorizonOperatingState(
             input: MobileHorizonOperatingInputDto(
                 condition: .live,
-                vehicleKind: .electricUnicycle,
+                vehicleKind: .onewheel,
                 operatingState: .charging,
                 chargeMode: .charging,
                 speedMmPerS: 0,
                 powerMilliwatts: 0,
                 batteryPercent: 100,
-                isRefloatPackage: false,
+                isRefloatPackage: true,
                 footpadActive: false
             )
         )
@@ -2168,104 +2179,133 @@ final class RideCockpitTests: XCTestCase {
             isMoving: false,
             padGlowEngaged: false
         )
+        let staleOp = mobileProjectHorizonOperatingState(
+            input: MobileHorizonOperatingInputDto(
+                condition: .dataStale,
+                vehicleKind: .scooter,
+                operatingState: .riding,
+                chargeMode: nil,
+                speedMmPerS: 8_136,
+                powerMilliwatts: 930_000,
+                batteryPercent: 62,
+                isRefloatPackage: false,
+                footpadActive: false
+            )
+        )
+        // Portrait size matches HorizonPortraitLayout.referenceContentHeight (390x722 no-tabs content region).
+        let portraitSize = CGSize(width: 390, height: 722)
         let specs: [FrameSpec] = [
             .init(
-                name: "ios-vehicle-euc", size: CGSize(width: 390, height: 844), title: "EUC",
+                name: "ios-vehicle-euc", size: portraitSize, title: "EUC", statusText: "Cruising",
                 vehicleKind: .electricUnicycle, speed: "26.4", speedMmPerS: 11_802, context: "Controller 41°C",
-                headroomPermille: 580, battery: 78, powerMw: 1_420_000, tripText: "14.8",
+                headroomPermille: 580, battery: 78, packVoltageMv: 100_000, packVoltageText: "100.0",
+                batteryCurrent: .currentOut(milliamps: 14_200), powerMw: 1_420_000, tripText: "14.8",
                 effWhPerMiTenths: 296, rangeMeters: 61_155, footpad: nil, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-vehicle-wheel", size: CGSize(width: 390, height: 844), title: "Onewheel",
+                name: "ios-vehicle-wheel", size: portraitSize, title: "Onewheel", statusText: "Cruising",
                 vehicleKind: .onewheel, speed: "16.8", speedMmPerS: 7_510, context: nil,
-                headroomPermille: 430, battery: 65, powerMw: 680_000, tripText: "14.8",
-                effWhPerMiTenths: 184, rangeMeters: 22_531, footpad: padMedium, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                headroomPermille: 430, battery: 65, packVoltageMv: 80_000, packVoltageText: "80.0",
+                batteryCurrent: .currentOut(milliamps: 8_500), powerMw: 680_000, tripText: "14.8",
+                effWhPerMiTenths: 184, rangeMeters: 22_531, footpad: padRide, warning: nil, isStale: false,
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-pressure-light", size: CGSize(width: 390, height: 844), title: "Onewheel",
+                name: "ios-pressure-light", size: portraitSize, title: "Onewheel", statusText: "Light pressure",
                 vehicleKind: .onewheel, speed: "16.8", speedMmPerS: 7_510, context: nil,
-                headroomPermille: 430, battery: 65, powerMw: 680_000, tripText: "14.8",
+                headroomPermille: 430, battery: 65, packVoltageMv: 80_000, packVoltageText: "80.0",
+                batteryCurrent: .currentOut(milliamps: 8_500), powerMw: 680_000, tripText: "14.8",
                 effWhPerMiTenths: 184, rangeMeters: 22_531, footpad: padLight, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-pressure-firm", size: CGSize(width: 390, height: 844), title: "Onewheel",
+                name: "ios-pressure-firm", size: portraitSize, title: "Onewheel", statusText: "Firm pressure",
                 vehicleKind: .onewheel, speed: "16.8", speedMmPerS: 7_510, context: nil,
-                headroomPermille: 430, battery: 65, powerMw: 680_000, tripText: "14.8",
+                headroomPermille: 430, battery: 65, packVoltageMv: 80_000, packVoltageText: "80.0",
+                batteryCurrent: .currentOut(milliamps: 8_500), powerMw: 680_000, tripText: "14.8",
                 effWhPerMiTenths: 184, rangeMeters: 22_531, footpad: padFirm, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-pads-digital", size: CGSize(width: 390, height: 844), title: "Onewheel",
+                name: "ios-pads-digital", size: portraitSize, title: "Onewheel", statusText: "Contact only",
                 vehicleKind: .onewheel, speed: "16.8", speedMmPerS: 7_510, context: nil,
-                headroomPermille: 430, battery: 65, powerMw: 680_000, tripText: "14.8",
+                headroomPermille: 430, battery: 65, packVoltageMv: 80_000, packVoltageText: "80.0",
+                batteryCurrent: .currentOut(milliamps: 8_500), powerMw: 680_000, tripText: "14.8",
                 effWhPerMiTenths: 184, rangeMeters: 22_531, footpad: padDigital, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-vehicle-skate", size: CGSize(width: 390, height: 844), title: "Skateboard",
+                name: "ios-vehicle-skate", size: portraitSize, title: "Skateboard", statusText: "Riding",
                 vehicleKind: .eskate, speed: "21.6", speedMmPerS: 9_656, context: "Remote 86%",
-                headroomPermille: 580, battery: 73, powerMw: 2_840_000, tripText: "14.8",
+                headroomPermille: 580, battery: 73, packVoltageMv: 50_000, packVoltageText: "50.0",
+                batteryCurrent: .currentOut(milliamps: 56_800), powerMw: 2_840_000, tripText: "14.8",
                 effWhPerMiTenths: 240, rangeMeters: 28_968, footpad: nil, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-vehicle-scooter-regen", size: CGSize(width: 390, height: 844), title: "Scooter",
-                vehicleKind: .scooter, speed: "18.2", speedMmPerS: 8_136, context: "Sport mode",
-                headroomPermille: 580, battery: 62, powerMw: -640_000, tripText: "14.8",
+                name: "ios-vehicle-scooter-regen", size: portraitSize, title: "Scooter", statusText: "Regen",
+                vehicleKind: .scooter, speed: "17.2", speedMmPerS: 7_689, context: "Sport mode",
+                headroomPermille: 580, battery: 62, packVoltageMv: 64_000, packVoltageText: "64.0",
+                batteryCurrent: .currentIn(milliamps: 10_000), powerMw: -640_000, tripText: "14.8",
                 effWhPerMiTenths: 330, rangeMeters: 33_796, footpad: nil, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-vehicle-bike", size: CGSize(width: 390, height: 844), title: "E-bike",
+                name: "ios-vehicle-bike", size: portraitSize, title: "E-bike", statusText: "Riding",
                 vehicleKind: .ebike, speed: "15.6", speedMmPerS: 6_974, context: "Assist 2 / 5",
-                headroomPermille: 580, battery: 81, powerMw: 380_000, tripText: "14.8",
+                headroomPermille: 580, battery: 81, packVoltageMv: 50_000, packVoltageText: "50.0",
+                batteryCurrent: .currentOut(milliamps: 7_600), powerMw: 380_000, tripText: "14.8",
                 effWhPerMiTenths: 140, rangeMeters: 67_592, footpad: nil, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-vehicle-moto", size: CGSize(width: 390, height: 844), title: "E-moto",
+                name: "ios-vehicle-moto", size: portraitSize, title: "E-moto", statusText: "Riding",
                 vehicleKind: .emoto, speed: "34.7", speedMmPerS: 15_512, context: "Motor 62°C",
-                headroomPermille: 580, battery: 57, powerMw: 4_630_000, tripText: "14.8",
+                headroomPermille: 580, battery: 57, packVoltageMv: 100_000, packVoltageText: "100.0",
+                batteryCurrent: .currentOut(milliamps: 46_300), powerMw: 4_630_000, tripText: "14.8",
                 effWhPerMiTenths: 710, rangeMeters: 49_890, footpad: nil, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-state-charge-full", size: CGSize(width: 390, height: 844), title: "Onewheel",
+                name: "ios-state-charge-full", size: portraitSize, title: "Onewheel", statusText: "Battery full",
                 vehicleKind: .onewheel, speed: "0.0", speedMmPerS: 0, context: nil,
-                headroomPermille: 1_000, battery: 100, powerMw: 0, tripText: "14.8",
-                effWhPerMiTenths: 184, rangeMeters: nil, footpad: nil, warning: nil, isStale: false,
-                operating: chargeFullOp, chargeWattsText: nil
+                headroomPermille: 1_000, battery: 100, packVoltageMv: 83_900, packVoltageText: "83.9",
+                batteryCurrent: .zero, powerMw: 0, tripText: "14.8",
+                effWhPerMiTenths: 184, rangeMeters: nil, footpad: padClear, warning: nil, isStale: false,
+                operatingState: .charging, chargeMode: .charging, operating: chargeFullOp, chargeWattsText: nil
             ),
             .init(
-                name: "ios-state-charge-stopped", size: CGSize(width: 390, height: 844), title: "Onewheel",
+                name: "ios-state-charge-stopped", size: portraitSize, title: "Onewheel", statusText: "Charging stopped",
                 vehicleKind: .onewheel, speed: "0.0", speedMmPerS: 0, context: nil,
-                headroomPermille: 1_000, battery: 68, powerMw: 0, tripText: "14.8",
-                effWhPerMiTenths: 184, rangeMeters: nil, footpad: nil, warning: nil, isStale: false,
-                operating: chargeStoppedOp, chargeWattsText: nil
+                headroomPermille: 1_000, battery: 68, packVoltageMv: 78_500, packVoltageText: "78.5",
+                batteryCurrent: .zero, powerMw: 0, tripText: "14.8",
+                effWhPerMiTenths: 184, rangeMeters: nil, footpad: padClear, warning: nil, isStale: false,
+                operatingState: .parked, chargeMode: .notCharging, operating: chargeStoppedOp, chargeWattsText: nil
             ),
             .init(
-                name: "ios-state-warning", size: CGSize(width: 390, height: 844), title: "Onewheel",
-                vehicleKind: .onewheel, speed: "22.4", speedMmPerS: 10_014, context: nil,
-                headroomPermille: 120, battery: 65, powerMw: 1_850_000, tripText: "14.8",
-                effWhPerMiTenths: 184, rangeMeters: 22_531, footpad: padMedium, warning: "Headroom 12%", isStale: false,
-                operating: nil, chargeWattsText: nil
+                name: "ios-state-warning", size: portraitSize, title: "Onewheel", statusText: "Low headroom",
+                vehicleKind: .onewheel, speed: "16.8", speedMmPerS: 7_510, context: nil,
+                headroomPermille: 160, battery: 65, packVoltageMv: 80_000, packVoltageText: "80.0",
+                batteryCurrent: .currentOut(milliamps: 8_500), powerMw: 680_000, tripText: "14.8",
+                effWhPerMiTenths: 184, rangeMeters: 22_531, footpad: padRide, warning: "Low headroom", isStale: false,
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
             .init(
-                name: "ios-state-stale", size: CGSize(width: 390, height: 844), title: "Scooter",
+                name: "ios-state-stale", size: portraitSize, title: "Scooter", statusText: "Data stale",
                 vehicleKind: .scooter, speed: "18.2", speedMmPerS: 8_136, context: nil,
-                headroomPermille: 580, battery: 62, powerMw: 930_000, tripText: "14.8",
+                headroomPermille: 580, battery: 62, packVoltageMv: 64_000, packVoltageText: "64.0",
+                batteryCurrent: .currentOut(milliamps: 14_531), powerMw: 930_000, tripText: "14.8",
                 effWhPerMiTenths: 330, rangeMeters: nil, footpad: nil, warning: nil, isStale: true,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: staleOp, chargeWattsText: nil
             ),
             .init(
-                name: "ios-euc-landscape", size: CGSize(width: 844, height: 390), title: "EUC",
+                name: "ios-euc-landscape", size: CGSize(width: 844, height: 390), title: "EUC", statusText: "Cruising",
                 vehicleKind: .electricUnicycle, speed: "26.4", speedMmPerS: 11_802, context: "Controller 41°C",
-                headroomPermille: 580, battery: 78, powerMw: 1_420_000, tripText: "14.8",
+                headroomPermille: 580, battery: 78, packVoltageMv: 100_000, packVoltageText: "100.0",
+                batteryCurrent: .currentOut(milliamps: 14_200), powerMw: 1_420_000, tripText: "14.8",
                 effWhPerMiTenths: 296, rangeMeters: 61_155, footpad: nil, warning: nil, isStale: false,
-                operating: nil, chargeWattsText: nil
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
         ]
 
@@ -2275,16 +2315,39 @@ final class RideCockpitTests: XCTestCase {
             try FileManager.default.createDirectory(at: auditDir, withIntermediateDirectories: true)
         }
 
+        let now = MonotonicMilliseconds(10_000)
+        // Older than both the 2s telemetry window and the 5s power-flow window.
+        let staleAt = MonotonicMilliseconds(4_000)
         for spec in specs {
-            let telemetry = spec.footpad.map { footpad in
-                TelemetrySnapshot(
-                    at: .init(10_000),
-                    footpad: footpad,
-                    footpadContactObservedAt: footpad.contactState == nil ? nil : .init(10_000),
-                    footpadAdc1ObservedAt: footpad.adc1Milliunits == nil ? nil : .init(10_000),
-                    footpadAdc2ObservedAt: footpad.adc2Milliunits == nil ? nil : .init(10_000)
-                )
-            }
+            let sampleAt = spec.isStale ? staleAt : now
+            let telemetry = TelemetrySnapshot(
+                at: sampleAt,
+                speed: spec.speedMmPerS.map { Speed(value: Int32($0)) },
+                speedObservedAt: spec.speedMmPerS == nil ? nil : sampleAt,
+                speedSource: spec.speedMmPerS == nil ? nil : .reported,
+                speedQuality: spec.speedMmPerS == nil ? nil : .known,
+                operatingState: spec.operatingState,
+                voltage: Voltage(value: spec.packVoltageMv),
+                batteryCurrent: spec.batteryCurrent,
+                batteryCurrentObservedAt: sampleAt,
+                voltageObservedAt: sampleAt,
+                pwmObservedAt: sampleAt,
+                power: spec.powerMw.map { Power(value: $0) },
+                powerDomain: .batteryPack,
+                powerObservedAt: spec.powerMw == nil ? nil : sampleAt,
+                controllerTemperature: Temperature(value: 41_000),
+                controllerTemperatureObservedAt: sampleAt,
+                controllerTemperatureSource: .reported,
+                controllerTemperatureQuality: .known,
+                pwm: DutyCycle(permille: 1_000 - spec.headroomPermille),
+                footpad: spec.footpad,
+                footpadContactObservedAt: spec.footpad?.contactState == nil ? nil : sampleAt,
+                footpadAdc1ObservedAt: spec.footpad?.adc1Milliunits == nil ? nil : sampleAt,
+                footpadAdc2ObservedAt: spec.footpad?.adc2Milliunits == nil ? nil : sampleAt,
+                batteryLevelReported: spec.battery.map { BatteryLevel(value: UInt8($0)) },
+                batteryLevelReportedObservedAt: spec.battery == nil ? nil : sampleAt,
+                chargeMode: spec.chargeMode
+            )
             let effProj: MobileRideEfficiencyProjectionDto? = spec.effWhPerMiTenths.map { whMi in
                 MobileRideEfficiencyProjectionDto(
                     status: .ready,
@@ -2296,9 +2359,9 @@ final class RideCockpitTests: XCTestCase {
             let powerVal =
                 spec.powerMw.map { mw in
                     if abs(mw) >= 1_000_000 {
-                        return String(format: "%.2f", Double(mw) / 1_000_000.0)
+                        return String(format: "%.2f", Double(mw) / 1_000_000.0).replacingOccurrences(of: "-", with: "−")
                     }
-                    return "\(Int((Double(mw) / 1_000.0).rounded()))"
+                    return "\(Int((Double(mw) / 1_000.0).rounded()))".replacingOccurrences(of: "-", with: "−")
                 } ?? "—"
             let powerUnit = spec.powerMw.map { abs($0) >= 1_000_000 ? "kW" : "W" } ?? ""
 
@@ -2313,7 +2376,7 @@ final class RideCockpitTests: XCTestCase {
                 vehicleContext: spec.context,
                 powerMilliwatts: spec.powerMw,
                 telemetry: telemetry,
-                now: .init(10_000),
+                now: now,
                 speedMmPerS: spec.speedMmPerS,
                 isCharging: spec.operating?.usesChargeHero == true,
                 efficiencyProjection: effProj,
@@ -2326,8 +2389,8 @@ final class RideCockpitTests: XCTestCase {
                 headroomAccessibilityValue: "\(spec.headroomPermille / 10)%",
                 batteryPercent: spec.battery,
                 isBatteryEstimated: false,
-                packVoltageText: spec.operating?.usesChargePanel == true ? "83.9" : "84.0",
-                cellSpreadMillivolts: 12,
+                packVoltageText: spec.packVoltageText,
+                cellSpreadMillivolts: spec.isStale ? nil : 12,
                 tripMetric: RideHorizonSummaryMetric(
                     label: "Trip", value: spec.tripText, unit: "mi", accessibilityValue: "\(spec.tripText) mi"),
                 powerMetric: RideHorizonSummaryMetric(
@@ -2347,7 +2410,7 @@ final class RideCockpitTests: XCTestCase {
             ) {
                 RideHorizonTopBar(
                     title: spec.title,
-                    statusText: "Riding",
+                    statusText: spec.statusText,
                     onOpenDisplaySettings: {},
                     onDisconnect: {}
                 )
