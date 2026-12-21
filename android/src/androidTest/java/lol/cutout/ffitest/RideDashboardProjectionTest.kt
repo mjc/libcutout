@@ -22,6 +22,7 @@ import uniffi.cutout_mobile_ffi.Distance
 import uniffi.cutout_mobile_ffi.DistanceReading
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileFootpadContactState
+import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
@@ -149,7 +150,7 @@ open class RideDashboardProjectionTest {
     }
 
     @Test
-    fun vescLayoutFollowsRustVehicleKindAndRequiresRefloatForDedicatedPanel() = withActivity { activity ->
+    fun vescLayoutUsesOnewheelRidgesOnlyForResolvedOnewheel() = withActivity { activity ->
         val replay = productionReplayPresentation().withVesc(
             footpad = MobileFootpadTelemetryDto(1u, MobileFootpadContactState.BOTH, null, null),
         )
@@ -172,8 +173,8 @@ open class RideDashboardProjectionTest {
                         vehicleKind = kind, vescApplication = application,
                     ))))
                     layout(ride, 1080, 1920)
-                    check(!hasFootpadRidge(ride)) {
-                        "$kind/$application exposed the Refloat-specific footpad panel at font scale $fontScale"
+                    check(hasFootpadRidge(ride) == (kind == MobileVehicleKindDto.ONEWHEEL)) {
+                        "$kind/$application showed the wrong ridge surface at font scale $fontScale"
                     }
                     if (kind == MobileVehicleKindDto.ONEWHEEL || kind == MobileVehicleKindDto.ELECTRIC_UNICYCLE) {
                         check(tagged<View>(ride, "euc.ride.headroom").visibility == View.VISIBLE) {
@@ -595,13 +596,17 @@ open class RideDashboardProjectionTest {
                 check(tagged<View>(ride, "euc.ride.headroom").visibility == View.VISIBLE) {
                     "$kind should keep the Balance headroom selected by Rust for a standard VESC"
                 }
-                check(!hasFootpadRidge(ride)) {
-                    "$kind inferred the Refloat-specific VESC footpad panel from vehicle class"
+                val expected = if (kind == MobileVehicleKindDto.ONEWHEEL) {
+                    MobileHorizonFootpadRidgeModeDto.UNAVAILABLE
+                } else {
+                    MobileHorizonFootpadRidgeModeDto.HIDDEN
+                }
+                check(footpadRidgeMode(ride) == expected) {
+                    "$kind/$application must not invent pressure when there are no samples"
                 }
             }
         }
 
-        // Refloat remains the explicit application fact for its dedicated VESC panel.
         ride.render(replay.withVesc())
         check(hasFootpadRidge(ride))
     }
@@ -902,13 +907,16 @@ open class RideDashboardProjectionTest {
 
 }
 
-internal fun hasFootpadRidge(ride: RideDashboardView): Boolean {
+internal fun hasFootpadRidge(ride: RideDashboardView): Boolean =
+    footpadRidgeMode(ride) != MobileHorizonFootpadRidgeModeDto.HIDDEN
+
+private fun footpadRidgeMode(ride: RideDashboardView): MobileHorizonFootpadRidgeModeDto {
     val host = checkNotNull(ride.findViewWithTag<View>("ride.horizon.backdrop"))
     val backdrop = host.background as lol.cutout.HorizonBackdropDrawable
     val ridge = checkNotNull(backdrop.footpadRidge)
-    val visible = ridge.mode != uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto.HIDDEN
+    val visible = ridge.mode != MobileHorizonFootpadRidgeModeDto.HIDDEN
     check(host.visibility == View.VISIBLE)
     check(host.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_YES)
     check(if (visible) !host.contentDescription.isNullOrBlank() else host.contentDescription == null)
-    return visible
+    return ridge.mode
 }

@@ -73,9 +73,9 @@ class LocalRideHorizonInstrumentPanelTest {
         assertEquals(View.GONE, metrics.tripCell.unitView.visibility)
         assertEquals(View.GONE, metrics.efficiencyCell.unitView.visibility)
         assertEquals(View.GONE, metrics.rangeCell.unitView.visibility)
-        assertEquals(Gravity.START, metrics.tripCell.labelView.gravity)
-        assertEquals(Gravity.START, metrics.efficiencyCell.labelView.gravity)
-        assertEquals(Gravity.END, metrics.rangeCell.labelView.gravity)
+        assertEquals(Gravity.START, metrics.tripCell.labelView.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
+        assertEquals(Gravity.START, metrics.efficiencyCell.labelView.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
+        assertEquals(Gravity.END, metrics.rangeCell.labelView.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
         assertEquals("14.8 mi", metrics.tripCell.valueView.text.toString())
         assertEquals("24.0 Wh/mi", metrics.efficiencyCell.valueView.text.toString())
         assertEquals("18 mi", metrics.rangeCell.valueView.text.toString())
@@ -136,8 +136,8 @@ class LocalRideHorizonInstrumentPanelTest {
         assertEquals("Wh/mi", metrics.efficiencyCell.unitView.text.toString())
         assertEquals("38", metrics.rangeCell.valueView.text.toString())
         assertEquals("mi", metrics.rangeCell.unitView.text.toString())
-        assertEquals(Gravity.CENTER_HORIZONTAL, metrics.tripCell.labelView.gravity)
-        assertEquals(Gravity.CENTER_HORIZONTAL, metrics.rangeCell.labelView.gravity)
+        assertEquals(Gravity.CENTER_HORIZONTAL, metrics.tripCell.labelView.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
+        assertEquals(Gravity.CENTER_HORIZONTAL, metrics.rangeCell.labelView.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
         assertCellsConfinedAndDisjoint(metrics)
 
         // Transition to signal loss: power hides while remaining findable by tag, trip stays inline.
