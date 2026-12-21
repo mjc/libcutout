@@ -58,7 +58,7 @@ final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unch
         let active = state.withLock { $0.active }
         let pending = Pending(
             value: value, queuedAt: queuedAt,
-            severity: active ? EucRideScreenState(phase: .live, displayState: value).warningState.severity : nil
+            severity: active ? EucRideScreenState(phase: .live, displayState: value).warningSeverity : nil
         )
         let now = clock.now()
         let immediate = state.withLock { state in
@@ -130,7 +130,7 @@ final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unch
             state.lastSeverity =
                 state.active
                 ? pending.severity
-                    ?? EucRideScreenState(phase: .live, displayState: pending.value).warningState.severity
+                    ?? EucRideScreenState(phase: .live, displayState: pending.value).warningSeverity
                 : nil
             timer.schedule(deadline: .distantFuture)
             return pending

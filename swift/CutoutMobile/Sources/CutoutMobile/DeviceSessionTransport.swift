@@ -322,8 +322,15 @@ final class DeviceSessionTransport: @unchecked Sendable {
         else {
             throw DeviceSettingSubmissionError.ConnectionUnavailable
         }
-        publishDeviceSessionSnapshot()
-        publishPhoneDriveSnapshot()
+        publishDeviceSessionSnapshot(step.session)
+        // Phone drive only exists on a standard VESC eskate; elsewhere the snapshot cannot change.
+        let supportsPhoneDrive =
+            step.session.identity.map {
+                $0.protocol == .vesc && $0.vehicleKind == .eskate
+            } ?? true
+        if supportsPhoneDrive || publishedPhoneDrive == nil {
+            publishPhoneDriveSnapshot()
+        }
         chargeEstimate = ChargeEstimateState(
             chargeEstimator.update(
                 input: MobileChargeEstimateInputDto(
@@ -488,8 +495,8 @@ final class DeviceSessionTransport: @unchecked Sendable {
         onPhoneDriveSnapshotChange?(snapshot)
     }
 
-    private func publishDeviceSessionSnapshot() {
-        let snapshot = state.deviceSessionSnapshot()
+    private func publishDeviceSessionSnapshot(_ published: MobileDeviceSessionSnapshotDto? = nil) {
+        let snapshot = published ?? state.deviceSessionSnapshot()
         guard snapshot.connection.token == token, snapshot != publishedDeviceSession else { return }
         publishedDeviceSession = snapshot
         onDeviceSessionSnapshotChange?(snapshot)

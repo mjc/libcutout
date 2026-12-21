@@ -1139,598 +1139,746 @@ public struct RideHorizonBackdrop: View, Equatable {
                 backdropCanvas(chargeFraction: fraction, phase: fixedPhase, isReducedMotion: false)
                     .accessibilityHidden(true)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { timeline in
-                    backdropCanvas(
-                        chargeFraction: fraction,
-                        phase: timeline.date.timeIntervalSinceReferenceDate,
-                        isReducedMotion: false
-                    )
-                }
-                .accessibilityHidden(true)
+                animatedBackdrop(chargeFraction: fraction)
             }
         }
         .horizonSignalSaturation(isStale: isStale, isRestoringColor: isRestoringColor)
     }
 
+    /// The animated backdrop draws its unchanging sky and terrain once and keeps only the
+    /// moving overlays on the 30 FPS timeline.
+    private func animatedBackdrop(chargeFraction fraction: Double) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { timeline in
+            let phase = timeline.date.timeIntervalSinceReferenceDate
+            ZStack {
+                StaticHorizonLayerView(scene: scene, layer: .sky)
+                    .equatable()
+                DynamicHorizonLayerView(
+                    scene: scene, layer: .sky, phase: phase, fraction: fraction,
+                    isReducedMotion: false, isStale: isStale, isMoving: isMoving,
+                    isCharging: isCharging, chargeSparkActive: chargeSparkActive
+                )
+                StaticHorizonLayerView(scene: scene, layer: .terrain)
+                    .equatable()
+                DynamicHorizonLayerView(
+                    scene: scene, layer: .foreground, phase: phase, fraction: fraction,
+                    isReducedMotion: false, isStale: isStale, isMoving: isMoving,
+                    isCharging: isCharging, chargeSparkActive: chargeSparkActive
+                )
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
     private func backdropCanvas(chargeFraction fraction: Double, phase: Double, isReducedMotion: Bool) -> some View {
         Canvas(rendersAsynchronously: false) { context, size in
             guard size.width > 0, size.height > 0 else { return }
-
-            let geometry = HorizonArtworkGeometry.forScene(scene)
-            // Keep internal palette full-saturation; outer .saturation(...) applies the single reference filter.
-            let palette = RideHorizonSceneColors.resolve(scene, isStale: false)
-            let scaleX = size.width / HorizonArtworkGeometry.referenceWidth
-            let ridgeScaleY = min(scaleX, size.height / HorizonArtworkGeometry.referenceHeight)
-            let uniformScale = min(scaleX, ridgeScaleY)
-
-            func mapY(_ refY: Double) -> Double {
-                size.height - (HorizonArtworkGeometry.referenceHeight - refY) * ridgeScaleY
-            }
-
-            func mapPoint(_ point: CGPoint) -> CGPoint {
-                CGPoint(x: point.x * scaleX, y: mapY(point.y))
-            }
-
-            func hexColor(_ hex: String, opacity: Double = 1.0) -> Color {
-                RideHorizonSceneColors.color(hex: hex, saturation: 1.0).opacity(opacity)
-            }
-
-            let ridgeTransform = CGAffineTransform(
-                a: scaleX,
-                b: 0,
-                c: 0,
-                d: ridgeScaleY,
-                tx: 0,
-                ty: size.height - HorizonArtworkGeometry.referenceHeight * ridgeScaleY
+            let draw = HorizonDrawContext(scene: scene, size: size)
+            drawStaticHorizonSky(context, draw)
+            drawDynamicHorizonSky(context, draw, phase: phase, isReducedMotion: isReducedMotion)
+            drawStaticHorizonTerrain(context, draw)
+            drawDynamicHorizonForeground(
+                context, draw, phase: phase, fraction: fraction,
+                isReducedMotion: isReducedMotion, isStale: isStale, isMoving: isMoving,
+                isCharging: isCharging, chargeSparkActive: chargeSparkActive
             )
+        }
+    }
+}
 
-            // Base canvas fill (#121019).
-            context.fill(
-                Path(CGRect(origin: .zero, size: size)),
-                with: .color(RideHorizonTheme.canvas)
-            )
+/// Shared geometry, palette, and coordinate mapping for one backdrop drawing pass.
+private struct HorizonDrawContext {
+    let scene: MobileHorizonScenePreferencesDto
+    let size: CGSize
+    let geometry: HorizonArtworkGeometry
+    let palette: RideHorizonSceneColors.Palette
+    let scaleX: CGFloat
+    let ridgeScaleY: CGFloat
+    let uniformScale: CGFloat
+    let ridgeTransform: CGAffineTransform
 
-            // Sky gradient (day uses evenly spaced stops; non-day uses [0, 0.25, 0.61, 0.82, 1]).
-            let skyLocations = palette.isDay ? [0.0, 0.25, 0.5, 0.75, 1.0] : [0.0, 0.25, 0.61, 0.82, 1.0]
-            let skyRect = CGRect(x: 0, y: 0, width: size.width, height: max(1, mapY(358)))
-            context.fill(
-                Path(skyRect),
-                with: .linearGradient(
-                    Gradient(stops: zip(palette.sky, skyLocations).map { .init(color: $0.0, location: $0.1) }),
-                    startPoint: CGPoint(x: 0, y: 0),
-                    endPoint: CGPoint(x: 0, y: skyRect.maxY)
-                )
-            )
+    init(scene: MobileHorizonScenePreferencesDto, size: CGSize) {
+        self.scene = scene
+        self.size = size
+        geometry = HorizonArtworkGeometry.forScene(scene)
+        // Keep internal palette full-saturation; outer .saturation(...) applies the single reference filter.
+        palette = RideHorizonSceneColors.resolve(scene, isStale: false)
+        scaleX = size.width / HorizonArtworkGeometry.referenceWidth
+        ridgeScaleY = min(scaleX, size.height / HorizonArtworkGeometry.referenceHeight)
+        uniformScale = min(scaleX, ridgeScaleY)
+        ridgeTransform = CGAffineTransform(
+            a: scaleX,
+            b: 0,
+            c: 0,
+            d: ridgeScaleY,
+            tx: 0,
+            ty: size.height - HorizonArtworkGeometry.referenceHeight * ridgeScaleY
+        )
+    }
 
-            // Celestial halo.
-            let (cx, cy, celestialRadius) = palette.celestial
-            let isCrescent = scene.skyTime == .dawn || scene.skyTime == .dusk
-            let isMoon = isCrescent || palette.isNight
-            let haloCenter = mapPoint(CGPoint(x: cx, y: cy + (palette.isOriginal ? 11 : 0)))
-            let haloRadius = (palette.isOriginal ? 176 : celestialRadius * 3.1) * uniformScale
-            let haloRect = CGRect(
-                x: haloCenter.x - haloRadius,
-                y: haloCenter.y - haloRadius,
-                width: haloRadius * 2,
-                height: haloRadius * 2
-            )
-            let haloInnerHex = isMoon ? "#98c9ff" : palette.isDay ? "#ffffed" : "#ffe997"
-            let haloOuterHex = isMoon ? "#89a9ff" : palette.isDay ? "#fffbe0" : "#ff9345"
-            context.fill(
-                Path(ellipseIn: haloRect),
-                with: .radialGradient(
-                    Gradient(colors: [
-                        hexColor(haloInnerHex, opacity: isMoon ? 0.43 : 0.87),
-                        hexColor(haloOuterHex, opacity: 0.0),
-                    ]),
-                    center: haloCenter,
-                    startRadius: 0,
-                    endRadius: haloRadius
-                )
-            )
+    func mapY(_ refY: Double) -> Double {
+        size.height - (HorizonArtworkGeometry.referenceHeight - refY) * ridgeScaleY
+    }
 
-            // Winter Night dual aurora ribbons with staggered -3s veil motion.
-            if palette.isNight && scene.season == .winter {
-                let auroraGradient = Gradient(colors: [
-                    hexColor("#63ffee", opacity: 0.0),
-                    hexColor("#58ffd9", opacity: Double(0x94) / 255.0),
-                    hexColor("#b2ffe3", opacity: Double(0x93) / 255.0),
-                ])
-                let ribbons: [(Path, Double, Double)] = [
-                    (HorizonArtworkGeometry.auroraPrimaryPath, 0.64, 0.0),
-                    (HorizonArtworkGeometry.auroraSecondaryPath, 0.45, 3.0),
-                ]
-                for (ribbonPath, baseOpacity, delayOffset) in ribbons {
-                    let ribbonTransform: CGAffineTransform
-                    let ribbonOpacity: Double
-                    if isReducedMotion {
-                        ribbonTransform = ridgeTransform
-                        ribbonOpacity = baseOpacity
-                    } else {
-                        let e = HorizonMotion.alternateEased(phase + delayOffset, duration: 6.0)
-                        let tx = -8.0 + 11.0 * e
-                        let ty = -5.0 + 15.0 * e
-                        let skewRad = (-2.0 + 4.0 * e) * Double.pi / 180.0
-                        let veil = CGAffineTransform(
-                            a: 1, b: tan(skewRad), c: 0, d: 1, tx: tx, ty: ty
-                        )
-                        ribbonTransform = veil.concatenating(ridgeTransform)
-                        ribbonOpacity = baseOpacity * (0.32 + 0.55 * e)
-                    }
-                    let transformed = ribbonPath.applying(ribbonTransform)
-                    let bounds = transformed.boundingRect
-                    context.drawLayer { layer in
-                        layer.opacity = ribbonOpacity
-                        layer.addFilter(.blur(radius: 5.0 * uniformScale))
-                        layer.fill(
-                            transformed,
-                            with: .linearGradient(
-                                auroraGradient,
-                                startPoint: CGPoint(x: bounds.midX, y: bounds.minY),
-                                endPoint: CGPoint(x: bounds.midX, y: bounds.maxY)
-                            )
-                        )
-                    }
-                }
+    func mapPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x * scaleX, y: mapY(point.y))
+    }
+
+    func hexColor(_ hex: String, opacity: Double = 1.0) -> Color {
+        RideHorizonSceneColors.color(hex: hex, saturation: 1.0).opacity(opacity)
+    }
+}
+
+/// Immutable sky or terrain that only changes with the scene or the view's size.
+private struct StaticHorizonLayerView: View, Equatable {
+    enum Layer: Equatable {
+        case sky
+        case terrain
+    }
+
+    let scene: MobileHorizonScenePreferencesDto
+    let layer: Layer
+
+    var body: some View {
+        Canvas(rendersAsynchronously: false) { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let draw = HorizonDrawContext(scene: scene, size: size)
+            switch layer {
+            case .sky:
+                drawStaticHorizonSky(context, draw)
+            case .terrain:
+                drawStaticHorizonTerrain(context, draw)
             }
+        }
+        .accessibilityHidden(true)
+    }
 
-            // Starfield with .starlight group twinkle.
-            if !geometry.stars.isEmpty {
-                let twinkleOpacity =
-                    isReducedMotion ? 1.0 : (0.39 + 0.61 * HorizonMotion.alternateEased(phase, duration: 4.0))
-                for star in geometry.stars {
-                    let r = max(0.35, star.radius * uniformScale)
-                    let rect = CGRect(
-                        x: star.x * scaleX - r,
-                        y: mapY(star.y) - r,
-                        width: r * 2,
-                        height: r * 2
-                    )
-                    context.fill(
-                        Path(ellipseIn: rect),
-                        with: .color(Color.white.opacity(star.opacity * twinkleOpacity))
-                    )
-                }
-            }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scene == rhs.scene && lhs.layer == rhs.layer
+    }
+}
 
-            // Celestial body: Dawn/Dusk crescent moon or full sun/moon disc at exact (cx, cy).
-            let celestialCenter = mapPoint(CGPoint(x: cx, y: cy))
-            let celestialR = celestialRadius * uniformScale
-            if isCrescent {
-                var moon = Path()
-                moon.move(to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - celestialR))
-                moon.addArc(
-                    center: celestialCenter,
-                    radius: celestialR,
-                    startAngle: .degrees(-90),
-                    endAngle: .degrees(180),
-                    clockwise: false
-                )
-                moon.addQuadCurve(
-                    to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - celestialR),
-                    control: CGPoint(
-                        x: celestialCenter.x + celestialR * 0.4,
-                        y: celestialCenter.y + celestialR * 0.15
-                    )
-                )
-                moon.closeSubpath()
-                if scene.skyTime == .dawn {
-                    moon = moon.applying(
-                        CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * celestialCenter.x, ty: 0)
-                    )
-                }
-                context.fill(moon, with: .color(hexColor("#fff7df")))
-            } else {
-                let rect = CGRect(
-                    x: celestialCenter.x - celestialR,
-                    y: celestialCenter.y - celestialR,
-                    width: celestialR * 2,
-                    height: celestialR * 2
-                )
-                let discColors: [Color] =
-                    isMoon
-                    ? [hexColor("#ffffff"), hexColor("#d4edff"), hexColor("#b5d6ff")]
-                    : palette.isDay
-                        ? [hexColor("#ffffff"), hexColor("#fffde5")]
-                        : [hexColor("#fffecd"), hexColor("#ffe5a1"), hexColor("#ffa36a")]
-                context.fill(
-                    Path(ellipseIn: rect),
-                    with: .linearGradient(
-                        Gradient(colors: discColors),
-                        startPoint: CGPoint(x: rect.midX, y: rect.minY),
-                        endPoint: CGPoint(x: rect.midX, y: rect.maxY)
-                    )
-                )
-            }
+/// Animated overlays drawn above the cached static layers.
+private struct DynamicHorizonLayerView: View {
+    enum Layer {
+        case sky
+        case foreground
+    }
 
-            // Daytime clouds + birds, or twilight cloud streaks with .sky-drift motion.
-            let skyDriftX =
-                isReducedMotion ? 0.0 : (-15.0 + 35.0 * HorizonMotion.alternateEased(phase, duration: 14.0))
-            if palette.isDay {
-                let cloudFill = hexColor("#fffefa", opacity: 0.77)
-                for cloud in geometry.dayClouds {
-                    let cloudTransform = CGAffineTransform(translationX: cloud.x + skyDriftX, y: cloud.y)
-                        .scaledBy(x: cloud.scale, y: cloud.scale)
-                        .concatenating(ridgeTransform)
-                    context.fill(HorizonArtworkGeometry.cloudPuffPath.applying(cloudTransform), with: .color(cloudFill))
-                }
-                let birdStroke = hexColor("#29415a")
-                for bird in geometry.birds {
-                    let birdTransform = CGAffineTransform(translationX: bird.x, y: bird.y)
-                        .scaledBy(x: bird.scale, y: bird.scale)
-                        .concatenating(ridgeTransform)
-                    context.stroke(
-                        HorizonArtworkGeometry.birdPath.applying(birdTransform),
-                        with: .color(birdStroke),
-                        style: StrokeStyle(lineWidth: 1.4 * bird.scale * uniformScale)
-                    )
-                }
-            } else if !palette.isNight {
-                let streakFill = hexColor("#fff1be", opacity: 0.28)
-                let cornerRadius = 1.0 * uniformScale
-                for streak in geometry.cloudStreaks {
-                    let rect = CGRect(
-                        x: (streak.x + skyDriftX) * scaleX,
-                        y: mapY(streak.y),
-                        width: streak.width * scaleX,
-                        height: streak.height * ridgeScaleY
-                    )
-                    context.fill(Path(roundedRect: rect, cornerRadius: cornerRadius), with: .color(streakFill))
-                }
-            }
+    let scene: MobileHorizonScenePreferencesDto
+    let layer: Layer
+    let phase: Double
+    let fraction: Double
+    let isReducedMotion: Bool
+    let isStale: Bool
+    let isMoving: Bool
+    let isCharging: Bool
+    let chargeSparkActive: Bool
 
-            // Ridge 0 (most distant).
-            context.fill(geometry.ridgePaths[0].applying(ridgeTransform), with: .color(palette.hills[0]))
-
-            // Winter snowy alpine peaks between Ridge 0 and Ridge 1.
-            if scene.season == .winter {
-                let snowHighlight = hexColor(palette.isNight ? "#90b2da" : "#f4f8ff")
-                context.fill(
-                    HorizonArtworkGeometry.snowyPeaksBasePath.applying(ridgeTransform),
-                    with: .color(palette.hills[0])
-                )
-                context.fill(
-                    HorizonArtworkGeometry.snowyPeaksShadowPath.applying(ridgeTransform),
-                    with: .color(palette.hills[1])
-                )
-                context.fill(
-                    HorizonArtworkGeometry.snowyPeaksHighlightPath.applying(ridgeTransform),
-                    with: .color(snowHighlight)
-                )
-            }
-
-            // Ridges 1..3.
-            for index in 1..<4 {
-                context.fill(geometry.ridgePaths[index].applying(ridgeTransform), with: .color(palette.hills[index]))
-            }
-
-            // Ridge 4 (foreground slope with vertical fade into #121019).
-            let nearRidge = geometry.ridgePaths[4].applying(ridgeTransform)
-            let nearBounds = nearRidge.boundingRect
-            context.fill(
-                nearRidge,
-                with: .linearGradient(
-                    Gradient(colors: [palette.hills[4], RideHorizonTheme.canvas]),
-                    startPoint: CGPoint(x: nearBounds.midX, y: nearBounds.minY),
-                    endPoint: CGPoint(x: nearBounds.midX, y: nearBounds.maxY)
-                )
-            )
-
-            // Seasonal edge framing: Spring/Autumn canopy or non-original Summer/Winter evergreens.
-            if !palette.isOriginal {
-                if scene.season == .spring || scene.season == .autumn {
-                    let branchFill = hexColor("#21162a")
-                    let canopyLeaves = RideHorizonSceneColors.resolveCanopyLeaves(scene, isStale: false)
-
-                    func drawCanopySide(branch: Path, dots: [HorizonArtworkGeometry.CanopyDot]) {
-                        context.fill(branch.applying(ridgeTransform), with: .color(branchFill))
-                        for dot in dots {
-                            let center = mapPoint(CGPoint(x: dot.x, y: dot.y))
-                            let rx = dot.rx * scaleX
-                            let ry = dot.ry * ridgeScaleY
-                            let rect = CGRect(x: center.x - rx, y: center.y - ry, width: rx * 2, height: ry * 2)
-                            context.fill(Path(ellipseIn: rect), with: .color(canopyLeaves[dot.level]))
-                        }
-                    }
-
-                    drawCanopySide(
-                        branch: HorizonArtworkGeometry.canopyBranchLeftPath,
-                        dots: geometry.canopyLeftDots
-                    )
-                    drawCanopySide(
-                        branch: HorizonArtworkGeometry.canopyBranchRightPath,
-                        dots: geometry.canopyRightDots
-                    )
-                } else {
-                    let isWinter = scene.season == .winter
-                    let frostColor = hexColor(palette.isNight ? "#759bbb" : "#d9efff")
-                    let deepNavy = hexColor("#111b28")
-                    let darkSlate = hexColor("#121625")
-
-                    for tree in geometry.evergreenTrees {
-                        let shadeColor: Color
-                        switch tree.shade {
-                        case .hill3: shadeColor = palette.hills[3]
-                        case .hill4: shadeColor = palette.hills[4]
-                        case .deepNavy: shadeColor = deepNavy
-                        case .darkSlate: shadeColor = darkSlate
-                        }
-                        let baseTransform =
-                            tree.mirrored
-                            ? CGAffineTransform(translationX: 390, y: 0).scaledBy(x: -1, y: 1)
-                            : .identity
-                        let treeTransform =
-                            baseTransform
-                            .translatedBy(x: tree.x, y: tree.y)
-                            .scaledBy(x: tree.scale, y: tree.scale)
-                            .concatenating(ridgeTransform)
-                        context.fill(
-                            HorizonArtworkGeometry.evergreenPinePath.applying(treeTransform),
-                            with: .color(shadeColor)
-                        )
-                        if isWinter {
-                            context.fill(
-                                HorizonArtworkGeometry.evergreenFrostPath.applying(treeTransform),
-                                with: .color(frostColor)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Valley foreground dots (non-day only).
-            if !palette.isDay {
-                for dot in geometry.foregroundDots {
-                    let r = max(0.35, dot.radius * uniformScale)
-                    let rect = CGRect(
-                        x: dot.x * scaleX - r,
-                        y: mapY(dot.y) - r,
-                        width: r * 2,
-                        height: r * 2
-                    )
-                    context.fill(
-                        Path(ellipseIn: rect),
-                        with: .color(hexColor("#ffc597", opacity: dot.opacity))
-                    )
-                }
-            }
-
-            // Road trail glow + filled ribbon + glowing endpoint.
-            let glowPath = geometry.trailGlowPath.applying(ridgeTransform)
-            let trailGlowColor = palette.isOriginal ? hexColor("#ff805c", opacity: 0.65) : palette.accent.opacity(0.65)
-            context.drawLayer { layerContext in
-                layerContext.addFilter(.blur(radius: 5.0 * uniformScale))
-                layerContext.stroke(
-                    glowPath,
-                    with: .color(trailGlowColor),
-                    style: StrokeStyle(lineWidth: 6.0 * uniformScale, lineCap: .round, lineJoin: .round)
-                )
-            }
-
-            let fillPath = geometry.trailFillPath.applying(ridgeTransform)
-            let trailBounds = fillPath.boundingRect
-            let trailColors: [Color] =
-                palette.isOriginal
-                ? [hexColor("#fff1bf"), hexColor("#ffad79"), hexColor("#f76a58")]
-                : [hexColor("#fff6dc"), palette.accent, palette.trailHighlight]
-            context.fill(
-                fillPath,
-                with: .linearGradient(
-                    Gradient(colors: trailColors),
-                    startPoint: CGPoint(x: trailBounds.midX, y: trailBounds.minY),
-                    endPoint: CGPoint(x: trailBounds.midX, y: trailBounds.maxY)
-                )
-            )
-
-            let endpoint = mapPoint(HorizonArtworkGeometry.trailEndpoint)
-            let outerRadius = 11.0 * uniformScale
-            let innerRadius = 5.0 * uniformScale
-            let endpointOuterColor =
-                palette.isOriginal ? hexColor("#fa7753", opacity: 0.25) : palette.accent.opacity(0.25)
-            context.fill(
-                Path(
-                    ellipseIn: CGRect(
-                        x: endpoint.x - outerRadius,
-                        y: endpoint.y - outerRadius,
-                        width: outerRadius * 2,
-                        height: outerRadius * 2
-                    )
-                ),
-                with: .color(endpointOuterColor)
-            )
-            context.fill(
-                Path(
-                    ellipseIn: CGRect(
-                        x: endpoint.x - innerRadius,
-                        y: endpoint.y - innerRadius,
-                        width: innerRadius * 2,
-                        height: innerRadius * 2
-                    )
-                ),
-                with: .color(hexColor("#fff5e8"))
-            )
-
-            // particlesForSeason(): Summer fireflies, Winter snow, Spring petals, Autumn maple leaves.
-            switch scene.season {
-            case .summer:
-                for particle in geometry.particles {
-                    let motion =
-                        isReducedMotion
-                        ? (dx: 0.0, dy: 0.0, opacity: 1.0)
-                        : HorizonMotion.flickerState(
-                            phase: phase, delay: particle.delay, duration: particle.duration
-                        )
-                    guard motion.opacity > 0.001 else { continue }
-                    let center = mapPoint(CGPoint(x: particle.x + motion.dx, y: particle.y + motion.dy))
-                    let haloR = 4.0 * uniformScale
-                    let coreR = 1.25 * uniformScale
-                    context.fill(
-                        Path(
-                            ellipseIn: CGRect(
-                                x: center.x - haloR, y: center.y - haloR, width: haloR * 2, height: haloR * 2
-                            )
-                        ),
-                        with: .color(hexColor("#ffe680", opacity: 0.2 * motion.opacity))
-                    )
-                    context.fill(
-                        Path(
-                            ellipseIn: CGRect(
-                                x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2
-                            )
-                        ),
-                        with: .color(hexColor("#fff0a6", opacity: motion.opacity))
-                    )
-                }
-            case .winter:
-                for particle in geometry.particles {
-                    let motion =
-                        isReducedMotion
-                        ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
-                        : HorizonMotion.fallState(
-                            phase: phase, delay: particle.delay, duration: particle.duration
-                        )
-                    guard motion.opacity > 0.001 else { continue }
-                    let center = mapPoint(CGPoint(x: particle.x + motion.dx, y: particle.y + motion.dy))
-                    let r = particle.radius * uniformScale
-                    context.fill(
-                        Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
-                        with: .color(hexColor("#f6fcff", opacity: motion.opacity))
-                    )
-                }
-            case .spring:
-                for particle in geometry.particles {
-                    let motion =
-                        isReducedMotion
-                        ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
-                        : HorizonMotion.fallState(
-                            phase: phase, delay: particle.delay, duration: particle.duration
-                        )
-                    guard motion.opacity > 0.001 else { continue }
-                    let petalTransform = CGAffineTransform(
-                        translationX: particle.x + motion.dx,
-                        y: particle.y + motion.dy
-                    )
-                    .rotated(by: motion.angleRad)
-                    .concatenating(ridgeTransform)
-                    context.fill(
-                        HorizonArtworkGeometry.springPetalPath.applying(petalTransform),
-                        with: .color(hexColor("#ffcee6", opacity: motion.opacity))
-                    )
-                }
-            case .autumn:
-                let autumnLeaves = RideHorizonSceneColors.resolveAutumnParticleLeaves(isStale: false)
-                for particle in geometry.particles {
-                    let motion =
-                        isReducedMotion
-                        ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
-                        : HorizonMotion.fallState(
-                            phase: phase, delay: particle.delay, duration: particle.duration
-                        )
-                    guard motion.opacity > 0.001 else { continue }
-                    let leafTransform = CGAffineTransform(
-                        translationX: particle.x + motion.dx,
-                        y: particle.y + motion.dy
-                    )
-                    .rotated(by: motion.angleRad)
-                    .concatenating(ridgeTransform)
-                    context.fill(
-                        HorizonArtworkGeometry.autumnLeafPath.applying(leafTransform),
-                        with: .color(autumnLeaves[particle.colorIndex].opacity(motion.opacity))
-                    )
-                }
-            }
-
-            // Road traveler pulse (.traveler: 7s linear) when moving, or lit aqua trail during charging.
-            if isCharging && !isStale {
-                let road = geometry.trailGlowPath.applying(ridgeTransform)
-                context.stroke(
-                    road,
-                    with: .color(Color(red: 0x18 / 255.0, green: 0x15 / 255.0, blue: 0x27 / 255.0).opacity(0.65)),
-                    style: StrokeStyle(lineWidth: 6 * uniformScale, lineCap: .round, lineJoin: .round)
-                )
-                let aquaColor = Color(red: 0x86 / 255.0, green: 0xFF / 255.0, blue: 0xE1 / 255.0)
-                if fraction > 0.001 {
-                    let litRoad = geometry.trailGlowPath.trimmedPath(from: 0, to: fraction).applying(ridgeTransform)
-                    context.drawLayer { layer in
-                        layer.addFilter(.blur(radius: 6 * uniformScale))
-                        layer.stroke(
-                            litRoad,
-                            with: .color(aquaColor),
-                            style: StrokeStyle(lineWidth: 11 * uniformScale, lineCap: .round, lineJoin: .round)
-                        )
-                    }
-                    context.stroke(
-                        litRoad,
-                        with: .color(aquaColor),
-                        style: StrokeStyle(lineWidth: 4 * uniformScale, lineCap: .round, lineJoin: .round)
-                    )
-                    if chargeSparkActive && !isReducedMotion {
-                        let p = HorizonMotion.positiveMod(phase, 3.6) / 3.6
-                        let span = 0.04
-                        // SVG dash offset travels from +4 to -percent in pathLength=100 space.
-                        let pos = (fraction + span) * p
-                        let start = max(0.0, pos - span)
-                        let end = min(1.0, pos)
-                        let sparkOpacity: Double
-                        if p < 0.12 {
-                            sparkOpacity = p / 0.12
-                        } else if p <= 0.82 {
-                            sparkOpacity = 1.0
-                        } else {
-                            sparkOpacity = max(0, (1.0 - p) / 0.18)
-                        }
-                        if end > start && sparkOpacity > 0.004 {
-                            let sparkPath = geometry.trailGlowPath
-                                .trimmedPath(from: start, to: end)
-                                .applying(ridgeTransform)
-                            context.stroke(
-                                sparkPath,
-                                with: .color(RideHorizonTheme.instrumentIvory.opacity(sparkOpacity)),
-                                style: StrokeStyle(lineWidth: 2.4 * uniformScale, lineCap: .round)
-                            )
-                        }
-                    }
-                }
-                let origin = mapPoint(CGPoint(x: 81, y: 446))
-                let dotR = 5 * uniformScale
-                context.fill(
-                    Path(ellipseIn: CGRect(x: origin.x - dotR, y: origin.y - dotR, width: dotR * 2, height: dotR * 2)),
-                    with: .color(RideHorizonTheme.instrumentIvory)
-                )
-            } else if !isReducedMotion && isMoving && !isStale {
-                let p = HorizonMotion.positiveMod(phase, 7.0) / 7.0
-                let dashOffset = -95.0 + 100.0 * p
-                let trimStart = max(0.0, -dashOffset / 100.0)
-                let trimEnd = min(1.0, (-dashOffset + 5.0) / 100.0)
-                let travelerOpacity: Double
-                if p < 0.10 {
-                    travelerOpacity = 0.92 * (p / 0.10)
-                } else if p <= 0.85 {
-                    travelerOpacity = 0.92
-                } else {
-                    travelerOpacity = 0.92 * ((1.0 - p) / 0.15)
-                }
-                if trimEnd > trimStart && travelerOpacity > 0.001 {
-                    let traveler = geometry.trailGlowPath
-                        .trimmedPath(from: trimStart, to: trimEnd)
-                        .applying(ridgeTransform)
-                    context.stroke(
-                        traveler,
-                        with: .color(hexColor("#fffce8", opacity: travelerOpacity)),
-                        style: StrokeStyle(lineWidth: 2.6 * uniformScale, lineCap: .round)
-                    )
-                }
-            }
-
-            // Bottom seam clip matching rect(0, 469, 390, 32, "#121019").
-            let seamTop = mapY(469)
-            if seamTop < size.height {
-                context.fill(
-                    Path(CGRect(x: 0, y: seamTop, width: size.width, height: size.height - seamTop)),
-                    with: .color(RideHorizonTheme.canvas)
+    var body: some View {
+        Canvas(rendersAsynchronously: false) { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let draw = HorizonDrawContext(scene: scene, size: size)
+            switch layer {
+            case .sky:
+                drawDynamicHorizonSky(
+                    context, draw, phase: phase, isReducedMotion: isReducedMotion)
+            case .foreground:
+                drawDynamicHorizonForeground(
+                    context, draw, phase: phase, fraction: fraction,
+                    isReducedMotion: isReducedMotion, isStale: isStale, isMoving: isMoving,
+                    isCharging: isCharging, chargeSparkActive: chargeSparkActive
                 )
             }
         }
+        .accessibilityHidden(true)
+    }
+}
+
+private func drawStaticHorizonSky(_ context: GraphicsContext, _ draw: HorizonDrawContext) {
+    let size = draw.size
+    let palette = draw.palette
+
+    // Base canvas fill (#121019).
+    context.fill(
+        Path(CGRect(origin: .zero, size: size)),
+        with: .color(RideHorizonTheme.canvas)
+    )
+
+    // Sky gradient (day uses evenly spaced stops; non-day uses [0, 0.25, 0.61, 0.82, 1]).
+    let skyLocations = palette.isDay ? [0.0, 0.25, 0.5, 0.75, 1.0] : [0.0, 0.25, 0.61, 0.82, 1.0]
+    let skyRect = CGRect(x: 0, y: 0, width: size.width, height: max(1, draw.mapY(358)))
+    context.fill(
+        Path(skyRect),
+        with: .linearGradient(
+            Gradient(stops: zip(palette.sky, skyLocations).map { .init(color: $0.0, location: $0.1) }),
+            startPoint: CGPoint(x: 0, y: 0),
+            endPoint: CGPoint(x: 0, y: skyRect.maxY)
+        )
+    )
+
+    // Celestial halo.
+    let (cx, cy, celestialRadius) = palette.celestial
+    let isCrescent = draw.scene.skyTime == .dawn || draw.scene.skyTime == .dusk
+    let isMoon = isCrescent || palette.isNight
+    let haloCenter = draw.mapPoint(CGPoint(x: cx, y: cy + (palette.isOriginal ? 11 : 0)))
+    let haloRadius = (palette.isOriginal ? 176 : celestialRadius * 3.1) * draw.uniformScale
+    let haloRect = CGRect(
+        x: haloCenter.x - haloRadius,
+        y: haloCenter.y - haloRadius,
+        width: haloRadius * 2,
+        height: haloRadius * 2
+    )
+    let haloInnerHex = isMoon ? "#98c9ff" : palette.isDay ? "#ffffed" : "#ffe997"
+    let haloOuterHex = isMoon ? "#89a9ff" : palette.isDay ? "#fffbe0" : "#ff9345"
+    context.fill(
+        Path(ellipseIn: haloRect),
+        with: .radialGradient(
+            Gradient(colors: [
+                draw.hexColor(haloInnerHex, opacity: isMoon ? 0.43 : 0.87),
+                draw.hexColor(haloOuterHex, opacity: 0.0),
+            ]),
+            center: haloCenter,
+            startRadius: 0,
+            endRadius: haloRadius
+        )
+    )
+}
+
+private func drawDynamicHorizonSky(
+    _ context: GraphicsContext,
+    _ draw: HorizonDrawContext,
+    phase: Double,
+    isReducedMotion: Bool
+) {
+    let palette = draw.palette
+    let scene = draw.scene
+
+    // Winter Night dual aurora ribbons with staggered -3s veil motion.
+    if palette.isNight && scene.season == .winter {
+        let auroraGradient = Gradient(colors: [
+            draw.hexColor("#63ffee", opacity: 0.0),
+            draw.hexColor("#58ffd9", opacity: Double(0x94) / 255.0),
+            draw.hexColor("#b2ffe3", opacity: Double(0x93) / 255.0),
+        ])
+        let ribbons: [(Path, Double, Double)] = [
+            (HorizonArtworkGeometry.auroraPrimaryPath, 0.64, 0.0),
+            (HorizonArtworkGeometry.auroraSecondaryPath, 0.45, 3.0),
+        ]
+        for (ribbonPath, baseOpacity, delayOffset) in ribbons {
+            let ribbonTransform: CGAffineTransform
+            let ribbonOpacity: Double
+            if isReducedMotion {
+                ribbonTransform = draw.ridgeTransform
+                ribbonOpacity = baseOpacity
+            } else {
+                let e = HorizonMotion.alternateEased(phase + delayOffset, duration: 6.0)
+                let tx = -8.0 + 11.0 * e
+                let ty = -5.0 + 15.0 * e
+                let skewRad = (-2.0 + 4.0 * e) * Double.pi / 180.0
+                let veil = CGAffineTransform(
+                    a: 1, b: tan(skewRad), c: 0, d: 1, tx: tx, ty: ty
+                )
+                ribbonTransform = veil.concatenating(draw.ridgeTransform)
+                ribbonOpacity = baseOpacity * (0.32 + 0.55 * e)
+            }
+            let transformed = ribbonPath.applying(ribbonTransform)
+            let bounds = transformed.boundingRect
+            context.drawLayer { layer in
+                layer.opacity = ribbonOpacity
+                layer.addFilter(.blur(radius: 5.0 * draw.uniformScale))
+                layer.fill(
+                    transformed,
+                    with: .linearGradient(
+                        auroraGradient,
+                        startPoint: CGPoint(x: bounds.midX, y: bounds.minY),
+                        endPoint: CGPoint(x: bounds.midX, y: bounds.maxY)
+                    )
+                )
+            }
+        }
+    }
+
+    // Starfield with .starlight group twinkle.
+    if !draw.geometry.stars.isEmpty {
+        let twinkleOpacity =
+            isReducedMotion ? 1.0 : (0.39 + 0.61 * HorizonMotion.alternateEased(phase, duration: 4.0))
+        for star in draw.geometry.stars {
+            let r = max(0.35, star.radius * draw.uniformScale)
+            let rect = CGRect(
+                x: star.x * draw.scaleX - r,
+                y: draw.mapY(star.y) - r,
+                width: r * 2,
+                height: r * 2
+            )
+            context.fill(
+                Path(ellipseIn: rect),
+                with: .color(Color.white.opacity(star.opacity * twinkleOpacity))
+            )
+        }
+    }
+
+    // Celestial body: Dawn/Dusk crescent moon or full sun/moon disc at exact (cx, cy).
+    let (cx, cy, celestialRadius) = palette.celestial
+    let isCrescent = scene.skyTime == .dawn || scene.skyTime == .dusk
+    let isMoon = isCrescent || palette.isNight
+    let celestialCenter = draw.mapPoint(CGPoint(x: cx, y: cy))
+    let celestialR = celestialRadius * draw.uniformScale
+    if isCrescent {
+        var moon = Path()
+        moon.move(to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - celestialR))
+        moon.addArc(
+            center: celestialCenter,
+            radius: celestialR,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(180),
+            clockwise: false
+        )
+        moon.addQuadCurve(
+            to: CGPoint(x: celestialCenter.x, y: celestialCenter.y - celestialR),
+            control: CGPoint(
+                x: celestialCenter.x + celestialR * 0.4,
+                y: celestialCenter.y + celestialR * 0.15
+            )
+        )
+        moon.closeSubpath()
+        if scene.skyTime == .dawn {
+            moon = moon.applying(
+                CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * celestialCenter.x, ty: 0)
+            )
+        }
+        context.fill(moon, with: .color(draw.hexColor("#fff7df")))
+    } else {
+        let rect = CGRect(
+            x: celestialCenter.x - celestialR,
+            y: celestialCenter.y - celestialR,
+            width: celestialR * 2,
+            height: celestialR * 2
+        )
+        let discColors: [Color] =
+            isMoon
+            ? [draw.hexColor("#ffffff"), draw.hexColor("#d4edff"), draw.hexColor("#b5d6ff")]
+            : palette.isDay
+                ? [draw.hexColor("#ffffff"), draw.hexColor("#fffde5")]
+                : [draw.hexColor("#fffecd"), draw.hexColor("#ffe5a1"), draw.hexColor("#ffa36a")]
+        context.fill(
+            Path(ellipseIn: rect),
+            with: .linearGradient(
+                Gradient(colors: discColors),
+                startPoint: CGPoint(x: rect.midX, y: rect.minY),
+                endPoint: CGPoint(x: rect.midX, y: rect.maxY)
+            )
+        )
+    }
+
+    // Daytime clouds + birds, or twilight cloud streaks with .sky-drift motion.
+    let skyDriftX =
+        isReducedMotion ? 0.0 : (-15.0 + 35.0 * HorizonMotion.alternateEased(phase, duration: 14.0))
+    if palette.isDay {
+        let cloudFill = draw.hexColor("#fffefa", opacity: 0.77)
+        for cloud in draw.geometry.dayClouds {
+            let cloudTransform = CGAffineTransform(translationX: cloud.x + skyDriftX, y: cloud.y)
+                .scaledBy(x: cloud.scale, y: cloud.scale)
+                .concatenating(draw.ridgeTransform)
+            context.fill(HorizonArtworkGeometry.cloudPuffPath.applying(cloudTransform), with: .color(cloudFill))
+        }
+        let birdStroke = draw.hexColor("#29415a")
+        for bird in draw.geometry.birds {
+            let birdTransform = CGAffineTransform(translationX: bird.x, y: bird.y)
+                .scaledBy(x: bird.scale, y: bird.scale)
+                .concatenating(draw.ridgeTransform)
+            context.stroke(
+                HorizonArtworkGeometry.birdPath.applying(birdTransform),
+                with: .color(birdStroke),
+                style: StrokeStyle(lineWidth: 1.4 * bird.scale * draw.uniformScale)
+            )
+        }
+    } else if !palette.isNight {
+        let streakFill = draw.hexColor("#fff1be", opacity: 0.28)
+        let cornerRadius = 1.0 * draw.uniformScale
+        for streak in draw.geometry.cloudStreaks {
+            let rect = CGRect(
+                x: (streak.x + skyDriftX) * draw.scaleX,
+                y: draw.mapY(streak.y),
+                width: streak.width * draw.scaleX,
+                height: streak.height * draw.ridgeScaleY
+            )
+            context.fill(Path(roundedRect: rect, cornerRadius: cornerRadius), with: .color(streakFill))
+        }
+    }
+}
+
+private func drawStaticHorizonTerrain(_ context: GraphicsContext, _ draw: HorizonDrawContext) {
+    let palette = draw.palette
+    let scene = draw.scene
+    let geometry = draw.geometry
+    let ridgeTransform = draw.ridgeTransform
+
+    // Ridge 0 (most distant).
+    context.fill(geometry.ridgePaths[0].applying(ridgeTransform), with: .color(palette.hills[0]))
+
+    // Winter snowy alpine peaks between Ridge 0 and Ridge 1.
+    if scene.season == .winter {
+        let snowHighlight = draw.hexColor(palette.isNight ? "#90b2da" : "#f4f8ff")
+        context.fill(
+            HorizonArtworkGeometry.snowyPeaksBasePath.applying(ridgeTransform),
+            with: .color(palette.hills[0])
+        )
+        context.fill(
+            HorizonArtworkGeometry.snowyPeaksShadowPath.applying(ridgeTransform),
+            with: .color(palette.hills[1])
+        )
+        context.fill(
+            HorizonArtworkGeometry.snowyPeaksHighlightPath.applying(ridgeTransform),
+            with: .color(snowHighlight)
+        )
+    }
+
+    // Ridges 1..3.
+    for index in 1..<4 {
+        context.fill(geometry.ridgePaths[index].applying(ridgeTransform), with: .color(palette.hills[index]))
+    }
+
+    // Ridge 4 (foreground slope with vertical fade into #121019).
+    let nearRidge = geometry.ridgePaths[4].applying(ridgeTransform)
+    let nearBounds = nearRidge.boundingRect
+    context.fill(
+        nearRidge,
+        with: .linearGradient(
+            Gradient(colors: [palette.hills[4], RideHorizonTheme.canvas]),
+            startPoint: CGPoint(x: nearBounds.midX, y: nearBounds.minY),
+            endPoint: CGPoint(x: nearBounds.midX, y: nearBounds.maxY)
+        )
+    )
+
+    // Seasonal edge framing: Spring/Autumn canopy or non-original Summer/Winter evergreens.
+    if !palette.isOriginal {
+        if scene.season == .spring || scene.season == .autumn {
+            let branchFill = draw.hexColor("#21162a")
+            let canopyLeaves = RideHorizonSceneColors.resolveCanopyLeaves(scene, isStale: false)
+
+            func drawCanopySide(branch: Path, dots: [HorizonArtworkGeometry.CanopyDot]) {
+                context.fill(branch.applying(ridgeTransform), with: .color(branchFill))
+                for dot in dots {
+                    let center = draw.mapPoint(CGPoint(x: dot.x, y: dot.y))
+                    let rx = dot.rx * draw.scaleX
+                    let ry = dot.ry * draw.ridgeScaleY
+                    let rect = CGRect(x: center.x - rx, y: center.y - ry, width: rx * 2, height: ry * 2)
+                    context.fill(Path(ellipseIn: rect), with: .color(canopyLeaves[dot.level]))
+                }
+            }
+
+            drawCanopySide(
+                branch: HorizonArtworkGeometry.canopyBranchLeftPath,
+                dots: geometry.canopyLeftDots
+            )
+            drawCanopySide(
+                branch: HorizonArtworkGeometry.canopyBranchRightPath,
+                dots: geometry.canopyRightDots
+            )
+        } else {
+            let isWinter = scene.season == .winter
+            let frostColor = draw.hexColor(palette.isNight ? "#759bbb" : "#d9efff")
+            let deepNavy = draw.hexColor("#111b28")
+            let darkSlate = draw.hexColor("#121625")
+
+            for tree in geometry.evergreenTrees {
+                let shadeColor: Color
+                switch tree.shade {
+                case .hill3: shadeColor = palette.hills[3]
+                case .hill4: shadeColor = palette.hills[4]
+                case .deepNavy: shadeColor = deepNavy
+                case .darkSlate: shadeColor = darkSlate
+                }
+                let baseTransform =
+                    tree.mirrored
+                    ? CGAffineTransform(translationX: 390, y: 0).scaledBy(x: -1, y: 1)
+                    : .identity
+                let treeTransform =
+                    baseTransform
+                    .translatedBy(x: tree.x, y: tree.y)
+                    .scaledBy(x: tree.scale, y: tree.scale)
+                    .concatenating(ridgeTransform)
+                context.fill(
+                    HorizonArtworkGeometry.evergreenPinePath.applying(treeTransform),
+                    with: .color(shadeColor)
+                )
+                if isWinter {
+                    context.fill(
+                        HorizonArtworkGeometry.evergreenFrostPath.applying(treeTransform),
+                        with: .color(frostColor)
+                    )
+                }
+            }
+        }
+    }
+
+    // Valley foreground dots (non-day only).
+    if !palette.isDay {
+        for dot in geometry.foregroundDots {
+            let r = max(0.35, dot.radius * draw.uniformScale)
+            let rect = CGRect(
+                x: dot.x * draw.scaleX - r,
+                y: draw.mapY(dot.y) - r,
+                width: r * 2,
+                height: r * 2
+            )
+            context.fill(
+                Path(ellipseIn: rect),
+                with: .color(draw.hexColor("#ffc597", opacity: dot.opacity))
+            )
+        }
+    }
+
+    // Road trail glow + filled ribbon + glowing endpoint.
+    let glowPath = geometry.trailGlowPath.applying(ridgeTransform)
+    let trailGlowColor = palette.isOriginal ? draw.hexColor("#ff805c", opacity: 0.65) : palette.accent.opacity(0.65)
+    context.drawLayer { layerContext in
+        layerContext.addFilter(.blur(radius: 5.0 * draw.uniformScale))
+        layerContext.stroke(
+            glowPath,
+            with: .color(trailGlowColor),
+            style: StrokeStyle(lineWidth: 6.0 * draw.uniformScale, lineCap: .round, lineJoin: .round)
+        )
+    }
+
+    let fillPath = geometry.trailFillPath.applying(ridgeTransform)
+    let trailBounds = fillPath.boundingRect
+    let trailColors: [Color] =
+        palette.isOriginal
+        ? [draw.hexColor("#fff1bf"), draw.hexColor("#ffad79"), draw.hexColor("#f76a58")]
+        : [draw.hexColor("#fff6dc"), palette.accent, palette.trailHighlight]
+    context.fill(
+        fillPath,
+        with: .linearGradient(
+            Gradient(colors: trailColors),
+            startPoint: CGPoint(x: trailBounds.midX, y: trailBounds.minY),
+            endPoint: CGPoint(x: trailBounds.midX, y: trailBounds.maxY)
+        )
+    )
+
+    let endpoint = draw.mapPoint(HorizonArtworkGeometry.trailEndpoint)
+    let outerRadius = 11.0 * draw.uniformScale
+    let innerRadius = 5.0 * draw.uniformScale
+    let endpointOuterColor =
+        palette.isOriginal ? draw.hexColor("#fa7753", opacity: 0.25) : palette.accent.opacity(0.25)
+    context.fill(
+        Path(
+            ellipseIn: CGRect(
+                x: endpoint.x - outerRadius,
+                y: endpoint.y - outerRadius,
+                width: outerRadius * 2,
+                height: outerRadius * 2
+            )
+        ),
+        with: .color(endpointOuterColor)
+    )
+    context.fill(
+        Path(
+            ellipseIn: CGRect(
+                x: endpoint.x - innerRadius,
+                y: endpoint.y - innerRadius,
+                width: innerRadius * 2,
+                height: innerRadius * 2
+            )
+        ),
+        with: .color(draw.hexColor("#fff5e8"))
+    )
+}
+
+private func drawDynamicHorizonForeground(
+    _ context: GraphicsContext,
+    _ draw: HorizonDrawContext,
+    phase: Double,
+    fraction: Double,
+    isReducedMotion: Bool,
+    isStale: Bool,
+    isMoving: Bool,
+    isCharging: Bool,
+    chargeSparkActive: Bool
+) {
+    let geometry = draw.geometry
+    let ridgeTransform = draw.ridgeTransform
+
+    // particlesForSeason(): Summer fireflies, Winter snow, Spring petals, Autumn maple leaves.
+    switch draw.scene.season {
+    case .summer:
+        for particle in geometry.particles {
+            let motion =
+                isReducedMotion
+                ? (dx: 0.0, dy: 0.0, opacity: 1.0)
+                : HorizonMotion.flickerState(
+                    phase: phase, delay: particle.delay, duration: particle.duration
+                )
+            guard motion.opacity > 0.001 else { continue }
+            let center = draw.mapPoint(CGPoint(x: particle.x + motion.dx, y: particle.y + motion.dy))
+            let haloR = 4.0 * draw.uniformScale
+            let coreR = 1.25 * draw.uniformScale
+            context.fill(
+                Path(
+                    ellipseIn: CGRect(
+                        x: center.x - haloR, y: center.y - haloR, width: haloR * 2, height: haloR * 2
+                    )
+                ),
+                with: .color(draw.hexColor("#ffe680", opacity: 0.2 * motion.opacity))
+            )
+            context.fill(
+                Path(
+                    ellipseIn: CGRect(
+                        x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2
+                    )
+                ),
+                with: .color(draw.hexColor("#fff0a6", opacity: motion.opacity))
+            )
+        }
+    case .winter:
+        for particle in geometry.particles {
+            let motion =
+                isReducedMotion
+                ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
+                : HorizonMotion.fallState(
+                    phase: phase, delay: particle.delay, duration: particle.duration
+                )
+            guard motion.opacity > 0.001 else { continue }
+            let center = draw.mapPoint(CGPoint(x: particle.x + motion.dx, y: particle.y + motion.dy))
+            let r = particle.radius * draw.uniformScale
+            context.fill(
+                Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
+                with: .color(draw.hexColor("#f6fcff", opacity: motion.opacity))
+            )
+        }
+    case .spring:
+        for particle in geometry.particles {
+            let motion =
+                isReducedMotion
+                ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
+                : HorizonMotion.fallState(
+                    phase: phase, delay: particle.delay, duration: particle.duration
+                )
+            guard motion.opacity > 0.001 else { continue }
+            let petalTransform = CGAffineTransform(
+                translationX: particle.x + motion.dx,
+                y: particle.y + motion.dy
+            )
+            .rotated(by: motion.angleRad)
+            .concatenating(ridgeTransform)
+            context.fill(
+                HorizonArtworkGeometry.springPetalPath.applying(petalTransform),
+                with: .color(draw.hexColor("#ffcee6", opacity: motion.opacity))
+            )
+        }
+    case .autumn:
+        let autumnLeaves = RideHorizonSceneColors.resolveAutumnParticleLeaves(isStale: false)
+        for particle in geometry.particles {
+            let motion =
+                isReducedMotion
+                ? (dx: 0.0, dy: 0.0, angleRad: 0.0, opacity: 1.0)
+                : HorizonMotion.fallState(
+                    phase: phase, delay: particle.delay, duration: particle.duration
+                )
+            guard motion.opacity > 0.001 else { continue }
+            let leafTransform = CGAffineTransform(
+                translationX: particle.x + motion.dx,
+                y: particle.y + motion.dy
+            )
+            .rotated(by: motion.angleRad)
+            .concatenating(ridgeTransform)
+            context.fill(
+                HorizonArtworkGeometry.autumnLeafPath.applying(leafTransform),
+                with: .color(autumnLeaves[particle.colorIndex].opacity(motion.opacity))
+            )
+        }
+    }
+
+    // Road traveler pulse (.traveler: 7s linear) when moving, or lit aqua trail during charging.
+    if isCharging && !isStale {
+        let road = geometry.trailGlowPath.applying(ridgeTransform)
+        context.stroke(
+            road,
+            with: .color(Color(red: 0x18 / 255.0, green: 0x15 / 255.0, blue: 0x27 / 255.0).opacity(0.65)),
+            style: StrokeStyle(lineWidth: 6 * draw.uniformScale, lineCap: .round, lineJoin: .round)
+        )
+        let aquaColor = Color(red: 0x86 / 255.0, green: 0xFF / 255.0, blue: 0xE1 / 255.0)
+        if fraction > 0.001 {
+            let litRoad = geometry.trailGlowPath.trimmedPath(from: 0, to: fraction).applying(ridgeTransform)
+            context.drawLayer { layer in
+                layer.addFilter(.blur(radius: 6 * draw.uniformScale))
+                layer.stroke(
+                    litRoad,
+                    with: .color(aquaColor),
+                    style: StrokeStyle(lineWidth: 11 * draw.uniformScale, lineCap: .round, lineJoin: .round)
+                )
+            }
+            context.stroke(
+                litRoad,
+                with: .color(aquaColor),
+                style: StrokeStyle(lineWidth: 4 * draw.uniformScale, lineCap: .round, lineJoin: .round)
+            )
+            if chargeSparkActive && !isReducedMotion {
+                let p = HorizonMotion.positiveMod(phase, 3.6) / 3.6
+                let span = 0.04
+                // SVG dash offset travels from +4 to -percent in pathLength=100 space.
+                let pos = (fraction + span) * p
+                let start = max(0.0, pos - span)
+                let end = min(1.0, pos)
+                let sparkOpacity: Double
+                if p < 0.12 {
+                    sparkOpacity = p / 0.12
+                } else if p <= 0.82 {
+                    sparkOpacity = 1.0
+                } else {
+                    sparkOpacity = max(0, (1.0 - p) / 0.18)
+                }
+                if end > start && sparkOpacity > 0.004 {
+                    let sparkPath = geometry.trailGlowPath
+                        .trimmedPath(from: start, to: end)
+                        .applying(ridgeTransform)
+                    context.stroke(
+                        sparkPath,
+                        with: .color(RideHorizonTheme.instrumentIvory.opacity(sparkOpacity)),
+                        style: StrokeStyle(lineWidth: 2.4 * draw.uniformScale, lineCap: .round)
+                    )
+                }
+            }
+        }
+        let origin = draw.mapPoint(CGPoint(x: 81, y: 446))
+        let dotR = 5 * draw.uniformScale
+        context.fill(
+            Path(ellipseIn: CGRect(x: origin.x - dotR, y: origin.y - dotR, width: dotR * 2, height: dotR * 2)),
+            with: .color(RideHorizonTheme.instrumentIvory)
+        )
+    } else if !isReducedMotion && isMoving && !isStale {
+        let p = HorizonMotion.positiveMod(phase, 7.0) / 7.0
+        let dashOffset = -95.0 + 100.0 * p
+        let trimStart = max(0.0, -dashOffset / 100.0)
+        let trimEnd = min(1.0, (-dashOffset + 5.0) / 100.0)
+        let travelerOpacity: Double
+        if p < 0.10 {
+            travelerOpacity = 0.92 * (p / 0.10)
+        } else if p <= 0.85 {
+            travelerOpacity = 0.92
+        } else {
+            travelerOpacity = 0.92 * ((1.0 - p) / 0.15)
+        }
+        if trimEnd > trimStart && travelerOpacity > 0.001 {
+            let traveler = geometry.trailGlowPath
+                .trimmedPath(from: trimStart, to: trimEnd)
+                .applying(ridgeTransform)
+            context.stroke(
+                traveler,
+                with: .color(draw.hexColor("#fffce8", opacity: travelerOpacity)),
+                style: StrokeStyle(lineWidth: 2.6 * draw.uniformScale, lineCap: .round)
+            )
+        }
+    }
+
+    // Bottom seam clip matching rect(0, 469, 390, 32, "#121019").
+    let seamTop = draw.mapY(469)
+    if seamTop < draw.size.height {
+        context.fill(
+            Path(CGRect(x: 0, y: seamTop, width: draw.size.width, height: draw.size.height - seamTop)),
+            with: .color(RideHorizonTheme.canvas)
+        )
     }
 }
 

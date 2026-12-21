@@ -79,7 +79,7 @@ final class CutoutAppModel {
     let rideEfficiencyTracker = MobileRideEfficiencyTrackerHandle()
     let horizonOperatingTracker = MobileHorizonOperatingTrackerHandle()
     @ObservationIgnored private var lastHorizonOperatingInput: MobileHorizonOperatingInputDto?
-    private(set) var horizonOperatingProjection: MobileHorizonOperatingProjectionDto?
+    @ObservationIgnored private(set) var horizonOperatingProjection: MobileHorizonOperatingProjectionDto?
     private(set) var isRideDisplayPreferencesLoading = false
     private(set) var rideDisplayPreferencesLoadError: String?
     private(set) var rideDisplayPreferencesError: String?
@@ -134,6 +134,11 @@ final class CutoutAppModel {
     @ObservationIgnored private var garageTask: Task<Void, Never>?
     @ObservationIgnored private var garageGeneration: UInt64 = 0
     @ObservationIgnored private var garageSnapshotRecorder: MobileGarageSnapshotRecorder?
+    @ObservationIgnored private var lastGarageObservationAtMs: UInt64 = 0
+    @ObservationIgnored private var lastGarageObservationBattery: UInt8?
+    @ObservationIgnored private var lastGarageObservationVoltage: UInt32?
+    @ObservationIgnored private var lastGarageObservationIdentifier: String?
+    @ObservationIgnored private var lastGarageObservationConnected = false
 
     func garageNickname(for platformIdentifier: String?) -> String? {
         guard let platformIdentifier else { return nil }
@@ -1643,6 +1648,19 @@ final class CutoutAppModel {
             telemetryObservedAtMs: snapshotAt?.rawValue,
             voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue
         )
+        // The display publisher runs several times a second. Content changes to the fields the
+        // garage records are admitted immediately; timestamp-only refreshes wait for the interval.
+        let contentChanged =
+            observation.batteryPercent != lastGarageObservationBattery
+            || observation.voltageMv != lastGarageObservationVoltage
+            || observation.platformIdentifier != lastGarageObservationIdentifier
+            || observation.connected != lastGarageObservationConnected
+        guard contentChanged || monotonicNow &- lastGarageObservationAtMs >= 1_000 else { return }
+        lastGarageObservationAtMs = monotonicNow
+        lastGarageObservationBattery = observation.batteryPercent
+        lastGarageObservationVoltage = observation.voltageMv
+        lastGarageObservationIdentifier = observation.platformIdentifier
+        lastGarageObservationConnected = observation.connected
         let priorTask = garageTask
         let overrideDatabase = garageDatabaseOverride
         let usesDefaultStore = usesDefaultPersistenceStore
@@ -3377,7 +3395,7 @@ final class CutoutAppModel {
         case .live where !isRecordOnlyCapture:
             let displayed = isDemoActive ? displayState : (latestPlatformDisplayState ?? displayState)
             let sampleNow = isDemoActive ? (demoDriver?.now() ?? core.now()) : core.now()
-            let isRefloat = device.deviceSessionSnapshot?.identity?.vescApplication == .refloat
+            let isRefloat = sessionIdentity?.vescApplication == .refloat
             let vehicleKind = mobileResolveHorizonVehicleKind(
                 vehicleKind: currentCockpitVehicleKind,
                 isRefloatPackage: isRefloat,
@@ -3413,7 +3431,7 @@ final class CutoutAppModel {
             frame.setTelemetry(
                 displayed,
                 now: sampleNow,
-                board: device.deviceSessionSnapshot?.identity?.protocol == .vesc,
+                board: sessionIdentity?.protocol == .vesc,
                 vehicleKind: vehicleKind,
                 useMetricUnits: useMetric,
                 alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille,

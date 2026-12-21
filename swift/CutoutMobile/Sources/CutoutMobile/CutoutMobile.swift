@@ -4250,6 +4250,27 @@ public struct EucRideScreenState: Equatable, Hashable, Sendable {
         )
     }
 
+    /// Severity alone, without localized titles or details.
+    ///
+    /// Per-packet coalescing needs the severity; building the full warning state there would
+    /// resolve several localized strings for every raw notification.
+    public var warningSeverity: EucRideWarningSeverity {
+        switch phase {
+        case .failed:
+            return .failed
+        case .live where telemetryAvailability == .populated:
+            return shouldReduceAcceleration ? .reduceAcceleration : .normal
+        case .live where telemetryAvailability == .waitingForValues:
+            return .caution
+        case .live:
+            return .unavailable
+        case .connecting, .discoveringServices, .subscribing:
+            return .caution
+        case .starting, .bluetoothPermissionDenied, .bluetoothUnavailable, .scanning:
+            return .unavailable
+        }
+    }
+
     public var warningState: EucRideWarningState {
         switch phase {
         case .failed(let failure):

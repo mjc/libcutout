@@ -444,9 +444,12 @@ extension RideOperatingState {
             guard WCSession.isSupported() else { return }
             let session = WCSession.default
             guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-            guard var frame = snapshot() else { return }
             let now = Date()
             let contextDue = now.timeIntervalSince(lastContext) >= 15
+            let sendDue = session.isReachable && now.timeIntervalSince(lastSent) >= 0.5
+            // Build the frame only when a delivery can happen; changes coalesce into the next one.
+            guard force || notice != nil || contextDue || sendDue else { return }
+            guard var frame = snapshot() else { return }
             let changed =
                 lastState != frame.state
                 || lastRideMode != frame.rideMode
@@ -457,10 +460,7 @@ extension RideOperatingState {
                 || lastWarningTitle != frame.warningTitle
                 || lastWarningCritical != frame.warningCritical
                 || lastShowsWarningRing != frame.showsWarningRing
-            guard
-                force || notice != nil || changed || contextDue
-                    || (session.isReachable && now.timeIntervalSince(lastSent) >= 0.5)
-            else { return }
+            guard force || notice != nil || changed || contextDue || sendDue else { return }
             do {
                 let shouldUpdateContext = notice == nil && (contextDue || changed || force)
                 var sent = false
