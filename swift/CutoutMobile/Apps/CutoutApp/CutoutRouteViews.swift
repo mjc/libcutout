@@ -536,7 +536,7 @@ enum HorizonRideRouteProjection {
             } == true
         guard eucSpeedAvailable(state: state, aggregateIsFresh: aggregateFresh, now: now),
             let speed = state?.telemetry?.speed,
-            let aggregateObservedAt = state?.lastUpdate,
+            let aggregateObservedAt = state?.telemetry?.at ?? state?.displayState.lastUpdate,
             let speedObservedAt = state?.telemetry?.speedObservedAt
         else { return nil }
         return makePreviewSpeedReading(
