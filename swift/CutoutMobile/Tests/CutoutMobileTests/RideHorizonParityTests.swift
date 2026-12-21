@@ -1,0 +1,171 @@
+import CutoutMobileFFI
+import Foundation
+import SwiftUI
+import XCTest
+
+@testable import CutoutMobile
+
+@MainActor
+final class RideHorizonParityTests: XCTestCase {
+    func testFootpadRidgeGlowScalesMonotonicallyAndKeepsEndsDistinct() throws {
+        XCTAssertNil(HorizonFootpadRidgeGeometry.glowMetrics(level: 0.0))
+
+        // Reference viewer examples: light (660 mV), medium (1810 mV), firm (3130 mV) over 3300 mV.
+        let light = try XCTUnwrap(HorizonFootpadRidgeGeometry.glowMetrics(level: 660.0 / 3300.0))
+        let medium = try XCTUnwrap(HorizonFootpadRidgeGeometry.glowMetrics(level: 1810.0 / 3300.0))
+        let firm = try XCTUnwrap(HorizonFootpadRidgeGeometry.glowMetrics(level: 3130.0 / 3300.0))
+        let full = try XCTUnwrap(HorizonFootpadRidgeGeometry.glowMetrics(level: 1.0))
+
+        // Length (gradient span and trim), width, and brightness all advance monotonically.
+        XCTAssertLessThan(light.gradientEndX, medium.gradientEndX)
+        XCTAssertLessThan(medium.gradientEndX, firm.gradientEndX)
+        XCTAssertLessThan(firm.gradientEndX, full.gradientEndX)
+
+        XCTAssertLessThan(light.blurStrokeWidth, medium.blurStrokeWidth)
+        XCTAssertLessThan(medium.blurStrokeWidth, firm.blurStrokeWidth)
+        XCTAssertLessThan(light.coreStrokeWidth, medium.coreStrokeWidth)
+        XCTAssertLessThan(medium.coreStrokeWidth, firm.coreStrokeWidth)
+
+        XCTAssertLessThan(light.blurOpacity, medium.blurOpacity)
+        XCTAssertLessThan(medium.blurOpacity, firm.blurOpacity)
+        XCTAssertLessThan(light.coreOpacity, medium.coreOpacity)
+        XCTAssertLessThan(medium.coreOpacity, firm.coreOpacity)
+
+        // Exact reference formulas at full signal.
+        XCTAssertEqual(full.blurStrokeWidth, 30.0, accuracy: 0.001)
+        XCTAssertEqual(full.blurOpacity, 0.75, accuracy: 0.001)
+        XCTAssertEqual(full.coreStrokeWidth, 11.0, accuracy: 0.001)
+        XCTAssertEqual(full.coreOpacity, 1.0, accuracy: 0.001)
+        XCTAssertEqual(full.echoes.map(\.offsetY), [10.0, 17.0, 24.0])
+        XCTAssertEqual(full.echoes.map(\.trimFraction), [0.90, 0.81, 0.72])
+        XCTAssertEqual(full.echoes[0].opacity, 0.8, accuracy: 0.001)
+        XCTAssertEqual(full.echoes[1].opacity, 0.4, accuracy: 0.001)
+        XCTAssertEqual(full.echoes[2].opacity, 0.8 / 3.0, accuracy: 0.001)
+
+        // Mirrored right end stays distinctly separated from left end at full scale (183 vs 207).
+        let leftEnd = CGPoint(x: full.gradientEndX, y: 464)
+        let rightEnd = CGPoint(x: full.gradientEndX, y: 464)
+            .applying(HorizonFootpadRidgeGeometry.rightMirrorTransform)
+        XCTAssertEqual(leftEnd.x, 183.0, accuracy: 0.001)
+        XCTAssertEqual(rightEnd.x, 207.0, accuracy: 0.001)
+        XCTAssertEqual(rightEnd.x - leftEnd.x, 24.0, accuracy: 0.001)
+    }
+
+    func testFootpadRevealOnlyAffectsBlurTrimAndKeepsMarkersIndependentOfGlow() throws {
+        let midReveal = try XCTUnwrap(HorizonFootpadRidgeGeometry.glowMetrics(level: 0.8, reveal: 0.5))
+        XCTAssertEqual(midReveal.trimFraction, 0.4, accuracy: 0.001)
+        XCTAssertEqual(midReveal.level, 0.8, accuracy: 0.001)
+        XCTAssertEqual(midReveal.gradientEndX, 183.0 * 0.8, accuracy: 0.001)
+
+        let activeLeft = HorizonFootpadRidgeGeometry.markerStyle(
+            isRight: false, active: true, contactUnavailable: false
+        )
+        XCTAssertEqual(activeLeft.title, "L")
+        XCTAssertEqual(activeLeft.fill, RideHorizonTheme.instrumentIvory)
+        XCTAssertFalse(activeLeft.isDashed)
+
+        let inactiveRight = HorizonFootpadRidgeGeometry.markerStyle(
+            isRight: true, active: false, contactUnavailable: false
+        )
+        XCTAssertEqual(inactiveRight.title, "R")
+        XCTAssertEqual(inactiveRight.fill, HorizonFootpadRidgeGeometry.markerInactiveFill)
+        XCTAssertFalse(inactiveRight.isDashed)
+
+        let unknownRight = HorizonFootpadRidgeGeometry.markerStyle(
+            isRight: true, active: false, contactUnavailable: true
+        )
+        XCTAssertEqual(unknownRight.title, "?")
+        XCTAssertTrue(unknownRight.isDashed)
+
+        // Caption halo uses 8 evenly spaced points so diagonal corners do not bleed bright glow.
+        let offsets = HorizonFootpadRidgeGeometry.captionOutlineOffsets(radius: 2.5)
+        XCTAssertEqual(offsets.count, 8)
+        for offset in offsets {
+            XCTAssertEqual(hypot(offset.x, offset.y), 2.5, accuracy: 0.001)
+        }
+    }
+
+    func testFootpadChannelQualificationAllowsValidZeroAndRejectsStaleOrUntrustedScale() {
+        let now = MonotonicMilliseconds(5_000)
+        XCTAssertTrue(
+            HorizonFootpadRidgeGeometry.hasQualifiedChannel(
+                value: 0,
+                scaleMaxMilliunits: 3_300,
+                observedAt: MonotonicMilliseconds(4_500),
+                now: now
+            )
+        )
+        XCTAssertFalse(
+            HorizonFootpadRidgeGeometry.hasQualifiedChannel(
+                value: 2_000,
+                scaleMaxMilliunits: nil,
+                observedAt: MonotonicMilliseconds(4_500),
+                now: now
+            )
+        )
+        XCTAssertFalse(
+            HorizonFootpadRidgeGeometry.hasQualifiedChannel(
+                value: 2_000,
+                scaleMaxMilliunits: 0,
+                observedAt: MonotonicMilliseconds(4_500),
+                now: now
+            )
+        )
+        XCTAssertFalse(
+            HorizonFootpadRidgeGeometry.hasQualifiedChannel(
+                value: 2_000,
+                scaleMaxMilliunits: 3_300,
+                observedAt: MonotonicMilliseconds(100),
+                now: now
+            )
+        )
+    }
+
+    func testVisualAlertTokensAndBadgeForegroundMatchReference() {
+        XCTAssertEqual(RideHorizonVisualAlert.caution.edgeWidth, 2.5)
+        XCTAssertEqual(RideHorizonVisualAlert.caution.washOpacity, 0.055, accuracy: 0.0001)
+        XCTAssertEqual(RideHorizonVisualAlert.caution.edgeGlowOpacity, 0.38, accuracy: 0.0001)
+        XCTAssertEqual(RideHorizonVisualAlert.caution.badgeForeground, RideHorizonTheme.badgeWarningInk)
+
+        XCTAssertEqual(RideHorizonVisualAlert.alarm.edgeWidth, 5.0)
+        XCTAssertEqual(RideHorizonVisualAlert.alarm.washOpacity, 0.105, accuracy: 0.0001)
+        XCTAssertEqual(RideHorizonVisualAlert.alarm.edgeGlowOpacity, 0.52, accuracy: 0.0001)
+        XCTAssertEqual(RideHorizonVisualAlert.alarm.badgeForeground, RideHorizonTheme.badgeWarningInk)
+
+        XCTAssertNil(RideHorizonVisualAlert.stale.washTint)
+        XCTAssertNil(RideHorizonVisualAlert.stale.edgeColor)
+        XCTAssertEqual(RideHorizonVisualAlert.stale.edgeWidth, 0)
+        XCTAssertEqual(RideHorizonVisualAlert.stale.badgeForeground, RideHorizonTheme.instrumentIvory)
+    }
+
+    func testDeviceCautionKeepsItsOwnTitleAndYieldsToSignalLoss() {
+        func status(_ severity: MobileHorizonWarningSeverityDto, stale: Bool = false) -> RideHorizonStatusState {
+            RideHorizonStatusState.resolve(
+                isStale: stale, warningTitle: "Power limited", warningSeverity: severity,
+                headroomPermille: nil, trend: .unavailable, alarmThresholdPermille: 200)
+        }
+        XCTAssertEqual(status(.caution).pillSpec?.text, "Power limited")
+        XCTAssertEqual(status(.caution).visualAlert, .caution)
+        XCTAssertEqual(status(.critical).visualAlert, .alarm)
+        XCTAssertEqual(status(.caution, stale: true), .stale)
+    }
+
+    func testPowerPulseRepeatsWhileSkyKeepsDriftingAcrossTravelerCycles() {
+        XCTAssertEqual(HorizonMotion.powerPulse(elapsed: 0).scale, 0.05, accuracy: 0.001)
+        XCTAssertEqual(HorizonMotion.powerPulse(elapsed: 0.51).opacity, 1, accuracy: 0.001)
+        XCTAssertEqual(HorizonMotion.powerPulse(elapsed: 0.85).scale, 0.525, accuracy: 0.001)
+        XCTAssertEqual(HorizonMotion.powerPulse(elapsed: 1.7).opacity, 0, accuracy: 0.001)
+        XCTAssertEqual(HorizonMotion.powerPulse(elapsed: 2.21).opacity, 1, accuracy: 0.001)
+        XCTAssertEqual(HorizonMotion.alternateEased(7, duration: 14), 0.5, accuracy: 0.001)
+        XCTAssertEqual(HorizonMotion.alternateEased(14, duration: 14), 1, accuracy: 0.001)
+        XCTAssertEqual(HorizonMotion.alternateEased(28, duration: 14), 0, accuracy: 0.001)
+    }
+
+    func testHorizonMotionEaseInOutMatchesEndpointsAndSymmetry() {
+        XCTAssertEqual(HorizonMotion.easeInOut(0.0), 0.0, accuracy: 0.001)
+        XCTAssertEqual(HorizonMotion.easeInOut(0.5), 0.5, accuracy: 0.005)
+        XCTAssertEqual(HorizonMotion.easeInOut(1.0), 1.0, accuracy: 0.001)
+        XCTAssertLessThan(HorizonMotion.easeInOut(0.25), 0.25)
+        XCTAssertGreaterThan(HorizonMotion.easeInOut(0.75), 0.75)
+    }
+}

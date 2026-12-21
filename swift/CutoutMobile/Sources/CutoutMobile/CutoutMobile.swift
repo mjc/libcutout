@@ -1435,6 +1435,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
     public let operatingState: RideOperatingState
     public let vescOperatingMode: VescRideOperatingMode?
     public let vescWarning: VescRideWarning?
+    public let rideWarningSeverity: MobileHorizonWarningSeverityDto?
     public let vescStopReason: VescRideStopReason?
     /// E-bike assist level exactly as reported by the active protocol, without an inferred maximum.
     public let ebikeAssistLevel: UInt8?
@@ -1496,6 +1497,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         operatingState: RideOperatingState = .unknown,
         vescOperatingMode: VescRideOperatingMode? = nil,
         vescWarning: VescRideWarning? = nil,
+        rideWarningSeverity: MobileHorizonWarningSeverityDto? = nil,
         vescStopReason: VescRideStopReason? = nil,
         ebikeAssistLevel: UInt8? = nil,
         ebikeAssistLevelObservedAt: MonotonicMilliseconds? = nil,
@@ -1554,6 +1556,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
         self.operatingState = operatingState
         self.vescOperatingMode = vescOperatingMode
         self.vescWarning = vescWarning
+        self.rideWarningSeverity = rideWarningSeverity
         self.vescStopReason = vescStopReason
         self.ebikeAssistLevel = ebikeAssistLevel
         self.ebikeAssistLevelObservedAt = ebikeAssistLevelObservedAt
@@ -1636,6 +1639,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             operatingState: dto.operatingState,
             vescOperatingMode: dto.vescOperatingMode.map(VescRideOperatingMode.init),
             vescWarning: dto.vescWarning.map(VescRideWarning.init),
+            rideWarningSeverity: dto.rideWarningSeverity,
             vescStopReason: dto.vescStopReason.map(VescRideStopReason.init),
             ebikeAssistLevel: dto.ebikeAssistLevel.flatMap { reading in
                 reading.source == .reported ? reading.value.value : nil
