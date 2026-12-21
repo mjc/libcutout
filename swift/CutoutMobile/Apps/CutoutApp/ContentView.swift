@@ -752,7 +752,8 @@ struct ContentView: View {
             case .root, .bmsOverview, .bmsUnknownTopology, .bmsNoData:
                 return true
             }
-        case .devicePicker, .nearbyScan, .more, .eucRide, .lighting, .tune, .vescRide, .rideMap, .rideMapDetail,
+        case .devicePicker, .nearbyScan, .more, .eucRide, .lighting, .camera, .tune, .vescRide, .rideMap,
+            .rideMapDetail,
             .garage,
             .garageVehicle, .watches, .music, .captures, .permissions, .phoneSettings, .rideDisplay, .account, .help,
             .capture:
