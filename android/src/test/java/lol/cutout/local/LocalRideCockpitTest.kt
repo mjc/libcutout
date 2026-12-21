@@ -828,7 +828,7 @@ class LocalRideCockpitTest {
             ShadowLooper.idleMainLooper()
             val decor = checkNotNull(dialog.window?.decorView)
             assertTrue("Timed out waiting for scene preferences", awaitCondition {
-                tagged<View>(decor, "ride.display.save").isEnabled
+                tagged<Switch>(decor, "ride.display.session_strip").isEnabled
             })
             assertTrue(children(decor).filterIsInstance<TextView>().any { it.text.endsWith(" · Horizon") })
             assertFalse(hasText(decor, "Trail Pine"))
@@ -837,6 +837,10 @@ class LocalRideCockpitTest {
             assertNull(children(decor).firstOrNull { it.tag == "ride.display.envelope_ribbon" })
             assertNull(children(decor).firstOrNull { it.tag == "ride.display.face.horizon" })
             assertTrue(tagged<View>(decor, "ride.display.additional").performClick())
+            assertNull(decor.findViewWithTag<View>("ride.display.save"))
+            val seasons = tagged<ViewGroup>(decor, "ride.display.horizon.season")
+            val autumn = uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto.AUTUMN
+            assertTrue(seasons.getChildAt(autumn.ordinal).performClick())
             tagged<SeekBar>(decor, "ride.display.alarm_seekbar").progress = 10 // 15% = 150 permille
             tagged<Switch>(decor, "ride.display.session_strip").isChecked = true
             tagged<Switch>(decor, "ride.display.estimated_range").isChecked = true
@@ -844,7 +848,7 @@ class LocalRideCockpitTest {
             tagged<Switch>(decor, "ride.display.metric_units").isChecked = false
             val motorTempCheck = tagged<CheckBox>(decor, "ride.display.tile.motor_temperature")
             motorTempCheck.isChecked = true
-            tagged<View>(decor, "ride.display.save").performClick()
+            tagged<View>(decor, "nested.back").performClick()
 
             assertTrue(
                 "Timed out waiting for dialog save",
@@ -867,9 +871,12 @@ class LocalRideCockpitTest {
             val verifyLatch = CountDownLatch(1)
             var reloaded: MobileRideDisplayPreferencesDto? = null
             app.rides.withDatabase({ db ->
-                db.rideDisplayPreferences(deviceId, MobileVehicleKindDto.ELECTRIC_UNICYCLE)
+                db.rideDisplayPreferences(deviceId, MobileVehicleKindDto.ELECTRIC_UNICYCLE) to
+                    db.horizonScenePreferences(deviceId)
             }) { result ->
-                reloaded = result.getOrThrow()
+                val (display, scene) = result.getOrThrow()
+                reloaded = display
+                assertEquals(autumn, scene.season)
                 verifyLatch.countDown()
             }
             assertTrue(awaitWithMainLooper(verifyLatch, 10, TimeUnit.SECONDS))
@@ -1312,7 +1319,7 @@ class LocalRideCockpitTest {
                 "Expected Wheel A prefs $prefsA, got ${ride.currentDisplayPreferences()}"
             }
 
-            // 2. Open display settings on Wheel A via Tune, change the session strip, click Save, and switch to Wheel B
+            // 2. Open display settings on Wheel A via Tune, change the session strip, go back, and switch to Wheel B
             // BEFORE draining the async save/load callbacks.
             assertNull(children(ride).firstOrNull { it.tag == "ride.customize-display" })
             tagged<View>(activity.window.decorView, "navigation.${R.string.configuration}").performClick()
@@ -1321,11 +1328,11 @@ class LocalRideCockpitTest {
             ShadowLooper.idleMainLooper()
             val dialog = checkNotNull(ShadowAlertDialog.getLatestAlertDialog())
             val decor = checkNotNull(dialog.window?.decorView)
-            check(awaitCondition { tagged<View>(decor, "ride.display.save").isEnabled }) {
+            check(awaitCondition { tagged<Switch>(decor, "ride.display.session_strip").isEnabled }) {
                 "Scene preferences did not finish loading before the display settings were edited"
             }
             tagged<Switch>(decor, "ride.display.session_strip").isChecked = !prefsA.showSessionStrip
-            tagged<View>(decor, "ride.display.save").performClick()
+            dialog.cancel()
 
             // Immediately switch to Wheel B while Wheel A's async save is still in flight.
             activity.render(presentationFor(wheelB, MobileVehicleKindDto.ONEWHEEL, MobileProtocolFamilyDto.VESC))

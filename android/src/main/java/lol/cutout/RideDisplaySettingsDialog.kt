@@ -195,7 +195,7 @@ object RideDisplaySettingsDialog {
         private val tilesContainer = ui.column()
         private val retryButton: Button
         private val resetButton: Button
-        private var saveButton: Button? = null
+        private val discardButton: Button
 
         init {
             val vehicleSubtitle = "${vehicleName?.takeIf { it.isNotBlank() } ?: vehicleLabel(vehicleKind)} · Horizon"
@@ -205,7 +205,7 @@ object RideDisplaySettingsDialog {
                     context.getString(R.string.ride_display_settings),
                     vehicleSubtitle,
                     HorizonHeaderStyle.DETAIL,
-                    onBack = { activeDialog?.dismiss() },
+                    onBack = { activeDialog?.let(::finishEditing) },
                 ),
             )
             root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -402,17 +402,11 @@ object RideDisplaySettingsDialog {
                     topMargin = ui.dp(14)
                 },
             )
-            val saveAction = horizonSecondaryButton(
-                context.getString(R.string.ride_display_save),
-                "ride.display.save",
-            ) { activeDialog?.let(::save) }
-            saveButton = saveAction
-            body.addView(
-                saveAction,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = ui.dp(8)
-                },
-            )
+            discardButton = horizonSecondaryButton(
+                context.getString(R.string.ride_display_discard),
+                "ride.display.discard",
+            ) { activeDialog?.dismiss() }.apply { visibility = View.GONE }
+            body.addView(discardButton)
         }
 
         private fun <T : Enum<T>> buildChipStripRow(
@@ -497,9 +491,12 @@ object RideDisplaySettingsDialog {
                 setBackgroundColor(HorizonChromeColors.CANVAS)
                 addView(root)
             }
-            val dialog = AlertDialog.Builder(context)
-                .setView(scroll)
-                .create()
+            // System Back and the header commit the edit. A preview transition calls
+            // dismiss() directly to carry the unsaved draft through the live Ride.
+            val dialog = object : AlertDialog(context) {
+                override fun cancel() = finishEditing(this)
+            }
+            dialog.setView(scroll)
             activeDialog = dialog
 
             val unsubscribe = observePreviewSpeed?.invoke {
@@ -610,40 +607,32 @@ object RideDisplaySettingsDialog {
             }
         }
 
-        private fun save(dialog: AlertDialog) {
-            if (dismissed || saving || !readyToEdit || !sceneReady) return
-            saving = true
-            statusMessage.visibility = View.GONE
-            val toSave = mobileNormalizeRideDisplayPreferences(draft)
-            if (!persistChanges) {
-                saving = false
-                onPreferencesSaved(toSave)
-                onScenePreferencesSaved(sceneDraft)
+        private fun finishEditing(dialog: AlertDialog) {
+            if (dismissed || saving) return
+            if (!readyToEdit || !sceneReady) {
                 dialog.dismiss()
                 return
             }
+            val display = mobileNormalizeRideDisplayPreferences(draft)
+            val changedScene = sceneDraft.takeUnless { it == originalScenePreferences }
+            if (originalPreferencesKnown && display == originalPreferences && changedScene == null) {
+                dialog.dismiss()
+                return
+            }
+            if (!persistChanges) {
+                completeSave(dialog, display, changedScene)
+                return
+            }
+            saving = true
+            statusMessage.visibility = View.GONE
+            discardButton.visibility = View.GONE
             refreshUi()
             app.rides.withDatabase({ db ->
-                db.saveRideDisplayPreferences(normalizedIdentity, toSave)
+                db.saveRideDisplaySettings(normalizedIdentity, display, changedScene)
             }) { result ->
-                if (dismissed) {
-                    saving = false
-                    return@withDatabase
-                }
-                result.onSuccess { saved ->
-                    if (sceneDraft == originalScenePreferences) {
-                        completeSave(dialog, saved, sceneDraft)
-                    } else app.rides.withDatabase({ db -> db.saveHorizonScenePreferences(normalizedIdentity, sceneDraft) }) { sceneResult ->
-                        if (dismissed) {
-                            saving = false
-                            return@withDatabase
-                        }
-                        sceneResult.onSuccess { sceneSaved -> completeSave(dialog, saved, sceneSaved) }
-                            .onFailure { failSave() }
-                    }
-                }.onFailure {
-                    failSave()
-                }
+                if (dismissed) return@withDatabase
+                result.onSuccess { saved -> completeSave(dialog, saved, changedScene) }
+                    .onFailure { failSave() }
             }
         }
 
@@ -672,18 +661,18 @@ object RideDisplaySettingsDialog {
             }
         }
 
-        private fun completeSave(dialog: AlertDialog, saved: MobileRideDisplayPreferencesDto, sceneSaved: MobileHorizonScenePreferencesDto) {
+        private fun completeSave(dialog: AlertDialog, saved: MobileRideDisplayPreferencesDto, sceneSaved: MobileHorizonScenePreferencesDto?) {
             saving = false
             if (dismissed) return
             onPreferencesSaved(saved)
-            onScenePreferencesSaved(sceneSaved)
-            refreshUi()
+            sceneSaved?.let(onScenePreferencesSaved)
             dialog.dismiss()
         }
 
         private fun failSave() {
             saving = false
             if (!dismissed) {
+                discardButton.visibility = View.VISIBLE
                 statusMessage.text = context.getString(R.string.ride_display_save_failed)
                 statusMessage.visibility = View.VISIBLE
                 refreshUi()
@@ -737,8 +726,6 @@ object RideDisplaySettingsDialog {
             )
             previewButton?.isEnabled = positiveActionEnabled
             previewButton?.alpha = if (positiveActionEnabled) 1f else 0.45f
-            saveButton?.isEnabled = interactive && sceneReady
-            saveButton?.alpha = if (interactive && sceneReady) 1f else 0.45f
             resetButton.isEnabled = !saving && (readyToEdit || loadFailed)
             retryButton.visibility = if (loadFailed && !saving) View.VISIBLE else View.GONE
             rebuildTileRows()
