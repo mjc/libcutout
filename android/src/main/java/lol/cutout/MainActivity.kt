@@ -1234,7 +1234,6 @@ class MainActivity : Activity() {
             autoConnectAttemptedId = null
         }
         latest = value
-        refreshDisplayCard?.invoke()
         val active = activePresentation()
         app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
         val connected = isVerifiedConnection(value)
@@ -1242,6 +1241,7 @@ class MainActivity : Activity() {
             closeRideDisplayPreview(reopenSettings = false)
             demoController.stop()
         }
+        refreshDisplayCard?.invoke()
         val demoActive = demoController.isActive
         if (rideDisplayPreview != null && !isRideDisplayPreviewTargetActive(rideDisplayPreview!!)) {
             closeRideDisplayPreview(reopenSettings = false, restoreBeforeTargetChange = true)
@@ -1709,6 +1709,7 @@ class MainActivity : Activity() {
         demoActive: Boolean = demoController.isActive,
     ) {
         if (demoActive != demoController.isActive || activeDisplayVehicle() != target) return
+        if (refreshDisplayCard != null) return
         val liveDemoScene = ride.currentScenePreferences().takeIf { demoActive }
         failedDisplayVehicle = null
         val previewToken = activePresentation().session?.connection?.token
@@ -1739,10 +1740,14 @@ class MainActivity : Activity() {
                 if (demoController.isActive != demoActive || activeDisplayVehicle() != target ||
                     (demoActive && (demo == null || demo.inDropout)) ||
                     (!demoActive && !isVerifiedConnection(presentation)) ||
-                    presentation.session?.connection?.token != previewToken ||
-                    !telemetrySampleIsFresh(snapshot?.atMs?.milliseconds, now) ||
-                    !telemetrySampleIsFresh(snapshot?.speedObservedAtMs?.milliseconds, now)
-                ) null else snapshot?.speed?.value?.value?.toLong()
+                    presentation.session?.connection?.token != previewToken
+                ) null else RideDisplaySettingsDialog.PreviewSpeed.read(
+                    speed = snapshot?.speed?.value?.value?.toLong()?.rideDisplaySpeed(presentation.session?.identity),
+                    aggregateAt = snapshot?.atMs?.milliseconds,
+                    observedAt = snapshot?.speedObservedAtMs?.milliseconds,
+                    now = now,
+                    demo = demoActive,
+                )
             },
             onScenePreferencesSaved = { saved ->
                 if (demoController.isActive == demoActive && activeDisplayVehicle() == target) {

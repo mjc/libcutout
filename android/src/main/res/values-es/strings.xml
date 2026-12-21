@@ -61,6 +61,11 @@
     <string name="ride_face_horizon_description">Paisaje de atardecer con indicadores de margen y batería</string>
     <string name="ride_display_alarm_headroom">Indicador de margen</string>
     <string name="ride_display_alarm_headroom_value">%1$d%%</string>
+    <string name="ride_display_drive_note">El flujo de energía muestra cuándo consumes energía, avanzas por inercia o regeneras.</string>
+    <string name="ride_display_unavailable_note">Confirma el tipo de vehículo para ver las opciones de margen o flujo de energía.</string>
+    <string name="ride_display_speed_unavailable">Velocidad no disponible</string>
+    <string name="ride_display_additional_settings">Más ajustes de pantalla</string>
+    <string name="ride_display_hide_additional">Ocultar ajustes adicionales de pantalla</string>
     <string name="ride_display_session_strip">Mostrar barra de sesión en vivo</string>
     <string name="ride_display_season">Estación</string>
     <string name="ride_display_sky">Cielo</string>

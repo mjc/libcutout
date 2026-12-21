@@ -29,12 +29,24 @@ import uniffi.cutout_mobile_ffi.mobileAllRideTelemetryTiles
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
 import uniffi.cutout_mobile_ffi.mobileHorizonRideMode
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
+import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 
-/**
- * Native dialog for configuring per-vehicle Ride cockpit face style,
- * Horizon scene, alarm headroom threshold, session strip, and telemetry tile order.
- */
+/** Per-vehicle Horizon settings and live Ride preview. */
 object RideDisplaySettingsDialog {
+    data class PreviewSpeed private constructor(val millimetersPerSecond: Long, val expiresInMs: Long?) {
+        companion object {
+            internal fun read(speed: Long?, aggregateAt: ULong?, observedAt: ULong?, now: ULong, demo: Boolean): PreviewSpeed? {
+                if (speed == null || aggregateAt == null || observedAt == null ||
+                    !telemetrySampleIsFresh(aggregateAt, now) || !telemetrySampleIsFresh(observedAt, now)
+                ) return null
+                // The fake device advances on its own clock and sends updates for dropout.
+                val age = now - minOf(aggregateAt, observedAt)
+                val delay = if (demo) null else (RideDashboardView.TELEMETRY_STALE_AFTER_MS + 1uL - age).toLong()
+                return PreviewSpeed(speed, delay)
+            }
+        }
+    }
+
     fun show(
         context: Context,
         app: CutoutApplication,
@@ -46,7 +58,7 @@ object RideDisplaySettingsDialog {
         initialScenePreferences: MobileHorizonScenePreferencesDto? = null,
         originalScenePreferences: MobileHorizonScenePreferencesDto? = null,
         persistChanges: Boolean = true,
-        previewSpeedProvider: () -> Long? = { null },
+        previewSpeedProvider: () -> PreviewSpeed? = { null },
         observePreviewSpeed: ((() -> Unit) -> (() -> Unit))? = null,
         onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
         onScenePreferencesSaved: (MobileHorizonScenePreferencesDto) -> Unit = {},
@@ -127,7 +139,7 @@ object RideDisplaySettingsDialog {
         private val initialScenePreferences: MobileHorizonScenePreferencesDto?,
         initialOriginalScenePreferences: MobileHorizonScenePreferencesDto?,
         private val persistChanges: Boolean,
-        private val previewSpeedProvider: () -> Long?,
+        private val previewSpeedProvider: () -> PreviewSpeed?,
         private val observePreviewSpeed: ((() -> Unit) -> (() -> Unit))?,
         private val onPreferencesSaved: (MobileRideDisplayPreferencesDto) -> Unit,
         private val onScenePreferencesSaved: (MobileHorizonScenePreferencesDto) -> Unit,
@@ -233,6 +245,16 @@ object RideDisplaySettingsDialog {
 
             body.addView(statusMessage, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = ui.dp(8) })
 
+            sessionStripSwitch = horizonToggle(
+                context.getString(R.string.ride_display_session_strip),
+                "ride.display.session_strip",
+            ) { checked ->
+                if (!binding && readyToEdit && !saving) {
+                    draft = draft.copy(showSessionStrip = checked)
+                }
+            }
+            body.addView(sessionStripSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
             val alarmSection = ui.column().apply {
                 setPadding(0, ui.dp(16), 0, ui.dp(12))
                 HorizonScreenChrome.applyBottomHairline(this)
@@ -262,31 +284,25 @@ object RideDisplaySettingsDialog {
                     topMargin = ui.dp(8)
                 },
             )
-            val isBalanceVehicle = mobileHorizonRideMode(vehicleKind) == MobileHorizonRideModeDto.BALANCE
-            alarmSection.visibility = if (isBalanceVehicle) View.VISIBLE else View.GONE
-            body.addView(alarmSection, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            if (mobileHorizonRideMode(vehicleKind) == MobileHorizonRideModeDto.DRIVE) {
+            val mode = mobileHorizonRideMode(vehicleKind)
+            val note = when (mode) {
+                MobileHorizonRideModeDto.BALANCE -> null
+                MobileHorizonRideModeDto.DRIVE -> R.string.ride_display_drive_note
+                MobileHorizonRideModeDto.UNAVAILABLE -> R.string.ride_display_unavailable_note
+            }
+            if (note == null) {
+                body.addView(alarmSection)
+            } else {
                 body.addView(
-                    HorizonScreenChrome.buildInfoBox(
-                        context,
-                        "Power flow shows when you draw power, coast or regenerate.",
-                    ).apply { tag = "ride.display.drive_note" },
+                    HorizonScreenChrome.buildInfoBox(context, context.getString(note)).apply {
+                        tag = if (mode == MobileHorizonRideModeDto.DRIVE) "ride.display.drive_note" else "ride.display.unavailable_note"
+                    },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         topMargin = ui.dp(12)
                         bottomMargin = ui.dp(6)
                     },
                 )
             }
-
-            sessionStripSwitch = horizonToggle(
-                context.getString(R.string.ride_display_session_strip),
-                "ride.display.session_strip",
-            ) { checked ->
-                if (!binding && readyToEdit && !saving) {
-                    draft = draft.copy(showSessionStrip = checked)
-                }
-            }
-            body.addView(sessionStripSwitch, 2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
             if (onPreviewRide != null) {
                 previewButton = HorizonScreenChrome.buildActionButton(
@@ -299,11 +315,15 @@ object RideDisplaySettingsDialog {
                 }
             }
             val additional = ui.column().apply { visibility = View.GONE }
-            val disclosure = horizonSecondaryButton(
-                context.getString(R.string.ride_display_additional_settings),
-                "ride.display.additional",
-            ) {
-                additional.visibility = if (additional.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            val moreTitle = context.getString(R.string.ride_display_additional_settings)
+            val disclosure = horizonSecondaryButton("$moreTitle  ▾", "ride.display.additional") {}
+            disclosure.setOnClickListener {
+                val expand = additional.visibility != View.VISIBLE
+                additional.visibility = if (expand) View.VISIBLE else View.GONE
+                disclosure.text = if (expand) "$moreTitle  ▴" else "$moreTitle  ▾"
+                disclosure.contentDescription = context.getString(
+                    if (expand) R.string.ride_display_hide_additional else R.string.ride_display_additional_settings,
+                )
             }
             body.addView(disclosure)
             body.addView(additional)
@@ -483,12 +503,7 @@ object RideDisplaySettingsDialog {
             activeDialog = dialog
 
             val unsubscribe = observePreviewSpeed?.invoke {
-                if (!dismissed) {
-                    refreshPreviewSpeed()
-                    // Live packets drive the label. Recheck once if the stream falls silent.
-                    previewSpeed?.removeCallbacks(expireSpeed)
-                    previewSpeed?.postDelayed(expireSpeed, 2_001L)
-                }
+                if (!dismissed) refreshPreviewSpeed()
             }
             dialog.setOnDismissListener {
                 dismissed = true
@@ -499,7 +514,6 @@ object RideDisplaySettingsDialog {
                 HorizonScreenChrome.styleDialog(context, dialog, hideTitlePanel = true)
             }
             dialog.show()
-            previewSpeed?.postDelayed(expireSpeed, 2_001L)
 
             if (initialPreferences == null) {
                 startLoad()
@@ -740,10 +754,15 @@ object RideDisplaySettingsDialog {
 
         private fun refreshPreviewSpeed() {
             val unit = RideMetricFormatting.rideSpeedUnit(context, draft.useMetricUnits)
-            val speed = previewSpeedProvider()?.let { RideMetricFormatting.rideSpeed(it, draft.useMetricUnits) }
+            val label = previewSpeed ?: return
+            label.removeCallbacks(expireSpeed)
+            val reading = previewSpeedProvider()
+            val speed = reading?.let { RideMetricFormatting.rideSpeed(it.millimetersPerSecond, draft.useMetricUnits) }
                 ?: context.getString(R.string.unavailable)
             val text = "$speed $unit"
-            if (previewSpeed?.text?.toString() != text) previewSpeed?.text = text
+            if (label.text.toString() != text) label.text = text
+            label.contentDescription = if (reading == null) context.getString(R.string.ride_display_speed_unavailable) else null
+            reading?.expiresInMs?.let { label.postDelayed(expireSpeed, it) }
         }
 
         private fun vehicleLabel(kind: MobileVehicleKindDto): String = when (kind) {

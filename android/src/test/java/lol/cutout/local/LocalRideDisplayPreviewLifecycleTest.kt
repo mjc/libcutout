@@ -6,6 +6,7 @@ import android.widget.Switch
 import lol.cutout.DemoModeController
 import lol.cutout.MainActivity
 import lol.cutout.R
+import lol.cutout.RideDisplaySettingsDialog.PreviewSpeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,6 +26,16 @@ import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalRideDisplayPreviewLifecycleTest {
+    @Test
+    fun previewExpiryFollowsTheOlderObservationAcrossUnrelatedPackets() {
+        assertEquals(501L, PreviewSpeed.read(7500, 2500uL, 1000uL, 2500uL, false)?.expiresInMs)
+        assertEquals(1L, PreviewSpeed.read(7500, 3000uL, 1000uL, 3000uL, false)?.expiresInMs)
+        assertNull(PreviewSpeed.read(7500, 3001uL, 1000uL, 3001uL, false))
+        assertNull(PreviewSpeed.read(7500, 1000uL, 3001uL, 3001uL, false))
+        assertNull(PreviewSpeed.read(7500, 1000uL, 1100uL, 1000uL, false))
+        assertNull(checkNotNull(PreviewSpeed.read(0, 1000uL, 1000uL, 1000uL, true)).expiresInMs)
+    }
+
     @Test
     fun displayCardTracksUnitsAndDropoutWithoutReplacingItsViewAndStopsOnDismiss() {
         val host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()

@@ -126,14 +126,19 @@ import kotlin.math.roundToInt
 
 internal data class RideDetailReading(val label: String, val value: String)
 
+internal val MobileDeviceIdentityDto?.isRefloat: Boolean
+    get() = this?.protocol == MobileProtocolFamilyDto.VESC &&
+        vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT
+
+internal fun Long.rideDisplaySpeed(identity: MobileDeviceIdentityDto?): Long =
+    if (identity.isRefloat) kotlin.math.abs(this) else this
+
 /** Resolves the single authoritative Horizon vehicle kind without promoting `Unknown` from footpad data. */
 internal fun resolveHorizonVehicleKind(identity: MobileDeviceIdentityDto?): MobileVehicleKindDto? {
     identity ?: return null
-    val isRefloatPackage = identity.protocol == MobileProtocolFamilyDto.VESC &&
-        identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT
     return mobileResolveHorizonVehicleKind(
         vehicleKind = identity.vehicleKind,
-        isRefloatPackage = isRefloatPackage,
+        isRefloatPackage = identity.isRefloat,
         hasFootpad = false,
     )
 }
@@ -846,8 +851,7 @@ class RideDashboardView(
         val rideLayoutInput = MobileHorizonRideLayoutInputDto(
             connectionGeneration = token?.generation ?: 0uL,
             vehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN,
-            isRefloatPackage = identity?.protocol == MobileProtocolFamilyDto.VESC &&
-                identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT,
+            isRefloatPackage = identity.isRefloat,
             speedAvailable = speedFresh,
             batteryAvailable = (snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated) != null,
             headroomAvailable = false,
@@ -884,7 +888,7 @@ class RideDashboardView(
         val useMetricUnits = displayPreferences.useMetricUnits
         val rideSpeedUnit = RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)
         val speedMmPerSecond = liveSnapshot?.speed?.takeIf { speedFresh }?.value?.value?.toLong()
-        val speed = speedMmPerSecond?.let { RideMetricFormatting.rideSpeed(it, useMetricUnits) } ?: "—"
+        val speed = speedMmPerSecond?.let { RideMetricFormatting.rideSpeed(it.rideDisplaySpeed(identity), useMetricUnits) } ?: "—"
         val batteryText = battery?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + it.value.value }
             ?: context.getString(R.string.unavailable)
         val unavailable = context.getString(R.string.unavailable)
@@ -3035,7 +3039,7 @@ class RideDashboardView(
     private fun preciseFormat(value: Double): String = format(value, 3).trimEnd('0').trimEnd('.', ',')
 
     companion object {
-        private const val TELEMETRY_STALE_AFTER_MS = 2_000UL
+        internal const val TELEMETRY_STALE_AFTER_MS = 2_000UL
         // Keep in sync with Rust's CONNECTED_WHEEL_MOTION_FRESHNESS_MS.
         private const val POWER_FLOW_FRESHNESS_MS = 5_000UL
         private const val HORIZON_TEXT_SHADOW = 0x99161023.toInt()

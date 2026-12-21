@@ -63,6 +63,10 @@
     <string name="ride_face_horizon_description">Sunset landscape with headroom and battery gauges</string>
     <string name="ride_display_alarm_headroom">Headroom indicator</string>
     <string name="ride_display_alarm_headroom_value">%1$d%%</string>
+    <string name="ride_display_drive_note">Power flow shows when you draw power, coast or regenerate.</string>
+    <string name="ride_display_unavailable_note">Confirm the vehicle type to see headroom or power flow options.</string>
+    <string name="ride_display_speed_unavailable">Speed unavailable</string>
+    <string name="ride_display_hide_additional">Hide extra display settings</string>
     <string name="ride_display_session_strip">Show session strip</string>
     <string name="ride_display_estimated_range">Show estimated range</string>
     <string name="ride_display_season">Season</string>
