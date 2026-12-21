@@ -295,12 +295,14 @@ impl ApplicationDeviceSession {
         input: &cutout_core::SessionInputDto,
     ) -> Option<DeviceConnectionStep> {
         let mut step = self.protocol.ingest(token, input)?;
-        self.refresh_cockpit_identity();
         let telemetry = TelemetrySnapshot::from(step.telemetry);
         let is_verified = self.protocol.session_state().connection.is_verified(token);
         let observed_at = input_monotonic_timestamp(input);
         if is_verified && telemetry != TelemetrySnapshot::default() {
+            // Observing also refreshes the cockpit identity.
             self.observe_cockpit_snapshot(token, &telemetry, observed_at);
+        } else {
+            self.refresh_cockpit_identity();
         }
         if let cutout_core::SessionInputDto::LinkDown = input
             && self.cockpit_attempt.as_ref() == Some(token)

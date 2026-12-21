@@ -40,9 +40,8 @@ impl DeviceControlProfile {
             self.settings_adapter
                 .normalize_readback(entry, &mut observations);
         }
-        let descriptors = self.descriptors(false);
         observations.retain(|entry| {
-            (include_research || descriptors.iter().any(|item| item.id == entry.id))
+            (include_research || self.supports_setting_id(entry.id))
                 && self
                     .settings_adapter
                     .binding(entry.id)

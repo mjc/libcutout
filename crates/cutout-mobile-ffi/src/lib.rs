@@ -3660,19 +3660,21 @@ impl CutoutSessionStateHandle {
     fn apply_phone_alarm_step(
         &self,
         input: &MobileSessionInputDto,
-        snapshot: &MobileTelemetrySnapshotDto,
+        snapshot: &TelemetrySnapshotDto,
         include_controller_conditions: bool,
     ) {
         let mut state = self.lock_phone_alarm();
         let observation = cutout_application::alarms::PhoneAlarmObservation {
             link_down: input.kind == MobileSessionInputKindDto::LinkDown,
             now: input.monotonic_ms.into_core(),
-            observed_at: snapshot.at_ms.map(MobileMonotonicMillisDto::into_core),
+            observed_at: snapshot
+                .at_ms
+                .map(|at| MonotonicTimestamp::new(at.milliseconds)),
             pwm_duty: snapshot
                 .pwm
-                .map(|duty| CoreDutyCycle::from_permille(duty.permille)),
-            controller_warning: snapshot.vesc_warning.map(Into::into),
-            controller_stop: snapshot.vesc_stop_reason.map(Into::into),
+                .map(|duty| CoreDutyCycle::from_permille(duty.value)),
+            controller_warning: snapshot.ride_warning.map(Into::into),
+            controller_stop: snapshot.ride_stop_reason.map(Into::into),
         };
         let capability = cutout_application::alarms::PhoneAlarmDeliveryCapability {
             can_schedule: state.capability.can_schedule,
@@ -16098,6 +16100,12 @@ fn mobile_gatt_channel(channel: &[u8]) -> GattChannel {
 
 impl From<MobileSessionInputDto> for SessionInputDto {
     fn from(input: MobileSessionInputDto) -> Self {
+        Self::from(&input)
+    }
+}
+
+impl From<&MobileSessionInputDto> for SessionInputDto {
+    fn from(input: &MobileSessionInputDto) -> Self {
         match input.kind {
             MobileSessionInputKindDto::LinkUp => Self::LinkUp {
                 monotonic_ms: input.monotonic_ms.into_core_ffi(),
@@ -16108,8 +16116,8 @@ impl From<MobileSessionInputDto> for SessionInputDto {
             MobileSessionInputKindDto::LinkDown => Self::LinkDown,
             MobileSessionInputKindDto::Notification => Self::Notification {
                 channel: mobile_channel_bytes(&input.channel),
-                service: <[u8; 16]>::try_from(input.service).ok(),
-                bytes: input.bytes,
+                service: <[u8; 16]>::try_from(input.service.as_slice()).ok(),
+                bytes: input.bytes.clone(),
                 monotonic_ms: input.monotonic_ms.into_core_ffi(),
             },
             MobileSessionInputKindDto::Tick => Self::Tick {
@@ -17149,16 +17157,14 @@ impl VescReadOnlySession {
 
     /// Drives one input and returns owned outputs plus any stable error DTO.
     pub fn ingest_checked(&self, input: MobileSessionInputDto) -> MobileSessionStepResultDto {
-        let tracked_input = input.clone();
-        let input = SessionInputDto::from(input);
+        let core_input = SessionInputDto::from(&input);
         let (result, snapshot) = {
             let mut inner = self.lock_inner();
-            let result = MobileSessionStepResultDto::from(inner.ingest_checked(&input));
-            let snapshot = MobileTelemetrySnapshotDto::from(inner.current_snapshot());
-            (result, snapshot)
+            let result = MobileSessionStepResultDto::from(inner.ingest_checked(&core_input));
+            (result, inner.current_snapshot())
         };
         if let Some(session_state) = &self.session_state {
-            session_state.apply_phone_alarm_step(&tracked_input, &snapshot, true);
+            session_state.apply_phone_alarm_step(&input, &snapshot, true);
         }
         result
     }

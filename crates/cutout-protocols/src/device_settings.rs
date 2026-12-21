@@ -579,6 +579,38 @@ impl DeviceControlProfile {
         self.default_charge_profile
     }
 
+    /// Whether [`Self::descriptors`] would include `id`, without building the catalog.
+    ///
+    /// Equivalent to `descriptors(false)` membership for the selected adapter, but performs no
+    /// heap allocation, so per-frame readback normalization can filter cheaply.
+    fn supports_setting_id(self, id: SettingId) -> bool {
+        match self.settings_adapter {
+            SettingsAdapter::None => false,
+            SettingsAdapter::Vesc {
+                refloat,
+                motor,
+                app,
+            } => {
+                (refloat && crate::refloat_settings::supported_setting_ids().contains(&id))
+                    || (motor
+                        && crate::vesc_configuration::supported_setting_ids(
+                            crate::vesc_configuration::VescConfigurationKind::Motor,
+                        )
+                        .contains(&id))
+                    || (app
+                        && crate::vesc_configuration::supported_setting_ids(
+                            crate::vesc_configuration::VescConfigurationKind::App,
+                        )
+                        .contains(&id))
+            }
+            SettingsAdapter::Aero | SettingsAdapter::Falcon => {
+                CATALOG.iter().any(|&(catalog_id, ..)| catalog_id == id)
+                    && (self.readable.contains(&id) || self.available_settings.contains(&id))
+                    && self.settings_adapter.binding(id).is_some()
+            }
+        }
+    }
+
     /// Returns supported controls, retaining diagnostic-only and unverified definitions.
     #[must_use]
     pub fn descriptors(self, validation_mode: bool) -> Vec<SettingDescriptor> {

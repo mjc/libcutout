@@ -683,38 +683,46 @@ pub(crate) struct BatteryEstimatorProjectionRevisionState {
 }
 
 impl BatteryEstimatorProjectionRevisionState {
+    /// Observes one projection, returning the complete snapshot and whether any revision advanced.
     fn observe(
         &mut self,
         generation: u64,
         projection: BatteryEstimatorProjectionView,
-    ) -> MobileBatteryEstimatorProjectionSnapshotDto {
+    ) -> (MobileBatteryEstimatorProjectionSnapshotDto, bool) {
+        let mut changed = false;
         if self.generation != Some(generation) {
             self.generation = Some(generation);
             self.summary_revision = 0;
             self.details_revision = 0;
             self.summary = None;
             self.details = None;
+            changed = true;
         }
 
         let summary = MobileBatteryEstimatorSummaryDto::from(projection);
         if self.summary != Some(summary) {
             self.summary_revision = self.summary_revision.saturating_add(1);
             self.summary = Some(summary);
+            changed = true;
         }
 
         let details = MobileBatteryEstimatorDetailsDto::from(projection);
         if self.details != Some(details) {
             self.details_revision = self.details_revision.saturating_add(1);
             self.details = Some(details);
+            changed = true;
         }
 
-        MobileBatteryEstimatorProjectionSnapshotDto {
-            generation,
-            summary_revision: self.summary_revision,
-            details_revision: self.details_revision,
-            summary,
-            details,
-        }
+        (
+            MobileBatteryEstimatorProjectionSnapshotDto {
+                generation,
+                summary_revision: self.summary_revision,
+                details_revision: self.details_revision,
+                summary,
+                details,
+            },
+            changed,
+        )
     }
 }
 
@@ -1288,11 +1296,18 @@ impl CutoutSessionStateHandle {
         .expect("uncancelled test observer returns a snapshot")
     }
 
-    fn device_battery_estimator_projection_at(
+    /// Observes the current projection while the caller already holds the session lock.
+    ///
+    /// Returns the snapshot, the next staleness deadline, and whether any revision advanced.
+    pub(crate) fn battery_estimator_projection_snapshot_locked(
         &self,
+        session: &crate::MobileSessionState,
         now_ms: u64,
-    ) -> (MobileBatteryEstimatorProjectionSnapshotDto, Option<u64>) {
-        let session = self.lock_inner();
+    ) -> (
+        MobileBatteryEstimatorProjectionSnapshotDto,
+        Option<u64>,
+        bool,
+    ) {
         let generation = session.session_state().connection.snapshot().generation;
         let projection = session.battery_estimator_projection();
         let needs_pack_review = session.battery_estimator_needs_pack_review();
@@ -1303,11 +1318,21 @@ impl CutoutSessionStateHandle {
             is_stale,
             needs_pack_review,
         );
-        let snapshot = self
+        let (snapshot, changed) = self
             .battery_estimator_projection_revisions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .observe(generation, projection);
+        (snapshot, next_stale_at_ms, changed)
+    }
+
+    fn device_battery_estimator_projection_at(
+        &self,
+        now_ms: u64,
+    ) -> (MobileBatteryEstimatorProjectionSnapshotDto, Option<u64>) {
+        let session = self.lock_inner();
+        let (snapshot, next_stale_at_ms, _changed) =
+            self.battery_estimator_projection_snapshot_locked(&session, now_ms);
         drop(session);
         (snapshot, next_stale_at_ms)
     }
@@ -1478,12 +1503,18 @@ mod tests {
         );
         let mut revisions = BatteryEstimatorProjectionRevisionState::default();
 
-        let initial = revisions.observe(7, projection);
+        let (initial, initial_changed) = revisions.observe(7, projection);
+        assert!(initial_changed);
         assert_eq!(initial.summary_revision, 1);
         assert_eq!(initial.details_revision, 1);
 
+        let (unchanged, unchanged_changed) = revisions.observe(7, projection);
+        assert!(!unchanged_changed);
+        assert_eq!(unchanged, initial);
+
         projection.esr_fit_age_ms = Some(1_000);
-        let details_changed = revisions.observe(7, projection);
+        let (details_changed, details_flag) = revisions.observe(7, projection);
+        assert!(details_flag);
         assert_eq!(details_changed.summary_revision, initial.summary_revision);
         assert_eq!(
             details_changed.details_revision,
@@ -1491,7 +1522,8 @@ mod tests {
         );
 
         projection.selected_soc_percent = Some(63);
-        let summary_changed = revisions.observe(7, projection);
+        let (summary_changed, summary_flag) = revisions.observe(7, projection);
+        assert!(summary_flag);
         assert_eq!(
             summary_changed.summary_revision,
             initial.summary_revision + 1
@@ -1501,7 +1533,8 @@ mod tests {
             details_changed.details_revision
         );
 
-        let replaced = revisions.observe(8, projection);
+        let (replaced, replaced_flag) = revisions.observe(8, projection);
+        assert!(replaced_flag);
         assert_eq!(replaced.generation, 8);
         assert_eq!(replaced.summary_revision, 1);
         assert_eq!(replaced.details_revision, 1);
@@ -1540,14 +1573,17 @@ mod tests {
             ..enabled
         });
 
-        let latest = session
-            .observe_device_battery_estimator_projection(
+        let latest = tokio::time::timeout(
+            Duration::from_millis(250),
+            session.observe_device_battery_estimator_projection(
                 Some(after_connection.generation),
                 Some(after_connection.summary_revision),
                 Some(after_connection.details_revision),
                 1,
-            )
-            .await;
+            ),
+        )
+        .await
+        .expect("preference change wakes the pending observer");
         assert!(latest.summary.enabled);
         assert_eq!(
             latest.summary.active_mode,
@@ -2370,6 +2406,9 @@ mod tests {
 
     #[test]
     fn ride_database_handle_preferences_and_state_clear_round_trip() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = TempDatabaseDir::new("db-prefs");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let device = "ble:wheel-alpha";
@@ -2445,6 +2484,9 @@ mod tests {
 
     #[test]
     fn session_handle_sync_and_persist_round_trip() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = TempDatabaseDir::new("session-sync");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));
@@ -2535,6 +2577,9 @@ mod tests {
 
     #[test]
     fn save_device_battery_estimator_preferences_is_atomic_and_handles_detached_sessions() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = TempDatabaseDir::new("session-save-atomic");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));

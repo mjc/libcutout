@@ -1060,12 +1060,26 @@ impl CutoutSessionStateHandle {
         input: MobileSessionInputDto,
     ) -> Option<MobileDeviceSessionStepDto> {
         let token = token.into();
-        let core_input = input.clone().into();
-        let step = self.lock_inner().ingest(&token, &core_input);
-        if let Some(step) = &step {
+        let core_input = cutout_core::SessionInputDto::from(&input);
+        let (step, battery_projection_changed) = {
+            let mut inner = self.lock_inner();
+            let step = inner.ingest(&token, &core_input);
+            // Only wake a waiting estimator observer when its revisions actually advanced.
+            let changed = step.is_some()
+                && self.battery_estimator_projection_changes.receiver_count() > 0
+                && self
+                    .battery_estimator_projection_snapshot_locked(
+                        &inner,
+                        input.monotonic_ms.milliseconds,
+                    )
+                    .2;
+            (step, changed)
+        };
+        if battery_projection_changed {
             self.signal_battery_estimator_projection_changed();
-            let telemetry = MobileTelemetrySnapshotDto::from(step.telemetry);
-            self.apply_phone_alarm_step(&input, &telemetry, true);
+        }
+        if let Some(step) = &step {
+            self.apply_phone_alarm_step(&input, &step.telemetry, true);
         }
         step.map(|step| {
             let evidence = capture_notification_evidence(&input, &step);
@@ -1090,6 +1104,30 @@ impl CutoutSessionStateHandle {
                 alarm_threshold_permille,
             )
             .into()
+    }
+
+    /// Projects the headroom summary without the rolling point window.
+    ///
+    /// Consumers that only render the latest headroom, trend, and staleness avoid marshalling
+    /// up to 128 trace points per frame.
+    pub fn device_cockpit_headroom_summary(
+        &self,
+        now_ms: u64,
+        stale_after_ms: u64,
+        alarm_threshold_permille: u16,
+    ) -> crate::MobileHeadroomTraceProjectionDto {
+        let projection: crate::MobileHeadroomTraceProjectionDto = self
+            .lock_inner()
+            .cockpit_headroom_trace(
+                cutout_core::MonotonicTimestamp::new(now_ms),
+                stale_after_ms,
+                alarm_threshold_permille,
+            )
+            .into();
+        crate::MobileHeadroomTraceProjectionDto {
+            points: Vec::new(),
+            ..projection
+        }
     }
 
     /// Returns peaks accumulated during the active device connection attempt.

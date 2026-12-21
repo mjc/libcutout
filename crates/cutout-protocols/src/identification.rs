@@ -595,10 +595,7 @@ impl DeviceDetectionSession {
             if let Ok(VeteranFrameParseResult::Complete(frame)) =
                 self.veteran_reassembler.feed_byte_result(*byte)
             {
-                let observed_model = VeteranTelemetry::decode(&frame)
-                    .map_or(ProtocolModelIdentityEvidence::Missing, |telemetry| {
-                        telemetry.firmware.protocol_model_identity()
-                    });
+                let observed_model = veteran_model_evidence(current.protocol, &frame);
                 veteran_protocol_model =
                     merge_protocol_model_evidence(veteran_protocol_model, observed_model);
                 veteran_frame = Some(frame);
@@ -700,10 +697,7 @@ impl DeviceDetectionSession {
             if let Ok(VeteranFrameParseResult::Complete(frame)) =
                 self.veteran_reassembler.feed_byte_result(*byte)
             {
-                let observed_model = VeteranTelemetry::decode(&frame)
-                    .map_or(ProtocolModelIdentityEvidence::Missing, |telemetry| {
-                        telemetry.firmware.protocol_model_identity()
-                    });
+                let observed_model = veteran_model_evidence(current.protocol, &frame);
                 veteran_protocol_model =
                     merge_protocol_model_evidence(veteran_protocol_model, observed_model);
                 veteran_frame = Some(frame);
@@ -980,6 +974,29 @@ fn is_ebike_oem_protocol(id: ProtocolId) -> bool {
         desc.endpoint_role == crate::ProtocolEndpointRole::WholeVehicle
             && desc.inherent_vehicle_kind == Some(cutout_core::VehicleKind::Ebike)
     })
+}
+
+/// Decodes Veteran model identity only when the merge can retain it.
+///
+/// A frame from another confirmed family produces conflict evidence, whose model identity is
+/// discarded, so decoding it would be wasted work on every notification of a live link.
+fn veteran_model_evidence(
+    current: ProtocolFamilyState,
+    frame: &VeteranFrame,
+) -> ProtocolModelIdentityEvidence {
+    match current {
+        ProtocolFamilyState::Unknown | ProtocolFamilyState::VeteranLeaperkimNosfet => {
+            VeteranTelemetry::decode(frame)
+                .map_or(ProtocolModelIdentityEvidence::Missing, |telemetry| {
+                    telemetry.firmware.protocol_model_identity()
+                })
+        }
+        ProtocolFamilyState::BegodeGotway
+        | ProtocolFamilyState::Vesc
+        | ProtocolFamilyState::Backfire
+        | ProtocolFamilyState::Catalog(_)
+        | ProtocolFamilyState::Conflict => ProtocolModelIdentityEvidence::Missing,
+    }
 }
 
 fn reconcile_channel_protocol(
