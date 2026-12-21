@@ -2401,6 +2401,38 @@ mod tests {
         assert!(!scooter.headroom_available);
         assert!(scooter.power_available);
         assert!(!scooter.footpad_available);
+
+        let replacement = MobileHorizonRideLayoutInputDto {
+            connection_generation: base.connection_generation + 1,
+            speed_available: false,
+            battery_available: false,
+            ..base
+        };
+        let pending = mobile_resolve_horizon_ride_layout(replacement);
+        assert_eq!(
+            pending,
+            MobileHorizonRideLayoutProjectionDto {
+                connection_generation: 43,
+                speed_available: false,
+                battery_available: false,
+                ..unknown
+            }
+        );
+        let resolved = mobile_resolve_horizon_ride_layout(MobileHorizonRideLayoutInputDto {
+            vehicle_kind: MobileVehicleKindDto::Scooter,
+            power_available: false,
+            ..replacement
+        });
+        assert_eq!(
+            resolved,
+            MobileHorizonRideLayoutProjectionDto {
+                connection_generation: 43,
+                speed_available: false,
+                battery_available: false,
+                power_available: false,
+                ..scooter
+            }
+        );
     }
 
     #[test]
