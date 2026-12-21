@@ -2452,11 +2452,10 @@ class RideDashboardView(
         }
         val condition = mobileResolveHorizonConnectionCondition(connectionState)
         val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
-        val currentFootpadSnapshot = footpadSnapshot.takeIf {
-            telemetryFresh && condition == MobileHorizonConnectionConditionDto.LIVE
-        }
-        val footpadTelemetry = currentFootpadSnapshot?.footpad.takeIf { horizonRideLayoutProjection?.showsFootpad == true }
-        val footpadContactFresh = currentFootpadSnapshot?.footpadContactObservedAtMs?.milliseconds
+        // The caller gates this sample on a verified link and no dropout. Rust
+        // expires contact and each ADC independently of the aggregate timestamp.
+        val footpadTelemetry = footpadSnapshot?.footpad.takeIf { horizonRideLayoutProjection?.showsFootpad == true }
+        val footpadContactFresh = footpadSnapshot?.footpadContactObservedAtMs?.milliseconds
             ?.let { telemetrySampleIsFresh(it, nowMs) } == true
         val footpadContact = footpadTelemetry?.contactState.takeIf { footpadContactFresh }
         val footpadActive = when (footpadContact) {
@@ -2681,9 +2680,9 @@ class RideDashboardView(
             MobileHorizonFootpadRidgeInputDto(
                 vehicleKind = resolvedVehicleKind,
                 footpad = ridgeFootpad,
-                contactObservedAtMs = currentFootpadSnapshot?.footpadContactObservedAtMs?.milliseconds,
-                adc1ObservedAtMs = currentFootpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
-                adc2ObservedAtMs = currentFootpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
+                contactObservedAtMs = footpadSnapshot?.footpadContactObservedAtMs?.milliseconds,
+                adc1ObservedAtMs = footpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
+                adc2ObservedAtMs = footpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
                 nowMs = nowMs,
             ),
         )
@@ -2691,7 +2690,7 @@ class RideDashboardView(
         val leftChannelDescription = footpadChannelDescription(
             footpadTelemetry?.adc1Milliunits,
             footpadTelemetry?.adc1ScaleMaxMilliunits,
-            currentFootpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
+            footpadSnapshot?.footpadAdc1ObservedAtMs?.milliseconds,
             nowMs,
             ridgeProjection.leftGlowPermille,
             ridgeProjection.mode,
@@ -2699,7 +2698,7 @@ class RideDashboardView(
         val rightChannelDescription = footpadChannelDescription(
             footpadTelemetry?.adc2Milliunits,
             footpadTelemetry?.adc2ScaleMaxMilliunits,
-            currentFootpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
+            footpadSnapshot?.footpadAdc2ObservedAtMs?.milliseconds,
             nowMs,
             ridgeProjection.rightGlowPermille,
             ridgeProjection.mode,

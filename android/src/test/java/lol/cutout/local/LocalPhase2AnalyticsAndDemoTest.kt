@@ -660,6 +660,12 @@ class LocalPhase2AnalyticsAndDemoTest {
                 assertTrue(entry.performClick())
                 assertTrue(tagged<View>(root, "picker_demo_section").isShown)
             }
+            fun selectProfile(tag: String) {
+                assertTrue(tagged<View>(root, tag).performClick())
+                // This scenario advances the Rust demo with stepTo/stepBy.
+                // A recurring ticker otherwise races those steps during looper drains.
+                demoCtrl.pauseTicker()
+            }
             openDemoChooser()
             MobileDemoVehicleProfileDto.entries.forEach { profile ->
                 assertNotNull(findTag(root, profileButtonTag(profile)))
@@ -667,7 +673,7 @@ class LocalPhase2AnalyticsAndDemoTest {
 
             // 1. EUC Demo profile: Horizon cockpit, Tune + pack readings with unverified topology,
             // in-memory settings write, dropout, exit.
-            assertTrue(tagged<View>(root, "demo_profile_euc").performClick())
+            selectProfile("demo_profile_euc")
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
 
@@ -753,7 +759,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             openDemoChooser()
 
             // 2. VESC Refloat Demo profile: headroom + Tune + VESC debug + exit.
-            assertTrue(tagged<View>(root, "demo_profile_vesc").performClick())
+            selectProfile("demo_profile_vesc")
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
             assertNotNull(findTag(root, "demo_mode_banner"))
@@ -775,7 +781,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             openDemoChooser()
 
             // 3. E-Skate Demo profile: Standard VESC (no headroom), inline Drivetrain + Vehicle type in Tune, dropout + exit.
-            assertTrue(tagged<View>(root, "demo_profile_eskate").performClick())
+            selectProfile("demo_profile_eskate")
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
             assertNotNull(findTag(root, "demo_mode_banner"))
@@ -803,7 +809,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             // 4. Scooter, E-Bike, and E-Moto Demo profiles connect and render their real Tune panels cleanly.
             for (tagName in listOf("demo_profile_scooter", "demo_profile_ebike", "demo_profile_emoto")) {
                 openDemoChooser()
-                assertTrue(tagged<View>(root, tagName).performClick())
+                selectProfile(tagName)
                 shadowOf(activity.mainLooper).idle()
                 layoutAtPhoneSize(activity, root)
                 assertNotNull(findTag(root, "demo_mode_banner"))
