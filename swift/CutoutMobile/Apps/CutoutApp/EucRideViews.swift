@@ -76,11 +76,12 @@ struct EucRideScreenView: View {
             ? .warning : .eucRide
     }
 
-    private var warningState: EucRideWarningState? {
-        guard let rideState, rideState.warningState.severity != .reduceAcceleration || reduceAcceleration else {
-            return nil
-        }
-        return rideState.warningState
+    private var warningAnnouncement: String? {
+        guard currentTelemetry, !isTelemetryStale, let rideState else { return nil }
+        if let reported = rideState.telemetry?.vescWarning?.accessibilityAnnouncement { return reported }
+        let severity = rideState.warningState.severity
+        guard severity != .reduceAcceleration || reduceAcceleration else { return nil }
+        return severity.accessibilityAnnouncement
     }
 
     private var currentTelemetry: Bool {
@@ -205,8 +206,8 @@ struct EucRideScreenView: View {
 
         let telemetry = rideState?.telemetry
         let vehicleContext = VescRideScreenPresentation.vehicleContext(
-            vehicleKind: .electricUnicycle,
-            telemetry: telemetry,
+            vehicleKind: rideLayoutProjection?.resolvedVehicleKind ?? .electricUnicycle,
+            telemetry: currentTelemetry && !isTelemetryStale && warningTitle == nil ? telemetry : nil,
             now: now
         )
         let powerMilliwatts: Int64? = telemetry?.powerPresentation.power?.value ?? telemetry?.power?.value
@@ -294,8 +295,8 @@ struct EucRideScreenView: View {
         .sheet(isPresented: $showsReadings) {
             PevRideReadingsDetail(tiles: dashboardTiles + [gpsSpeedTile], footpadText: nil)
         }
-        .onChange(of: warningState?.severity) { _, severity in
-            if let announcement = severity?.accessibilityAnnouncement {
+        .onChange(of: warningAnnouncement) { _, announcement in
+            if let announcement {
                 AccessibilityNotification.Announcement(announcement).post()
             }
         }

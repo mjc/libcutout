@@ -5,6 +5,23 @@ import XCTest
 @testable import CutoutMobile
 
 final class VescRideScreenPresentationTests: XCTestCase {
+    func testWarningSpeechFollowsPriorityAndLossThroughRecovery() {
+        let now = MonotonicMilliseconds(1_000)
+        let fault = VescRideSnapshot(
+            title: "Refloat", vehicleKind: .onewheel, application: .refloat,
+            controllerState: .armed, operatingState: .riding,
+            warning: .motorTemperature, stopReason: .pitch, lastUpdate: now)
+        let live = VescRideScreenPresentation(
+            snapshot: fault, phase: .live, now: now, connectionStatusText: nil)
+        let expected = localizedAppText("accessibility.vesc_warning.motor_temperature")
+        XCTAssertEqual(live.warningAnnouncement(isStale: false), expected)
+        XCTAssertNil(live.warningAnnouncement(isStale: true))
+        XCTAssertEqual(live.warningAnnouncement(isStale: false), expected)
+        let missing = VescRideScreenPresentation(
+            snapshot: nil, phase: .live, now: now, connectionStatusText: nil)
+        XCTAssertNil(missing.warningAnnouncement(isStale: false))
+    }
+
     func testVescBatteryDetailUsesFreshEstimateWhenReportedSourceIsStale() throws {
         let now = MonotonicMilliseconds(10_000)
         let snapshot = VescRideSnapshot(
@@ -118,6 +135,7 @@ final class VescRideScreenPresentationTests: XCTestCase {
                 snapshot: snapshot, phase: .live, now: MonotonicMilliseconds(100), connectionStatusText: nil)
 
             XCTAssertNil(presentation.warningCard)
+            XCTAssertNil(presentation.warningAnnouncement(isStale: false))
             XCTAssertEqual(snapshot.stopReason, reason, "The diagnostic reason remains available")
         }
     }
@@ -142,6 +160,8 @@ final class VescRideScreenPresentationTests: XCTestCase {
             lastUpdate: MonotonicMilliseconds(100))
         let faultPresentation = VescRideScreenPresentation(
             snapshot: independentFault, phase: .live, now: MonotonicMilliseconds(100), connectionStatusText: nil)
+        XCTAssertEqual(
+            faultPresentation.warningAnnouncement(isStale: false), VescRideWarning.lowVoltage.accessibilityAnnouncement)
         XCTAssertNotNil(faultPresentation.warningCard, "Independent live faults remain visible")
         XCTAssertEqual(faultPresentation.warningCard?.title, localizedAppText("vesc.warning.low_voltage"))
 

@@ -250,7 +250,8 @@ struct VescRideScreenView: View {
     }
 
     private var warningTitle: String? {
-        VescRideScreenPresentation.thermalWarningTitle(
+        guard phase == .live, !isTelemetryStale else { return nil }
+        return VescRideScreenPresentation.thermalWarningTitle(
             warning: liveSnapshot?.warning,
             telemetry: telemetry,
             now: now,
@@ -352,7 +353,7 @@ struct VescRideScreenView: View {
         )
         let controllerContext = VescRideScreenPresentation.vehicleContext(
             vehicleKind: effectiveVehicleKind,
-            telemetry: telemetry,
+            telemetry: phase == .live && !isTelemetryStale && warningTitle == nil ? telemetry : nil,
             now: now
         )
         let additionalTiles = readings.filter {
@@ -501,17 +502,15 @@ struct VescRideScreenView: View {
         }
         .onChange(of: showsRefloatReadings) { _, _ in phoneDrive?.cancel(.navigation) }
         .onChange(of: drivetrainEditor != nil) { _, _ in phoneDrive?.cancel(.navigation) }
-        .onChange(of: liveSnapshot?.warning) { _, warning in
-            if let announcement = warning?.accessibilityAnnouncement {
+        .onChange(of: warningAnnouncement) { _, announcement in
+            if let announcement {
                 AccessibilityNotification.Announcement(announcement).post()
             }
         }
-        .onChange(of: liveSnapshot?.stopReason) { _, reason in
-            guard liveSnapshot?.warning == .some(.none) else { return }
-            if let announcement = reason?.accessibilityAnnouncement {
-                AccessibilityNotification.Announcement(announcement).post()
-            }
-        }
+    }
+
+    private var warningAnnouncement: String? {
+        presentation.warningAnnouncement(isStale: isTelemetryStale)
     }
 
     var resolvedRefloatReadingsFootpadText: String? {

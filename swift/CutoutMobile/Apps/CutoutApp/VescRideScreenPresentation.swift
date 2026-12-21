@@ -22,6 +22,15 @@ struct VescRideScreenPresentation {
         self.connectionStatusText = connectionStatusText
     }
 
+    /// Use the same selection as the visual warning. The retained switch reason on a
+    /// parked board stays in diagnostics and cannot trigger a spoken alert.
+    func warningAnnouncement(isStale: Bool) -> String? {
+        guard phase == .live, !isStale, let snapshot, warningCard != nil else { return nil }
+        return snapshot.warning == .none
+            ? snapshot.stopReason.accessibilityAnnouncement
+            : snapshot.warning.accessibilityAnnouncement
+    }
+
     /// Resolved VESC Ride (Refloat or Standard VESC) owns its Horizon header. Discovery and setup retain the app shell.
     static func usesOwnHeader(
         application: VescApplication?,
