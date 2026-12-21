@@ -38,8 +38,12 @@ struct EucRideScreenView: View {
     var onSaveDisplayPreferences: ((MobileRideDisplayPreferencesDto) -> Void)? = nil
     var onSaveScenePreferences: ((MobileHorizonScenePreferencesDto) -> Void)? = nil
 
-    private var allowsHeadroomWarnings: Bool {
-        rideLayoutProjection?.allowsHeadroomWarnings ?? true
+    private var reduceAcceleration: Bool {
+        guard !headroomIsStale else { return false }
+        if let rideLayoutProjection {
+            return rideLayoutProjection.accelerationGuidance == .reduceAcceleration
+        }
+        return rideState?.warningState.severity == .reduceAcceleration
     }
 
     private var speedReadout: RideHeroReadout {
@@ -55,7 +59,7 @@ struct EucRideScreenView: View {
                 return pevLocalizedText("euc.status.charging")
             }
         }
-        if allowsHeadroomWarnings, !headroomIsStale, rideState.warningState.severity == .reduceAcceleration {
+        if reduceAcceleration {
             return rideState.warningState.title
         }
         return rideState.operatingState == .unknown
@@ -68,12 +72,12 @@ struct EucRideScreenView: View {
 
     var statusTone: RideStatusTone {
         guard let rideState, rideState.phase == .live else { return .warning }
-        return (allowsHeadroomWarnings && !headroomIsStale && rideState.warningState.severity == .reduceAcceleration)
+        return reduceAcceleration
             ? .warning : .eucRide
     }
 
     private var warningState: EucRideWarningState? {
-        guard allowsHeadroomWarnings, let rideState else {
+        guard let rideState, rideState.warningState.severity != .reduceAcceleration || reduceAcceleration else {
             return nil
         }
         return rideState.warningState
@@ -145,9 +149,7 @@ struct EucRideScreenView: View {
             return title
         }
         guard let rideState, rideState.phase == .live,
-            allowsHeadroomWarnings,
-            !headroomIsStale,
-            rideState.warningState.severity == .reduceAcceleration
+            reduceAcceleration
         else { return nil }
         return rideState.warningState.title
     }

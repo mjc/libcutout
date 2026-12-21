@@ -879,6 +879,9 @@ pub struct MobileHorizonRideLayoutInputDto {
     pub headroom_available: bool,
     pub power_available: bool,
     pub footpad_available: bool,
+    /// Dashboard guidance before applying the active Ride layout and freshness.
+    #[uniffi(default = None)]
+    pub acceleration_guidance: Option<crate::MobileRiderAccelerationGuidanceDto>,
 }
 
 impl From<MobileHorizonRideLayoutInputDto> for HorizonRideLayoutInput {
@@ -891,6 +894,14 @@ impl From<MobileHorizonRideLayoutInputDto> for HorizonRideLayoutInput {
             battery_available: v.battery_available,
             headroom_available: v.headroom_available,
             power_available: v.power_available,
+            acceleration_guidance: v.acceleration_guidance.map(|value| match value {
+                crate::MobileRiderAccelerationGuidanceDto::NoWarning => {
+                    cutout_core::RiderAccelerationGuidance::NoWarning
+                }
+                crate::MobileRiderAccelerationGuidanceDto::ReduceAcceleration => {
+                    cutout_core::RiderAccelerationGuidance::ReduceAcceleration
+                }
+            }),
             footpad_available: v.footpad_available,
         }
     }
@@ -914,6 +925,8 @@ pub struct MobileHorizonRideLayoutProjectionDto {
     pub headroom_available: bool,
     pub power_available: bool,
     pub footpad_available: bool,
+    /// Dashboard guidance after applying the active Ride layout and freshness.
+    pub acceleration_guidance: crate::MobileRiderAccelerationGuidanceDto,
 }
 
 impl From<HorizonRideLayoutProjection> for MobileHorizonRideLayoutProjectionDto {
@@ -928,6 +941,7 @@ impl From<HorizonRideLayoutProjection> for MobileHorizonRideLayoutProjectionDto 
             shows_power_flow: v.shows_power_flow,
             shows_footpad: v.shows_footpad,
             allows_headroom_warnings: v.allows_headroom_warnings,
+            acceleration_guidance: v.acceleration_guidance.into(),
             shows_efficiency_and_range: v.shows_efficiency_and_range,
             shows_trip: v.shows_trip,
             headroom_available: v.headroom_available,
@@ -2561,6 +2575,9 @@ mod tests {
             headroom_available: true,
             power_available: true,
             footpad_available: true,
+            acceleration_guidance: Some(
+                crate::MobileRiderAccelerationGuidanceDto::ReduceAcceleration,
+            ),
         };
 
         let unknown = mobile_resolve_horizon_ride_layout(base);
@@ -2581,6 +2598,7 @@ mod tests {
                 headroom_available: false,
                 power_available: false,
                 footpad_available: false,
+                acceleration_guidance: crate::MobileRiderAccelerationGuidanceDto::NoWarning,
             }
         );
 
@@ -2593,6 +2611,10 @@ mod tests {
             MobileVehicleKindDto::Onewheel
         );
         assert_eq!(refloat.mode, MobileHorizonRideModeDto::Balance);
+        assert_eq!(
+            refloat.acceleration_guidance,
+            crate::MobileRiderAccelerationGuidanceDto::ReduceAcceleration
+        );
         assert!(refloat.shows_headroom);
         assert!(refloat.shows_footpad);
         assert!(!refloat.shows_power_flow);
@@ -2607,6 +2629,10 @@ mod tests {
         assert_eq!(scooter.connection_generation, 42);
         assert_eq!(scooter.resolved_vehicle_kind, MobileVehicleKindDto::Scooter);
         assert_eq!(scooter.mode, MobileHorizonRideModeDto::Drive);
+        assert_eq!(
+            scooter.acceleration_guidance,
+            crate::MobileRiderAccelerationGuidanceDto::NoWarning
+        );
         assert!(!scooter.shows_headroom);
         assert!(!scooter.allows_headroom_warnings);
         assert!(scooter.shows_power_flow);
@@ -2661,6 +2687,9 @@ mod tests {
             headroom_available: false,
             power_available: true,
             footpad_available: true,
+            acceleration_guidance: Some(
+                crate::MobileRiderAccelerationGuidanceDto::ReduceAcceleration,
+            ),
         };
 
         for (kind, mode, shows_headroom, shows_power_flow, shows_footpad) in [
@@ -2723,6 +2752,10 @@ mod tests {
             assert!(layout.speed_available);
             assert!(layout.battery_available);
             assert!(!layout.headroom_available);
+            assert_eq!(
+                layout.acceleration_guidance,
+                crate::MobileRiderAccelerationGuidanceDto::NoWarning
+            );
             assert_eq!(layout.power_available, shows_power_flow);
             assert_eq!(layout.footpad_available, shows_footpad);
         }

@@ -854,29 +854,22 @@ class RideDashboardView(
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>().firstOrNull()?.readback
         } else null
 
+        val measuredHeadroom = projection?.safetyMetrics.orEmpty()
+            .filterIsInstance<MobileRiderSafetyMetricDescriptorDto.PwmHeadroom>()
+            .firstOrNull()?.value
         val rideLayoutInput = MobileHorizonRideLayoutInputDto(
             connectionGeneration = token?.generation ?: 0uL,
             vehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN,
             isRefloatPackage = identity.isRefloat,
             speedAvailable = speedFresh,
             batteryAvailable = (snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated) != null,
-            headroomAvailable = false,
+            headroomAvailable = headroomFresh && measuredHeadroom is MobileRiderHeadroomValueDto.Available,
+            accelerationGuidance = projection?.accelerationGuidance,
             powerAvailable = powerFlow.state != MobileHorizonPowerFlowStateDto.UNAVAILABLE,
             footpadAvailable = flowSnapshot?.footpad != null,
         )
-        val classifiedLayout = mobileResolveHorizonRideLayout(rideLayoutInput)
-        val headroom = if (headroomFresh && classifiedLayout.mode == MobileHorizonRideModeDto.BALANCE) {
-            projection
-                ?.safetyMetrics.orEmpty()
-                .filterIsInstance<MobileRiderSafetyMetricDescriptorDto.PwmHeadroom>()
-                .firstOrNull()?.value
-        } else null
-
-        val rideLayout = if (headroom is MobileRiderHeadroomValueDto.Available) {
-            mobileResolveHorizonRideLayout(rideLayoutInput.copy(headroomAvailable = true))
-        } else {
-            classifiedLayout
-        }
+        val rideLayout = mobileResolveHorizonRideLayout(rideLayoutInput)
+        val headroom = measuredHeadroom.takeIf { rideLayout.headroomAvailable }
         horizonRideLayoutProjection = rideLayout
         resolvedVehicleKind = rideLayout.resolvedVehicleKind
         horizonRideMode = rideLayout.mode
@@ -1014,9 +1007,8 @@ class RideDashboardView(
         val efficiencyIsStale = snapshot != null &&
             (!liveTelemetryFresh || (!charging && efficiencyProjection?.status == MobileRideEfficiencyStatusDto.UNAVAILABLE))
 
-        val guidanceWarning = if (headroomFresh &&
-            horizonRideMode == MobileHorizonRideModeDto.BALANCE &&
-            projection?.accelerationGuidance == MobileRiderAccelerationGuidanceDto.REDUCE_ACCELERATION
+        val guidanceWarning = if (
+            rideLayout.accelerationGuidance == MobileRiderAccelerationGuidanceDto.REDUCE_ACCELERATION
         ) {
             ui.label("euc.warning.reduce_acceleration")
         } else null

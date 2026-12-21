@@ -814,6 +814,8 @@ pub struct HorizonRideLayoutInput {
     pub power_available: bool,
     /// True when fresh footpad telemetry is available.
     pub footpad_available: bool,
+    /// Dashboard guidance before applying the active Ride layout and freshness.
+    pub acceleration_guidance: Option<crate::RiderAccelerationGuidance>,
 }
 
 /// Generation-bound Horizon layout visibility and availability projection.
@@ -848,6 +850,8 @@ pub struct HorizonRideLayoutProjection {
     pub power_available: bool,
     /// True when footpad telemetry is both available and permitted by this layout.
     pub footpad_available: bool,
+    /// Dashboard guidance after applying the active Ride layout and freshness.
+    pub acceleration_guidance: crate::RiderAccelerationGuidance,
 }
 
 /// Resolves Horizon's generation-bound layout visibility and availability projection.
@@ -893,6 +897,10 @@ pub const fn resolve_horizon_ride_layout(
         shows_power_flow,
         shows_footpad,
         allows_headroom_warnings,
+        acceleration_guidance: match input.acceleration_guidance {
+            Some(guidance) => guidance.for_ride(mode, input.headroom_available),
+            None => crate::RiderAccelerationGuidance::NoWarning,
+        },
         shows_efficiency_and_range,
         shows_trip,
         headroom_available: shows_headroom && input.headroom_available,
@@ -3296,6 +3304,7 @@ mod tests {
             headroom_available: true,
             power_available: true,
             footpad_available: true,
+            acceleration_guidance: Some(crate::RiderAccelerationGuidance::ReduceAcceleration),
         };
 
         // Footpad-only Unknown stays Unavailable and gates balance/drive instruments off.
@@ -3317,6 +3326,7 @@ mod tests {
                 headroom_available: false,
                 power_available: false,
                 footpad_available: false,
+                acceleration_guidance: crate::RiderAccelerationGuidance::NoWarning,
             }
         );
 
@@ -3328,6 +3338,10 @@ mod tests {
         assert_eq!(scooter.connection_generation, 7);
         assert_eq!(scooter.resolved_vehicle_kind, VehicleKind::Scooter);
         assert_eq!(scooter.mode, HorizonRideMode::Drive);
+        assert_eq!(
+            scooter.acceleration_guidance,
+            crate::RiderAccelerationGuidance::NoWarning
+        );
         assert!(!scooter.shows_headroom);
         assert!(!scooter.allows_headroom_warnings);
         assert!(scooter.shows_power_flow);
@@ -3345,6 +3359,10 @@ mod tests {
         });
         assert_eq!(refloat.resolved_vehicle_kind, VehicleKind::Onewheel);
         assert_eq!(refloat.mode, HorizonRideMode::Balance);
+        assert_eq!(
+            refloat.acceleration_guidance,
+            crate::RiderAccelerationGuidance::ReduceAcceleration
+        );
         assert!(refloat.shows_headroom);
         assert!(refloat.allows_headroom_warnings);
         assert!(!refloat.shows_power_flow);
@@ -3367,6 +3385,7 @@ mod tests {
             headroom_available: false,
             power_available: true,
             footpad_available: true,
+            acceleration_guidance: Some(crate::RiderAccelerationGuidance::ReduceAcceleration),
         };
         // All six concrete vehicle kinds match expected modes and instrument gates.
         for (kind, mode, shows_headroom, shows_power_flow, shows_footpad) in [
@@ -3430,6 +3449,10 @@ mod tests {
             assert!(layout.speed_available);
             assert!(layout.battery_available);
             assert!(!layout.headroom_available);
+            assert_eq!(
+                layout.acceleration_guidance,
+                crate::RiderAccelerationGuidance::NoWarning
+            );
             assert_eq!(layout.power_available, shows_power_flow);
             assert_eq!(layout.footpad_available, shows_footpad);
         }

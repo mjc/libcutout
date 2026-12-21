@@ -308,7 +308,8 @@ struct EucRideRouteView: View {
                     headroomAvailable: telemetryFresh && projection.latestHeadroomPermille != nil
                         && !projection.isStale,
                     powerAvailable: telemetryFresh && currentState?.telemetry?.power != nil,
-                    footpadAvailable: telemetryFresh && currentState?.telemetry?.footpad != nil
+                    footpadAvailable: telemetryFresh && currentState?.telemetry?.footpad != nil,
+                    accelerationGuidance: currentState?.telemetry?.riderDashboardProjection.accelerationGuidance
                 )
             )
             VStack(spacing: 0) {
@@ -1253,7 +1254,8 @@ struct VescRideRouteView: View {
                             headroomAvailable: snapshot?.dutyHeadroom != nil && telemetryFresh,
                             powerAvailable: telemetryFresh
                                 && RideCockpitTelemetryFormatter.powerIsFresh(telemetry: telemetry, now: now),
-                            footpadAvailable: snapshot?.footpad != nil && telemetryFresh
+                            footpadAvailable: snapshot?.footpad != nil && telemetryFresh,
+                            accelerationGuidance: telemetry?.riderDashboardProjection.accelerationGuidance
                         )
                     )
                     let resolvedVehicleKind = rideLayoutProjection.resolvedVehicleKind

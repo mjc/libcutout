@@ -17,6 +17,20 @@ pub enum RiderAccelerationGuidance {
     ReduceAcceleration,
 }
 
+impl RiderAccelerationGuidance {
+    /// Only a Balance instrument with a fresh headroom reading can advise the rider.
+    /// Detailed PWM telemetry and configured alarms are independent of this projection.
+    #[must_use]
+    pub const fn for_ride(self, mode: crate::HorizonRideMode, headroom_available: bool) -> Self {
+        match mode {
+            crate::HorizonRideMode::Balance if headroom_available => self,
+            crate::HorizonRideMode::Balance
+            | crate::HorizonRideMode::Drive
+            | crate::HorizonRideMode::Unavailable => Self::NoWarning,
+        }
+    }
+}
+
 /// Availability of one projected rider metric.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RiderMetricValue<T> {
