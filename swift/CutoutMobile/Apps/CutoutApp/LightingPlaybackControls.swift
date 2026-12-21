@@ -148,20 +148,6 @@ struct LightingPlaybackControls: View {
                                 .accessibilityAddTraits(selectedEffectID == id ? .isSelected : [])
                             }
                         }
-                        Section(localizedAppText("lighting.patterns")) {
-                            ForEach(LightingPatternCatalog.groups, id: \.name) { group in
-                                Menu(LightingPatternCatalog.groupName(for: group.name)) {
-                                    ForEach(group.ids, id: \.self) { id in
-                                        Button(LightingPatternCatalog.name(for: id)) {
-                                            selectedFamily = group.name
-                                            selectPattern(id, speed: UInt8(speed))
-                                        }
-                                        .accessibilityIdentifier("lighting.effect.\(id)")
-                                        .accessibilityAddTraits(selectedEffectID == id ? .isSelected : [])
-                                    }
-                                }
-                            }
-                        }
                     } label: {
                         HStack(spacing: 7) {
                             Text(

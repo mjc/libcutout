@@ -236,7 +236,7 @@ struct CaptureSettingsWorksheet: View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: nil),
+                    style: .detail(onBack: showsCancelToolbar ? nil : { dismiss() }),
                     title: "Record settings",
                     subtitle: draft.catalog?.model ?? "Settings values"
                 )
@@ -244,7 +244,6 @@ struct CaptureSettingsWorksheet: View {
                 .listRowBackground(Color.clear)
             }
             Section {
-                Text("Settings values").font(.title2.bold())
                 if let catalog = draft.catalog { LabeledContent("PEV type", value: catalog.pevCategory.uppercased()) }
                 Picker("Device profile", selection: Binding(get: { draft.profileID }, set: draft.selectProfile)) {
                     Text("Choose profile").tag("")

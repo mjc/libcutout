@@ -115,13 +115,15 @@ struct LightingRouteView: View {
             LightingModeRow(selection: $page)
             LightingControlSurface(model: model, page: page, hue: $hue, saturation: $saturation)
             LightingBrightnessControl(brightness: $brightness, isEnabled: model.isReady, onCommit: commitBrightness)
-            LightingScheduleCard(
-                model: model, savedSchedule: $sessionSchedule, confirmationState: $scheduleConfirmation)
-            LightingCommandStatusBanner(status: model.commandStatus)
             if !model.presets.isEmpty || model.canSavePreset {
                 LightingPresetsCard(
                     model: model, isEnabled: model.isReady, hue: $hue, saturation: $saturation,
                     isPresetNameFocused: $isPresetNameFocused)
+            }
+            LightingScheduleCard(
+                model: model, savedSchedule: $sessionSchedule, confirmationState: $scheduleConfirmation)
+            if model.commandStatus != .idle {
+                LightingCommandStatusBanner(status: model.commandStatus)
             }
         }
     }
@@ -148,15 +150,6 @@ struct LightingRouteView: View {
         )
         hue = selection.hue
         saturation = selection.saturation
-    }
-}
-
-private struct LightingScreenHeader: View {
-    var body: some View {
-        Text(localizedAppText("lighting.title"))
-            .font(.largeTitle.weight(.bold))
-            .foregroundStyle(RideHorizonTheme.ink)
-            .accessibilityHeading(.h1)
     }
 }
 
@@ -205,7 +198,7 @@ private struct LightingModeRow: View {
     @Binding var selection: LightingControlPage
 
     var body: some View {
-        HorizonFlatRow(title: selection.title) {
+        HorizonFlatRow(title: localizedAppText("lighting.controls")) {
             EmptyView()
         } trailing: {
             Menu {
@@ -221,11 +214,15 @@ private struct LightingModeRow: View {
                     }
                 }
             } label: {
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(RideHorizonTheme.peach)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Text(selection.title)
+                        .foregroundStyle(RideHorizonTheme.peach)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(RideHorizonTheme.peach)
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
             .accessibilityLabel(localizedAppText("lighting.controls"))
             .accessibilityValue(selection.title)
@@ -876,17 +873,26 @@ private struct LightingScheduleCard: View {
                     .tint(RideHorizonTheme.peach)
                     .accessibilityIdentifier("lighting.schedule.enabled")
 
-                Button {
-                    submitDraft()
-                } label: {
-                    Text(localizedAppText("lighting.schedule.send"))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                HStack(spacing: 10) {
+                    Button(localizedAppText("common.cancel")) {
+                        isDraftOpen = false
+                    }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("lighting.schedule.cancel")
+
+                    Button {
+                        submitDraft()
+                    } label: {
+                        Text(localizedAppText("lighting.schedule.send"))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(LightingPrimaryButtonStyle())
+                    .tint(RideHorizonTheme.peach)
+                    .foregroundStyle(RideHorizonTheme.bannerInk)
+                    .disabled(!model.isReady || (!draftHasChosenTime && savedSchedule == nil))
+                    .accessibilityIdentifier("lighting.schedule.save")
                 }
-                .buttonStyle(LightingPrimaryButtonStyle())
-                .tint(RideHorizonTheme.peach)
-                .foregroundStyle(RideHorizonTheme.bannerInk)
-                .disabled(!model.isReady || (!draftHasChosenTime && savedSchedule == nil))
-                .accessibilityIdentifier("lighting.schedule.save")
             }
         }
         .onChange(of: savedSchedule) { _, updated in
@@ -1002,8 +1008,10 @@ private struct LightingCommandStatusBanner: View {
 
     private var statusMessage: String {
         switch status {
-        case .idle, .unconfirmed:
-            localizedAppText("lighting.status.preview_only")
+        case .idle:
+            ""
+        case .unconfirmed:
+            localizedAppText("lighting.status.unconfirmed")
         case .requested:
             localizedAppText("lighting.status.pending")
         case .confirmed:

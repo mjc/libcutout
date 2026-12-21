@@ -76,17 +76,26 @@ struct CaptureRecordingScreen: View {
     let recordSettingsObservation: (MobileCaptureSettingsDraftDto) async throws -> Void
     let readSettingsReadback:
         ([MobileCaptureResearchReadbackRequestDto]) async throws -> [MobileCaptureResearchReadbackDto]
+    @Environment(\.dismiss) private var dismiss
     @State private var showingWorksheet = false
     @State private var activityBuckets = Array(repeating: 0, count: 30)
     @State private var lastNotificationCount: UInt64 = 0
+
+    private var headerDeviceSubtitle: String {
+        let trimmedAdvertised = advertisedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedKind = deviceKind?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let label =
+            !trimmedAdvertised.isEmpty ? trimmedAdvertised : (!trimmedKind.isEmpty ? trimmedKind : "Unknown device")
+        return "\(label) · Read only"
+    }
 
     var body: some View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: onBack),
+                    style: .detail(onBack: onBack ?? { dismiss() }),
                     title: "Recording Bluetooth",
-                    subtitle: "\(advertisedName ?? deviceKind ?? "Unknown device") · Read only"
+                    subtitle: headerDeviceSubtitle
                 )
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
@@ -135,13 +144,20 @@ struct CaptureRecordingScreen: View {
                 Button {
                     showingWorksheet = true
                 } label: {
-                    HorizonFlatRow(title: "Record settings", subtitle: "Add an observation") {
+                    HorizonFlatRow(
+                        title: "Record settings",
+                        subtitle: settingsObservations.isEmpty
+                            ? "Add an observation"
+                            : "Observation saved (\(settingsObservations.count))"
+                    ) {
                         Image(systemName: "pencil").foregroundStyle(RideHorizonTheme.peach)
                     } trailing: {
                         Image(systemName: "chevron.right").foregroundStyle(RideHorizonTheme.mutedInk)
                     }
                 }
-                .buttonStyle(.plain).disabled(!canAnnotate)
+                .buttonStyle(.plain)
+                .disabled(!canAnnotate)
+                .accessibilityIdentifier("capture.settings.record")
                 HorizonInfoBox("Stop when you’ve captured the behavior. You can review the file before attaching it.")
             }
             .listRowBackground(Color.clear)
@@ -159,8 +175,6 @@ struct CaptureRecordingScreen: View {
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(RideHorizonTheme.divider)
             Section("Settings & actions") {
-                Button("Record settings values") { showingWorksheet = true }
-                    .disabled(!canAnnotate).accessibilityIdentifier("capture.settings.record")
                 if let settingsError {
                     Text(settingsError).foregroundStyle(RideHorizonTheme.coral)
                         .accessibilityIdentifier("capture.settings.load-error")

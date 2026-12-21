@@ -98,6 +98,9 @@ struct BluetoothReportFlowView: View {
         .listStyle(.plain).scrollContentBackground(.hidden).background(RideHorizonTheme.canvas)
         .foregroundStyle(RideHorizonTheme.ink)
         .tint(RideHorizonTheme.peach)
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+        #endif
         .task { await library.refresh() }
         .sheet(isPresented: $showingSaved) {
             ScrollView {
@@ -191,9 +194,11 @@ private struct BluetoothReportReviewView: View {
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
             Section {
-                HorizonSectionLabel(kind == .deviceSupport ? "Device notes" : "What happened")
-                Text(happened).foregroundStyle(RideHorizonTheme.ink)
-                if kind == .appBug && !expected.isEmpty {
+                if !happened.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HorizonSectionLabel(kind == .deviceSupport ? "Device notes" : "What happened")
+                    Text(happened).foregroundStyle(RideHorizonTheme.ink)
+                }
+                if kind == .appBug && !expected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("Expected: \(expected)").foregroundStyle(RideHorizonTheme.mutedInk)
                 }
                 HorizonFlatRow(title: "App and system") {
@@ -1321,8 +1326,12 @@ struct CaptureArtifactDetailView: View {
             Section {
                 HorizonScreenHeader(
                     style: .detail(onBack: { dismiss() }),
-                    title: localizedAppText("captures.title"),
-                    subtitle: "EUC"
+                    title: localizedAppText("captures.detail.title"),
+                    subtitle: captureResolvedDeviceLabels(
+                        primary: artifact.device?.title,
+                        secondary: artifact.device?.advertisedName,
+                        fallbackIdentifier: artifact.device?.platformIdentifier
+                    ).title
                 )
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
@@ -1455,15 +1464,6 @@ struct CaptureArtifactDetailView: View {
             await export.export(source: source)
         }
     }
-
-    private var detailTitleKey: String {
-        switch artifact.outcome {
-        case .saved: "captures.saved"
-        case .storedWithoutExport: "captures.stored_without_export"
-        case .incomplete, .failed: "captures.incomplete"
-        case .integrityUnknown: "captures.integrity_unknown"
-        }
-    }
 }
 
 private struct DatabaseCaptureRow: View {
@@ -1557,7 +1557,13 @@ private struct DatabaseCaptureDetailView: View {
         List {
             Section {
                 HorizonScreenHeader(
-                    style: .detail(onBack: { dismiss() }), title: localizedAppText("captures.title"), subtitle: "EUC"
+                    style: .detail(onBack: { dismiss() }),
+                    title: localizedAppText("captures.detail.title"),
+                    subtitle: captureResolvedDeviceLabels(
+                        primary: capture.recording?.model?.value,
+                        secondary: capture.recording?.advertisedName,
+                        fallbackIdentifier: capture.platformIdentifier
+                    ).title
                 )
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 HStack {

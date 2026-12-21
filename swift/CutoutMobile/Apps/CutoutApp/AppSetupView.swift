@@ -46,6 +46,9 @@ struct PhoneSettingsView: View {
             .padding(.horizontal, 20)
         }
         .horizonScreenCanvas()
+        #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+        #endif
         .accessibilityIdentifier("more.phone-settings.screen")
     }
 }
@@ -232,12 +235,14 @@ struct PhoneRideAlarmSettingsView: View {
                                         .monospacedDigit()
                                     Text(face.unit).font(.caption.weight(.semibold))
                                         .foregroundStyle(RideHorizonTheme.mutedInk)
-                                    Text(
-                                        "\(face.margin?.formatted(.number.precision(.fractionLength(0))) ?? "—")% headroom"
-                                    )
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(RideHorizonTheme.peach)
-                                    .padding(.top, 7)
+                                    if face.canShowHeadroomDetail {
+                                        Text(
+                                            "\(face.margin?.formatted(.number.precision(.fractionLength(0))) ?? "—")% headroom"
+                                        )
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(RideHorizonTheme.peach)
+                                        .padding(.top, 7)
+                                    }
                                 }
                                 .frame(width: 124, height: 124)
                                 .background(RideHorizonTheme.canvas, in: RoundedRectangle(cornerRadius: 30))
@@ -258,7 +263,7 @@ struct PhoneRideAlarmSettingsView: View {
                     } trailing: {
                         HStack(spacing: 8) {
                             if isCheckingConnections { ProgressView().controlSize(.small) }
-                            Text(connectionLabel).foregroundStyle(RideHorizonTheme.peach)
+                            Text(connectionLabel).foregroundStyle(connectionColor)
                         }
                     }
                     .accessibilityIdentifier("watch.connection-status")
@@ -274,13 +279,6 @@ struct PhoneRideAlarmSettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("setup.apple-watch.ride-alarms")
-
-                    HorizonFlatRow(title: "Android preview", subtitle: "Wear OS and Garmin Connect IQ") {
-                        Image(systemName: "applewatch").foregroundStyle(RideHorizonTheme.peach)
-                    } trailing: {
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(
-                            RideHorizonTheme.mutedInk)
-                    }
 
                     if let settings = model.phoneAlarmSettings, settings.enabled {
                         HorizonFlatRow(title: localizedAppText("watch.duty")) {
@@ -335,8 +333,7 @@ struct PhoneRideAlarmSettingsView: View {
                 .padding(.bottom, 28)
             }
             .horizonScreenCanvas()
-            .navigationBarBackButtonHidden(false)
-            .toolbarVisibility(.visible, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
             .accessibilityIdentifier("setup.apple-watch.screen")
             .task { refresh() }
             .onChange(of: scenePhase) { _, phase in

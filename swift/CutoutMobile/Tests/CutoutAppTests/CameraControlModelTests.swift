@@ -119,6 +119,20 @@ final class CameraControlModelTests: XCTestCase {
         XCTAssertFalse(model.isRequestingRecording)
     }
 
+    func testStopRecordingOutcomeReturnsStopRequestSentKey() async {
+        var requestedStart: Bool?
+        let model = CameraControlModel(recordingCommand: { _, _, start in
+            requestedStart = start
+            return .acknowledged
+        })
+
+        model.requestRecording(address: "192.168.1.254", port: "80", start: false)
+        await waitUntil { !model.isRequestingRecording }
+
+        XCTAssertEqual(requestedStart, false)
+        XCTAssertEqual(model.recordingRequestKey, "camera.recording.request_stop_sent")
+    }
+
     private func waitUntil(
         _ condition: @MainActor () -> Bool
     ) async {

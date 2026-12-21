@@ -372,12 +372,14 @@ struct CameraRouteView: View {
 
     @ViewBuilder
     private var cameraCards: some View {
-        HorizonScreenHeader(
-            style: .detail(onBack: { dismiss() }),
-            title: localizedAppText("navigation.section.camera"),
-            subtitle: "Action camera · \(presentation.connection == .connected ? "Connected" : "Not connected")"
-        )
-        .padding(.horizontal, -20)
+        if showsHeader {
+            HorizonScreenHeader(
+                style: .detail(onBack: { dismiss() }),
+                title: localizedAppText("navigation.section.camera"),
+                subtitle: "Action camera · \(presentation.connection == .connected ? "Connected" : "Not connected")"
+            )
+            .padding(.horizontal, -20)
+        }
         if presentation.connection != .connected {
             CameraStatusCard(
                 presentation: presentation,
@@ -397,24 +399,96 @@ struct CameraRouteView: View {
                     } else {
                         RoundedRectangle(cornerRadius: 16).fill(RideHorizonTheme.infoCardFill)
                     }
-                    Text("Preview").font(.subheadline.weight(.semibold)).foregroundStyle(RideHorizonTheme.ink).padding(
-                        12)
+                    Text(previewStatusText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(RideHorizonTheme.ink)
+                        .padding(12)
                 }
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
                 .accessibilityIdentifier("camera.preview.surface")
-                HStack(alignment: .top) {
-                    cameraMetric("Mode", value: "Video", peach: true)
-                    Spacer(minLength: 4)
-                    cameraMetric("Resolution", value: "4K")
-                    Spacer(minLength: 4)
-                    cameraMetric("Frame rate", value: "30 fps")
+
+                if presentation.preview == .interrupted || presentation.preview == .stale {
+                    Text(localizedAppText("camera.connection.lost_detail"))
+                        .font(.subheadline)
+                        .foregroundStyle(RideHorizonTheme.amber)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RideHorizonTheme.cardSurface, in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityIdentifier("camera.connection.lost-detail")
                 }
-                HorizonPrimaryButton("Record on camera", isEnabled: supportsOnboardRecording && !isRequestingRecording)
+
+                if let readErrorKey {
+                    Text(localizedAppText(readErrorKey))
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+
+                if presentation.preview == .interrupted || presentation.preview == .stale || readErrorKey != nil,
+                    let loadEvidence
                 {
-                    requestRecording?(true)
+                    Button(action: loadEvidence) {
+                        Label(
+                            localizedAppText(isReading ? "camera.origin.reading" : "camera.reconnect"),
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isReading || presentation.connection.blocksReadOnlyDiscovery)
+                    .accessibilityIdentifier("camera.connect")
                 }
-                .accessibilityIdentifier("camera.record")
+
+                HStack(alignment: .top) {
+                    cameraMetric(localizedAppText("camera.truth.preview"), value: previewStatusText, peach: true)
+                    Spacer(minLength: 4)
+                    cameraMetric(localizedAppText("camera.truth.recording"), value: recordingStatusText)
+                    Spacer(minLength: 4)
+                    cameraMetric(localizedAppText("camera.truth.storage"), value: storageStatusText)
+                }
+
+                if supportsOnboardRecording {
+                    if presentation.recording == .recording {
+                        HorizonPrimaryButton(
+                            localizedAppText(
+                                isRequestingRecording ? "camera.recording.requesting" : "camera.recording.request_stop"
+                            ),
+                            isEnabled: !isRequestingRecording && !isRequestingStill
+                        ) {
+                            requestRecording?(false)
+                        }
+                        .accessibilityIdentifier("camera.record")
+                    } else {
+                        HorizonPrimaryButton(
+                            localizedAppText(
+                                isRequestingRecording ? "camera.recording.requesting" : "camera.recording.request_start"
+                            ),
+                            isEnabled: !isRequestingRecording && !isRequestingStill
+                        ) {
+                            requestRecording?(true)
+                        }
+                        .accessibilityIdentifier("camera.record")
+                        if presentation.recording == .unknown {
+                            Button(localizedAppText("camera.recording.request_stop")) {
+                                requestRecording?(false)
+                            }
+                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .disabled(isRequestingRecording || isRequestingStill)
+                            .accessibilityIdentifier("camera.recording.request-stop")
+                        }
+                    }
+                } else {
+                    Text(localizedAppText("camera.recording.unavailable"))
+                        .font(.footnote)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
+                }
+
+                if let recordingRequestKey {
+                    Text(localizedAppText(recordingRequestKey))
+                        .font(.footnote)
+                        .foregroundStyle(RideHorizonTheme.mutedInk)
+                }
             }
             if let readOnlyEvidence, readOnlyEvidence.isMediaListLoaded {
                 let origin = mobileNovatekR3ProOrigin()
@@ -448,6 +522,34 @@ struct CameraRouteView: View {
                 .disabled(loadMedia == nil || isReading)
                 .accessibilityIdentifier("camera.files.load")
             }
+        }
+    }
+
+    private var previewStatusText: String {
+        switch presentation.preview {
+        case .stopped: localizedAppText("camera.preview.stopped")
+        case .buffering: localizedAppText("camera.preview.buffering")
+        case .live: localizedAppText("camera.preview.live")
+        case .stale: localizedAppText("camera.preview.stale")
+        case .interrupted: localizedAppText("camera.preview.interrupted")
+        case .unavailable: localizedAppText("camera.preview.unavailable")
+        }
+    }
+
+    private var recordingStatusText: String {
+        switch presentation.recording {
+        case .unknown: localizedAppText("camera.recording.unknown")
+        case .stopped: localizedAppText("camera.recording.stopped")
+        case .recording: localizedAppText("camera.recording.active")
+        }
+    }
+
+    private var storageStatusText: String {
+        switch presentation.storage {
+        case .unknown: localizedAppText("camera.storage.unknown")
+        case .present: localizedAppText("camera.storage.present")
+        case .missing: localizedAppText("camera.storage.missing")
+        case .error: localizedAppText("camera.storage.error")
         }
     }
 
@@ -856,281 +958,6 @@ private func cameraThumbnailImage(data: Data) -> CGImage? {
         kCGImageSourceThumbnailMaxPixelSize: 320,
     ]
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-}
-
-private struct CameraCaptureCard: View {
-    let presentation: CameraPresentation
-    let savedFileURL: URL?
-    let previewRenderer: CameraPreviewRenderer?
-    let hasPreviewSource: Bool
-    let recordingRequestKey: String?
-    let isRequestingRecording: Bool
-    let supportsOnboardRecording: Bool
-    let stillRequestKey: String?
-    let isRequestingStill: Bool
-    let supportsStillCapture: Bool
-    let requestRecording: ((Bool) -> Void)?
-    let requestStillCapture: (() -> Void)?
-    let startPreview: (() -> Void)?
-    let savePreview: (() -> Void)?
-    let stopPreview: (() -> Void)?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(localizedAppText("camera.truth.title"))
-                .font(.headline)
-
-            if let previewRenderer, showsPreviewSurface {
-                CameraPreviewSurface(renderer: previewRenderer)
-                    .accessibilityIdentifier("camera.preview.surface")
-            }
-
-            if presentation.preview == .interrupted || presentation.preview == .stale {
-                Text(localizedAppText("camera.connection.lost_detail"))
-                    .font(.footnote)
-                    .foregroundStyle(RideHorizonTheme.amber)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RideHorizonTheme.cardSurface, in: RoundedRectangle(cornerRadius: 14))
-            }
-
-            CameraTruthRow(
-                title: localizedAppText("camera.truth.preview"),
-                value: previewText,
-                systemImage: "play.rectangle"
-            )
-            CameraTruthRow(
-                title: localizedAppText("camera.truth.recording"),
-                value: recordingText,
-                systemImage: "record.circle"
-            )
-            CameraTruthRow(
-                title: localizedAppText("camera.truth.storage"),
-                value: storageText,
-                systemImage: "sdcard"
-            )
-
-            CameraRecordingControls(
-                isConnected: presentation.connection == .connected,
-                recordingRequestKey: recordingRequestKey,
-                isRequestingRecording: isRequestingRecording,
-                supportsOnboardRecording: supportsOnboardRecording,
-                stillRequestKey: stillRequestKey,
-                isRequestingStill: isRequestingStill,
-                supportsStillCapture: supportsStillCapture,
-                requestRecording: requestRecording,
-                requestStillCapture: requestStillCapture
-            )
-
-            CameraPreviewControls(
-                hasPreviewSource: hasPreviewSource,
-                preview: presentation.preview,
-                savedFileURL: savedFileURL,
-                startPreview: startPreview,
-                savePreview: savePreview,
-                stopPreview: stopPreview
-            )
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
-        .cameraSurface(tint: RideHorizonTheme.peach)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("camera.truth.card")
-    }
-
-    private var previewText: String {
-        switch presentation.preview {
-        case .stopped: localizedAppText("camera.preview.stopped")
-        case .buffering: localizedAppText("camera.preview.buffering")
-        case .live: localizedAppText("camera.preview.live")
-        case .stale: localizedAppText("camera.preview.stale")
-        case .interrupted: localizedAppText("camera.preview.interrupted")
-        case .unavailable: localizedAppText("camera.preview.unavailable")
-        }
-    }
-
-    private var recordingText: String {
-        switch presentation.recording {
-        case .unknown: localizedAppText("camera.recording.unknown")
-        case .stopped: localizedAppText("camera.recording.stopped")
-        case .recording: localizedAppText("camera.recording.active")
-        }
-    }
-
-    private var storageText: String {
-        switch presentation.storage {
-        case .unknown: localizedAppText("camera.storage.unknown")
-        case .present: localizedAppText("camera.storage.present")
-        case .missing: localizedAppText("camera.storage.missing")
-        case .error: localizedAppText("camera.storage.error")
-        }
-    }
-
-    private var showsPreviewSurface: Bool {
-        switch presentation.preview {
-        case .stopped, .unavailable:
-            false
-        case .buffering, .live, .stale, .interrupted:
-            true
-        }
-    }
-}
-
-private struct CameraRecordingControls: View {
-    let isConnected: Bool
-    let recordingRequestKey: String?
-    let isRequestingRecording: Bool
-    let supportsOnboardRecording: Bool
-    let stillRequestKey: String?
-    let isRequestingStill: Bool
-    let supportsStillCapture: Bool
-    let requestRecording: ((Bool) -> Void)?
-    let requestStillCapture: (() -> Void)?
-
-    var body: some View {
-        if isConnected, let requestRecording {
-            VStack(alignment: .leading, spacing: 8) {
-                Divider()
-                if supportsOnboardRecording {
-                    HStack {
-                        Button(action: { requestRecording(true) }) {
-                            Label(
-                                localizedAppText(
-                                    isRequestingRecording
-                                        ? "camera.recording.requesting" : "camera.recording.request_start"),
-                                systemImage: isRequestingRecording ? "arrow.triangle.2.circlepath" : "record.circle"
-                            )
-                        }
-                        .buttonStyle(CameraPrimaryButtonStyle())
-                        .tint(RideHorizonTheme.peach)
-                        .foregroundStyle(RideHorizonTheme.bannerInk)
-                        .disabled(isRequestingRecording || isRequestingStill)
-                        .accessibilityIdentifier("camera.recording.request-start")
-                        Button(action: { requestRecording(false) }) {
-                            Label(localizedAppText("camera.recording.request_stop"), systemImage: "stop.circle")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isRequestingRecording || isRequestingStill)
-                        .accessibilityIdentifier("camera.recording.request-stop")
-                    }
-                    if let recordingRequestKey {
-                        Text(localizedAppText(recordingRequestKey))
-                            .font(.footnote)
-                            .foregroundStyle(RideHorizonTheme.mutedInk)
-                    }
-                } else {
-                    Text(localizedAppText("camera.recording.unavailable"))
-                        .font(.footnote)
-                        .foregroundStyle(RideHorizonTheme.mutedInk)
-                }
-                if let requestStillCapture {
-                    if supportsStillCapture {
-                        Button(action: requestStillCapture) {
-                            Label(
-                                localizedAppText(
-                                    isRequestingStill ? "camera.still.requesting" : "camera.still.request"),
-                                systemImage: isRequestingStill ? "arrow.triangle.2.circlepath" : "camera.shutter.button"
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isRequestingStill || isRequestingRecording)
-                        .accessibilityIdentifier("camera.still.request")
-                        if let stillRequestKey {
-                            Text(localizedAppText(stillRequestKey))
-                                .font(.footnote)
-                                .foregroundStyle(RideHorizonTheme.mutedInk)
-                        }
-                    } else {
-                        Text(localizedAppText("camera.still.unavailable"))
-                            .font(.footnote)
-                            .foregroundStyle(RideHorizonTheme.mutedInk)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct CameraPreviewControls: View {
-    let hasPreviewSource: Bool
-    let preview: CameraPreviewPresentation
-    let savedFileURL: URL?
-    let startPreview: (() -> Void)?
-    let savePreview: (() -> Void)?
-    let stopPreview: (() -> Void)?
-
-    var body: some View {
-        if hasPreviewSource, let startPreview, let savePreview {
-            VStack(alignment: .leading, spacing: 8) {
-                Divider()
-                HStack {
-                    if preview == .stopped || preview == .interrupted {
-                        Button(action: startPreview) {
-                            Label(localizedAppText("camera.preview.start"), systemImage: "play.fill")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("camera.preview.start")
-                    } else if let stopPreview {
-                        Button(action: stopPreview) {
-                            Label(localizedAppText("camera.preview.stop"), systemImage: "stop.fill")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("camera.preview.stop")
-                    }
-                    Button(action: savePreview) {
-                        Label(localizedAppText("camera.preview.save"), systemImage: "arrow.down.to.line")
-                    }
-                    .buttonStyle(CameraPrimaryButtonStyle())
-                    .tint(RideHorizonTheme.peach)
-                    .foregroundStyle(RideHorizonTheme.bannerInk)
-                    .accessibilityIdentifier("camera.preview.save")
-                }
-
-                Text(localizedAppText("camera.preview.saved_detail"))
-                    .font(.footnote)
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-
-                if let savedFileURL {
-                    HStack(spacing: 12) {
-                        Text(savedFileURL.lastPathComponent)
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(RideHorizonTheme.mutedInk)
-                            .accessibilityIdentifier("camera.preview.saved-file")
-                        ShareLink(item: savedFileURL) {
-                            Label(
-                                localizedAppText("camera.preview.export"),
-                                systemImage: "square.and.arrow.up"
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("camera.preview.export")
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct CameraTruthRow: View {
-    let title: String
-    let value: String
-    let systemImage: String
-
-    var body: some View {
-        Label {
-            HStack {
-                Text(title)
-                Spacer(minLength: 12)
-                Text(value)
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
-            }
-        } icon: {
-            Image(systemName: systemImage)
-                .accessibilityHidden(true)
-        }
-        .font(.subheadline)
-        .accessibilityElement(children: .combine)
-    }
 }
 
 extension View {

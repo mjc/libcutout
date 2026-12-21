@@ -54,11 +54,9 @@ struct CaptureSubmissionSection: View {
         }
         .onChange(of: model.status?.localPayloadState) { _, state in
             onLocalPayloadStateChange(state)
-        }
-        .onChange(of: model.status?.phase) { _, _ in
             onStatusChange(model.status)
         }
-        .onChange(of: model.status?.localPayloadState) { _, _ in
+        .onChange(of: model.status?.phase) { _, _ in
             onStatusChange(model.status)
         }
     }

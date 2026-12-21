@@ -49,7 +49,7 @@ struct CaptureDeviceSelectionView: View {
             Section {
                 HorizonScreenHeader(
                     style: .detail(onBack: { dismiss() }),
-                    title: localizedAppText("captures.new"),
+                    title: localizedAppText("captures.choose_device"),
                     subtitle: localizedAppText("captures.choose_device.subtitle")
                 )
                 .listRowInsets(EdgeInsets())
@@ -78,9 +78,6 @@ struct CaptureDeviceSelectionView: View {
                         description: Text(localizedAppText("captures.no_devices_hint"))
                     )
                 }
-            } header: {
-                Text(localizedAppText("captures.choose_device.subtitle"))
-                    .foregroundStyle(RideHorizonTheme.mutedInk)
             } footer: {
                 Text(localizedAppText("captures.choose_device.footer"))
                     .foregroundStyle(RideHorizonTheme.mutedInk)
