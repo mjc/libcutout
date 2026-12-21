@@ -731,16 +731,20 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertEquals(View.VISIBLE, warningBanner.visibility)
             assertTrue(warningBanner.contentDescription.toString().contains("Reduce acceleration"))
 
-            // Trigger dropout -> clears live speed to '—' and shows 'Telemetry lost'.
+            // The hero replaces live speed and the prior warning during a dropout.
             assertTrue(dropoutBtn.performClick())
             layoutAtPhoneSize(activity, root)
-            val lostText = activity.getString(R.string.ride_cockpit_telemetry_lost)
-            assertTrue(hasText(warningBanner, lostText))
+            val loss = tagged<TextView>(root, "ride.hero.speed.state")
+            assertTrue(loss.isShown)
+            assertEquals("Signal lost", loss.text.toString())
+            assertEquals(View.GONE, warningBanner.visibility)
+            assertNull(warningBanner.contentDescription)
             assertEquals(activity.getString(R.string.unavailable), tagged<TextView>(root, "ride.hero.speed").text.toString())
 
             // Advance past dropout end -> resumes with explicit trace discontinuity.
             demoCtrl.stepBy(3_000uL)
             layoutAtPhoneSize(activity, root)
+            assertFalse(tagged<TextView>(root, "ride.hero.speed.state").text.toString() == "Signal lost")
             assertTrue(tagged<TextView>(root, "ride.hero.speed").text.toString() != activity.getString(R.string.unavailable))
 
             assertTrue(exitBtn.performClick())
@@ -1378,9 +1382,6 @@ class LocalPhase2AnalyticsAndDemoTest {
         yield(view)
         if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
     }
-
-    private fun hasText(root: View, expected: String): Boolean =
-        children(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
 
     private fun findTag(root: View, tag: String): View? = children(root).firstOrNull { it.tag == tag }
 
