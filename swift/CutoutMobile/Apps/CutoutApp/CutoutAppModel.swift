@@ -115,7 +115,9 @@ final class CutoutAppModel {
     @ObservationIgnored private var rideDisplayPreferencesLoadTask: Task<Void, Never>?
     @ObservationIgnored private var rideDisplayPreferencesSaveTask: Task<Void, Never>?
     @ObservationIgnored private var horizonScenePreferencesSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var horizonScenePreferencesSaveGeneration: UInt64 = 0
+    @ObservationIgnored private var horizonScenePreferencesSaveGenerations: [String: UInt64] = [:]
+    @ObservationIgnored private var pendingHorizonScenes: [String: MobileHorizonScenePreferencesDto] = [:]
+    @ObservationIgnored private var committedHorizonScenes: [String: MobileHorizonScenePreferencesDto] = [:]
     @ObservationIgnored private var rideDisplayPreferencesSavingIdentity: String?
     @ObservationIgnored private var committedRideDisplayPreferencesByIdentity:
         [String: MobileRideDisplayPreferencesDto] = [:]
@@ -1050,15 +1052,16 @@ final class CutoutAppModel {
         guard expectedDeviceIdentity == nil || expectedDeviceIdentity == identity else { return }
         horizonScenePreferences = preferences
         guard !isDemoActive else { return }
-        horizonScenePreferencesSaveGeneration &+= 1
-        let generation = horizonScenePreferencesSaveGeneration
+        let generation = (horizonScenePreferencesSaveGenerations[identity] ?? 0) &+ 1
+        horizonScenePreferencesSaveGenerations[identity] = generation
+        pendingHorizonScenes[identity] = preferences
         let priorSave = horizonScenePreferencesSaveTask
         let databaseOverride = garageDatabaseOverride
         let usesDefaultStore = usesDefaultPersistenceStore
         let saveTask = Task { @MainActor [weak self] in
             guard let self else { return }
             _ = await priorSave?.value
-            guard !Task.isCancelled, self.horizonScenePreferencesSaveGeneration == generation else { return }
+            guard !Task.isCancelled, self.horizonScenePreferencesSaveGenerations[identity] == generation else { return }
             do {
                 let database: RideDatabaseHandle?
                 if let databaseOverride {
@@ -1068,17 +1071,27 @@ final class CutoutAppModel {
                 } else {
                     database = nil
                 }
-                guard let database else { return }
+                guard let database else {
+                    self.pendingHorizonScenes[identity] = nil
+                    return
+                }
                 let saved = try await Task.detached(priority: .userInitiated) {
                     try database.saveHorizonScenePreferences(deviceIdentity: identity, preferences: preferences)
                 }.value
-                guard self.effectiveRideDisplayDeviceIdentity == identity,
-                    self.horizonScenePreferencesSaveGeneration == generation
+                self.committedHorizonScenes[identity] = saved
+                guard self.horizonScenePreferencesSaveGenerations[identity] == generation else { return }
+                self.pendingHorizonScenes[identity] = nil
+                guard !self.isDemoActive, self.effectiveRideDisplayDeviceIdentity == identity,
+                    self.horizonScenePreferencesSaveGenerations[identity] == generation
                 else { return }
                 self.horizonScenePreferences = saved
             } catch {
-                guard self.horizonScenePreferencesSaveGeneration == generation else { return }
-                // Keep the optimistic scene visible; the display preferences error surface reports persistence failures.
+                guard self.horizonScenePreferencesSaveGenerations[identity] == generation else { return }
+                self.pendingHorizonScenes[identity] = nil
+                guard !self.isDemoActive, self.effectiveRideDisplayDeviceIdentity == identity else { return }
+                self.horizonScenePreferences =
+                    self.committedHorizonScenes[identity]
+                    ?? .init(season: .summer, skyTime: .sunset)
                 self.rideDisplayPreferencesError = error.localizedDescription
             }
         }
@@ -1191,6 +1204,7 @@ final class CutoutAppModel {
 
     func waitForRideDisplayPreferences() async {
         await rideDisplayPreferencesSaveTask?.value
+        await horizonScenePreferencesSaveTask?.value
         await rideDisplayPreferencesLoadTask?.value
     }
 
@@ -1235,7 +1249,9 @@ final class CutoutAppModel {
             rideDisplayPreferences =
                 committedRideDisplayPreferencesByIdentity[identity]
                 ?? mobileDefaultRideDisplayPreferences(vehicleKind: kind)
-            horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
+            horizonScenePreferences =
+                pendingHorizonScenes[identity] ?? committedHorizonScenes[identity]
+                ?? .init(season: .summer, skyTime: .sunset)
         }
         rideDisplayPreferencesError = nil
         rideDisplayPreferencesLoadError = nil
@@ -1244,6 +1260,8 @@ final class CutoutAppModel {
         rideDisplayPreferencesGeneration &+= 1
         let generation = rideDisplayPreferencesGeneration
         let pendingSave = rideDisplayPreferencesSaveTask
+        let pendingSceneSave = horizonScenePreferencesSaveTask
+        let sceneGeneration = horizonScenePreferencesSaveGenerations[identity]
         guard overrideDatabase != nil || usesDefaultStore else {
             isRideDisplayPreferencesLoading = false
             return
@@ -1253,6 +1271,7 @@ final class CutoutAppModel {
         rideDisplayPreferencesLoadTask = Task { @MainActor [weak self] in
             // Commit any queued pre-connection ("default") edit before resolving the active device.
             _ = await pendingSave?.value
+            _ = await pendingSceneSave?.value
             guard let self, !Task.isCancelled, self.rideDisplayPreferencesGeneration == generation else {
                 return
             }
@@ -1284,7 +1303,12 @@ final class CutoutAppModel {
                 else { return }
                 self.committedRideDisplayPreferencesByIdentity[identity] = loaded
                 self.rideDisplayPreferences = loaded
-                self.horizonScenePreferences = loadedScene
+                if self.horizonScenePreferencesSaveGenerations[identity] == sceneGeneration,
+                    self.pendingHorizonScenes[identity] == nil
+                {
+                    self.committedHorizonScenes[identity] = loadedScene
+                    self.horizonScenePreferences = loadedScene
+                }
                 self.rideDisplayPreferencesError = nil
                 self.rideDisplayPreferencesLoadError = nil
                 self.isRideDisplayPreferencesLoading = false
@@ -1455,7 +1479,7 @@ final class CutoutAppModel {
         }
         _ = rideEfficiencyTracker.observeHorizon(
             input: horizonPowerFlowInput(telemetry: telemetry, now: snapshotAt),
-            chargeMode: telemetry.chargeMode,
+            chargeMode: telemetry.chargeMode?.mobileValue,
             batteryPercent: batteryReading.map { UInt8(clamping: $0.percent) },
             packCapacityWh: telemetry.packCapacityWh,
             batteryObservedAtMs: batteryObservedAt?.rawValue

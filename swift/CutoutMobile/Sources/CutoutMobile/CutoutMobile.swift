@@ -790,6 +790,14 @@ public enum ChargeMode: Equatable, Hashable, Sendable {
     case charging
     case notCharging
 
+    public var mobileValue: MobileChargeModeDto {
+        switch self {
+        case .unknown: .unknown
+        case .charging: .charging
+        case .notCharging: .notCharging
+        }
+    }
+
     fileprivate init(_ dto: MobileChargeModeDto) {
         switch dto {
         case .unknown:

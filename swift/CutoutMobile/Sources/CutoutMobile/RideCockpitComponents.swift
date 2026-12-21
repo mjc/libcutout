@@ -39,13 +39,7 @@ public enum RideCockpitTelemetryFormatter {
         isStale: Bool,
         now: MonotonicMilliseconds
     ) -> MobileHorizonRangeLearningInputDto {
-        let chargeMode: MobileChargeModeDto? = telemetry?.chargeMode.map { mode in
-            switch mode {
-            case .unknown: .unknown
-            case .charging: .charging
-            case .notCharging: .notCharging
-            }
-        }
+        let chargeMode = telemetry?.chargeMode?.mobileValue
         let batteryReported: MobileHorizonBatteryReadingDto? = telemetry.flatMap { telemetry in
             guard let reading = telemetry.batteryLevelReported,
                 RideDisplayPolicy.telemetryIsFresh(

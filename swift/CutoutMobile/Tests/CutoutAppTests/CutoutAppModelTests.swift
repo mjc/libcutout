@@ -5839,6 +5839,28 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
+    func testSceneSaveSurvivesForcedRefreshAndIndependentDisplaySave() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let original = try database.horizonScenePreferences(deviceIdentity: "default")
+        defer { _ = try? database.saveHorizonScenePreferences(deviceIdentity: "default", preferences: original) }
+        let model = CutoutAppModel(
+            core: SessionDriverSpy(rows: [], rideMapState: MobileRideMapState()),
+            garageDatabase: database
+        )
+        model.loadRideDisplayPreferencesForSetup()
+        let scene = MobileHorizonScenePreferencesDto(season: .winter, skyTime: .night)
+        model.saveHorizonScenePreferences(scene)
+        model.loadRideDisplayPreferencesForSetup()
+        model.saveRideDisplayPreferences(model.rideDisplayPreferences)
+        await model.waitForRideDisplayPreferences()
+        XCTAssertEqual(model.horizonScenePreferences, scene)
+        XCTAssertEqual(try database.horizonScenePreferences(deviceIdentity: "default"), scene)
+        model.loadRideDisplayPreferencesForSetup()
+        await model.waitForRideDisplayPreferences()
+        XCTAssertEqual(model.horizonScenePreferences, scene)
+    }
+
+    @MainActor
     func testRideDisplayPreviewUsesSelectedVehicleIdentityAndFreshSpeedWithoutTuneTelemetryObservation() {
         let now = MonotonicMilliseconds(50_000)
         let model = CutoutAppModel(core: SessionDriverSpy(rows: []))

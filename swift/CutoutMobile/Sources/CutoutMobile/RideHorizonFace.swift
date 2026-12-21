@@ -1227,13 +1227,7 @@ public func makeHorizonOperatingInput(
         case .charging: .charging
         }
     }
-    let ffiCharge: MobileChargeModeDto? = chargeMode.map {
-        switch $0 {
-        case .unknown: .unknown
-        case .charging: .charging
-        case .notCharging: .notCharging
-        }
-    }
+    let ffiCharge = chargeMode?.mobileValue
     return MobileHorizonOperatingInputDto(
         condition: condition,
         vehicleKind: vehicleKind,
