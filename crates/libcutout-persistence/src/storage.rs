@@ -4092,11 +4092,26 @@ impl RideDatabase {
         target: cutout_core::RideDisplayTarget,
         preferences: cutout_core::RideDisplayPreferences,
     ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
+        self.save_ride_display_settings(target, preferences, None)
+    }
+
+    /// Commits a Ride display edit and any changed scene in one transaction.
+    /// Omitting the scene leaves the device's stored season and sky untouched.
+    ///
+    /// # Errors
+    /// Returns [`StorageError`] if the target is invalid or either write fails.
+    pub fn save_ride_display_settings(
+        &self,
+        target: cutout_core::RideDisplayTarget,
+        preferences: cutout_core::RideDisplayPreferences,
+        scene: Option<cutout_core::HorizonScenePreferences>,
+    ) -> Result<cutout_core::RideDisplayPreferences, StorageError> {
         let target = normalize_ride_display_target(target)?;
         self.request(|reply| {
             Command::RideDisplay(ride_display::Command::SaveForDevice {
                 target,
                 preferences,
+                scene,
                 reply,
             })
         })

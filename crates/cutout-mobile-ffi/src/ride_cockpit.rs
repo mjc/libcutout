@@ -631,12 +631,27 @@ impl RideDatabaseHandle {
         device_identity: String,
         preferences: MobileRideDisplayPreferencesDto,
     ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
+        self.save_ride_display_settings(device_identity, preferences, None)
+    }
+
+    /// Persists the complete Ride display edit for one device. An unchanged scene
+    /// should be omitted so a separate scene edit cannot be overwritten.
+    ///
+    /// # Errors
+    /// Returns a typed database error if the identity is invalid or the edit cannot commit.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings and records"
+    )]
+    pub fn save_ride_display_settings(
+        &self,
+        device_identity: String,
+        preferences: MobileRideDisplayPreferencesDto,
+        scene: Option<crate::MobileHorizonScenePreferencesDto>,
+    ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
         let target = parse_ride_display_target(&device_identity)?;
         self.inner
-            .save_ride_display_preferences_for_target(
-                target,
-                RideDisplayPreferences::from(preferences),
-            )
+            .save_ride_display_settings(target, preferences.into(), scene.map(Into::into))
             .map(Into::into)
             .map_err(map_ride_database_error)
     }

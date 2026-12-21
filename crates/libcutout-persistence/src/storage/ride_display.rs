@@ -165,6 +165,7 @@ pub(super) enum Command {
     SaveForDevice {
         target: RideDisplayTarget,
         preferences: RideDisplayPreferences,
+        scene: Option<HorizonScenePreferences>,
         reply: Reply<RideDisplayPreferences>,
     },
     LoadScene {
@@ -190,9 +191,15 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
         Command::SaveForDevice {
             target,
             preferences,
+            scene,
             reply,
         } => {
-            let _ = reply.send(save_for_device(connection, &target, preferences));
+            let _ = reply.send(save_display_settings(
+                connection,
+                &target,
+                preferences,
+                scene,
+            ));
         }
         Command::LoadScene { target, reply } => {
             let _ = reply.send(load_scene_for_device(connection, &target));
@@ -235,6 +242,22 @@ fn load_scene_for_device(
             }
         })?,
     })
+}
+
+fn save_display_settings(
+    connection: &mut Connection,
+    target: &RideDisplayTarget,
+    preferences: RideDisplayPreferences,
+    scene: Option<HorizonScenePreferences>,
+) -> Result<RideDisplayPreferences, StorageError> {
+    let Some(scene) = scene else {
+        return save_for_device(connection, target, preferences);
+    };
+    let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let saved = save_for_device(&tx, target, preferences)?;
+    save_scene_for_device(&tx, target, scene)?;
+    tx.commit()?;
+    Ok(saved)
 }
 
 fn save_scene_for_device(
@@ -404,6 +427,45 @@ fn decode_flag(field: &'static str, value: i64) -> Result<bool, StorageError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_scene_write_rolls_back_display_settings_for_the_same_vehicle() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        ensure_schema(&mut connection).unwrap();
+        let target = RideDisplayTarget::parse("test-wheel").unwrap();
+        let initial = RideDisplayPreferences::default_for_vehicle(VehicleKind::Onewheel);
+        let scene = HorizonScenePreferences {
+            season: HorizonSeason::Autumn,
+            sky_time: HorizonSkyTime::Dusk,
+        };
+        save_display_settings(&mut connection, &target, initial.clone(), Some(scene)).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_scene BEFORE UPDATE ON horizon_scene_preferences
+             BEGIN SELECT RAISE(ABORT, 'reject scene update'); END;",
+            )
+            .unwrap();
+        let mut changed = initial.clone();
+        changed.use_metric_units = !initial.use_metric_units;
+        assert!(
+            save_display_settings(
+                &mut connection,
+                &target,
+                changed.clone(),
+                Some(HorizonScenePreferences::default()),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            load_for_device(&connection, &target, VehicleKind::Onewheel).unwrap(),
+            initial
+        );
+        assert_eq!(
+            save_display_settings(&mut connection, &target, changed.clone(), None).unwrap(),
+            changed
+        );
+        assert_eq!(load_scene_for_device(&connection, &target).unwrap(), scene);
+    }
 
     #[test]
     fn ride_display_target_round_trips_and_validates_headroom_bounds_in_sqlite() {
