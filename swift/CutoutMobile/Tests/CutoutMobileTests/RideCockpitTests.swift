@@ -2202,6 +2202,7 @@ final class RideCockpitTests: XCTestCase {
             let chargeMode: ChargeMode?
             let operating: MobileHorizonOperatingProjectionDto?
             let chargeWattsText: String?
+            var animationTime: TimeInterval = 0
         }
 
         let emptyPeaks = MobileRideSessionPeaksDto(
@@ -2230,6 +2231,19 @@ final class RideCockpitTests: XCTestCase {
             adc1ScaleMaxMilliunits: 3_300, adc2ScaleMaxMilliunits: 3_300
         )
 
+        let chargeActiveOp = mobileProjectHorizonOperatingState(
+            input: MobileHorizonOperatingInputDto(
+                condition: .live,
+                vehicleKind: .onewheel,
+                operatingState: .charging,
+                chargeMode: .charging,
+                speedMmPerS: 0,
+                powerMilliwatts: 0,
+                batteryPercent: 68,
+                isRefloatPackage: true,
+                footpadActive: false
+            )
+        )
         let chargeFullOp = mobileProjectHorizonOperatingState(
             input: MobileHorizonOperatingInputDto(
                 condition: .live,
@@ -2383,6 +2397,33 @@ final class RideCockpitTests: XCTestCase {
                 effWhPerMiTenths: 296, rangeMeters: 61_155, footpad: nil, warning: nil, isStale: false,
                 operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil
             ),
+            .init(
+                name: "ios-state-charge-spark-t1800", size: portraitSize, title: "Onewheel", statusText: "Charging",
+                vehicleKind: .onewheel, speed: "0.0", speedMmPerS: 0, context: nil,
+                headroomPermille: 1_000, battery: 68, packVoltageMv: 79_800, packVoltageText: "79.8",
+                batteryCurrent: .zero, powerMw: 0, tripText: "14.8",
+                effWhPerMiTenths: 184, rangeMeters: nil, footpad: padClear, warning: nil, isStale: false,
+                operatingState: .charging, chargeMode: .charging, operating: chargeActiveOp, chargeWattsText: nil,
+                animationTime: 1.8
+            ),
+            .init(
+                name: "ios-travel-t3500", size: portraitSize, title: "EUC", statusText: "Cruising",
+                vehicleKind: .electricUnicycle, speed: "26.4", speedMmPerS: 11_802, context: "Controller 41°C",
+                headroomPermille: 580, battery: 78, packVoltageMv: 100_000, packVoltageText: "100.0",
+                batteryCurrent: .currentOut(milliamps: 14_200), powerMw: 1_420_000, tripText: "14.8",
+                effWhPerMiTenths: 296, rangeMeters: 61_155, footpad: nil, warning: nil, isStale: false,
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil,
+                animationTime: 3.5
+            ),
+            .init(
+                name: "ios-flow-draw-t0510", size: portraitSize, title: "Skateboard", statusText: "Riding",
+                vehicleKind: .eskate, speed: "21.6", speedMmPerS: 9_656, context: "Remote 86%",
+                headroomPermille: 580, battery: 73, packVoltageMv: 50_000, packVoltageText: "50.0",
+                batteryCurrent: .currentOut(milliamps: 56_800), powerMw: 2_840_000, tripText: "14.8",
+                effWhPerMiTenths: 240, rangeMeters: 28_968, footpad: nil, warning: nil, isStale: false,
+                operatingState: .riding, chargeMode: nil, operating: nil, chargeWattsText: nil,
+                animationTime: 0.51
+            ),
         ]
 
         let auditRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -2396,7 +2437,12 @@ final class RideCockpitTests: XCTestCase {
         let now = MonotonicMilliseconds(10_000)
         // Older than both the 2s telemetry window and the 5s power-flow window.
         let staleAt = MonotonicMilliseconds(4_000)
-        for spec in specs {
+        func renderFrame(
+            _ spec: FrameSpec,
+            animationTime: TimeInterval? = nil,
+            operatingOverride: MobileHorizonOperatingProjectionDto? = nil,
+            reduceMotion: Bool = false
+        ) throws -> CGImage {
             let sampleAt = spec.isStale ? staleAt : now
             let telemetry = TelemetrySnapshot(
                 at: sampleAt,
@@ -2437,6 +2483,7 @@ final class RideCockpitTests: XCTestCase {
             let power = spec.powerMw.map { RideUnits.horizonPowerFlowDisplay(milliwatts: $0) }
             let powerVal = power?.text ?? "—"
             let powerUnit = power?.unitSymbol ?? ""
+            let resolvedOperating = operatingOverride ?? spec.operating
 
             let screen = RideHorizonCockpitView(
                 heroSpeed: RideCockpitHeroSpeed(
@@ -2451,7 +2498,7 @@ final class RideCockpitTests: XCTestCase {
                 telemetry: telemetry,
                 now: now,
                 speedMmPerS: spec.speedMmPerS,
-                isCharging: spec.operating?.usesChargeHero == true,
+                isCharging: resolvedOperating?.usesChargeHero == true,
                 efficiencyProjection: effProj,
                 rangeLearningEligible: spec.rangeMeters != nil,
                 projection: makeSampleProjection(
@@ -2477,7 +2524,7 @@ final class RideCockpitTests: XCTestCase {
                 useMetricUnits: false,
                 footpad: spec.footpad,
                 showsFootpads: spec.vehicleKind == .onewheel,
-                operatingProjection: spec.operating,
+                operatingProjection: resolvedOperating,
                 chargePowerWattsText: spec.chargeWattsText,
                 onOpenReadings: {}
             ) {
@@ -2487,13 +2534,50 @@ final class RideCockpitTests: XCTestCase {
                     onDisconnect: {}
                 )
             }
+            .environment(
+                \.horizonMotionSample,
+                HorizonMotionSample(elapsed: animationTime ?? spec.animationTime, reduceMotion: reduceMotion)
+            )
             .frame(width: spec.size.width, height: spec.size.height)
 
             let renderer = ImageRenderer(content: screen)
             renderer.scale = 2
-            let cgImage = try XCTUnwrap(renderer.cgImage)
+            return try XCTUnwrap(renderer.cgImage)
+        }
+
+        func regionDiffers(
+            _ a: CGImage, _ b: CGImage, rows: Range<Int>, cols: Range<Int>? = nil, tolerance: Int = 8
+        ) throws -> Bool {
+            guard a.width == b.width, a.height == b.height, a.bytesPerRow == b.bytesPerRow,
+                a.bitsPerPixel == b.bitsPerPixel
+            else { return true }
+            let aData = try XCTUnwrap(a.dataProvider?.data) as Data
+            let bData = try XCTUnwrap(b.dataProvider?.data) as Data
+            let bpr = a.bytesPerRow
+            let bpp = max(1, a.bitsPerPixel / 8)
+            let colRange = cols ?? 0..<a.width
+            return aData.withUnsafeBytes { (aBuf: UnsafeRawBufferPointer) in
+                bData.withUnsafeBytes { (bBuf: UnsafeRawBufferPointer) in
+                    for y in rows {
+                        let rowStart = y * bpr
+                        let start = rowStart + colRange.lowerBound * bpp
+                        let end = min(min(aData.count, bData.count), rowStart + colRange.upperBound * bpp)
+                        guard start < end else { continue }
+                        for i in start..<end where abs(Int(aBuf[i]) - Int(bBuf[i])) > tolerance {
+                            return true
+                        }
+                    }
+                    return false
+                }
+            }
+        }
+
+        var rendered: [String: CGImage] = [:]
+        for spec in specs {
+            let cgImage = try renderFrame(spec)
             XCTAssertEqual(cgImage.width, Int(spec.size.width) * 2, "Width mismatch for \(spec.name)")
             XCTAssertEqual(cgImage.height, Int(spec.size.height) * 2, "Height mismatch for \(spec.name)")
+            rendered[spec.name] = cgImage
 
             if writeFiles {
                 let url = auditDir.appendingPathComponent("\(spec.name).png")
@@ -2504,5 +2588,90 @@ final class RideCockpitTests: XCTestCase {
                 XCTAssertTrue(CGImageDestinationFinalize(dest))
             }
         }
+
+        let specsByName = Dictionary(uniqueKeysWithValues: specs.map { ($0.name, $0) })
+        let chargeSparkSpec = try XCTUnwrap(specsByName["ios-state-charge-spark-t1800"])
+        let chargeSparkImg = try XCTUnwrap(rendered[chargeSparkSpec.name])
+        let chargeSparkRepeat = try renderFrame(chargeSparkSpec)
+        XCTAssertFalse(
+            try regionDiffers(chargeSparkImg, chargeSparkRepeat, rows: 0..<chargeSparkImg.height, tolerance: 0),
+            "Timed charge spark cockpit frame must be reproducible"
+        )
+        var chargeSparkOffOp = chargeActiveOp
+        chargeSparkOffOp.chargeSparkActive = false
+        let chargeSparkOffImg = try renderFrame(chargeSparkSpec, operatingOverride: chargeSparkOffOp)
+        XCTAssertTrue(
+            try regionDiffers(chargeSparkImg, chargeSparkOffImg, rows: 680..<940),
+            "Charge spark must be visible on the road at t=1.8s"
+        )
+        XCTAssertFalse(
+            try regionDiffers(
+                try renderFrame(chargeSparkSpec, animationTime: 1.8, reduceMotion: true),
+                try renderFrame(chargeSparkSpec, animationTime: 0.0, reduceMotion: true),
+                rows: 0..<chargeSparkImg.height,
+                tolerance: 0
+            ),
+            "Reduced motion must freeze cockpit animation even with an injected clock"
+        )
+
+        let travelSpec = try XCTUnwrap(specsByName["ios-travel-t3500"])
+        let travelImg = try XCTUnwrap(rendered[travelSpec.name])
+        let travelRepeat = try renderFrame(travelSpec)
+        XCTAssertFalse(
+            try regionDiffers(travelImg, travelRepeat, rows: 0..<travelImg.height, tolerance: 0),
+            "Timed travel cockpit frame must be reproducible"
+        )
+        var travelOperating = mobileProjectHorizonOperatingState(
+            input: MobileHorizonOperatingInputDto(
+                condition: .live, vehicleKind: travelSpec.vehicleKind, operatingState: .riding, chargeMode: nil,
+                speedMmPerS: travelSpec.speedMmPerS, powerMilliwatts: travelSpec.powerMw,
+                batteryPercent: 78, isRefloatPackage: false, footpadActive: false
+            )
+        )
+        XCTAssertTrue(travelOperating.isMoving)
+        let moving = try renderFrame(travelSpec, operatingOverride: travelOperating)
+        travelOperating.isMoving = false
+        XCTAssertTrue(
+            try regionDiffers(
+                moving,
+                try renderFrame(travelSpec, operatingOverride: travelOperating),
+                rows: 680..<940
+            ),
+            "Road traveler must be visible at t=3.5s while moving"
+        )
+
+        let flowSpec = try XCTUnwrap(specsByName["ios-flow-draw-t0510"])
+        let flowImg = try XCTUnwrap(rendered[flowSpec.name])
+        let flowRepeat = try renderFrame(flowSpec)
+        XCTAssertFalse(
+            try regionDiffers(flowImg, flowRepeat, rows: 0..<flowImg.height, tolerance: 0),
+            "Timed power-flow cockpit frame must be reproducible"
+        )
+        let flowStartImg = try renderFrame(flowSpec, animationTime: 0.0)
+        XCTAssertTrue(
+            try regionDiffers(flowImg, flowStartImg, rows: 1120..<1190, cols: 48..<380),
+            "Power-flow pulse must differ between t=0.51s and t=0.0s inside the flow track"
+        )
+        XCTAssertFalse(
+            try regionDiffers(
+                try renderFrame(flowSpec, animationTime: 0.51, reduceMotion: true),
+                try renderFrame(flowSpec, animationTime: 0.0, reduceMotion: true),
+                rows: 0..<flowImg.height,
+                tolerance: 0
+            ),
+            "Reduced motion must keep power-flow pulse static across injected timestamps"
+        )
+
+        let staleSpec = try XCTUnwrap(specsByName["ios-state-stale"])
+        let staleImg = try XCTUnwrap(rendered[staleSpec.name])
+        XCTAssertFalse(
+            try regionDiffers(
+                try renderFrame(staleSpec, animationTime: 1.8),
+                try renderFrame(staleSpec, animationTime: 3.5),
+                rows: 0..<staleImg.height,
+                tolerance: 0
+            ),
+            "Stale cockpit must remain frozen across injected timestamps"
+        )
     }
 }

@@ -1026,7 +1026,7 @@ enum HorizonMotion {
 
 /// A Canvas and a pre-trimmed Path both need an interpolated fraction on every frame.
 struct HorizonChargeProgress<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizonReduceMotion) private var reduceMotion
     let percent: Int?
     @ViewBuilder let content: (Double) -> Content
 
@@ -1055,8 +1055,9 @@ public struct RideHorizonBackdrop: View, Equatable {
         HorizonPortraitLayout(visibleHeight: visibleHeight).scenicHeight
     }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizonReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizonMotionSample) private var motionSample
     public var isStale: Bool
     public var scene: MobileHorizonScenePreferencesDto
     public var animationPhase: Double?
@@ -1109,8 +1110,8 @@ public struct RideHorizonBackdrop: View, Equatable {
             } else if isStale {
                 backdropCanvas(chargeFraction: fraction, phase: 0.0, isReducedMotion: false)
                     .accessibilityHidden(true)
-            } else if let animationPhase {
-                backdropCanvas(chargeFraction: fraction, phase: animationPhase, isReducedMotion: false)
+            } else if let fixedPhase = animationPhase ?? motionSample?.elapsed {
+                backdropCanvas(chargeFraction: fraction, phase: fixedPhase, isReducedMotion: false)
                     .accessibilityHidden(true)
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { timeline in

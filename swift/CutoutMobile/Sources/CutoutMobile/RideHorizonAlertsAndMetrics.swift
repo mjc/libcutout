@@ -87,10 +87,29 @@ private struct HorizonHostOwnsWarningEdgeKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// A fixed sample for rendering the production cockpit at a known point in time.
+struct HorizonMotionSample: Sendable {
+    let elapsed: TimeInterval
+    let reduceMotion: Bool
+}
+
+private struct HorizonMotionSampleKey: EnvironmentKey {
+    static let defaultValue: HorizonMotionSample? = nil
+}
+
 extension EnvironmentValues {
     public var horizonHostOwnsWarningEdge: Bool {
         get { self[HorizonHostOwnsWarningEdgeKey.self] }
         set { self[HorizonHostOwnsWarningEdgeKey.self] = newValue }
+    }
+
+    var horizonMotionSample: HorizonMotionSample? {
+        get { self[HorizonMotionSampleKey.self] }
+        set { self[HorizonMotionSampleKey.self] = newValue }
+    }
+
+    var horizonReduceMotion: Bool {
+        horizonMotionSample?.reduceMotion ?? accessibilityReduceMotion
     }
 }
 
@@ -493,8 +512,9 @@ final class RideHorizonRestoredBannerLifecycle {
 /// Zero-centered signed power-flow instrument matching `flowTrack()` in `horizon-drive.html`.
 struct HorizonPowerFlowInstrument: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizonMotionSample) private var motionSample
     @State private var pulseStart = Date()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizonReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .largeTitle) private var largeValueSize: CGFloat = 47
     @ScaledMetric(relativeTo: .title) private var largeUnitSize: CGFloat = 23
@@ -651,6 +671,10 @@ struct HorizonPowerFlowInstrument: View {
                         alignment: .leading
                     )
                     .padding(.top, portraitMetrics == nil ? 2 : 0)
+            } else if let motionSample {
+                powerFlowTrack(elapsed: motionSample.elapsed)
+                    .frame(height: 18)
+                    .padding(.top, portraitMetrics == nil ? 2 : 0)
             } else {
                 TimelineView(
                     .animation(
@@ -658,59 +682,7 @@ struct HorizonPowerFlowInstrument: View {
                         paused: reduceMotion || !isFlowState || scenePhase != .active
                     )
                 ) { timeline in
-                    GeometryReader { proxy in
-                        let width = max(0, proxy.size.width)
-                        let center = width / 2
-                        let midY = proxy.size.height / 2
-                        let maxHalf = max(0, center - 2)
-                        let fraction = min(1.0, Double(projection.normalizedMagnitudePermille) / 1_000.0)
-                        let amount = maxHalf * CGFloat(fraction)
-                        let isFlowing = isFlowState && amount > 0
-                        let tint =
-                            projection.state == .regen
-                            ? RideHorizonTheme.instrumentAqua
-                            : RideHorizonTheme.instrumentPeach
-                        let direction: CGFloat = projection.state == .regen ? -1 : 1
-                        let endX = center + direction * amount
-
-                        ZStack {
-                            Capsule()
-                                .fill(RideHorizonTheme.instrumentBase)
-                                .frame(height: 8)
-
-                            if isFlowing {
-                                Capsule()
-                                    .fill(tint)
-                                    .frame(width: amount, height: 8)
-                                    .position(x: center + direction * amount / 2, y: midY)
-
-                                let pulse = HorizonMotion.powerPulse(
-                                    elapsed: timeline.date.timeIntervalSince(pulseStart), reduceMotion: reduceMotion)
-                                let pulseWidth = amount * pulse.scale
-                                Capsule()
-                                    .fill(RideHorizonTheme.instrumentIvory.opacity(pulse.opacity))
-                                    .frame(width: pulseWidth, height: 3)
-                                    .position(x: center + direction * pulseWidth / 2, y: midY)
-                            }
-
-                            Rectangle()
-                                .fill(RideHorizonTheme.instrumentIvory)
-                                .frame(width: 2, height: 18)
-                                .position(x: center, y: midY)
-
-                            if isFlowing {
-                                Circle()
-                                    .fill(tint.opacity(0.22))
-                                    .frame(width: 24, height: 24)
-                                    .position(x: endX, y: midY)
-                                Circle()
-                                    .fill(RideHorizonTheme.instrumentIvory)
-                                    .frame(width: 10, height: 10)
-                                    .overlay(Circle().stroke(tint, lineWidth: 2))
-                                    .position(x: endX, y: midY)
-                            }
-                        }
-                    }
+                    powerFlowTrack(elapsed: timeline.date.timeIntervalSince(pulseStart))
                 }
                 .frame(height: 18)
                 .padding(.top, portraitMetrics == nil ? 2 : 0)
@@ -722,6 +694,61 @@ struct HorizonPowerFlowInstrument: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(accessibilityPowerValue)
+    }
+
+    private func powerFlowTrack(elapsed: TimeInterval) -> some View {
+        GeometryReader { proxy in
+            let width = max(0, proxy.size.width)
+            let center = width / 2
+            let midY = proxy.size.height / 2
+            let maxHalf = max(0, center - 2)
+            let fraction = min(1.0, Double(projection.normalizedMagnitudePermille) / 1_000.0)
+            let amount = maxHalf * CGFloat(fraction)
+            let isFlowing = isFlowState && amount > 0
+            let tint =
+                projection.state == .regen
+                ? RideHorizonTheme.instrumentAqua
+                : RideHorizonTheme.instrumentPeach
+            let direction: CGFloat = projection.state == .regen ? -1 : 1
+            let endX = center + direction * amount
+
+            ZStack {
+                Capsule()
+                    .fill(RideHorizonTheme.instrumentBase)
+                    .frame(height: 8)
+
+                if isFlowing {
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: amount, height: 8)
+                        .position(x: center + direction * amount / 2, y: midY)
+
+                    let pulse = HorizonMotion.powerPulse(elapsed: elapsed, reduceMotion: reduceMotion)
+                    let pulseWidth = amount * pulse.scale
+                    Capsule()
+                        .fill(RideHorizonTheme.instrumentIvory.opacity(pulse.opacity))
+                        .frame(width: pulseWidth, height: 3)
+                        .position(x: center + direction * pulseWidth / 2, y: midY)
+                }
+
+                Rectangle()
+                    .fill(RideHorizonTheme.instrumentIvory)
+                    .frame(width: 2, height: 18)
+                    .position(x: center, y: midY)
+
+                if isFlowing {
+                    Circle()
+                        .fill(tint.opacity(0.22))
+                        .frame(width: 24, height: 24)
+                        .position(x: endX, y: midY)
+                    Circle()
+                        .fill(RideHorizonTheme.instrumentIvory)
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(tint, lineWidth: 2))
+                        .position(x: endX, y: midY)
+                }
+            }
+        }
     }
 }
 

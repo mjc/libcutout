@@ -216,7 +216,7 @@ enum HorizonFootpadRidgeGeometry {
 /// Glow width, brightness, length, and gradient span respond independently to each qualified ADC
 /// channel. Filled L/R markers and the short contact caption respond solely to decoded contact.
 struct HorizonFootpadRidgeOverlay: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizonReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let vehicleKind: MobileVehicleKindDto
