@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.hasFootpadRidge
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
@@ -926,8 +927,9 @@ class LocalRideCockpitTest {
             }
 
             layoutView(ride, 1080, 2200)
-            val footpad = tagged<TextView>(ride, "vesc.ride.footpad")
-            check(footpad.text.toString() == CutoutUi(context).label("footpad.contact.both"))
+            val footpad = tagged<View>(ride, "ride.horizon.backdrop")
+            check(footpad.contentDescription.toString().contains(CutoutUi(context).label("footpad.contact.both")))
+            check(hasFootpadRidge(ride))
             val warning = tagged<View>(ride, "ride.cockpit.warning")
             check(warning.visibility == View.VISIBLE)
             check(hasText(warning, CutoutUi(context).label("vesc.warning.duty_pushback")))
@@ -1055,7 +1057,7 @@ class LocalRideCockpitTest {
             val unavailable = context.getString(R.string.unavailable)
             val speed = tagged<TextView>(ride, "ride.hero.speed")
             val batteryCard = tagged<View>(ride, "ride.readings.open")
-            val footpad = tagged<TextView>(ride, "vesc.ride.footpad")
+            val footpad = tagged<View>(ride, "ride.horizon.backdrop")
             val packVoltageTile = tagged<TextView>(ride, "ride.metric.tile.pack_voltage")
             val motorCurrentTile = tagged<TextView>(ride, "ride.metric.tile.motor_current")
             val cellSpreadTile = tagged<TextView>(ride, "ride.metric.tile.cell_spread")
@@ -1069,7 +1071,8 @@ class LocalRideCockpitTest {
                     context.getString(R.string.ride_cockpit_cell_spread_value, 24),
                 ),
             )
-            check(footpad.text.toString() == CutoutUi(context).label("footpad.contact.both"))
+            check(footpad.contentDescription.toString().contains(CutoutUi(context).label("footpad.contact.both")))
+            check(hasFootpadRidge(ride))
             check(packVoltageTile.text.toString() == "63.2 V")
             check(motorCurrentTile.text.toString() == "32.0 A")
             check(cellSpreadTile.text.toString() == "24 mV")
@@ -1102,7 +1105,7 @@ class LocalRideCockpitTest {
             val footpadUnavailable = context.getString(R.string.ride_footpad_contact_unavailable)
             val currentSpeed = tagged<TextView>(ride, "ride.hero.speed")
             val currentBatteryCard = tagged<View>(ride, "ride.readings.open")
-            val currentFootpad = tagged<TextView>(ride, "vesc.ride.footpad")
+            val currentFootpad = tagged<View>(ride, "ride.horizon.backdrop")
             val currentPackVoltageTile = tagged<TextView>(ride, "ride.metric.tile.pack_voltage")
             val currentMotorCurrentTile = tagged<TextView>(ride, "ride.metric.tile.motor_current")
             val currentCellSpreadTile = tagged<TextView>(ride, "ride.metric.tile.cell_spread")
@@ -1118,8 +1121,8 @@ class LocalRideCockpitTest {
             assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, staleHero.accessibilityLiveRegion)
             assertFalse("Stale battery card retained old battery reading", hasText(currentBatteryCard, "78%"))
             assertTrue("Stale battery card should show unavailable", hasText(currentBatteryCard, unavailable))
-            check(currentFootpad.text.toString() == footpadUnavailable) {
-                "Stale footpad view should report unavailable, got ${currentFootpad.text}"
+            check(currentFootpad.contentDescription.toString().contains(footpadUnavailable)) {
+                "Stale footpad view should report unavailable, got ${currentFootpad.contentDescription}"
             }
             check(currentPackVoltageTile.text.toString() == unavailable) {
                 "Stale pack voltage tile was not cleared: ${currentPackVoltageTile.text}"
@@ -1771,4 +1774,5 @@ class LocalRideCockpitTest {
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         children(root).firstOrNull { it.tag == tag } as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
+
 }

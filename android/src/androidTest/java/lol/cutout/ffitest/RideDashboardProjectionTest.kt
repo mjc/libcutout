@@ -163,7 +163,7 @@ open class RideDashboardProjectionTest {
             activity.setContentView(ride)
             ride.render(replay)
             val speed = tagged<TextView>(ride, "ride.hero.speed").text.toString()
-            check(children(ride).any { it.tag == "vesc.ride.footpad" }) {
+            check(hasFootpadRidge(ride)) {
                 "Validated Refloat lost its existing balance surface at font scale $fontScale"
             }
             for (kind in MobileVehicleKindDto.entries) {
@@ -172,7 +172,7 @@ open class RideDashboardProjectionTest {
                         vehicleKind = kind, vescApplication = application,
                     ))))
                     layout(ride, 1080, 1920)
-                    check(children(ride).none { it.tag == "vesc.ride.footpad" }) {
+                    check(!hasFootpadRidge(ride)) {
                         "$kind/$application exposed the Refloat-specific footpad panel at font scale $fontScale"
                     }
                     if (kind == MobileVehicleKindDto.ONEWHEEL || kind == MobileVehicleKindDto.ELECTRIC_UNICYCLE) {
@@ -190,7 +190,7 @@ open class RideDashboardProjectionTest {
                 }
             }
             ride.render(replay)
-            check(children(ride).any { it.tag == "vesc.ride.footpad" }) {
+            check(hasFootpadRidge(ride)) {
                 "A later validated Refloat projection did not restore its balance surface"
             }
         }
@@ -218,7 +218,7 @@ open class RideDashboardProjectionTest {
         )
         ride.render(bothFootpads)
         check(hasLocalizedText(ride, ui, activity, "vesc.warning.low_voltage"))
-        check(tagged<TextView>(ride, "vesc.ride.footpad").text.toString() == localized(ui, activity, "footpad.contact.both"))
+        check(tagged<View>(ride, "ride.horizon.backdrop").contentDescription.toString().contains(localized(ui, activity, "footpad.contact.both")))
 
         val neitherFootpad = bothFootpads.withVesc(
             warning = MobileVescRideWarningDto.NONE,
@@ -227,7 +227,7 @@ open class RideDashboardProjectionTest {
         )
         ride.render(neitherFootpad)
         check(hasLocalizedText(ride, ui, activity, "vesc.stop.pitch"))
-        check(tagged<TextView>(ride, "vesc.ride.footpad").text.toString() == localized(ui, activity, "footpad.contact.none"))
+        check(tagged<View>(ride, "ride.horizon.backdrop").contentDescription.toString().contains(localized(ui, activity, "footpad.contact.none")))
 
         // A decoded warning wins over a simultaneous stop reason, as on SwiftUI.
         val warningWins = neitherFootpad.withVesc(warning = MobileVescRideWarningDto.CURRENT)
@@ -595,7 +595,7 @@ open class RideDashboardProjectionTest {
                 check(tagged<View>(ride, "euc.ride.headroom").visibility == View.VISIBLE) {
                     "$kind should keep the Balance headroom selected by Rust for a standard VESC"
                 }
-                check(children(ride).none { it.tag == "vesc.ride.footpad" }) {
+                check(!hasFootpadRidge(ride)) {
                     "$kind inferred the Refloat-specific VESC footpad panel from vehicle class"
                 }
             }
@@ -603,7 +603,7 @@ open class RideDashboardProjectionTest {
 
         // Refloat remains the explicit application fact for its dedicated VESC panel.
         ride.render(replay.withVesc())
-        check(children(ride).any { it.tag == "vesc.ride.footpad" })
+        check(hasFootpadRidge(ride))
     }
 
     @Test
@@ -778,7 +778,7 @@ open class RideDashboardProjectionTest {
     }
 
     private fun assertNoBalanceInstruments(ride: RideDashboardView, ui: CutoutUi) {
-        check(children(ride).none { it.tag == "vesc.ride.footpad" || it.tag == "euc.ride.headroom" ||
+        check(!hasFootpadRidge(ride) && children(ride).none { it.tag == "euc.ride.headroom" ||
             it.tag == "ride.accessible.metric.headroom" }) { "Standard VESC acquired balance-board instruments" }
         listOf("vesc.metric.board_angle", "vesc.duty_headroom.label", "footpad.title", "ride.safety.pwm_headroom").forEach {
             check(!hasText(ride, ui.label(it))) { "Generic/standard VESC displayed balance-specific $it" }
@@ -899,4 +899,16 @@ open class RideDashboardProjectionTest {
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         children(root).firstOrNull { it.tag == tag } as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
+
+}
+
+internal fun hasFootpadRidge(ride: RideDashboardView): Boolean {
+    val host = checkNotNull(ride.findViewWithTag<View>("ride.horizon.backdrop"))
+    val backdrop = host.background as lol.cutout.HorizonBackdropDrawable
+    val ridge = checkNotNull(backdrop.footpadRidge)
+    val visible = ridge.mode != uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto.HIDDEN
+    check(host.visibility == View.VISIBLE)
+    check(host.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_YES)
+    check(if (visible) !host.contentDescription.isNullOrBlank() else host.contentDescription == null)
+    return visible
 }

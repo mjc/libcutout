@@ -20,7 +20,6 @@ import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
 import uniffi.cutout_mobile_ffi.BatteryLevelReading
-import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
@@ -55,8 +54,6 @@ internal data class HorizonInstrumentState(
     val phoneDriveButtons: Boolean,
     val hasDisclosureContent: Boolean,
     val moreReadingsExpanded: Boolean,
-    val footpadTelemetryFresh: MobileFootpadTelemetryDto?,
-    val footpadText: String,
     val showSessionStrip: Boolean,
     val recordingTripText: String,
     val sessionPeaks: MobileRideSessionPeaksDto,
@@ -80,7 +77,6 @@ internal class HorizonInstrumentPanelView(
     showsHeadroom: Boolean,
     classificationPending: Boolean,
     val showsEfficiencyAndRange: Boolean,
-    showFootpadView: Boolean,
     classificationBanner: View?,
     availableWidthPx: Int,
     onOpenDetails: () -> Unit,
@@ -96,7 +92,6 @@ internal class HorizonInstrumentPanelView(
     val chargeSummaryView: HorizonChargeSummaryView
     val metricsPanel: HorizonMetricsPanelView
     val disclosureRow: View?
-    val footpadCockpitView: CockpitFootpadView?
     val moreReadingsContainer: LinearLayout
     val tileDeckView: CockpitTileDeckView
     val sessionStripView: CockpitSessionStripView
@@ -233,19 +228,6 @@ internal class HorizonInstrumentPanelView(
             )
         }
 
-        footpadCockpitView = if (showFootpadView) {
-            CockpitFootpadView(context).also { view ->
-                addView(
-                    view,
-                    LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = ui.dp(10)
-                    },
-                )
-            }
-        } else {
-            null
-        }
-
         moreReadingsContainer = LinearLayout(context).apply {
             orientation = VERTICAL
             visibility = GONE
@@ -357,8 +339,6 @@ internal class HorizonInstrumentPanelView(
             rangeText = state.rangeText,
         )
 
-        footpadCockpitView?.update(state.palette, state.footpadTelemetryFresh, state.footpadText)
-        footpadCockpitView?.visibility = GONE
         if (state.showSessionStrip) {
             sessionStripView.visibility = VISIBLE
             sessionStripView.update(

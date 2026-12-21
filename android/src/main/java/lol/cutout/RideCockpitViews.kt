@@ -32,8 +32,6 @@ import android.view.animation.PathInterpolator
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
-import uniffi.cutout_mobile_ffi.MobileFootpadContactState
-import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadContactSummaryDto
@@ -467,7 +465,8 @@ internal class HorizonBackdropDrawable(
     private var chargeTrailBlurScale = Float.NaN
     private var chargeTrailBlur: BlurMaskFilter? = null
 
-    private var footpadRidge: MobileHorizonFootpadRidgeDto? = null
+    var footpadRidge: MobileHorizonFootpadRidgeDto? = null
+        private set
     private var footpadContactLabel: String = ""
 
     internal fun sceneInk(): Int = if (skyTime in DAY_TIMES) DAY_INK else HorizonTokens.INK
@@ -3098,68 +3097,6 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
             canvas.drawLine(cx, h * 0.36f, cx, h * 0.62f, cutPaint)
             canvas.drawPoint(cx, h * 0.76f, cutPaint)
         }
-    }
-}
-
-/** Dual L / R footpad indicator + localized contact label for Refloat rides. */
-class CockpitFootpadView(context: Context) : LinearLayout(context) {
-    private val ui = CutoutUi(context)
-    private val titleView = TextView(context).apply {
-        text = ui.label("footpad.title")
-        textSize = 12f
-        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        includeFontPadding = false
-    }
-    private val leftPad = padBlock("L")
-    private val rightPad = padBlock("R")
-    val labelView = TextView(context).apply {
-        textSize = 13f
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        includeFontPadding = false
-        maxLines = 1
-        setSingleLine(true)
-        tag = "vesc.ride.footpad"
-    }
-
-    init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6))
-        addView(titleView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        addView(leftPad, LayoutParams(ui.dp(28), ui.dp(22)).apply { marginEnd = ui.dp(6) })
-        addView(rightPad, LayoutParams(ui.dp(28), ui.dp(22)).apply { marginEnd = ui.dp(10) })
-        addView(labelView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-    }
-
-    private fun padBlock(letter: String): TextView = TextView(context).apply {
-        text = letter
-        textSize = 11f
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
-    fun update(palette: RideCockpitPalette, footpad: MobileFootpadTelemetryDto?, text: String) {
-        background = cockpitCardDrawable(context, palette.card, palette.stroke, radiusDp = 12f)
-        titleView.setTextColor(palette.muted)
-        val contact = footpad?.contactState
-        val leftActive = contact == MobileFootpadContactState.LEFT || contact == MobileFootpadContactState.BOTH
-        val rightActive = contact == MobileFootpadContactState.RIGHT || contact == MobileFootpadContactState.BOTH
-
-        stylePad(leftPad, leftActive, palette)
-        stylePad(rightPad, rightActive, palette)
-        labelView.text = text
-        labelView.setTextColor(if (leftActive || rightActive) palette.ink else palette.muted)
-        labelView.contentDescription = if (text.isEmpty()) ui.label("footpad.title") else "${ui.label("footpad.title")}: $text"
-        contentDescription = labelView.contentDescription
-    }
-
-    private fun stylePad(pad: TextView, active: Boolean, palette: RideCockpitPalette) {
-        val fill = if (active) palette.safe else palette.canvas
-        val stroke = if (active) palette.safe else palette.stroke
-        pad.background = cockpitCardDrawable(context, fill, stroke, radiusDp = 6f, strokeDp = 1.2f)
-        pad.setTextColor(if (active) cockpitContrastInk(fill) else palette.muted)
     }
 }
 

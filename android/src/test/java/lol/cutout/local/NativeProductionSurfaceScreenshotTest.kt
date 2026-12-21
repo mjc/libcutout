@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.hasFootpadRidge
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
@@ -415,7 +416,7 @@ class NativeProductionSurfaceScreenshotTest {
                             lol.cutout.CutoutUi(context).label("vesc.metric.pack_voltage") }.value
                         check(energy.endsWith(" V")) { "Standard Ride did not retain its pack-voltage detail" }
                         check(ride.findViewWithTag<View>("ride.horizon.more_readings") != null)
-                        check(descendants(ride).none { it.tag == "vesc.ride.footpad" ||
+                        check(!hasFootpadRidge(ride) && descendants(ride).none {
                             it.tag == "euc.ride.headroom" || it.tag == "ride.metric.board_angle" ||
                             it.tag == "ride.accessible.metric.board_angle" || it.tag == "ride.accessible.metric.headroom" }) {
                             "A standard VESC host capture included balance-board instruments"
