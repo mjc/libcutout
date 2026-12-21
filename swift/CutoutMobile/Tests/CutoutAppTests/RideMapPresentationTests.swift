@@ -1243,8 +1243,8 @@ final class RideMapPresentationTests: XCTestCase {
             points: [
                 MobileRideDetailPointDto(
                     elapsedMs: 5_000,
-                    latitudeE7: nil,
-                    longitudeE7: nil,
+                    latitudeE7: 377_749_000,
+                    longitudeE7: -1_224_194_000,
                     speedMmPerS: 4_000,
                     headroomPermille: nil,
                     batteryPercent: nil,
@@ -1253,8 +1253,8 @@ final class RideMapPresentationTests: XCTestCase {
                 ),
                 MobileRideDetailPointDto(
                     elapsedMs: 60_000,
-                    latitudeE7: nil,
-                    longitudeE7: nil,
+                    latitudeE7: 377_755_000,
+                    longitudeE7: -1_224_188_000,
                     speedMmPerS: 6_000,
                     headroomPermille: nil,
                     batteryPercent: nil,
