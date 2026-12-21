@@ -2334,6 +2334,14 @@ internal class HorizonPowerFlowView(context: Context) : View(context) {
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        minimumHeight = (108f * resources.displayMetrics.density).roundToInt()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val defaultHeight = suggestedMinimumHeight
+        val width = resolveSize(suggestedMinimumWidth, widthMeasureSpec)
+        val height = resolveSize(defaultHeight, heightMeasureSpec)
+        setMeasuredDimension(width, height)
     }
 
     fun update(value: MobileHorizonPowerFlowDto?, text: String, signalLost: Boolean = false) {
@@ -2725,8 +2733,8 @@ internal class HorizonBatteryView(
         setTextColor(HorizonTokens.MUTED)
         gravity = Gravity.END
         includeFontPadding = false
-        maxLines = 1
-        setSingleLine(true)
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
     }
     private val percentView = TextView(context).apply {
         text = context.getString(R.string.unavailable)
@@ -2737,35 +2745,35 @@ internal class HorizonBatteryView(
         setTextColor(HorizonTokens.INK)
         gravity = Gravity.END or Gravity.BOTTOM
         includeFontPadding = false
+        minimumHeight = ui.dp(HorizonInstrumentPanelView.VALUE_MIN_HEIGHT_DP)
         maxLines = 1
         setHorizontallyScrolling(false)
-        setAutoSizeTextTypeUniformWithConfiguration(24, 51, 1, TypedValue.COMPLEX_UNIT_SP)
+        setAutoSizeTextTypeUniformWithConfiguration(14, 51, 1, TypedValue.COMPLEX_UNIT_SP)
     }
     private val trackView = BatteryTrackView(context)
 
     init {
         orientation = VERTICAL
         gravity = Gravity.END
+        minimumHeight = ui.dp(HorizonInstrumentPanelView.SUMMARY_MIN_HEIGHT_DP)
         setPadding(0, ui.dp(2), 0, 0)
         tag = "ride.readings.open"
         isClickable = true
         isFocusable = true
-        minimumHeight = ui.dp(48)
         setOnClickListener { onOpenDetails() }
         accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
 
         addView(labelView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(
             percentView,
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = 0
-                bottomMargin = 0
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = ui.dp(HorizonInstrumentPanelView.SUMMARY_LABEL_TO_VALUE_DP)
             },
         )
         addView(
             trackView,
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(18)).apply {
-                topMargin = ui.dp(2)
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(HorizonInstrumentPanelView.TRACK_AREA_HEIGHT_DP)).apply {
+                topMargin = ui.dp(HorizonInstrumentPanelView.SUMMARY_VALUE_TO_TRACK_DP)
             },
         )
     }
@@ -2833,8 +2841,8 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setTextColor(HorizonTokens.MUTED)
         includeFontPadding = false
-        maxLines = 1
-        setSingleLine(true)
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
     }
     private val value = TextView(context).apply {
         textSize = 51f
@@ -2844,20 +2852,32 @@ internal class HorizonHeadroomView(context: Context) : LinearLayout(context) {
         setTextColor(HorizonTokens.INK)
         gravity = Gravity.START or Gravity.BOTTOM
         includeFontPadding = false
+        minimumHeight = dp(context, HorizonInstrumentPanelView.VALUE_MIN_HEIGHT_DP)
         maxLines = 1
         setHorizontallyScrolling(false)
-        setAutoSizeTextTypeUniformWithConfiguration(24, 51, 1, TypedValue.COMPLEX_UNIT_SP)
+        setAutoSizeTextTypeUniformWithConfiguration(14, 51, 1, TypedValue.COMPLEX_UNIT_SP)
     }
     private val track = HeadroomTrack(context)
 
     init {
         orientation = VERTICAL
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        minimumHeight = dp(context, HorizonInstrumentPanelView.SUMMARY_MIN_HEIGHT_DP)
         setPadding(0, dp(context, 2), 0, 0)
         tag = "euc.ride.headroom"
-        addView(label, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(value, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        addView(track, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 18)).apply { topMargin = dp(context, 2) })
+        addView(label, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(
+            value,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(context, HorizonInstrumentPanelView.SUMMARY_LABEL_TO_VALUE_DP)
+            },
+        )
+        addView(
+            track,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, HorizonInstrumentPanelView.TRACK_AREA_HEIGHT_DP)).apply {
+                topMargin = dp(context, HorizonInstrumentPanelView.SUMMARY_VALUE_TO_TRACK_DP)
+            },
+        )
     }
 
     fun update(permille: Int?, thresholdPermille: Int, alert: HorizonAlertLevel, stale: Boolean, supported: Boolean = true) {
@@ -3081,7 +3101,6 @@ class CockpitWarningBanner(context: Context) : LinearLayout(context) {
     }
 }
 
-/** Full-width sculpted battery bar with percentage, pack voltage, and optional BMS cell spread. */
 /** Dual L / R footpad indicator + localized contact label for Refloat rides. */
 class CockpitFootpadView(context: Context) : LinearLayout(context) {
     private val ui = CutoutUi(context)

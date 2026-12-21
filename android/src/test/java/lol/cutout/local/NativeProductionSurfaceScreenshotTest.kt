@@ -122,54 +122,59 @@ class NativeProductionSurfaceScreenshotTest {
                 adc1ScaleMaxMilliunits = 3_300u.toUShort(),
                 adc2ScaleMaxMilliunits = 3_300u.toUShort(),
             )
-            val onewheelTs = nowTs()
-            activity.render(
-                baseReplay.copy(
-                    session = onewheelSession,
-                    telemetry = stampTelemetry(
-                        baseTelemetry.copy(
-                            speed = onewheelSpeed,
-                            pwm = uniffi.cutout_mobile_ffi.DutyCycle(570),
-                            operatingState = RideOperatingState.RIDING,
-                            chargeMode = null,
-                            voltage = uniffi.cutout_mobile_ffi.VoltageReading(
-                                Voltage(80_000),
-                                MobileValueSourceDto.REPORTED,
-                                uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
-                                uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                            ),
-                            batteryCurrent = uniffi.cutout_mobile_ffi.BatteryCurrentReading(
-                                uniffi.cutout_mobile_ffi.BatteryCurrent.CurrentOut(8_500u),
-                                MobileValueSourceDto.REPORTED,
-                                uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
-                                uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                            ),
-                            power = uniffi.cutout_mobile_ffi.PowerReading(
-                                uniffi.cutout_mobile_ffi.Power(680_000),
-                                MobileValueSourceDto.REPORTED,
-                                uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
-                                uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                            ),
-                            powerDomain = uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto.BATTERY_PACK,
-                            batteryLevelReported = uniffi.cutout_mobile_ffi.BatteryLevelReading(
-                                uniffi.cutout_mobile_ffi.BatteryLevel(65u),
-                                MobileValueSourceDto.REPORTED,
-                                uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
-                                uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                            ),
-                            batteryLevelEstimated = null,
-                            tripDistance = uniffi.cutout_mobile_ffi.DistanceReading(
-                                uniffi.cutout_mobile_ffi.Distance(23_818_000UL),
-                                MobileValueSourceDto.REPORTED,
-                                uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
-                                uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
-                            ),
-                            footpad = onewheelPadRide,
-                        ),
-                        onewheelTs,
-                    ),
+            val riding = baseTelemetry.copy(
+                speed = onewheelSpeed,
+                pwm = uniffi.cutout_mobile_ffi.DutyCycle(570),
+                operatingState = RideOperatingState.RIDING,
+                chargeMode = null,
+                voltage = uniffi.cutout_mobile_ffi.VoltageReading(
+                    Voltage(80_000),
+                    MobileValueSourceDto.REPORTED,
+                    uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                    uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                batteryCurrent = uniffi.cutout_mobile_ffi.BatteryCurrentReading(
+                    uniffi.cutout_mobile_ffi.BatteryCurrent.CurrentOut(8_500u),
+                    MobileValueSourceDto.REPORTED,
+                    uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                    uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                power = uniffi.cutout_mobile_ffi.PowerReading(
+                    uniffi.cutout_mobile_ffi.Power(680_000),
+                    MobileValueSourceDto.REPORTED,
+                    uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                    uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                powerDomain = uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto.BATTERY_PACK,
+                batteryLevelReported = uniffi.cutout_mobile_ffi.BatteryLevelReading(
+                    uniffi.cutout_mobile_ffi.BatteryLevel(65u),
+                    MobileValueSourceDto.REPORTED,
+                    uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                    uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                batteryLevelEstimated = null,
+                tripDistance = uniffi.cutout_mobile_ffi.DistanceReading(
+                    uniffi.cutout_mobile_ffi.Distance(23_818_000UL),
+                    MobileValueSourceDto.REPORTED,
+                    uniffi.cutout_mobile_ffi.MobileValueQualityDto.KNOWN,
+                    uniffi.cutout_mobile_ffi.MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                packCapacityWh = 400u,
+                footpad = onewheelPadRide,
+            )
+            // The live Onewheel panel shows rolling consumption alongside instantaneous watts.
+            // Ride 270 m at 80 V and 3.8 A, then draw 8.5 A at the capture instant.
+            val cruise = riding.copy(
+                power = checkNotNull(riding.power).copy(value = uniffi.cutout_mobile_ffi.Power(304_000)),
+                batteryCurrent = checkNotNull(riding.batteryCurrent).copy(
+                    value = uniffi.cutout_mobile_ffi.BatteryCurrent.CurrentOut(3_800u),
                 ),
             )
+            repeat(36) {
+                activity.render(baseReplay.copy(session = onewheelSession, telemetry = stampTelemetry(cruise, nowTs())))
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
+            }
+            activity.render(baseReplay.copy(session = onewheelSession, telemetry = stampTelemetry(riding, nowTs())))
             NativeSurfaceCapture.save(activity.window.decorView, "app-ride-onewheel", widthDp = 390, heightDp = 814)
 
             val chargePadClear = uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto(
