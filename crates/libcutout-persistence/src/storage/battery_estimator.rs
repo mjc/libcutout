@@ -618,6 +618,123 @@ struct EncodedSocColumns {
     observation_duration_ms: Option<i64>,
 }
 
+const UPSERT_STATE_SQL: &str = "
+    INSERT INTO battery_estimator_state
+         (device_identity, pack_fingerprint, updated_at_ms,
+          esr_r_milliohms, esr_r_std_milliohms, esr_r_sq_permille,
+          esr_update_count, esr_fit_age_ms, esr_valid,
+          ocv_chemistry, ocv_cells, ocv_rated_mah,
+          ocv_update_count, ocv_q_bins_le, ocv_p_bins_le,
+          soc_chemistry, soc_cells, soc_rated_mah, soc_permille,
+          soc_ah_remaining_uah, soc_anchor_source, soc_observation_duration_ms)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+    ON CONFLICT(device_identity) DO UPDATE SET
+        pack_fingerprint = excluded.pack_fingerprint,
+        updated_at_ms = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint
+              OR excluded.esr_valid = 1
+              OR excluded.soc_chemistry IS NOT NULL
+              OR (excluded.ocv_chemistry IS NOT NULL
+                  AND (battery_estimator_state.ocv_chemistry IS NULL
+                       OR excluded.ocv_update_count >= COALESCE(battery_estimator_state.ocv_update_count, 0)))
+            THEN excluded.updated_at_ms
+            ELSE battery_estimator_state.updated_at_ms
+        END,
+        esr_r_milliohms = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.esr_valid = 1
+            THEN excluded.esr_r_milliohms ELSE battery_estimator_state.esr_r_milliohms
+        END,
+        esr_r_std_milliohms = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.esr_valid = 1
+            THEN excluded.esr_r_std_milliohms ELSE battery_estimator_state.esr_r_std_milliohms
+        END,
+        esr_r_sq_permille = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.esr_valid = 1
+            THEN excluded.esr_r_sq_permille ELSE battery_estimator_state.esr_r_sq_permille
+        END,
+        esr_update_count = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.esr_valid = 1
+            THEN excluded.esr_update_count ELSE battery_estimator_state.esr_update_count
+        END,
+        esr_fit_age_ms = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.esr_valid = 1
+            THEN excluded.esr_fit_age_ms ELSE battery_estimator_state.esr_fit_age_ms
+        END,
+        esr_valid = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.esr_valid = 1
+            THEN excluded.esr_valid ELSE battery_estimator_state.esr_valid
+        END,
+        ocv_chemistry = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint
+              OR (excluded.ocv_chemistry IS NOT NULL
+                  AND (battery_estimator_state.ocv_chemistry IS NULL
+                       OR excluded.ocv_update_count >= COALESCE(battery_estimator_state.ocv_update_count, 0)))
+            THEN excluded.ocv_chemistry ELSE battery_estimator_state.ocv_chemistry
+        END,
+        ocv_cells = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint
+              OR (excluded.ocv_chemistry IS NOT NULL
+                  AND (battery_estimator_state.ocv_chemistry IS NULL
+                       OR excluded.ocv_update_count >= COALESCE(battery_estimator_state.ocv_update_count, 0)))
+            THEN excluded.ocv_cells ELSE battery_estimator_state.ocv_cells
+        END,
+        ocv_rated_mah = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint
+              OR (excluded.ocv_chemistry IS NOT NULL
+                  AND (battery_estimator_state.ocv_chemistry IS NULL
+                       OR excluded.ocv_update_count >= COALESCE(battery_estimator_state.ocv_update_count, 0)))
+            THEN excluded.ocv_rated_mah ELSE battery_estimator_state.ocv_rated_mah
+        END,
+        ocv_update_count = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint
+              OR (excluded.ocv_chemistry IS NOT NULL
+                  AND (battery_estimator_state.ocv_chemistry IS NULL
+                       OR excluded.ocv_update_count >= COALESCE(battery_estimator_state.ocv_update_count, 0)))
+            THEN excluded.ocv_update_count ELSE battery_estimator_state.ocv_update_count
+        END,
+        ocv_q_bins_le = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint
+              OR (excluded.ocv_chemistry IS NOT NULL
+                  AND (battery_estimator_state.ocv_chemistry IS NULL
+                       OR excluded.ocv_update_count >= COALESCE(battery_estimator_state.ocv_update_count, 0)))
+            THEN excluded.ocv_q_bins_le ELSE battery_estimator_state.ocv_q_bins_le
+        END,
+        ocv_p_bins_le = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint
+              OR (excluded.ocv_chemistry IS NOT NULL
+                  AND (battery_estimator_state.ocv_chemistry IS NULL
+                       OR excluded.ocv_update_count >= COALESCE(battery_estimator_state.ocv_update_count, 0)))
+            THEN excluded.ocv_p_bins_le ELSE battery_estimator_state.ocv_p_bins_le
+        END,
+        soc_chemistry = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.soc_chemistry IS NOT NULL
+            THEN excluded.soc_chemistry ELSE battery_estimator_state.soc_chemistry
+        END,
+        soc_cells = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.soc_chemistry IS NOT NULL
+            THEN excluded.soc_cells ELSE battery_estimator_state.soc_cells
+        END,
+        soc_rated_mah = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.soc_chemistry IS NOT NULL
+            THEN excluded.soc_rated_mah ELSE battery_estimator_state.soc_rated_mah
+        END,
+        soc_permille = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.soc_chemistry IS NOT NULL
+            THEN excluded.soc_permille ELSE battery_estimator_state.soc_permille
+        END,
+        soc_ah_remaining_uah = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.soc_chemistry IS NOT NULL
+            THEN excluded.soc_ah_remaining_uah ELSE battery_estimator_state.soc_ah_remaining_uah
+        END,
+        soc_anchor_source = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.soc_chemistry IS NOT NULL
+            THEN excluded.soc_anchor_source ELSE battery_estimator_state.soc_anchor_source
+        END,
+        soc_observation_duration_ms = CASE
+            WHEN excluded.pack_fingerprint != battery_estimator_state.pack_fingerprint OR excluded.soc_chemistry IS NOT NULL
+            THEN excluded.soc_observation_duration_ms ELSE battery_estimator_state.soc_observation_duration_ms
+        END";
+
 fn save_state(
     connection: &Connection,
     device_identity: &str,
@@ -629,37 +746,7 @@ fn save_state(
     let ocv = encode_ocv_snapshot(state.ocv)?;
     let soc = encode_soc_snapshot(state.soc)?;
     let affected = connection.execute(
-        "INSERT INTO battery_estimator_state
-             (device_identity, pack_fingerprint, updated_at_ms,
-              esr_r_milliohms, esr_r_std_milliohms, esr_r_sq_permille,
-              esr_update_count, esr_fit_age_ms, esr_valid,
-              ocv_chemistry, ocv_cells, ocv_rated_mah,
-              ocv_update_count, ocv_q_bins_le, ocv_p_bins_le,
-              soc_chemistry, soc_cells, soc_rated_mah, soc_permille,
-              soc_ah_remaining_uah, soc_anchor_source, soc_observation_duration_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
-         ON CONFLICT(device_identity) DO UPDATE SET
-             pack_fingerprint = excluded.pack_fingerprint,
-             updated_at_ms = excluded.updated_at_ms,
-             esr_r_milliohms = excluded.esr_r_milliohms,
-             esr_r_std_milliohms = excluded.esr_r_std_milliohms,
-             esr_r_sq_permille = excluded.esr_r_sq_permille,
-             esr_update_count = excluded.esr_update_count,
-             esr_fit_age_ms = excluded.esr_fit_age_ms,
-             esr_valid = excluded.esr_valid,
-             ocv_chemistry = excluded.ocv_chemistry,
-             ocv_cells = excluded.ocv_cells,
-             ocv_rated_mah = excluded.ocv_rated_mah,
-             ocv_update_count = excluded.ocv_update_count,
-             ocv_q_bins_le = excluded.ocv_q_bins_le,
-             ocv_p_bins_le = excluded.ocv_p_bins_le,
-             soc_chemistry = excluded.soc_chemistry,
-             soc_cells = excluded.soc_cells,
-             soc_rated_mah = excluded.soc_rated_mah,
-             soc_permille = excluded.soc_permille,
-             soc_ah_remaining_uah = excluded.soc_ah_remaining_uah,
-             soc_anchor_source = excluded.soc_anchor_source,
-             soc_observation_duration_ms = excluded.soc_observation_duration_ms",
+        UPSERT_STATE_SQL,
         params![
             device_identity,
             encode_pack_fingerprint(state.pack_fingerprint),
@@ -674,8 +761,12 @@ fn save_state(
             ocv.cells,
             ocv.rated_mah,
             ocv.update_count,
-            ocv.q_bins_le.as_ref().map(<[u8; OCV_Q_BINS_BYTES]>::as_slice),
-            ocv.p_bins_le.as_ref().map(<[u8; OCV_P_BINS_BYTES]>::as_slice),
+            ocv.q_bins_le
+                .as_ref()
+                .map(<[u8; OCV_Q_BINS_BYTES]>::as_slice),
+            ocv.p_bins_le
+                .as_ref()
+                .map(<[u8; OCV_P_BINS_BYTES]>::as_slice),
             soc.chemistry,
             soc.cells,
             soc.rated_mah,

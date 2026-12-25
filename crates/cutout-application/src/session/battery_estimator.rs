@@ -27,10 +27,15 @@ pub(super) struct BatteryEstimatorSessionState {
     engine: Option<BatteryEstimatorEngine>,
     settings: BatteryEstimatorSettings,
     vesc_board_profile: Option<VescBoardProfile>,
+    synced_state_key: Option<(String, u64)>,
     observed_voltage: bool,
     observed_signed_current: bool,
     last_observed_voltage_mv: Option<u32>,
     last_reported_soc_percent: Option<u8>,
+    last_voltage_observed_at_ms: Option<u64>,
+    last_current_observed_at_ms: Option<u64>,
+    last_stepped_at_ms: Option<u64>,
+    stale_notified: bool,
 }
 
 impl Default for BatteryEstimatorSessionState {
@@ -42,10 +47,15 @@ impl Default for BatteryEstimatorSessionState {
             engine,
             settings,
             vesc_board_profile: None,
+            synced_state_key: None,
             observed_voltage: false,
             observed_signed_current: false,
             last_observed_voltage_mv: None,
             last_reported_soc_percent: None,
+            last_voltage_observed_at_ms: None,
+            last_current_observed_at_ms: None,
+            last_stepped_at_ms: None,
+            stale_notified: false,
         }
     }
 }
@@ -54,10 +64,12 @@ impl BatteryEstimatorSessionState {
     pub(super) fn reset_for_new_attempt(&mut self) {
         self.settings = BatteryEstimatorSettings::default();
         self.vesc_board_profile = None;
+        self.synced_state_key = None;
         self.observed_voltage = false;
         self.observed_signed_current = false;
         self.last_observed_voltage_mv = None;
         self.last_reported_soc_percent = None;
+        self.reset_telemetry_clocks();
         if let Some(engine) = &mut self.engine {
             engine.notify_disconnect();
             engine.update_settings(self.settings);
@@ -65,9 +77,17 @@ impl BatteryEstimatorSessionState {
     }
 
     pub(super) fn notify_disconnect(&mut self) {
+        self.reset_telemetry_clocks();
         if let Some(engine) = &mut self.engine {
             engine.notify_disconnect();
         }
+    }
+
+    fn reset_telemetry_clocks(&mut self) {
+        self.last_voltage_observed_at_ms = None;
+        self.last_current_observed_at_ms = None;
+        self.last_stepped_at_ms = None;
+        self.stale_notified = false;
     }
 
     pub(super) fn set_vesc_board_profile(&mut self, profile: VescBoardProfile) {
@@ -223,14 +243,60 @@ impl ApplicationDeviceSession {
         &mut self,
         state: &BatteryEstimatorPersistedState,
     ) -> BatteryEstimatorRestoreOutcome {
+        self.restore_battery_estimator_state_at(state, None)
+    }
+
+    /// Restores persisted `ESR`/`OCV`/Coulomb state using `now_wall_ms` to age the restored `ESR`
+    /// fit and validate restored Coulomb `SoC` age and plausibility.
+    pub fn restore_battery_estimator_state_at(
+        &mut self,
+        state: &BatteryEstimatorPersistedState,
+        now_wall_ms: Option<u64>,
+    ) -> BatteryEstimatorRestoreOutcome {
         if !self.is_battery_estimator_verified() {
             return BatteryEstimatorRestoreOutcome::IneligiblePack;
         }
         self.refresh_battery_estimator_context();
         match &mut self.battery_estimator.engine {
-            Some(engine) => engine.restore_persisted_state(state),
+            Some(engine) => engine.restore_persisted_state_at(state, now_wall_ms),
             None => BatteryEstimatorRestoreOutcome::IneligiblePack,
         }
+    }
+
+    /// Returns `true` when persisted state for `(device_identity, pack_fingerprint)` has already
+    /// been checked or restored during this connection attempt.
+    #[must_use]
+    pub fn battery_estimator_state_synced_for(
+        &self,
+        device_identity: &str,
+        pack_fingerprint: u64,
+    ) -> bool {
+        self.battery_estimator
+            .synced_state_key
+            .as_ref()
+            .is_some_and(|(id, fp)| id == device_identity && *fp == pack_fingerprint)
+    }
+
+    /// Marks `(device_identity, pack_fingerprint)` as having completed its initial database sync
+    /// for this connection attempt so later preference edits never roll back live learning.
+    pub fn mark_battery_estimator_state_synced(
+        &mut self,
+        device_identity: &str,
+        pack_fingerprint: u64,
+    ) {
+        self.battery_estimator.synced_state_key =
+            Some((device_identity.to_owned(), pack_fingerprint));
+    }
+
+    /// Returns `true` when the estimator is enabled and has completed state sync for the current
+    /// pack fingerprint under `device_identity`.
+    #[must_use]
+    pub fn can_persist_battery_estimator_state(&self, device_identity: &str) -> bool {
+        if !self.battery_estimator.settings.enabled {
+            return false;
+        }
+        let current_fp = self.battery_estimator_pack_fingerprint();
+        self.battery_estimator_state_synced_for(device_identity, current_fp)
     }
 
     /// Exports current persistable `ESR`/`OCV`/Coulomb state tagged with the active
@@ -244,6 +310,7 @@ impl ApplicationDeviceSession {
             Some(engine) => engine.export_persisted_state(updated_at_ms),
             None => BatteryEstimatorPersistedState {
                 pack_fingerprint: 0,
+                updated_at_ms,
                 esr: None,
                 ocv: None,
                 soc: None,
@@ -254,8 +321,18 @@ impl ApplicationDeviceSession {
     /// Returns the active pack fingerprint used to isolate persisted estimator state.
     #[must_use]
     pub fn battery_estimator_pack_fingerprint(&self) -> u64 {
+        self.battery_estimator_pack_fingerprint_for(&self.battery_estimator.settings)
+    }
+
+    /// Returns the pack fingerprint that would apply under `settings` without mutating the live
+    /// engine state.
+    #[must_use]
+    pub fn battery_estimator_pack_fingerprint_for(
+        &self,
+        settings: &BatteryEstimatorSettings,
+    ) -> u64 {
         if self.is_battery_estimator_verified() {
-            let context = self.derive_battery_estimator_context();
+            let context = self.derive_battery_estimator_context_for(settings);
             return context.pack_fingerprint;
         }
         self.battery_estimator
@@ -266,6 +343,7 @@ impl ApplicationDeviceSession {
 
     /// Resets live `ESR`, `OCV`, and Coulomb estimator state while preserving current settings.
     pub fn reset_battery_estimator(&mut self) {
+        self.battery_estimator.reset_telemetry_clocks();
         if let Some(engine) = &mut self.battery_estimator.engine {
             engine.reset();
         }
@@ -295,17 +373,106 @@ impl ApplicationDeviceSession {
         &mut self,
         token: &ConnectionAttemptToken,
         telemetry: &TelemetrySnapshot,
-        observed_at: MonotonicTimestamp,
+        observed_at: Option<MonotonicTimestamp>,
     ) {
         if !self.session_state().connection.is_verified(token) {
             return;
         }
+        let Some(input_ms) = observed_at.map(MonotonicTimestamp::as_milliseconds) else {
+            return;
+        };
+        let fallback_ms = telemetry
+            .at_ms
+            .map_or(input_ms, MonotonicTimestamp::as_milliseconds);
+        let has_trusted_v = trusted_pack_voltage_mv(telemetry).is_some();
+        let has_trusted_i = telemetry
+            .battery_current
+            .is_some_and(|m| m.verification.is_trusted() && is_signed_battery_current(m.value));
+        let v_at_ms = has_trusted_v.then(|| {
+            telemetry
+                .voltage_observed_at_ms
+                .map_or(fallback_ms, MonotonicTimestamp::as_milliseconds)
+        });
+        let i_at_ms = has_trusted_i.then(|| {
+            telemetry
+                .battery_current_observed_at_ms
+                .map_or(fallback_ms, MonotonicTimestamp::as_milliseconds)
+        });
+        let now_ms = input_ms.max(v_at_ms.unwrap_or(0)).max(i_at_ms.unwrap_or(0));
+        let fresh_window = cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS;
+        let v_fresh = v_at_ms.is_some_and(|t| now_ms >= t && now_ms - t <= fresh_window);
+        let i_fresh = i_at_ms.is_some_and(|t| now_ms >= t && now_ms - t <= fresh_window);
+
         self.battery_estimator.observe_evidence(telemetry);
+        if !v_fresh {
+            self.battery_estimator.last_observed_voltage_mv = None;
+        }
         self.refresh_battery_estimator_context();
         if !self.battery_estimator.is_active() {
             return;
         }
-        let sample = sample_from_telemetry(telemetry, observed_at);
+
+        let new_v = v_at_ms.is_some_and(|t| {
+            v_fresh
+                && self
+                    .battery_estimator
+                    .last_voltage_observed_at_ms
+                    .is_none_or(|prev| t > prev)
+        });
+        let new_i = i_at_ms.is_some_and(|t| {
+            i_fresh
+                && self
+                    .battery_estimator
+                    .last_current_observed_at_ms
+                    .is_none_or(|prev| t > prev)
+        });
+
+        if !new_v && !new_i {
+            if (!v_fresh || !i_fresh) && !self.battery_estimator.stale_notified {
+                if let Some(engine) = &mut self.battery_estimator.engine {
+                    engine.notify_stale_telemetry(v_fresh, i_fresh);
+                }
+                self.battery_estimator.stale_notified = true;
+            }
+            return;
+        }
+
+        let sample_ms = match (
+            new_v.then_some(v_at_ms).flatten(),
+            new_i.then_some(i_at_ms).flatten(),
+        ) {
+            (Some(vt), Some(it)) => vt.max(it),
+            (Some(vt), None) => vt,
+            (None, Some(it)) => it,
+            (None, None) => return,
+        };
+        if self
+            .battery_estimator
+            .last_stepped_at_ms
+            .is_some_and(|prev| sample_ms <= prev)
+        {
+            return;
+        }
+
+        let v_ok_at_sample =
+            v_at_ms.is_some_and(|t| sample_ms >= t && sample_ms - t <= fresh_window);
+        let i_ok_at_sample =
+            i_at_ms.is_some_and(|t| sample_ms >= t && sample_ms - t <= fresh_window);
+        let mut sample = sample_from_telemetry(telemetry, MonotonicTimestamp::new(sample_ms));
+        if !v_ok_at_sample {
+            sample.pack_voltage_mv = None;
+        }
+        if !i_ok_at_sample {
+            sample.pack_current = None;
+        }
+        if new_v {
+            self.battery_estimator.last_voltage_observed_at_ms = v_at_ms;
+        }
+        if new_i {
+            self.battery_estimator.last_current_observed_at_ms = i_at_ms;
+        }
+        self.battery_estimator.last_stepped_at_ms = Some(sample_ms);
+        self.battery_estimator.stale_notified = !(v_ok_at_sample && i_ok_at_sample);
         self.battery_estimator.step_sample(sample);
     }
 
@@ -315,6 +482,13 @@ impl ApplicationDeviceSession {
     }
 
     fn derive_battery_estimator_context(&self) -> BatteryEstimatorPackContext {
+        self.derive_battery_estimator_context_for(&self.battery_estimator.settings)
+    }
+
+    fn derive_battery_estimator_context_for(
+        &self,
+        settings: &BatteryEstimatorSettings,
+    ) -> BatteryEstimatorPackContext {
         let conn = self.snapshot();
         let Some(token) = conn.connection.token.as_ref() else {
             return BatteryEstimatorPackContext::default();
@@ -344,10 +518,7 @@ impl ApplicationDeviceSession {
             vesc_config,
             needs_review,
         );
-        let resolved_chemistry = self
-            .battery_estimator
-            .settings
-            .resolved_chemistry(chemistry);
+        let resolved_chemistry = settings.resolved_chemistry(chemistry);
         let series_cells = derive_series_cells(
             identity.model,
             setup.as_ref(),
@@ -1349,7 +1520,7 @@ mod tests {
             Some(BatteryLevel::from_percent(79))
         );
 
-        session.step_battery_estimator(&token, &parked_snapshot, MonotonicTimestamp::new(30));
+        session.step_battery_estimator(&token, &parked_snapshot, Some(MonotonicTimestamp::new(30)));
         let disabled = session.battery_estimator_projection();
         assert!(!disabled.enabled);
         assert_eq!(disabled.observed_voltage_mv, Some(113_400));
@@ -1365,5 +1536,131 @@ mod tests {
         session.battery_estimator.reset_for_new_attempt();
         assert_eq!(session.battery_estimator.last_observed_voltage_mv, None);
         assert_eq!(session.battery_estimator.last_reported_soc_percent, None);
+    }
+
+    #[test]
+    fn duplicate_timestamps_and_stale_held_telemetry_do_not_step_or_advance_rest() {
+        use cutout_core::{Measured, Voltage};
+
+        let mut session = ApplicationDeviceSession::default();
+        let token = connect_vesc(&mut session, "vesc-stale", Some(vesc_profile(true, 20)), 1);
+        assert!(
+            session
+                .apply_battery_setup(
+                    &token,
+                    saved_pack_snapshot("vesc-stale", 1, 20, 10_000, 74_000)
+                )
+                .is_some()
+        );
+        let mut settings = session.battery_estimator_settings();
+        settings.enabled = true;
+        settings.mode = BatteryEstimatorMode::Coulomb;
+        settings.chemistry_override = Some(BatteryEstimatorChemistry::LiIon);
+        let _ = session.set_battery_estimator_settings(settings);
+        assert!(session.anchor_battery_estimator_full_charge());
+
+        let snap_at = |t_ms: u64, v_mv: i32, i_ma: u32| TelemetrySnapshot {
+            at_ms: Some(MonotonicTimestamp::new(t_ms)),
+            voltage_observed_at_ms: Some(MonotonicTimestamp::new(t_ms)),
+            battery_current_observed_at_ms: Some(MonotonicTimestamp::new(t_ms)),
+            voltage: Some(Measured::reported(Voltage::from_millivolts(v_mv))),
+            battery_current: Some(Measured::reported(BatteryCurrent::current_out(i_ma))),
+            ..TelemetrySnapshot::default()
+        };
+
+        // Initial active discharge sample at t=1_000 ms, then duplicate t=1_000 ms and
+        // untimestamped Command (None) must not trigger discontinuity or alter state.
+        session.step_battery_estimator(
+            &token,
+            &snap_at(1_000, 80_000, 10_000),
+            Some(MonotonicTimestamp::new(1_000)),
+        );
+        let after_first = session.battery_estimator_projection();
+        session.step_battery_estimator(
+            &token,
+            &snap_at(1_000, 70_000, 40_000),
+            Some(MonotonicTimestamp::new(1_000)),
+        );
+        assert_eq!(session.battery_estimator_projection(), after_first);
+        session.step_battery_estimator(&token, &snap_at(2_000, 70_000, 40_000), None);
+        assert_eq!(session.battery_estimator_projection(), after_first);
+
+        // Fresh step at t=2_000 ms integrates 1 s of 10 A discharge (~2.78 mAh).
+        let snap_2000 = snap_at(2_000, 80_000, 10_000);
+        session.step_battery_estimator(&token, &snap_2000, Some(MonotonicTimestamp::new(2_000)));
+        let ah_after_2000 = session
+            .battery_estimator_projection()
+            .coulomb_ah_remaining_milliamp_hours
+            .unwrap();
+
+        // Repeated ticks holding t=2_000 ms V/I must not keep integrating current.
+        session.step_battery_estimator(&token, &snap_2000, Some(MonotonicTimestamp::new(2_500)));
+        session.step_battery_estimator(&token, &snap_2000, Some(MonotonicTimestamp::new(3_000)));
+        assert_eq!(
+            session
+                .battery_estimator_projection()
+                .coulomb_ah_remaining_milliamp_hours,
+            Some(ah_after_2000)
+        );
+
+        // Once the held sample passes the freshness window, voltage/comp expire and Coulomb
+        // reports StaleOrGap without losing the anchored remaining Ah.
+        session.step_battery_estimator(&token, &snap_2000, Some(MonotonicTimestamp::new(4_500)));
+        let expired = session.battery_estimator_projection();
+        assert_eq!(expired.observed_voltage_mv, None);
+        assert_eq!(expired.compensated_voltage_mv, None);
+        assert_eq!(
+            expired.coulomb_unavailable,
+            Some(cutout_core::BatterySocUnavailableReason::StaleOrGap)
+        );
+        assert_eq!(
+            expired.coulomb_ah_remaining_milliamp_hours,
+            Some(ah_after_2000)
+        );
+    }
+
+    #[test]
+    fn stale_held_idle_voltage_does_not_satisfy_rest_dwell() {
+        use cutout_core::{Measured, Voltage};
+
+        let mut session = ApplicationDeviceSession::default();
+        let token = connect_vesc(&mut session, "vesc-rest", Some(vesc_profile(true, 20)), 1);
+        assert!(
+            session
+                .apply_battery_setup(
+                    &token,
+                    saved_pack_snapshot("vesc-rest", 1, 20, 10_000, 74_000)
+                )
+                .is_some()
+        );
+        let mut settings = session.battery_estimator_settings();
+        settings.enabled = true;
+        settings.mode = BatteryEstimatorMode::Coulomb;
+        settings.chemistry_override = Some(BatteryEstimatorChemistry::LiIon);
+        let _ = session.set_battery_estimator_settings(settings);
+        assert!(session.anchor_battery_estimator_full_charge());
+
+        let idle_frozen = TelemetrySnapshot {
+            at_ms: Some(MonotonicTimestamp::new(1_000)),
+            voltage_observed_at_ms: Some(MonotonicTimestamp::new(1_000)),
+            battery_current_observed_at_ms: Some(MonotonicTimestamp::new(1_000)),
+            voltage: Some(Measured::reported(Voltage::from_millivolts(74_000))),
+            battery_current: Some(Measured::reported(BatteryCurrent::Zero)),
+            ..TelemetrySnapshot::default()
+        };
+        session.step_battery_estimator(&token, &idle_frozen, Some(MonotonicTimestamp::new(1_000)));
+        for step in 1..=20_u64 {
+            session.step_battery_estimator(
+                &token,
+                &idle_frozen,
+                Some(MonotonicTimestamp::new(1_000 + step * 1_000)),
+            );
+        }
+        let proj = session.battery_estimator_projection();
+        assert_eq!(
+            proj.coulomb_anchor,
+            cutout_core::BatterySocAnchorSource::FullCharge
+        );
+        assert_eq!(proj.coulomb_soc_percent, Some(100));
     }
 }

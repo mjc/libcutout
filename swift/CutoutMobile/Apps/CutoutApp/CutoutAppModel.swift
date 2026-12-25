@@ -96,8 +96,14 @@ final class CutoutAppModel {
     @ObservationIgnored private var batterySetupRestoreGeneration: UInt64 = 0
     @ObservationIgnored private var batterySetupPackRevision: UInt64?
     @ObservationIgnored private var batterySetupPollKey: BatterySetupPollKey?
+    private static let batteryEstimatorPersistIntervalMs: UInt64 = 60_000
     @ObservationIgnored private var batteryEstimatorSyncedToken: ConnectionAttemptToken?
+    @ObservationIgnored private var batteryEstimatorActiveIdentity: String?
+    @ObservationIgnored private var batteryEstimatorSyncedPackRevision: UInt64?
+    @ObservationIgnored private var batteryEstimatorSyncedVescConfigRevision: UInt64?
     @ObservationIgnored private var batteryEstimatorSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var batteryEstimatorPeriodicSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var batteryEstimatorLastPersistMs: UInt64 = 0
     @ObservationIgnored private var batteryEstimatorObservationTask: Task<Void, Never>?
     @ObservationIgnored private var batteryEstimatorObserver: MobileBatteryEstimatorObserver?
     @ObservationIgnored private var batteryEstimatorObservationHandle: ObjectIdentifier?
@@ -561,6 +567,7 @@ final class CutoutAppModel {
     private func restoreBatterySetupIfNeeded(_ snapshot: MobileDeviceSessionSnapshotDto) {
         let currentToken = snapshot.connection.token
         if batterySetupConnectionToken != currentToken {
+            persistBatteryEstimatorStateIfNeeded(force: true)
             batterySetupRestoreGeneration &+= 1
             batterySetupRestoreTask?.cancel()
             batterySetupRestoreTask = nil
@@ -570,46 +577,59 @@ final class CutoutAppModel {
             batterySetupConnectionToken = currentToken
             batterySetupRestoreToken = nil
             resetBatteryEstimatorState()
+        } else if snapshot.connection.readiness != .verified,
+            batteryEstimatorActiveIdentity != nil
+        {
+            persistBatteryEstimatorStateIfNeeded(force: true)
+            resetBatteryEstimatorState()
         }
-        syncBatteryEstimatorIfNeeded(snapshot)
         guard let token = currentToken,
             snapshot.connection.readiness == .verified,
-            snapshot.identity != nil,
-            batterySetupRestoreToken != token
+            snapshot.identity != nil
         else { return }
-        batterySetupRestoreTask?.cancel()
-        batterySetupRestoreGeneration &+= 1
-        let generation = batterySetupRestoreGeneration
-        batterySetupRestoreToken = token
-        let state = activeCore.rideSessionStateHandle
-        batterySetupRestoreTask = Task { [weak self] in
-            let result: Result<MobileBatterySetupDto, Error>
-            do {
-                result = .success(
-                    try await Task.detached(priority: .utility) {
-                        try state.restoreConnectionBatterySetup(token: token)
-                    }.value)
-            } catch {
-                result = .failure(error)
-            }
-            guard let self, self.batterySetupRestoreGeneration == generation else { return }
-            guard !Task.isCancelled,
-                self.device.deviceSessionSnapshot?.connection.token == token,
-                self.device.deviceSessionSnapshot?.connection.readiness == .verified,
-                self.device.deviceSessionSnapshot?.identity != nil
-            else {
-                self.batterySetupRestoreToken = nil
+        if batterySetupRestoreToken != token {
+            batterySetupRestoreTask?.cancel()
+            batterySetupRestoreGeneration &+= 1
+            let generation = batterySetupRestoreGeneration
+            batterySetupRestoreToken = token
+            let state = activeCore.rideSessionStateHandle
+            batterySetupRestoreTask = Task { [weak self] in
+                let result: Result<MobileBatterySetupDto, Error>
+                do {
+                    result = .success(
+                        try await Task.detached(priority: .utility) {
+                            try state.restoreConnectionBatterySetup(token: token)
+                        }.value)
+                } catch {
+                    result = .failure(error)
+                }
+                guard let self, self.batterySetupRestoreGeneration == generation else { return }
+                guard !Task.isCancelled,
+                    self.device.deviceSessionSnapshot?.connection.token == token,
+                    self.device.deviceSessionSnapshot?.connection.readiness == .verified,
+                    self.device.deviceSessionSnapshot?.identity != nil
+                else {
+                    self.batterySetupRestoreToken = nil
+                    self.batterySetupRestoreTask = nil
+                    return
+                }
+                switch result {
+                case .success(let setup):
+                    self.applyBatterySetup(setup)
+                case .failure:
+                    self.applyBatterySetup(state.connectionBatterySetup(token: token))
+                    self.batterySetupRestoreToken = nil
+                }
                 self.batterySetupRestoreTask = nil
-                return
+                self.syncBatteryEstimatorIfNeeded(
+                    for: token,
+                    snapshot: self.device.deviceSessionSnapshot ?? snapshot
+                )
             }
-            switch result {
-            case .success(let setup):
-                self.applyBatterySetup(setup)
-            case .failure:
-                self.applyBatterySetup(state.connectionBatterySetup(token: token))
-                self.batterySetupRestoreToken = nil
-            }
-            self.batterySetupRestoreTask = nil
+            return
+        }
+        if batterySetupRestoreTask == nil {
+            syncBatteryEstimatorIfNeeded(for: token, snapshot: snapshot)
         }
     }
 
@@ -620,13 +640,23 @@ final class CutoutAppModel {
         {
             return
         }
+        var revisionChanged = false
         if let revision = value?.packRevision, batterySetupPackRevision != revision {
             rideEfficiencyTracker.reset()
             resetHorizonOperatingState()
             batterySetupPackRevision = revision
+            revisionChanged = true
         }
         batterySetup = value
         startBatteryEstimatorObservationIfNeeded()
+        if revisionChanged,
+            let snapshot = device.deviceSessionSnapshot,
+            let token = snapshot.connection.token,
+            snapshot.connection.readiness == .verified,
+            batterySetupRestoreTask == nil
+        {
+            syncBatteryEstimatorIfNeeded(for: token, snapshot: snapshot)
+        }
     }
 
     private var verifiedBatteryEstimatorDeviceIdentity: String? {
@@ -645,30 +675,49 @@ final class CutoutAppModel {
         batteryEstimatorMutationGeneration &+= 1
         batteryEstimatorSyncTask?.cancel()
         batteryEstimatorSyncTask = nil
+        batteryEstimatorPeriodicSaveTask?.cancel()
+        batteryEstimatorPeriodicSaveTask = nil
         batteryEstimatorObserver?.cancel()
         batteryEstimatorObserver = nil
         batteryEstimatorObservationTask?.cancel()
         batteryEstimatorObservationTask = nil
         batteryEstimatorObservationHandle = nil
         batteryEstimatorSyncedToken = nil
+        batteryEstimatorActiveIdentity = nil
+        batteryEstimatorSyncedPackRevision = nil
+        batteryEstimatorSyncedVescConfigRevision = nil
+        batteryEstimatorLastPersistMs = 0
         batteryEstimatorSummary = nil
         batteryEstimatorDetails = nil
         batteryEstimatorPreferences = nil
         batteryEstimatorError = nil
     }
 
-    private func syncBatteryEstimatorIfNeeded(_ snapshot: MobileDeviceSessionSnapshotDto) {
+    private func syncBatteryEstimatorIfNeeded(
+        for token: ConnectionAttemptToken,
+        snapshot: MobileDeviceSessionSnapshotDto
+    ) {
         guard !isDemoActive,
             snapshot.connection.readiness == .verified,
-            let token = snapshot.connection.token
+            snapshot.connection.token == token
         else { return }
         let identity = token.platformIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !identity.isEmpty, batteryEstimatorSyncedToken != token else { return }
+        guard !identity.isEmpty else { return }
+        let packRevision = batterySetupPackRevision
+        let vescConfigRevision = snapshot.vescMotorConfigurationRevision
+        guard
+            batteryEstimatorSyncedToken != token
+                || batteryEstimatorSyncedPackRevision != packRevision
+                || batteryEstimatorSyncedVescConfigRevision != vescConfigRevision
+        else { return }
         batteryEstimatorSyncTask?.cancel()
         batteryEstimatorSyncGeneration &+= 1
         let generation = batteryEstimatorSyncGeneration
         let mutationGeneration = batteryEstimatorMutationGeneration
         batteryEstimatorSyncedToken = token
+        batteryEstimatorActiveIdentity = identity
+        batteryEstimatorSyncedPackRevision = packRevision
+        batteryEstimatorSyncedVescConfigRevision = vescConfigRevision
         let driver = core
         batteryEstimatorSyncTask = Task { @MainActor [weak self] in
             defer {
@@ -684,8 +733,15 @@ final class CutoutAppModel {
                     self.device.deviceSessionSnapshot?.connection.token == token
                 else { return }
                 self.startBatteryEstimatorObservationIfNeeded()
-                self.batteryEstimatorPreferences = driver.batteryEstimatorPreferences()
+                let preferences = driver.batteryEstimatorPreferences()
+                self.batteryEstimatorPreferences = preferences
                 self.batteryEstimatorError = nil
+                if preferences?.enabled == true {
+                    self.startBatteryEstimatorPeriodicSaveIfNeeded(identity: identity, token: token)
+                } else {
+                    self.batteryEstimatorPeriodicSaveTask?.cancel()
+                    self.batteryEstimatorPeriodicSaveTask = nil
+                }
             } catch {
                 guard let self, !Task.isCancelled,
                     self.batteryEstimatorSyncGeneration == generation,
@@ -699,6 +755,48 @@ final class CutoutAppModel {
                 self.startBatteryEstimatorObservationIfNeeded()
                 self.batteryEstimatorPreferences = driver.batteryEstimatorPreferences()
             }
+        }
+    }
+
+    private func startBatteryEstimatorPeriodicSaveIfNeeded(
+        identity: String,
+        token: ConnectionAttemptToken
+    ) {
+        batteryEstimatorPeriodicSaveTask?.cancel()
+        batteryEstimatorPeriodicSaveTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self, !Task.isCancelled,
+                    self.device.deviceSessionSnapshot?.connection.token == token,
+                    self.verifiedBatteryEstimatorDeviceIdentity == identity
+                else { return }
+                self.persistBatteryEstimatorStateIfNeeded(force: false)
+            }
+        }
+    }
+
+    private func persistBatteryEstimatorStateIfNeeded(force: Bool) {
+        guard !isDemoActive,
+            let identity = verifiedBatteryEstimatorDeviceIdentity ?? batteryEstimatorActiveIdentity
+        else { return }
+        let enabled =
+            batteryEstimatorPreferences?.enabled
+            ?? activeCore.batteryEstimatorPreferences()?.enabled
+            ?? false
+        guard enabled else { return }
+        let updatedAtMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
+        if !force, updatedAtMs >= batteryEstimatorLastPersistMs,
+            updatedAtMs - batteryEstimatorLastPersistMs < Self.batteryEstimatorPersistIntervalMs
+        {
+            return
+        }
+        do {
+            try core.persistBatteryEstimatorState(deviceIdentity: identity, updatedAtMs: updatedAtMs)
+            batteryEstimatorLastPersistMs = updatedAtMs
+        } catch {
+            Self.logger.error(
+                "Failed to persist battery estimator state: \(error.localizedDescription, privacy: .public)"
+            )
         }
     }
 
@@ -803,8 +901,16 @@ final class CutoutAppModel {
                 return false
             }
             startBatteryEstimatorObservationIfNeeded()
-            batteryEstimatorPreferences = activeCore.batteryEstimatorPreferences() ?? updated
+            let savedPreferences = activeCore.batteryEstimatorPreferences() ?? updated
+            batteryEstimatorPreferences = savedPreferences
+            batteryEstimatorActiveIdentity = identity
             batteryEstimatorError = nil
+            if savedPreferences.enabled {
+                startBatteryEstimatorPeriodicSaveIfNeeded(identity: identity, token: expectedToken)
+            } else {
+                batteryEstimatorPeriodicSaveTask?.cancel()
+                batteryEstimatorPeriodicSaveTask = nil
+            }
             return true
         } catch {
             Self.logger.error(
@@ -1767,6 +1873,12 @@ final class CutoutAppModel {
         } else {
             activeVescDrivetrainEditor = nil
         }
+        if snapshot.connection.readiness == .verified,
+            batterySetupRestoreTask == nil,
+            batterySetupRestoreToken == token
+        {
+            syncBatteryEstimatorIfNeeded(for: token, snapshot: snapshot)
+        }
     }
 
     func annotateCapture(key: String, value: String) {
@@ -1851,6 +1963,7 @@ final class CutoutAppModel {
         batteryEstimatorObserver?.cancel()
         batteryEstimatorObservationTask?.cancel()
         batteryEstimatorSyncTask?.cancel()
+        batteryEstimatorPeriodicSaveTask?.cancel()
         rideMapRestoreTask?.cancel()
         musicHistoryRestoreTask?.cancel()
         restorationMarkerLoadTask?.cancel()
@@ -2685,6 +2798,7 @@ final class CutoutAppModel {
         liveRide.setSceneActive(false)
         core.setPresentationActive(false)
         music.sceneDidEnterBackground()
+        persistBatteryEstimatorStateIfNeeded(force: true)
         checkpointRideMapForBackground()
         guard let snapshot = currentLiveActivitySnapshot() else {
             guard isRecordOnlyCapture else { return }
@@ -2797,16 +2911,7 @@ final class CutoutAppModel {
         }
         await garageTask?.value
         await flushGarageSnapshotOnDisconnect()
-        if let identity = verifiedBatteryEstimatorDeviceIdentity {
-            let updatedAtMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
-            do {
-                try core.persistBatteryEstimatorState(deviceIdentity: identity, updatedAtMs: updatedAtMs)
-            } catch {
-                Self.logger.error(
-                    "Failed to persist battery estimator state on disconnect: \(error.localizedDescription, privacy: .public)"
-                )
-            }
-        }
+        persistBatteryEstimatorStateIfNeeded(force: true)
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
         resetBatteryEstimatorState()
         latestPlatformDisplayState = nil

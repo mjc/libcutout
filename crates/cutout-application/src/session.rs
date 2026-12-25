@@ -314,7 +314,7 @@ impl ApplicationDeviceSession {
             step.pack_energy = self.ride_pack_energy();
         }
         if is_verified && telemetry != TelemetrySnapshot::default() {
-            self.step_battery_estimator(token, &telemetry, observed_at);
+            self.step_battery_estimator(token, &telemetry, input_step_monotonic_timestamp(input));
         }
         Some(step)
     }
@@ -1229,15 +1229,22 @@ impl ApplicationDeviceSession {
 }
 
 fn input_monotonic_timestamp(input: &cutout_core::SessionInputDto) -> MonotonicTimestamp {
+    input_step_monotonic_timestamp(input).unwrap_or_default()
+}
+
+fn input_step_monotonic_timestamp(
+    input: &cutout_core::SessionInputDto,
+) -> Option<MonotonicTimestamp> {
     use cutout_core::SessionInputDto;
-    let milliseconds = match input {
+    match input {
         SessionInputDto::LinkUp { monotonic_ms, .. }
         | SessionInputDto::Tick { monotonic_ms }
         | SessionInputDto::Notification { monotonic_ms, .. }
-        | SessionInputDto::CommandAt { monotonic_ms, .. } => Some(monotonic_ms.milliseconds),
+        | SessionInputDto::CommandAt { monotonic_ms, .. } => {
+            Some(MonotonicTimestamp::new(monotonic_ms.milliseconds))
+        }
         SessionInputDto::Command(_) | SessionInputDto::LinkDown => None,
-    };
-    milliseconds.map_or_else(MonotonicTimestamp::default, MonotonicTimestamp::new)
+    }
 }
 
 #[cfg(test)]
