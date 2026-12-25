@@ -19,7 +19,7 @@ pub const BATTERY_SOC_REST_DVDT_THRESH_V_CELL_S: f64 = 0.000_5;
 /// Continuous idle dwell before blending drifted `SoC` toward rested OCV (s).
 pub const BATTERY_SOC_REST_DWELL_S: f64 = 12.0;
 
-/// Continuous idle dwell before snapping `SoC` directly to rested OCV (s).
+/// Continuous idle dwell before transitioning to the faster rested OCV blend (s).
 pub const BATTERY_SOC_REST_SNAP_DWELL_S: f64 = 60.0;
 
 /// First-order cell-voltage low-pass time constant used for rest/charger detection (s).
@@ -27,6 +27,10 @@ pub const BATTERY_SOC_REST_VFILT_TAU_S: f64 = 2.0;
 
 /// Exponential blend time constant for rest drift OCV correction (s).
 pub const BATTERY_SOC_REST_BLEND_TAU_S: f64 = 30.0;
+
+/// Faster exponential blend time constant after [`BATTERY_SOC_REST_SNAP_DWELL_S`] without
+/// discarding the Coulomb count on a single unrelaxed voltage reading (s).
+pub const BATTERY_SOC_REST_LATE_BLEND_TAU_S: f64 = 15.0;
 
 /// Lower bound of the suppressed `LiFePO4` flat voltage plateau (V/cell).
 pub const BATTERY_SOC_LIFEPO4_PLAT_LOW_V: f64 = 3.10;
@@ -37,14 +41,28 @@ pub const BATTERY_SOC_LIFEPO4_PLAT_HIGH_V: f64 = 3.40;
 /// Minimum `SoC` lead required for external-charger voltage ramp detection.
 pub const BATTERY_SOC_EXT_CHARGE_SOC_MARGIN: f64 = 0.03;
 
-/// Minimum positive cell-voltage slope required for external-charger detection (V/cell/s).
-pub const BATTERY_SOC_EXT_CHARGE_DVDT_V_CELL_S: f64 = 0.000_5;
+/// Minimum positive windowed cell-voltage slope required for external-charger detection
+/// (V/cell/s, `0.36 V/cell/h`).
+pub const BATTERY_SOC_EXT_CHARGE_DVDT_V_CELL_S: f64 = 0.000_1;
 
-/// Continuous dwell required before blending upward during external charging (s).
+/// Continuous dwell and epoch window required before blending upward during external charging (s).
 pub const BATTERY_SOC_EXT_CHARGE_DWELL_S: f64 = 5.0;
 
 /// Exponential blend time constant during external-charger detection (s).
 pub const BATTERY_SOC_EXT_CHARGE_TAU_S: f64 = 10.0;
+
+/// Age after which a persisted `SoC` anchor uses a tighter rest-OCV plausibility threshold (ms).
+pub const BATTERY_SOC_PERSISTED_MAX_AGE_MS: u64 = 6 * 3_600 * 1_000;
+
+/// Maximum age accepted when restoring a persisted `SoC` anchor (ms).
+pub const BATTERY_SOC_PERSISTED_EXPIRE_MS: u64 = 24 * 3_600 * 1_000;
+
+/// Rest-OCV disagreement threshold that re-bootstraps a fresh persisted `SoC` anchor.
+pub const BATTERY_SOC_PERSISTED_OCV_DISAGREE_THRESH: f64 = 0.15;
+
+/// Tighter rest-OCV disagreement threshold for persisted anchors older than
+/// [`BATTERY_SOC_PERSISTED_MAX_AGE_MS`] or with uncertain wall-clock ordering.
+pub const BATTERY_SOC_PERSISTED_AGED_OCV_DISAGREE_THRESH: f64 = 0.08;
 
 /// Default maximum telemetry interval accepted without treating the sample as a gap (s).
 pub const BATTERY_SOC_DEFAULT_MAX_GAP_S: f64 = 5.0;
@@ -228,6 +246,9 @@ pub enum BatterySocSnapshotError {
     /// Snapshot anchor source cannot be restored.
     #[error("SoC snapshot anchor source is invalid")]
     InvalidAnchorSource,
+    /// Snapshot is older than [`BATTERY_SOC_PERSISTED_EXPIRE_MS`] and must re-bootstrap from OCV.
+    #[error("SoC snapshot is too old to restore")]
+    StaleSnapshot,
 }
 
 /// Plain persistence record for SQLite storage of a [`BatterySocEstimator`] anchor.
@@ -415,6 +436,32 @@ fn ocv_to_soc_for_curve(
     chemistry.static_ocv_to_soc(v_cell).unwrap_or(0.0)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum ExtChargeWindow {
+    #[default]
+    Inactive,
+    FirstEpoch {
+        start_v: f64,
+        elapsed_s: f64,
+    },
+    Rolling {
+        prev_start_v: f64,
+        prev_s: f64,
+        cur_start_v: f64,
+        cur_s: f64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PersistedAnchorCheck {
+    #[default]
+    None,
+    Pending {
+        age_ms: Option<u64>,
+        clock_uncertain: bool,
+    },
+}
+
 /// Allocation-free hybrid Coulomb `SoC` and synchronized energy integrator.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BatterySocEstimator {
@@ -432,10 +479,12 @@ pub struct BatterySocEstimator {
     boot_settle_s: f64,
     rest_time_s: f64,
     charge_time_s: f64,
+    ext_chg_window: ExtChargeWindow,
     observation_duration_s: f64,
     v_cell_filt: f64,
     dv_cell_dt: f64,
     max_gap_s: f64,
+    persisted_check: PersistedAnchorCheck,
     cells: u8,
     chemistry: BatteryEstimatorChemistry,
     anchor_source: BatterySocAnchorSource,
@@ -468,10 +517,12 @@ impl BatterySocEstimator {
             boot_settle_s: 0.0,
             rest_time_s: 0.0,
             charge_time_s: 0.0,
+            ext_chg_window: ExtChargeWindow::Inactive,
             observation_duration_s: 0.0,
             v_cell_filt: 0.0,
             dv_cell_dt: 0.0,
             max_gap_s: BATTERY_SOC_DEFAULT_MAX_GAP_S,
+            persisted_check: PersistedAnchorCheck::None,
             cells: 0,
             chemistry: BatteryEstimatorChemistry::Unknown,
             anchor_source: BatterySocAnchorSource::Unanchored,
@@ -534,9 +585,25 @@ impl BatterySocEstimator {
         self.ah_comp = 0.0;
         self.rest_time_s = 0.0;
         self.charge_time_s = 0.0;
+        self.reset_ext_charge_window();
+        self.persisted_check = PersistedAnchorCheck::None;
         self.anchor_source = anchor_source;
         self.anchored = true;
         true
+    }
+
+    /// Clears transient rest/charger dwell timers and voltage filter state without discarding the
+    /// active Coulomb `SoC` anchor.
+    pub fn reset_idle_timers(&mut self) {
+        self.v_filt_valid = false;
+        self.boot_settle_s = 0.0;
+        self.rest_time_s = 0.0;
+        self.charge_time_s = 0.0;
+        self.reset_ext_charge_window();
+    }
+
+    const fn reset_ext_charge_window(&mut self) {
+        self.ext_chg_window = ExtChargeWindow::Inactive;
     }
 
     /// Anchors the current pack at 100% after a verified full-charge event.
@@ -612,9 +679,7 @@ impl BatterySocEstimator {
 
         if !sample.dt_s.is_finite() || sample.dt_s <= 0.0 || sample.dt_s > self.max_gap_s {
             self.sync_pack_context(sample.chemistry, sample.cells, sample.rated_ah, usable);
-            self.v_filt_valid = false;
-            self.rest_time_s = 0.0;
-            self.charge_time_s = 0.0;
+            self.reset_idle_timers();
             return self
                 .build_projection(active_curve, Some(BatterySocUnavailableReason::StaleOrGap));
         }
@@ -622,22 +687,19 @@ impl BatterySocEstimator {
         self.sync_pack_context(sample.chemistry, sample.cells, sample.rated_ah, usable);
         self.observation_duration_s += sample.dt_s;
 
-        let raw_dvdt = if v_ok {
+        if v_ok {
             let v_cell = sample.v_in / f64::from(sample.cells);
-            v_filt_step(
+            let _ = v_filt_step(
                 &mut self.v_cell_filt,
                 &mut self.dv_cell_dt,
                 &mut self.v_filt_valid,
                 v_cell,
                 BATTERY_SOC_REST_VFILT_TAU_S,
                 sample.dt_s,
-            )
+            );
         } else {
-            self.v_filt_valid = false;
-            self.rest_time_s = 0.0;
-            self.charge_time_s = 0.0;
-            0.0
-        };
+            self.reset_idle_timers();
+        }
 
         if !self.anchored {
             return self.try_bootstrap_seed(sample, active_curve, v_ok, i_ok);
@@ -646,12 +708,18 @@ impl BatterySocEstimator {
         self.integrate_charge_and_energy(sample, v_ok, i_ok);
 
         if !v_ok || !i_ok || sample.i_batt_tot.abs() >= BATTERY_SOC_REST_CURRENT_THRESH_A {
+            self.boot_settle_s = 0.0;
             self.rest_time_s = 0.0;
             self.charge_time_s = 0.0;
+            self.reset_ext_charge_window();
             return self.build_projection(active_curve, None);
         }
 
-        self.apply_idle_ocv_fusion(sample, policy, active_curve, raw_dvdt);
+        if self.check_persisted_plausibility(sample, policy, active_curve) {
+            return self.build_projection(active_curve, None);
+        }
+
+        self.apply_idle_ocv_fusion(sample, policy, active_curve);
         self.build_projection(active_curve, None)
     }
 
@@ -755,12 +823,59 @@ impl BatterySocEstimator {
         }
     }
 
+    fn check_persisted_plausibility(
+        &mut self,
+        sample: BatterySocSample,
+        policy: BatterySocPolicy,
+        active_curve: Option<&BatteryOcvCurve>,
+    ) -> bool {
+        let PersistedAnchorCheck::Pending {
+            age_ms,
+            clock_uncertain,
+        } = self.persisted_check
+        else {
+            return false;
+        };
+        self.boot_settle_s += sample.dt_s;
+        if self.boot_settle_s < BATTERY_SOC_BOOT_SETTLE_S
+            || self.dv_cell_dt.abs() >= BATTERY_SOC_REST_DVDT_THRESH_V_CELL_S
+        {
+            return false;
+        }
+        let in_lfp_plateau = policy == BatterySocPolicy::KneeOnly
+            && self.v_cell_filt >= BATTERY_SOC_LIFEPO4_PLAT_LOW_V
+            && self.v_cell_filt <= BATTERY_SOC_LIFEPO4_PLAT_HIGH_V;
+        let ocv_soc = ocv_to_soc_for_curve(
+            active_curve,
+            sample.chemistry,
+            sample.cells,
+            self.v_cell_filt,
+        );
+        let aged =
+            clock_uncertain || age_ms.is_some_and(|age| age > BATTERY_SOC_PERSISTED_MAX_AGE_MS);
+        let disagree_thresh = if aged {
+            BATTERY_SOC_PERSISTED_AGED_OCV_DISAGREE_THRESH
+        } else {
+            BATTERY_SOC_PERSISTED_OCV_DISAGREE_THRESH
+        };
+        let should_rebootstrap = if in_lfp_plateau {
+            aged && !(0.15..=0.92).contains(&self.soc)
+        } else {
+            (ocv_soc - self.soc).abs() > disagree_thresh
+        };
+        self.persisted_check = PersistedAnchorCheck::None;
+        if should_rebootstrap {
+            let _ = self.set_soc(ocv_soc, BatterySocAnchorSource::BootOcv);
+            return true;
+        }
+        false
+    }
+
     fn apply_idle_ocv_fusion(
         &mut self,
         sample: BatterySocSample,
         policy: BatterySocPolicy,
         active_curve: Option<&BatteryOcvCurve>,
-        raw_dvdt: f64,
     ) {
         let in_lfp_plateau = policy == BatterySocPolicy::KneeOnly
             && self.v_cell_filt >= BATTERY_SOC_LIFEPO4_PLAT_LOW_V
@@ -772,26 +887,27 @@ impl BatterySocEstimator {
             self.v_cell_filt,
         );
 
-        if !in_lfp_plateau
-            && raw_dvdt > BATTERY_SOC_EXT_CHARGE_DVDT_V_CELL_S
-            && self.dv_cell_dt > BATTERY_SOC_EXT_CHARGE_DVDT_V_CELL_S
-            && ocv_soc > self.soc + BATTERY_SOC_EXT_CHARGE_SOC_MARGIN
-        {
-            self.rest_time_s = 0.0;
-            self.charge_time_s += sample.dt_s;
-            if self.charge_time_s >= BATTERY_SOC_EXT_CHARGE_DWELL_S {
+        if !in_lfp_plateau && ocv_soc > self.soc + BATTERY_SOC_EXT_CHARGE_SOC_MARGIN {
+            let windowed_dvdt = self.advance_ext_charge_window(sample.dt_s);
+            if windowed_dvdt.is_some_and(|slope| slope > BATTERY_SOC_EXT_CHARGE_DVDT_V_CELL_S) {
+                self.rest_time_s = 0.0;
+                self.charge_time_s += sample.dt_s;
                 let alpha = lp_alpha(BATTERY_SOC_EXT_CHARGE_TAU_S, sample.dt_s);
                 self.blend_soc_toward(ocv_soc, alpha, BatterySocAnchorSource::ExternalCharge);
+                return;
             }
-            return;
+            self.charge_time_s = 0.0;
+        } else {
+            self.charge_time_s = 0.0;
+            self.reset_ext_charge_window();
         }
-        self.charge_time_s = 0.0;
 
         if self.dv_cell_dt.abs() < BATTERY_SOC_REST_DVDT_THRESH_V_CELL_S {
             self.rest_time_s += sample.dt_s;
             if !in_lfp_plateau {
                 if self.rest_time_s >= BATTERY_SOC_REST_SNAP_DWELL_S {
-                    self.blend_soc_toward(ocv_soc, 1.0, BatterySocAnchorSource::RestedOcv);
+                    let alpha = lp_alpha(BATTERY_SOC_REST_LATE_BLEND_TAU_S, sample.dt_s);
+                    self.blend_soc_toward(ocv_soc, alpha, BatterySocAnchorSource::RestedOcv);
                 } else if self.rest_time_s >= BATTERY_SOC_REST_DWELL_S {
                     let alpha = lp_alpha(BATTERY_SOC_REST_BLEND_TAU_S, sample.dt_s);
                     self.blend_soc_toward(ocv_soc, alpha, BatterySocAnchorSource::RestedOcv);
@@ -799,6 +915,63 @@ impl BatterySocEstimator {
             }
         } else {
             self.rest_time_s = 0.0;
+        }
+    }
+
+    fn advance_ext_charge_window(&mut self, dt_s: f64) -> Option<f64> {
+        match self.ext_chg_window {
+            ExtChargeWindow::Inactive => {
+                self.ext_chg_window = ExtChargeWindow::FirstEpoch {
+                    start_v: self.v_cell_filt,
+                    elapsed_s: 0.0,
+                };
+                None
+            }
+            ExtChargeWindow::FirstEpoch { start_v, elapsed_s } => {
+                let next_s = elapsed_s + dt_s;
+                if next_s >= BATTERY_SOC_EXT_CHARGE_DWELL_S {
+                    let slope = (self.v_cell_filt - start_v) / next_s;
+                    self.ext_chg_window = ExtChargeWindow::Rolling {
+                        prev_start_v: start_v,
+                        prev_s: next_s,
+                        cur_start_v: self.v_cell_filt,
+                        cur_s: 0.0,
+                    };
+                    Some(slope)
+                } else {
+                    self.ext_chg_window = ExtChargeWindow::FirstEpoch {
+                        start_v,
+                        elapsed_s: next_s,
+                    };
+                    None
+                }
+            }
+            ExtChargeWindow::Rolling {
+                prev_start_v,
+                prev_s,
+                cur_start_v,
+                cur_s,
+            } => {
+                let next_cur_s = cur_s + dt_s;
+                let elapsed = prev_s + next_cur_s;
+                let slope = (elapsed > 0.0).then(|| (self.v_cell_filt - prev_start_v) / elapsed);
+                self.ext_chg_window = if next_cur_s >= BATTERY_SOC_EXT_CHARGE_DWELL_S {
+                    ExtChargeWindow::Rolling {
+                        prev_start_v: cur_start_v,
+                        prev_s: next_cur_s,
+                        cur_start_v: self.v_cell_filt,
+                        cur_s: 0.0,
+                    }
+                } else {
+                    ExtChargeWindow::Rolling {
+                        prev_start_v,
+                        prev_s,
+                        cur_start_v,
+                        cur_s: next_cur_s,
+                    }
+                };
+                slope
+            }
         }
     }
 
@@ -872,6 +1045,34 @@ impl BatterySocEstimator {
         expected_rated_ah: f64,
         curve: Option<&BatteryOcvCurve>,
     ) -> Result<(), BatterySocSnapshotError> {
+        self.restore_from_snapshot_at(
+            snapshot,
+            expected_chemistry,
+            expected_cells,
+            expected_rated_ah,
+            curve,
+            None,
+        )
+    }
+
+    /// Validates and restores a persisted [`BatterySocSnapshot`] using `now_wall_ms` to reject
+    /// expired anchors and tighten the first calm rest-OCV plausibility check for older anchors.
+    ///
+    /// On error, the estimator state is left unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BatterySocSnapshotError`] when the snapshot belongs to a different pack, is
+    /// expired, or contains invalid fields.
+    pub fn restore_from_snapshot_at(
+        &mut self,
+        snapshot: &BatterySocSnapshot,
+        expected_chemistry: BatteryEstimatorChemistry,
+        expected_cells: u8,
+        expected_rated_ah: f64,
+        curve: Option<&BatteryOcvCurve>,
+        now_wall_ms: Option<u64>,
+    ) -> Result<(), BatterySocSnapshotError> {
         if !expected_chemistry.policy().uses_coulomb_integration() || expected_cells == 0 {
             return Err(BatterySocSnapshotError::UnsupportedPack);
         }
@@ -892,6 +1093,16 @@ impl BatterySocEstimator {
         }
         if snapshot.anchor_source == BatterySocAnchorSource::Unanchored {
             return Err(BatterySocSnapshotError::InvalidAnchorSource);
+        }
+        let (persisted_age_ms, persisted_clock_uncertain) = match now_wall_ms {
+            Some(now_ms) if snapshot.updated_at_ms > 0 && now_ms >= snapshot.updated_at_ms => {
+                (Some(now_ms - snapshot.updated_at_ms), false)
+            }
+            Some(_) if snapshot.updated_at_ms > 0 => (None, true),
+            _ => (None, false),
+        };
+        if persisted_age_ms.is_some_and(|age| age > BATTERY_SOC_PERSISTED_EXPIRE_MS) {
+            return Err(BatterySocSnapshotError::StaleSnapshot);
         }
         let active_curve = curve.filter(|c| c.matches(expected_chemistry, expected_cells));
         let usable = active_curve.map_or_else(
@@ -917,6 +1128,10 @@ impl BatterySocEstimator {
         self.ah_comp = 0.0;
         self.anchor_source = BatterySocAnchorSource::Persisted;
         self.anchored = true;
+        self.persisted_check = PersistedAnchorCheck::Pending {
+            age_ms: persisted_age_ms,
+            clock_uncertain: persisted_clock_uncertain,
+        };
         #[allow(clippy::cast_precision_loss)]
         {
             self.observation_duration_s = (snapshot.observation_duration_ms as f64) / 1_000.0;
@@ -1525,7 +1740,7 @@ mod tests {
     }
 
     #[test]
-    fn rested_ocv_snaps_directly_after_60s_parked_and_respects_lfp_plateau() {
+    fn rested_ocv_blends_smoothly_after_60s_parked_and_respects_lfp_plateau() {
         let mut rest = BatterySocEstimator::new();
         let pack_v = 3.90 * 20.0;
         let expected_soc = BatteryEstimatorChemistry::LiIon
@@ -1556,7 +1771,26 @@ mod tests {
             );
         }
         assert_eq!(proj.anchor_source, BatterySocAnchorSource::RestedOcv);
-        assert_near(proj.soc_fraction.unwrap(), expected_soc, 1e-4);
+        // After 65 s it must blend significantly without instantaneously snapping to expected_soc.
+        assert!(proj.soc_fraction.unwrap() > 0.55);
+        assert!((proj.soc_fraction.unwrap() - expected_soc).abs() > 0.01);
+
+        // Over a longer rest it converges smoothly to the rested OCV.
+        for _ in 0..120 {
+            proj = rest.step(
+                BatterySocSample {
+                    chemistry: BatteryEstimatorChemistry::LiIon,
+                    cells: 20,
+                    rated_ah: 10.0,
+                    v_in: pack_v,
+                    i_batt_tot: 0.0,
+                    delta_ah_net: Some(0.0),
+                    dt_s: 1.0,
+                },
+                None,
+            );
+        }
+        assert_near(proj.soc_fraction.unwrap(), expected_soc, 1e-3);
 
         let mut lfp = BatterySocEstimator::new();
         let lfp_v = 3.30 * 16.0;
@@ -1586,6 +1820,183 @@ mod tests {
         }
         assert_eq!(lfp_proj.anchor_source, BatterySocAnchorSource::BootOcv);
         assert_near(lfp_proj.soc_fraction.unwrap(), 0.25, 1e-6);
+    }
+
+    #[test]
+    fn noisy_realistic_external_charge_ramp_blends_upward() {
+        let dt = 0.1;
+        let cells = 12_u8;
+        let mut chg = BatterySocEstimator::new();
+        let mut v_cell = 3.70;
+        settle_pack(
+            &mut chg,
+            BatteryEstimatorChemistry::LiIon,
+            cells,
+            50.0,
+            v_cell,
+            dt,
+        );
+        assert!(chg.set_soc(0.25, BatterySocAnchorSource::RestedOcv));
+        let mut proj = chg.projection(None);
+        // 0.0002 V/cell/s (0.72 V/cell/h) with +-2 mV/cell sample-to-sample noise.
+        for k in 0..600_u32 {
+            v_cell += 0.000_2 * dt;
+            let noise = if k % 2 == 0 { 0.002 } else { -0.002 };
+            proj = chg.step(
+                BatterySocSample {
+                    chemistry: BatteryEstimatorChemistry::LiIon,
+                    cells,
+                    rated_ah: 50.0,
+                    v_in: f64::from(cells) * (v_cell + noise),
+                    i_batt_tot: 0.0,
+                    delta_ah_net: Some(0.0),
+                    dt_s: dt,
+                },
+                None,
+            );
+        }
+        assert_eq!(proj.anchor_source, BatterySocAnchorSource::ExternalCharge);
+        assert!(proj.soc_fraction.unwrap() > 0.35);
+    }
+
+    #[test]
+    fn persisted_soc_rebootstraps_on_overnight_charge_and_rejects_expired_snapshots() {
+        let snap = BatterySocSnapshot {
+            chemistry: BatteryEstimatorChemistry::LiIon,
+            cells: 16,
+            rated_ah_milliamp_hours: 10_000,
+            soc_permille: 250,
+            ah_remaining_microamp_hours: 2_375_000,
+            anchor_source: BatterySocAnchorSource::RestedOcv,
+            observation_duration_ms: 120_000,
+            updated_at_ms: 1_000_000,
+        };
+
+        // Snapshot older than 24 h is rejected outright.
+        let mut expired = BatterySocEstimator::new();
+        assert_eq!(
+            expired.restore_from_snapshot_at(
+                &snap,
+                BatteryEstimatorChemistry::LiIon,
+                16,
+                10.0,
+                None,
+                Some(1_000_000 + BATTERY_SOC_PERSISTED_EXPIRE_MS + 1),
+            ),
+            Err(BatterySocSnapshotError::StaleSnapshot)
+        );
+
+        // Overnight charge (10 h later, 4.18 V/cell) re-bootstraps after ~1.5 s calm rest.
+        let mut overnight = BatterySocEstimator::new();
+        overnight
+            .restore_from_snapshot_at(
+                &snap,
+                BatteryEstimatorChemistry::LiIon,
+                16,
+                10.0,
+                None,
+                Some(1_000_000 + 10 * 3_600 * 1_000),
+            )
+            .unwrap();
+        let mut proj = overnight.projection(None);
+        for _ in 0..3 {
+            proj = overnight.step(
+                BatterySocSample {
+                    chemistry: BatteryEstimatorChemistry::LiIon,
+                    cells: 16,
+                    rated_ah: 10.0,
+                    v_in: 16.0 * 4.18,
+                    i_batt_tot: 0.0,
+                    delta_ah_net: Some(0.0),
+                    dt_s: 1.0,
+                },
+                None,
+            );
+        }
+        assert_eq!(proj.anchor_source, BatterySocAnchorSource::BootOcv);
+        assert!(proj.soc_fraction.unwrap() > 0.90);
+    }
+
+    #[test]
+    fn persisted_soc_preserves_fresh_under_load_and_checks_aged_lfp() {
+        let snap = BatterySocSnapshot {
+            chemistry: BatteryEstimatorChemistry::LiIon,
+            cells: 16,
+            rated_ah_milliamp_hours: 10_000,
+            soc_permille: 250,
+            ah_remaining_microamp_hours: 2_375_000,
+            anchor_source: BatterySocAnchorSource::RestedOcv,
+            observation_duration_ms: 120_000,
+            updated_at_ms: 1_000_000,
+        };
+        let mut proj = BatterySocEstimator::new().projection(None);
+
+        // Fresh reconnect under load keeps the persisted anchor until calm rest.
+        let mut under_load = BatterySocEstimator::new();
+        under_load
+            .restore_from_snapshot_at(
+                &snap,
+                BatteryEstimatorChemistry::LiIon,
+                16,
+                10.0,
+                None,
+                Some(1_000_000 + 60_000),
+            )
+            .unwrap();
+        for _ in 0..5 {
+            proj = under_load.step(
+                BatterySocSample {
+                    chemistry: BatteryEstimatorChemistry::LiIon,
+                    cells: 16,
+                    rated_ah: 10.0,
+                    v_in: 16.0 * 4.10,
+                    i_batt_tot: 10.0,
+                    delta_ah_net: Some(0.0),
+                    dt_s: 1.0,
+                },
+                None,
+            );
+        }
+        assert_eq!(proj.anchor_source, BatterySocAnchorSource::Persisted);
+        assert_near(proj.soc_fraction.unwrap(), 0.25, 1e-3);
+
+        // Aged LFP snapshot below 15% re-bootstraps once calm inside the 3.30 V plateau.
+        let lfp_snap = BatterySocSnapshot {
+            chemistry: BatteryEstimatorChemistry::LiFePO4,
+            cells: 16,
+            rated_ah_milliamp_hours: 10_000,
+            soc_permille: 100,
+            ah_remaining_microamp_hours: 950_000,
+            anchor_source: BatterySocAnchorSource::RestedOcv,
+            observation_duration_ms: 120_000,
+            updated_at_ms: 1_000_000,
+        };
+        let mut lfp = BatterySocEstimator::new();
+        lfp.restore_from_snapshot_at(
+            &lfp_snap,
+            BatteryEstimatorChemistry::LiFePO4,
+            16,
+            10.0,
+            None,
+            Some(1_000_000 + 10 * 3_600 * 1_000),
+        )
+        .unwrap();
+        for _ in 0..3 {
+            proj = lfp.step(
+                BatterySocSample {
+                    chemistry: BatteryEstimatorChemistry::LiFePO4,
+                    cells: 16,
+                    rated_ah: 10.0,
+                    v_in: 16.0 * 3.30,
+                    i_batt_tot: 0.0,
+                    delta_ah_net: Some(0.0),
+                    dt_s: 1.0,
+                },
+                None,
+            );
+        }
+        assert_eq!(proj.anchor_source, BatterySocAnchorSource::BootOcv);
+        assert!(proj.soc_fraction.unwrap() > 0.30);
     }
 
     #[test]

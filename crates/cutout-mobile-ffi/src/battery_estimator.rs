@@ -1093,12 +1093,30 @@ impl CutoutSessionStateHandle {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let persisted = PersistedBatteryEstimatorPreferences::from(preferences);
+        let settings = BatteryEstimatorSettings::from(preferences);
+        let flush_before_disable = if settings.enabled {
+            None
+        } else {
+            let session = self.lock_inner();
+            if session.can_persist_battery_estimator_state(&device_identity) {
+                let updated_at_ms = if persisted.updated_at_ms > 0 {
+                    persisted.updated_at_ms
+                } else {
+                    current_wall_time_ms()
+                };
+                Some(session.export_battery_estimator_state(updated_at_ms))
+            } else {
+                None
+            }
+        };
         if let Some(database) = self.diagnostic_database.as_ref() {
             database
                 .save_battery_estimator_preferences(&device_identity, &persisted)
                 .map_err(map_ride_database_error)?;
+            if let Some(exported) = flush_before_disable {
+                persist_exported_state_if_nonempty(database, &device_identity, &exported)?;
+            }
         }
-        let settings = BatteryEstimatorSettings::from(preferences);
         self.apply_and_restore_battery_estimator(
             &device_identity,
             settings,
@@ -1164,19 +1182,14 @@ impl CutoutSessionStateHandle {
             .diagnostic_database
             .as_ref()
             .ok_or(MobileRideDatabaseError::StorageFailure)?;
-        let exported = self
-            .lock_inner()
-            .export_battery_estimator_state(updated_at_ms);
-        let persisted = PersistedBatteryEstimatorState {
-            pack_fingerprint: exported.pack_fingerprint,
-            updated_at_ms,
-            esr: exported.esr,
-            ocv: exported.ocv,
-            soc: exported.soc,
+        let exported = {
+            let session = self.lock_inner();
+            if !session.can_persist_battery_estimator_state(&device_identity) {
+                return Ok(());
+            }
+            session.export_battery_estimator_state(updated_at_ms)
         };
-        database
-            .save_battery_estimator_state(&device_identity, &persisted)
-            .map_err(map_ride_database_error)
+        persist_exported_state_if_nonempty(database, &device_identity, &exported)
     }
 
     /// Clears learned `ESR`, `OCV`, and Coulomb state for the active pack in the session while
@@ -1318,29 +1331,98 @@ impl CutoutSessionStateHandle {
         settings: BatteryEstimatorSettings,
         database: Option<&libcutout_persistence::RideDatabase>,
     ) -> Result<(), MobileRideDatabaseError> {
-        let pack_fingerprint = {
-            let mut session = self.lock_inner();
-            session.set_battery_estimator_settings(settings);
-            session.battery_estimator_pack_fingerprint()
+        let (pack_fingerprint, already_synced) = {
+            let session = self.lock_inner();
+            let fp = session.battery_estimator_pack_fingerprint_for(&settings);
+            let synced = session.battery_estimator_state_synced_for(device_identity, fp);
+            (fp, synced)
         };
         if settings.enabled
+            && !already_synced
             && let Some(database) = database
-            && let Some(persisted_state) = database
-                .load_battery_estimator_state(device_identity, pack_fingerprint)
-                .map_err(map_ride_database_error)?
         {
-            let core_state = BatteryEstimatorPersistedState {
-                pack_fingerprint: persisted_state.pack_fingerprint,
-                esr: persisted_state.esr,
-                ocv: persisted_state.ocv,
-                soc: persisted_state.soc,
-            };
+            let persisted_state = database
+                .load_battery_estimator_state(device_identity, pack_fingerprint)
+                .map_err(map_ride_database_error)?;
+            let now_wall_ms = current_wall_time_ms();
             let mut session = self.lock_inner();
-            let _outcome = session.restore_battery_estimator_state(&core_state);
+            session.set_battery_estimator_settings(settings);
+            if session.battery_estimator_pack_fingerprint() == pack_fingerprint
+                && !session.battery_estimator_state_synced_for(device_identity, pack_fingerprint)
+            {
+                match persisted_state {
+                    Some(persisted) => {
+                        let core_state = BatteryEstimatorPersistedState {
+                            pack_fingerprint: persisted.pack_fingerprint,
+                            updated_at_ms: persisted.updated_at_ms,
+                            esr: persisted.esr,
+                            ocv: persisted.ocv,
+                            soc: persisted.soc,
+                        };
+                        let outcome = session
+                            .restore_battery_estimator_state_at(&core_state, Some(now_wall_ms));
+                        match outcome {
+                            BatteryEstimatorRestoreOutcome::Applied { .. } => {
+                                session.mark_battery_estimator_state_synced(
+                                    device_identity,
+                                    pack_fingerprint,
+                                );
+                            }
+                            BatteryEstimatorRestoreOutcome::IneligiblePack
+                            | BatteryEstimatorRestoreOutcome::PackFingerprintMismatch { .. } => {}
+                        }
+                    }
+                    None => {
+                        if session.battery_estimator_eligibility().show_in_settings {
+                            session.mark_battery_estimator_state_synced(
+                                device_identity,
+                                pack_fingerprint,
+                            );
+                        }
+                    }
+                }
+            }
+        } else {
+            let mut session = self.lock_inner();
+            session.set_battery_estimator_settings(settings);
         }
         self.signal_battery_estimator_projection_changed();
         Ok(())
     }
+}
+
+fn current_wall_time_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+fn persist_exported_state_if_nonempty(
+    database: &libcutout_persistence::RideDatabase,
+    device_identity: &str,
+    exported: &BatteryEstimatorPersistedState,
+) -> Result<(), MobileRideDatabaseError> {
+    if exported.esr.is_none()
+        && exported.soc.is_none()
+        && exported
+            .ocv
+            .as_ref()
+            .is_none_or(|ocv| ocv.update_count == 0)
+    {
+        return Ok(());
+    }
+    let persisted = PersistedBatteryEstimatorState {
+        pack_fingerprint: exported.pack_fingerprint,
+        updated_at_ms: exported.updated_at_ms,
+        esr: exported.esr,
+        ocv: exported.ocv,
+        soc: exported.soc,
+    };
+    database
+        .save_battery_estimator_state(device_identity, &persisted)
+        .map_err(map_ride_database_error)
 }
 
 #[cfg(test)]
@@ -2445,26 +2527,96 @@ mod tests {
 
     #[test]
     fn session_handle_sync_and_persist_round_trip() {
+        use cutout_core::{
+            BatteryPackDraft, BatteryPackSelection, Distance, MonotonicTimestamp, SeriesCount,
+        };
+        use cutout_protocols::{
+            DeviceDetectionEvent, GearRatioDenominator, MotorPolePairs, VescBatteryType,
+            VescBoardProfile,
+        };
+        use libcutout_persistence::GarageBatteryPackSnapshot;
+
+        const VESC_REPLY: &[u8] = &[
+            2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104,
+            0, 38, 208, 3,
+        ];
+
+        fn connect_verified_vesc(
+            handle: &CutoutSessionStateHandle,
+            device: &str,
+            at_ms: u64,
+        ) -> cutout_core::ConnectionAttemptToken {
+            let mut inner = handle.lock_inner();
+            inner.begin_attempt(device.to_owned(), MonotonicTimestamp::new(at_ms));
+            let token = inner.snapshot().connection.token.unwrap();
+            inner.connected(&token);
+            let profile = VescBoardProfile::new(
+                MotorPolePairs::new(1),
+                GearRatioDenominator::new(1),
+                Distance::from_millimetres(60),
+            )
+            .with_vesc_battery_type(VescBatteryType::LiIon, SeriesCount::new(20))
+            .with_reported_battery_current();
+            assert!(inner.configure_vesc_board_profile(&token, profile));
+            let _ = inner.observe_for_attempt(
+                &token,
+                DeviceDetectionEvent::Notification { bytes: VESC_REPLY },
+            );
+            inner.resolve(&token, false, MonotonicTimestamp::new(at_ms + 1));
+            let _ = inner.ingest(
+                &token,
+                &cutout_core::SessionInputDto::LinkUp {
+                    monotonic_ms: cutout_core::MonotonicMillisDto {
+                        milliseconds: at_ms + 1,
+                    },
+                    max_write_len: None,
+                },
+            );
+            token
+        }
+
+        fn apply_saved_pack(
+            handle: &CutoutSessionStateHandle,
+            token: &cutout_core::ConnectionAttemptToken,
+            device: &str,
+            revision: u64,
+            mah: u32,
+        ) {
+            let draft = BatteryPackDraft::new(
+                BatteryPackSelection::AmpHoursAtNominalVoltage {
+                    milli_amp_hours: mah,
+                    nominal_voltage_millivolts: 74_000,
+                },
+                Some(SeriesCount::new(20)),
+                None,
+            )
+            .unwrap();
+            let mut inner = handle.lock_inner();
+            assert!(
+                inner
+                    .apply_battery_setup(
+                        token,
+                        GarageBatteryPackSnapshot {
+                            platform_identifier: device.to_owned(),
+                            revision,
+                            draft: Some(draft),
+                        },
+                    )
+                    .is_some()
+            );
+        }
+
         let dir = TempDatabaseDir::new("session-sync");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));
         let device = "ble:wheel-beta";
+        let now_ms = current_wall_time_ms();
 
-        let prefs = MobileBatteryEstimatorPreferencesDto {
-            enabled: true,
-            mode: MobileBatteryEstimatorModeDto::Coulomb,
-            chemistry_override: Some(MobileBatteryEstimatorChemistryDto::LiIon),
-            esr_override_milliohms: Some(150),
-            ocv_learning_enabled: true,
-            updated_at_ms: 1_700_000_001_000,
-        };
-        db.save_battery_estimator_preferences(device.to_owned(), prefs)
-            .unwrap();
-
-        let fingerprint = session.lock_inner().battery_estimator_pack_fingerprint();
-        let seeded_state = PersistedBatteryEstimatorState {
-            pack_fingerprint: fingerprint,
-            updated_at_ms: 1_700_000_002_000,
+        // An unverified / unsynced session must never overwrite an existing learned row.
+        let unverified_fp = session.lock_inner().battery_estimator_pack_fingerprint();
+        let unverified_seed = PersistedBatteryEstimatorState {
+            pack_fingerprint: unverified_fp,
+            updated_at_ms: now_ms.saturating_sub(10_000),
             esr: Some(BatteryEsrSnapshot {
                 r_ohm_milliohms: 150,
                 r_std_milliohms: 10,
@@ -2477,7 +2629,63 @@ mod tests {
             soc: None,
         };
         db.inner
-            .save_battery_estimator_state(device, &seeded_state)
+            .save_battery_estimator_state(device, &unverified_seed)
+            .unwrap();
+        let prefs = MobileBatteryEstimatorPreferencesDto {
+            enabled: true,
+            mode: MobileBatteryEstimatorModeDto::Coulomb,
+            chemistry_override: Some(MobileBatteryEstimatorChemistryDto::LiIon),
+            esr_override_milliohms: Some(150),
+            ocv_learning_enabled: true,
+            updated_at_ms: now_ms.saturating_sub(5_000),
+        };
+        db.save_battery_estimator_preferences(device.to_owned(), prefs)
+            .unwrap();
+        session
+            .sync_device_battery_estimator_from_database(device.to_owned())
+            .unwrap();
+        session
+            .persist_device_battery_estimator_state(device.to_owned(), now_ms)
+            .unwrap();
+        assert_eq!(
+            db.inner
+                .load_battery_estimator_state(device, unverified_fp)
+                .unwrap(),
+            Some(unverified_seed)
+        );
+
+        // Verified session restores pack-matched state once, resists preference-save rollback,
+        // re-syncs when battery setup changes the pack fingerprint, and persists on disable.
+        let token = connect_verified_vesc(&session, device, 1);
+        apply_saved_pack(&session, &token, device, 1, 10_000);
+        let fp_rev1 = session
+            .lock_inner()
+            .battery_estimator_pack_fingerprint_for(&BatteryEstimatorSettings::from(prefs));
+        let seeded_rev1 = PersistedBatteryEstimatorState {
+            pack_fingerprint: fp_rev1,
+            updated_at_ms: now_ms.saturating_sub(2_000),
+            esr: Some(BatteryEsrSnapshot {
+                r_ohm_milliohms: 160,
+                r_std_milliohms: 10,
+                r_sq_permille: 780,
+                update_count: 9,
+                fit_age_ms: 1_500,
+                valid: true,
+            }),
+            ocv: None,
+            soc: Some(BatterySocSnapshot {
+                chemistry: BatteryEstimatorChemistry::LiIon,
+                cells: 20,
+                rated_ah_milliamp_hours: 10_000,
+                soc_permille: 420,
+                ah_remaining_microamp_hours: 3_990_000,
+                anchor_source: BatterySocAnchorSource::RestedOcv,
+                observation_duration_ms: 30_000,
+                updated_at_ms: now_ms.saturating_sub(2_000),
+            }),
+        };
+        db.inner
+            .save_battery_estimator_state(device, &seeded_rev1)
             .unwrap();
 
         session
@@ -2486,10 +2694,6 @@ mod tests {
         let synced = session.device_battery_estimator_projection_at(0).0.summary;
         assert!(synced.enabled);
         assert_eq!(synced.active_mode, MobileBatteryEstimatorModeDto::Coulomb);
-        assert_eq!(
-            synced.eligibility,
-            session.lock_inner().battery_estimator_eligibility().into()
-        );
         let applied = session.device_battery_estimator_preferences();
         assert!(applied.enabled);
         assert_eq!(applied.mode, MobileBatteryEstimatorModeDto::Coulomb);
@@ -2501,23 +2705,85 @@ mod tests {
         assert!(applied.ocv_learning_enabled);
         assert_eq!(applied.updated_at_ms, 0);
 
+        // Advance live Coulomb anchor to 100%, then change mode; live 100% must NOT roll back
+        // to the stored 42% row.
+        assert!(session.anchor_device_battery_estimator_full_charge());
+        let mode_change = MobileBatteryEstimatorPreferencesDto {
+            mode: MobileBatteryEstimatorModeDto::Esr,
+            updated_at_ms: now_ms + 1_000,
+            ..prefs
+        };
         session
-            .persist_device_battery_estimator_state(device.to_owned(), 1_700_000_010_000)
+            .save_device_battery_estimator_preferences(device.to_owned(), mode_change)
             .unwrap();
-        let reloaded = db
+        let live_after_pref_save = session.lock_inner().export_battery_estimator_state(now_ms);
+        assert_eq!(live_after_pref_save.soc.unwrap().soc_permille, 1_000);
+
+        // Turning the estimator off mid-ride must flush the live 100% state before disabling.
+        let disable_prefs = MobileBatteryEstimatorPreferencesDto {
+            enabled: false,
+            updated_at_ms: now_ms + 2_000,
+            ..mode_change
+        };
+        session
+            .save_device_battery_estimator_preferences(device.to_owned(), disable_prefs)
+            .unwrap();
+        let flushed = db
             .inner
-            .load_battery_estimator_state(device, fingerprint)
+            .load_battery_estimator_state(device, fp_rev1)
             .unwrap()
             .unwrap();
-        assert_eq!(reloaded.pack_fingerprint, fingerprint);
-        assert_eq!(reloaded.updated_at_ms, 1_700_000_010_000);
-
-        let polled = session.device_battery_estimator_projection_at(0).0;
+        assert_eq!(flushed.soc.unwrap().soc_permille, 1_000);
+        // Persisting again while disabled must not overwrite the flushed row.
+        session
+            .persist_device_battery_estimator_state(device.to_owned(), now_ms + 10_000)
+            .unwrap();
         assert_eq!(
-            polled.summary.active_mode,
-            MobileBatteryEstimatorModeDto::Coulomb
+            db.inner
+                .load_battery_estimator_state(device, fp_rev1)
+                .unwrap()
+                .unwrap()
+                .updated_at_ms,
+            now_ms + 2_000
         );
-        assert!(!session.anchor_device_battery_estimator_full_charge());
+
+        // Applying a revised battery setup changes pack_fingerprint so re-sync can restore the
+        // new pack's stored state.
+        let reenable = MobileBatteryEstimatorPreferencesDto {
+            enabled: true,
+            updated_at_ms: now_ms + 3_000,
+            ..mode_change
+        };
+        db.save_battery_estimator_preferences(device.to_owned(), reenable)
+            .unwrap();
+        apply_saved_pack(&session, &token, device, 2, 12_000);
+        let fp_rev2 = session
+            .lock_inner()
+            .battery_estimator_pack_fingerprint_for(&BatteryEstimatorSettings::from(reenable));
+        assert_ne!(fp_rev2, fp_rev1);
+        let seeded_rev2 = PersistedBatteryEstimatorState {
+            pack_fingerprint: fp_rev2,
+            updated_at_ms: now_ms.saturating_sub(1_000),
+            esr: Some(BatteryEsrSnapshot {
+                r_ohm_milliohms: 125,
+                r_std_milliohms: 8,
+                r_sq_permille: 850,
+                update_count: 12,
+                fit_age_ms: 500,
+                valid: true,
+            }),
+            ocv: None,
+            soc: None,
+        };
+        db.inner
+            .save_battery_estimator_state(device, &seeded_rev2)
+            .unwrap();
+        session
+            .sync_device_battery_estimator_from_database(device.to_owned())
+            .unwrap();
+        let restored_rev2 = session.lock_inner().export_battery_estimator_state(now_ms);
+        assert_eq!(restored_rev2.esr.unwrap().r_ohm_milliohms, 125);
+
         session.reset_device_battery_estimator();
 
         let detached = CutoutSessionStateHandle::new();
@@ -2526,7 +2792,7 @@ mod tests {
             Err(MobileRideDatabaseError::StorageFailure)
         );
         assert_eq!(
-            detached.persist_device_battery_estimator_state(device.to_owned(), 1_700_000_020_000),
+            detached.persist_device_battery_estimator_state(device.to_owned(), now_ms + 20_000),
             Err(MobileRideDatabaseError::StorageFailure)
         );
 
