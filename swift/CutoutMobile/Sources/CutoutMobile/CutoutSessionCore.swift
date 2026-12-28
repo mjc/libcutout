@@ -535,9 +535,6 @@ public final class CutoutSessionCore: NSObject {
     private var discoveredPeripherals: [CoreBluetoothPeripheralIdentifier: CBPeripheral] = [:]
     private var liveOwner: DeviceSessionTransport?
     private var selectedModel: ElectricUnicycleModel?
-    private var selectedRoute: DevicePickerConnectionRoute?
-    private var selectedProtocol: DeviceDetectionProtocolFamily?
-    private var promotedLiveSession = false
     private var chargeEstimateProfile: ChargeEstimateProfile?
     private var vescBoardProfile: VescBoardProfile?
     private var isRecordOnly = false
@@ -546,13 +543,8 @@ public final class CutoutSessionCore: NSObject {
         onBleQueue { !isRecordOnly && connectionSnapshot.readiness == .pending }
     }
     private var retainsLiveSession: Bool {
-        promotedLiveSession || selectedRoute != nil || isDetectingProtocol
-    }
-
-    private func clearPromotedConnection() {
-        selectedRoute = nil
-        selectedProtocol = nil
-        promotedLiveSession = false
+        let link = rustSessionState.linkView()
+        return !isRecordOnly && link.platformIdentifier != nil
     }
     private var subscribedCharacteristics: [BluetoothUuid: CBCharacteristic] = [:]
     private lazy var bluetoothWriteAdapter = CutoutSessionBluetoothWriteAdapter(
@@ -1893,9 +1885,6 @@ public final class CutoutSessionCore: NSObject {
             guard rustSessionState.captureLifecycleSnapshot().canPair else { return false }
             finishCaptureAfterLinkDown()
 
-            self.selectedRoute = route
-            self.selectedProtocol = detectedProtocol
-            self.promotedLiveSession = true
             self.selectedModel = selectedModel
             testScriptWorkItem?.cancel()
             testScriptUpdateWorkItem?.cancel()
@@ -2212,7 +2201,6 @@ public final class CutoutSessionCore: NSObject {
         #endif
         isRecordOnly = false
         selectedModel = nil
-        clearPromotedConnection()
         chargeEstimateProfile = nil
         vescBoardProfile = nil
         liveOwner = nil
@@ -2469,9 +2457,6 @@ public final class CutoutSessionCore: NSObject {
     }
 
     private func publishDeviceSessionSnapshot(_ snapshot: MobileDeviceSessionSnapshotDto) {
-        if promotedLiveSession, let route = DevicePickerConnectionRoute(vehicleKind: snapshot.identity?.vehicleKind) {
-            selectedRoute = route
-        }
         guard snapshot == rustSessionState.deviceSessionSnapshot() else { return }
         restoreVescDrivetrainIfNeeded(snapshot)
         if let outcome = updateCaptureIdentity() { _ = acceptCaptureWrite(outcome) }
@@ -2586,7 +2571,6 @@ public final class CutoutSessionCore: NSObject {
         self.peripheral = peripheral
         self.advertisement = advertisement
         selectedModel = nil
-        clearPromotedConnection()
         liveOwner = nil
         deviceDetectionSession.reset()
         _ = deviceDetectionSession.observeAdvertisement(name: advertisement.localName.map { Data($0.utf8) })
@@ -2631,7 +2615,6 @@ public final class CutoutSessionCore: NSObject {
         self.peripheral = peripheral
         self.advertisement = advertisement
         selectedModel = nil
-        clearPromotedConnection()
         liveOwner = nil
         deviceDetectionSession.reset()
         _ = deviceDetectionSession.observeAdvertisement(name: advertisement.localName.map { Data($0.utf8) })
@@ -3626,7 +3609,6 @@ extension CutoutSessionCore {
         prepareConnectionAttempt(to: restoredPeripheral)
         advertisement = restoredAdvertisement
         peripheral = restoredPeripheral
-        clearPromotedConnection()
         selectedModel = nil
         isRecordOnly = false
         suppressReconnect = false
@@ -3660,7 +3642,6 @@ extension CutoutSessionCore {
             cancelFailedConnectionAttempt()
             publishConnectionSnapshot()
             advertisement = nil
-            clearPromotedConnection()
             selectedModel = nil
         @unknown default:
             record("central_restore=unknown_peripheral_state")
@@ -4179,7 +4160,13 @@ extension CutoutSessionCore {
                 return
             }
         }
-        guard preferredServiceUuid(for: selectedProtocol, route: selectedRoute) == characteristic.service?.uuid else {
+        let identity = rustSessionState.deviceSessionSnapshot().identity
+        guard
+            preferredServiceUuid(
+                for: identity.map { DeviceDetectionProtocolFamily($0.protocol) },
+                route: DevicePickerConnectionRoute(vehicleKind: identity?.vehicleKind)
+            ) == characteristic.service?.uuid
+        else {
             return
         }
         if existing.service?.uuid != characteristic.service?.uuid {
@@ -4513,7 +4500,7 @@ extension CutoutSessionCore {
     }
 
     private func promoteProtocolDetectionIfResolved(
-        on peripheral: CBPeripheral?,
+        on peripheral: CBPeripheral?
     ) -> ProtocolDetectionResolutionOutcome {
         guard isDetectingProtocol, let peripheral, let token = connectionAttempt?.token else {
             return .pending
@@ -4581,17 +4568,8 @@ extension CutoutSessionCore {
         guard let identity = resolved.identity else { return false }
         let route = DevicePickerConnectionRoute(vehicleKind: identity.vehicleKind)
         let family = DeviceDetectionProtocolFamily(identity.protocol)
-        selectedRoute = route
-        selectedProtocol = family
-        promotedLiveSession = true
-        selectedModel = identity.model.flatMap { model in
-            switch model.lowercased() {
-            case "aero": .aero
-            case "falcon": .falcon
-            default: nil
-            }
-        }
-        if let family { annotateDetection("protocol_detection_resolved=\(family.detectionAnnotation)") }
+        selectedModel = storedProtocolIdentityCandidate?.support.electricUnicycleModel
+        annotateDetection("protocol_detection_resolved=\(family.detectionAnnotation)")
         if let route { annotateDetection("route=\(route.rawValue)") }
         buildOwner(for: peripheral)
         return liveOwner != nil
@@ -4695,7 +4673,6 @@ extension CutoutSessionCore {
         isRecordOnly = true
         clearProtocolDetectionExpiry()
         clearPendingBegodeProbeResponses()
-        clearPromotedConnection()
         selectedModel = nil
         liveOwner = nil
         annotateDetection("protocol_detection_unresolved=\(failure)")

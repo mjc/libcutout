@@ -117,17 +117,11 @@ final class DeviceDetectionSessionTests: XCTestCase {
         let session = DeviceDetectionSession()
         let frame = syntheticVeteranFrameWithModelId43()
 
-        XCTAssertEqual(
-            ProtocolDetectionFinishDecision(resolution: session.resolution),
-            .awaitPassiveEvidence
-        )
+        XCTAssertTrue(session.resolution.awaitsPassiveEvidence)
 
         _ = session.observeNotification(bytes: frame)
 
-        XCTAssertEqual(
-            ProtocolDetectionFinishDecision(resolution: session.resolution),
-            .evaluateResolvedEvidence
-        )
+        XCTAssertFalse(session.resolution.awaitsPassiveEvidence)
     }
 
     func testRustDiscoveryCandidateClassifiesTerminalProbeResults() {
@@ -167,10 +161,7 @@ final class DeviceDetectionSessionTests: XCTestCase {
             .conflicting(disabledReason: "Conflicting identity evidence")
         )
         for terminalResolution in [missing, malformed, conflict] {
-            XCTAssertEqual(
-                ProtocolDetectionFinishDecision(resolution: terminalResolution),
-                .evaluateResolvedEvidence
-            )
+            XCTAssertFalse(terminalResolution.awaitsPassiveEvidence)
         }
     }
 
