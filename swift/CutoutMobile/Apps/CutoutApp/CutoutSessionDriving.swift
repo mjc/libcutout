@@ -7,6 +7,7 @@ import Observation
 protocol CutoutSessionDriving: AnyObject {
     var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)? { get set }
     var rideSessionStateHandle: CutoutSessionStateHandle { get }
+    func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto
     var usesRustSessionCockpitTracking: Bool { get }
     /// The Rust-backed map adapter is optional while persistence is unavailable.
     var rideMapStateHandle: MobileRideMapState? { get }
@@ -100,7 +101,30 @@ protocol CutoutSessionDriving: AnyObject {
     func checkpointRideMap() async throws
 }
 
+extension SessionConnectionPresentation {
+    var linkEvent: MobileLinkEventDto {
+        let stage: MobileLinkStageDto =
+            switch phase {
+            case .starting: .starting
+            case .scanning: .scanning
+            case .bluetoothPermissionDenied: .permissionDenied
+            case .bluetoothUnavailable: .unavailable
+            case .connecting: .connecting
+            case .discoveringServices: .discovering
+            case .subscribing: .subscribing
+            case .live: isRecordOnly ? .capturing : .live
+            case .failed: .failed
+            }
+        return .progress(connection: connection, stage: stage)
+    }
+
+}
+
 extension CutoutSessionDriving {
+    func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
+        rideSessionStateHandle.applyLinkEvent(event: event.linkEvent)
+    }
+
     func beginNearbyScan() {}
 
     func observeBatteryEstimatorProjection(

@@ -145,21 +145,6 @@ enum ConnectionState: Equatable {
         }
     }
 
-    func replacingSelection(with selection: ConnectionSelection) -> Self {
-        switch self {
-        case .picker, .identified:
-            .identified(selection)
-        case .connecting(_, let phase):
-            .connecting(selection, phase: phase)
-        case .retrying(_, let retry):
-            .retrying(selection, retry: retry)
-        case .connected:
-            .connected(selection)
-        case .failed(_, let failure):
-            .failed(selection, failure)
-        }
-    }
-
     var phase: SessionConnectionPhase? {
         switch self {
         case .picker, .identified: nil

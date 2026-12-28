@@ -675,7 +675,6 @@ struct NearbyVehicleScanView: View {
     let scanState: DevicePickerScanState?
     var connectionPhase: SessionConnectionPhase? = nil
     let pair: (DevicePickerRow) -> Void
-    var onStartScan: () -> Void = {}
     var onBack: () -> Void = {}
     var onOpenPermissions: () -> Void = {}
 
@@ -795,9 +794,6 @@ struct NearbyVehicleScanView: View {
         .foregroundStyle(RideHorizonTheme.ink)
         .buttonStyle(.plain)
         .tint(RideHorizonTheme.peach)
-        .onAppear {
-            onStartScan()
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nearby-scan.screen")
     }

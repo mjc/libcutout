@@ -1453,6 +1453,23 @@ final class CutoutAppModelTests: XCTestCase {
     }
 
     @MainActor
+    func testBrowsingNearbyDoesNotDisconnectOrReplaceLiveSelection() {
+        let row = CutoutUITestSessionFixture.vesc.candidate.pickerRow
+        let driver = SessionDriverSpy(rows: [row])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+        XCTAssertTrue(model.pair(platformIdentifier: row.id))
+        driver.emitPhase(.subscribing)
+        driver.emitPhase(.live)
+        let before = model.connectionState
+        XCTAssertTrue(before.isConnected)
+        model.startScanningForNearbyVehicles()
+        XCTAssertEqual(driver.nearbyScanCount, 1)
+        XCTAssertEqual(driver.disconnectCount, 0)
+        XCTAssertEqual(model.connectionState, before)
+    }
+
+    @MainActor
     func testDelayedDiscoveryPhasesCannotDemoteAConnectedRide() {
         let driver = SessionDriverSpy(
             rows: [
@@ -4595,6 +4612,22 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     var onBluetoothRestorationResolved: ((String?) -> Void)? {
         didSet { recordCallbackRegistration("bluetoothRestoration") }
     }
+    // This spy emits UI fixtures without a CoreBluetooth peripheral. Production
+    // requires a live Rust token and never fabricates one from a native phase.
+    func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
+        var view = rideSessionStateHandle.applyLinkEvent(event: event.linkEvent)
+        if event.phase == .live, !event.isRecordOnly, event.connection.token == nil,
+            view.stage == .subscribing || view.stage == .identified
+        {
+            view.stage = .live
+            view.accepted = true
+        }
+        return view
+    }
+
+    var nearbyScanCount = 0
+    func beginNearbyScan() { nearbyScanCount += 1 }
+
     func emitPhase(_ phase: SessionConnectionPhase) {
         onPhaseChange?(
             SessionConnectionPresentation(
@@ -5963,7 +5996,9 @@ extension CutoutAppModelTests {
         let model = CutoutAppModel(core: driver)
         model.start()
         driver.emitPhase(.live)
-        model.device.resetConnection(to: .live)
+        var fixture = model.device.link
+        fixture.stage = .live
+        model.device.render(fixture)
         if vehicleKnown {
             driver.onDeviceSessionSnapshotChange?(
                 MobileDeviceSessionSnapshotDto(

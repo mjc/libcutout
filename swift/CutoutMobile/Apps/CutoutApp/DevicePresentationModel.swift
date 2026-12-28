@@ -31,9 +31,12 @@ final class DevicePresentationModel {
     var protocolIdentityCandidate: DevicePickerDiscoveryCandidate?
 
     init(
+        session: CutoutSessionStateHandle = CutoutSessionStateHandle(),
         selectedDeviceStore: DevicePickerSelectionStore = DevicePickerSelectionStore(),
         restoredSelection: DevicePickerSelectionSnapshot? = nil
     ) {
+        self.session = session
+        link = session.linkView()
         self.selectedDeviceStore = selectedDeviceStore
         let selection = restoredSelection ?? selectedDeviceStore.immediateSelection
         selectionRestored = restoredSelection != nil || !selectedDeviceStore.requiresDatabaseLoad
@@ -97,18 +100,6 @@ final class DevicePresentationModel {
     private func applyRestoredName(_ name: String?, for identity: String) {
         guard let name, vehicleNameCache[identity] == nil else { return }
         vehicleNameCache[identity] = name
-        if let selection = connectionState.selection,
-            selection.platformIdentifier == identity,
-            selection.title == localizedAppText("setup.device")
-        {
-            connectionState = connectionState.replacingSelection(
-                with: ConnectionSelection(
-                    platformIdentifier: identity,
-                    title: name,
-                    route: selection.route,
-                    protocolFamily: selection.protocolFamily
-                ))
-        }
     }
 
     func waitForVehicleNameRestoration() async {
@@ -161,30 +152,73 @@ final class DevicePresentationModel {
     }
 
     var displayState = RideDisplayState()
-    private var pickerPhase = SessionConnectionPhase.starting
-    var phase: SessionConnectionPhase { connectionState.phase ?? pickerPhase }
+    private let session: CutoutSessionStateHandle
+    private(set) var link: MobileLinkViewDto
     var scanState: DevicePickerScanState?
-    private var attempt = ConnectionState.picker
+    // Native labels and framework diagnostics have no authority over the link.
+    private var label: ConnectionSelection?
+    private var diagnostic: SessionConnectionPhase?
+    private var retryLabel: SessionConnectionRetry?
 
-    // Discovery can supply a name or a provisional family. Only the matching
-    // Rust session can classify a verified vehicle, regardless of callback order.
-    var connectionState: ConnectionState {
-        get {
-            guard let selection = attempt.selection,
-                let snapshot = deviceSessionSnapshot, snapshot.connection.readiness == .verified,
-                selection.matches(snapshot.connection.token?.platformIdentifier),
-                let identity = snapshot.identity
-            else { return attempt }
-            let route = DevicePickerConnectionRoute(vehicleKind: identity.vehicleKind)
-            let family = DeviceDetectionProtocolFamily(identity.protocol)
-            guard selection.route != route || selection.protocolFamily != family else { return attempt }
-            return attempt.replacingSelection(
-                with: ConnectionSelection(
-                    platformIdentifier: selection.platformIdentifier, title: selection.title,
-                    route: route, protocolFamily: family))
+    var phase: SessionConnectionPhase {
+        switch link.stage {
+        case .starting, .identified: .starting
+        case .scanning: .scanning
+        case .permissionDenied: .bluetoothPermissionDenied
+        case .unavailable: diagnostic ?? .bluetoothUnavailable(rawState: 0)
+        case .connecting:
+            if case .connecting(let model) = diagnostic { .connecting(model: model) } else { .discoveringServices }
+        case .discovering, .retrying: .discoveringServices
+        case .subscribing: .subscribing
+        case .live, .capturing: .live
+        case .failed: .failed(displayFailure)
         }
-        set { attempt = newValue }
     }
+
+    private var displayFailure: SessionConnectionFailure {
+        if case .failed(let failure) = diagnostic { return failure }
+        return .identificationFailed(.timedOut)
+    }
+
+    var connectionState: ConnectionState {
+        guard let id = link.platformIdentifier else { return .picker }
+        let hint = label?.matches(id) == true ? label : nil
+        let identity = link.session.identity
+        let route = identity.map { DevicePickerConnectionRoute(vehicleKind: $0.vehicleKind) } ?? hint?.route
+        let selection = ConnectionSelection(
+            platformIdentifier: id,
+            title: hint?.title ?? vehicleName(for: id) ?? localizedAppText("setup.device"),
+            route: route,
+            protocolFamily: identity.map { DeviceDetectionProtocolFamily($0.protocol) } ?? hint?.protocolFamily)
+        switch link.stage {
+        case .live: return .connected(selection)
+        case .failed: return .failed(selection, displayFailure)
+        case .retrying:
+            if let retryLabel { return .retrying(selection, retry: retryLabel) }
+            return .connecting(selection, phase: phase)
+        case .connecting, .discovering, .subscribing: return .connecting(selection, phase: phase)
+        case .identified: return .identified(selection)
+        case .starting, .scanning, .permissionDenied, .unavailable, .capturing: return .picker
+        }
+    }
+
+    func render(_ view: MobileLinkViewDto, label: ConnectionSelection? = nil) {
+        if let label { self.label = label }
+        link = view
+        deviceSessionSnapshot = view.session.connection.token == nil ? nil : view.session
+    }
+
+    func refreshLink() { render(session.linkView()) }
+
+    func setAutoPairAllowed(_ allowed: Bool) {
+        _ = session.applyLinkEvent(event: .autoPair(allowed: allowed))
+    }
+
+    func restoreTarget(_ identifier: String) {
+        let view = session.applyLinkEvent(event: .identify(identifier: identifier))
+        if view.accepted { render(view) }
+    }
+
     var faultHistoryReadback: FaultHistoryReadback?
     var bmsSnapshot: BmsSnapshot?
     var phoneLocationReadback = PhoneLocationReadback(
@@ -241,16 +275,13 @@ final class DevicePresentationModel {
         _ candidate: DevicePickerDiscoveryCandidate?,
         allowsRidePresentation: Bool
     ) -> Bool {
-        if let candidate, let selected = connectionState.selection,
-            !selected.matches(candidate.platformIdentifier)
-        {
-            return false
+        guard allowsRidePresentation, let selection = Self.connectionSelection(from: candidate) else {
+            protocolIdentityCandidate = candidate
+            return true
         }
+        let view = session.applyLinkEvent(event: .identify(identifier: selection.platformIdentifier))
+        guard view.accepted, let candidate else { return false }
         protocolIdentityCandidate = candidate
-        guard allowsRidePresentation, let candidate else { return true }
-
-        guard let selection = Self.connectionSelection(from: candidate) else { return true }
-
         if let displayName = Self.meaningfulDeviceName(
             candidate.displayName,
             identity: candidate.platformIdentifier
@@ -264,7 +295,7 @@ final class DevicePresentationModel {
             route: selection.route,
             protocolFamily: selection.protocolFamily
         )
-        connectionState = connectionState.replacingSelection(with: resolvedSelection)
+        render(view, label: resolvedSelection)
         return true
     }
 
@@ -284,96 +315,29 @@ final class DevicePresentationModel {
         )
     }
 
-    func resetConnection(to phase: SessionConnectionPhase) {
-        connectionState = .picker
-        pickerPhase = phase
+    func clearSelection() {
+        label = nil
+        diagnostic = nil
+        retryLabel = nil
         protocolIdentityCandidate = nil
-        deviceSessionSnapshot = nil
         settings = nil
+        render(session.applyLinkEvent(event: .clear))
     }
 
-    enum PhaseEffect {
-        case ignored, applied, disconnectUnidentified
-    }
-
-    /// A phase describes transport progress for one Rust attempt. A verified live
-    /// callback is sufficient even if the main actor never saw the subscription.
-    func receive(
-        _ event: SessionConnectionPresentation, current: MobileDeviceSessionSnapshotDto,
-        allowsRestoration: Bool
-    ) -> PhaseEffect {
-        let connection = current.connection
-        guard event.connection.generation == connection.generation,
-            event.connection.token == connection.token
-        else { return .ignored }
-        let selection = connectionState.selection
-        if let token = connection.token, let selection,
-            !selection.matches(token.platformIdentifier),
-            event.phase.supportsLiveActivity
-        {
-            return .ignored
+    func present(_ view: MobileLinkViewDto, diagnostic: SessionConnectionPhase) {
+        self.diagnostic = diagnostic
+        render(view)
+        if case .failed = diagnostic {
+            scanState = .failed(diagnostic.displayText, rows: scanState?.rows ?? [])
         }
-
-        switch event.phase {
-        case .starting, .scanning:
-            switch connectionState {
-            case .picker: pickerPhase = event.phase
-            case .failed: return .applied
-            default: return .ignored
-            }
-        case .bluetoothUnavailable, .bluetoothPermissionDenied:
-            resetConnection(to: event.phase)
-        case .failed(let failure):
-            guard let selection else { return .ignored }
-            connectionState = .failed(selection, failure)
-            scanState = .failed(event.phase.displayText, rows: scanState?.rows ?? [])
-        case .connecting, .discoveringServices, .subscribing:
-            if case .failed = connectionState { return .ignored }
-            if connectionState.isConnected, connection.readiness == .verified { return .ignored }
-            if let selection {
-                connectionState = .connecting(selection, phase: event.phase)
-            } else {
-                guard allowsRestoration else { return .ignored }
-                pickerPhase = event.phase
-            }
-        case .live:
-            if case .failed = connectionState { return .ignored }
-            if event.isRecordOnly {
-                guard let selection else {
-                    resetConnection(to: .live)
-                    return .applied
-                }
-                connectionState = .failed(selection, .identificationFailed(.timedOut))
-                return .disconnectUnidentified
-            }
-            if let token = connection.token {
-                guard connection.readiness == .verified, current.identity != nil else { return .ignored }
-                guard selection != nil || allowsRestoration else { return .ignored }
-                connectionState = .connected(
-                    selection
-                        ?? ConnectionSelection(
-                            platformIdentifier: token.platformIdentifier,
-                            title: persistedVehicleName(for: token.platformIdentifier)
-                                ?? localizedAppText("setup.device"),
-                            route: nil))
-            } else {
-                // Offline fixture transports have no Rust attempt token.
-                switch connectionState {
-                case .connecting(let selected, .subscribing), .identified(let selected):
-                    connectionState = .connected(selected)
-                default: return .ignored
-                }
-            }
-        }
-        deviceSessionSnapshot = current
-        return .applied
+        if view.stage != .live { settings = nil }
     }
 
     func scheduleRetry(_ retry: SessionConnectionRetry) {
-        guard let selection = connectionState.selection,
-            selection.matches(retry.platformIdentifier)
-        else { return }
-        connectionState = .retrying(selection, retry: retry)
+        let view = session.applyLinkEvent(event: .retry(identifier: retry.platformIdentifier))
+        guard view.accepted else { return }
+        retryLabel = retry
+        render(view)
         settings = nil
     }
 
@@ -385,7 +349,6 @@ final class DevicePresentationModel {
     ) -> DevicePairOutcome {
         let rows = scanState?.rows ?? []
         guard let selectedRow = rows.first(where: { $0.id == platformIdentifier }) else {
-            pickerPhase = .scanning
             scanState = .failed(
                 localizedAppText("picker.error.device_no_longer_available"),
                 rows: rows
@@ -430,30 +393,32 @@ final class DevicePresentationModel {
         selection: ConnectionSelection, mayRetryCurrentSelection: Bool,
         persistAcceptedSelection: Bool, saved: Bool, performConnect: () -> Bool
     ) -> Admission {
-        switch connectionState {
-        case .connecting, .retrying, .connected:
-            let isSameSelection = selection.matches(connectionState.selection?.platformIdentifier)
-            guard !isSameSelection || mayRetryCurrentSelection else { return .ignored }
-        case .picker, .identified, .failed:
-            break
-        }
-
+        let view = session.applyLinkEvent(
+            event: .select(
+                identifier: selection.platformIdentifier, allowRepeat: mayRetryCurrentSelection))
+        guard view.accepted else { return .ignored }
+        diagnostic = nil
+        retryLabel = nil
+        render(view, label: selection)
         settings = nil
         protocolIdentityCandidate = nil
         deviceSessionSnapshot = nil
         if case .failed = scanState?.status {
             scanState = DevicePickerScanState(status: .scanning, rows: scanState?.rows ?? [])
         }
-        connectionState = .connecting(selection, phase: .discoveringServices)
 
         guard performConnect() else {
             let failure = SessionConnectionFailure.connectFailed(
                 localizedAppText("picker.error.device_no_longer_available")
             )
             if saved {
-                connectionState = .failed(selection, failure)
+                present(
+                    session.applyLinkEvent(
+                        event: .progress(
+                            connection: session.connectionAttemptSnapshot(), stage: .failed)),
+                    diagnostic: .failed(failure))
             } else {
-                resetConnection(to: .scanning)
+                clearSelection()
             }
             scanState = .failed(
                 localizedAppText("picker.error.device_no_longer_available"),

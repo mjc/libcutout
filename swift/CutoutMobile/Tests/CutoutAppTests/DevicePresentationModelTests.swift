@@ -7,12 +7,9 @@ import XCTest
 
 final class DevicePresentationModelTests: XCTestCase {
     @MainActor
-    func testVerifiedRefloatRouteSurvivesLateRoutelessDiscovery() throws {
-        let model = DevicePresentationModel()
+    func testVerifiedVescSessionSurvivesLateDiscoveryAndStaleProgress() throws {
         let state = CutoutSessionStateHandle()
-        var connection = state.beginConnectionAttempt(
-            platformIdentifier: "ABCDEF12-2222-3333-4444-555555555555", nowMs: 1)
-        connection.readiness = .verified
+        let model = DevicePresentationModel(session: state)
         let selection = ConnectionSelection(
             platformIdentifier: "abcdef12-2222-3333-4444-555555555555", title: "Space Cadet", route: nil,
             protocolFamily: .vesc)
@@ -20,24 +17,29 @@ final class DevicePresentationModelTests: XCTestCase {
             model.beginSavedVehicleConnection(
                 selection: selection, mayRetryCurrentSelection: false, persistAcceptedSelection: false
             ) { true })
-        let current = MobileDeviceSessionSnapshotDto(
-            connection: connection,
-            identity: MobileDeviceIdentityDto(
-                protocol: .vesc, vehicleKind: .onewheel, classificationProvenance: .protocol,
-                classificationRequirement: .resolved, vescApplication: .refloat, vescApplicationQuery: .resolved,
-                model: nil))
-        // A verified callback may be delivered before a queued subscription update.
-        func deliver(_ phase: SessionConnectionPhase, using snapshot: ConnectionSnapshot) {
-            _ = model.receive(
-                SessionConnectionPresentation(phase: phase, isRecordOnly: false, connection: snapshot),
-                current: current, allowsRestoration: false)
+        let token = try XCTUnwrap(
+            state.beginConnectionAttempt(
+                platformIdentifier: selection.platformIdentifier.uppercased(), nowMs: 1
+            ).token)
+        _ = state.connectionLinkEstablished(token: token)
+        _ = state.observeConnectionNotification(
+            token: token,
+            bytes: Data([
+                2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0, 38, 208, 3,
+            ]))
+        let admitted = state.advanceConnectionDetection(token: token, event: .evidence, nowMs: 2)
+        XCTAssertEqual(admitted.action, .verified)
+        let connection = admitted.session.connection
+        func deliver(_ stage: MobileLinkStageDto, using snapshot: ConnectionSnapshot) {
+            let view = state.applyLinkEvent(event: .progress(connection: snapshot, stage: stage))
+            if view.accepted { model.render(view) }
         }
         deliver(.live, using: connection)
         XCTAssertTrue(model.connectionState.isConnected)
         deliver(.subscribing, using: connection)
         var retired = connection
         retired.generation += 1
-        deliver(.failed(.connectFailed("old attempt")), using: retired)
+        deliver(.failed, using: retired)
         let candidate = DevicePickerDiscoveryCandidate(
             platformIdentifier: "ABCDEF12-2222-3333-4444-555555555555", displayName: "VESC BLE UART",
             productCategory: "VESC",
@@ -46,10 +48,13 @@ final class DevicePresentationModelTests: XCTestCase {
             symbolName: "circle", protocolFamily: .vesc)
         XCTAssertTrue(model.applyProtocolIdentityCandidate(candidate, allowsRidePresentation: true))
         XCTAssertEqual(model.selectedRideTitle, "Space Cadet")
-        XCTAssertEqual(model.selectedConnectionRoute, .onewheel)
+        XCTAssertEqual(model.selectedProtocolFamily, .vesc)
         XCTAssertEqual(model.phase, .live)
-        XCTAssertEqual(model.connectionState.navigationIntent(isRecordOnlyCapture: false), .openRide(.onewheel))
-        model.resetConnection(to: .scanning)
+        XCTAssertEqual(
+            model.connectionState.navigationIntent(isRecordOnlyCapture: false), .openRide(model.selectedConnectionRoute)
+        )
+        _ = state.disconnectConnectionAttempt()
+        model.clearSelection()
         deliver(.live, using: connection)
         XCTAssertEqual(model.connectionState, .picker)
         XCTAssertNil(model.deviceSessionSnapshot)
@@ -61,7 +66,7 @@ final class DevicePresentationModelTests: XCTestCase {
         let state = CutoutSessionStateHandle()
         let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "controller", nowMs: 1).token)
         let connection = state.connectionAttemptSnapshot()
-        model.connectionState = .connected(
+        model.renderFixture(
             ConnectionSelection(platformIdentifier: "controller", title: "Controller", route: nil))
 
         for kind in userSelectableVehicleKinds() {
@@ -102,9 +107,9 @@ final class DevicePresentationModelTests: XCTestCase {
                 protocol: .vesc, vehicleKind: .eskate, classificationProvenance: .userProvided,
                 classificationRequirement: .resolved, vescApplication: .absent,
                 vescApplicationQuery: .resolved, model: nil))
-        model.connectionState = .connecting(try XCTUnwrap(model.connectionState.selection), phase: .subscribing)
+        model.renderFixture(try XCTUnwrap(model.connectionState.selection), stage: .subscribing)
         XCTAssertNil(model.editableVehicleKindToken)
-        model.connectionState = .connected(
+        model.renderFixture(
             ConnectionSelection(platformIdentifier: "controller", title: "Controller", route: nil))
         XCTAssertEqual(model.editableVehicleKindToken, token)
         model.deviceSessionSnapshot = nil
@@ -115,7 +120,7 @@ final class DevicePresentationModelTests: XCTestCase {
     func testVescPresentationUsesCanonicalIdentityRatherThanAdvertisementTitle() throws {
         let model = DevicePresentationModel()
         model.displayState = RideDisplayState()
-        model.connectionState = .connected(
+        model.renderFixture(
             ConnectionSelection(
                 platformIdentifier: "same-device", title: "Floatwheel skateboard bike", route: nil,
                 protocolFamily: .vesc))
@@ -368,7 +373,7 @@ final class DevicePresentationModelTests: XCTestCase {
             title: "Little FOCer BT",
             route: .electricUnicycle
         )
-        model.connectionState = .connected(selection)
+        model.renderFixture(selection)
         let candidate = DevicePickerDiscoveryCandidate(
             platformIdentifier: "vesc-1",
             displayName: "VESC stream",
@@ -395,7 +400,7 @@ final class DevicePresentationModelTests: XCTestCase {
             title: "Selected wheel",
             route: .electricUnicycle
         )
-        model.connectionState = .connected(selection)
+        model.renderFixture(selection)
         let candidate = DevicePickerDiscoveryCandidate(
             platformIdentifier: "wheel-1",
             displayName: "Other wheel",
@@ -421,7 +426,7 @@ final class DevicePresentationModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = DevicePickerSelectionStore(defaults: defaults)
         let model = DevicePresentationModel(selectedDeviceStore: store)
-        model.connectionState = .connected(
+        model.renderFixture(
             ConnectionSelection(
                 platformIdentifier: "current-wheel",
                 title: "Current wheel",
@@ -496,5 +501,16 @@ final class DevicePresentationModelTests: XCTestCase {
         XCTAssertEqual(selection.platformIdentifier, "fiido-1")
         XCTAssertEqual(selection.protocolFamily, .catalog)
         XCTAssertNil(selection.route)
+    }
+}
+
+@MainActor
+extension DevicePresentationModel {
+    fileprivate func renderFixture(_ selection: ConnectionSelection, stage: MobileLinkStageDto = .live) {
+        restoreTarget(selection.platformIdentifier)
+        var view = link
+        view.platformIdentifier = selection.platformIdentifier
+        view.stage = stage
+        render(view, label: selection)
     }
 }

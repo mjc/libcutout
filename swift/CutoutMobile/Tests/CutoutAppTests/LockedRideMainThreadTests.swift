@@ -388,9 +388,7 @@ final class LockedRideMainThreadTests: XCTestCase {
         try await fixture.holdWrite()
         model.restoreVehicleName(for: first)
         try await Task.sleep(for: .milliseconds(50))
-        model.connectionState = .identified(
-            ConnectionSelection(
-                platformIdentifier: latest, title: localizedAppText("setup.device"), route: .electricUnicycle))
+        model.restoreTarget(latest)
         model.restoreVehicleName(for: latest)
         XCTAssertFalse(fixture.unlocked.withLock { $0 })
         fixture.release.signal()

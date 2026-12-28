@@ -300,6 +300,11 @@ struct ContentView: View {
         }
     }
 
+    private func findAnotherVehicle() {
+        model.startScanningForNearbyVehicles()
+        pushRoute(.nearbyScan)
+    }
+
     private func pair(_ row: DevicePickerRow) {
         guard row.isSupported || row.isProbeRecommended else { return }
 
@@ -976,9 +981,7 @@ struct ContentView: View {
                 onRemove: { id in
                     model.removeGarageVehicle(platformIdentifier: id)
                 },
-                onFindAnotherVehicle: {
-                    pushRoute(.nearbyScan)
-                },
+                onFindAnotherVehicle: findAnotherVehicle,
                 startDemo: startDemo,
                 onEditVehicle: { id in
                     pushRoute(.garageVehicle(platformIdentifier: id))
@@ -1038,7 +1041,6 @@ struct ContentView: View {
                 scanState: model.device.scanState,
                 connectionPhase: model.device.phase,
                 pair: pair,
-                onStartScan: { model.startScanningForNearbyVehicles() },
                 onBack: { closeNestedDestination() },
                 onOpenPermissions: { pushRoute(.permissions) }
             )
@@ -1072,7 +1074,7 @@ struct ContentView: View {
                     model.setAutoConnectEnabled(enabled)
                 },
                 onOpenGarage: { pushRoute(.garage) },
-                onFindAnotherVehicle: { pushRoute(.nearbyScan) },
+                onFindAnotherVehicle: findAnotherVehicle,
                 onOpenLastRide: { rideID in
                     pushRoute(.rideMapDetail(rideID: rideID))
                 },
