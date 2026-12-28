@@ -69,7 +69,8 @@ class PevSession(
             return
         }
         onDetectionAction(outcome.action, outcome.session)
-        if (publishAfter) publish()
+        if (publishAfter && outcome.action != MobileDetectionActionDto.IGNORED &&
+            outcome.action != MobileDetectionActionDto.RETRY) publish()
     }
 
     var writeLimit: UShort = 20U

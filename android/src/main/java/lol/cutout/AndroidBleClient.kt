@@ -55,6 +55,8 @@ import uniffi.cutout_mobile_ffi.MobileConnectionRetryDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileDetectionActionDto
 import uniffi.cutout_mobile_ffi.MobileDetectionEventDto
+import uniffi.cutout_mobile_ffi.MobileLinkEventDto
+import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileDeviceActionIdDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
@@ -489,7 +491,7 @@ class AndroidBleClient(
     private fun startConnection(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto, recordOnly: Boolean = false) {
         cancelBatteryEstimatorObservationsOnOwner()
         batteryEstimatorPreferenceRevision += 1
-        view = view.copy(phase = NativePhase.CONNECTING, telemetry = null, vescMotorConfiguration = null, batterySetup = null,
+        view = view.copy(telemetry = null, vescMotorConfiguration = null, batterySetup = null,
             batteryEstimatorPreferences = null, settings = null, bms = null,
             session = state.deviceSessionSnapshot(), problem = false, notificationCount = 0UL)
         val next = Connection(token, device, recordOnly)
@@ -1035,6 +1037,7 @@ class AndroidBleClient(
                 return@after
             }
             val owned = view.copy(
+                phase = if (stateOwner.isInitialized()) state.linkView().stage.nativePhase() else view.phase,
                 phoneDrive = connection?.takeIf {
                     it.token == view.session?.connection?.token && it.acceptsDrive()
                 }?.let { state.phoneDriveSnapshot() },
@@ -1212,7 +1215,6 @@ class AndroidBleClient(
                         diagnostics.linkUp(token, session.writeLimit.toInt())
                         captureLinkUp = diagnostics.hasWriter(token)
                     }
-                    view = view.copy(phase = NativePhase.DISCOVERING)
                     queue.enqueue(GattOperationQueue.Operation("mtu", {
                         if (gatt.requestMtu(517)) NativeStart.PENDING else NativeStart.COMPLETE
                     }))
@@ -1245,7 +1247,9 @@ class AndroidBleClient(
                 if (diagnostics.hasWriter(token)) {
                     inventory.forEach { diagnostics.recordFingerprint(token, it) }
                 }
-                view = view.copy(phase = NativePhase.IDENTIFYING)
+                state.applyLinkEvent(MobileLinkEventDto.Progress(
+                    state.connectionAttemptSnapshot(), MobileLinkStageDto.SUBSCRIBING,
+                ))
                 val discoveryChannels = mobileDiscoverySubscriptionChannels(inventory)
                 hasDiscoverySubscriptions = discoveryChannels.isNotEmpty()
                 discoveryChannels.forEach { subscribe(it) }
@@ -1482,7 +1486,7 @@ class AndroidBleClient(
                 MobileDetectionActionDto.RETRY -> retryIdentification()
                 MobileDetectionActionDto.RECORD_ONLY -> {
                     if (snapshot.connection.transport == MobileConnectionTransportStateDto.CONNECTED) {
-                        session.publish()
+                        Unit
                     } else {
                         state.disconnectConnectionAttempt()
                         retire(invalidate = false)
@@ -1701,4 +1705,18 @@ class AndroidBleClient(
         private val secureRandom = SecureRandom()
         private val VESC_NOTIFY: UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
     }
+}
+
+private fun MobileLinkStageDto.nativePhase(): NativePhase = when (this) {
+    MobileLinkStageDto.CONNECTING, MobileLinkStageDto.RETRYING -> NativePhase.CONNECTING
+    MobileLinkStageDto.DISCOVERING -> NativePhase.DISCOVERING
+    MobileLinkStageDto.IDENTIFIED,
+    MobileLinkStageDto.SUBSCRIBING,
+    MobileLinkStageDto.LIVE -> NativePhase.IDENTIFYING
+    MobileLinkStageDto.STARTING,
+    MobileLinkStageDto.SCANNING,
+    MobileLinkStageDto.PERMISSION_DENIED,
+    MobileLinkStageDto.UNAVAILABLE,
+    MobileLinkStageDto.FAILED,
+    MobileLinkStageDto.CAPTURING -> NativePhase.IDLE
 }
