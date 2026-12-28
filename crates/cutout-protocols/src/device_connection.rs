@@ -2561,6 +2561,53 @@ mod tests {
     }
 
     #[test]
+    fn refloat_info_refresh_preserves_classification_until_the_package_changes() {
+        let mut owner = DeviceConnectionSession::default();
+        let token = begin(&mut owner, "VESC BLE UART");
+        identify_vesc(&mut owner, &token);
+        let mut payload = [0_u8; 60];
+        payload[..3].copy_from_slice(&[101, 0, 2]);
+        payload[4..11].copy_from_slice(b"Refloat");
+        payload[24..27].copy_from_slice(&[1, 3, 2]);
+        payload[27..32].copy_from_slice(b"beta1");
+        payload[51..55].copy_from_slice(&10_000_u32.to_be_bytes());
+        let mut observe = |payload: &[u8], milliseconds| {
+            let mut frame = arrayvec::ArrayVec::new();
+            crate::refloat_codec::encode_custom_app_frame(payload, &mut frame).unwrap();
+            for chunk in frame.chunks(20) {
+                let input = SessionInputDto::Notification {
+                    service: Some(crate::NORDIC_UART_SERVICE_CHANNEL.as_bytes()),
+                    channel: crate::VESC_NOTIFY_CHANNEL.as_bytes(),
+                    bytes: chunk.to_vec(),
+                    monotonic_ms: cutout_core::MonotonicMillisDto { milliseconds },
+                };
+                let _ = owner.ingest(&token, &input).unwrap();
+            }
+            owner.snapshot().identity.unwrap()
+        };
+        let initial = observe(&payload, 2);
+        assert_eq!(
+            initial.vesc_application,
+            Some(crate::VescApplicationDiscovery::Refloat)
+        );
+        // Refloat cmd_info reports GNSS once the controller has received its first update.
+        payload[58] |= 4;
+        let refreshed = observe(&payload, 3);
+        assert_eq!(refreshed.vesc_application, initial.vesc_application);
+        assert_eq!(refreshed.vehicle_kind(), cutout_core::VehicleKind::Onewheel);
+        payload[3] = 1; // Echoed request flags.
+        assert_eq!(
+            observe(&payload, 4).vesc_application,
+            initial.vesc_application
+        );
+        payload[47] ^= 1; // Different package build.
+        assert_eq!(
+            observe(&payload, 5).vesc_application,
+            Some(crate::VescApplicationDiscovery::Pending)
+        );
+    }
+
+    #[test]
     fn fragmented_vesc_verification_does_not_swallow_the_next_refloat_info() {
         let mut owner = DeviceConnectionSession::default();
         let token = begin(&mut owner, "VESC");

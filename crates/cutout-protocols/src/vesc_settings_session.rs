@@ -1136,10 +1136,14 @@ fn identity_changed(previous: &VescSettingsEvidence, current: &VescSettingsEvide
         || previous
             .controller_id
             .is_some_and(|value| current.controller_id != Some(value))
-        || previous
-            .package
-            .as_ref()
-            .is_some_and(|value| current.package.as_ref() != Some(value))
+        // INFO echoes request flags and reports live capabilities such as GNSS.
+        // Use the same installed-package identity as the Refloat decoder.
+        || previous.package.as_ref().is_some_and(|installed| {
+            current
+                .package
+                .as_ref()
+                .is_none_or(|incoming| !installed.same_package_identity(incoming))
+        })
 }
 
 fn supported_firmware_facts(evidence: &VescSettingsEvidence) -> bool {
