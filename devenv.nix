@@ -194,6 +194,11 @@ in
     enable = true;
     # Keep pinned third-party sources comparable with their upstream release.
     config.settings.excludes = [ "vendor/**" ];
+    # Override the default ["-i"] without list concatenation so multi-file runs parallelize.
+    config.settings.formatter.swift-format.options = lib.mkForce [
+      "-i"
+      "-p"
+    ];
     config.programs = {
       nixfmt.enable = true;
       rustfmt = {
@@ -207,7 +212,22 @@ in
     };
   };
 
-  git-hooks.hooks.treefmt.enable = config.treefmt.enable;
+  # treefmt caches per file without tracking .swift-format; clear cache after config edits.
+  # Keep project:quality-gate on `treefmt --ci` for uncached exhaustive checks.
+  git-hooks.hooks.treefmt = {
+    enable = config.treefmt.enable;
+    require_serial = true;
+    types_or = [
+      "rust"
+      "swift"
+      "nix"
+    ];
+    excludes = [ "^vendor/" ];
+    settings = {
+      fail-on-change = true;
+      no-cache = false;
+    };
+  };
 
   # Formatting belongs to the explicit project tasks and commits—not every
   # interactive shell or Codex command.
