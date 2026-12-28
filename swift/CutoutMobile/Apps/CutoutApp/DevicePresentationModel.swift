@@ -107,13 +107,8 @@ final class DevicePresentationModel {
     }
 
     var deviceSessionSnapshot: MobileDeviceSessionSnapshotDto? {
-        didSet {
-            if oldValue?.connection.token != deviceSessionSnapshot?.connection.token {
-                vescMotorConfiguration = nil
-                vescMotorConfigurationToken = nil
-                vescMotorConfigurationRevision = nil
-            }
-        }
+        let snapshot = link.session
+        return snapshot.connection.token != nil || snapshot.identity != nil ? snapshot : nil
     }
     private(set) var vescMotorConfiguration: MobileVescMotorConfigurationDto?
     private var vescMotorConfigurationToken: ConnectionAttemptToken?
@@ -183,7 +178,10 @@ final class DevicePresentationModel {
     var connectionState: ConnectionState {
         guard let id = link.platformIdentifier else { return .picker }
         let hint = label?.matches(id) == true ? label : nil
-        let identity = link.session.identity
+        let identity =
+            link.session.connection.token.map { token in
+                id.caseInsensitiveCompare(token.platformIdentifier) == .orderedSame ? link.session.identity : nil
+            } ?? nil
         let route = identity.map { DevicePickerConnectionRoute(vehicleKind: $0.vehicleKind) } ?? hint?.route
         let selection = ConnectionSelection(
             platformIdentifier: id,
@@ -204,8 +202,10 @@ final class DevicePresentationModel {
 
     func render(_ view: MobileLinkViewDto, label: ConnectionSelection? = nil) {
         if let label { self.label = label }
+        if link.session.connection.token != view.session.connection.token {
+            clearVescMotorConfiguration()
+        }
         link = view
-        deviceSessionSnapshot = view.session.connection.token == nil ? nil : view.session
     }
 
     func refreshLink() { render(session.linkView()) }
@@ -402,7 +402,6 @@ final class DevicePresentationModel {
         render(view, label: selection)
         settings = nil
         protocolIdentityCandidate = nil
-        deviceSessionSnapshot = nil
         if case .failed = scanState?.status {
             scanState = DevicePickerScanState(status: .scanning, rows: scanState?.rows ?? [])
         }

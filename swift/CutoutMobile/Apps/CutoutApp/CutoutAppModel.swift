@@ -478,7 +478,7 @@ final class CutoutAppModel {
 
     func selectVehicleKind(_ kind: VehicleKind, token: ConnectionAttemptToken) async throws {
         _ = try await activeCore.selectVehicleKind(kind, token: token)
-        device.deviceSessionSnapshot = activeCore.rideSessionStateHandle.deviceSessionSnapshot()
+        device.render(activeCore.rideSessionStateHandle.linkView())
         refreshRideDisplayPreferencesForActiveDevice()
     }
 
@@ -991,9 +991,9 @@ final class CutoutAppModel {
                 self.watch?.publish()
             #endif
         }
-        driver.onDeviceSessionSnapshotChange = { [weak self, weak driver] snapshot in
+        driver.onDeviceSessionSnapshotChange = { [weak self, weak driver] _ in
             guard let self, let driver, self.demoDriver === driver else { return }
-            self.device.deviceSessionSnapshot = snapshot
+            self.device.render(driver.rideSessionStateHandle.linkView())
             self.phoneDrive.refresh()
         }
         driver.onSettingsChange = { [weak self, weak driver] snapshot in
@@ -1061,7 +1061,6 @@ final class CutoutAppModel {
             resetBatteryEstimatorState()
             device.refreshLink()
             device.protocolIdentityCandidate = core.protocolIdentityCandidate
-            device.deviceSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
             device.settings = nil
             device.bmsSnapshot = nil
             device.faultHistoryReadback = nil
@@ -2146,8 +2145,7 @@ final class CutoutAppModel {
             restoredSelection: restoredDeviceSelection)
         phoneDrive = PhoneDriveModel(core: proxy)
         device.protocolIdentityCandidate = core.protocolIdentityCandidate
-        let initialSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
-        device.deviceSessionSnapshot = initialSessionSnapshot
+        let initialSessionSnapshot = device.link.session
         let initialVehicleKind = Self.preferenceLookupVehicleKind(
             sessionSnapshot: initialSessionSnapshot,
             connectionRoute: device.selectedConnectionRoute
@@ -2312,12 +2310,10 @@ final class CutoutAppModel {
                 },
                 deviceSession: { [weak self] snapshot in
                     guard let self, !self.isDemoActive else { return }
-                    let view = self.core.rideSessionStateHandle.linkView()
-                    guard view.session.connection.token == snapshot.connection.token,
-                        view.session.connection.generation == snapshot.connection.generation
-                    else { return }
+                    var view = self.core.rideSessionStateHandle.linkView()
+                    guard view.session.connection == snapshot.connection else { return }
+                    view.session = snapshot
                     self.device.render(view)
-                    self.device.deviceSessionSnapshot = snapshot
                     self.refreshVescMotorConfiguration(for: snapshot)
                     self.restoreBatterySetupIfNeeded(snapshot)
                     if self.batterySetupRestoreTask == nil,

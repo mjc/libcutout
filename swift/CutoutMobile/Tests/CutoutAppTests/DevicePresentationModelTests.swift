@@ -70,12 +70,13 @@ final class DevicePresentationModelTests: XCTestCase {
             ConnectionSelection(platformIdentifier: "controller", title: "Controller", route: nil))
 
         for kind in userSelectableVehicleKinds() {
-            model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
-                connection: connection,
-                identity: MobileDeviceIdentityDto(
-                    protocol: .vesc, vehicleKind: kind, classificationProvenance: .userProvided,
-                    classificationRequirement: .resolved, vescApplication: .absent,
-                    vescApplicationQuery: .resolved, model: nil))
+            model.renderSessionFixture(
+                MobileDeviceSessionSnapshotDto(
+                    connection: connection,
+                    identity: MobileDeviceIdentityDto(
+                        protocol: .vesc, vehicleKind: kind, classificationProvenance: .userProvided,
+                        classificationRequirement: .resolved, vescApplication: .absent,
+                        vescApplicationQuery: .resolved, model: nil)))
             XCTAssertEqual(model.editableVehicleKindToken, token, "Saved \(kind) must remain editable from Tune")
         }
 
@@ -92,27 +93,29 @@ final class DevicePresentationModelTests: XCTestCase {
                 (.begodeGotway, .protocol, .resolved, .absent),
             ]
         for (protocolFamily, provenance, requirement, application) in excluded {
-            model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
-                connection: connection,
-                identity: MobileDeviceIdentityDto(
-                    protocol: protocolFamily, vehicleKind: .onewheel, classificationProvenance: provenance,
-                    classificationRequirement: requirement, vescApplication: application,
-                    vescApplicationQuery: .resolved, model: nil))
+            model.renderSessionFixture(
+                MobileDeviceSessionSnapshotDto(
+                    connection: connection,
+                    identity: MobileDeviceIdentityDto(
+                        protocol: protocolFamily, vehicleKind: .onewheel, classificationProvenance: provenance,
+                        classificationRequirement: requirement, vescApplication: application,
+                        vescApplicationQuery: .resolved, model: nil)))
             XCTAssertNil(model.editableVehicleKindToken)
         }
 
-        model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
-            connection: connection,
-            identity: MobileDeviceIdentityDto(
-                protocol: .vesc, vehicleKind: .eskate, classificationProvenance: .userProvided,
-                classificationRequirement: .resolved, vescApplication: .absent,
-                vescApplicationQuery: .resolved, model: nil))
+        model.renderSessionFixture(
+            MobileDeviceSessionSnapshotDto(
+                connection: connection,
+                identity: MobileDeviceIdentityDto(
+                    protocol: .vesc, vehicleKind: .eskate, classificationProvenance: .userProvided,
+                    classificationRequirement: .resolved, vescApplication: .absent,
+                    vescApplicationQuery: .resolved, model: nil)))
         model.renderFixture(try XCTUnwrap(model.connectionState.selection), stage: .subscribing)
         XCTAssertNil(model.editableVehicleKindToken)
         model.renderFixture(
             ConnectionSelection(platformIdentifier: "controller", title: "Controller", route: nil))
         XCTAssertEqual(model.editableVehicleKindToken, token)
-        model.deviceSessionSnapshot = nil
+        model.renderSessionFixture(nil)
         XCTAssertNil(model.editableVehicleKindToken)
     }
 
@@ -127,19 +130,20 @@ final class DevicePresentationModelTests: XCTestCase {
         let state = CutoutSessionStateHandle()
         let connection = state.connectionAttemptSnapshot()
         for kind in userSelectableVehicleKinds() {
-            model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
-                connection: connection,
-                identity: MobileDeviceIdentityDto(
-                    protocol: .vesc, vehicleKind: kind, classificationProvenance: .userProvided,
-                    classificationRequirement: .resolved, vescApplication: .absent, vescApplicationQuery: .resolved,
-                    model: nil))
+            model.renderSessionFixture(
+                MobileDeviceSessionSnapshotDto(
+                    connection: connection,
+                    identity: MobileDeviceIdentityDto(
+                        protocol: .vesc, vehicleKind: kind, classificationProvenance: .userProvided,
+                        classificationRequirement: .resolved, vescApplication: .absent, vescApplicationQuery: .resolved,
+                        model: nil)))
             let ride = try XCTUnwrap(model.vescRideSnapshot)
             XCTAssertEqual(ride.vehicleKind, kind)
             XCTAssertEqual(ride.application, .absent)
             XCTAssertNil(ride.boardSpeed)
             XCTAssertNil(ride.footpad)
         }
-        model.deviceSessionSnapshot = nil
+        model.renderSessionFixture(nil)
         XCTAssertNil(model.vescRideSnapshot)
     }
 
@@ -152,9 +156,10 @@ final class DevicePresentationModelTests: XCTestCase {
             protocol: .vesc, vehicleKind: .eskate, classificationProvenance: .protocol,
             classificationRequirement: .resolved, vescApplication: .absent,
             vescApplicationQuery: .resolved, model: nil)
-        model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
-            connection: state.connectionAttemptSnapshot(), identity: identity,
-            vescMotorConfigurationRevision: 1)
+        model.renderSessionFixture(
+            MobileDeviceSessionSnapshotDto(
+                connection: state.connectionAttemptSnapshot(), identity: identity,
+                vescMotorConfigurationRevision: 1))
         let configuration = MobileVescMotorConfigurationDto(
             batteryType: .liIon, seriesCells: 20, configuredCapacityMah: 10_500,
             nominalPackVoltageMv: 74_000, ratedPackEnergyWh: 777,
@@ -164,17 +169,19 @@ final class DevicePresentationModelTests: XCTestCase {
         model.applyVescMotorConfiguration(configuration, token: token, revision: 1)
         XCTAssertEqual(model.vescMotorConfiguration, configuration)
 
-        model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
-            connection: state.connectionAttemptSnapshot(), identity: identity,
-            vescMotorConfigurationRevision: 2)
+        model.renderSessionFixture(
+            MobileDeviceSessionSnapshotDto(
+                connection: state.connectionAttemptSnapshot(), identity: identity,
+                vescMotorConfigurationRevision: 2))
         model.applyVescMotorConfiguration(nil, token: token, revision: 2)
         XCTAssertNil(model.vescMotorConfiguration, "A newer empty controller readback clears old facts")
 
         let replacement = try XCTUnwrap(
             state.beginConnectionAttempt(platformIdentifier: "replacement", nowMs: 2).token)
-        model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
-            connection: state.connectionAttemptSnapshot(), identity: identity,
-            vescMotorConfigurationRevision: 1)
+        model.renderSessionFixture(
+            MobileDeviceSessionSnapshotDto(
+                connection: state.connectionAttemptSnapshot(), identity: identity,
+                vescMotorConfigurationRevision: 1))
         model.applyVescMotorConfiguration(configuration, token: token, revision: 1)
         XCTAssertNil(model.vescMotorConfiguration, "A late reply from the previous attempt is rejected")
         XCTAssertEqual(replacement, model.deviceSessionSnapshot?.connection.token)
