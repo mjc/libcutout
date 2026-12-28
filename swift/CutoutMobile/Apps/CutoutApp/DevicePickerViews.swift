@@ -32,8 +32,6 @@ struct DevicePickerView: View {
     var onOpenLastRide: (String) -> Void = { _ in }
     var onOpenPermissions: () -> Void = {}
     var onOpenMap: () -> Void = {}
-    @State private var lastAttemptedGaragePlatformID: String?
-
     private var renderedScanState: DevicePickerScanState {
         scanState ?? DevicePickerScanState(status: .idle, rows: [])
     }
@@ -250,7 +248,6 @@ struct DevicePickerView: View {
             .accessibilityIdentifier("device-picker.connection-status")
 
             HorizonPrimaryButton(actionState.title, isEnabled: actionState.isActionable) {
-                lastAttemptedGaragePlatformID = vehicle.platformIdentifier
                 connectGarageVehicle(vehicle)
             }
             .frame(minHeight: 56)
@@ -270,12 +267,7 @@ struct DevicePickerView: View {
         case .connecting:
             return localizedAppText("picker.announcement.connecting", vehicleTitle)
         case .retry:
-            if case .failed(let failure) = connectionPhase {
-                return failure.displayText
-            }
-            if case .failed(let message) = renderedScanState.status {
-                return message
-            }
+            if let statusText = connectionState.statusText { return statusText }
             return "Couldn’t connect to \(vehicleTitle). Check that it’s awake and nearby."
         case .connected:
             return localizedAppText("picker.status.live")
@@ -441,10 +433,7 @@ struct DevicePickerView: View {
     func garageActionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
         GarageRouteView.actionState(
             for: vehicle,
-            connectionState: connectionState,
-            scanStatus: renderedScanState.status,
-            lastAttemptedPlatformID: lastAttemptedGaragePlatformID,
-            connectionPhase: connectionPhase
+            connectionState: connectionState
         )
     }
 
@@ -464,8 +453,6 @@ struct GarageRouteView: View {
     let onFindAnotherVehicle: () -> Void
     let startDemo: (MobileDemoVehicleProfileDto) -> Void
     var onEditVehicle: (String) -> Void = { _ in }
-    @State private var lastAttemptedPlatformID: String?
-
     private var subtitleText: String {
         if vehicles.count == 1 {
             return localizedAppText("garage.subtitle.one")
@@ -495,7 +482,6 @@ struct GarageRouteView: View {
                                 showsActionStatus: true,
                                 subtitleOverride: vescVehicleKindText(vehicle.vehicleKind),
                                 onConnect: {
-                                    lastAttemptedPlatformID = vehicle.platformIdentifier
                                     onConnect(vehicle)
                                 },
                                 onRename: { nickname in onRename(vehicle.platformIdentifier, nickname) },
@@ -526,10 +512,7 @@ struct GarageRouteView: View {
 
     static func actionState(
         for vehicle: MobileGarageVehicleDto,
-        connectionState: ConnectionState,
-        scanStatus: DevicePickerScanStatus,
-        lastAttemptedPlatformID: String? = nil,
-        connectionPhase: SessionConnectionPhase? = nil
+        connectionState: ConnectionState
     ) -> GarageVehicleConnectionActionState {
         let matchesID: (String?) -> Bool = { candidate in
             guard let candidate else { return false }
@@ -548,23 +531,26 @@ struct GarageRouteView: View {
                 break
             }
         }
-        if matchesID(lastAttemptedPlatformID) {
-            if case .failed = connectionPhase {
-                return .retry
-            }
-            if case .failed = scanStatus {
-                return .retry
-            }
-        }
         return .connect
+    }
+
+    /// Compatibility entry point for picker callers that still supply their
+    /// former scan and attempt inputs. ConnectionState remains the projection
+    /// source for every saved vehicle action.
+    static func actionState(
+        for vehicle: MobileGarageVehicleDto,
+        connectionState: ConnectionState,
+        scanStatus: DevicePickerScanStatus,
+        lastAttemptedPlatformID: String? = nil,
+        connectionPhase: SessionConnectionPhase? = nil
+    ) -> GarageVehicleConnectionActionState {
+        actionState(for: vehicle, connectionState: connectionState)
     }
 
     private func actionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
         Self.actionState(
             for: vehicle,
-            connectionState: connectionState,
-            scanStatus: scanStatus,
-            lastAttemptedPlatformID: lastAttemptedPlatformID
+            connectionState: connectionState
         )
     }
 }

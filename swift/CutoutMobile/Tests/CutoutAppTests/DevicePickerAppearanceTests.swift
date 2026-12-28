@@ -71,7 +71,7 @@ final class DevicePickerAppearanceTests: XCTestCase {
     }
 
     @MainActor
-    func testGarageActionStateMatchesCaseInsensitivelyAndHandlesFailedPhase() {
+    func testGarageActionStateProjectsOnlyConnectionState() {
         let vehicle = MobileGarageVehicleDto(
             platformIdentifier: "11111111-2222-3333-4444-555555555555",
             displayName: "Lynx",
@@ -109,19 +109,35 @@ final class DevicePickerAppearanceTests: XCTestCase {
         XCTAssertEqual(
             GarageRouteView.actionState(
                 for: vehicle,
-                connectionState: .picker,
+                connectionState: .failed(upperSelection, .connectFailed("Out of reach")),
                 scanStatus: .idle,
-                lastAttemptedPlatformID: vehicle.platformIdentifier.uppercased(),
-                connectionPhase: .failed(.connectFailed("Out of reach"))
+                lastAttemptedPlatformID: nil
             ),
             .retry
         )
         XCTAssertEqual(
             GarageRouteView.actionState(
                 for: vehicle,
+                connectionState: .failed(
+                    ConnectionSelection(
+                        platformIdentifier: "other-vehicle",
+                        title: "Other",
+                        route: .electricUnicycle
+                    ),
+                    .connectFailed("Out of reach")
+                ),
+                scanStatus: .failed("Out of reach"),
+                lastAttemptedPlatformID: vehicle.platformIdentifier,
+                connectionPhase: .failed(.connectFailed("Out of reach"))
+            ),
+            .connect
+        )
+        XCTAssertEqual(
+            GarageRouteView.actionState(
+                for: vehicle,
                 connectionState: .picker,
-                scanStatus: .idle,
-                lastAttemptedPlatformID: "other-vehicle",
+                scanStatus: .failed("Out of reach"),
+                lastAttemptedPlatformID: vehicle.platformIdentifier,
                 connectionPhase: .failed(.connectFailed("Out of reach"))
             ),
             .connect
