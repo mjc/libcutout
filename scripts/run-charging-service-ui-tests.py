@@ -390,7 +390,7 @@ def main() -> int:
                "source_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
                                                            text=True, timeout=30).strip(),
                "source_sha256": {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
-                                 for path in [Path(__file__), ROOT / "swift/CutoutMobile/UITests/CutoutAppUITests.swift",
+                                 for path in [Path(__file__), ROOT / "swift/CutoutMobile/UITests/ChargingMapDeviceUITests.swift",
                                               ROOT / "swift/CutoutMobile/Tests/CutoutAppTests/ChargingServiceSyncTests.swift",
                                               ROOT / "swift/CutoutMobile/Apps/CutoutApp/ChargingCommunitySync.swift",
                                               ROOT / "crates/cutout-mobile-ffi/src/charging.rs",

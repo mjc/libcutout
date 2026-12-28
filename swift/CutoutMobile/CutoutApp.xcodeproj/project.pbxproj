@@ -86,6 +86,15 @@
 		300000000000000000000044 /* Apps/CutoutApp/PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000044 /* Apps/CutoutApp/PrivacyInfo.xcprivacy */; };
 		300000000000000000000045 /* Apps/CutoutApp/PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000044 /* Apps/CutoutApp/PrivacyInfo.xcprivacy */; };
 		444444444444444444444401 /* UITests/CutoutAppUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 444444444444444444444411 /* UITests/CutoutAppUITests.swift */; };
+		4444444444444444444444A1 /* UITests/CutoutAppUITests+SetupAndNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B1 /* UITests/CutoutAppUITests+SetupAndNavigation.swift */; };
+		4444444444444444444444A2 /* UITests/CutoutAppUITests+MapAndHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B2 /* UITests/CutoutAppUITests+MapAndHistory.swift */; };
+		4444444444444444444444A3 /* UITests/CutoutAppUITests+Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B3 /* UITests/CutoutAppUITests+Capture.swift */; };
+		4444444444444444444444A4 /* UITests/CutoutAppUITests+RideControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B4 /* UITests/CutoutAppUITests+RideControls.swift */; };
+		4444444444444444444444A5 /* UITests/CutoutAppUITests+LiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B5 /* UITests/CutoutAppUITests+LiveActivity.swift */; };
+		4444444444444444444444A6 /* UITests/CutoutAppUITests+DiagnosticsAndAudits.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B6 /* UITests/CutoutAppUITests+DiagnosticsAndAudits.swift */; };
+		4444444444444444444444A7 /* UITests/MusicPreferencesDeviceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B7 /* UITests/MusicPreferencesDeviceUITests.swift */; };
+		4444444444444444444444A8 /* UITests/ChargingMapDeviceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B8 /* UITests/ChargingMapDeviceUITests.swift */; };
+		4444444444444444444444A9 /* UITests/PhoneDriveSimulatorUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444444444444444444444B9 /* UITests/PhoneDriveSimulatorUITests.swift */; };
 		E80F770012C649CCAE09F055 /* UITests/CutoutWebsiteScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80F770012C649CCAE09F057 /* UITests/CutoutWebsiteScreenshotTests.swift */; };
 		500000000000000000000101 /* Apps/CutoutApp/Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 500000000000000000000201 /* Apps/CutoutApp/Localizable.xcstrings */; };
 		500000000000000000000102 /* Apps/CutoutApp/Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 500000000000000000000201 /* Apps/CutoutApp/Localizable.xcstrings */; };
@@ -280,6 +289,15 @@
 		400000000000000000000043 /* Apps/CutoutApp/RideBackgroundTask.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/CutoutApp/RideBackgroundTask.swift; sourceTree = SOURCE_ROOT; };
 		400000000000000000000044 /* Apps/CutoutApp/PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Apps/CutoutApp/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
 		444444444444444444444411 /* UITests/CutoutAppUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/CutoutAppUITests.swift; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B1 /* UITests/CutoutAppUITests+SetupAndNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UITests/CutoutAppUITests+SetupAndNavigation.swift"; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B2 /* UITests/CutoutAppUITests+MapAndHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UITests/CutoutAppUITests+MapAndHistory.swift"; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B3 /* UITests/CutoutAppUITests+Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UITests/CutoutAppUITests+Capture.swift"; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B4 /* UITests/CutoutAppUITests+RideControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UITests/CutoutAppUITests+RideControls.swift"; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B5 /* UITests/CutoutAppUITests+LiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UITests/CutoutAppUITests+LiveActivity.swift"; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B6 /* UITests/CutoutAppUITests+DiagnosticsAndAudits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UITests/CutoutAppUITests+DiagnosticsAndAudits.swift"; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B7 /* UITests/MusicPreferencesDeviceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/MusicPreferencesDeviceUITests.swift; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B8 /* UITests/ChargingMapDeviceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/ChargingMapDeviceUITests.swift; sourceTree = SOURCE_ROOT; };
+		4444444444444444444444B9 /* UITests/PhoneDriveSimulatorUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/PhoneDriveSimulatorUITests.swift; sourceTree = SOURCE_ROOT; };
 		E80F770012C649CCAE09F057 /* UITests/CutoutWebsiteScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITests/CutoutWebsiteScreenshotTests.swift; sourceTree = SOURCE_ROOT; };
 		444444444444444444444412 /* CutoutAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CutoutAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D65100000000000000000002 /* MusicFeatureModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/CutoutAppTests/MusicFeatureModelTests.swift; sourceTree = SOURCE_ROOT; };
@@ -563,6 +581,15 @@
 			isa = PBXGroup;
 			children = (
 				444444444444444444444411 /* UITests/CutoutAppUITests.swift */,
+				4444444444444444444444B1 /* UITests/CutoutAppUITests+SetupAndNavigation.swift */,
+				4444444444444444444444B2 /* UITests/CutoutAppUITests+MapAndHistory.swift */,
+				4444444444444444444444B3 /* UITests/CutoutAppUITests+Capture.swift */,
+				4444444444444444444444B4 /* UITests/CutoutAppUITests+RideControls.swift */,
+				4444444444444444444444B5 /* UITests/CutoutAppUITests+LiveActivity.swift */,
+				4444444444444444444444B6 /* UITests/CutoutAppUITests+DiagnosticsAndAudits.swift */,
+				4444444444444444444444B7 /* UITests/MusicPreferencesDeviceUITests.swift */,
+				4444444444444444444444B8 /* UITests/ChargingMapDeviceUITests.swift */,
+				4444444444444444444444B9 /* UITests/PhoneDriveSimulatorUITests.swift */,
 				E80F770012C649CCAE09F057 /* UITests/CutoutWebsiteScreenshotTests.swift */,
 			);
 			path = UITests;
@@ -948,6 +975,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				444444444444444444444401 /* UITests/CutoutAppUITests.swift in Sources */,
+				4444444444444444444444A1 /* UITests/CutoutAppUITests+SetupAndNavigation.swift in Sources */,
+				4444444444444444444444A2 /* UITests/CutoutAppUITests+MapAndHistory.swift in Sources */,
+				4444444444444444444444A3 /* UITests/CutoutAppUITests+Capture.swift in Sources */,
+				4444444444444444444444A4 /* UITests/CutoutAppUITests+RideControls.swift in Sources */,
+				4444444444444444444444A5 /* UITests/CutoutAppUITests+LiveActivity.swift in Sources */,
+				4444444444444444444444A6 /* UITests/CutoutAppUITests+DiagnosticsAndAudits.swift in Sources */,
+				4444444444444444444444A7 /* UITests/MusicPreferencesDeviceUITests.swift in Sources */,
+				4444444444444444444444A8 /* UITests/ChargingMapDeviceUITests.swift in Sources */,
+				4444444444444444444444A9 /* UITests/PhoneDriveSimulatorUITests.swift in Sources */,
 				E80F770012C649CCAE09F055 /* UITests/CutoutWebsiteScreenshotTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
