@@ -154,19 +154,19 @@ enum ConnectionState: Equatable {
         }
     }
 
-    var statusText: String? {
+    var phase: SessionConnectionPhase? {
         switch self {
-        case .picker, .identified:
-            nil
-        case .connecting(_, let phase):
-            phase.displayText
-        case .retrying:
-            localizedAppText("picker.status.retrying")
-        case .connected:
-            SessionConnectionPhase.live.displayText
-        case .failed(_, let failure):
-            failure.displayText
+        case .picker, .identified: nil
+        case .connecting(_, let phase): phase
+        case .retrying: .discoveringServices
+        case .connected: .live
+        case .failed(_, let failure): .failed(failure)
         }
+    }
+
+    var statusText: String? {
+        if case .retrying = self { return localizedAppText("picker.status.retrying") }
+        return phase?.displayText
     }
 
     var isConnected: Bool {

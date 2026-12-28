@@ -58,8 +58,12 @@ struct ContentView: View {
     }
 
     private var projectedNavigationPath: [CutoutAppRoute] {
+        project(navigationPath)
+    }
+
+    private func project(_ path: [CutoutAppRoute]) -> [CutoutAppRoute] {
         CutoutAppRoute.projectedNavigationPath(
-            from: navigationPath,
+            from: path,
             connectionState: model.device.connectionState,
             isRecordOnlyCapture: model.isRecordOnlyCapture
         )
@@ -75,11 +79,8 @@ struct ContentView: View {
         Binding(
             get: { CutoutAppRoute.stackNavigationPath(for: projectedNavigationPath, root: tabRoute) },
             set: {
-                navigationPath = CutoutAppRoute.projectedNavigationPath(
-                    from: CutoutAppRoute.replacingStackNavigationPath($0, in: projectedNavigationPath, root: tabRoute),
-                    connectionState: model.device.connectionState,
-                    isRecordOnlyCapture: model.isRecordOnlyCapture
-                )
+                navigationPath = project(
+                    CutoutAppRoute.replacingStackNavigationPath($0, in: projectedNavigationPath, root: tabRoute))
             }
         )
     }
@@ -302,13 +303,22 @@ struct ContentView: View {
     private func pair(_ row: DevicePickerRow) {
         guard row.isSupported || row.isProbeRecommended else { return }
 
-        connectionAnnouncements.beginUserInitiatedAttempt()
-        guard model.pair(platformIdentifier: row.id) else { return }
+        beginConnection { model.pair(platformIdentifier: row.id) }
     }
 
     private func connectGarageVehicle(_ vehicle: MobileGarageVehicleDto) {
+        beginConnection { model.connectGarageVehicle(vehicle) }
+    }
+
+    private func beginConnection(_ start: () -> Bool) {
         connectionAnnouncements.beginUserInitiatedAttempt()
-        guard model.connectGarageVehicle(vehicle) else { return }
+        // Leave even a nested Garage scan on acceptance. The same projection
+        // handles immediate success and a later live callback.
+        if start() { navigate(to: .devicePicker) }
+    }
+
+    private func startDemo(_ profile: MobileDemoVehicleProfileDto) {
+        model.startDemoSession(profile: profile)
         navigate(to: .devicePicker)
     }
 
@@ -332,11 +342,7 @@ struct ContentView: View {
     }
 
     private func navigate(to route: CutoutAppRoute) {
-        navigationPath = CutoutAppRoute.projectedNavigationPath(
-            from: CutoutAppRoute.navigationPath(for: route),
-            connectionState: model.device.connectionState,
-            isRecordOnlyCapture: model.isRecordOnlyCapture
-        )
+        navigationPath = project(CutoutAppRoute.navigationPath(for: route))
     }
 
     private func replaceTopEucPack(with route: CutoutAppRoute) {
@@ -963,9 +969,7 @@ struct ContentView: View {
                 vehicles: model.garageVehicles,
                 connectionState: model.device.connectionState,
                 onBack: { closeNestedDestination() },
-                onConnect: { vehicle in
-                    connectGarageVehicle(vehicle)
-                },
+                onConnect: connectGarageVehicle,
                 onRename: { id, nickname in
                     model.renameGarageVehicle(platformIdentifier: id, nickname: nickname)
                 },
@@ -975,10 +979,7 @@ struct ContentView: View {
                 onFindAnotherVehicle: {
                     pushRoute(.nearbyScan)
                 },
-                startDemo: { profile in
-                    model.startDemoSession(profile: profile)
-                    navigate(to: CutoutAppRoute.rideShell(for: model.device.connectionState.connectedSelection?.route))
-                },
+                startDemo: startDemo,
                 onEditVehicle: { id in
                     pushRoute(.garageVehicle(platformIdentifier: id))
                 }
@@ -1049,10 +1050,7 @@ struct ContentView: View {
                 navigate: navigate,
                 garageVehicles: model.garageVehicles,
                 connectGarageVehicle: connectGarageVehicle,
-                startDemo: { profile in
-                    model.startDemoSession(profile: profile)
-                    navigate(to: CutoutAppRoute.rideShell(for: model.device.connectionState.connectedSelection?.route))
-                },
+                startDemo: startDemo,
                 lastSavedRide: model.lastSavedRide,
                 lastSavedRideThumbnails: model.lastSavedRide.flatMap {
                     model.rideHistory.routeThumbnailsByRideID[$0.rideID]

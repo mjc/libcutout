@@ -162,15 +162,7 @@ final class DevicePresentationModel {
 
     var displayState = RideDisplayState()
     private var pickerPhase = SessionConnectionPhase.starting
-    var phase: SessionConnectionPhase {
-        switch connectionState {
-        case .picker, .identified: pickerPhase
-        case .connecting(_, let phase): phase
-        case .retrying: .discoveringServices
-        case .connected: .live
-        case .failed(_, let failure): .failed(failure)
-        }
-    }
+    var phase: SessionConnectionPhase { connectionState.phase ?? pickerPhase }
     var scanState: DevicePickerScanState?
     private var attempt = ConnectionState.picker
 
