@@ -1040,6 +1040,11 @@ impl VescNotificationDecoder {
         let mut identity_reset_count = 0_usize;
         let mut emitted_semantic_events = 0_usize;
         let result = self.refloat_stream.feed_result(bytes, |reply| {
+            // A realtime stream may precede INFO. Keep the query receipt and
+            // version-specific settings eligibility independent of this evidence.
+            if self.refloat_discovery.observed.is_none() && reply.identifies_refloat() {
+                self.refloat_discovery.observed = Some(VescApplicationDiscovery::Refloat);
+            }
             match reply {
                 RefloatReply::Info(info) => {
                     let package_is_balance = vesc_application_for_package_name(&info.package_name)

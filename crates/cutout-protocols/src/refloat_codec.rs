@@ -172,6 +172,31 @@ pub enum RefloatReply<'a> {
     AllData(&'a RefloatAllData),
 }
 
+impl RefloatReply<'_> {
+    /// Positive wire evidence, independent of whether an INFO request was submitted.
+    /// Float shares the package interface and GET_ALLDATA. A bare command ID or
+    /// empty field table cannot identify Refloat.
+    pub(crate) fn identifies_refloat(&self) -> bool {
+        match self {
+            Self::Info(info) => info.package_name.eq_ignore_ascii_case("Refloat"),
+            Self::RealtimeFieldIds(ids) => {
+                let contains = |current: &str, legacy: &str| {
+                    ids.always
+                        .iter()
+                        .any(|id| id.as_str() == current || id.as_str() == legacy)
+                };
+                contains("speed", "motor.speed")
+                    && contains("batt_voltage", "motor.batt_voltage")
+                    && contains("pitch", "imu.pitch")
+            }
+            Self::RealtimeDataMasked(data) => {
+                data.package_state.is_some() && data.batt_voltage.is_some()
+            }
+            Self::RealtimeData(_) | Self::AllData(_) => false,
+        }
+    }
+}
+
 /// Refloat INFO v2 package information.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RefloatInfo {
@@ -2173,6 +2198,86 @@ mod tests {
         assert_eq!(
             ids.runtime.last().map(ArrayString::as_str),
             Some("booster.current")
+        );
+    }
+
+    #[test]
+    fn captured_refloat_field_ids_promote_and_reach_the_live_decoder() {
+        use crate::{DeviceConnectionSession, DeviceDetectionEvent, ProtocolFamilyState};
+        use cutout_core::{
+            DeviceEvent, GattFingerprint, GattRoles, MonotonicMillisDto, SessionInputDto,
+            SessionOutput, VerificationStatus,
+        };
+        let mut owner = DeviceConnectionSession::default();
+        owner.begin_attempt("VESC BLE UART".into(), MonotonicTimestamp::new(0));
+        let token = owner.snapshot().connection.token.unwrap();
+        owner.session_state_mut().connection.connected(&token);
+        let channel = crate::VESC_NOTIFY_CHANNEL;
+        let service = crate::NORDIC_UART_SERVICE_CHANNEL;
+        let gatt = [GattFingerprint {
+            service,
+            characteristic: channel,
+            roles: GattRoles::empty().with_notify(),
+            verification: VerificationStatus::HardwareVerified,
+        }];
+        let _ = owner.observe_for_attempt(&token, DeviceDetectionEvent::Gatt { gatt: &gatt });
+        let chunks = live_realtime_ids_chunks();
+        let (last, prefix) = chunks.split_last().unwrap();
+        let mut detect = |bytes: &[u8]| {
+            owner
+                .observe_for_attempt(
+                    &token,
+                    DeviceDetectionEvent::NotificationOnChannel {
+                        channel,
+                        service: Some(service),
+                        bytes,
+                    },
+                )
+                .unwrap()
+                .protocol
+        };
+        for chunk in prefix {
+            assert_eq!(detect(chunk), ProtocolFamilyState::Unknown);
+        }
+        assert_eq!(detect(last), ProtocolFamilyState::Vesc);
+        owner.resolve(&token, true, MonotonicTimestamp::new(1));
+        let at = MonotonicMillisDto { milliseconds: 1 };
+        let _ = owner
+            .ingest(
+                &token,
+                &SessionInputDto::LinkUp {
+                    monotonic_ms: at,
+                    max_write_len: None,
+                },
+            )
+            .unwrap();
+        // CoreBluetooth forwards only the notification that completed detection.
+        let mut telemetry = false;
+        for chunk in core::iter::once(*last).chain(live_realtime_data_chunks()) {
+            let step = owner
+                .ingest(
+                    &token,
+                    &SessionInputDto::Notification {
+                        service: Some(service.as_bytes()),
+                        channel: channel.as_bytes(),
+                        bytes: chunk.to_vec(),
+                        monotonic_ms: at,
+                    },
+                )
+                .unwrap();
+            telemetry |= step.result.outputs.iter().any(|item| {
+                matches!(item,
+                    SessionOutput::Event(DeviceEvent::Telemetry(delta)) if delta.voltage.is_some()
+                )
+            });
+        }
+        assert!(
+            telemetry,
+            "command 31 requires the field table from command 32"
+        );
+        assert_eq!(
+            owner.snapshot().identity.unwrap().vesc_application,
+            Some(crate::VescApplicationDiscovery::Refloat)
         );
     }
 

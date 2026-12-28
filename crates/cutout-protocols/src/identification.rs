@@ -13,7 +13,7 @@ use cutout_core::{
 use crate::protocols::{CatalogDetectorProbe, PROTOCOL_DESCRIPTORS};
 use crate::{
     BegodeBanner, BegodeBannerParse, BegodeFrame, BegodeFrameParseResult, BegodeFrameReassembler,
-    NotificationBufferState, ProtocolFamilyClassification, RefloatReply, RefloatStreamDecoder,
+    NotificationBufferState, ProtocolFamilyClassification, RefloatStreamDecoder,
     VescReadOnlyStreamDecoder, VescReadOnlyStreamResult, VeteranFrame, VeteranFrameParseResult,
     VeteranFrameReassembler, VeteranTelemetry, classify_begode_ascii_banner,
 };
@@ -461,6 +461,7 @@ impl DeviceDetectionSession {
             }
             DeviceDetectionEvent::Gatt { gatt } => {
                 self.vesc_prefix = None;
+                self.vesc_decoder = VescReadOnlyStreamDecoder::default();
                 self.refloat_decoder = RefloatStreamDecoder::new();
                 state.identity_mut().gatt.clear();
                 state.identity_mut().gatt.extend_from_slice(gatt);
@@ -551,7 +552,9 @@ impl DeviceDetectionSession {
         prefix.extend_from_slice(bytes);
         let frame_len = crate::vesc_codec::uart_frame_len(&prefix)?;
         let frame = prefix.get(..frame_len)?;
-        if crate::VescReadOnlyCodec::decode_reply(frame).is_err() && !is_refloat_info_frame(frame) {
+        if crate::VescReadOnlyCodec::decode_reply(frame).is_err()
+            && !is_refloat_identity_frame(frame)
+        {
             return None;
         }
         Some(prefix)
@@ -588,18 +591,16 @@ impl DeviceDetectionSession {
             }
             _ => false,
         };
-        if vesc_reply || !allow_refloat {
+        if !allow_refloat {
             return vesc_reply;
         }
+        // Both decoders must see the final fragment of a generic UART reply.
+        // That notification can also start the next package frame.
         let mut refloat_reply = false;
         let _ = self.refloat_decoder.feed_result(bytes, |reply| {
-            if let RefloatReply::Info(info) = reply
-                && info.package_name.eq_ignore_ascii_case("Refloat")
-            {
-                refloat_reply = true;
-            }
+            refloat_reply |= reply.identifies_refloat();
         });
-        refloat_reply
+        vesc_reply || refloat_reply
     }
 
     fn observe_channel_notification(
@@ -1108,15 +1109,11 @@ fn resolve_staged_identity(
     }
 }
 
-fn is_refloat_info_frame(frame: &[u8]) -> bool {
+fn is_refloat_identity_frame(frame: &[u8]) -> bool {
     let mut matched = false;
     let mut decoder = RefloatStreamDecoder::new();
     let _ = decoder.feed_result(frame, |reply| {
-        if let RefloatReply::Info(info) = reply
-            && info.package_name.eq_ignore_ascii_case("Refloat")
-        {
-            matched = true;
-        }
+        matched |= reply.identifies_refloat();
     });
     matched
 }
@@ -2646,8 +2643,45 @@ mod tests {
     }
 
     #[test]
+    fn refloat_realtime_detection_requires_valid_identifying_payloads() {
+        let detect = |bytes: &[u8]| {
+            let mut session = DeviceDetectionSession::new();
+            let mut protocol = ProtocolFamilyState::Unknown;
+            for chunk in bytes.chunks(7) {
+                protocol = session
+                    .observe(DeviceDetectionEvent::NotificationOnChannel {
+                        channel: crate::VESC_NOTIFY_CHANNEL,
+                        service: Some(crate::NORDIC_UART_SERVICE_CHANNEL),
+                        bytes: chunk,
+                    })
+                    .protocol;
+            }
+            protocol
+        };
+        let mut frame = arrayvec::ArrayVec::new();
+        for payload in [
+            &[101, 32, 0, 0][..],
+            &[101, 33, 1, 0, 0, 0x10, 2, 0, 0, 0, 0],
+        ] {
+            crate::refloat_codec::encode_custom_app_frame(payload, &mut frame).unwrap();
+            assert_eq!(detect(&frame), ProtocolFamilyState::Unknown);
+        }
+        // Current Refloat field names, followed by a zero-length runtime list.
+        let ids = b"\x65\x20\x03\x05speed\x0cbatt_voltage\x05pitch\x00";
+        crate::refloat_codec::encode_custom_app_frame(ids, &mut frame).unwrap();
+        assert_eq!(detect(&frame), ProtocolFamilyState::Vesc);
+
+        // Command 33, float32, state flags and voltage, no mask2 fields.
+        let masked = hex_literal::hex!("652101 00001002 00000000 00002710 02000000 4279999a");
+        crate::refloat_codec::encode_custom_app_frame(&masked, &mut frame).unwrap();
+        assert_eq!(detect(&frame), ProtocolFamilyState::Vesc);
+        frame[9] ^= 1;
+        assert_eq!(detect(&frame), ProtocolFamilyState::Unknown);
+    }
+
+    #[test]
     fn fragmented_refloat_info_identifies_vesc_and_hands_off_complete_frame() {
-        let mut payload = [0_u8; 61];
+        let mut payload = [0_u8; 60];
         payload[..4].copy_from_slice(&[101, 0, 2, 0]);
         payload[4..11].copy_from_slice(b"Refloat");
         payload[24..27].copy_from_slice(&[1, 3, 0]);
