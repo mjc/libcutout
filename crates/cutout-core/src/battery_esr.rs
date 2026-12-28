@@ -507,6 +507,21 @@ impl BatteryEsrEstimator {
         profile: BatteryEsrFilterProfile,
         snapshot: &BatteryEsrSnapshot,
     ) -> Result<Self, BatteryEsrError> {
+        Self::restore_from_snapshot_with_elapsed(profile, snapshot, 0)
+    }
+
+    /// Restores an estimator from a persisted [`BatteryEsrSnapshot`], aging its fit timestamp by
+    /// `elapsed_ms` so stale restored fits cannot bypass downstream freshness gates.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BatteryEsrError`] if `profile` is invalid or if a snapshot marked `valid = true`
+    /// contains an invalid resistance or `r_sq_permille`.
+    pub fn restore_from_snapshot_with_elapsed(
+        profile: BatteryEsrFilterProfile,
+        snapshot: &BatteryEsrSnapshot,
+        elapsed_ms: u64,
+    ) -> Result<Self, BatteryEsrError> {
         let mut est = Self::new(profile)?;
         if !snapshot.valid {
             return Ok(est);
@@ -524,7 +539,10 @@ impl BatteryEsrEstimator {
         est.r_std_ohm = f64::from(snapshot.r_std_milliohms) * 1e-3;
         est.r_sq = f64::from(snapshot.r_sq_permille) * 1e-3;
         est.update_count = snapshot.update_count;
-        est.time_since_fit_ns = snapshot.fit_age_ms.saturating_mul(1_000_000);
+        est.time_since_fit_ns = snapshot
+            .fit_age_ms
+            .saturating_add(elapsed_ms)
+            .saturating_mul(1_000_000);
         est.est_valid = true;
         est.filter_valid = false;
         est.low_excitation = true;

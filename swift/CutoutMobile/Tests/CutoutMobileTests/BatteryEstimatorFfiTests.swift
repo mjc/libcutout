@@ -209,8 +209,18 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         XCTAssertEqual(staleProjection.coulombStatus, .paused)
         XCTAssertEqual(staleProjection.ocvStatus, .paused)
 
-        // Full-charge anchor, persist, reset, and database sync round-trip cleanly.
+        // Unsynced in-memory apply must not write to the database; saving preferences syncs the
+        // pack fingerprint first so full-charge anchor, persist, reset, and database sync round-trip.
         XCTAssertTrue(session.anchorDeviceBatteryEstimatorFullCharge())
+        try session.persistDeviceBatteryEstimatorState(
+            deviceIdentity: "vesc-with-i",
+            updatedAtMs: 1_700_000_006_000
+        )
+        XCTAssertFalse(try database.clearBatteryEstimatorState(deviceIdentity: "vesc-with-i"))
+        try session.saveDeviceBatteryEstimatorPreferences(
+            deviceIdentity: "vesc-with-i",
+            preferences: enabledPrefs
+        )
         try session.persistDeviceBatteryEstimatorState(
             deviceIdentity: "vesc-with-i",
             updatedAtMs: 1_700_000_006_000

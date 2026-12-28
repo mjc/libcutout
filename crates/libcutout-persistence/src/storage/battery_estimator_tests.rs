@@ -306,6 +306,41 @@ fn state_round_trips_high_bit_fingerprint_isolates_mismatches_and_clears() {
             .unwrap(),
         Some(state)
     );
+    // Saving blank/partial state for the same pack fingerprint must preserve learned columns.
+    let blank_same_pack = PersistedBatteryEstimatorState {
+        pack_fingerprint: pack_fp,
+        updated_at_ms: state.updated_at_ms + 1_000,
+        esr: None,
+        ocv: None,
+        soc: None,
+    };
+    reopened
+        .save_battery_estimator_state(device, &blank_same_pack)
+        .unwrap();
+    assert_eq!(
+        reopened
+            .load_battery_estimator_state(device, pack_fp)
+            .unwrap(),
+        Some(state)
+    );
+    // Saving for a different pack fingerprint replaces the row cleanly.
+    let next_pack_fp = pack_fp ^ 0xFF;
+    let blank_next_pack = PersistedBatteryEstimatorState {
+        pack_fingerprint: next_pack_fp,
+        updated_at_ms: state.updated_at_ms + 2_000,
+        esr: None,
+        ocv: None,
+        soc: None,
+    };
+    reopened
+        .save_battery_estimator_state(device, &blank_next_pack)
+        .unwrap();
+    assert_eq!(
+        reopened
+            .load_battery_estimator_state(device, next_pack_fp)
+            .unwrap(),
+        Some(blank_next_pack)
+    );
     assert!(reopened.clear_battery_estimator_state(device).unwrap());
     assert!(!reopened.clear_battery_estimator_state(device).unwrap());
     assert_eq!(
