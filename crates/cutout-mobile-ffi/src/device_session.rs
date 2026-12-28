@@ -3230,6 +3230,22 @@ mod tests {
     }
 
     #[test]
+    fn detection_event_explicit_capture_cannot_promote_a_valid_reply() {
+        let handle = CutoutSessionStateHandle::new();
+        handle.set_device_connection_intent(crate::DeviceConnectionIntentDto::RecordOnly);
+        let token = handle
+            .begin_connection_attempt("board".into(), 0)
+            .token
+            .unwrap();
+        handle.connection_link_established(token.clone());
+        handle.observe_connection_notification(token.clone(), VESC_REPLY.to_vec());
+        let outcome =
+            handle.advance_connection_detection(token, MobileDetectionEventDto::Evidence, 1);
+        assert_eq!(outcome.action, MobileDetectionActionDto::RecordOnly);
+        assert!(outcome.session.identity.is_none());
+    }
+
+    #[test]
     fn detection_event_timeout_issues_one_effect_for_the_original_intent() {
         use crate::DeviceConnectionIntentDto as Intent;
         use MobileDetectionActionDto as Action;

@@ -301,7 +301,10 @@ impl ApplicationDeviceSession {
             return Action::Ignored;
         }
         if state.device_connection_intent == cutout_core::DeviceConnectionIntent::RecordOnly {
-            self.finish_detection(token, false);
+            self.protocol
+                .session_state_mut()
+                .connection
+                .finish_detection(token, false);
         } else {
             match event {
                 Event::Deadline => self.expire_attempt(token, at),
