@@ -1479,6 +1479,28 @@ public final class CutoutSessionCore: NSObject {
         onBleQueue { disconnectAndScanOnBleQueue() }
     }
 
+    /// Opens discovery for a nearby-device surface without retiring the current session.
+    public func beginNearbyScan() {
+        onBleQueue {
+            guard let central = self.central, central.state == .poweredOn else { return }
+            if !central.isScanning {
+                central.scanForPeripherals(
+                    withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
+                self.record("central_nearby_scan=\(central.isScanning)")
+            }
+            self.storedScanState = DevicePickerScanState(
+                status: .scanning, discoverySnapshot: self.rustSessionState.discoverySnapshot())
+            self.publishScanState()
+            if self.connectionSnapshot.token == nil,
+                self.pendingReconnectToken == nil,
+                self.pendingSavedConnect == nil,
+                self.phase != .scanning
+            {
+                self.setPhase(.scanning)
+            }
+        }
+    }
+
     @discardableResult
     public func disconnectAndScan(expectedGeneration: UInt64) -> Bool {
         onBleQueue {

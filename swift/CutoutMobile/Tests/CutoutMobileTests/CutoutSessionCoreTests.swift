@@ -4858,6 +4858,24 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     @MainActor
+    func testNearbyScanDoesNotRetireAnExistingConnection() {
+        let core = CutoutSessionCore(
+            testScript: CutoutSessionTestScript(
+                candidate: scriptedVescCandidate, telemetry: nil, connectionDelayMilliseconds: 60_000))
+        defer { core.disconnectAndScan() }
+        core.start()
+        XCTAssertTrue(core.pair(platformIdentifier: scriptedVescCandidate.platformIdentifier))
+        let token = core.connectionSnapshot.token
+        let phase = core.phase
+
+        core.beginNearbyScan()
+
+        XCTAssertEqual(core.connectionSnapshot.token, token)
+        XCTAssertEqual(core.phase, phase)
+        XCTAssertFalse(core.isRecordOnlyConnection)
+    }
+
+    @MainActor
     func testLiveNotificationsPublishAndWithdrawValidatedRefloatEvidence() async throws {
         let reply = Data([
             2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,

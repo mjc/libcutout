@@ -51,6 +51,7 @@ protocol CutoutSessionDriving: AnyObject {
     func flushCapture() async -> Bool
     func finishCapture() async -> Bool
     func setAutomaticDiagnosticRecordingEnabled(_ enabled: Bool) async throws
+    func beginNearbyScan()
     func disconnectAndScan()
     func disconnectAndScan(expectedGeneration: UInt64) -> Bool
     func submitDeviceSetting(token: ConnectionAttemptToken, id: DeviceSettingID, value: DeviceSettingValue) throws
@@ -100,6 +101,8 @@ protocol CutoutSessionDriving: AnyObject {
 }
 
 extension CutoutSessionDriving {
+    func beginNearbyScan() {}
+
     func observeBatteryEstimatorProjection(
         after snapshot: MobileBatteryEstimatorProjectionSnapshotDto?,
         using observer: MobileBatteryEstimatorObserver
@@ -416,6 +419,7 @@ final class SessionDriverProxy: CutoutSessionDriving {
         try await current.setAutomaticDiagnosticRecordingEnabled(enabled)
     }
     func disconnectAndScan() { current.disconnectAndScan() }
+    func beginNearbyScan() { current.beginNearbyScan() }
     func disconnectAndScan(expectedGeneration: UInt64) -> Bool {
         current.disconnectAndScan(expectedGeneration: expectedGeneration)
     }
