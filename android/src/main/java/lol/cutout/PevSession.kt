@@ -6,6 +6,8 @@ import uniffi.cutout_mobile_ffi.MobileApplicationQueryTransportStatusDto
 import uniffi.cutout_mobile_ffi.MobileApplicationQueryWriteDto
 import uniffi.cutout_mobile_ffi.MobileCaptureNotificationEvidenceDto
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobileDetectionActionDto
+import uniffi.cutout_mobile_ffi.MobileDetectionEventDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDeviceActionIdDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
@@ -42,6 +44,7 @@ class PevSession(
         MobileCaptureNotificationEvidenceDto, ULong,
     ) -> Unit = { _, _, _, _, _, _ -> },
     private val onProtocolFailure: (MobileSessionStepErrorDto) -> Unit = {},
+    private val onDetectionAction: (MobileDetectionActionDto, MobileDeviceSessionSnapshotDto) -> Unit = { _, _ -> },
     private val updated: (MobileDeviceSessionSnapshotDto, MobileTelemetrySnapshotDto?, MobileSettingsDto) -> Unit,
 ) {
     internal val phoneDrive = PhoneDriveSession(state, token, now, send)
@@ -50,14 +53,22 @@ class PevSession(
     val isCurrent: Boolean get() = state.connectionAttemptIsCurrent(token)
 
     fun identify(complete: Boolean = false, publishAfter: Boolean = true) {
-        if (!isCurrent) return
-        val session = state.resolveDeviceSession(token, complete, now())
-        if (session.connection.readiness == MobileConnectionReadinessDto.VERIFIED && !protocolLinked) {
+        advanceConnectionDetection(
+            if (complete) MobileDetectionEventDto.PROBE_FINISHED else MobileDetectionEventDto.EVIDENCE,
+            publishAfter,
+        )
+    }
+
+    fun advanceConnectionDetection(event: MobileDetectionEventDto, publishAfter: Boolean = true) {
+        if (!isCurrent || state.connectionAttemptSnapshot().readiness != MobileConnectionReadinessDto.PENDING) return
+        val outcome = state.advanceConnectionDetection(token, event, now())
+        if (outcome.action == MobileDetectionActionDto.VERIFIED && !protocolLinked) {
             onVerified(token)
             protocolLinked = true
             input(MobileSessionInputKindDto.LINK_UP, writeLimit = writeLimit)
             return
         }
+        onDetectionAction(outcome.action, outcome.session)
         if (publishAfter) publish()
     }
 

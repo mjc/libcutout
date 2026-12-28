@@ -53,6 +53,8 @@ import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionRetryDecisionDto
 import uniffi.cutout_mobile_ffi.MobileConnectionRetryDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
+import uniffi.cutout_mobile_ffi.MobileDetectionActionDto
+import uniffi.cutout_mobile_ffi.MobileDetectionEventDto
 import uniffi.cutout_mobile_ffi.MobileDeviceActionIdDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
@@ -1135,7 +1137,7 @@ class AndroidBleClient(
                 Log.w("CutoutBle", "Rust rejected a device session input: ${failure.kind}")
                 view = view.copy(problem = true)
                 publish()
-            }) { snapshot, telemetry, settings ->
+            }, onDetectionAction = ::handleDetectionAction) { snapshot, telemetry, settings ->
             if (current()) {
                 diagnostics.updateIdentity(token)
                 if (snapshot.connection.deadlineMs == null) {
@@ -1452,7 +1454,7 @@ class AndroidBleClient(
                 val expired = state.expireBegodeProbeResponsesForAttempt(token, now())
                 probe()
                 if (expired.isNotEmpty() && state.nextBegodeProbeExpiry() == null) {
-                    finishProtocolDetectionSilence()
+                    session.advanceConnectionDetection(MobileDetectionEventDto.PROBE_FINISHED)
                 }
             }
         }
@@ -1464,28 +1466,35 @@ class AndroidBleClient(
             protocolSilenceArmed = true
             cancelDetectionSilence = timers.after(protocolDetectionResponseTimeoutMs().toLong()) {
                 cancelDetectionSilence = null
-                finishProtocolDetectionSilence()
+                session.advanceConnectionDetection(MobileDetectionEventDto.PROBE_FINISHED)
             }
         }
 
-        private fun finishProtocolDetectionSilence() {
+        private fun handleDetectionAction(
+            action: MobileDetectionActionDto,
+            snapshot: MobileDeviceSessionSnapshotDto,
+        ) {
             if (!current()) return
-            if (state.connectionAttemptSnapshot().readiness != MobileConnectionReadinessDto.PENDING) return
-            if (state.resolution().awaitsPassiveEvidence) return
-            session.identify(true)
-            if (state.connectionAttemptSnapshot().readiness == MobileConnectionReadinessDto.VERIFIED) {
-                session.publish()
-                return
+            when (action) {
+                MobileDetectionActionDto.IGNORED,
+                MobileDetectionActionDto.PENDING,
+                MobileDetectionActionDto.VERIFIED -> Unit
+                MobileDetectionActionDto.RETRY -> retryIdentification()
+                MobileDetectionActionDto.RECORD_ONLY -> {
+                    if (snapshot.connection.transport == MobileConnectionTransportStateDto.CONNECTED) {
+                        session.publish()
+                    } else {
+                        state.disconnectConnectionAttempt()
+                        retire(invalidate = false)
+                        connection = null
+                        view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
+                            telemetry = null, vescMotorConfiguration = null, batterySetup = null,
+                            batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
+                        publish()
+                        connectPendingOnOwner()
+                    }
+                }
             }
-            if (state.shouldRetryIdentification()) {
-                retryIdentification()
-                return
-            }
-            if (state.connectionAttemptSnapshot().readiness == MobileConnectionReadinessDto.PENDING) {
-                state.connectionTransportFailed(token)
-            }
-            session.identify(true)
-            session.publish()
         }
 
         private fun retryIdentification() {
@@ -1545,26 +1554,8 @@ class AndroidBleClient(
             state.connectionAttemptSnapshot().deadlineMs?.let { deadline ->
                 cancelDeadline = timers.after((deadline - minOf(deadline, now())).toLong()) {
                     if (!current()) return@after
-                    val established = view.phase != NativePhase.CONNECTING
-                    val expired = state.expireConnectionAttempt(token, now())
-                    if (expired.readiness != MobileConnectionReadinessDto.RECORD_ONLY) return@after
-                    if (state.shouldRetryIdentification()) {
-                        retryIdentification()
-                        return@after
-                    }
-                    if (!established) {
-                        state.disconnectConnectionAttempt()
-                        retire(invalidate = false)
-                        connection = null
-                        view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
-                            telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                            batteryEstimatorPreferences = null,
-                            settings = null, bms = null, problem = true)
-                        publish()
-                        return@after
-                    }
-                    session.identify(true)
-                    session.publish()
+                    if (state.connectionAttemptSnapshot().readiness != MobileConnectionReadinessDto.PENDING) return@after
+                    session.advanceConnectionDetection(MobileDetectionEventDto.DEADLINE)
                 }
             }
         }
