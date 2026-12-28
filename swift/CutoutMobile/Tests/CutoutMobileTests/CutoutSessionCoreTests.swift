@@ -4851,6 +4851,10 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertTrue(core.isRecordOnlyConnection)
         XCTAssertFalse(core.isDetectingProtocol)
         XCTAssertEqual(core.phase, .live)
+
+        core.finishConnectionDetectionAtDeadlineForTesting()
+        XCTAssertTrue(core.isRecordOnlyConnection, "A stale deadline cannot reapply detection effects")
+        XCTAssertEqual(core.connectionSnapshot.readiness, .recordOnly)
     }
 
     @MainActor

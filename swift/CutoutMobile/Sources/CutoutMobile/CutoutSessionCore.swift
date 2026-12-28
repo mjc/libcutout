@@ -30,15 +30,6 @@ func protocolIdentityFallbackDisplayName(
     }
 }
 
-enum ProtocolDetectionFinishDecision: Equatable {
-    case awaitPassiveEvidence
-    case evaluateResolvedEvidence
-
-    init(resolution: DeviceDetectionResolution) {
-        self = resolution.awaitsPassiveEvidence ? .awaitPassiveEvidence : .evaluateResolvedEvidence
-    }
-}
-
 private struct AcceptedLiveNotificationIngress {
     let channel: BluetoothUuid
     let service: Data
@@ -4018,13 +4009,8 @@ extension CutoutSessionCore: CBPeripheralDelegate {
             detectionCaptureOutcomes.append(outcome)
         }
         applyCaptureWriteOutcomes(detectionCaptureOutcomes)
-        if detectionResolution.protocolConflict {
-            setPhase(.failed(.identificationFailed(.conflictingEvidence)))
-            finishCaptureAfterLinkDown()
-            return
-        }
         if isDetectingProtocol {
-            guard promoteProtocolDetectionIfResolved(detectionResolution, on: notificationPeripheral) == .promoted
+            guard promoteProtocolDetectionIfResolved(on: notificationPeripheral) == .promoted
             else {
                 if let outcome = captureFrame(
                     direction: "notify",
@@ -4038,10 +4024,7 @@ extension CutoutSessionCore: CBPeripheralDelegate {
                 if isDetectingProtocol, channel.bluetooth16Value == 0xffe1,
                     deviceDetectionSession.nextBegodeProbeExpiry() == nil
                 {
-                    finishProtocolDetectionOrRecord(
-                        detectionResolution,
-                        on: notificationPeripheral
-                    )
+                    finishProtocolDetectionOrRecord(on: notificationPeripheral)
                 }
                 return
             }
@@ -4470,7 +4453,7 @@ extension CutoutSessionCore {
             advanceIdentificationQueries()
             scheduleBegodeProbeExpiry()
             if !expired.isEmpty, begodeProbeExpiryWorkItem == nil, let peripheral {
-                finishProtocolDetectionOrRecord(deviceDetectionSession.resolution, on: peripheral)
+                finishProtocolDetectionOrRecord(on: peripheral)
             }
         }
     }
@@ -4508,47 +4491,17 @@ extension CutoutSessionCore {
     }
 
     private func promoteProtocolDetectionIfResolved(
-        _ resolution: DeviceDetectionResolution,
         on peripheral: CBPeripheral?,
-        allowClosestMatch: Bool = false
     ) -> ProtocolDetectionResolutionOutcome {
-        guard isDetectingProtocol, let peripheral, let advertisement else {
+        guard isDetectingProtocol, let peripheral, let token = connectionAttempt?.token else {
             return .pending
         }
-        guard let token = connectionAttempt?.token else { return .pending }
-        let candidate = rustSessionState.connectionAdmissionCandidate(
-            platformIdentifier: advertisement.peripheralIdentifier.rawValue,
-            displayName: advertisement.localName
-                ?? protocolIdentityFallbackDisplayName(
-                    protocolFamily: resolution.protocolFamily,
-                    catalogProtocolID: resolution.catalogProtocolID
-                ),
-            allowClosestMatch: allowClosestMatch
+        let outcome = rustSessionState.advanceConnectionDetection(
+            token: token,
+            event: .evidence,
+            nowMs: clock.now().rawValue
         )
-        let (identificationComplete, candidateRoute, candidateModel, failure):
-            (
-                Bool, DevicePickerConnectionRoute?, ElectricUnicycleModel?, IdentificationProbeFailure
-            ) =
-                switch DevicePickerCandidateSupport(candidate) {
-                case .supported(let route, let model):
-                    // Resolve exactly once from the Rust-owned candidate and retain its route/model.
-                    (true, route, model, .unsupported)
-                case .conflicting:
-                    (allowClosestMatch, nil, nil, .conflictingEvidence)
-                case .probeRecommended, .unknownRecordable, .knownUnsupported, .ambiguous, .rejectedNoise,
-                    .manualEntry, .unsupported:
-                    (allowClosestMatch, nil, nil, .unsupported)
-                }
-        let resolved = rustSessionState.resolveDeviceSession(
-            token: token, identificationComplete: identificationComplete, nowMs: clock.now().rawValue
-        )
-        let outcome = handleProtocolDetectionResolution(
-            resolved, resolution: resolution, failure: failure,
-            candidateRoute: candidateRoute, candidateModel: candidateModel, on: peripheral
-        )
-        guard outcome == .pending, allowClosestMatch else { return outcome }
-        recordUnresolvedProtocolDetection(failure, on: peripheral)
-        return .resolved
+        return handleProtocolDetectionResolution(outcome, failure: .unsupported, on: peripheral)
     }
 
     private enum ProtocolDetectionResolutionOutcome: Equatable {
@@ -4557,22 +4510,23 @@ extension CutoutSessionCore {
         case resolved
     }
 
-    /// Applies Rust's readiness/token result once for both ordinary and deadline paths.
+    /// Applies the Rust detection action and its paired session snapshot once.
     private func handleProtocolDetectionResolution(
-        _ resolved: MobileDeviceSessionSnapshotDto,
-        resolution: DeviceDetectionResolution,
+        _ outcome: MobileDetectionOutcomeDto,
         failure: IdentificationProbeFailure,
-        candidateRoute: DevicePickerConnectionRoute? = nil,
-        candidateModel: ElectricUnicycleModel? = nil,
         on peripheral: CBPeripheral?
     ) -> ProtocolDetectionResolutionOutcome {
+        let resolved = outcome.session
         guard let token = resolved.connection.token,
             rustSessionState.connectionAttemptIsCurrent(token: token),
             peripheral == nil || connectionAttempt?.token == token
         else { return .resolved }
-        switch resolved.connection.readiness {
+        switch outcome.action {
+        case .ignored:
+            return .resolved
+        case .pending:
+            return .pending
         case .verified:
-            guard rustSessionState.verifiedConnectionAttemptIsCurrent(token: token) else { return .resolved }
             guard let peripheral else {
                 connectionDeadlineWorkItem?.cancel()
                 clearProtocolDetectionExpiry()
@@ -4580,15 +4534,16 @@ extension CutoutSessionCore {
                 return .resolved
             }
             return promoteVerifiedProtocolDetection(
-                resolved, resolution: resolution, candidateRoute: candidateRoute,
-                candidateModel: candidateModel, on: peripheral
+                resolved, on: peripheral
             ) ? .promoted : .resolved
         case .recordOnly:
-            recordUnresolvedProtocolDetection(failure, on: peripheral)
+            enterUnresolvedCapture(failure, on: peripheral)
             return .resolved
-        case .pending:
-            return .pending
-        case .disconnected, .failed, .conflicted:
+        case .retry:
+            annotateDetection("protocol_detection_retry=\(failure)")
+            recoverConnection(after: .identificationFailed(failure)) {
+                if let peripheral { self.central?.cancelPeripheralConnection(peripheral) }
+            }
             return .resolved
         }
     }
@@ -4596,20 +4551,24 @@ extension CutoutSessionCore {
     /// A Rust verified token is the only authority that can promote a live session.
     private func promoteVerifiedProtocolDetection(
         _ resolved: MobileDeviceSessionSnapshotDto,
-        resolution: DeviceDetectionResolution,
-        candidateRoute: DevicePickerConnectionRoute?,
-        candidateModel: ElectricUnicycleModel?,
         on peripheral: CBPeripheral
     ) -> Bool {
         connectionDeadlineWorkItem?.cancel()
         publishConnectionSnapshot()
         clearProtocolDetectionExpiry()
-        let route = DevicePickerConnectionRoute(vehicleKind: resolved.identity?.vehicleKind) ?? candidateRoute
-        let family = resolved.identity.map { DeviceDetectionProtocolFamily($0.protocol) } ?? resolution.protocolFamily
+        guard let identity = resolved.identity else { return false }
+        let route = DevicePickerConnectionRoute(vehicleKind: identity.vehicleKind)
+        let family = DeviceDetectionProtocolFamily(identity.protocol)
         selectedRoute = route
         selectedProtocol = family
         promotedLiveSession = true
-        selectedModel = candidateModel
+        selectedModel = identity.model.flatMap { model in
+            switch model.lowercased() {
+            case "aero": .aero
+            case "falcon": .falcon
+            default: nil
+            }
+        }
         if let family { annotateDetection("protocol_detection_resolved=\(family.detectionAnnotation)") }
         if let route { annotateDetection("route=\(route.rawValue)") }
         buildOwner(for: peripheral)
@@ -4618,42 +4577,22 @@ extension CutoutSessionCore {
 
     private func finishConnectionDetectionAtDeadline(token: ConnectionAttemptToken) {
         let current = connectionSnapshot
-        guard current.token == token, current.readiness == .pending else { return }
+        guard current.token == token else { return }
         let now = clock.now().rawValue
-        var resolved = rustSessionState.resolveDeviceSession(token: token, identificationComplete: true, nowMs: now)
-        if resolved.connection.readiness == .pending {
-            _ = rustSessionState.expireConnectionAttempt(token: token, nowMs: now)
-            resolved = rustSessionState.deviceSessionSnapshot()
-        }
-        _ = handleProtocolDetectionResolution(
-            resolved, resolution: deviceDetectionSession.resolution, failure: .timedOut, on: peripheral)
+        let outcome = rustSessionState.advanceConnectionDetection(token: token, event: .deadline, nowMs: now)
+        _ = handleProtocolDetectionResolution(outcome, failure: .timedOut, on: peripheral)
     }
 
-    private func finishProtocolDetectionOrRecord(
-        _ resolution: DeviceDetectionResolution,
-        on peripheral: CBPeripheral?
-    ) {
+    private func finishProtocolDetectionOrRecord(on peripheral: CBPeripheral?) {
         // Transport setup and unanswered probes are not protocol identity.
         // Leave this attempt pending so a valid frame can promote it; the
         // connection deadline owns the capture-only fallback if no protocol
         // evidence ever arrives.
         guard isDetectingProtocol else { return }
-        switch ProtocolDetectionFinishDecision(resolution: resolution) {
-        case .awaitPassiveEvidence:
-            return
-        case .evaluateResolvedEvidence:
-            break
-        }
-
-        guard
-            promoteProtocolDetectionIfResolved(
-                resolution, on: peripheral, allowClosestMatch: true
-            ) == .pending
-        else {
-            return
-        }
-
-        recordUnresolvedProtocolDetection(.unsupported, on: peripheral)
+        guard let token = connectionAttempt?.token else { return }
+        let outcome = rustSessionState.advanceConnectionDetection(
+            token: token, event: .probeFinished, nowMs: clock.now().rawValue)
+        _ = handleProtocolDetectionResolution(outcome, failure: .unsupported, on: peripheral)
     }
 
     private func requestVescIdentification(on peripheral: CBPeripheral?) {
@@ -4697,11 +4636,11 @@ extension CutoutSessionCore {
     private func startEucProtocolDetection(on peripheral: CBPeripheral?) {
         switch identificationProbeTransport.notificationsEnabled(at: clock.now(), using: self) {
         case .noProbeNeeded:
-            if promoteProtocolDetectionIfResolved(deviceDetectionSession.resolution, on: peripheral) == .pending {
-                finishProtocolDetectionOrRecord(deviceDetectionSession.resolution, on: peripheral)
+            if promoteProtocolDetectionIfResolved(on: peripheral) == .pending {
+                finishProtocolDetectionOrRecord(on: peripheral)
             }
         case .unsupported:
-            finishProtocolDetectionOrRecord(deviceDetectionSession.resolution, on: peripheral)
+            finishProtocolDetectionOrRecord(on: peripheral)
         case .writes, .alreadyPending:
             break
         }
@@ -4712,14 +4651,13 @@ extension CutoutSessionCore {
         on peripheral: CBPeripheral?
     ) {
         onBleQueue {
-            if rustSessionState.shouldRetryIdentification() {
-                annotateDetection("protocol_detection_retry=\(failure)")
-                recoverConnection(after: .identificationFailed(failure)) {
-                    if let peripheral { self.central?.cancelPeripheralConnection(peripheral) }
-                }
+            guard let token = self.connectionAttempt?.token else {
+                self.enterUnresolvedCapture(failure, on: peripheral)
                 return
             }
-            enterUnresolvedCapture(failure, on: peripheral)
+            let outcome = self.rustSessionState.advanceConnectionDetection(
+                token: token, event: .probeFinished, nowMs: self.clock.now().rawValue)
+            _ = self.handleProtocolDetectionResolution(outcome, failure: failure, on: peripheral)
         }
     }
 
@@ -4787,7 +4725,7 @@ extension CutoutSessionCore {
                 self.scheduleProtocolDetectionExpiry(on: peripheral)
                 return
             }
-            self.finishProtocolDetectionOrRecord(self.deviceDetectionSession.resolution, on: peripheral)
+            self.finishProtocolDetectionOrRecord(on: peripheral)
         }
         protocolDetectionExpiryWorkItem = work
         bleQueue.asyncAfter(
