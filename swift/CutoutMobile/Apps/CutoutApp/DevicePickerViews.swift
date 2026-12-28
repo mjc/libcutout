@@ -183,7 +183,7 @@ struct DevicePickerView: View {
     }
 
     private func lastConnectedHeroCard(vehicle: MobileGarageVehicleDto) -> some View {
-        let actionState = garageActionState(for: vehicle)
+        let actionState = GarageRouteView.actionState(for: vehicle, connectionState: connectionState)
         let title = trimmedNickname(vehicle) ?? vehicle.displayName
         let isNearby = isVehicleNearby(vehicle)
         let vehicleKindLabel = vehicle.vehicleKind == .unknown ? nil : vescVehicleKindText(vehicle.vehicleKind)
@@ -430,13 +430,6 @@ struct DevicePickerView: View {
         }
     }
 
-    func garageActionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
-        GarageRouteView.actionState(
-            for: vehicle,
-            connectionState: connectionState
-        )
-    }
-
     private var connectionPresentation: DevicePickerConnectionPresentation {
         DevicePickerConnectionPresentation(scanState: scanState, phase: connectionPhase)
     }
@@ -445,7 +438,6 @@ struct DevicePickerView: View {
 struct GarageRouteView: View {
     let vehicles: [MobileGarageVehicleDto]
     let connectionState: ConnectionState
-    let scanStatus: DevicePickerScanStatus
     let onBack: () -> Void
     let onConnect: (MobileGarageVehicleDto) -> Void
     let onRename: (String, String?) -> Void
@@ -477,7 +469,7 @@ struct GarageRouteView: View {
                         ForEach(Array(vehicles.enumerated()), id: \.element.platformIdentifier) { index, vehicle in
                             GarageVehicleCard(
                                 vehicle: vehicle,
-                                actionState: actionState(for: vehicle),
+                                actionState: Self.actionState(for: vehicle, connectionState: connectionState),
                                 isPrimary: index == 0,
                                 showsActionStatus: true,
                                 subtitleOverride: vescVehicleKindText(vehicle.vehicleKind),
@@ -534,25 +526,6 @@ struct GarageRouteView: View {
         return .connect
     }
 
-    /// Compatibility entry point for picker callers that still supply their
-    /// former scan and attempt inputs. ConnectionState remains the projection
-    /// source for every saved vehicle action.
-    static func actionState(
-        for vehicle: MobileGarageVehicleDto,
-        connectionState: ConnectionState,
-        scanStatus: DevicePickerScanStatus,
-        lastAttemptedPlatformID: String? = nil,
-        connectionPhase: SessionConnectionPhase? = nil
-    ) -> GarageVehicleConnectionActionState {
-        actionState(for: vehicle, connectionState: connectionState)
-    }
-
-    private func actionState(for vehicle: MobileGarageVehicleDto) -> GarageVehicleConnectionActionState {
-        Self.actionState(
-            for: vehicle,
-            connectionState: connectionState
-        )
-    }
 }
 
 struct GarageVehicleDetailView: View {

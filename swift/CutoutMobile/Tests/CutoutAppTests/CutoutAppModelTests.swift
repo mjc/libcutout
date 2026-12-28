@@ -5012,16 +5012,9 @@ extension CutoutAppModelTests {
         let model = CutoutAppModel(core: driver)
         model.start()
 
-        let sectionBefore = DevicePickerGarageSection(
-            vehicles: [vehicle],
-            connectionState: model.connectionState,
-            scanStatus: model.devicePickerScanState?.status ?? .scanning,
-            lastAttemptedPlatformID: nil,
-            onConnect: { _ in },
-            onRename: { _, _ in },
-            onRemove: { _ in }
-        )
-        XCTAssertEqual(sectionBefore.actionState(for: vehicle), GarageVehicleConnectionActionState.connect)
+        XCTAssertEqual(
+            GarageRouteView.actionState(for: vehicle, connectionState: model.connectionState),
+            GarageVehicleConnectionActionState.connect)
 
         XCTAssertTrue(model.connectGarageVehicle(vehicle))
         XCTAssertEqual(driver.savedVehicleConnectRequests.count, 1)
@@ -5033,35 +5026,18 @@ extension CutoutAppModelTests {
         }
         XCTAssertEqual(selection.platformIdentifier, vehicle.platformIdentifier)
 
-        let sectionConnecting = DevicePickerGarageSection(
-            vehicles: [vehicle],
-            connectionState: model.connectionState,
-            scanStatus: model.devicePickerScanState?.status ?? .scanning,
-            lastAttemptedPlatformID: vehicle.platformIdentifier,
-            onConnect: { _ in },
-            onRename: { _, _ in },
-            onRemove: { _ in }
-        )
-        XCTAssertEqual(sectionConnecting.actionState(for: vehicle), GarageVehicleConnectionActionState.connecting)
+        XCTAssertEqual(
+            GarageRouteView.actionState(for: vehicle, connectionState: model.connectionState),
+            GarageVehicleConnectionActionState.connecting)
 
-        let connected = DevicePickerGarageSection(
-            vehicles: [vehicle], connectionState: .connected(selection), scanStatus: .idle,
-            lastAttemptedPlatformID: nil, onConnect: { _ in }, onRename: { _, _ in }, onRemove: { _ in })
-        XCTAssertEqual(connected.actionState(for: vehicle), .connected)
-        XCTAssertFalse(connected.actionState(for: vehicle).isActionable)
+        XCTAssertEqual(GarageRouteView.actionState(for: vehicle, connectionState: .connected(selection)), .connected)
+        XCTAssertFalse(GarageRouteView.actionState(for: vehicle, connectionState: .connected(selection)).isActionable)
         XCTAssertFalse(GarageVehicleConnectionActionState.saved.isActionable)
 
         driver.emitPhase(.failed(.connectFailed("Device is no longer available")))
-        let sectionAfterTimeout = DevicePickerGarageSection(
-            vehicles: [vehicle],
-            connectionState: model.connectionState,
-            scanStatus: model.devicePickerScanState?.status ?? .scanning,
-            lastAttemptedPlatformID: vehicle.platformIdentifier,
-            onConnect: { _ in },
-            onRename: { _, _ in },
-            onRemove: { _ in }
-        )
-        XCTAssertEqual(sectionAfterTimeout.actionState(for: vehicle), GarageVehicleConnectionActionState.retry)
+        XCTAssertEqual(
+            GarageRouteView.actionState(for: vehicle, connectionState: model.connectionState),
+            GarageVehicleConnectionActionState.retry)
     }
 
     @MainActor

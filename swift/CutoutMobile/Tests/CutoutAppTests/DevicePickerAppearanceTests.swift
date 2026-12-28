@@ -93,25 +93,21 @@ final class DevicePickerAppearanceTests: XCTestCase {
         XCTAssertEqual(
             GarageRouteView.actionState(
                 for: vehicle,
-                connectionState: .connecting(upperSelection, phase: .discoveringServices),
-                scanStatus: .idle
+                connectionState: .connecting(upperSelection, phase: .discoveringServices)
             ),
             .connecting
         )
         XCTAssertEqual(
             GarageRouteView.actionState(
                 for: vehicle,
-                connectionState: .connected(upperSelection),
-                scanStatus: .idle
+                connectionState: .connected(upperSelection)
             ),
             .connected
         )
         XCTAssertEqual(
             GarageRouteView.actionState(
                 for: vehicle,
-                connectionState: .failed(upperSelection, .connectFailed("Out of reach")),
-                scanStatus: .idle,
-                lastAttemptedPlatformID: nil
+                connectionState: .failed(upperSelection, .connectFailed("Out of reach"))
             ),
             .retry
         )
@@ -125,20 +121,14 @@ final class DevicePickerAppearanceTests: XCTestCase {
                         route: .electricUnicycle
                     ),
                     .connectFailed("Out of reach")
-                ),
-                scanStatus: .failed("Out of reach"),
-                lastAttemptedPlatformID: vehicle.platformIdentifier,
-                connectionPhase: .failed(.connectFailed("Out of reach"))
+                )
             ),
             .connect
         )
         XCTAssertEqual(
             GarageRouteView.actionState(
                 for: vehicle,
-                connectionState: .picker,
-                scanStatus: .failed("Out of reach"),
-                lastAttemptedPlatformID: vehicle.platformIdentifier,
-                connectionPhase: .failed(.connectFailed("Out of reach"))
+                connectionState: .picker
             ),
             .connect
         )
