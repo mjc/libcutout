@@ -92,6 +92,26 @@ impl CutoutSessionState {
         )
     }
 
+    /// Project the outcome of advancing a previously pending attempt. The caller
+    /// holds the session exclusively from admission through this observation.
+    #[must_use]
+    pub fn detection_action(
+        &self,
+        token: &crate::ConnectionAttemptToken,
+    ) -> crate::ConnectionDetectionAction {
+        use crate::{ConnectionDetectionAction as Action, ConnectionReadiness as Readiness};
+        if !self.connection.is_current(token) {
+            return Action::Ignored;
+        }
+        match self.connection.snapshot().readiness {
+            Readiness::Pending => Action::Pending,
+            Readiness::Verified => Action::Verified,
+            Readiness::RecordOnly if self.should_retry_identification() => Action::Retry,
+            Readiness::RecordOnly => Action::RecordOnly,
+            Readiness::Conflicted | Readiness::Failed | Readiness::Disconnected => Action::Ignored,
+        }
+    }
+
     /// Whether unresolved identification should retry the selected connection.
     #[must_use]
     pub const fn should_retry_identification(&self) -> bool {

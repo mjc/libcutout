@@ -127,6 +127,32 @@ impl ConnectionAttemptToken {
     }
 }
 
+/// Native observations that can advance a pending connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectionDetectionEvent {
+    /// Fresh detector evidence, possibly fragmented.
+    Evidence,
+    /// A probe window closed, independently of the connection deadline.
+    ProbeFinished,
+    /// The platform's whole-attempt timer fired.
+    Deadline,
+}
+
+/// One transport effect authorized by the session owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectionDetectionAction {
+    /// Never act on a stale token or reapply a completed decision.
+    Ignored,
+    /// Keep collecting evidence.
+    Pending,
+    /// Attach the admitted decoder.
+    Verified,
+    /// Schedule recovery of the selected device.
+    Retry,
+    /// No decoder was admitted. Only raw capture is available.
+    RecordOnly,
+}
+
 /// Admission state established by the connection and detector owner.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ConnectionReadiness {
@@ -356,9 +382,15 @@ impl ConnectionAttemptLifecycle {
             })
     }
 
+    /// Whether this attempt can still accept detector input.
+    #[must_use]
+    pub fn is_pending(&self, token: &ConnectionAttemptToken) -> bool {
+        self.is_current(token) && self.snapshot.readiness == ConnectionReadiness::Pending
+    }
+
     /// Completes pending identification exactly once.
     pub fn finish_detection(&mut self, token: &ConnectionAttemptToken, verified: bool) -> bool {
-        if !self.is_current(token) || self.snapshot.readiness != ConnectionReadiness::Pending {
+        if !self.is_pending(token) {
             return false;
         }
         if verified && self.snapshot.transport != ConnectionTransportState::Connected {

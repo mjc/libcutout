@@ -1129,10 +1129,7 @@ impl DeviceConnectionSession {
         identification_complete: bool,
         at: MonotonicTimestamp,
     ) {
-        if !self.state.connection.is_current(token)
-            || self.state.connection.snapshot().readiness != ConnectionReadiness::Pending
-            || self.state.connection.expire(token, at)
-        {
+        if !self.state.connection.is_pending(token) || self.state.connection.expire(token, at) {
             return;
         }
         let resolution = self.detector.resolution(&self.state);
@@ -1159,6 +1156,7 @@ impl DeviceConnectionSession {
             if (identification_complete
                 || identity.model.is_some()
                 || identity.protocol == ProtocolFamily::Vesc
+                || identity.protocol == ProtocolFamily::Backfire
                 || identity.protocol.catalog_id().is_some())
                 && self.state.connection.finish_detection(token, true)
             {

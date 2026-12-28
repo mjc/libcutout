@@ -523,6 +523,41 @@ pub struct MobileDeviceIdentityDto {
     pub model: Option<String>,
 }
 
+/// Observation from the native transport for one attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileDetectionEventDto {
+    /// The detector has received fresh input.
+    Evidence,
+    /// A probe window closed. Passive devices may still answer.
+    ProbeFinished,
+    /// The native whole-attempt timer fired.
+    Deadline,
+}
+
+/// One effect authorized by the connection owner for the supplied token.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileDetectionActionDto {
+    /// Obsolete attempt or previously delivered result.
+    Ignored,
+    /// Continue collecting evidence.
+    Pending,
+    /// Attach the verified protocol transport.
+    Verified,
+    /// Recover the retained selection.
+    Retry,
+    /// No decoder was admitted for this first-use attempt.
+    RecordOnly,
+}
+
+/// Decision and session read under the same session lock.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileDetectionOutcomeDto {
+    /// Apply once, only to the initiating transport.
+    pub action: MobileDetectionActionDto,
+    /// Identity and attempt from this transition.
+    pub session: MobileDeviceSessionSnapshotDto,
+}
+
 /// Identity and connection admission observed together.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileDeviceSessionSnapshotDto {
@@ -1005,6 +1040,43 @@ impl CutoutSessionStateHandle {
     #[must_use]
     pub fn device_session_snapshot(&self) -> MobileDeviceSessionSnapshotDto {
         self.lock_inner().snapshot().into()
+    }
+
+    /// Applies one transport observation and projects its matching session.
+    pub fn advance_connection_detection(
+        &self,
+        token: MobileConnectionAttemptTokenDto,
+        event: MobileDetectionEventDto,
+        now_ms: u64,
+    ) -> MobileDetectionOutcomeDto {
+        use cutout_core::{ConnectionDetectionAction as Action, ConnectionDetectionEvent as Event};
+        let event = match event {
+            MobileDetectionEventDto::Evidence => Event::Evidence,
+            MobileDetectionEventDto::ProbeFinished => Event::ProbeFinished,
+            MobileDetectionEventDto::Deadline => Event::Deadline,
+        };
+        let outcome = {
+            let mut inner = self.lock_inner();
+            let action = match inner.advance_detection(
+                &token.into(),
+                event,
+                crate::MonotonicTimestamp::new(now_ms),
+            ) {
+                Action::Ignored => MobileDetectionActionDto::Ignored,
+                Action::Pending => MobileDetectionActionDto::Pending,
+                Action::Verified => MobileDetectionActionDto::Verified,
+                Action::Retry => MobileDetectionActionDto::Retry,
+                Action::RecordOnly => MobileDetectionActionDto::RecordOnly,
+            };
+            MobileDetectionOutcomeDto {
+                action,
+                session: inner.snapshot().into(),
+            }
+        };
+        if outcome.action != MobileDetectionActionDto::Ignored {
+            self.signal_battery_estimator_projection_changed();
+        }
+        outcome
     }
 
     /// Completes detection from retained Rust evidence; terminal attempts cannot promote.
@@ -3111,6 +3183,76 @@ mod tests {
             assert_eq!(candidates.len(), 1);
             assert_eq!(candidates[0].support, expected);
             assert!(handle.device_session_snapshot().identity.is_none());
+        }
+    }
+
+    #[test]
+    fn detection_event_passive_silence_and_early_timer_keep_vesc_eligible() {
+        use MobileDetectionActionDto as Action;
+        use MobileDetectionEventDto as Event;
+        let handle = CutoutSessionStateHandle::new();
+        let token = handle
+            .begin_connection_attempt("board".into(), 0)
+            .token
+            .unwrap();
+        handle.connection_link_established(token.clone());
+        for event in [Event::ProbeFinished, Event::Deadline] {
+            let outcome = handle.advance_connection_detection(token.clone(), event, 10);
+            assert_eq!(outcome.action, Action::Pending);
+            assert!(outcome.session.identity.is_none());
+        }
+        handle.observe_connection_notification(token.clone(), VESC_REPLY.to_vec());
+        let verified = handle.advance_connection_detection(token.clone(), Event::Evidence, 30);
+        assert_eq!(verified.action, Action::Verified);
+        assert_eq!(
+            verified.session.identity.as_ref().unwrap().protocol,
+            MobileProtocolFamilyDto::Vesc
+        );
+        let late = handle.advance_connection_detection(token, Event::Deadline, 60_000);
+        assert_eq!(late.action, Action::Ignored);
+        assert_eq!(late.session, verified.session);
+    }
+
+    #[test]
+    fn detection_event_old_generation_cannot_expire_or_admit_replacement() {
+        use MobileDetectionEventDto as Event;
+        let handle = CutoutSessionStateHandle::new();
+        let old = handle
+            .begin_connection_attempt("board".into(), 0)
+            .token
+            .unwrap();
+        let next = handle.begin_connection_attempt("board".into(), 100);
+        for event in [Event::Evidence, Event::ProbeFinished, Event::Deadline] {
+            let ignored = handle.advance_connection_detection(old.clone(), event, 60_000);
+            assert_eq!(ignored.action, MobileDetectionActionDto::Ignored);
+            assert_eq!(ignored.session.connection, next);
+        }
+    }
+
+    #[test]
+    fn detection_event_timeout_issues_one_effect_for_the_original_intent() {
+        use crate::DeviceConnectionIntentDto as Intent;
+        use MobileDetectionActionDto as Action;
+        use MobileDetectionEventDto as Event;
+        for (intent, expected) in [
+            (Intent::Use, Action::RecordOnly),
+            (Intent::Reconnect, Action::Retry),
+        ] {
+            let handle = CutoutSessionStateHandle::new();
+            handle.set_device_connection_intent(intent);
+            let attempt = handle.begin_connection_attempt("board".into(), 0);
+            let token = attempt.token.unwrap();
+            handle.connection_link_established(token.clone());
+            let deadline = attempt.deadline_ms.unwrap();
+            let first =
+                handle.advance_connection_detection(token.clone(), Event::Deadline, deadline);
+            assert_eq!(first.action, expected);
+            handle.observe_connection_notification(token.clone(), VESC_REPLY.to_vec());
+            for event in [Event::Deadline, Event::Evidence] {
+                let late = handle.advance_connection_detection(token.clone(), event, deadline + 1);
+                assert_eq!(late.action, Action::Ignored);
+                assert_eq!(late.session, first.session);
+            }
         }
     }
 

@@ -277,6 +277,35 @@ impl ApplicationDeviceSession {
             self.battery_estimator.notify_disconnect();
         }
     }
+    /// Execute the detector and authorize its transport effect while the same
+    /// session is borrowed. A timer is never evidence of a protocol.
+    #[must_use]
+    pub fn advance_detection(
+        &mut self,
+        token: &ConnectionAttemptToken,
+        event: cutout_core::ConnectionDetectionEvent,
+        at: MonotonicTimestamp,
+    ) -> cutout_core::ConnectionDetectionAction {
+        use cutout_core::{ConnectionDetectionAction as Action, ConnectionDetectionEvent as Event};
+        let state = self.session_state();
+        if !state.connection.is_pending(token) {
+            return Action::Ignored;
+        }
+        if state.device_connection_intent == cutout_core::DeviceConnectionIntent::RecordOnly {
+            self.finish_detection(token, false);
+        } else {
+            match event {
+                Event::Deadline => self.expire_attempt(token, at),
+                Event::Evidence => self.resolve(token, false, at),
+                Event::ProbeFinished => {
+                    let complete = !self.detector_resolution().awaits_passive_evidence();
+                    self.resolve(token, complete, at);
+                }
+            }
+        }
+        self.session_state().detection_action(token)
+    }
+
     /// Resolves identification for the current attempt.
     pub fn resolve(
         &mut self,
