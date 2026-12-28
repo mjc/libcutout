@@ -7,12 +7,59 @@ import XCTest
 
 final class DevicePresentationModelTests: XCTestCase {
     @MainActor
+    func testVerifiedRefloatRouteSurvivesLateRoutelessDiscovery() throws {
+        let model = DevicePresentationModel()
+        let state = CutoutSessionStateHandle()
+        var connection = state.beginConnectionAttempt(platformIdentifier: "board", nowMs: 1)
+        connection.readiness = .verified
+        let selection = ConnectionSelection(
+            platformIdentifier: "board", title: "Space Cadet", route: nil, protocolFamily: .vesc)
+        XCTAssertTrue(
+            model.beginSavedVehicleConnection(
+                selection: selection, mayRetryCurrentSelection: false, persistAcceptedSelection: false
+            ) { true })
+        let current = MobileDeviceSessionSnapshotDto(
+            connection: connection,
+            identity: MobileDeviceIdentityDto(
+                protocol: .vesc, vehicleKind: .onewheel, classificationProvenance: .protocol,
+                classificationRequirement: .resolved, vescApplication: .refloat, vescApplicationQuery: .resolved,
+                model: nil))
+        // A verified callback may be delivered before a queued subscription update.
+        func deliver(_ phase: SessionConnectionPhase, using snapshot: ConnectionSnapshot) {
+            _ = model.receive(
+                SessionConnectionPresentation(phase: phase, isRecordOnly: false, connection: snapshot),
+                current: current, allowsRestoration: false)
+        }
+        deliver(.live, using: connection)
+        XCTAssertTrue(model.connectionState.isConnected)
+        deliver(.subscribing, using: connection)
+        var retired = connection
+        retired.generation += 1
+        deliver(.failed(.connectFailed("old attempt")), using: retired)
+        let candidate = DevicePickerDiscoveryCandidate(
+            platformIdentifier: "board", displayName: "VESC BLE UART", productCategory: "VESC",
+            evidence: "VESC reply", detail: "Controller",
+            support: .supported(connectionRoute: nil, electricUnicycleModel: nil),
+            symbolName: "circle", protocolFamily: .vesc)
+        XCTAssertTrue(model.applyProtocolIdentityCandidate(candidate, allowsRidePresentation: true))
+        XCTAssertEqual(model.selectedRideTitle, "Space Cadet")
+        XCTAssertEqual(model.selectedConnectionRoute, .onewheel)
+        XCTAssertEqual(model.phase, .live)
+        XCTAssertEqual(model.connectionState.navigationIntent(isRecordOnlyCapture: false), .openRide(.onewheel))
+        model.resetConnection(to: .scanning)
+        deliver(.live, using: connection)
+        XCTAssertEqual(model.connectionState, .picker)
+        XCTAssertNil(model.deviceSessionSnapshot)
+    }
+
+    @MainActor
     func testTuneKeepsResolvedUserVehicleTypesEditableWithoutOverridingProtocolIdentity() throws {
         let model = DevicePresentationModel()
         let state = CutoutSessionStateHandle()
         let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "controller", nowMs: 1).token)
         let connection = state.connectionAttemptSnapshot()
-        model.phase = .live
+        model.connectionState = .connected(
+            ConnectionSelection(platformIdentifier: "controller", title: "Controller", route: nil))
 
         for kind in userSelectableVehicleKinds() {
             model.deviceSessionSnapshot = MobileDeviceSessionSnapshotDto(
@@ -52,9 +99,10 @@ final class DevicePresentationModelTests: XCTestCase {
                 protocol: .vesc, vehicleKind: .eskate, classificationProvenance: .userProvided,
                 classificationRequirement: .resolved, vescApplication: .absent,
                 vescApplicationQuery: .resolved, model: nil))
-        model.phase = .subscribing
+        model.connectionState = .connecting(try XCTUnwrap(model.connectionState.selection), phase: .subscribing)
         XCTAssertNil(model.editableVehicleKindToken)
-        model.phase = .live
+        model.connectionState = .connected(
+            ConnectionSelection(platformIdentifier: "controller", title: "Controller", route: nil))
         XCTAssertEqual(model.editableVehicleKindToken, token)
         model.deviceSessionSnapshot = nil
         XCTAssertNil(model.editableVehicleKindToken)

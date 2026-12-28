@@ -270,8 +270,7 @@ final class CutoutAppModel {
             return
         case .live, .connecting, .discoveringServices, .subscribing, .failed:
             permitsStoredDeviceAutoPairing = false
-            device.connectionState = .picker
-            device.phase = .scanning
+            device.resetConnection(to: .scanning)
             clearSettings()
             core.disconnectAndScan()
         case .starting, .scanning:
@@ -1053,7 +1052,6 @@ final class CutoutAppModel {
 
         device.protocolIdentityCandidate = nil
         device.faultHistoryReadback = nil
-        device.phase = .live
         device.deviceSessionSnapshot = sessionSnapshot
         device.connectionState = .connected(selection)
         device.settings = driver.settings
@@ -1076,8 +1074,7 @@ final class CutoutAppModel {
         sessionProxy.current = core
         if restorePickerState {
             resetBatteryEstimatorState()
-            device.phase = lastLivePhase
-            device.connectionState = .picker
+            device.resetConnection(to: lastLivePhase)
             device.protocolIdentityCandidate = core.protocolIdentityCandidate
             device.deviceSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
             device.settings = nil
@@ -2269,8 +2266,8 @@ final class CutoutAppModel {
                     guard let self else { return }
                     self.lastLivePhase = phase.phase
                     if self.isDemoActive {
-                        guard phase.phase.preemptsDemoSession else { return }
-                        self.exitDemoSession(restorePickerState: false)
+                        guard phase.phase.supportsLiveActivity else { return }
+                        self.exitDemoSession()
                     }
                     self.handlePhaseChange(phase)
                     #if os(iOS)
@@ -2280,7 +2277,8 @@ final class CutoutAppModel {
                 },
                 reconnectScheduled: { [weak self] retry in
                     guard let self, !self.isDemoActive else { return }
-                    self.handleReconnectScheduled(retry)
+                    self.device.scheduleRetry(retry)
+                    self.syncLiveActivity()
                 },
                 captureEvent: { [weak self] event in
                     self?.applyCaptureEvent(event)
@@ -2684,29 +2682,16 @@ final class CutoutAppModel {
             mayRetryCurrentSelection: liveActivityError != nil,
             persistAcceptedSelection: !isAutomatic
         ) { selectedRow in
-            liveActivityError = nil
-            permitsStoredDeviceAutoPairing = true
-            return capture.requestStart(device: CaptureDeviceIdentity(row: selectedRow), description: nil) {
+            startTransport(for: CaptureDeviceIdentity(row: selectedRow)) {
                 core.pair(platformIdentifier: platformIdentifier)
             }
         }
         switch outcome {
-        case .ignored, .unavailable:
-            return false
-        case .refused:
-            permitsStoredDeviceAutoPairing = false
+        case .ignored, .unavailable, .refused:
             return false
         case .accepted(let selectedRow):
-            exitDemoSession(restorePickerState: false)
-            resetCockpitTracking()
-            refreshRideDisplayPreferencesForActiveDevice()
-            retireStartupRestoration()
-            syncPhoneAlarmPreferences()
-            drainPhoneAlarmActions()
-            liveActivityIdentity = liveActivityIdentity(for: selectedRow)
-            liveActivityGlyph = liveActivityGlyph(for: selectedRow)
-            syncLiveActivity()
-            return true
+            return finishConnectionStart(
+                identity: liveActivityIdentity(for: selectedRow), glyph: liveActivityGlyph(for: selectedRow))
         }
     }
 
@@ -2740,30 +2725,39 @@ final class CutoutAppModel {
             selection: selection,
             mayRetryCurrentSelection: liveActivityError != nil
         ) {
-            liveActivityError = nil
-            permitsStoredDeviceAutoPairing = true
-            return capture.requestStart(device: captureIdentity, description: nil) {
+            startTransport(for: captureIdentity) {
                 core.connectSavedVehicle(
                     platformIdentifier: vehicle.platformIdentifier,
                     displayName: resolvedTitle
                 )
             }
         }
-        guard accepted else {
-            permitsStoredDeviceAutoPairing = false
-            return false
-        }
+        guard accepted else { return false }
+        return finishConnectionStart(
+            identity: opensBoardRideShell(route: route, protocolFamily: nil)
+                ? vescRideIdentity(using: resolvedTitle) : .device(resolvedTitle),
+            glyph: LiveActivityRideGlyph(vehicleKind: vehicleKind))
+    }
+
+    private func startTransport(for device: CaptureDeviceIdentity, operation: () -> Bool) -> Bool {
+        liveActivityError = nil
+        permitsStoredDeviceAutoPairing = true
+        let accepted = capture.requestStart(device: device, description: nil, operation: operation)
+        if !accepted { permitsStoredDeviceAutoPairing = false }
+        return accepted
+    }
+
+    private func finishConnectionStart(
+        identity: LiveActivityRideIdentity?, glyph: LiveActivityRideGlyph
+    ) -> Bool {
         exitDemoSession(restorePickerState: false)
         resetCockpitTracking()
         refreshRideDisplayPreferencesForActiveDevice()
         retireStartupRestoration()
         syncPhoneAlarmPreferences()
         drainPhoneAlarmActions()
-        liveActivityIdentity =
-            opensBoardRideShell(route: route, protocolFamily: nil)
-            ? vescRideIdentity(using: resolvedTitle)
-            : .device(resolvedTitle)
-        liveActivityGlyph = LiveActivityRideGlyph(vehicleKind: vehicleKind)
+        liveActivityIdentity = identity
+        liveActivityGlyph = glyph
         syncLiveActivity()
         return true
     }
@@ -2804,7 +2798,7 @@ final class CutoutAppModel {
         retireStartupRestoration()
         capture.apply(.lifecycle(core.rideSessionStateHandle.captureLifecycleSnapshot()))
 
-        device.connectionState = .picker
+        device.resetConnection(to: .starting)
         permitsStoredDeviceAutoPairing = false
         liveActivityIdentity = nil
         liveActivityGlyph = .electricUnicycle
@@ -2943,8 +2937,7 @@ final class CutoutAppModel {
         phoneAlarmSettings = nil
         endLiveActivity(reason: .disconnected)
         capture.clearLabels()
-        device.connectionState = .picker
-        device.phase = .scanning
+        device.resetConnection(to: .scanning)
         #if os(iOS)
             watch?.publish(force: true)
         #endif
@@ -3049,113 +3042,20 @@ final class CutoutAppModel {
     }
 
     private func handlePhaseChange(_ presentation: SessionConnectionPresentation) {
-        let phase = presentation.phase
-        device.deviceSessionSnapshot = core.rideSessionStateHandle.deviceSessionSnapshot()
-        if phase == .starting || phase == .scanning {
-            switch connectionState {
-            case .identified, .connecting, .retrying, .connected:
-                return
-            case .picker, .failed:
-                break
-            }
+        let current = core.rideSessionStateHandle.deviceSessionSnapshot()
+        switch device.receive(presentation, current: current, allowsRestoration: permitsStoredDeviceAutoPairing) {
+        case .ignored: return
+        case .disconnectUnidentified:
+            liveActivityIdentity = nil
+            core.disconnectAndScan()
+        case .applied:
+            if presentation.isRecordOnly { liveActivityIdentity = nil }
         }
-        guard !phase.supportsLiveActivity || connectionState.selection != nil || permitsStoredDeviceAutoPairing else {
-            return
-        }
-        if case .live = phase {
-            switch connectionState {
-            case .connecting(_, phase: .subscribing), .identified:
-                break
-            case .connecting(_, phase: .discoveringServices) where presentation.isRecordOnly:
-                break
-            case .connecting(_, phase: .starting), .connecting(_, phase: .bluetoothPermissionDenied),
-                .connecting(_, phase: .bluetoothUnavailable), .connecting(_, phase: .scanning),
-                .connecting(_, phase: .connecting), .connecting(_, phase: .discoveringServices),
-                .connecting(_, phase: .failed), .connecting(_, phase: .live), .picker, .retrying, .connected,
-                .failed:
-                return
-            }
-        }
-        if case .failed = phase {
-            guard connectionState.selection != nil else { return }
-        }
-        if case .failed = connectionState {
-            switch phase {
-            case .connecting, .discoveringServices, .subscribing, .live:
-                return
-            case .starting, .bluetoothPermissionDenied, .bluetoothUnavailable, .scanning, .failed:
-                break
-            }
-        }
-        self.device.phase = phase
-        if phase != .live {
-            clearSettings()
-        }
-        switch phase {
-        case .connecting, .discoveringServices, .subscribing:
-            exitDemoSession(restorePickerState: false)
-            if let selection = connectionState.selection {
-                device.connectionState = .connecting(selection, phase: phase)
-            }
-        case .live:
-            if presentation.isRecordOnly {
-                // Record-only is an explicit capture choice. A normal Use/auto-reconnect
-                // attempt must never silently turn a known wheel into the capture screen when
-                // protocol detection times out (for example while the wheel is powered off).
-                if let selection = connectionState.selection {
-                    device.connectionState = .failed(
-                        selection,
-                        .identificationFailed(.timedOut)
-                    )
-                    liveActivityIdentity = nil
-                    core.disconnectAndScan()
-                    syncLiveActivity()
-                    break
-                }
-                device.connectionState = .picker
-                liveActivityIdentity = nil
-                syncLiveActivity()
-                break
-            }
-            exitDemoSession(restorePickerState: false)
-            if let selection = DevicePresentationModel.connectionSelection(
-                from: device.protocolIdentityCandidate
-            ) {
-                device.connectionState = .connected(
-                    ConnectionSelection(
-                        platformIdentifier: selection.platformIdentifier,
-                        title: connectionState.selection?.title ?? selection.title,
-                        route: selection.route,
-                        protocolFamily: selection.protocolFamily
-                    ))
-            } else if let selection = connectionState.selection {
-                device.connectionState = .connected(selection)
-            }
-        case .failed(let failure):
-            guard let selection = connectionState.selection else { return }
-            device.connectionState = .failed(selection, failure)
-            let rows = devicePickerScanState?.rows ?? []
-            device.scanState = .failed(phase.displayText, rows: rows)
-        case .bluetoothPermissionDenied, .bluetoothUnavailable:
-            device.connectionState = .picker
-        case .starting, .scanning:
-            break
-        }
+        if phase != .live { clearSettings() }
         refreshRideDisplayPreferencesForActiveDevice()
         // Bluetooth publishes its cached scan before its scanning phase. Recheck
         // readiness here as well so that callback order cannot strand a saved device.
         attemptStoredDeviceAutoPairing()
-    }
-
-    private func handleReconnectScheduled(_ retry: SessionConnectionRetry) {
-        guard let selection = connectionState.selection,
-            selection.platformIdentifier == retry.platformIdentifier
-        else { return }
-        if case .failed = phase {
-            device.phase = .discoveringServices
-        }
-        device.connectionState = .retrying(selection, retry: retry)
-        syncLiveActivity()
     }
 
     private func handleBluetoothRestorationResolved(_ platformIdentifier: String?) {
@@ -3665,7 +3565,7 @@ final class CutoutAppModel {
 }
 
 extension SessionConnectionPhase {
-    fileprivate var supportsLiveActivity: Bool {
+    var supportsLiveActivity: Bool {
         switch self {
         case .connecting, .discoveringServices, .subscribing, .live:
             true
@@ -3688,14 +3588,6 @@ extension SessionConnectionPhase {
         }
     }
 
-    fileprivate var preemptsDemoSession: Bool {
-        switch self {
-        case .connecting, .discoveringServices, .subscribing, .live:
-            true
-        case .starting, .bluetoothPermissionDenied, .bluetoothUnavailable, .scanning, .failed:
-            false
-        }
-    }
 }
 
 #if DEBUG

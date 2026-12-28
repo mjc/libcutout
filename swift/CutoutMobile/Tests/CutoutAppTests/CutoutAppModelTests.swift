@@ -5987,7 +5987,7 @@ extension CutoutAppModelTests {
         let model = CutoutAppModel(core: driver)
         model.start()
         driver.emitPhase(.live)
-        model.device.phase = .live
+        model.device.resetConnection(to: .live)
         if vehicleKnown {
             driver.onDeviceSessionSnapshotChange?(
                 MobileDeviceSessionSnapshotDto(

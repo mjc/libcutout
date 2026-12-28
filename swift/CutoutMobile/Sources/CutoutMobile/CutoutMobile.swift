@@ -81,7 +81,7 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
     case backfire
     case catalog
 
-    init(_ dto: MobileProtocolFamilyDto) {
+    public init(_ dto: MobileProtocolFamilyDto) {
         switch dto {
         case .veteranLeaperkimNosfet:
             self = .veteranLeaperkimNosfet
