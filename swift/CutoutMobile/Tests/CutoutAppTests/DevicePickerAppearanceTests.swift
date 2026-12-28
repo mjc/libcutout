@@ -73,7 +73,7 @@ final class DevicePickerAppearanceTests: XCTestCase {
     @MainActor
     func testGarageActionStateProjectsOnlyConnectionState() {
         let vehicle = MobileGarageVehicleDto(
-            platformIdentifier: "11111111-2222-3333-4444-555555555555",
+            platformIdentifier: "abcdefff-2222-3333-4444-555555555555",
             displayName: "Lynx",
             nickname: "Daily Wheel",
             vehicleKind: .electricUnicycle,

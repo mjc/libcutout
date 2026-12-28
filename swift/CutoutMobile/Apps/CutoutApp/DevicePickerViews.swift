@@ -506,26 +506,14 @@ struct GarageRouteView: View {
         for vehicle: MobileGarageVehicleDto,
         connectionState: ConnectionState
     ) -> GarageVehicleConnectionActionState {
-        let matchesID: (String?) -> Bool = { candidate in
-            guard let candidate else { return false }
-            return candidate.caseInsensitiveCompare(vehicle.platformIdentifier) == .orderedSame
+        let matches = connectionState.selection?.matches(vehicle.platformIdentifier) == true
+        switch connectionState {
+        case .connected: return matches ? .connected : .saved
+        case .identified, .connecting, .retrying: return matches ? .connecting : .connect
+        case .failed: return matches ? .retry : .connect
+        case .picker: return .connect
         }
-        if case .connected(let selected) = connectionState {
-            return matchesID(selected.platformIdentifier) ? .connected : .saved
-        }
-        if matchesID(connectionState.selection?.platformIdentifier) {
-            switch connectionState {
-            case .identified, .connecting, .retrying:
-                return .connecting
-            case .failed:
-                return .retry
-            case .picker, .connected:
-                break
-            }
-        }
-        return .connect
     }
-
 }
 
 struct GarageVehicleDetailView: View {

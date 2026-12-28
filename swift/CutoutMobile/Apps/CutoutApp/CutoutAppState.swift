@@ -1,4 +1,5 @@
 import CutoutMobile
+import Foundation
 
 enum CaptureStatus: Equatable {
     case recordingLocally(fileName: String)
@@ -107,6 +108,11 @@ struct ConnectionSelection: Equatable {
     let title: String
     let route: DevicePickerConnectionRoute?
     let protocolFamily: DeviceDetectionProtocolFamily?
+
+    func matches(_ identifier: String?) -> Bool {
+        guard let identifier else { return false }
+        return platformIdentifier.caseInsensitiveCompare(identifier) == .orderedSame
+    }
 
     init(
         platformIdentifier: String,

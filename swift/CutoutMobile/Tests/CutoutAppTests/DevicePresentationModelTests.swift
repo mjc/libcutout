@@ -10,10 +10,12 @@ final class DevicePresentationModelTests: XCTestCase {
     func testVerifiedRefloatRouteSurvivesLateRoutelessDiscovery() throws {
         let model = DevicePresentationModel()
         let state = CutoutSessionStateHandle()
-        var connection = state.beginConnectionAttempt(platformIdentifier: "board", nowMs: 1)
+        var connection = state.beginConnectionAttempt(
+            platformIdentifier: "ABCDEF12-2222-3333-4444-555555555555", nowMs: 1)
         connection.readiness = .verified
         let selection = ConnectionSelection(
-            platformIdentifier: "board", title: "Space Cadet", route: nil, protocolFamily: .vesc)
+            platformIdentifier: "abcdef12-2222-3333-4444-555555555555", title: "Space Cadet", route: nil,
+            protocolFamily: .vesc)
         XCTAssertTrue(
             model.beginSavedVehicleConnection(
                 selection: selection, mayRetryCurrentSelection: false, persistAcceptedSelection: false
@@ -37,7 +39,8 @@ final class DevicePresentationModelTests: XCTestCase {
         retired.generation += 1
         deliver(.failed(.connectFailed("old attempt")), using: retired)
         let candidate = DevicePickerDiscoveryCandidate(
-            platformIdentifier: "board", displayName: "VESC BLE UART", productCategory: "VESC",
+            platformIdentifier: "ABCDEF12-2222-3333-4444-555555555555", displayName: "VESC BLE UART",
+            productCategory: "VESC",
             evidence: "VESC reply", detail: "Controller",
             support: .supported(connectionRoute: nil, electricUnicycleModel: nil),
             symbolName: "circle", protocolFamily: .vesc)

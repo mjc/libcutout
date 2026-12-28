@@ -172,7 +172,7 @@ final class DevicePresentationModel {
         get {
             guard let selection = attempt.selection,
                 let snapshot = deviceSessionSnapshot, snapshot.connection.readiness == .verified,
-                snapshot.connection.token?.platformIdentifier == selection.platformIdentifier,
+                selection.matches(snapshot.connection.token?.platformIdentifier),
                 let identity = snapshot.identity
             else { return attempt }
             let route = DevicePickerConnectionRoute(vehicleKind: identity.vehicleKind)
@@ -241,8 +241,8 @@ final class DevicePresentationModel {
         _ candidate: DevicePickerDiscoveryCandidate?,
         allowsRidePresentation: Bool
     ) -> Bool {
-        if let candidate, let selectedIdentifier = connectionState.selection?.platformIdentifier,
-            selectedIdentifier != candidate.platformIdentifier
+        if let candidate, let selected = connectionState.selection,
+            !selected.matches(candidate.platformIdentifier)
         {
             return false
         }
@@ -259,7 +259,7 @@ final class DevicePresentationModel {
         }
 
         let resolvedSelection = ConnectionSelection(
-            platformIdentifier: selection.platformIdentifier,
+            platformIdentifier: connectionState.selection?.platformIdentifier ?? selection.platformIdentifier,
             title: connectionState.selection?.title ?? selection.title,
             route: selection.route,
             protocolFamily: selection.protocolFamily
@@ -308,7 +308,7 @@ final class DevicePresentationModel {
         else { return .ignored }
         let selection = connectionState.selection
         if let token = connection.token, let selection,
-            selection.platformIdentifier != token.platformIdentifier,
+            !selection.matches(token.platformIdentifier),
             event.phase.supportsLiveActivity
         {
             return .ignored
@@ -371,7 +371,7 @@ final class DevicePresentationModel {
 
     func scheduleRetry(_ retry: SessionConnectionRetry) {
         guard let selection = connectionState.selection,
-            selection.platformIdentifier == retry.platformIdentifier
+            selection.matches(retry.platformIdentifier)
         else { return }
         connectionState = .retrying(selection, retry: retry)
         settings = nil
@@ -432,7 +432,7 @@ final class DevicePresentationModel {
     ) -> Admission {
         switch connectionState {
         case .connecting, .retrying, .connected:
-            let isSameSelection = connectionState.selection?.platformIdentifier == selection.platformIdentifier
+            let isSameSelection = selection.matches(connectionState.selection?.platformIdentifier)
             guard !isSameSelection || mayRetryCurrentSelection else { return .ignored }
         case .picker, .identified, .failed:
             break
