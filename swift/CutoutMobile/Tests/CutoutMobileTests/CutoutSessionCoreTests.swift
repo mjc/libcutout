@@ -4833,6 +4833,27 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     @MainActor
+    func testConnectionDeadlineResolutionEntersRecordOnlyExactlyOnce() throws {
+        let now = Mutex(MonotonicMilliseconds(1_000))
+        let core = CutoutSessionCore(
+            clock: MonotonicClock { now.withLock { $0 } },
+            testScript: CutoutSessionTestScript(
+                candidate: scriptedVescCandidate, telemetry: nil, connectionDelayMilliseconds: 60_000))
+        defer { core.disconnectAndScan() }
+        core.start()
+        XCTAssertTrue(core.pair(platformIdentifier: scriptedVescCandidate.platformIdentifier))
+        XCTAssertNotNil(core.connectionSnapshot.token)
+
+        now.withLock { $0 = MonotonicMilliseconds(60_000) }
+        core.finishConnectionDetectionAtDeadlineForTesting()
+
+        XCTAssertEqual(core.connectionSnapshot.readiness, .recordOnly)
+        XCTAssertTrue(core.isRecordOnlyConnection)
+        XCTAssertFalse(core.isDetectingProtocol)
+        XCTAssertEqual(core.phase, .live)
+    }
+
+    @MainActor
     func testLiveNotificationsPublishAndWithdrawValidatedRefloatEvidence() async throws {
         let reply = Data([
             2, 20, 157, 7, 1, 2, 97, 98, 99, 49, 50, 51, 0, 117, 115, 101, 114, 104, 97, 115, 104, 0,
