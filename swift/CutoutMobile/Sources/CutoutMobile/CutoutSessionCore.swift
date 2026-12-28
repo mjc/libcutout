@@ -2517,10 +2517,7 @@ public final class CutoutSessionCore: NSObject {
             central?.cancelPeripheralConnection(previous)
         }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.rustSessionState.connectionAttemptIsCurrent(token: token),
-                self.connectionSnapshot.readiness == .pending
-            else { return }
-            self.finishConnectionDetectionAtDeadline(token: token, on: self.peripheral)
+            self?.finishConnectionDetectionAtDeadline(token: token)
         }
         connectionDeadlineWorkItem = work
         let now = clock.now().rawValue
@@ -3495,7 +3492,7 @@ public final class CutoutSessionCore: NSObject {
         func finishConnectionDetectionAtDeadlineForTesting() {
             onBleQueue {
                 guard let token = self.connectionSnapshot.token else { return }
-                self.finishConnectionDetectionAtDeadline(token: token, on: self.peripheral)
+                self.finishConnectionDetectionAtDeadline(token: token)
             }
         }
 
@@ -4570,9 +4567,9 @@ extension CutoutSessionCore {
         on peripheral: CBPeripheral?
     ) -> ProtocolDetectionResolutionOutcome {
         guard let token = resolved.connection.token,
-            connectionAttempt?.token == token,
-            rustSessionState.connectionAttemptIsCurrent(token: token)
-        else { return .pending }
+            rustSessionState.connectionAttemptIsCurrent(token: token),
+            peripheral == nil || connectionAttempt?.token == token
+        else { return .resolved }
         switch resolved.connection.readiness {
         case .verified:
             guard rustSessionState.verifiedConnectionAttemptIsCurrent(token: token) else { return .resolved }
@@ -4604,16 +4601,11 @@ extension CutoutSessionCore {
         candidateModel: ElectricUnicycleModel?,
         on peripheral: CBPeripheral
     ) -> Bool {
-        guard let token = resolved.connection.token,
-            connectionAttempt?.token == token,
-            rustSessionState.verifiedConnectionAttemptIsCurrent(token: token)
-        else { return false }
         connectionDeadlineWorkItem?.cancel()
         publishConnectionSnapshot()
         clearProtocolDetectionExpiry()
-        let identityRoute = resolved.identity.flatMap { DevicePickerConnectionRoute(vehicleKind: $0.vehicleKind) }
-        let route = candidateRoute ?? identityRoute
-        let family = resolution.protocolFamily
+        let route = DevicePickerConnectionRoute(vehicleKind: resolved.identity?.vehicleKind) ?? candidateRoute
+        let family = resolved.identity.map { DeviceDetectionProtocolFamily($0.protocol) } ?? resolution.protocolFamily
         selectedRoute = route
         selectedProtocol = family
         promotedLiveSession = true
@@ -4624,26 +4616,17 @@ extension CutoutSessionCore {
         return liveOwner != nil
     }
 
-    private func finishConnectionDetectionAtDeadline(token: ConnectionAttemptToken, on peripheral: CBPeripheral?) {
-        guard rustSessionState.connectionAttemptIsCurrent(token: token), connectionSnapshot.token == token else {
-            return
+    private func finishConnectionDetectionAtDeadline(token: ConnectionAttemptToken) {
+        let current = connectionSnapshot
+        guard current.token == token, current.readiness == .pending else { return }
+        let now = clock.now().rawValue
+        var resolved = rustSessionState.resolveDeviceSession(token: token, identificationComplete: true, nowMs: now)
+        if resolved.connection.readiness == .pending {
+            _ = rustSessionState.expireConnectionAttempt(token: token, nowMs: now)
+            resolved = rustSessionState.deviceSessionSnapshot()
         }
-        let resolution = deviceDetectionSession.resolution
-        let resolved = rustSessionState.resolveDeviceSession(
-            token: token, identificationComplete: true, nowMs: clock.now().rawValue
-        )
-        let outcome = handleProtocolDetectionResolution(
-            resolved, resolution: resolution, failure: .timedOut, on: peripheral
-        )
-        guard outcome == .pending else { return }
-        if connectionSnapshot.readiness == .pending {
-            let expired = rustSessionState.expireConnectionAttempt(token: token, nowMs: clock.now().rawValue)
-            _ = handleProtocolDetectionResolution(
-                rustSessionState.deviceSessionSnapshot(), resolution: resolution,
-                failure: .timedOut, on: peripheral
-            )
-            if expired.readiness == .recordOnly { publishConnectionSnapshot() }
-        }
+        _ = handleProtocolDetectionResolution(
+            resolved, resolution: deviceDetectionSession.resolution, failure: .timedOut, on: peripheral)
     }
 
     private func finishProtocolDetectionOrRecord(
