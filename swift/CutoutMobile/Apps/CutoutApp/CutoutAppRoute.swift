@@ -151,6 +151,33 @@ enum CutoutAppRoute: Hashable {
         }
     }
 
+    /// Projects the visible navigation from the current path and connection facts.
+    /// Keeping this deterministic lets SwiftUI recover from a delayed or reset path write.
+    static func projectedNavigationPath(
+        from path: [Self],
+        connectionState: ConnectionState,
+        isRecordOnlyCapture: Bool
+    ) -> [Self] {
+        let route = path.last ?? .devicePicker
+        switch connectionState.navigationIntent(isRecordOnlyCapture: isRecordOnlyCapture) {
+        case .openCapture:
+            return route == .devicePicker || route == .nearbyScan ? navigationPath(for: .capture) : path
+        case .openRide(let connectionRoute):
+            let shell = rideShell(for: connectionRoute)
+            let nearbyFromGarage = route == .nearbyScan && path.dropLast().last == .garage
+            if route == .devicePicker || (route == .nearbyScan && !nearbyFromGarage)
+                || ((route == .eucRide || route == .vescRide) && route != shell)
+            {
+                return navigationPath(for: shell)
+            }
+            return path
+        case .returnToPicker:
+            return route.preservesNavigationOnConnectionLoss ? path : navigationPath(for: .devicePicker)
+        case .stay:
+            return path
+        }
+    }
+
     static func ridePreview(in path: [Self]) -> Self? {
         guard path.dropLast().last == .rideDisplay else { return nil }
         switch path.last {

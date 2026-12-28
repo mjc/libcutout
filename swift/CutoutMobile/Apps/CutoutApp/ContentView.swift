@@ -50,18 +50,36 @@ struct ContentView: View {
     }
 
     private var route: CutoutAppRoute {
-        navigationPath.last ?? .devicePicker
+        projectedNavigationPath.last ?? .devicePicker
     }
 
     private var rootRoute: CutoutAppRoute {
-        CutoutAppRoute.navigationRoot(for: navigationPath)
+        CutoutAppRoute.navigationRoot(for: projectedNavigationPath)
+    }
+
+    private var projectedNavigationPath: [CutoutAppRoute] {
+        CutoutAppRoute.projectedNavigationPath(
+            from: navigationPath,
+            connectionState: model.device.connectionState,
+            isRecordOnlyCapture: model.isRecordOnlyCapture
+        )
+    }
+
+    private func reconcileNavigationPath() {
+        let projection = projectedNavigationPath
+        guard navigationPath != projection else { return }
+        navigationPath = projection
     }
 
     private func stackNavigationPath(for tabRoute: CutoutAppRoute) -> Binding<[CutoutAppRoute]> {
         Binding(
-            get: { CutoutAppRoute.stackNavigationPath(for: navigationPath, root: tabRoute) },
+            get: { CutoutAppRoute.stackNavigationPath(for: projectedNavigationPath, root: tabRoute) },
             set: {
-                navigationPath = CutoutAppRoute.replacingStackNavigationPath($0, in: navigationPath, root: tabRoute)
+                navigationPath = CutoutAppRoute.projectedNavigationPath(
+                    from: CutoutAppRoute.replacingStackNavigationPath($0, in: projectedNavigationPath, root: tabRoute),
+                    connectionState: model.device.connectionState,
+                    isRecordOnlyCapture: model.isRecordOnlyCapture
+                )
             }
         )
     }
@@ -133,22 +151,10 @@ struct ContentView: View {
                 if let announcement = connectionAnnouncements.next(for: state) {
                     AccessibilityNotification.Announcement(announcement).post()
                 }
-                switch state.navigationIntent(isRecordOnlyCapture: model.isRecordOnlyCapture) {
-                case .returnToPicker where !route.preservesNavigationOnConnectionLoss:
-                    navigate(to: .devicePicker)
-                case .returnToPicker:
-                    break
-                case .openRide(let connectionRoute):
-                    let shell = CutoutAppRoute.rideShell(for: connectionRoute)
-                    if route == .devicePicker || route == .nearbyScan
-                        || ((route == .eucRide || route == .vescRide) && route != shell)
-                    {
-                        navigate(to: shell)
-                    }
-                case .stay, .openCapture:
-                    break
-                }
+                reconcileNavigationPath()
             }
+            .onChange(of: navigationPath, initial: true) { _, _ in reconcileNavigationPath() }
+            .onChange(of: model.isRecordOnlyCapture) { _, _ in reconcileNavigationPath() }
             .onChange(of: model.device.scanState?.status) { _, _ in
                 guard let scanState = model.device.scanState,
                     let announcement = connectionAnnouncements.next(for: scanState)
@@ -302,7 +308,8 @@ struct ContentView: View {
 
     private func connectGarageVehicle(_ vehicle: MobileGarageVehicleDto) {
         connectionAnnouncements.beginUserInitiatedAttempt()
-        _ = model.connectGarageVehicle(vehicle)
+        guard model.connectGarageVehicle(vehicle) else { return }
+        navigate(to: .devicePicker)
     }
 
     private func selectTarget(_ target: PevNavigationTarget) {
@@ -325,7 +332,11 @@ struct ContentView: View {
     }
 
     private func navigate(to route: CutoutAppRoute) {
-        navigationPath = CutoutAppRoute.navigationPath(for: route)
+        navigationPath = CutoutAppRoute.projectedNavigationPath(
+            from: CutoutAppRoute.navigationPath(for: route),
+            connectionState: model.device.connectionState,
+            isRecordOnlyCapture: model.isRecordOnlyCapture
+        )
     }
 
     private func replaceTopEucPack(with route: CutoutAppRoute) {
@@ -350,7 +361,7 @@ struct ContentView: View {
     }
 
     private var ridePreviewDestination: CutoutAppRoute? {
-        CutoutAppRoute.ridePreview(in: navigationPath)
+        CutoutAppRoute.ridePreview(in: projectedNavigationPath)
     }
 
     private func closeRidePreview() {
@@ -741,7 +752,7 @@ struct ContentView: View {
     }
 
     private func showsNestedHorizonBackBar(for destination: CutoutAppRoute) -> Bool {
-        guard !CutoutAppRoute.stackNavigationPath(for: navigationPath).isEmpty else { return false }
+        guard !CutoutAppRoute.stackNavigationPath(for: projectedNavigationPath).isEmpty else { return false }
         switch destination {
         case .vescDebug:
             return true
@@ -787,7 +798,7 @@ struct ContentView: View {
     @ViewBuilder
     private func destinationSurface(for destination: CutoutAppRoute) -> some View {
         let back: (() -> Void)? =
-            !CutoutAppRoute.stackNavigationPath(for: navigationPath).isEmpty
+            !CutoutAppRoute.stackNavigationPath(for: projectedNavigationPath).isEmpty
             ? { closeNestedDestination() }
             : nil
         Group {
@@ -951,7 +962,6 @@ struct ContentView: View {
             GarageRouteView(
                 vehicles: model.garageVehicles,
                 connectionState: model.device.connectionState,
-                scanStatus: model.device.scanState?.status ?? .idle,
                 onBack: { closeNestedDestination() },
                 onConnect: { vehicle in
                     connectGarageVehicle(vehicle)
@@ -979,13 +989,11 @@ struct ContentView: View {
                     vehicle: vehicle,
                     actionState: GarageRouteView.actionState(
                         for: vehicle,
-                        connectionState: model.device.connectionState,
-                        scanStatus: model.device.scanState?.status ?? .idle
+                        connectionState: model.device.connectionState
                     ),
                     onBack: { closeNestedDestination() },
                     onConnect: {
                         connectGarageVehicle(vehicle)
-                        closeNestedDestination()
                     },
                     onSaveNickname: { nickname in
                         model.renameGarageVehicle(platformIdentifier: platformIdentifier, nickname: nickname)

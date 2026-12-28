@@ -257,6 +257,157 @@ final class CutoutAppRouteTests: XCTestCase {
         XCTAssertEqual(CutoutAppRoute.rideShell(for: .electricUnicycle), .eucRide)
     }
 
+    func testConnectedPathProjectionRecoversRideAfterNavigationRaces() {
+        let connected = ConnectionState.connected(
+            ConnectionSelection(
+                platformIdentifier: "refloat-1",
+                title: "Onewheel",
+                route: nil,
+                protocolFamily: .vesc
+            )
+        )
+
+        for stalePath: [CutoutAppRoute] in [[], [.nearbyScan]] {
+            XCTAssertEqual(
+                CutoutAppRoute.projectedNavigationPath(
+                    from: stalePath,
+                    connectionState: connected,
+                    isRecordOnlyCapture: false
+                ),
+                [.vescRide],
+                "A connected picker or top-level scan path should resolve to the active Ride."
+            )
+        }
+
+        let resetAfterConnect = CutoutAppRoute.projectedNavigationPath(
+            from: [], connectionState: connected, isRecordOnlyCapture: false)
+        XCTAssertEqual(
+            CutoutAppRoute.projectedNavigationPath(
+                from: resetAfterConnect,
+                connectionState: connected,
+                isRecordOnlyCapture: false
+            ),
+            [.vescRide]
+        )
+        XCTAssertEqual(
+            CutoutAppRoute.vescRide.primaryNavigationTabs(
+                for: connected.connectedSelection?.route,
+                protocolFamily: connected.connectedSelection?.protocolFamily
+            ).map(\.id),
+            [.ride, .map, .tune, .more]
+        )
+        for garagePath: [CutoutAppRoute] in [
+            [.garage], [.more, .garage], [.more, .garage, .garageVehicle(platformIdentifier: "refloat-1")],
+            [.more, .garage, .nearbyScan],
+        ] {
+            XCTAssertEqual(
+                CutoutAppRoute.projectedNavigationPath(
+                    from: garagePath,
+                    connectionState: connected,
+                    isRecordOnlyCapture: false
+                ),
+                garagePath,
+                "Garage browsing and Find another vehicle remain available after connecting."
+            )
+        }
+    }
+
+    func testConnectionProjectionKeepsIndependentMapMoreAndManualCaptureRoutes() {
+        let connected = ConnectionState.connected(
+            ConnectionSelection(
+                platformIdentifier: "refloat-1",
+                title: "Onewheel",
+                route: nil,
+                protocolFamily: .vesc
+            )
+        )
+        let independentPaths: [[CutoutAppRoute]] = [
+            [.rideMap],
+            [.rideMap, .rideMapDetail(rideID: "ride-1")],
+            [.more],
+            [.more, .camera],
+            [.capture],
+        ]
+        for path in independentPaths {
+            XCTAssertEqual(
+                CutoutAppRoute.projectedNavigationPath(
+                    from: path,
+                    connectionState: connected,
+                    isRecordOnlyCapture: false
+                ),
+                path
+            )
+        }
+
+        XCTAssertEqual(
+            CutoutAppRoute.projectedNavigationPath(
+                from: [.rideMap],
+                connectionState: connected,
+                isRecordOnlyCapture: true
+            ),
+            [.rideMap]
+        )
+        XCTAssertEqual(
+            CutoutAppRoute.projectedNavigationPath(
+                from: [],
+                connectionState: connected,
+                isRecordOnlyCapture: true
+            ),
+            [.capture]
+        )
+    }
+
+    func testGarageConnectMovesThroughPickerBeforeLiveRideProjection() {
+        let selection = ConnectionSelection(
+            platformIdentifier: "refloat-1",
+            title: "Onewheel",
+            route: nil,
+            protocolFamily: .vesc
+        )
+        let connecting = ConnectionState.connecting(selection, phase: .discoveringServices)
+        let garagePath: [CutoutAppRoute] = [.more, .garage]
+        XCTAssertEqual(
+            CutoutAppRoute.projectedNavigationPath(
+                from: garagePath,
+                connectionState: connecting,
+                isRecordOnlyCapture: false
+            ),
+            garagePath
+        )
+
+        let pickerPath = CutoutAppRoute.projectedNavigationPath(
+            from: CutoutAppRoute.navigationPath(for: .devicePicker),
+            connectionState: connecting,
+            isRecordOnlyCapture: false
+        )
+        XCTAssertEqual(pickerPath, [])
+        XCTAssertEqual(
+            CutoutAppRoute.projectedNavigationPath(
+                from: pickerPath,
+                connectionState: .connected(selection),
+                isRecordOnlyCapture: false
+            ),
+            [.vescRide]
+        )
+    }
+
+    func testDisconnectProjectionReturnsRideToPickerAndKeepsStandaloneRoutes() {
+        for ride in [CutoutAppRoute.eucRide, .vescRide] {
+            XCTAssertEqual(
+                CutoutAppRoute.projectedNavigationPath(
+                    from: [ride], connectionState: .picker, isRecordOnlyCapture: false),
+                []
+            )
+        }
+        for path: [CutoutAppRoute] in [[.rideMap], [.more], [.more, .garage], [.capture]] {
+            XCTAssertEqual(
+                CutoutAppRoute.projectedNavigationPath(
+                    from: path, connectionState: .picker, isRecordOnlyCapture: false),
+                path
+            )
+        }
+    }
+
     func testNavigationPathKeepsPickerAtRootAndReplacesConnectedDestinations() {
         XCTAssertEqual(CutoutAppRoute.navigationPath(for: .devicePicker), [])
         XCTAssertEqual(CutoutAppRoute.navigationPath(for: .eucRide), [.eucRide])
