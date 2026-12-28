@@ -1023,12 +1023,11 @@ impl VescNotificationDecoder {
 
     fn handle_refloat_notification(
         &mut self,
-        family: ProtocolFamily,
-        channel: GattChannel,
+        metadata: NotificationMetadata,
         bytes: &[u8],
-        monotonic_ms: MonotonicTimestamp,
         output: &mut Vec<SessionOutput>,
     ) -> bool {
+        let monotonic_ms = metadata.monotonic_ms;
         let reports_battery_current = self
             .board_profile()
             .is_some_and(|profile| profile.reports_battery_current);
@@ -1037,8 +1036,9 @@ impl VescNotificationDecoder {
         let mut previously_observed_package = self.refloat_package.clone();
         let mut package_is_compatible = self.refloat_package_is_compatible;
         let mut provisional_refloat_active = self.refloat_provisional_active;
-        let mut identity_reset_count = 0_usize;
-        let mut emitted_semantic_events = 0_usize;
+        let mut identity_reset = false;
+        // Only telemetry events are appended while decoding this batch.
+        let output_start = output.len();
         let result = self.refloat_stream.feed_result(bytes, |reply| {
             // A realtime stream may precede INFO. Keep the query receipt and
             // version-specific settings eligibility independent of this evidence.
@@ -1066,8 +1066,7 @@ impl VescNotificationDecoder {
                                 ..cutout_core::TelemetryDelta::empty(monotonic_ms)
                             },
                         )));
-                        identity_reset_count = identity_reset_count.saturating_add(1);
-                        emitted_semantic_events = emitted_semantic_events.saturating_add(1);
+                        identity_reset = true;
                     }
                     provisional_refloat_active = false;
                     previously_observed_package = Some(info.clone());
@@ -1087,15 +1086,7 @@ impl VescNotificationDecoder {
                 RefloatReply::RealtimeFieldIds(_) => {}
             }
             if package_is_compatible.unwrap_or(true) {
-                let output_start = output.len();
                 push_refloat_reply(reply, monotonic_ms, reports_battery_current, output);
-                let emitted_telemetry = output
-                    .get(output_start..)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter(|item| matches!(item, SessionOutput::Event(DeviceEvent::Telemetry(_))))
-                    .count();
-                emitted_semantic_events = emitted_semantic_events.saturating_add(emitted_telemetry);
             }
         });
         if masked_replies > 0 {
@@ -1106,34 +1097,65 @@ impl VescNotificationDecoder {
         self.refloat_package_is_compatible = package_is_compatible;
         self.refloat_provisional_active = provisional_refloat_active;
         if let Some(package) = package {
-            self.advance_application_query_deadlines(monotonic_ms);
-            self.refloat_discovery.observed =
-                Some(vesc_application_for_package_name(&package.package_name));
-            self.application_resolved_at_ms = (self.refloat_discovery.observed
-                == Some(VescApplicationDiscovery::Absent))
-            .then_some(monotonic_ms.get());
-            if let ApplicationQueryProgress::Awaiting {
-                query_id,
-                submitted_at_ms,
-                ..
-            } = self.refloat_discovery.query
-                && monotonic_ms.get() >= submitted_at_ms
-            {
-                self.refloat_discovery.query = ApplicationQueryProgress::Resolved { query_id };
-            }
-            if identity_reset_count > 0
-                || self
-                    .refloat_package
-                    .as_ref()
-                    .is_none_or(|previous| !previous.same_package_identity(&package))
-            {
-                self.refloat_config = None;
-                self.refloat_masked_replies = 0;
-                self.refloat_masked_polls_without_reply = 0;
-            }
-            self.refloat_package = Some(package);
+            self.observe_refloat_info(package, identity_reset, monotonic_ms);
         }
 
+        self.report_refloat_ingest(
+            metadata,
+            bytes.len(),
+            result,
+            output.len().saturating_sub(output_start),
+            output,
+        )
+    }
+
+    fn observe_refloat_info(
+        &mut self,
+        package: crate::RefloatInfo,
+        identity_reset: bool,
+        monotonic_ms: MonotonicTimestamp,
+    ) {
+        self.advance_application_query_deadlines(monotonic_ms);
+        self.refloat_discovery.observed =
+            Some(vesc_application_for_package_name(&package.package_name));
+        self.application_resolved_at_ms = (self.refloat_discovery.observed
+            == Some(VescApplicationDiscovery::Absent))
+        .then_some(monotonic_ms.get());
+        if let ApplicationQueryProgress::Awaiting {
+            query_id,
+            submitted_at_ms,
+            ..
+        } = self.refloat_discovery.query
+            && monotonic_ms.get() >= submitted_at_ms
+        {
+            self.refloat_discovery.query = ApplicationQueryProgress::Resolved { query_id };
+        }
+        if identity_reset
+            || self
+                .refloat_package
+                .as_ref()
+                .is_none_or(|previous| !previous.same_package_identity(&package))
+        {
+            self.refloat_config = None;
+            self.refloat_masked_replies = 0;
+            self.refloat_masked_polls_without_reply = 0;
+        }
+        self.refloat_package = Some(package);
+    }
+
+    fn report_refloat_ingest(
+        &mut self,
+        metadata: NotificationMetadata,
+        byte_count: usize,
+        result: Result<RefloatStreamResult, RefloatCodecError>,
+        emitted_semantic_events: usize,
+        output: &mut Vec<SessionOutput>,
+    ) -> bool {
+        let NotificationMetadata {
+            family,
+            channel,
+            monotonic_ms,
+        } = metadata;
         match result {
             Ok(RefloatStreamResult::Replies {
                 malformed_frames, ..
@@ -1146,7 +1168,7 @@ impl VescNotificationDecoder {
                     NotificationIngestOutcome::semantic_events(
                         family,
                         channel,
-                        NotificationByteLen::from_bytes(bytes.len()),
+                        NotificationByteLen::from_bytes(byte_count),
                         monotonic_ms,
                         SemanticEventCount::from_events(emitted_semantic_events),
                     ),
@@ -1172,7 +1194,7 @@ impl VescNotificationDecoder {
                     NotificationIngestOutcome::parser_diagnostic(
                         family,
                         channel,
-                        NotificationByteLen::from_bytes(bytes.len()),
+                        NotificationByteLen::from_bytes(byte_count),
                         monotonic_ms,
                         ParserError::MalformedFrame,
                     ),
@@ -1696,13 +1718,8 @@ impl VescNotificationDecoder {
                 let Some(refloat_chunk) = bytes.get(..refloat_bytes) else {
                     return;
                 };
-                let refloat_handled = self.handle_refloat_notification(
-                    metadata.family,
-                    metadata.channel,
-                    refloat_chunk,
-                    metadata.monotonic_ms,
-                    output,
-                );
+                let refloat_handled =
+                    self.handle_refloat_notification(metadata, refloat_chunk, output);
                 if (refloat_handled || !self.refloat_stream_pending)
                     && !self.enqueue_notification_tail(
                         pending,
@@ -1716,13 +1733,7 @@ impl VescNotificationDecoder {
                 }
                 return;
             }
-            let refloat_handled = self.handle_refloat_notification(
-                metadata.family,
-                metadata.channel,
-                bytes,
-                metadata.monotonic_ms,
-                output,
-            );
+            let refloat_handled = self.handle_refloat_notification(metadata, bytes, output);
             if refloat_handled || self.refloat_stream_pending {
                 return;
             }
@@ -1803,13 +1814,8 @@ impl VescNotificationDecoder {
                         return;
                     }
                     if !is_generic {
-                        refloat_handled = self.handle_refloat_notification(
-                            metadata.family,
-                            metadata.channel,
-                            &generic_bytes,
-                            metadata.monotonic_ms,
-                            output,
-                        );
+                        refloat_handled =
+                            self.handle_refloat_notification(metadata, &generic_bytes, output);
                         refloat_buffered = !refloat_handled;
                     }
                     is_generic
@@ -1835,13 +1841,7 @@ impl VescNotificationDecoder {
                         return;
                     }
                     if !is_generic {
-                        refloat_handled = self.handle_refloat_notification(
-                            metadata.family,
-                            metadata.channel,
-                            bytes,
-                            metadata.monotonic_ms,
-                            output,
-                        );
+                        refloat_handled = self.handle_refloat_notification(metadata, bytes, output);
                         refloat_buffered = !refloat_handled;
                     }
                     is_generic
@@ -1948,10 +1948,10 @@ impl VescNotificationDecoder {
             {
                 self.controller_id
                     .map_or(VescIdentityTransition::FirstObservation, |previous| {
-                        if previous != values.controller_id.get() {
-                            VescIdentityTransition::Replacement
-                        } else {
+                        if previous == values.controller_id.get() {
                             VescIdentityTransition::SameIdentity
+                        } else {
+                            VescIdentityTransition::Replacement
                         }
                     })
             }
@@ -1965,6 +1965,21 @@ impl VescNotificationDecoder {
             | VescReadOnlyReply::ConfigurationStored
             | VescReadOnlyReply::CustomConfigDispatched => VescIdentityTransition::NotObserved,
         }
+    }
+
+    fn retire_controller_evidence(&mut self) {
+        self.refloat_package = None;
+        self.refloat_config = None;
+        self.refloat_masked_replies = 0;
+        self.refloat_masked_polls_without_reply = 0;
+        self.motor_settings = None;
+        self.app_settings = None;
+        self.learned_board_profile = None;
+        self.motor_configuration = None;
+        self.motor_config_received = false;
+        self.last_motor_config_poll_ms = None;
+        self.motor_config_attempts = 0;
+        self.retire_application_query_for_identity_replacement();
     }
 
     fn observe_vesc_reply(
@@ -2007,19 +2022,7 @@ impl VescNotificationDecoder {
             }
             VescReadOnlyReply::FirmwareInfo { .. } => {
                 if identity_transition.replaces_current() {
-                    self.refloat_package = None;
-                    self.refloat_package_is_compatible = None;
-                    self.refloat_config = None;
-                    self.refloat_masked_replies = 0;
-                    self.refloat_masked_polls_without_reply = 0;
-                    self.motor_settings = None;
-                    self.app_settings = None;
-                    self.learned_board_profile = None;
-                    self.motor_configuration = None;
-                    self.motor_config_received = false;
-                    self.last_motor_config_poll_ms = None;
-                    self.motor_config_attempts = 0;
-                    self.retire_application_query_for_identity_replacement();
+                    self.retire_controller_evidence();
                     // A firmware change may be the first identity evidence for a replacement
                     // controller. Retire its old ID baseline so a later ID reply cannot clear
                     // telemetry already received from this controller.
@@ -2044,18 +2047,7 @@ impl VescNotificationDecoder {
                 {
                     let id = values.controller_id.get();
                     if identity_transition.replaces_current() {
-                        self.refloat_package = None;
-                        self.refloat_config = None;
-                        self.refloat_masked_replies = 0;
-                        self.refloat_masked_polls_without_reply = 0;
-                        self.motor_settings = None;
-                        self.app_settings = None;
-                        self.learned_board_profile = None;
-                        self.motor_configuration = None;
-                        self.motor_config_received = false;
-                        self.last_motor_config_poll_ms = None;
-                        self.motor_config_attempts = 0;
-                        self.retire_application_query_for_identity_replacement();
+                        self.retire_controller_evidence();
                         // The next firmware reply belongs to this replacement. Do not compare
                         // it with the previous controller's firmware baseline.
                         self.firmware_identity = None;

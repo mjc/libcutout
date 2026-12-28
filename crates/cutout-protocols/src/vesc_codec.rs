@@ -251,7 +251,9 @@ impl VescFirmwareHash {
         )]
         let reported_len_plus_one = (value.len() + 1) as u8;
         let mut bytes = [0; VESC_MAX_HASH_LEN];
-        bytes[..value.len()].copy_from_slice(value.as_bytes());
+        for (dest, source) in bytes.iter_mut().zip(value.as_bytes()) {
+            *dest = *source;
+        }
         Self {
             reported_len_plus_one,
             bytes,

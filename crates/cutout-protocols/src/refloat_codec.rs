@@ -174,7 +174,7 @@ pub enum RefloatReply<'a> {
 
 impl RefloatReply<'_> {
     /// Positive wire evidence, independent of whether an INFO request was submitted.
-    /// Float shares the package interface and GET_ALLDATA. A bare command ID or
+    /// Float shares the package interface and `GET_ALLDATA`. A bare command ID or
     /// empty field table cannot identify Refloat.
     pub(crate) fn identifies_refloat(&self) -> bool {
         match self {
