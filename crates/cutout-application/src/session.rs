@@ -89,6 +89,15 @@ impl ApplicationDeviceSession {
         self.protocol.session_state()
     }
 
+    /// Apply an explicit target request or transport observation to the session owner.
+    #[must_use]
+    pub fn apply_link_event(&mut self, event: cutout_core::LinkEvent) -> cutout_core::LinkEffect {
+        self.protocol
+            .session_state_mut()
+            .connection
+            .apply_link_event(event)
+    }
+
     /// One atomic connection and identity snapshot.
     #[must_use]
     pub fn snapshot(&self) -> DeviceConnectionSnapshot {

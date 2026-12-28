@@ -1,5 +1,8 @@
 //! Attempt identity and terminal detection state shared by mobile transports.
 
+mod presentation;
+pub use presentation::*;
+
 use crate::MonotonicTimestamp;
 use std::marker::PhantomData;
 
@@ -203,6 +206,7 @@ pub struct ConnectionAttemptSnapshot {
 /// Owns connection attempt identity alongside the session's protocol detector.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ConnectionAttemptLifecycle {
+    view: LinkView,
     snapshot: ConnectionAttemptSnapshot,
     retry_scope: ConnectionRetryScope,
     retry_attempt: u8,
@@ -240,6 +244,8 @@ impl ConnectionAttemptLifecycle {
     ) -> ConnectionAttemptToken {
         self.snapshot.generation = self.snapshot.generation.wrapping_add(1);
         let token = ConnectionAttemptToken::new(self.snapshot.generation, platform_identifier);
+        self.view.platform_identifier = Some(token.platform_identifier().to_owned());
+        self.view.stage = LinkStage::Connecting;
         self.snapshot.token = Some(token.clone());
         self.snapshot.readiness = ConnectionReadiness::Pending;
         self.snapshot.transport = ConnectionTransportState::Connecting;
@@ -287,6 +293,7 @@ impl ConnectionAttemptLifecycle {
             }
             self.failed_attempt = Some(failed.clone());
             self.retry_attempt = attempt;
+            self.view.stage = LinkStage::Failed;
             return ConnectionRetryDecision::Exhausted { attempt };
         }
 
@@ -316,6 +323,7 @@ impl ConnectionAttemptLifecycle {
             deadline: MonotonicTimestamp::new(at.get().saturating_add(delay_ms)),
             platform_identifier: identifier,
         };
+        self.view.stage = LinkStage::Retrying;
         self.pending_retry = Some(retry.clone());
         ConnectionRetryDecision::Scheduled(retry)
     }
@@ -396,6 +404,11 @@ impl ConnectionAttemptLifecycle {
         if verified && self.snapshot.transport != ConnectionTransportState::Connected {
             return false;
         }
+        self.view.stage = if verified {
+            LinkStage::Live
+        } else {
+            LinkStage::Capturing
+        };
         self.snapshot.readiness = if verified {
             ConnectionReadiness::Verified
         } else {
@@ -422,6 +435,10 @@ impl ConnectionAttemptLifecycle {
 
     /// Invalidates the current attempt before native cancellation or replacement.
     pub fn disconnect(&mut self) {
+        self.view = LinkView {
+            stage: LinkStage::Scanning,
+            ..LinkView::default()
+        };
         self.retry_scope = ConnectionRetryScope::InitialIdentification;
         self.retry_attempt = 0;
         self.failed_attempt = None;
@@ -441,6 +458,7 @@ impl ConnectionAttemptLifecycle {
         {
             return false;
         }
+        self.view.stage = LinkStage::Discovering;
         self.snapshot.transport = ConnectionTransportState::Connected;
         self.snapshot.revision = self.snapshot.revision.wrapping_add(1);
         true
@@ -469,6 +487,8 @@ impl ConnectionAttemptLifecycle {
             let failed = token.clone();
             self.disconnect();
             self.retry_scope = ConnectionRetryScope::EstablishedConnection;
+            self.view.platform_identifier = Some(failed.platform_identifier().to_owned());
+            self.view.stage = LinkStage::Failed;
             self.failed_attempt = Some(failed);
             self.snapshot.readiness = ConnectionReadiness::Failed;
             return true;
@@ -485,6 +505,7 @@ impl ConnectionAttemptLifecycle {
         self.snapshot.revision = self.snapshot.revision.wrapping_add(1);
         self.snapshot.token = None;
         self.snapshot.deadline = None;
+        self.view.stage = LinkStage::Failed;
         self.snapshot.readiness = ConnectionReadiness::Conflicted;
         self.snapshot.transport = ConnectionTransportState::Disconnected;
         true
