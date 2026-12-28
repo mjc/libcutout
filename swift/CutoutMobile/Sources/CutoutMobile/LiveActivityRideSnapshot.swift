@@ -428,7 +428,9 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         if let deviceIdentity {
             switch deviceIdentity.protocol {
             case .vesc:
-                instrumentKind = deviceIdentity.vescApplication == .refloat ? .refloat : .unavailable
+                instrumentKind =
+                    (deviceIdentity.vescApplication == .refloat
+                        || deviceIdentity.vescApplication == .float) ? .refloat : .unavailable
             case .veteranLeaperkimNosfet, .begodeGotway:
                 instrumentKind = .electricUnicycle
             case .backfire:

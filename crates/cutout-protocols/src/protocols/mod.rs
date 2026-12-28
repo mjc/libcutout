@@ -867,13 +867,6 @@ pub(crate) mod wire {
         Some(i32::from_le_bytes(raw))
     }
 
-    /// Reads a big-endian finite `f32` at `start..start + 4`.
-    #[must_use]
-    pub(crate) fn be_f32(bytes: &[u8], start: usize) -> Option<f32> {
-        let value = f32::from_bits(be_u32(bytes, start)?);
-        value.is_finite().then_some(value)
-    }
-
     /// Trims trailing NUL bytes and ASCII whitespace from a fixed-width wire string field.
     #[must_use]
     pub(crate) fn ascii_trimmed(bytes: &[u8]) -> Option<&str> {

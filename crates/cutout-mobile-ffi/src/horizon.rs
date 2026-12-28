@@ -287,10 +287,22 @@ impl MobileRideEfficiencyTrackerHandle {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let is_refloat =
-            scope.vesc_application == Some(crate::MobileVescApplicationDiscoveryDto::Refloat);
-        let resolved_kind =
-            resolve_horizon_vehicle_kind(VehicleKind::from(scope.vehicle_kind), is_refloat, false);
+        let is_balance_package = match scope.vesc_application {
+            Some(
+                crate::MobileVescApplicationDiscoveryDto::Refloat
+                | crate::MobileVescApplicationDiscoveryDto::Float,
+            ) => true,
+            Some(
+                crate::MobileVescApplicationDiscoveryDto::Pending
+                | crate::MobileVescApplicationDiscoveryDto::Absent,
+            )
+            | None => false,
+        };
+        let resolved_kind = resolve_horizon_vehicle_kind(
+            VehicleKind::from(scope.vehicle_kind),
+            is_balance_package,
+            false,
+        );
         if inner.scope.as_ref() != Some(&scope) {
             inner.tracker.reset();
             inner.scope = Some(scope);

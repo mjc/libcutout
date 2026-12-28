@@ -656,13 +656,26 @@ impl ReadOnlyNotificationDecoder for BegodeNotificationDecoder {
 /// Application discovery independent of VESC protocol and physical vehicle type.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum VescApplicationDiscovery {
-    /// A bounded Refloat query has not completed.
+    /// A bounded balance-package query has not completed.
     #[default]
     Pending,
-    /// A validated Refloat INFO response identified the installed application.
+    /// A validated Refloat response identified the installed application.
     Refloat,
-    /// Valid non-Refloat INFO, or no response after a fully submitted query's response interval.
+    /// A validated Float package response (INFO v1 without Refloat's `led_type=3`,
+    /// or INFO v2 named `"Float"`) identified the installed application.
+    Float,
+    /// Valid non-balance INFO, or no response after a fully submitted query's response interval.
     Absent,
+}
+
+fn vesc_application_for_package_name(name: &str) -> VescApplicationDiscovery {
+    if name.eq_ignore_ascii_case("Refloat") {
+        VescApplicationDiscovery::Refloat
+    } else if name.eq_ignore_ascii_case("Float") {
+        VescApplicationDiscovery::Float
+    } else {
+        VescApplicationDiscovery::Absent
+    }
 }
 
 const REFLOAT_DISCOVERY_TIMEOUT_MS: u64 = 2_000;
@@ -1029,14 +1042,15 @@ impl VescNotificationDecoder {
         let result = self.refloat_stream.feed_result(bytes, |reply| {
             match reply {
                 RefloatReply::Info(info) => {
-                    let package_is_refloat = info.package_name.eq_ignore_ascii_case("Refloat");
-                    package_is_compatible = Some(package_is_refloat);
+                    let package_is_balance = vesc_application_for_package_name(&info.package_name)
+                        != VescApplicationDiscovery::Absent;
+                    package_is_compatible = Some(package_is_balance);
                     let package_identity_changed = previously_observed_package
                         .as_ref()
                         .is_some_and(|previous| !previous.same_package_identity(info));
                     let incompatible_info_resolves_provisional_stream = previously_observed_package
                         .is_none()
-                        && !package_is_refloat
+                        && !package_is_balance
                         && provisional_refloat_active;
                     if package_identity_changed || incompatible_info_resolves_provisional_stream {
                         output.push(SessionOutput::Event(DeviceEvent::Telemetry(
@@ -1089,11 +1103,7 @@ impl VescNotificationDecoder {
         if let Some(package) = package {
             self.advance_application_query_deadlines(monotonic_ms);
             self.refloat_discovery.observed =
-                Some(if package.package_name.eq_ignore_ascii_case("Refloat") {
-                    VescApplicationDiscovery::Refloat
-                } else {
-                    VescApplicationDiscovery::Absent
-                });
+                Some(vesc_application_for_package_name(&package.package_name));
             self.application_resolved_at_ms = (self.refloat_discovery.observed
                 == Some(VescApplicationDiscovery::Absent))
             .then_some(monotonic_ms.get());
@@ -1596,8 +1606,12 @@ impl VescNotificationDecoder {
         let application_was_pending =
             self.refloat_discovery.application() == VescApplicationDiscovery::Pending;
         self.advance_application_query_deadlines(MonotonicTimestamp::new(self.now_ms));
-        if self.refloat_discovery.application() == VescApplicationDiscovery::Refloat {
-            let request = if self.refloat_stream.field_ids().is_some() {
+        let app = self.refloat_discovery.application();
+        if app == VescApplicationDiscovery::Refloat || app == VescApplicationDiscovery::Float {
+            let request = if app == VescApplicationDiscovery::Float {
+                // Float package implements GET_ALLDATA (cmd 10, mode 3) but not Refloat's cmd 31/32/33.
+                RefloatReadOnlyRequest::AllData
+            } else if self.refloat_stream.field_ids().is_some() {
                 RefloatReadOnlyRequest::RealtimeData
             } else if self.refloat_supports_masked_realtime() {
                 if self.refloat_masked_replies == 0 {

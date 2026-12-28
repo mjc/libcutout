@@ -130,7 +130,8 @@ internal data class RideDetailReading(val label: String, val value: String)
 
 internal val MobileDeviceIdentityDto?.isRefloat: Boolean
     get() = this?.protocol == MobileProtocolFamilyDto.VESC &&
-        vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT
+        (vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT ||
+            vescApplication == MobileVescApplicationDiscoveryDto.FLOAT)
 
 internal fun Long.rideDisplaySpeed(identity: MobileDeviceIdentityDto?): Long =
     if (identity.isRefloat) kotlin.math.abs(this) else this
@@ -660,7 +661,8 @@ class RideDashboardView(
             MobileProtocolFamilyDto.VETERAN_LEAPERKIM_NOSFET,
             MobileProtocolFamilyDto.BEGODE_GOTWAY -> DisplayKind.EUC
             MobileProtocolFamilyDto.VESC -> when (identity.vescApplication) {
-                MobileVescApplicationDiscoveryDto.REFLOAT -> DisplayKind.VESC
+                MobileVescApplicationDiscoveryDto.REFLOAT,
+                MobileVescApplicationDiscoveryDto.FLOAT -> DisplayKind.VESC
                 MobileVescApplicationDiscoveryDto.ABSENT -> DisplayKind.STANDARD_VESC
                 MobileVescApplicationDiscoveryDto.PENDING, null -> DisplayKind.UNKNOWN
             }

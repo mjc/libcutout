@@ -744,7 +744,11 @@ class SettingsPanel(
             MobileVehicleKindDto.ELECTRIC_UNICYCLE -> ui.label("vesc.vehicle.electric_unicycle")
             MobileVehicleKindDto.ONEWHEEL -> {
                 val base = resolveString(context, "tune_vehicle_onewheel", "Onewheel")
-                if (identity.vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT) "$base · Refloat" else base
+                when (identity.vescApplication) {
+                    MobileVescApplicationDiscoveryDto.REFLOAT -> "$base · Refloat"
+                    MobileVescApplicationDiscoveryDto.FLOAT -> "$base · Float"
+                    else -> base
+                }
             }
             MobileVehicleKindDto.ESKATE -> ui.label("vesc.vehicle.skateboard")
             MobileVehicleKindDto.SCOOTER -> ui.label("device.type.scooter")

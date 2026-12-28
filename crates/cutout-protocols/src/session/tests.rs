@@ -1819,6 +1819,62 @@ fn application_query_late_positive_preserves_submitted_timeout_as_a_separate_fac
 }
 
 #[test]
+fn float_info_v1_resolves_float_and_polls_alldata_not_refloat_masked() {
+    let (mut decoder, _query) = queued_application_query();
+    let float_v1 = custom_app_frame(&[REFLOAT_PACKAGE_INTERFACE_ID, 0, 20, 1, 2]);
+    let mut output = Vec::new();
+    decoder.handle_notification(
+        ProtocolFamily::Vesc,
+        VESC_NOTIFY_CHANNEL,
+        float_v1.as_slice(),
+        ms(10),
+        &mut output,
+    );
+    assert_eq!(
+        decoder.refloat_discovery.application(),
+        VescApplicationDiscovery::Float
+    );
+
+    output.clear();
+    decoder.now_ms = 1_000;
+    decoder.poll_if_due(&mut output);
+    let mut expected_alldata = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
+    crate::encode_refloat_request(RefloatReadOnlyRequest::AllData, &mut expected_alldata)
+        .expect("encode alldata");
+    assert!(output.iter().any(|item| match item {
+        SessionOutput::Transport(TransportAction::Write { bytes, .. }) => {
+            bytes.as_slice() == expected_alldata.as_slice()
+        }
+        _ => false,
+    }));
+    let mut masked = ArrayVec::<u8, VESC_MAX_FRAME_LEN>::new();
+    crate::encode_refloat_request(RefloatReadOnlyRequest::RealtimeDataMasked, &mut masked)
+        .expect("encode masked");
+    assert!(output.iter().all(|item| match item {
+        SessionOutput::Transport(TransportAction::Write { bytes, .. }) => {
+            bytes.as_slice() != masked.as_slice()
+        }
+        _ => true,
+    }));
+
+    // Refloat v1.0.x reports led_type=3 for external LEDs and stays Refloat.
+    let (mut refloat_decoder, _query) = queued_application_query();
+    let refloat_v1 = custom_app_frame(&[REFLOAT_PACKAGE_INTERFACE_ID, 0, 10, 1, 3]);
+    let mut refloat_out = Vec::new();
+    refloat_decoder.handle_notification(
+        ProtocolFamily::Vesc,
+        VESC_NOTIFY_CHANNEL,
+        refloat_v1.as_slice(),
+        ms(10),
+        &mut refloat_out,
+    );
+    assert_eq!(
+        refloat_decoder.refloat_discovery.application(),
+        VescApplicationDiscovery::Refloat
+    );
+}
+
+#[test]
 fn application_query_duplicate_receipt_cannot_extend_response_deadline() {
     let (mut decoder, query) = queued_application_query();
     assert!(decoder.record_application_query_transport(

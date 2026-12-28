@@ -31,7 +31,7 @@ struct VescRideScreenPresentation {
             : snapshot.warning.accessibilityAnnouncement
     }
 
-    /// Resolved VESC Ride (Refloat or Standard VESC) owns its Horizon header. Discovery and setup retain the app shell.
+    /// Resolved VESC Ride (Refloat, Float, or Standard VESC) owns its Horizon header. Discovery and setup retain the app shell.
     static func usesOwnHeader(
         application: VescApplication?,
         classificationRequirement: MobileVehicleClassificationRequirementDto?
@@ -39,7 +39,7 @@ struct VescRideScreenPresentation {
         switch classificationRequirement {
         case .pending?, .userSelectionRequired?: false
         case .resolved?, nil:
-            application == .absent || application == .refloat
+            application == .absent || application == .refloat || application == .float
         }
     }
 

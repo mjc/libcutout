@@ -443,7 +443,8 @@ impl DeviceSession {
                     VehicleClassification::UNKNOWN,
                     VehicleClassificationRequirement::Pending,
                 ),
-                crate::VescApplicationDiscovery::Refloat => (
+                crate::VescApplicationDiscovery::Refloat
+                | crate::VescApplicationDiscovery::Float => (
                     VehicleClassification::from_protocol(VehicleKind::Onewheel),
                     VehicleClassificationRequirement::Resolved,
                 ),

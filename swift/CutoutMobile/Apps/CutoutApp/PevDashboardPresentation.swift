@@ -266,6 +266,7 @@ private func vescDebugMetricValue(_ metricValue: PevDashboardMetricValue, format
 func vescDebugProtocolText(_ application: VescApplication) -> String {
     switch application {
     case .refloat: localizedAppText("vesc.debug.protocol.refloat")
+    case .float: localizedAppText("vesc.debug.protocol.float")
     case .pending: localizedAppText("device.type.discovery_pending")
     case .absent: localizedAppText("vesc.debug.protocol.generic")
     }

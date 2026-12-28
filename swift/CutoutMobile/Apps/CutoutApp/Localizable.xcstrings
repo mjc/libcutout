@@ -9251,6 +9251,17 @@
         }
       }
     },
+    "vesc.debug.protocol.float": {
+      "comment": "VESC diagnostics protocol name for a Float package controller.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Float"
+          }
+        }
+      }
+    },
     "vesc.debug.protocol.refloat": {
       "comment": "VESC diagnostics protocol name for a Refloat controller.",
       "localizations": {

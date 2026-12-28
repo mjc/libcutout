@@ -887,7 +887,7 @@ const fn refloat_operating_state(package_state: u8, charging: bool) -> RideOpera
     }
 }
 
-const fn refloat_compat_operating_state(state_compat: u8) -> RideOperatingState {
+pub(crate) const fn refloat_compat_operating_state(state_compat: u8) -> RideOperatingState {
     match state_compat {
         14 => RideOperatingState::Charging,
         1..=5 => RideOperatingState::Riding,
@@ -896,7 +896,10 @@ const fn refloat_compat_operating_state(state_compat: u8) -> RideOperatingState 
     }
 }
 
-const fn refloat_compat_operating_mode(state_compat: u8, handtest: bool) -> RideOperatingMode {
+pub(crate) const fn refloat_compat_operating_mode(
+    state_compat: u8,
+    handtest: bool,
+) -> RideOperatingMode {
     if state_compat == 4 {
         RideOperatingMode::Darkride
     } else if handtest {
@@ -908,19 +911,19 @@ const fn refloat_compat_operating_mode(state_compat: u8, handtest: bool) -> Ride
     }
 }
 
-const fn refloat_compat_stop_reason(state_compat: u8) -> RideStopReason {
+pub(crate) const fn refloat_compat_stop_reason(state_compat: u8) -> RideStopReason {
     match state_compat {
         6 => RideStopReason::Pitch,
         7 => RideStopReason::Roll,
         8 => RideStopReason::SwitchHalf,
         9 => RideStopReason::SwitchFull,
-        10 => RideStopReason::QuickStop,
         12 => RideStopReason::Reverse,
+        13 => RideStopReason::QuickStop,
         _ => RideStopReason::None,
     }
 }
 
-const fn refloat_compat_ride_warning(sat_compat: u8, beep_reason: u8) -> RideWarning {
+pub(crate) const fn refloat_compat_ride_warning(sat_compat: u8, beep_reason: u8) -> RideWarning {
     match sat_compat {
         3 => return RideWarning::DutyPushback,
         4 => return RideWarning::HighVoltage,
@@ -931,6 +934,10 @@ const fn refloat_compat_ride_warning(sat_compat: u8, beep_reason: u8) -> RideWar
         _ => {}
     }
     refloat_ride_warning(0, beep_reason)
+}
+
+pub(crate) fn is_balance_package_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("Refloat") || name.eq_ignore_ascii_case("Float")
 }
 
 #[allow(
@@ -1273,7 +1280,7 @@ impl RefloatStreamDecoder {
                     .as_ref()
                     .is_some_and(|previous| !previous.same_package_identity(&info));
                 let first_info_is_incompatible =
-                    self.info.is_none() && !info.package_name.eq_ignore_ascii_case("Refloat");
+                    self.info.is_none() && !is_balance_package_name(&info.package_name);
                 if changed_package || first_info_is_incompatible {
                     self.field_ids = None;
                 }
@@ -1424,6 +1431,40 @@ pub(crate) fn encode_custom_app_frame(
 }
 
 fn parse_info(bytes: &[u8]) -> Result<RefloatInfo, RefloatCodecError> {
+    if bytes.len() == 3 {
+        let mut cursor = Cursor::new(bytes);
+        let version_tenths = cursor.read_u8()?;
+        if version_tenths < 10 {
+            return Err(RefloatCodecError::UnsupportedCommand);
+        }
+        let build_number = cursor.read_u8()?;
+        let led_type = cursor.read_u8()?;
+        let mut package_name = ArrayString::new();
+        // Per Refloat INFO v1 docs, Refloat v1.0.x reports led_type=3 for external LEDs;
+        // Float reports 0 (none), 1 (internal), or 2 (external module).
+        let name = if led_type == 3 { "Refloat" } else { "Float" };
+        package_name
+            .try_push_str(name)
+            .map_err(|_err| RefloatCodecError::InvalidString)?;
+        let capabilities = match led_type {
+            1 => 0x1,
+            2 | 3 => 0x3,
+            _ => 0,
+        };
+        return Ok(RefloatInfo {
+            info_version: 1,
+            flags: build_number,
+            package_name,
+            package_major: version_tenths / 10,
+            package_minor: version_tenths % 10,
+            package_patch: 0,
+            package_version_suffix: ArrayString::new(),
+            git_hash: 0,
+            tick_rate_hz: 0,
+            capabilities,
+            extra_flags: 0,
+        });
+    }
     if bytes.len() < INFO_V2_BODY_LEN {
         return Err(RefloatCodecError::ShortPayload);
     }
@@ -1732,7 +1773,7 @@ fn parse_realtime_data_masked(
     })
 }
 
-fn parse_all_data(bytes: &[u8]) -> Result<RefloatAllData, RefloatCodecError> {
+pub(crate) fn parse_all_data(bytes: &[u8]) -> Result<RefloatAllData, RefloatCodecError> {
     let mut cursor = Cursor::new(bytes);
     let mode = cursor.read_u8()?;
     if mode == REFLOAT_ALLDATA_FAULT_MARKER {
@@ -1841,7 +1882,7 @@ fn parse_all_data(bytes: &[u8]) -> Result<RefloatAllData, RefloatCodecError> {
     })
 }
 
-fn vesc_float32_auto_to_f32(word: u32) -> f32 {
+pub(crate) fn vesc_float32_auto_to_f32(word: u32) -> f32 {
     let exponent = ((word >> 23) & 0xff).cast_signed();
     let sig_bits = word & 0x007f_ffff;
     let negative = (word & (1_u32 << 31)) != 0;

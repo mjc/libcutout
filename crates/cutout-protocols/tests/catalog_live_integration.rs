@@ -134,15 +134,15 @@ fn ennoid_bms_frame() -> Vec<u8> {
 fn vesc_float_info_frame() -> Vec<u8> {
     use cutout_protocols::VESC_COMM_CUSTOM_APP_DATA;
     use cutout_protocols::protocols::vesc_float::{FLOAT_CMD_GET_INFO, FLOAT_PACKAGE_INTERFACE_ID};
-    let mut body = vec![
+    // Real Float package INFO v1: version_tenths=20 (v2.0), build=1, led_type=2 (external module).
+    let body = vec![
         VESC_COMM_CUSTOM_APP_DATA,
         FLOAT_PACKAGE_INTERFACE_ID,
         FLOAT_CMD_GET_INFO,
-        2,
+        20,
         1,
-        0,
+        2,
     ];
-    body.extend_from_slice(b"Float\0");
     encode_vesc_frame(&body).expect("encode float info")
 }
 
@@ -151,12 +151,18 @@ fn vesc_float_rtdata_frame() -> Vec<u8> {
         VESC_COMM_CUSTOM_APP_DATA,
         FLOAT_PACKAGE_INTERFACE_ID,
         FLOAT_CMD_GET_RTDATA,
-        0x02, // running
-        0x03, // both footpads
     ];
+    // pid_value, pitch_angle, roll_angle
+    for val in [1.5_f32, -0.3_f32, 0.0_f32] {
+        body.extend_from_slice(&val.to_be_bytes());
+    }
+    body.push((2 << 4) | 1); // sat=TILTBACK_NONE, state=RUNNING
+    body.push(2); // switch_compat=BOTH
+    // adc1, adc2, setpoint, atr, braketilt, torquetilt, turntilt, inputtilt,
+    // true_pitch, atr_filtered_current, acc_diff, booster, motor_current, throttle
     for val in [
-        1.5_f32, -0.3_f32, 0.0_f32, 0.2_f32, 0.5_f32, 0.0_f32, 0.1_f32, 3.1_f32, 3.2_f32, 0.42_f32,
-        75.6_f32, 24.5_f32,
+        3.1_f32, 3.2_f32, 0.2_f32, 0.5_f32, 0.0_f32, 0.1_f32, 0.0_f32, 0.0_f32, 0.4_f32, 4.0_f32,
+        0.0_f32, 0.0_f32, 24.5_f32, 0.0_f32,
     ] {
         body.extend_from_slice(&val.to_be_bytes());
     }
@@ -782,7 +788,7 @@ fn vesc_float_before_vesc_promotes_without_conflict() {
     let Some(FloatMessage::Realtime(rt)) = decode_float_payload(rt_payload) else {
         panic!("expected decoded VESC Float realtime message");
     };
-    assert_eq!(rt.voltage_v, Some(75.6));
+    assert_eq!(rt.motor_current_a, Some(24.5));
     let mut positive_session = GenericReadOnlySession::<VescFloatCodec>::default();
     let mut positive_out = Vec::new();
     positive_session.handle(
@@ -796,7 +802,7 @@ fn vesc_float_before_vesc_promotes_without_conflict() {
     );
     assert!(positive_out.iter().any(|item| match item {
         SessionOutput::Event(cutout_core::DeviceEvent::Telemetry(delta)) =>
-            delta.voltage.map(|v| v.value.as_millivolts()) == Some(75_600),
+            delta.motor_current.map(|v| v.value.as_milliamps()) == Some(24_500),
         _ => false,
     }));
 

@@ -1,23 +1,27 @@
 //! Clean-room, read-only VESC `Float` package telemetry codec.
 //!
-//! Wire contract:
+//! Wire contract (verified against upstream `vedderb/vesc_pkg` `float/float/float.c`
+//! and `refloat/doc/commands/INFO.md` as behavioral specification only):
 //! - Outer transport: standard VESC `02`/`03` UART frames + `CRC16/XMODEM` over Nordic UART.
-//! - Inner payload: `COMM_CUSTOM_APP_DATA` (`0x24`), package interface `0x65` (`101`),
-//!   subcommands `0x00` (INFO) and `0x01` (RTDATA).
+//! - Inner payload: `COMM_CUSTOM_APP_DATA` (`0x24` / `36`), package interface `0x65` (`101`),
+//!   subcommands `0x00` (`GET_INFO`), `0x01` (`GET_RTDATA`, 72 bytes), and `0x0a` (`GET_ALLDATA`).
 //! - Allocation-free hot path using [`BoundedStreamBuffer`], inline [`ArrayVec`], and [`ArrayString`].
 
 use arrayvec::{ArrayString, ArrayVec};
 use cutout_core::{
-    Angle, Capabilities, DeviceEvent, DutyCycle, FirmwareInfo, FootpadAdcReading,
-    FootpadContactObservation, FootpadContactState, FootpadTelemetryPatch, GattChannel, Measured,
-    MonotonicTimestamp, ReadOnlyResponse, SessionOutput, Speed, TelemetryDelta,
-    TelemetryFieldUpdate, VehicleKind, Voltage,
+    Angle, Capabilities, DeviceEvent, FirmwareInfo, FootpadAdcReading, FootpadContactObservation,
+    FootpadContactState, FootpadTelemetryPatch, GattChannel, Measured, MonotonicTimestamp,
+    PhaseCurrent, ReadOnlyResponse, SessionOutput, TelemetryDelta, VehicleKind,
 };
 
 use crate::protocols::{
     ProtocolEndpointRole, ReadOnlyProtocolCodec, bounded_array_string, source_verified,
     stream::{BoundedStreamBuffer, FrameScan},
     wire,
+};
+use crate::refloat_codec::{
+    RefloatAllData, parse_all_data, refloat_compat_operating_mode, refloat_compat_operating_state,
+    refloat_compat_ride_warning, refloat_compat_stop_reason, vesc_float32_auto_to_f32,
 };
 use crate::wire_crc::crc16_xmodem;
 use crate::{
@@ -38,46 +42,52 @@ pub const VESC_COMM_CUSTOM_APP_DATA: u8 = 0x24;
 pub const FLOAT_PACKAGE_INTERFACE_ID: u8 = 0x65;
 /// `Float` subcommand: package info.
 pub const FLOAT_CMD_GET_INFO: u8 = 0x00;
-/// `Float` subcommand: real-time balance data.
+/// `Float` subcommand: real-time balance data (`72` bytes including `[101, 1]` header).
 pub const FLOAT_CMD_GET_RTDATA: u8 = 0x01;
+/// `Float` subcommand: compact all-data sample.
+pub const FLOAT_CMD_GET_ALLDATA: u8 = 0x0a;
 
 const SUBSCRIBE_CHANNELS: &[GattChannel] = &[VESC_FLOAT_NOTIFY_CHANNEL];
 const MAX_FRAME_LEN: usize = 512;
 const MAX_BUFFER_LEN: usize = 1024;
+const FLOAT_RTDATA_BODY_LEN: usize = 70;
+const FLOAT_INFO_V2_BODY_LEN: usize = 58;
 
-/// `Float` balance controller state machine value.
+/// `Float` balance controller state machine value (`0..=15`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FloatBalanceState {
-    /// Disabled / idle.
-    Disabled,
-    /// Startup / level-seeking.
+    /// Startup / level-seeking (`0`).
     Startup,
-    /// Actively balancing.
+    /// Actively balancing (`1`).
     Running,
-    /// Running with duty-cycle tiltback active.
-    RunningTiltbackDuty,
-    /// Running with high-voltage tiltback active.
-    RunningTiltbackHighVoltage,
-    /// Running with low-voltage tiltback active.
-    RunningTiltbackLowVoltage,
-    /// Running with temperature tiltback active.
-    RunningTiltbackTemp,
-    /// Faulted on pitch angle limit.
+    /// Running with tiltback active (`2`).
+    RunningTiltback,
+    /// Running with wheelslip detected (`3`).
+    RunningWheelslip,
+    /// Running upside down / darkride (`4`).
+    RunningUpsideDown,
+    /// Running in flywheel mode (`5`).
+    RunningFlywheel,
+    /// Faulted on pitch angle limit (`6`).
     FaultPitch,
-    /// Faulted on roll angle limit.
+    /// Faulted on roll angle limit (`7`).
     FaultRoll,
-    /// Faulted on half-switch disengage.
+    /// Faulted on half-switch disengage (`8`).
     FaultSwitchHalf,
-    /// Faulted on full-switch disengage.
+    /// Faulted on full-switch disengage (`9`).
     FaultSwitchFull,
-    /// Faulted on duty limit.
+    /// Legacy unused duty fault code (`10`).
     FaultDuty,
-    /// Faulted on startup.
+    /// Faulted on startup / idle ready (`11`).
     FaultStartup,
-    /// Faulted on reverse stop.
+    /// Faulted on reverse stop (`12`).
     FaultReverse,
-    /// Faulted on quickstop.
+    /// Faulted on quickstop (`13`).
     FaultQuickstop,
+    /// Charging (`14`).
+    Charging,
+    /// Disabled (`15`).
+    Disabled,
     /// Unrecognized raw state code preserved verbatim.
     Unknown(u8),
 }
@@ -86,22 +96,46 @@ impl FloatBalanceState {
     #[must_use]
     const fn from_raw(raw: u8) -> Self {
         match raw {
-            0 => Self::Disabled,
-            1 => Self::Startup,
-            2 => Self::Running,
-            3 => Self::RunningTiltbackDuty,
-            4 => Self::RunningTiltbackHighVoltage,
-            5 => Self::RunningTiltbackLowVoltage,
-            6 => Self::RunningTiltbackTemp,
-            7 => Self::FaultPitch,
-            8 => Self::FaultRoll,
-            9 => Self::FaultSwitchHalf,
-            10 => Self::FaultSwitchFull,
-            11 => Self::FaultDuty,
-            12 => Self::FaultStartup,
-            13 => Self::FaultReverse,
-            14 => Self::FaultQuickstop,
+            0 => Self::Startup,
+            1 => Self::Running,
+            2 => Self::RunningTiltback,
+            3 => Self::RunningWheelslip,
+            4 => Self::RunningUpsideDown,
+            5 => Self::RunningFlywheel,
+            6 => Self::FaultPitch,
+            7 => Self::FaultRoll,
+            8 => Self::FaultSwitchHalf,
+            9 => Self::FaultSwitchFull,
+            10 => Self::FaultDuty,
+            11 => Self::FaultStartup,
+            12 => Self::FaultReverse,
+            13 => Self::FaultQuickstop,
+            14 => Self::Charging,
+            15 => Self::Disabled,
             other => Self::Unknown(other),
+        }
+    }
+
+    #[must_use]
+    const fn raw(self) -> u8 {
+        match self {
+            Self::Startup => 0,
+            Self::Running => 1,
+            Self::RunningTiltback => 2,
+            Self::RunningWheelslip => 3,
+            Self::RunningUpsideDown => 4,
+            Self::RunningFlywheel => 5,
+            Self::FaultPitch => 6,
+            Self::FaultRoll => 7,
+            Self::FaultSwitchHalf => 8,
+            Self::FaultSwitchFull => 9,
+            Self::FaultDuty => 10,
+            Self::FaultStartup => 11,
+            Self::FaultReverse => 12,
+            Self::FaultQuickstop => 13,
+            Self::Charging => 14,
+            Self::Disabled => 15,
+            Self::Unknown(other) => other,
         }
     }
 }
@@ -125,37 +159,57 @@ pub enum FloatPackageIdentity {
     },
 }
 
-/// Decoded `Float` real-time balance telemetry sample (`FLOAT_CMD_GET_RTDATA`).
+/// Decoded `Float` real-time balance telemetry sample (`FLOAT_CMD_GET_RTDATA`, 72 bytes total).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatRealtimeData {
-    /// Balance state code.
-    pub state: FloatBalanceState,
-    /// Raw footpad switch state (`0` = off, `1` = half, `2` = on).
-    pub switch_state: u8,
     /// PID output torque/current value.
     pub pid_value: f32,
-    /// Board pitch angle in degrees.
+    /// Filtered balance pitch angle in degrees.
     pub pitch_deg: f32,
     /// Board roll angle in degrees.
     pub roll_deg: f32,
-    /// Target balance setpoint angle in degrees.
-    pub setpoint_deg: f32,
-    /// ATR filtered current in amps.
-    pub atr_filtered_current_a: f32,
-    /// ATR tilt offset in degrees.
-    pub atr_offset_deg: f32,
-    /// Torque-tilt offset in degrees.
-    pub torquetilt_offset_deg: f32,
+    /// Balance state code (low nibble of byte 14).
+    pub state: FloatBalanceState,
+    /// Setpoint adjustment / tiltback code (high nibble of byte 14).
+    pub sat: u8,
+    /// Raw footpad switch compatibility state (`0` = off, `1` = half, `2` = on).
+    pub switch_state: u8,
+    /// Handtest flag (bit 3 of byte 15).
+    pub handtest: bool,
+    /// Beep / alert reason code (high nibble of byte 15).
+    pub beep_reason: u8,
     /// Footpad ADC1 voltage in volts.
     pub adc1_v: f32,
     /// Footpad ADC2 voltage in volts.
     pub adc2_v: f32,
-    /// Optional duty cycle fraction (`-1.0..=1.0`).
-    pub duty_cycle: Option<f32>,
-    /// Optional pack voltage in volts.
-    pub voltage_v: Option<f32>,
-    /// Optional board speed in km/h.
-    pub speed_kph: Option<f32>,
+    /// Target balance setpoint angle in degrees.
+    pub setpoint_deg: f32,
+    /// ATR tilt offset in degrees.
+    pub atr_offset_deg: f32,
+    /// Brake-tilt offset in degrees.
+    pub braketilt_offset_deg: f32,
+    /// Torque-tilt offset in degrees.
+    pub torquetilt_offset_deg: f32,
+    /// Turn-tilt offset in degrees.
+    pub turntilt_offset_deg: f32,
+    /// Remote input-tilt offset in degrees.
+    pub inputtilt_offset_deg: f32,
+    /// Unmodified IMU pitch angle in degrees.
+    pub true_pitch_deg: f32,
+    /// ATR filtered current in amps.
+    pub atr_filtered_current_a: f32,
+    /// Acceleration difference metric.
+    pub acc_diff: f32,
+    /// Applied booster current in amps when not charging.
+    pub applied_booster_current_a: Option<f32>,
+    /// Motor current in amps when not charging.
+    pub motor_current_a: Option<f32>,
+    /// Charge current in amps when `state == FloatBalanceState::Charging`.
+    pub charge_current_a: Option<f32>,
+    /// Charge voltage in volts when `state == FloatBalanceState::Charging`.
+    pub charge_voltage_v: Option<f32>,
+    /// Remote throttle value.
+    pub throttle_val: f32,
 }
 
 impl FloatRealtimeData {
@@ -190,12 +244,20 @@ impl FloatRealtimeData {
 }
 
 /// Decoded `Float` custom-app message.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FloatMessage {
-    /// Package info response (`0x00`).
+    /// Package info response (`0x00`, v1 or v2).
     Info(FloatPackageIdentity),
-    /// Real-time balance telemetry response (`0x01`).
+    /// Real-time balance telemetry response (`0x01`, 72 bytes).
     Realtime(FloatRealtimeData),
+    /// Compact all-data telemetry response (`0x0a`).
+    AllData(RefloatAllData),
+}
+
+fn read_f32_auto(body: &[u8], offset: usize) -> Option<f32> {
+    let raw = wire::be_u32(body, offset)?;
+    let value = vesc_float32_auto_to_f32(raw);
+    value.is_finite().then_some(value)
 }
 
 /// Wraps a VESC payload into a standard `02`/`03` + `CRC16/XMODEM` + `03` frame.
@@ -338,46 +400,85 @@ pub fn decode_float_payload(payload: &[u8]) -> Option<FloatMessage> {
     let body = payload.get(3..)?;
     match subcommand {
         FLOAT_CMD_GET_INFO => {
-            if body.len() < 4 {
-                return None;
+            if body.len() == 3 {
+                let version_tenths = *body.first()?;
+                if version_tenths < 10 {
+                    return None;
+                }
+                let led_type = *body.get(2)?;
+                // Float reports led_type in 0..=2; Refloat v1.0.x reports 3 for external LEDs.
+                if led_type == 3 {
+                    return Some(FloatMessage::Info(FloatPackageIdentity::OtherPackage {
+                        name: bounded_array_string("Refloat"),
+                    }));
+                }
+                return Some(FloatMessage::Info(FloatPackageIdentity::Float {
+                    major: version_tenths / 10,
+                    minor: version_tenths % 10,
+                    patch: 0,
+                }));
             }
-            let major = *body.first()?;
-            let minor = *body.get(1)?;
-            let patch = *body.get(2)?;
-            let name = wire::ascii_trimmed(body.get(3..)?)?;
-            if name == "Float" {
-                Some(FloatMessage::Info(FloatPackageIdentity::Float {
-                    major,
-                    minor,
-                    patch,
-                }))
-            } else {
-                Some(FloatMessage::Info(FloatPackageIdentity::OtherPackage {
-                    name: bounded_array_string(name),
-                }))
+            if body.len() >= FLOAT_INFO_V2_BODY_LEN && body.first() == Some(&2) {
+                let name = wire::ascii_trimmed(body.get(2..22)?)?;
+                let major = *body.get(22)?;
+                let minor = *body.get(23)?;
+                let patch = *body.get(24)?;
+                return if name.eq_ignore_ascii_case("Float") {
+                    Some(FloatMessage::Info(FloatPackageIdentity::Float {
+                        major,
+                        minor,
+                        patch,
+                    }))
+                } else {
+                    Some(FloatMessage::Info(FloatPackageIdentity::OtherPackage {
+                        name: bounded_array_string(name),
+                    }))
+                };
             }
+            None
         }
         FLOAT_CMD_GET_RTDATA => {
-            if body.len() < 38 {
+            if body.len() < FLOAT_RTDATA_BODY_LEN {
                 return None;
             }
+            let state_sat = *body.get(12)?;
+            let state = FloatBalanceState::from_raw(state_sat & 0x0f);
+            let sat = (state_sat >> 4) & 0x0f;
+            let switch_beep = *body.get(13)?;
+            let switch_state = switch_beep & 0x07;
+            let handtest = (switch_beep & 0x08) != 0;
+            let beep_reason = (switch_beep >> 4) & 0x0f;
+            let field_a = read_f32_auto(body, 58)?;
+            let field_b = read_f32_auto(body, 62)?;
+            let is_charging = state == FloatBalanceState::Charging;
             Some(FloatMessage::Realtime(FloatRealtimeData {
-                state: FloatBalanceState::from_raw(*body.first()?),
-                switch_state: *body.get(1)?,
-                pid_value: wire::be_f32(body, 2)?,
-                pitch_deg: wire::be_f32(body, 6)?,
-                roll_deg: wire::be_f32(body, 10)?,
-                setpoint_deg: wire::be_f32(body, 14)?,
-                atr_filtered_current_a: wire::be_f32(body, 18)?,
-                atr_offset_deg: wire::be_f32(body, 22)?,
-                torquetilt_offset_deg: wire::be_f32(body, 26)?,
-                adc1_v: wire::be_f32(body, 30)?,
-                adc2_v: wire::be_f32(body, 34)?,
-                duty_cycle: wire::be_f32(body, 38).filter(|v| (-1.0..=1.0).contains(v)),
-                voltage_v: wire::be_f32(body, 42).filter(|v| *v >= 0.0 && *v < 300.0),
-                speed_kph: wire::be_f32(body, 46).filter(|v| v.abs() < 200.0),
+                pid_value: read_f32_auto(body, 0)?,
+                pitch_deg: read_f32_auto(body, 4)?,
+                roll_deg: read_f32_auto(body, 8)?,
+                state,
+                sat,
+                switch_state,
+                handtest,
+                beep_reason,
+                adc1_v: read_f32_auto(body, 14)?,
+                adc2_v: read_f32_auto(body, 18)?,
+                setpoint_deg: read_f32_auto(body, 22)?,
+                atr_offset_deg: read_f32_auto(body, 26)?,
+                braketilt_offset_deg: read_f32_auto(body, 30)?,
+                torquetilt_offset_deg: read_f32_auto(body, 34)?,
+                turntilt_offset_deg: read_f32_auto(body, 38)?,
+                inputtilt_offset_deg: read_f32_auto(body, 42)?,
+                true_pitch_deg: read_f32_auto(body, 46)?,
+                atr_filtered_current_a: read_f32_auto(body, 50)?,
+                acc_diff: read_f32_auto(body, 54)?,
+                applied_booster_current_a: (!is_charging).then_some(field_a),
+                motor_current_a: (!is_charging).then_some(field_b),
+                charge_current_a: is_charging.then_some(field_a),
+                charge_voltage_v: is_charging.then_some(field_b),
+                throttle_val: read_f32_auto(body, 66)?,
             }))
         }
+        FLOAT_CMD_GET_ALLDATA => parse_all_data(body).ok().map(FloatMessage::AllData),
         _ => None,
     }
 }
@@ -504,34 +605,38 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
                     if let Some(FloatPackageIdentity::OtherPackage { .. }) = *identity {
                         return;
                     }
+                    let state_raw = rt.state.raw();
                     let mut delta = TelemetryDelta::empty(monotonic_ms);
                     delta.pitch = Some(source_verified(Angle::from_millidegrees(deg_to_mdeg(
-                        rt.pitch_deg,
+                        rt.true_pitch_deg,
                     ))));
+                    delta.balance_angle = Some(source_verified(Angle::from_millidegrees(
+                        deg_to_mdeg(rt.pitch_deg),
+                    )));
                     delta.roll = Some(source_verified(Angle::from_millidegrees(deg_to_mdeg(
                         rt.roll_deg,
                     ))));
-                    delta.balance_angle = Some(source_verified(Angle::from_millidegrees(
-                        deg_to_mdeg(rt.setpoint_deg),
-                    )));
                     delta.footpad = Some(rt.footpad_telemetry());
-                    if let Some(duty) = rt.duty_cycle {
-                        let permille = (duty * 1_000.0).round() as i16;
-                        delta.pwm = TelemetryFieldUpdate::Set(source_verified(
-                            DutyCycle::from_permille(permille),
-                        ));
-                    }
-                    if let Some(v) = rt.voltage_v {
-                        delta.voltage = Some(source_verified(Voltage::from_millivolts(
-                            (v * 1_000.0).round() as i32,
+                    if let Some(amps) = rt.motor_current_a.filter(|v| v.is_finite()) {
+                        delta.motor_current = Some(source_verified(PhaseCurrent::from_milliamps(
+                            (amps.clamp(-1_000.0, 1_000.0) * 1_000.0).round() as i32,
                         )));
                     }
-                    if let Some(kph) = rt.speed_kph {
-                        delta.speed = Some(source_verified(Speed::from_milli_kmh(
-                            (kph * 1_000.0).round() as i32,
-                        )));
-                    }
+                    delta.operating_state = Some(refloat_compat_operating_state(state_raw));
+                    delta.operating_mode =
+                        Some(refloat_compat_operating_mode(state_raw, rt.handtest));
+                    delta.ride_stop_reason = Some(refloat_compat_stop_reason(state_raw));
+                    delta.refloat_warning =
+                        Some(refloat_compat_ride_warning(rt.sat, rt.beep_reason));
                     output.push(SessionOutput::Event(DeviceEvent::Telemetry(delta)));
+                }
+                FloatMessage::AllData(all) => {
+                    if let Some(FloatPackageIdentity::OtherPackage { .. }) = *identity {
+                        return;
+                    }
+                    output.push(SessionOutput::Event(DeviceEvent::Telemetry(
+                        all.to_delta(monotonic_ms, false),
+                    )));
                 }
             }
         });
@@ -542,27 +647,55 @@ impl ReadOnlyProtocolCodec for VescFloatCodec {
 mod tests {
     use super::*;
     use crate::test_support::assert_streaming_codec_matrix;
+    use cutout_core::{RideOperatingState, RideStopReason};
 
-    fn build_rt_frame(switch_state: u8, adc1: f32, adc2: f32) -> Vec<u8> {
+    fn build_rt_frame(state_raw: u8, sat: u8, switch_state: u8, adc1: f32, adc2: f32) -> Vec<u8> {
         let mut payload = vec![
             VESC_COMM_CUSTOM_APP_DATA,
             FLOAT_PACKAGE_INTERFACE_ID,
             FLOAT_CMD_GET_RTDATA,
-            2,
-            switch_state,
         ];
+        // pid_value, pitch_angle, roll_angle
+        for val in [12.5_f32, 1.25_f32, -0.5_f32] {
+            payload.extend_from_slice(&val.to_be_bytes());
+        }
+        payload.push((state_raw & 0x0f) | ((sat & 0x0f) << 4));
+        payload.push(switch_state & 0x07);
+        // adc1, adc2, setpoint, atr, braketilt, torquetilt, turntilt, inputtilt,
+        // true_pitch, atr_filtered_current, acc_diff, booster/charge_i, motor_i/charge_v, throttle
         for val in [
-            12.5_f32, 1.25_f32, -0.5_f32, 0.75_f32, 8.0_f32, 0.3_f32, 0.2_f32, adc1, adc2,
-            0.42_f32, 74.8_f32, 24.5_f32,
+            adc1, adc2, 0.75_f32, 0.3_f32, 0.0_f32, 0.2_f32, 0.0_f32, 0.0_f32, 1.4_f32, 8.0_f32,
+            0.01_f32, 0.5_f32, 18.25_f32, 0.0_f32,
         ] {
             payload.extend_from_slice(&val.to_be_bytes());
         }
+        assert_eq!(payload.len(), 73);
         encode_vesc_frame(&payload).expect("encode float rt")
+    }
+
+    fn build_info_v2_frame(name: &str, major: u8, minor: u8, patch: u8) -> Vec<u8> {
+        let mut payload = vec![
+            VESC_COMM_CUSTOM_APP_DATA,
+            FLOAT_PACKAGE_INTERFACE_ID,
+            FLOAT_CMD_GET_INFO,
+            2, // info v2
+            0, // flags
+        ];
+        let mut name_buf = [0_u8; 20];
+        let bytes = name.as_bytes();
+        name_buf[..bytes.len()].copy_from_slice(bytes);
+        payload.extend_from_slice(&name_buf);
+        payload.push(major);
+        payload.push(minor);
+        payload.push(patch);
+        payload.extend_from_slice(&[0_u8; 20]); // suffix
+        payload.extend_from_slice(&[0_u8; 13]); // git_hash + tick_rate + caps + extra_flags
+        encode_vesc_frame(&payload).expect("encode info v2")
     }
 
     #[test]
     fn vesc_float_realtime_passes_streaming_matrix_and_decodes_footpad_states() {
-        let valid = build_rt_frame(2, 3.1, 3.0);
+        let valid = build_rt_frame(1, 2, 2, 3.1, 3.0);
         let mut corrupt = valid.clone();
         let crc_idx = corrupt.len() - 2;
         corrupt[crc_idx] ^= 0x01;
@@ -576,7 +709,15 @@ mod tests {
         let Some(DeviceEvent::Telemetry(delta)) = events.first() else {
             panic!("expected telemetry delta");
         };
-        assert_eq!(delta.voltage.map(|v| v.value.as_millivolts()), Some(74_800));
+        assert_eq!(delta.pitch.map(|v| v.value.as_millidegrees()), Some(1_400));
+        assert_eq!(
+            delta.balance_angle.map(|v| v.value.as_millidegrees()),
+            Some(1_250)
+        );
+        assert_eq!(
+            delta.motor_current.map(|v| v.value.as_milliamps()),
+            Some(18_250)
+        );
         assert_eq!(
             delta
                 .footpad
@@ -584,6 +725,31 @@ mod tests {
                 .and_then(|contact| contact.contact_state),
             Some(FootpadContactState::Both)
         );
+        assert_eq!(delta.operating_state, Some(RideOperatingState::Riding));
+    }
+
+    #[test]
+    fn vesc_float_decodes_vescr_307_72_byte_hardware_rtdata_fixture() {
+        // Live 72-byte [101, 1, ...] hardware response recorded in VESCR-307.
+        let raw_hex = "650100000000417d8bdd4013c7c32b003ad333333ad33333417dc37c0000000000000000000000000000000000000000417e32c10000000000000000000000000000000000000000";
+        let mut payload = vec![VESC_COMM_CUSTOM_APP_DATA];
+        for chunk in raw_hex.as_bytes().as_chunks::<2>().0 {
+            let s = core::str::from_utf8(chunk).expect("hex ascii");
+            payload.push(u8::from_str_radix(s, 16).expect("hex byte"));
+        }
+        assert_eq!(payload.len(), 73);
+        let Some(FloatMessage::Realtime(rt)) = decode_float_payload(&payload) else {
+            panic!("expected decoded Float realtime message");
+        };
+        assert_eq!(rt.state, FloatBalanceState::FaultStartup);
+        assert_eq!(rt.sat, 2);
+        assert_eq!(rt.switch_state, 0);
+        assert!(!rt.handtest);
+        assert_eq!(rt.beep_reason, 0);
+        assert!((rt.pitch_deg - 15.846_646).abs() < 1e-4);
+        assert!((rt.roll_deg - 2.309_067_5).abs() < 1e-4);
+        assert!((rt.setpoint_deg - 15.860_226).abs() < 1e-4);
+        assert!((rt.true_pitch_deg - 15.887_391).abs() < 1e-4);
     }
 
     #[test]
@@ -594,7 +760,7 @@ mod tests {
             (1, 1.5, 3.1, None),
             (2, 0.1, 0.2, Some(FootpadContactState::Both)),
         ] {
-            let frame = build_rt_frame(switch_state, adc1, adc2);
+            let frame = build_rt_frame(1, 2, switch_state, adc1, adc2);
             let mut codec = VescFloatCodec::default();
             let mut output = Vec::new();
             codec.ingest_notification(
@@ -618,28 +784,54 @@ mod tests {
     }
 
     #[test]
-    fn vesc_float_distinguishes_float_from_refloat_and_generic_vesc() {
-        let mut float_info = vec![
-            VESC_COMM_CUSTOM_APP_DATA,
-            FLOAT_PACKAGE_INTERFACE_ID,
-            FLOAT_CMD_GET_INFO,
-            2,
-            1,
-            0,
-        ];
-        float_info.extend_from_slice(b"Float\0");
-        let float_frame = encode_vesc_frame(&float_info).expect("encode float info");
+    fn vesc_float_decodes_quickstop_and_charging_union() {
+        let quickstop = build_rt_frame(13, 2, 0, 0.0, 0.0);
+        let Some(FloatMessage::Realtime(qs)) =
+            decode_float_payload(&quickstop[2..quickstop.len() - 3])
+        else {
+            panic!("expected quickstop sample");
+        };
+        assert_eq!(qs.state, FloatBalanceState::FaultQuickstop);
+        assert_eq!(
+            refloat_compat_stop_reason(qs.state.raw()),
+            RideStopReason::QuickStop
+        );
 
-        let mut refloat_info = vec![
+        let charging = build_rt_frame(14, 2, 0, 0.0, 0.0);
+        let Some(FloatMessage::Realtime(ch)) =
+            decode_float_payload(&charging[2..charging.len() - 3])
+        else {
+            panic!("expected charging sample");
+        };
+        assert_eq!(ch.state, FloatBalanceState::Charging);
+        assert_eq!(ch.charge_current_a, Some(0.5));
+        assert_eq!(ch.charge_voltage_v, Some(18.25));
+        assert_eq!(ch.motor_current_a, None);
+    }
+
+    #[test]
+    fn vesc_float_distinguishes_float_info_v1_and_v2_from_refloat() {
+        // Float INFO v1: [version_tenths=20 (v2.0), build=1, led_type=2 (external module)].
+        let float_v1_frame = encode_vesc_frame(&[
             VESC_COMM_CUSTOM_APP_DATA,
             FLOAT_PACKAGE_INTERFACE_ID,
             FLOAT_CMD_GET_INFO,
+            20,
+            1,
+            2,
+        ])
+        .expect("encode float info v1");
+        // Refloat v1.0.x INFO v1 uses led_type=3 for external LEDs.
+        let refloat_v1_frame = encode_vesc_frame(&[
+            VESC_COMM_CUSTOM_APP_DATA,
+            FLOAT_PACKAGE_INTERFACE_ID,
+            FLOAT_CMD_GET_INFO,
+            10,
             1,
             3,
-            0,
-        ];
-        refloat_info.extend_from_slice(b"Refloat\0");
-        let refloat_frame = encode_vesc_frame(&refloat_info).expect("encode refloat info");
+        ])
+        .expect("encode refloat info v1");
+        let refloat_v2_frame = build_info_v2_frame("Refloat", 1, 3, 0);
 
         let mut codec = VescFloatCodec::default();
         let mut out = Vec::new();
@@ -647,7 +839,15 @@ mod tests {
         codec.ingest_notification(
             VESC_FLOAT_NOTIFY_CHANNEL,
             Some(VESC_FLOAT_SERVICE_CHANNEL),
-            &refloat_frame,
+            &refloat_v1_frame,
+            MonotonicTimestamp::new(5),
+            &mut out,
+        );
+        assert_eq!(codec.confirmed_vehicle_kind(), None);
+        codec.ingest_notification(
+            VESC_FLOAT_NOTIFY_CHANNEL,
+            Some(VESC_FLOAT_SERVICE_CHANNEL),
+            &refloat_v2_frame,
             MonotonicTimestamp::new(10),
             &mut out,
         );
@@ -655,7 +855,7 @@ mod tests {
         codec.ingest_notification(
             VESC_FLOAT_NOTIFY_CHANNEL,
             Some(VESC_FLOAT_SERVICE_CHANNEL),
-            &float_frame,
+            &float_v1_frame,
             MonotonicTimestamp::new(20),
             &mut out,
         );
@@ -665,7 +865,7 @@ mod tests {
             Some(SessionOutput::Event(DeviceEvent::ReadOnlyResponse(
                 ReadOnlyResponse::Firmware(fw)
             ))) if fw.firmware_major.map(|v| v.value) == Some(2)
-                && fw.firmware_minor.map(|v| v.value) == Some(1)
+                && fw.firmware_minor.map(|v| v.value) == Some(0)
                 && fw.firmware_patch.map(|v| v.value) == Some(0)
         ));
     }
@@ -677,7 +877,6 @@ mod tests {
             FLOAT_PACKAGE_INTERFACE_ID,
             FLOAT_CMD_GET_INFO,
             2,
-            1,
             0,
         ];
         long_payload.extend_from_slice(b"Float");

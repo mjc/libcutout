@@ -692,7 +692,17 @@ impl DeviceConnectionSession {
         if self.device.as_ref().is_some_and(|device| {
             let identity = device.identity();
             identity.protocol != ProtocolFamily::Vesc
-                || identity.vesc_application == Some(crate::VescApplicationDiscovery::Refloat)
+                || (match identity.vesc_application {
+                    Some(
+                        crate::VescApplicationDiscovery::Refloat
+                        | crate::VescApplicationDiscovery::Float,
+                    ) => true,
+                    Some(
+                        crate::VescApplicationDiscovery::Pending
+                        | crate::VescApplicationDiscovery::Absent,
+                    )
+                    | None => false,
+                })
         }) {
             return false;
         }

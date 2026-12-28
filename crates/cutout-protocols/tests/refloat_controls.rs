@@ -228,6 +228,7 @@ fn vesc_application_discovery_requires_valid_info_and_resets_with_the_connection
 
     for (name, expected) in [
         ("Refloat", VescApplicationDiscovery::Refloat),
+        ("Float", VescApplicationDiscovery::Float),
         ("Other", VescApplicationDiscovery::Absent),
     ] {
         let (mut owner, token) = vesc_session();

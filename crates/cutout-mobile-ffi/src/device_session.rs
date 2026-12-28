@@ -314,7 +314,9 @@ pub enum MobileVescApplicationDiscoveryDto {
     Pending,
     /// A validated Refloat response established the application.
     Refloat,
-    /// Non-Refloat INFO or no response within a fully submitted query's response interval.
+    /// A validated Float package response established the application.
+    Float,
+    /// Non-balance INFO or no response within a fully submitted query's response interval.
     Absent,
 }
 
@@ -457,6 +459,7 @@ impl From<cutout_protocols::VescApplicationDiscovery> for MobileVescApplicationD
         match value {
             cutout_protocols::VescApplicationDiscovery::Pending => Self::Pending,
             cutout_protocols::VescApplicationDiscovery::Refloat => Self::Refloat,
+            cutout_protocols::VescApplicationDiscovery::Float => Self::Float,
             cutout_protocols::VescApplicationDiscovery::Absent => Self::Absent,
         }
     }

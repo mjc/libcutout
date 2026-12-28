@@ -559,18 +559,20 @@ fn expanded_onewheel_and_float_codecs_do_not_allocate() {
         },
     };
 
-    // VESC Float realtime frame.
+    // VESC Float realtime frame (72-byte float.c GET_RTDATA layout).
     let mut float_body = vec![
         VESC_COMM_CUSTOM_APP_DATA,
         FLOAT_PACKAGE_INTERFACE_ID,
         FLOAT_CMD_GET_RTDATA,
-        0x01, // running
-        0x02, // both footpads
-        0x00, // beep
     ];
+    for val in [1.5_f32, -0.3_f32, 0.0_f32] {
+        float_body.extend_from_slice(&val.to_be_bytes());
+    }
+    float_body.push((2 << 4) | 1); // sat=TILTBACK_NONE, state=RUNNING
+    float_body.push(2); // switch_compat=BOTH
     for val in [
-        1.5_f32, -0.3_f32, 0.0_f32, 0.2_f32, 0.5_f32, 0.0_f32, 0.1_f32, 3.1_f32, 3.2_f32, 0.42_f32,
-        75.6_f32, 24.5_f32,
+        3.1_f32, 3.2_f32, 0.2_f32, 0.5_f32, 0.0_f32, 0.1_f32, 0.0_f32, 0.0_f32, 0.4_f32, 4.0_f32,
+        0.0_f32, 0.0_f32, 24.5_f32, 0.0_f32,
     ] {
         float_body.extend_from_slice(&val.to_be_bytes());
     }

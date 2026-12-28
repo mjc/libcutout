@@ -2239,7 +2239,9 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
             (recording?.summary.pointCount ?? 0) > 0
             ? statistics.map { Distance(value: $0.distanceMillimetres) } : nil
         let isNonVescBoard = identity?.protocol == .backfire || identity?.protocol == .catalog
-        let boardDistances = isNonVescBoard || identity?.vescApplication == .refloat
+        let isBalancePackage =
+            identity?.vescApplication == .refloat || identity?.vescApplication == .float
+        let boardDistances = isNonVescBoard || isBalancePackage
         let application: VescApplication =
             isNonVescBoard ? .absent : (identity?.vescApplication ?? .pending)
         let tripDistance: Distance? =
@@ -2248,7 +2250,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
                 telemetry.tripDistance
             case .catalog:
                 telemetry.tripDistance ?? routeDistance
-            case .vesc where identity?.vescApplication == .refloat:
+            case .vesc where isBalancePackage:
                 telemetry.tripDistance ?? routeDistance
             case .vesc, .veteranLeaperkimNosfet, .begodeGotway, nil:
                 routeDistance
@@ -2597,7 +2599,7 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
             return .unavailable(freshness: speedFreshness, severity: severity)
         }
         let displayedSpeed =
-            snapshot?.application == .refloat
+            (snapshot?.application == .refloat || snapshot?.application == .float)
             ? Int32(clamping: boardSpeed.value.magnitude)
             : boardSpeed.value
         return .available(

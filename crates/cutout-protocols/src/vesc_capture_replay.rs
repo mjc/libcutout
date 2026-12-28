@@ -313,7 +313,14 @@ impl VescCaptureReplaySession {
             return;
         }
         let session = host.protocol_session_mut();
-        if session.inner.application_discovery() == crate::VescApplicationDiscovery::Refloat {
+        if match session.inner.application_discovery() {
+            crate::VescApplicationDiscovery::Refloat | crate::VescApplicationDiscovery::Float => {
+                true
+            }
+            crate::VescApplicationDiscovery::Pending | crate::VescApplicationDiscovery::Absent => {
+                false
+            }
+        } {
             session.geometry = VescReplayGeometryBasis::Unknown;
             host.invalidate_calculated_speed();
         } else if session.geometry.user_value().is_none() {

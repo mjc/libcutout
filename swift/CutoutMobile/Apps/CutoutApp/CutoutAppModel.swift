@@ -1710,7 +1710,8 @@ final class CutoutAppModel {
         guard let identity = sessionSnapshot?.identity else { return .unknown }
         return mobileResolveHorizonVehicleKind(
             vehicleKind: identity.vehicleKind,
-            isRefloatPackage: identity.protocol == .vesc && identity.vescApplication == .refloat,
+            isRefloatPackage: identity.protocol == .vesc
+                && (identity.vescApplication == .refloat || identity.vescApplication == .float),
             hasFootpad: false
         )
     }
@@ -3378,7 +3379,9 @@ final class CutoutAppModel {
         let sessionIdentity = device.deviceSessionSnapshot?.identity
         frame.setRideMode(
             vehicleKind: currentCockpitVehicleKind,
-            isRefloatPackage: sessionIdentity?.protocol == .vesc && sessionIdentity?.vescApplication == .refloat
+            isRefloatPackage: sessionIdentity?.protocol == .vesc
+                && (sessionIdentity?.vescApplication == .refloat
+                    || sessionIdentity?.vescApplication == .float)
         )
         frame.authorized = phoneAlarmAuthorization.capability.canSchedule
         frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
@@ -3395,7 +3398,9 @@ final class CutoutAppModel {
         case .live where !isRecordOnlyCapture:
             let displayed = isDemoActive ? displayState : (latestPlatformDisplayState ?? displayState)
             let sampleNow = isDemoActive ? (demoDriver?.now() ?? core.now()) : core.now()
-            let isRefloat = sessionIdentity?.vescApplication == .refloat
+            let isRefloat =
+                sessionIdentity?.vescApplication == .refloat
+                || sessionIdentity?.vescApplication == .float
             let vehicleKind = mobileResolveHorizonVehicleKind(
                 vehicleKind: currentCockpitVehicleKind,
                 isRefloatPackage: isRefloat,
