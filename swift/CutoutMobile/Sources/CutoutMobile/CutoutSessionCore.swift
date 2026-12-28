@@ -4734,6 +4734,15 @@ extension CutoutSessionCore {
             guard let self, self.connectionSnapshot.generation == generation,
                 self.isDetectingProtocol
             else { return }
+            if let peripheral,
+                self.subscribedCharacteristics[.vescNordicUartNotify]?.isNotifying == true,
+                self.deviceDetectionSession.resolution.protocolFamily == nil
+            {
+                self.record("protocol_detection_vesc_reprobe=true")
+                self.requestVescIdentification(on: peripheral)
+                self.scheduleProtocolDetectionExpiry(on: peripheral)
+                return
+            }
             self.finishProtocolDetectionOrRecord(self.deviceDetectionSession.resolution, on: peripheral)
         }
         protocolDetectionExpiryWorkItem = work

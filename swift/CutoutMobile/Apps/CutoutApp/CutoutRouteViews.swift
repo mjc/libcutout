@@ -300,7 +300,7 @@ struct EucRideRouteView: View {
                 input: MobileHorizonRideLayoutInputDto(
                     connectionGeneration: session?.connection.token?.generation ?? 0,
                     vehicleKind: identity?.vehicleKind ?? .unknown,
-                    isRefloatPackage: identity?.vescApplication == .refloat,
+                    isRefloatPackage: identity?.vescApplication == .refloat || identity?.vescApplication == .float,
                     speedAvailable: HorizonRideRouteProjection.eucSpeedAvailable(
                         state: currentState,
                         aggregateIsFresh: telemetryFresh,
@@ -350,7 +350,7 @@ struct EucRideRouteView: View {
                         model: model,
                         state: currentState,
                         vehicleKind: rideLayoutProjection.resolvedVehicleKind,
-                        isRefloatPackage: identity?.vescApplication == .refloat,
+                        isRefloatPackage: identity?.vescApplication == .refloat || identity?.vescApplication == .float,
                         isStale: !telemetryFresh,
                         now: now
                     ),
@@ -527,7 +527,9 @@ enum HorizonRideRouteProjection {
                 let aggregateObservedAt,
                 let speedObservedAt
             else { return nil }
-            let isRefloat = (snapshot?.application ?? identity?.vescApplication) == .refloat
+            let isRefloat =
+                (snapshot?.application ?? identity?.vescApplication) == .refloat
+                || (snapshot?.application ?? identity?.vescApplication) == .float
             let value = isRefloat ? Int32(clamping: speed.value.magnitude) : speed.value
             return makePreviewSpeedReading(
                 millimetersPerSecond: value,
@@ -1236,7 +1238,8 @@ struct VescRideRouteView: View {
                         input: MobileHorizonRideLayoutInputDto(
                             connectionGeneration: connectionGeneration ?? 0,
                             vehicleKind: identity?.vehicleKind ?? .unknown,
-                            isRefloatPackage: identity?.vescApplication == .refloat,
+                            isRefloatPackage: identity?.vescApplication == .refloat
+                                || identity?.vescApplication == .float,
                             speedAvailable: HorizonRideRouteProjection.vescSpeedAvailable(
                                 snapshot: snapshot,
                                 telemetry: telemetry,
@@ -1294,7 +1297,8 @@ struct VescRideRouteView: View {
                                     batteryPercent: battery,
                                     footpad: rideLayoutProjection.footpadAvailable && telemetryFresh
                                         ? snapshot?.footpad : nil,
-                                    isRefloatPackage: snapshot?.application == .refloat,
+                                    isRefloatPackage: snapshot?.application == .refloat
+                                        || snapshot?.application == .float,
                                     isStale: stale,
                                     connectionPhase: model.device.phase,
                                     freshReadingsAt: now

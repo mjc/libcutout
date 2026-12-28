@@ -2712,10 +2712,12 @@ final class CutoutAppModel {
 
     @discardableResult
     func connectGarageVehicle(_ vehicle: MobileGarageVehicleDto) -> Bool {
-        if let row = devicePickerScanState?.rows.first(where: { $0.id == vehicle.platformIdentifier }),
+        if let row = devicePickerScanState?.rows.first(where: {
+            $0.id.caseInsensitiveCompare(vehicle.platformIdentifier) == .orderedSame
+        }),
             row.canConnect
         {
-            return pair(platformIdentifier: vehicle.platformIdentifier)
+            return pair(platformIdentifier: row.id)
         }
         guard core.rideSessionStateHandle.captureLifecycleSnapshot().canPair else { return false }
         let trimmedName = vehicle.displayName.trimmingCharacters(in: .whitespacesAndNewlines)

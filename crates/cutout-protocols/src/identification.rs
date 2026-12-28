@@ -13,9 +13,9 @@ use cutout_core::{
 use crate::protocols::{CatalogDetectorProbe, PROTOCOL_DESCRIPTORS};
 use crate::{
     BegodeBanner, BegodeBannerParse, BegodeFrame, BegodeFrameParseResult, BegodeFrameReassembler,
-    NotificationBufferState, ProtocolFamilyClassification, VescReadOnlyStreamDecoder,
-    VescReadOnlyStreamResult, VeteranFrame, VeteranFrameParseResult, VeteranFrameReassembler,
-    VeteranTelemetry, classify_begode_ascii_banner,
+    NotificationBufferState, ProtocolFamilyClassification, RefloatReply, RefloatStreamDecoder,
+    VescReadOnlyStreamDecoder, VescReadOnlyStreamResult, VeteranFrame, VeteranFrameParseResult,
+    VeteranFrameReassembler, VeteranTelemetry, classify_begode_ascii_banner,
 };
 
 /// Protocol-owned result of requesting identification queries.
@@ -183,6 +183,7 @@ pub struct DeviceDetectionSession {
     begode_reassembler: BegodeFrameReassembler,
     veteran_reassembler: VeteranFrameReassembler,
     vesc_decoder: VescReadOnlyStreamDecoder,
+    refloat_decoder: RefloatStreamDecoder,
     vesc_prefix: Option<(Option<GattChannel>, Vec<u8>)>,
     catalog_probes: Vec<CatalogDetectorProbe>,
     next_begode_query: usize,
@@ -437,6 +438,7 @@ impl DeviceDetectionSession {
             begode_reassembler: BegodeFrameReassembler::default(),
             veteran_reassembler: VeteranFrameReassembler::default(),
             vesc_decoder: VescReadOnlyStreamDecoder::default(),
+            refloat_decoder: RefloatStreamDecoder::new(),
             vesc_prefix: None,
             catalog_probes: Vec::new(),
             next_begode_query: 0,
@@ -459,6 +461,7 @@ impl DeviceDetectionSession {
             }
             DeviceDetectionEvent::Gatt { gatt } => {
                 self.vesc_prefix = None;
+                self.refloat_decoder = RefloatStreamDecoder::new();
                 state.identity_mut().gatt.clear();
                 state.identity_mut().gatt.extend_from_slice(gatt);
                 self.catalog_probes.clear();
@@ -547,7 +550,10 @@ impl DeviceDetectionSession {
         }
         prefix.extend_from_slice(bytes);
         let frame_len = crate::vesc_codec::uart_frame_len(&prefix)?;
-        crate::VescReadOnlyCodec::decode_reply(prefix.get(..frame_len)?).ok()?;
+        let frame = prefix.get(..frame_len)?;
+        if crate::VescReadOnlyCodec::decode_reply(frame).is_err() && !is_refloat_info_frame(frame) {
+            return None;
+        }
         Some(prefix)
     }
 
@@ -573,6 +579,27 @@ impl DeviceDetectionSession {
                 .ends_with(buffered)
                 .then(|| (service, buffered.to_vec()));
         }
+    }
+
+    fn decode_vesc_or_refloat_reply(&mut self, bytes: &[u8], allow_refloat: bool) -> bool {
+        let vesc_reply = match self.vesc_decoder.feed_result(bytes) {
+            Ok(VescReadOnlyStreamResult::Replies { ref replies, .. }) if !replies.is_empty() => {
+                true
+            }
+            _ => false,
+        };
+        if vesc_reply || !allow_refloat {
+            return vesc_reply;
+        }
+        let mut refloat_reply = false;
+        let _ = self.refloat_decoder.feed_result(bytes, |reply| {
+            if let RefloatReply::Info(info) = reply
+                && info.package_name.eq_ignore_ascii_case("Refloat")
+            {
+                refloat_reply = true;
+            }
+        });
+        refloat_reply
     }
 
     fn observe_channel_notification(
@@ -606,12 +633,8 @@ impl DeviceDetectionSession {
                 begode_frame = Some(*frame.as_slice());
             }
         }
-        let vesc_reply = match self.vesc_decoder.feed_result(bytes) {
-            Ok(VescReadOnlyStreamResult::Replies { ref replies, .. }) if !replies.is_empty() => {
-                true
-            }
-            _ => false,
-        };
+        let vesc_reply =
+            self.decode_vesc_or_refloat_reply(bytes, channel == crate::VESC_NOTIFY_CHANNEL);
 
         if current.protocol == ProtocolFamilyState::Unknown && !vesc_reply {
             self.remember_vesc_prefix(channel, service, bytes);
@@ -708,12 +731,7 @@ impl DeviceDetectionSession {
                 begode_frame = Some(*frame.as_slice());
             }
         }
-        let vesc_reply = match self.vesc_decoder.feed_result(bytes) {
-            Ok(VescReadOnlyStreamResult::Replies { ref replies, .. }) if !replies.is_empty() => {
-                true
-            }
-            _ => false,
-        };
+        let vesc_reply = self.decode_vesc_or_refloat_reply(bytes, true);
         let bytes = veteran_frame.as_ref().map_or_else(
             || {
                 begode_frame
@@ -1088,6 +1106,19 @@ fn resolve_staged_identity(
         | ProtocolFamilyState::BegodeGotway
         | ProtocolFamilyState::Vesc => identify_known_model(input),
     }
+}
+
+fn is_refloat_info_frame(frame: &[u8]) -> bool {
+    let mut matched = false;
+    let mut decoder = RefloatStreamDecoder::new();
+    let _ = decoder.feed_result(frame, |reply| {
+        if let RefloatReply::Info(info) = reply
+            && info.package_name.eq_ignore_ascii_case("Refloat")
+        {
+            matched = true;
+        }
+    });
+    matched
 }
 
 fn retire_probes(state: &mut CutoutSessionState, observed: ProtocolFamilyState) {
@@ -2612,6 +2643,46 @@ mod tests {
             Some(frame.as_slice())
         );
         assert!(take(&mut detector, service, tail).is_none());
+    }
+
+    #[test]
+    fn fragmented_refloat_info_identifies_vesc_and_hands_off_complete_frame() {
+        let mut payload = [0_u8; 61];
+        payload[..4].copy_from_slice(&[101, 0, 2, 0]);
+        payload[4..11].copy_from_slice(b"Refloat");
+        payload[24..27].copy_from_slice(&[1, 3, 0]);
+        let mut info = arrayvec::ArrayVec::<u8, { crate::VESC_MAX_FRAME_LEN }>::new();
+        crate::refloat_codec::encode_custom_app_frame(&payload, &mut info)
+            .expect("encode Refloat INFO v2");
+        let chunks: Vec<&[u8]> = info.as_slice().chunks(20).collect();
+        assert!(chunks.len() >= 2);
+
+        let mut detector = ProtocolDetectionSession::new();
+        let mut state = cutout_core::CutoutSessionState::default();
+        let channel = crate::VESC_NOTIFY_CHANNEL;
+        let service = crate::NORDIC_UART_SERVICE_CHANNEL;
+        for (idx, chunk) in chunks.iter().enumerate() {
+            let resolved = detector.observe(
+                &mut state,
+                DeviceDetectionEvent::NotificationOnChannel {
+                    channel,
+                    service: Some(service),
+                    bytes: chunk,
+                },
+            );
+            if idx + 1 < chunks.len() {
+                assert_eq!(resolved.protocol, ProtocolFamilyState::Unknown);
+            } else {
+                assert_eq!(resolved.protocol, ProtocolFamilyState::Vesc);
+            }
+        }
+        let last = chunks.last().copied().expect("non-empty chunks");
+        assert_eq!(
+            detector
+                .take_vesc_notification(channel.as_bytes(), Some(service.as_bytes()), last)
+                .as_deref(),
+            Some(info.as_slice())
+        );
     }
 
     #[test]

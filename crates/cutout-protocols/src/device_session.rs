@@ -125,6 +125,22 @@ pub fn vesc_identification_requests(
         max_write_len,
     });
     append_vesc_startup_reads(&mut session, monotonic_ms, &mut step);
+    let mut fw_version = arrayvec::ArrayVec::<u8, { crate::VESC_MAX_FRAME_LEN }>::new();
+    if crate::VescReadOnlyCodec::encode_request(
+        crate::VescReadOnlyRequest::FirmwareVersion,
+        &mut fw_version,
+    )
+    .is_ok()
+        && let Ok(bytes) = cutout_core::WritePayload::try_from_slice(fw_version.as_slice())
+    {
+        step.outputs.push(SessionOutput::Transport(
+            cutout_core::TransportAction::Write {
+                channel: crate::VESC_WRITE_CHANNEL,
+                bytes,
+                mode: cutout_core::WriteMode::WithoutResponse,
+            },
+        ));
+    }
     step
 }
 
@@ -854,13 +870,16 @@ mod tests {
             monotonic_ms,
             max_write_len,
         });
-        assert_eq!(write_payloads(&identification), write_payloads(&verified));
+        let mut expected = write_payloads(&verified);
+        expected.push(vec![2, 1, 0, 0, 0, 3]);
+        assert_eq!(write_payloads(&identification), expected);
         assert_eq!(
             write_payloads(&identification),
             vec![
                 vec![2, 1, 157, 82, 20, 3],
                 vec![2, 5, 36, 101, 0, 2, 0, 2, 71, 3],
                 vec![2, 1, 4, 64, 132, 3],
+                vec![2, 1, 0, 0, 0, 3],
             ]
         );
     }

@@ -210,7 +210,7 @@ struct VescRideScreenView: View {
         }
         return mobileResolveHorizonVehicleKind(
             vehicleKind: liveSnapshot?.vehicleKind ?? .unknown,
-            isRefloatPackage: liveSnapshot?.application == .refloat,
+            isRefloatPackage: liveSnapshot?.application == .refloat || liveSnapshot?.application == .float,
             hasFootpad: liveSnapshot?.footpad != nil
         )
     }

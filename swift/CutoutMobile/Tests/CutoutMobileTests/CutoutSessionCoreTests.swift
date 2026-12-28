@@ -6293,11 +6293,12 @@ final class CutoutSessionCoreTests: XCTestCase {
         )
 
         let writes = sink.writes
-        XCTAssertEqual(writes.count, 3)
-        guard writes.count == 3 else { return }
+        XCTAssertEqual(writes.count, 4)
+        guard writes.count == 4 else { return }
         XCTAssertEqual(writes[0], Data([2, 1, 157, 82, 20, 3]))
         XCTAssertTrue(isRefloatRequest(writes[1], command: 0))
         XCTAssertEqual(writes[2], Data([2, 1, 4, 64, 132, 3]))
+        XCTAssertEqual(writes[3], Data([2, 1, 0, 0, 0, 3]))
     }
 }
 
