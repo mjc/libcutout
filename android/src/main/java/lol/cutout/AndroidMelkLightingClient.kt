@@ -82,7 +82,11 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val core = MobileMelkLightingSessionCore()
     private val preferences = context.getSharedPreferences("lighting.accessories", Context.MODE_PRIVATE)
-    private var store = loadStore()
+    private var store = MobileRgbLightingAccessoryStore.load(
+        preferences.getString("store", null)?.let { encoded ->
+            runCatching { Base64.decode(encoded, Base64.NO_WRAP) }.getOrNull()
+        }
+    )
     private var record: MobileRgbLightingAccessoryRecord? = try {
         store.selectVehicle(null)
     } catch (error: Exception) {
@@ -126,16 +130,6 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         return owner.post {
             if (closed.get()) return@post
             action()
-        }
-    }
-
-    private fun loadStore(): MobileRgbLightingAccessoryStore {
-        val encoded = preferences.getString("store", null) ?: return MobileRgbLightingAccessoryStore()
-        return try {
-            MobileRgbLightingAccessoryStore.decode(Base64.decode(encoded, Base64.NO_WRAP))
-        } catch (error: Exception) {
-            Log.w(TAG, "Unable to load lighting accessory store", error)
-            MobileRgbLightingAccessoryStore()
         }
     }
 

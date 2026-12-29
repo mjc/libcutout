@@ -80,6 +80,16 @@ impl MobileRgbLightingAccessoryStore {
         }))
     }
 
+    /// Loads the durable collection, falling back to an empty collection when storage is absent
+    /// or unreadable. Keeping this recovery policy here prevents platform clients from deciding
+    /// whether corrupt product state should be discarded.
+    #[uniffi::constructor]
+    pub fn load(bytes: Option<Vec<u8>>) -> Arc<Self> {
+        bytes
+            .and_then(|bytes| Self::decode(bytes).ok())
+            .unwrap_or_else(Self::new)
+    }
+
     /// Encodes every accessory and its profile fingerprint atomically.
     ///
     /// # Errors
@@ -200,6 +210,29 @@ mod tests {
             .unwrap();
         assert_eq!(paired.alias().as_deref(), Some("aero lights"));
         assert!(paired.restore_enabled());
+    }
+
+    #[test]
+    fn durable_load_uses_one_rust_owned_empty_fallback_for_missing_and_corrupt_bytes() {
+        let absent = MobileRgbLightingAccessoryStore::load(None);
+        assert!(absent.select_vehicle(None).unwrap().is_none());
+
+        let corrupt = MobileRgbLightingAccessoryStore::load(Some(vec![0xff, 0x00]));
+        assert!(corrupt.select_vehicle(None).unwrap().is_none());
+
+        let populated = MobileRgbLightingAccessoryStore::new();
+        populated
+            .pair(A.into(), None, "fingerprint".into())
+            .unwrap();
+        let reopened = MobileRgbLightingAccessoryStore::load(Some(populated.encode().unwrap()));
+        assert_eq!(
+            reopened
+                .select_vehicle(None)
+                .unwrap()
+                .unwrap()
+                .platform_identifier(),
+            A
+        );
     }
 
     #[test]

@@ -56,19 +56,7 @@ public final class LightingAccessoryPersistence {
         self.defaults = defaults
         lastPersistenceError = nil
         if let bytes = defaults.data(forKey: Key.store) {
-            let loaded: MobileRgbLightingAccessoryStore
-            do {
-                loaded = try MobileRgbLightingAccessoryStore.decode(bytes: bytes)
-            } catch {
-                Self.logger.error(
-                    "Failed to decode lighting accessory store: \(String(describing: error), privacy: .public)"
-                )
-                lastPersistenceError = String(describing: error)
-                store = MobileRgbLightingAccessoryStore()
-                record = nil
-                recordCapabilitiesFingerprint = nil
-                return
-            }
+            let loaded = MobileRgbLightingAccessoryStore.load(bytes: bytes)
             store = loaded
             do {
                 record = try loaded.selectVehicle(vehicleIdentifier: nil)
