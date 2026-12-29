@@ -105,7 +105,9 @@ class MainActivity : Activity() {
     private var refreshDisplayCard: (() -> Unit)? = null
     private var rideDisplayPreview: RideDisplayPreview? = null
     private var pendingLastRideTag: String? = null
-    private var latest = BlePresentation()
+    private var testPresentationOverride: BlePresentation? = null
+    private var lastRenderedConnectionVerified = false
+    private val latest: BlePresentation get() = testPresentationOverride ?: client.latestPresentation
     private var scanned = false
     private var resumed = false
     private var hostStarted = false
@@ -1205,8 +1207,9 @@ class MainActivity : Activity() {
 
     /** Also consumed by deterministic instrumentation using the real Rust capture replay. */
     internal fun render(value: BlePresentation) {
-        val hadConnection = isVerifiedConnection(latest)
-        latest = value
+        val hadConnection = lastRenderedConnectionVerified
+        testPresentationOverride = value.takeUnless { it === client.latestPresentation }
+        lastRenderedConnectionVerified = isVerifiedConnection(value)
         val active = activePresentation()
         app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
         val connected = isVerifiedConnection(value)
