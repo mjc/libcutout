@@ -13,6 +13,14 @@ public enum LiveActivityRideIdentitySource: String, Codable, Equatable, Hashable
     case productionModel
     case productionDevice
     case unavailable
+
+    fileprivate var mobileDto: MobileLiveActivityIdentitySourceDto {
+        switch self {
+        case .productionModel: .productionModel
+        case .productionDevice: .productionDevice
+        case .unavailable: .unavailable
+        }
+    }
 }
 
 public struct LiveActivityRideIdentity: Codable, Equatable, Hashable, Sendable {
@@ -56,6 +64,27 @@ public enum LiveActivityRideConnectionState: String, Codable, Equatable, Hashabl
     case stale
     case waitingForFirstTelemetry
     case unavailable
+
+    fileprivate init(_ dto: MobileLiveActivityConnectionStateDto) {
+        self =
+            switch dto {
+            case .connected: .connected
+            case .disconnected: .disconnected
+            case .stale: .stale
+            case .waitingForFirstTelemetry: .waitingForFirstTelemetry
+            case .unavailable: .unavailable
+            }
+    }
+
+    fileprivate var mobileDto: MobileLiveActivityConnectionStateDto {
+        switch self {
+        case .connected: .connected
+        case .disconnected: .disconnected
+        case .stale: .stale
+        case .waitingForFirstTelemetry: .waitingForFirstTelemetry
+        case .unavailable: .unavailable
+        }
+    }
 
     public var accessibilityValue: String {
         switch self {
@@ -103,6 +132,27 @@ public enum LiveActivityRideValueState: String, Codable, Equatable, Hashable, Se
     case stale
     case notApplicable
     case deferred
+
+    fileprivate init(_ dto: MobileLiveActivityValueStateDto) {
+        self =
+            switch dto {
+            case .available: .available
+            case .unavailable: .unavailable
+            case .stale: .stale
+            case .notApplicable: .notApplicable
+            case .deferred: .deferred
+            }
+    }
+
+    fileprivate var mobileDto: MobileLiveActivityValueStateDto {
+        switch self {
+        case .available: .available
+        case .unavailable: .unavailable
+        case .stale: .stale
+        case .notApplicable: .notApplicable
+        case .deferred: .deferred
+        }
+    }
 }
 
 public enum LiveActivityRideValueSource: String, Codable, Equatable, Hashable, Sendable {
@@ -113,6 +163,31 @@ public enum LiveActivityRideValueSource: String, Codable, Equatable, Hashable, S
     case explicitlyUnavailable
     case notApplicable
     case deferred
+
+    fileprivate init(_ dto: MobileLiveActivityValueSourceDto) {
+        self =
+            switch dto {
+            case .sessionState: .sessionState
+            case .liveTelemetry: .liveTelemetry
+            case .derivedTelemetry: .derivedTelemetry
+            case .appLifecycle: .appLifecycle
+            case .explicitlyUnavailable: .explicitlyUnavailable
+            case .notApplicable: .notApplicable
+            case .deferred: .deferred
+            }
+    }
+
+    fileprivate var mobileDto: MobileLiveActivityValueSourceDto {
+        switch self {
+        case .sessionState: .sessionState
+        case .liveTelemetry: .liveTelemetry
+        case .derivedTelemetry: .derivedTelemetry
+        case .appLifecycle: .appLifecycle
+        case .explicitlyUnavailable: .explicitlyUnavailable
+        case .notApplicable: .notApplicable
+        case .deferred: .deferred
+        }
+    }
 }
 
 public struct LiveActivityRideValue: Codable, Equatable, Hashable, Sendable {
@@ -210,12 +285,12 @@ public struct LiveActivityRideValue: Codable, Equatable, Hashable, Sendable {
     }
 
     public var progressValue: Double? {
-        guard
-            unit == "%",
-            state == .available || state == .stale
-        else { return nil }
-
-        return clampedNormalizedProgress
+        mobileLiveActivityProgress(
+            kind: .percent,
+            unit: unit,
+            state: state.mobileDto,
+            normalizedProgress: normalizedProgress
+        )
     }
 
     public var displayValue: String {
@@ -275,16 +350,12 @@ public struct LiveActivityRideValue: Codable, Equatable, Hashable, Sendable {
     }
 
     public var speedGaugeProgressValue: Double? {
-        guard
-            unit == "mph" || unit == "km/h" || unit == "kmh",
-            state == .available || state == .stale
-        else { return nil }
-
-        return clampedNormalizedProgress
-    }
-
-    private var clampedNormalizedProgress: Double? {
-        normalizedProgress.map { min(max($0, 0), 1) }
+        mobileLiveActivityProgress(
+            kind: .speed,
+            unit: unit,
+            state: state.mobileDto,
+            normalizedProgress: normalizedProgress
+        )
     }
 }
 
@@ -293,6 +364,25 @@ public enum LiveActivityRideHeadroomSeverity: String, Codable, Equatable, Hashab
     case reduceAcceleration
     case unavailable
     case notApplicable
+
+    fileprivate init(_ dto: MobileLiveActivityHeadroomSeverityDto) {
+        self =
+            switch dto {
+            case .nominal: .nominal
+            case .reduceAcceleration: .reduceAcceleration
+            case .unavailable: .unavailable
+            case .notApplicable: .notApplicable
+            }
+    }
+
+    fileprivate var mobileDto: MobileLiveActivityHeadroomSeverityDto {
+        switch self {
+        case .nominal: .nominal
+        case .reduceAcceleration: .reduceAcceleration
+        case .unavailable: .unavailable
+        case .notApplicable: .notApplicable
+        }
+    }
 }
 
 public enum LiveActivityRidePwmSeverity: String, Codable, Equatable, Hashable, Sendable {
@@ -305,13 +395,12 @@ public enum LiveActivityRidePwmSeverity: String, Codable, Equatable, Hashable, S
     }
 
     public init(pwm: LiveActivityRideValue) {
-        guard let usage = pwm.progressValue else {
-            self = .unavailable
-            return
-        }
-        let permille = (usage * 1_000).rounded(.toNearestOrAwayFromZero)
-        let clamped = min(max(permille, 0), Double(UInt16.max))
-        self = liveActivityPwmIsCritical(usagePermille: UInt16(clamped)) ? .critical : .nominal
+        self =
+            switch mobileLiveActivityPwmSeverity(progress: pwm.progressValue) {
+            case .nominal: .nominal
+            case .critical: .critical
+            case .unavailable: .unavailable
+            }
     }
 
     public var accessibilityDescription: String? {
@@ -330,12 +419,44 @@ public enum PevLiveActivityMetricRole: CaseIterable, Hashable, Sendable {
     case headroom
     case temperature
 
+    fileprivate init(_ dto: MobileLiveActivityMetricRoleDto) {
+        self =
+            switch dto {
+            case .battery: .battery
+            case .packVoltage: .packVoltage
+            case .pwm: .pwm
+            case .mode: .mode
+            case .duration: .duration
+            case .distance: .distance
+            case .chargeEstimate: .chargeEstimate
+            case .headroom: .headroom
+            case .temperature: .temperature
+            }
+    }
+
+    fileprivate var mobileDto: MobileLiveActivityMetricRoleDto {
+        switch self {
+        case .battery: .battery
+        case .packVoltage: .packVoltage
+        case .pwm: .pwm
+        case .mode: .mode
+        case .duration: .duration
+        case .distance: .distance
+        case .chargeEstimate: .chargeEstimate
+        case .headroom: .headroom
+        case .temperature: .temperature
+        }
+    }
+
     public var isRepeatedInSafetyFooter: Bool {
-        self == .headroom || self == .temperature
+        mobileLiveActivityMetricIsRepeatedInSafetyFooter(role: mobileDto)
     }
 
     public func accessibilitySortPriority(for severity: LiveActivityRideHeadroomSeverity?) -> Double {
-        self == .headroom && severity == .reduceAcceleration ? 2 : 0
+        mobileLiveActivityMetricAccessibilityPriority(
+            role: mobileDto,
+            headroomSeverity: severity?.mobileDto
+        )
     }
 }
 
@@ -348,6 +469,23 @@ private enum LiveActivityBalanceInstrumentKind: String, Codable, Sendable {
     case electricUnicycle
     case refloat
     case unavailable
+
+    init(_ dto: MobileLiveActivityInstrumentDto) {
+        self =
+            switch dto {
+            case .electricUnicycle: .electricUnicycle
+            case .refloat: .refloat
+            case .unavailable: .unavailable
+            }
+    }
+
+    var mobileDto: MobileLiveActivityInstrumentDto {
+        switch self {
+        case .electricUnicycle: .electricUnicycle
+        case .refloat: .refloat
+        case .unavailable: .unavailable
+        }
+    }
 }
 
 public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
@@ -378,21 +516,28 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         case storedHeadroomSeverity = "headroomSeverity"
     }
 
-    private var usesBalanceInstruments: Bool {
-        switch balanceInstrumentKind {
-        case .electricUnicycle?, .refloat?: true
-        case .unavailable?: false
-        case nil: identity.source == .productionModel
-        }
+    private var presentation: MobileLiveActivityPresentationDto {
+        mobileLiveActivityPresentation(
+            input: MobileLiveActivityPresentationInputDto(
+                identitySource: identity.source.mobileDto,
+                instrument: balanceInstrumentKind?.mobileDto,
+                storedHeadroomSeverity: storedHeadroomSeverity?.mobileDto,
+                hasPwmProgress: pwm.progressValue != nil,
+                modeState: mode.state.mobileDto,
+                durationState: duration.state.mobileDto,
+                distanceState: distance.state.mobileDto,
+                chargeEstimateState: chargeEstimate.state.mobileDto
+            )
+        )
     }
 
     public var headroom: LiveActivityRideValue {
-        usesBalanceInstruments
+        presentation.usesBalanceInstruments
             ? storedHeadroom : .notApplicable(label: localizedLiveActivityText("live_activity.label.headroom"))
     }
 
     public var headroomSeverity: LiveActivityRideHeadroomSeverity? {
-        usesBalanceInstruments ? storedHeadroomSeverity : .notApplicable
+        presentation.effectiveHeadroomSeverity.map(LiveActivityRideHeadroomSeverity.init)
     }
 
     public init(
@@ -406,49 +551,131 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         rideDistance: Distance? = nil,
         useMetricUnits: Bool = false
     ) {
-        let connectionState = Self.deriveConnectionState(
-            identity: identity,
-            rideState: rideState,
-            now: now,
-            staleAfter: staleThreshold
+        let projection = mobileProjectLiveActivitySnapshot(
+            input: MobileLiveActivityInputDto(
+                identitySource: identity.source.mobileDto,
+                displayKind: deviceIdentity?.rideVehicle.displayKind,
+                linkStage: rideState.phase.mobileLiveActivityLinkStage,
+                hasVisibleTelemetry: rideState.telemetryAvailability == .populated,
+                updatedAtMs: (rideState.telemetry?.at ?? rideState.displayState.lastUpdate)?.rawValue,
+                nowMs: now?.rawValue,
+                staleAfterMs: staleThreshold.rawValue,
+                rawSpeedMmPerS: rideState.displayState.speed.millimetersPerSecond,
+                batteryReportedPercent: rideState.telemetry?.batteryLevelReported?.value,
+                batteryEstimatedPercent: rideState.telemetry?.batteryLevelEstimated?.value,
+                voltageMillivolts: rideState.telemetry?.voltage?.value,
+                pwmHeadroomApplicability: rideState.pwmHeadroomApplicability.mobileLiveActivityDto,
+                pwmPermille: rideState.telemetry?.pwm?.permille,
+                hasPwmHeadroom: rideState.pwmHeadroomPermille != nil,
+                reduceAcceleration: rideState.warningSeverity == .reduceAcceleration,
+                controllerTemperatureMillicelsius: rideState.telemetry?.controllerTemperature?.value,
+                motorTemperatureMillicelsius: rideState.telemetry?.motorTemperature?.value,
+                batteryTemperatureMillicelsius: rideState.telemetry?.batteryTemperature?.value,
+                rideDurationMs: rideDuration?.rawValue,
+                rideDistanceMm: rideDistance?.value,
+                chargePhase: rideState.chargeEstimate.kind.mobileLiveActivityChargePhase
+            )
         )
+
         self.identity = identity
         self.glyph = glyph
-        self.connectionState = connectionState
-        self.sessionStatus = Self.statusValue(rideState: rideState, connectionState: connectionState)
-        let displayKind = deviceIdentity?.rideVehicle.displayKind
-        self.speed = Self.speedValue(
-            rideState: rideState, connectionState: connectionState, displayKind: displayKind ?? .unknown,
-            useMetricUnits: useMetricUnits)
-        self.battery = Self.batteryValue(telemetry: rideState.telemetry, connectionState: connectionState)
-        self.packVoltage = Self.voltageValue(telemetry: rideState.telemetry, connectionState: connectionState)
-        self.pwm = Self.pwmValue(rideState: rideState, connectionState: connectionState)
-        self.mode = .deferred(label: localizedLiveActivityText("live_activity.label.mode"))
-        self.duration = Self.durationValue(rideDuration)
-        self.distance = Self.distanceValue(rideDistance: rideDistance, useMetricUnits: useMetricUnits)
-        let instrumentKind: LiveActivityBalanceInstrumentKind
-        if let displayKind {
-            switch displayKind {
-            case .balanceVesc: instrumentKind = .refloat
-            case .euc: instrumentKind = .electricUnicycle
-            case .standardVesc, .unknown: instrumentKind = .unavailable
+        self.connectionState = LiveActivityRideConnectionState(projection.connectionState)
+        self.sessionStatus = Self.value(
+            from: projection.sessionStatus,
+            label: localizedLiveActivityText("live_activity.label.status"),
+            value: rideState.statusText
+        )
+
+        let speedUnit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
+        self.speed = Self.value(
+            from: projection.speed.slot,
+            label: localizedLiveActivityText("live_activity.label.speed"),
+            value: projection.speed.displayMmPerS.map {
+                RideUnits.speedText(millimetersPerSecond: Int64($0), useMetricUnits: useMetricUnits)
+            },
+            unit: speedUnit,
+            normalizedProgress: projection.speed.displayMmPerS.map {
+                RideUnits.speedValue(millimetersPerSecond: $0) / 50
             }
-        } else {
-            // A typed EUC model remains valid evidence before the session identity arrives.
-            // An arbitrary device label or physical glyph establishes no balance application.
-            instrumentKind = identity.source == .productionModel ? .electricUnicycle : .unavailable
-        }
-        self.balanceInstrumentKind = instrumentKind
-        self.storedHeadroom =
-            instrumentKind == .unavailable
-            ? .notApplicable(label: localizedLiveActivityText("live_activity.label.headroom"))
-            : Self.headroomValue(rideState: rideState, connectionState: connectionState)
-        self.storedHeadroomSeverity =
-            instrumentKind == .unavailable
-            ? .notApplicable : Self.headroomSeverity(rideState: rideState, connectionState: connectionState)
-        self.beeps = .deferred(label: localizedLiveActivityText("live_activity.label.beeps"))
-        self.temperature = Self.temperatureValue(telemetry: rideState.telemetry, connectionState: connectionState)
-        self.chargeEstimate = Self.chargeEstimateValue(rideState: rideState, connectionState: connectionState)
+        )
+
+        self.battery = Self.value(
+            from: projection.battery.slot,
+            label: localizedLiveActivityText("live_activity.label.battery"),
+            value: projection.battery.percent.map { Self.percentageString(fromPercent: $0) },
+            unit: RideUnits.percentUnit,
+            normalizedProgress: projection.battery.percent.map { Double($0) / 100 }
+        )
+
+        self.packVoltage = Self.value(
+            from: projection.packVoltage.slot,
+            label: localizedLiveActivityText("live_activity.label.voltage"),
+            value: projection.packVoltage.millivolts.map {
+                Self.decimalString(fromMillivolts: $0, fractionDigits: 1)
+            },
+            unit: RideUnits.voltageUnit
+        )
+
+        self.pwm = Self.value(
+            from: projection.pwm.slot,
+            label: localizedLiveActivityText("live_activity.label.pwm"),
+            value: projection.pwm.magnitudePermille.map { Self.percentageString(fromPermille: $0) },
+            unit: RideUnits.percentUnit,
+            normalizedProgress: projection.pwm.magnitudePermille.map { Double($0) / 1_000 }
+        )
+
+        self.mode = Self.value(
+            from: projection.mode,
+            label: localizedLiveActivityText("live_activity.label.mode")
+        )
+
+        self.duration = Self.value(
+            from: projection.duration.slot,
+            label: localizedLiveActivityText("live_activity.label.duration"),
+            value: projection.duration.milliseconds.map { Self.durationString(from: MonotonicMilliseconds($0)) }
+        )
+
+        let distanceUnit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
+        self.distance = Self.value(
+            from: projection.distance.slot,
+            label: localizedLiveActivityText("live_activity.label.distance"),
+            value: projection.distance.millimeters.map {
+                RideUnits.distanceText(millimeters: $0, useMetricUnits: useMetricUnits)
+            },
+            unit: distanceUnit
+        )
+
+        self.balanceInstrumentKind = LiveActivityBalanceInstrumentKind(projection.instrument)
+        self.storedHeadroom = Self.value(
+            from: projection.headroom.slot,
+            label: localizedLiveActivityText("live_activity.label.headroom"),
+            value: projection.headroom.reduceAcceleration
+                ? localizedLiveActivityText("live_activity.headroom.reduce_acceleration")
+                : localizedLiveActivityText("live_activity.headroom.good")
+        )
+        self.storedHeadroomSeverity = LiveActivityRideHeadroomSeverity(projection.headroom.severity)
+
+        self.beeps = Self.value(
+            from: projection.beeps,
+            label: localizedLiveActivityText("live_activity.label.beeps")
+        )
+
+        self.temperature = Self.value(
+            from: projection.temperature.slot,
+            label: localizedLiveActivityText("live_activity.label.temperature"),
+            value: projection.temperature.millicelsius.map {
+                Self.decimalString(fromMillicelsius: $0, fractionDigits: 0)
+            },
+            unit: Self.temperatureUnit()
+        )
+
+        let estimate = rideState.chargeEstimate
+        self.chargeEstimate = Self.value(
+            from: projection.chargeEstimate,
+            label: localizedLiveActivityText("live_activity.label.charge"),
+            value: estimate.displayValue,
+            accessibilityDetail: estimate.displayDetail
+        )
     }
 
     public init(
@@ -508,31 +735,30 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
     /// Visual and spoken grid content share the same stable metric ownership.
     /// The safety footer owns headroom, beep state and temperature.
     public var metricGridValues: [LiveActivityRideGridMetric] {
-        let required = [
-            LiveActivityRideGridMetric(role: .battery, value: battery),
-            LiveActivityRideGridMetric(role: .packVoltage, value: packVoltage),
-            LiveActivityRideGridMetric(role: .pwm, value: pwm),
-        ]
-        let optional = [
-            LiveActivityRideGridMetric(role: .mode, value: mode),
-            LiveActivityRideGridMetric(role: .duration, value: duration),
-            LiveActivityRideGridMetric(role: .distance, value: distance),
-            LiveActivityRideGridMetric(role: .chargeEstimate, value: chargeEstimate),
-        ].filter { metric in
-            switch metric.value.state {
-            case .available, .stale: true
-            case .unavailable, .deferred, .notApplicable: false
-            }
+        presentation.metricGridRoles.map { roleDto in
+            let role = PevLiveActivityMetricRole(roleDto)
+            let value: LiveActivityRideValue =
+                switch role {
+                case .battery: battery
+                case .packVoltage: packVoltage
+                case .pwm: pwm
+                case .mode: mode
+                case .duration: duration
+                case .distance: distance
+                case .chargeEstimate: chargeEstimate
+                case .headroom: headroom
+                case .temperature: temperature
+                }
+            return LiveActivityRideGridMetric(role: role, value: value)
         }
-        return required + optional
     }
 
     public var compactTrailingValue: LiveActivityRideValue {
-        headroomSeverity == .reduceAcceleration ? headroom : battery
+        PevLiveActivityMetricRole(presentation.compactTrailingRole) == .headroom ? headroom : battery
     }
 
     public var showsSecondarySafetyMetrics: Bool {
-        headroomSeverity == .nominal
+        presentation.showsSecondarySafetyMetrics
     }
 
     public var pwmSeverity: LiveActivityRidePwmSeverity {
@@ -540,7 +766,7 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
     }
 
     public var showsCompactPwmBar: Bool {
-        balanceInstrumentKind == .refloat && pwm.progressValue != nil
+        presentation.showsCompactPwmBar
     }
 
     public static var activityAccessibilityLabel: String {
@@ -556,7 +782,7 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
                 speed.accessibilityValue
             ),
         ]
-        if headroomSeverity == .reduceAcceleration {
+        if presentation.includesHeadroomInMinimalSummary {
             parts.append(
                 localizedLiveActivityText(
                     "live_activity.accessibility.labeled_value",
@@ -569,12 +795,17 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
     }
 
     public func presented(isStale: Bool) -> Self {
-        guard isStale, connectionState == .connected else { return self }
+        guard
+            let nextConnection = mobileLiveActivityStaleOverrideState(
+                connectionState: connectionState.mobileDto,
+                isStale: isStale
+            )
+        else { return self }
 
         var stale = Self(
             identity: identity,
             glyph: glyph,
-            connectionState: .stale,
+            connectionState: LiveActivityRideConnectionState(nextConnection),
             sessionStatus: sessionStatus.stalePresentation,
             speed: speed.stalePresentation,
             battery: battery.stalePresentation,
@@ -596,242 +827,78 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
 
 extension LiveActivityRideValue {
     fileprivate var stalePresentation: Self {
-        guard state == .available else { return self }
-        return .stale(
+        let nextState = LiveActivityRideValueState(
+            mobileLiveActivityStaleValueState(state: state.mobileDto)
+        )
+        guard nextState != state else { return self }
+        return Self(
             label: label,
             value: value,
             unit: unit,
             normalizedProgress: normalizedProgress,
             accessibilityDetail: accessibilityDetail,
+            state: nextState,
             source: source
         )
     }
 }
 
+extension SessionConnectionPhase {
+    fileprivate var mobileLiveActivityLinkStage: MobileLinkStageDto {
+        switch self {
+        case .starting: .starting
+        case .scanning: .scanning
+        case .bluetoothPermissionDenied: .permissionDenied
+        case .bluetoothUnavailable: .unavailable
+        case .connecting: .connecting
+        case .discoveringServices: .discovering
+        case .subscribing: .subscribing
+        case .live: .live
+        case .failed: .failed
+        }
+    }
+}
+
+extension EucRideMetricApplicability {
+    fileprivate var mobileLiveActivityDto: MobileLiveActivityMetricApplicabilityDto {
+        switch self {
+        case .available: .available
+        case .unavailable: .unavailable
+        case .notApplicable: .notApplicable
+        }
+    }
+}
+
+extension ChargeEstimateStateKind {
+    fileprivate var mobileLiveActivityChargePhase: MobileLiveActivityChargePhaseDto {
+        switch self {
+        case .full: .full
+        case .balancing: .balancing
+        case .collectingSamples: .collectingSamples
+        case .available: .available
+        case .unavailable: .unavailable
+        case .stale: .stale
+        case .failed: .failed
+        }
+    }
+}
+
 extension LiveActivityRideSnapshot {
     static func deriveConnectionState(
-        identity: LiveActivityRideIdentity,
+        identity _: LiveActivityRideIdentity,
         rideState: EucRideScreenState,
         now: MonotonicMilliseconds?,
         staleAfter staleThreshold: MonotonicMilliseconds
     ) -> LiveActivityRideConnectionState {
-        switch (identity.source, rideState.phase, rideState.telemetryAvailability) {
-        case (_, .live, .populated):
-            now
-                .map { rideState.updateAge(at: $0, staleAfter: staleThreshold).freshness }
-                .map { $0 == .stale ? .stale : .connected } ?? .connected
-        case (_, .connecting, _), (_, .discoveringServices, _), (_, .subscribing, _):
-            .waitingForFirstTelemetry
-        case (_, .live, _):
-            .waitingForFirstTelemetry
-        case (_, .bluetoothUnavailable, _), (_, .failed, _):
-            .unavailable
-        default:
-            .disconnected
-        }
-    }
-
-    static func statusValue(
-        rideState: EucRideScreenState,
-        connectionState: LiveActivityRideConnectionState
-    ) -> LiveActivityRideValue {
-        value(
-            label: localizedLiveActivityText("live_activity.label.status"),
-            value: rideState.statusText,
-            unit: nil,
-            source: .sessionState,
-            connectionState: connectionState
+        LiveActivityRideConnectionState(
+            mobileLiveActivityConnectionState(
+                stage: rideState.phase.mobileLiveActivityLinkStage,
+                hasVisibleTelemetry: rideState.telemetryAvailability == .populated,
+                updatedAtMs: (rideState.telemetry?.at ?? rideState.displayState.lastUpdate)?.rawValue,
+                nowMs: now?.rawValue,
+                staleAfterMs: staleThreshold.rawValue
+            )
         )
-    }
-
-    static func speedValue(
-        rideState: EucRideScreenState,
-        connectionState: LiveActivityRideConnectionState,
-        displayKind: MobileRideDisplayKindDto,
-        useMetricUnits: Bool
-    ) -> LiveActivityRideValue {
-        let unit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
-        return rideState.displayState.speed.millimetersPerSecond
-            .map { rawSpeed in
-                let speed = mobileRideDisplaySpeed(rawMmPerS: rawSpeed, displayKind: displayKind)
-                return value(
-                    label: localizedLiveActivityText("live_activity.label.speed"),
-                    value: RideUnits.speedText(millimetersPerSecond: Int64(speed), useMetricUnits: useMetricUnits),
-                    unit: unit,
-                    normalizedProgress: RideUnits.speedValue(millimetersPerSecond: speed) / 50,
-                    source: .liveTelemetry,
-                    connectionState: connectionState
-                )
-            } ?? .unavailable(label: localizedLiveActivityText("live_activity.label.speed"), unit: unit)
-    }
-
-    static func batteryValue(
-        telemetry: TelemetrySnapshot?,
-        connectionState: LiveActivityRideConnectionState
-    ) -> LiveActivityRideValue {
-        if let reported = telemetry?.batteryLevelReported {
-            return value(
-                label: localizedLiveActivityText("live_activity.label.battery"),
-                value: percentageString(fromPercent: reported.value),
-                unit: RideUnits.percentUnit,
-                normalizedProgress: Double(reported.value) / 100,
-                source: .liveTelemetry,
-                connectionState: connectionState
-            )
-        }
-
-        return telemetry?.batteryLevelEstimated
-            .map {
-                value(
-                    label: localizedLiveActivityText("live_activity.label.battery"),
-                    value: percentageString(fromPercent: $0.value),
-                    unit: RideUnits.percentUnit,
-                    normalizedProgress: Double($0.value) / 100,
-                    source: .derivedTelemetry,
-                    connectionState: connectionState
-                )
-            }
-            ?? .unavailable(
-                label: localizedLiveActivityText("live_activity.label.battery"), unit: RideUnits.percentUnit)
-    }
-
-    static func voltageValue(
-        telemetry: TelemetrySnapshot?,
-        connectionState: LiveActivityRideConnectionState
-    ) -> LiveActivityRideValue {
-        telemetry?.voltage
-            .map {
-                value(
-                    label: localizedLiveActivityText("live_activity.label.voltage"),
-                    value: decimalString(fromMillivolts: $0.value, fractionDigits: 1),
-                    unit: RideUnits.voltageUnit,
-                    source: .liveTelemetry,
-                    connectionState: connectionState
-                )
-            }
-            ?? .unavailable(
-                label: localizedLiveActivityText("live_activity.label.voltage"), unit: RideUnits.voltageUnit)
-    }
-
-    static func pwmValue(
-        rideState: EucRideScreenState,
-        connectionState: LiveActivityRideConnectionState
-    ) -> LiveActivityRideValue {
-        switch rideState.pwmHeadroomApplicability {
-        case .available:
-            return rideState.telemetry?.pwm
-                .map {
-                    value(
-                        label: localizedLiveActivityText("live_activity.label.pwm"),
-                        value: percentageString(fromPermille: abs($0.permille)),
-                        unit: RideUnits.percentUnit,
-                        normalizedProgress: Double(abs(Int($0.permille))) / 1_000,
-                        source: .liveTelemetry,
-                        connectionState: connectionState
-                    )
-                }
-                ?? .unavailable(
-                    label: localizedLiveActivityText("live_activity.label.pwm"), unit: RideUnits.percentUnit)
-        case .unavailable:
-            return .unavailable(
-                label: localizedLiveActivityText("live_activity.label.pwm"), unit: RideUnits.percentUnit)
-        case .notApplicable:
-            return .notApplicable(label: localizedLiveActivityText("live_activity.label.pwm"))
-        }
-    }
-
-    static func durationValue(_ rideDuration: MonotonicMilliseconds?) -> LiveActivityRideValue {
-        rideDuration
-            .map {
-                LiveActivityRideValue.available(
-                    label: localizedLiveActivityText("live_activity.label.duration"),
-                    value: durationString(from: $0),
-                    unit: nil,
-                    source: .appLifecycle
-                )
-            } ?? .deferred(label: localizedLiveActivityText("live_activity.label.duration"))
-    }
-
-    static func distanceValue(
-        rideDistance: Distance?,
-        useMetricUnits: Bool
-    ) -> LiveActivityRideValue {
-        let unit = RideUnits.distanceUnit(useMetricUnits: useMetricUnits)
-        return
-            rideDistance
-            .map {
-                LiveActivityRideValue.available(
-                    label: localizedLiveActivityText("live_activity.label.distance"),
-                    value: RideUnits.distanceText(millimeters: $0.value, useMetricUnits: useMetricUnits),
-                    unit: unit,
-                    source: .appLifecycle
-                )
-            } ?? .unavailable(label: localizedLiveActivityText("live_activity.label.distance"), unit: unit)
-    }
-
-    static func headroomValue(
-        rideState: EucRideScreenState,
-        connectionState: LiveActivityRideConnectionState
-    ) -> LiveActivityRideValue {
-        switch rideState.pwmHeadroomApplicability {
-        case .available:
-            return rideState.pwmHeadroomPermille
-                .map { _ in
-                    value(
-                        label: localizedLiveActivityText("live_activity.label.headroom"),
-                        value: rideState.warningState.severity == .reduceAcceleration
-                            ? localizedLiveActivityText("live_activity.headroom.reduce_acceleration")
-                            : localizedLiveActivityText("live_activity.headroom.good"),
-                        unit: nil,
-                        source: .derivedTelemetry,
-                        connectionState: connectionState
-                    )
-                } ?? .unavailable(label: localizedLiveActivityText("live_activity.label.headroom"))
-        case .unavailable:
-            return .unavailable(label: localizedLiveActivityText("live_activity.label.headroom"))
-        case .notApplicable:
-            return .notApplicable(label: localizedLiveActivityText("live_activity.label.headroom"))
-        }
-    }
-
-    static func headroomSeverity(
-        rideState: EucRideScreenState,
-        connectionState: LiveActivityRideConnectionState
-    ) -> LiveActivityRideHeadroomSeverity {
-        guard connectionState == .connected || connectionState == .stale else { return .unavailable }
-
-        switch rideState.pwmHeadroomApplicability {
-        case .available:
-            guard rideState.pwmHeadroomPermille != nil else { return .unavailable }
-            return rideState.warningState.severity == .reduceAcceleration ? .reduceAcceleration : .nominal
-        case .unavailable:
-            return .unavailable
-        case .notApplicable:
-            return .notApplicable
-        }
-    }
-
-    static func temperatureValue(
-        telemetry: TelemetrySnapshot?,
-        connectionState: LiveActivityRideConnectionState
-    ) -> LiveActivityRideValue {
-        let unit = temperatureUnit()
-        return [
-            telemetry?.controllerTemperature,
-            telemetry?.motorTemperature,
-            telemetry?.batteryTemperature,
-        ]
-        .compactMap { $0?.value }
-        .max()
-        .map {
-            value(
-                label: localizedLiveActivityText("live_activity.label.temperature"),
-                value: decimalString(fromMillicelsius: $0, fractionDigits: 0),
-                unit: unit,
-                source: .liveTelemetry,
-                connectionState: connectionState
-            )
-        } ?? .unavailable(label: localizedLiveActivityText("live_activity.label.temperature"), unit: unit)
     }
 
     static func chargeEstimateValue(
@@ -839,44 +906,16 @@ extension LiveActivityRideSnapshot {
         connectionState: LiveActivityRideConnectionState
     ) -> LiveActivityRideValue {
         let estimate = rideState.chargeEstimate
-        switch estimate.kind {
-        case .available:
-            return value(
-                label: localizedLiveActivityText("live_activity.label.charge"),
-                value: estimate.displayValue,
-                unit: nil,
-                source: .derivedTelemetry,
-                connectionState: connectionState,
-                accessibilityDetail: estimate.displayDetail
-            )
-        case .full, .balancing, .collectingSamples:
-            return value(
-                label: localizedLiveActivityText("live_activity.label.charge"),
-                value: estimate.displayValue,
-                unit: nil,
-                source: .derivedTelemetry,
-                connectionState: connectionState,
-                accessibilityDetail: estimate.displayDetail
-            )
-        case .stale:
-            return value(
-                label: localizedLiveActivityText("live_activity.label.charge"),
-                value: estimate.displayValue,
-                unit: nil,
-                source: .derivedTelemetry,
-                connectionState: connectionState,
-                state: .stale,
-                accessibilityDetail: estimate.displayDetail
-            )
-        case .unavailable:
-            return .unavailable(
-                label: localizedLiveActivityText("live_activity.label.charge"),
-                accessibilityDetail: estimate.displayDetail)
-        case .failed:
-            return .unavailable(
-                label: localizedLiveActivityText("live_activity.label.charge"),
-                accessibilityDetail: estimate.displayDetail)
-        }
+        let slot = mobileLiveActivityChargeEstimateSlot(
+            phase: estimate.kind.mobileLiveActivityChargePhase,
+            connectionState: connectionState.mobileDto
+        )
+        return value(
+            from: slot,
+            label: localizedLiveActivityText("live_activity.label.charge"),
+            value: estimate.displayValue,
+            accessibilityDetail: estimate.displayDetail
+        )
     }
 
     static func value(
@@ -889,24 +928,47 @@ extension LiveActivityRideSnapshot {
         state: LiveActivityRideValueState? = nil,
         accessibilityDetail: String? = nil
     ) -> LiveActivityRideValue {
-        if (source == .liveTelemetry || source == .derivedTelemetry)
-            && connectionState != .connected
-            && connectionState != .stale
-        {
-            return .unavailable(
-                label: label,
-                unit: unit,
-                accessibilityDetail: accessibilityDetail
-            )
-        }
-
-        return LiveActivityRideValue(
+        let slot = mobileLiveActivityValueSlot(
+            source: source.mobileDto,
+            connectionState: connectionState.mobileDto,
+            explicitState: state?.mobileDto
+        )
+        return Self.value(
+            from: slot,
             label: label,
             value: value,
             unit: unit,
             normalizedProgress: normalizedProgress,
+            accessibilityDetail: accessibilityDetail
+        )
+    }
+
+    private static func value(
+        from slot: MobileLiveActivityValueSlotDto,
+        label: String,
+        value: String? = nil,
+        unit: String? = nil,
+        normalizedProgress: Double? = nil,
+        accessibilityDetail: String? = nil
+    ) -> LiveActivityRideValue {
+        let state = LiveActivityRideValueState(slot.state)
+        let source = LiveActivityRideValueSource(slot.source)
+        let text: String
+        switch state {
+        case .available, .stale:
+            text = value ?? "--"
+        case .notApplicable:
+            text = localizedLiveActivityText("live_activity.value.not_applicable")
+        case .unavailable, .deferred:
+            text = "--"
+        }
+        return LiveActivityRideValue(
+            label: label,
+            value: text,
+            unit: unit,
+            normalizedProgress: (state == .available || state == .stale) ? normalizedProgress : nil,
             accessibilityDetail: accessibilityDetail,
-            state: state ?? (connectionState == .stale ? .stale : .available),
+            state: state,
             source: source
         )
     }

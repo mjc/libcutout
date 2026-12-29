@@ -1038,6 +1038,65 @@ final class LiveActivityRideSnapshotTests: XCTestCase {
             rideState: ride)
         XCTAssertEqual(ebikeSnapshot.headroomSeverity, .notApplicable)
     }
+
+    func testConnectionFreshnessBoundaryAndBalanceVescMagnitudesComeFromRustProjection() {
+        let ride = liveRideState(
+            speed: -12_070,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(1_000),
+                speed: Speed(value: -12_070),
+                operatingState: .riding,
+                pwm: DutyCycle(permille: -810),
+                batteryLevelReported: BatteryLevel(value: 0)
+            )
+        )
+
+        let atBoundary = LiveActivityRideSnapshot(
+            identity: .device("Board"),
+            glyph: .onewheel,
+            deviceIdentity: vescIdentity(application: .refloat),
+            rideState: ride,
+            now: MonotonicMilliseconds(2_000),
+            staleAfter: MonotonicMilliseconds(1_000)
+        )
+        XCTAssertEqual(atBoundary.connectionState, .connected)
+        XCTAssertEqual(atBoundary.speed.value, "27.0")
+        XCTAssertEqual(atBoundary.pwm.value, "81")
+        XCTAssertEqual(atBoundary.pwm.progressValue, 0.81)
+        XCTAssertEqual(atBoundary.battery.value, "0")
+        XCTAssertEqual(atBoundary.headroomSeverity, .reduceAcceleration)
+        XCTAssertTrue(atBoundary.showsCompactPwmBar)
+
+        let pastBoundary = LiveActivityRideSnapshot(
+            identity: .device("Board"),
+            glyph: .onewheel,
+            deviceIdentity: vescIdentity(application: .refloat),
+            rideState: ride,
+            now: MonotonicMilliseconds(2_001),
+            staleAfter: MonotonicMilliseconds(1_000)
+        )
+        XCTAssertEqual(pastBoundary.connectionState, .stale)
+        XCTAssertEqual(pastBoundary.speed.state, .stale)
+        XCTAssertEqual(pastBoundary.headroomSeverity, .reduceAcceleration)
+        XCTAssertTrue(pastBoundary.showsCompactPwmBar)
+
+        let futureTimestamp = LiveActivityRideSnapshot(
+            identity: .model(.aero),
+            rideState: ride,
+            now: MonotonicMilliseconds(500),
+            staleAfter: MonotonicMilliseconds(100)
+        )
+        XCTAssertEqual(futureTimestamp.connectionState, .connected)
+        XCTAssertEqual(futureTimestamp.speed.value, "-27.0")
+
+        let noClock = LiveActivityRideSnapshot(
+            identity: .model(.aero),
+            rideState: ride,
+            now: nil,
+            staleAfter: MonotonicMilliseconds(100)
+        )
+        XCTAssertEqual(noClock.connectionState, .connected)
+    }
 }
 
 private func liveRideState(speed: Int32?, telemetry: TelemetrySnapshot) -> EucRideScreenState {
