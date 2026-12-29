@@ -1099,6 +1099,7 @@ impl CutoutSessionStateHandle {
         device_identity: String,
         preferences: MobileBatteryEstimatorPreferencesDto,
     ) -> Result<(), MobileRideDatabaseError> {
+        let generation = self.estimator_generation_for(&device_identity)?;
         let _selection = self
             .configuration_updates
             .lock()
@@ -1129,6 +1130,7 @@ impl CutoutSessionStateHandle {
             }
         }
         self.apply_and_restore_battery_estimator(
+            generation,
             &device_identity,
             settings,
             self.diagnostic_database.as_ref(),
@@ -1153,6 +1155,7 @@ impl CutoutSessionStateHandle {
         &self,
         device_identity: String,
     ) -> Result<(), MobileRideDatabaseError> {
+        let generation = self.estimator_generation_for(&device_identity)?;
         let _selection = self
             .configuration_updates
             .lock()
@@ -1167,7 +1170,12 @@ impl CutoutSessionStateHandle {
         let settings = BatteryEstimatorSettings::from(MobileBatteryEstimatorPreferencesDto::from(
             saved_preferences,
         ));
-        self.apply_and_restore_battery_estimator(&device_identity, settings, Some(database))
+        self.apply_and_restore_battery_estimator(
+            generation,
+            &device_identity,
+            settings,
+            Some(database),
+        )
     }
 
     /// Exports learned `ESR`, `OCV`, and Coulomb `SoC` state from the session and persists it to
@@ -1353,14 +1361,39 @@ impl CutoutSessionStateHandle {
         (snapshot, next_stale_at_ms)
     }
 
+    fn estimator_generation_for(&self, identity: &str) -> Result<u64, MobileRideDatabaseError> {
+        let attempt = self.connection_attempt_snapshot();
+        if attempt
+            .token
+            .is_some_and(|token| token.platform_identifier.trim() != identity.trim())
+        {
+            return Err(MobileRideDatabaseError::InvalidIdentifier);
+        }
+        Ok(attempt.generation)
+    }
+
+    // The transport can replace the attempt while SQLite is reading. Check under
+    // the mutation lock even for a reconnect to the same platform identifier.
+    fn lock_estimator_generation(
+        &self,
+        generation: u64,
+    ) -> Result<std::sync::MutexGuard<'_, crate::MobileSessionState>, MobileRideDatabaseError> {
+        let session = self.lock_inner();
+        if session.session_state().connection.snapshot().generation != generation {
+            return Err(MobileRideDatabaseError::InvalidIdentifier);
+        }
+        Ok(session)
+    }
+
     fn apply_and_restore_battery_estimator(
         &self,
+        generation: u64,
         device_identity: &str,
         settings: BatteryEstimatorSettings,
         database: Option<&libcutout_persistence::RideDatabase>,
     ) -> Result<(), MobileRideDatabaseError> {
         let (pack_fingerprint, already_synced) = {
-            let session = self.lock_inner();
+            let session = self.lock_estimator_generation(generation)?;
             let fp = session.battery_estimator_pack_fingerprint_for(&settings);
             let synced = session.battery_estimator_state_synced_for(device_identity, fp);
             (fp, synced)
@@ -1373,7 +1406,7 @@ impl CutoutSessionStateHandle {
                 .load_battery_estimator_state(device_identity, pack_fingerprint)
                 .map_err(map_ride_database_error)?;
             let now_wall_ms = current_wall_time_ms();
-            let mut session = self.lock_inner();
+            let mut session = self.lock_estimator_generation(generation)?;
             session.set_battery_estimator_settings(settings);
             if session.battery_estimator_pack_fingerprint() == pack_fingerprint
                 && !session.battery_estimator_state_synced_for(device_identity, pack_fingerprint)
@@ -1411,7 +1444,7 @@ impl CutoutSessionStateHandle {
                 }
             }
         } else {
-            let mut session = self.lock_inner();
+            let mut session = self.lock_estimator_generation(generation)?;
             session.set_battery_estimator_settings(settings);
         }
         self.signal_battery_estimator_projection_changed();
@@ -2493,7 +2526,7 @@ mod tests {
     fn ride_database_handle_preferences_and_state_clear_round_trip() {
         let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         let dir = TempDatabaseDir::new("db-prefs");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let device = "ble:wheel-alpha";
@@ -2568,10 +2601,37 @@ mod tests {
     }
 
     #[test]
+    fn estimator_restore_cannot_mutate_a_replacement_attempt() {
+        let session = CutoutSessionStateHandle::new();
+        let first = session.begin_connection_attempt("board".into(), 1);
+        let replacement = session.begin_connection_attempt("board".into(), 2);
+        let prior = session.device_battery_estimator_preferences();
+        let changed = MobileBatteryEstimatorPreferencesDto {
+            enabled: !prior.enabled,
+            ..prior
+        };
+        assert_ne!(first.generation, replacement.generation);
+        assert_eq!(
+            session.apply_and_restore_battery_estimator(
+                first.generation,
+                "board",
+                changed.into(),
+                None
+            ),
+            Err(MobileRideDatabaseError::InvalidIdentifier)
+        );
+        assert_eq!(
+            session.save_device_battery_estimator_preferences("other".into(), changed),
+            Err(MobileRideDatabaseError::InvalidIdentifier)
+        );
+        assert_eq!(session.device_battery_estimator_preferences(), prior);
+    }
+
+    #[test]
     fn session_handle_sync_and_persist_round_trip() {
         let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         use cutout_core::{
             BatteryPackDraft, BatteryPackSelection, Distance, MonotonicTimestamp, SeriesCount,
         };
@@ -2847,7 +2907,7 @@ mod tests {
     fn save_device_battery_estimator_preferences_is_atomic_and_handles_detached_sessions() {
         let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(PoisonError::into_inner);
         let dir = TempDatabaseDir::new("session-save-atomic");
         let db = crate::open_ride_database(dir.db_path()).unwrap();
         let session = CutoutSessionStateHandle::with_database(Arc::clone(&db));
