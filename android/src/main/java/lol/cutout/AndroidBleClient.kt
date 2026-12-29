@@ -126,8 +126,28 @@ class AndroidBleClient(
     private val chargeEstimates by chargeEstimatesOwner
     private val main = Handler(Looper.getMainLooper())
     private val manager = context.getSystemService(BluetoothManager::class.java)
+    private val preferences by lazy { context.getSharedPreferences("cutout.presentation", Context.MODE_PRIVATE) }
+    val autoConnectEnabled: Boolean get() = preferences.getBoolean("auto_connect_enabled", true)
     private val stateOwner = lazy {
-        (context.applicationContext as CutoutApplication).sessionStateForNativeOwner()
+        (context.applicationContext as CutoutApplication).sessionStateForNativeOwner().also {
+            it.configureLink(autoConnectEnabled, true)
+            it.applyLinkEvent(MobileLinkEventDto.RestorationFinished)
+        }
+    }
+
+    fun setAutoConnect(enabled: Boolean) {
+        preferences.edit().putBoolean("auto_connect_enabled", enabled).apply()
+        postOnOwner {
+            state.setLinkAutoConnect(enabled)
+            if (enabled) {
+                state.applyLinkEvent(MobileLinkEventDto.RestorationFinished)
+                tryRestoreSelectedDeviceOnOwner()
+            }
+        }
+    }
+
+    fun browseNearby() = postOnOwner {
+        state.applyLinkEvent(MobileLinkEventDto.RestorationStarted)
     }
     private data class BatteryEstimatorObservation(
         val token: MobileConnectionAttemptTokenDto,
@@ -176,9 +196,7 @@ class AndroidBleClient(
     private var pendingRetry: MobileConnectionRetryDto? = null
     private var pendingRetryDevice: BluetoothDevice? = null
     private var cancelRetryTimer: (() -> Unit)? = null
-    private var restoreAttemptedId: String? = null
     private var restoreSuppressed = false
-    private var selectedDeviceId: String? = null
     private var selectionLoaded = false
     private var selectionLoadInFlight = false
     private var selectionRevision = 0L
@@ -438,9 +456,9 @@ class AndroidBleClient(
             publish()
             return@postOnOwner
         }
+        if (!selectTarget(id)) return@postOnOwner
         cancelPendingRetryOnOwner()
-        restoreSuppressed = false
-        selectedDeviceId = id
+        state.setSavedLink(id)
         selectionRevision += 1
         val revision = selectionRevision
         (context.applicationContext as CutoutApplication).rides.withDatabase({ database ->
@@ -460,32 +478,42 @@ class AndroidBleClient(
         if (existing == null) connectPendingOnOwner() else existing.finishTransport(failed = false)
     }
 
-    private fun connectPendingOnOwner() {
+    private fun selectTarget(id: String): Boolean {
+        val accepted = state.applyLinkEvent(MobileLinkEventDto.Select(id, connection == null && pendingRetry == null)).accepted
+        if (accepted) restoreSuppressed = false
+        return accepted
+    }
+
+    private fun connectPendingOnOwner(intent: DeviceConnectionIntentDto = DeviceConnectionIntentDto.USE) {
         if (closing) return
         val id = pendingConnectId ?: return
         pendingConnectId = null
         val selected = found[id]
         val device = selected?.first ?: run {
             if (!BluetoothAdapter.checkBluetoothAddress(id)) {
-                view = view.copy(phase = NativePhase.IDLE, problem = true)
-                publish()
+                rejectPendingTransport()
                 return
             }
-            manager.adapter?.getRemoteDevice(id) ?: run {
-                view = view.copy(phase = NativePhase.IDLE, problem = true)
-                publish()
+            runCatching { manager.adapter?.getRemoteDevice(id) }.getOrNull() ?: run {
+                rejectPendingTransport()
                 return
             }
         }
-        if (!isEnabled()) { view = view.copy(problem = true); publish(); return }
+        if (!isEnabled()) { rejectPendingTransport(); return }
         stopScanOnOwner()
-        state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
+        state.setDeviceConnectionIntent(intent)
         state.selectDiscoveredPlatform(id)
         val token = checkNotNull(state.beginConnectionAttempt(id, now()).token)
         selected?.second?.advertisedName?.encodeToByteArray()?.let {
             state.observeConnectionAdvertisement(token, it)
         }
         startConnection(device, token)
+    }
+
+    private fun rejectPendingTransport() {
+        state.applyLinkEvent(MobileLinkEventDto.Progress(state.connectionAttemptSnapshot(), MobileLinkStageDto.FAILED))
+        view = view.copy(problem = true)
+        publish()
     }
 
     private fun startConnection(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto, recordOnly: Boolean = false) {
@@ -677,30 +705,13 @@ class AndroidBleClient(
     /** Restore only the exact platform identifier explicitly selected by the user. The new
      * transport still passes through fresh service discovery, GATT validation, and Rust detection. */
     private fun tryRestoreSelectedDeviceOnOwner(): Boolean {
-        if (closing || closed) return false
-        val id = selectedDeviceId ?: return false
-        if (restoreSuppressed || restoreAttemptedId == id || connection != null || pendingRetry != null || !isEnabled()) return false
-        val adapter = manager.adapter ?: return false
-        if (!BluetoothAdapter.checkBluetoothAddress(id)) {
-            restoreAttemptedId = id
-            view = view.copy(problem = true)
-            return false
-        }
-        return try {
-            val device = adapter.getRemoteDevice(id)
-            restoreAttemptedId = id
-            stopScanOnOwner()
-            state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
-            state.selectDiscoveredPlatform(id)
-            val token = checkNotNull(state.beginConnectionAttempt(id, now()).token)
-            startConnection(device, token)
-            true
-        } catch (error: Exception) {
-            restoreAttemptedId = id
-            view = view.copy(problem = true)
-            Log.w("CutoutBle", "Saved Bluetooth device could not be restored", error)
-            false
-        }
+        if (closing || closed || connection != null || pendingRetry != null || pendingConnectId != null || !isEnabled()) return false
+        val saved = state.linkView().savedIdentifier ?: return false
+        val id = state.automaticLinkTarget(listOf(saved)) ?: return false
+        if (!selectTarget(id)) return false
+        pendingConnectId = id
+        connectPendingOnOwner(DeviceConnectionIntentDto.RECONNECT)
+        return connection != null
     }
 
     /** Load the exact persisted platform identifier from the shared Rust database owner. */
@@ -717,7 +728,7 @@ class AndroidBleClient(
                 if (revision != selectionRevision) return@post
                 selectionLoaded = result.isSuccess
                 result.fold(
-                    onSuccess = { selectedDeviceId = it },
+                    onSuccess = { state.setSavedLink(it) },
                     onFailure = {
                         Log.w("CutoutBle", "Saved Bluetooth selection could not be loaded", it)
                         view = view.copy(problem = true)
@@ -1036,14 +1047,16 @@ class AndroidBleClient(
             if (listener == null && scheduledListenerGeneration != listenerGeneration.get() && additionalObservers.isEmpty()) {
                 return@after
             }
+            val link = if (stateOwner.isInitialized()) state.linkView() else null
+            val session = link?.session ?: view.session
             val owned = view.copy(
-                phase = if (stateOwner.isInitialized()) state.linkView().stage.nativePhase() else view.phase,
+                phase = link?.stage?.nativePhase() ?: view.phase,
+                session = session,
                 phoneDrive = connection?.takeIf {
-                    it.token == view.session?.connection?.token && it.acceptsDrive()
+                    it.token == session?.connection?.token && it.acceptsDrive()
                 }?.let { state.phoneDriveSnapshot() },
-                selectedVehicleIdentifier = if (stateOwner.isInitialized())
-                    state.discoverySnapshot().selectedPlatformIdentifier else null,
-                chargeEstimate = chargeEstimates.observe(view.session, view.settings, view.telemetry),
+                selectedVehicleIdentifier = link?.platformIdentifier ?: link?.savedIdentifier,
+                chargeEstimate = chargeEstimates.observe(session, view.settings, view.telemetry),
                 sessionBacked = stateOwner.isInitialized(),
             )
             latestPresentation = owned
@@ -1660,7 +1673,6 @@ class AndroidBleClient(
                     settings = null, bms = null, problem = true)
                 scheduleRustRetry(device, token)
             } else {
-                if (failed && !replaced) restoreAttemptedId = device.address
                 if (failed && !replaced) state.connectionTransportFailed(token) else state.disconnectConnectionAttempt()
                 retire(invalidate = false)
                 connection = null

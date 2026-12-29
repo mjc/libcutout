@@ -30,6 +30,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowPopupMenu
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.DiscoveryServiceUuid
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
@@ -198,6 +199,15 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
 
             assertTrue(connectButton.performClick())
             assertEquals(listOf(vehicleId), connectedIds)
+            // A tap is only a request. A pending Rust attempt drives every row.
+            assertTrue(connectButton.isEnabled)
+            CutoutSessionStateHandle().use { state ->
+                state.beginConnectionAttempt(vehicleId, 1uL)
+                panel.render(
+                    BlePresentation(phase = NativePhase.CONNECTING, session = state.linkView().session),
+                    permitted = true, enabled = true, hasScanned = true,
+                )
+            }
             assertEquals(activity.getString(R.string.garage_connecting), connectButton.text.toString())
             assertFalse(connectButton.isEnabled)
             layoutAtPhoneSize(activity, panel)

@@ -168,10 +168,6 @@ class MainActivity : Activity() {
     private var moreSearchInput: EditText? = null
     private var moreSearchClear: View? = null
     private var moreResultsContainer: LinearLayout? = null
-    private var autoConnectEnabled = true
-    private var permitsAutoConnect = true
-    private var autoConnectAttemptedId: String? = null
-    private var wasScanning = false
     private var recordOnConnectEnabled: Boolean? = null
     private var recordOnConnectBusy = false
     private var loadedDisplayVehicle: ActiveDisplayVehicle? = null
@@ -248,7 +244,6 @@ class MainActivity : Activity() {
         moreScrollY = savedInstanceState?.getInt("more-scroll", 0) ?: 0
         moreFocusTag = savedInstanceState?.getString("more-focus")
         musicHidden = preferences.getBoolean("music.hidden", false)
-        autoConnectEnabled = preferences.getBoolean(AUTO_CONNECT_KEY, true)
         rootContainer = ui.column().apply { setBackgroundColor(HorizonChromeColors.CANVAS) }
         horizonWashDrawable = HorizonWarningWashDrawable(this)
         horizonWarningEdgeView = HorizonWarningEdgeView(this)
@@ -273,8 +268,6 @@ class MainActivity : Activity() {
         rootContainer.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         ride = RideDashboardView(this, onDisconnect = {
             pendingBluetoothAction = null
-            permitsAutoConnect = false
-            autoConnectAttemptedId = null
             if (demoController.isActive) exitDemoMode() else client.disconnect()
         }, onChooseDevice = {
             devicesReturnPage = null
@@ -307,8 +300,6 @@ class MainActivity : Activity() {
                         Toast.makeText(this, R.string.picker_status_permission_denied, Toast.LENGTH_SHORT).show()
                     },
                 ) {
-                    permitsAutoConnect = true
-                    autoConnectAttemptedId = null
                     if (demoController.isActive) demoController.stop()
                     client.connect(id)
                 }
@@ -316,21 +307,12 @@ class MainActivity : Activity() {
             onRenameGarageVehicle = ::renameGarageVehicle,
             onRemoveGarageVehicle = ::removeGarageVehicle,
             onStartDemo = ::startDemoMode,
-            onToggleAutoConnect = { enabled ->
-                autoConnectEnabled = enabled
-                preferences.edit().putBoolean(AUTO_CONNECT_KEY, enabled).apply()
-                if (enabled) {
-                    permitsAutoConnect = true
-                    autoConnectAttemptedId = null
-                    attemptStoredDeviceAutoConnect(latest)
-                }
-            },
+            onToggleAutoConnect = { enabled -> client.setAutoConnect(enabled) },
             onToggleRecordOnConnect = { toggleRecordOnConnect(it) },
             onOpenLastRide = ::openLastSavedRide,
             onFindAnother = {
                 scanStoppedByUser = false
-                permitsAutoConnect = false
-                autoConnectAttemptedId = null
+                client.browseNearby()
             })
         picker.onScanFromFindAnother = {
             scanStoppedByUser = false
@@ -343,7 +325,7 @@ class MainActivity : Activity() {
         }
         picker.onDetailBack = ::navigateBack
         picker.onOpenMap = { showPage(R.string.map) }
-        picker.setAutoConnect(autoConnectEnabled)
+        picker.setAutoConnect(client.autoConnectEnabled)
         picker.restoreUiState(restoredPickerUiState)
         restoredPickerUiState = null
         settings = SettingsPanel(this, client.settingsDraftOwnerId,
@@ -533,7 +515,6 @@ class MainActivity : Activity() {
                 pending?.invoke()
             } else {
                 bluetoothEnableDeclinedThisSession = true
-                picker.cancelPendingConnect()
             }
             render(latest)
             maintainForegroundWork()
@@ -846,12 +827,9 @@ class MainActivity : Activity() {
                     pending?.invoke()
                 } else if (pending != null && !bluetoothEnableDeclinedThisSession) {
                     ensureBluetoothReadyForAction(explicitRetry = false, action = pending)
-                } else {
-                    picker.cancelPendingConnect()
                 }
             } else {
                 bluetoothDeniedThisSession = true
-                picker.cancelPendingConnect()
             }
         }
         if (requestCode == LOCATION_PERMISSION) {
@@ -1031,14 +1009,12 @@ class MainActivity : Activity() {
             !client.hasPermissions() -> {
                 if (isBluetoothPermissionPermanentlyDenied()) {
                     pendingBluetoothAction = null
-                    picker.cancelPendingConnect()
                     render(latest)
                     onPermanentlyDenied()
                     return
                 }
                 if (!explicitRetry && bluetoothDeniedThisSession) {
                     pendingBluetoothAction = null
-                    picker.cancelPendingConnect()
                     render(latest)
                     return
                 }
@@ -1053,7 +1029,6 @@ class MainActivity : Activity() {
                 bluetoothDeniedThisSession = false
                 if (!explicitRetry && bluetoothEnableDeclinedThisSession) {
                     pendingBluetoothAction = null
-                    picker.cancelPendingConnect()
                     render(latest)
                     return
                 }
@@ -1066,12 +1041,10 @@ class MainActivity : Activity() {
                 } catch (error: ActivityNotFoundException) {
                     Log.w(TAG, "No activity found for Bluetooth enable prompt", error)
                     pendingBluetoothAction = null
-                    picker.cancelPendingConnect()
                     Toast.makeText(this, "Could not open Bluetooth settings.", Toast.LENGTH_LONG).show()
                 } catch (error: SecurityException) {
                     Log.w(TAG, "Security error launching Bluetooth enable prompt", error)
                     pendingBluetoothAction = null
-                    picker.cancelPendingConnect()
                     Toast.makeText(this, "Could not open Bluetooth settings.", Toast.LENGTH_LONG).show()
                 }
             }
@@ -1233,11 +1206,6 @@ class MainActivity : Activity() {
     /** Also consumed by deterministic instrumentation using the real Rust capture replay. */
     internal fun render(value: BlePresentation) {
         val hadConnection = isVerifiedConnection(latest)
-        val startedScan = !wasScanning && value.scanning
-        wasScanning = value.scanning
-        if (startedScan) {
-            autoConnectAttemptedId = null
-        }
         latest = value
         val active = activePresentation()
         app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
@@ -1301,7 +1269,6 @@ class MainActivity : Activity() {
         moreHeader?.updateSubtitle(moreHeaderSubtitle(active))
         updateNavigation()
         if (initialPageReady) restoreRideDisplayEditIfSaved()
-        attemptStoredDeviceAutoConnect(value)
         if (resumed) maintainForegroundWork()
     }
 
@@ -1428,24 +1395,6 @@ class MainActivity : Activity() {
             ride.render(latest, latest.chargeEstimate, activeVehicleNickname(latest))
             moreHeader?.updateSubtitle(moreHeaderSubtitle(latest))
         }
-        attemptStoredDeviceAutoConnect(latest)
-    }
-
-    private fun attemptStoredDeviceAutoConnect(value: BlePresentation = latest) {
-        if (!autoConnectEnabled || !permitsAutoConnect) return
-        if (demoController.isActive) return
-        if (!client.hasPermissions() || !client.isEnabled()) return
-        val readiness = value.session?.connection?.readiness
-        val connected = readiness == MobileConnectionReadinessDto.VERIFIED
-        val connecting = readiness == MobileConnectionReadinessDto.PENDING ||
-            (readiness == null && value.phase != NativePhase.IDLE)
-        if (connected || connecting) return
-        val hero = garageVehicles.firstOrNull() ?: return
-        val heroId = hero.platformIdentifier
-        if (autoConnectAttemptedId?.equals(heroId, ignoreCase = true) == true) return
-        val matched = value.devices.firstOrNull { it.id.equals(heroId, ignoreCase = true) } ?: return
-        autoConnectAttemptedId = matched.id
-        client.connect(matched.id)
     }
 
     private fun hasLocationPermission(): Boolean =
@@ -3067,7 +3016,6 @@ class MainActivity : Activity() {
         private const val BLUETOOTH_ENABLE_REQUEST = 7403
         private const val TAG = "CutoutMainActivity"
         private const val GARAGE_OBSERVE_INTERVAL_MS = 1_000UL
-        private const val AUTO_CONNECT_KEY = "auto_connect_enabled"
         private const val BLUETOOTH_ASKED_KEY = "bluetooth.asked"
         private const val LOCATION_ASKED_KEY = "location.asked"
         private const val BACKGROUND_LOCATION_ASKED_KEY = "location.background.asked"
