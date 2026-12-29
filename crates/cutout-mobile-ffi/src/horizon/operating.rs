@@ -159,26 +159,12 @@ impl MobileHorizonOperatingTrackerHandle {
             .observe(input, attempt, now_ms)
     }
 
-    /// Recorded distance wins over the board. A demo never borrows a live recording.
-    /// Brief gaps keep this attempt's last known trip, including across classification.
     #[must_use]
-    pub fn trip_distance_mm(
-        &self,
-        recorded_mm: Option<u64>,
-        recorded_points: u64,
-        demo_mm: Option<u64>,
-        board_mm: Option<u64>,
-        telemetry_fresh: bool,
-    ) -> Option<u64> {
-        let mut session = self
-            .inner
+    pub fn retained_trip_mm(&self) -> Option<u64> {
+        self.inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        session.trip_mm = demo_mm
-            .or(recorded_mm.filter(|_| recorded_points > 0))
-            .or(board_mm.filter(|_| telemetry_fresh))
-            .or(session.trip_mm);
-        session.trip_mm
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .trip_mm
     }
 
     #[must_use]
@@ -192,31 +178,16 @@ impl MobileHorizonOperatingTrackerHandle {
 }
 
 impl MobileHorizonOperatingTrackerHandle {
-    /// Resolves this attempt's trip distance from an already-qualified recording projection.
-    /// Demo mode is isolated and never borrows a live recording, board trip, or prior attempt.
-    pub(crate) fn resolve_trip_distance_mm(
-        &self,
-        is_demo: bool,
-        recorded_mm: Option<u64>,
-        recorded_points: u64,
-        demo_mm: Option<u64>,
-        board_mm: Option<u64>,
-        telemetry_fresh: bool,
-    ) -> Option<u64> {
-        if is_demo {
-            let mut session = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            session.trip_mm = demo_mm;
-            return demo_mm;
-        }
-        self.trip_distance_mm(
-            recorded_mm,
-            recorded_points,
-            None,
-            board_mm,
-            telemetry_fresh,
-        )
+    pub(crate) fn retain_trip(&self, distance: Option<u64>, demo: bool) -> Option<u64> {
+        let mut session = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        session.trip_mm = if demo {
+            None
+        } else {
+            distance.or(session.trip_mm)
+        };
+        distance.or(session.trip_mm)
     }
 }

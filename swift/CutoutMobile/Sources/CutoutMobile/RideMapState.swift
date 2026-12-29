@@ -148,20 +148,10 @@ public final class MobileLiveRideMapProjectionCancellation: @unchecked Sendable 
     }
 }
 
-public enum MobileRideMapStateDto: Equatable, Hashable, Sendable {
-    case draft
-    case active
-    case paused
-    case stopped
-    case interrupted
-    case discarded
-    case saved
-    case imported
+public typealias MobileRideMapStateDto = MobileRideLifecycleStateDto
 
-    /// Whether the ride still accepts live metadata updates.
-    public var isOpen: Bool {
-        self == .active || self == .paused
-    }
+extension MobileRideLifecycleStateDto {
+    public var isOpen: Bool { mobileRideIsOpen(state: self) }
 }
 
 public enum MobileRideMapTelemetryStateDto: Equatable, Hashable, Sendable {
@@ -1967,7 +1957,7 @@ public final class MobileRideMapState: @unchecked Sendable {
     private func mapHistorySummary(_ ride: MobileRideRecordDto) -> MobileRideMapHistorySummaryDto {
         MobileRideMapHistorySummaryDto(
             rideID: rideIDString(ride.id),
-            state: mapState(ride.state),
+            state: ride.state,
             summary: MobileRideMapSummaryDto(
                 pointCount: ride.summary.pointCount,
                 distanceMeters: Double(ride.summary.distanceMillimetres) / 1_000,
@@ -2158,7 +2148,7 @@ public final class MobileRideMapState: @unchecked Sendable {
                 demand: snapshot.locationAcquisition.demand,
                 recoveryAction: snapshot.locationAcquisition.recoveryAction
             ),
-            state: mapState(snapshot.state),
+            state: snapshot.state,
             allowedActions: snapshot.allowedActions.compactMap(mapAction),
             telemetryState: map(snapshot.telemetryState),
             summary: MobileRideMapSummaryDto(
@@ -2407,19 +2397,6 @@ public final class MobileRideMapState: @unchecked Sendable {
         case .discard: return .discard
         case .save: return .save
         case .interrupt, .import: return nil
-        }
-    }
-
-    private func mapState(_ state: MobileRideLifecycleStateDto) -> MobileRideMapStateDto {
-        switch state {
-        case .draft: return .draft
-        case .active: return .active
-        case .paused: return .paused
-        case .stopped: return .stopped
-        case .interrupted: return .interrupted
-        case .discarded: return .discarded
-        case .saved: return .saved
-        case .imported: return .imported
         }
     }
 

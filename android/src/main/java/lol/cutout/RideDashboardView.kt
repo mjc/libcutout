@@ -1039,12 +1039,6 @@ class RideDashboardView(
         )
     }
 
-    private fun recordingForThisVehicle(): MobileRideMapCoreSnapshotDto? {
-        val snapshot = recordingSnapshot ?: return null
-        val projection = mobileProjectRideRecordingMetrics(recordingMetricsInput(), null)
-        return snapshot.takeIf { projection.recordingEligible }
-    }
-
     private fun recordingTripText(): String {
         val distance = mobileProjectRideRecordingMetrics(recordingMetricsInput(), null).recordingTripDistanceMm
             ?: return context.getString(R.string.unavailable)

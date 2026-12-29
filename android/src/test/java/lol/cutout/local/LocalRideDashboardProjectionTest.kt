@@ -384,7 +384,7 @@ class LocalHorizonClassificationAndInvalidationTest {
 
     private fun currentTrip(ride: RideDashboardView) =
         privateField<MobileHorizonOperatingTrackerHandle>(ride, "operatingTracker")
-            .tripDistanceMm(null, 0UL, null, null, false)
+            .retainedTripMm()
 
     private fun operatingFrame(ride: RideDashboardView) =
         checkNotNull(privateField<MobileHorizonOperatingTrackerHandle>(ride, "operatingTracker").snapshot())

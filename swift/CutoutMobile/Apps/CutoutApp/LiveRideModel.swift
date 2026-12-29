@@ -356,28 +356,15 @@ final class LiveRideModel {
             currentRideId: snapshot?.rideID,
             currentRevision: snapshot?.revision,
             currentPointCount: snapshot?.summary.pointCount,
-            currentState: snapshot.map { Self.lifecycleState($0.state) },
+            currentState: snapshot?.state,
             nextRideId: next.rideID,
             nextRevision: next.revision,
             nextPointCount: next.summary.pointCount,
-            nextState: Self.lifecycleState(next.state),
+            nextState: next.state,
             update: update,
             sceneActive: isSceneActive,
             mapVisible: isMapVisible
         )
-    }
-
-    private nonisolated static func lifecycleState(_ state: MobileRideMapStateDto) -> MobileRideLifecycleStateDto {
-        switch state {
-        case .draft: .draft
-        case .active: .active
-        case .paused: .paused
-        case .stopped: .stopped
-        case .interrupted: .interrupted
-        case .discarded: .discarded
-        case .saved: .saved
-        case .imported: .imported
-        }
     }
 
     private func requestProjection() {

@@ -769,19 +769,6 @@ final class CutoutAppModel {
         return cockpitFallbackTracker().sessionPeaks()
     }
 
-    private static func lifecycleState(_ state: MobileRideMapStateDto) -> MobileRideLifecycleStateDto {
-        switch state {
-        case .draft: .draft
-        case .active: .active
-        case .paused: .paused
-        case .stopped: .stopped
-        case .interrupted: .interrupted
-        case .discarded: .discarded
-        case .saved: .saved
-        case .imported: .imported
-        }
-    }
-
     private func recordingMetricsInput(
         recording: MobileRideMapSnapshotDto?,
         boardTripDistanceMm: UInt64?,
@@ -791,7 +778,7 @@ final class CutoutAppModel {
             connectedPlatformId: selectedRideIdentifier,
             recording: recording.map { ride in
                 MobileRideRecordingInputDto(
-                    state: Self.lifecycleState(ride.state),
+                    state: ride.state,
                     associatedVehicle: ride.associatedVehicle,
                     pointCount: ride.summary.pointCount,
                     distanceMillimetres: ride.liveActivityStatistics?.distanceMillimetres,

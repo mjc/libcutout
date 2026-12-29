@@ -3077,30 +3077,18 @@ mod tests {
         let kind = MobileVehicleKindDto::Onewheel;
         let first = efficiency.prepare_scope(efficiency_scope(1, kind, Some(7)));
         tracker.observe(operating_input(kind), first.attempt, 10);
-        assert_eq!(
-            tracker.trip_distance_mm(Some(80), 0, None, Some(50), true),
-            Some(50)
-        );
-        assert_eq!(
-            tracker.trip_distance_mm(Some(80), 3, None, Some(60), true),
-            Some(80)
-        );
+        assert_eq!(tracker.retain_trip(Some(50), false), Some(50));
+        assert_eq!(tracker.retain_trip(Some(80), false), Some(80));
         let second =
             efficiency.prepare_scope(efficiency_scope(1, MobileVehicleKindDto::Scooter, None));
         assert_eq!(second.pack_revision, Some(7));
         tracker.observe(operating_input(second.vehicle_kind), second.attempt, 20);
-        assert_eq!(
-            tracker.trip_distance_mm(None, 0, None, Some(90), false),
-            Some(80)
-        );
+        assert_eq!(tracker.retain_trip(None, false), Some(80));
         let replacement = efficiency.prepare_scope(efficiency_scope(2, kind, None));
         assert_eq!(replacement.pack_revision, None);
         tracker.observe(operating_input(kind), replacement.attempt, 30);
-        assert_eq!(tracker.trip_distance_mm(None, 0, None, None, false), None);
-        assert_eq!(
-            tracker.trip_distance_mm(Some(80), 3, Some(20), None, true),
-            Some(20)
-        );
+        assert_eq!(tracker.retain_trip(None, false), None);
+        assert_eq!(tracker.retain_trip(Some(20), true), Some(20));
     }
 
     #[test]

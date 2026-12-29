@@ -43,7 +43,9 @@ pub struct MobileRideRecordingMetricsProjectionDto {
     pub trip_distance_mm: Option<u64>,
 }
 
-const fn recording_state_is_open(state: MobileRideLifecycleStateDto) -> bool {
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_is_open(state: MobileRideLifecycleStateDto) -> bool {
     matches!(
         state,
         MobileRideLifecycleStateDto::Active | MobileRideLifecycleStateDto::Paused
@@ -53,7 +55,7 @@ const fn recording_state_is_open(state: MobileRideLifecycleStateDto) -> bool {
 /// Projects open-recording eligibility and trip distance fallback decisions.
 ///
 /// Reuses `recording_matches_connected_vehicle` for platform identity matching and delegates
-/// attempt-scoped retention to `MobileHorizonOperatingTrackerHandle::resolve_trip_distance_mm`
+/// attempt-scoped retention to `MobileHorizonOperatingTrackerHandle::retain_trip`
 /// when `operating_tracker` is supplied.
 #[uniffi::export]
 #[must_use]
@@ -73,7 +75,7 @@ pub fn mobile_project_ride_recording_metrics(
             .as_deref()
             .zip(input.recording.as_ref())
             .filter(|(connected, recording)| {
-                recording_state_is_open(recording.state)
+                mobile_ride_is_open(recording.state)
                     && recording_matches_connected_vehicle(
                         recording.associated_vehicle.clone(),
                         (*connected).to_owned(),
@@ -84,7 +86,6 @@ pub fn mobile_project_ride_recording_metrics(
 
     let recording_eligible = eligible_recording.is_some();
     let recording_duration_ms = eligible_recording.and_then(|r| r.duration_milliseconds);
-    let recorded_points = eligible_recording.map_or(0, |r| r.point_count);
     let recorded_distance_mm =
         eligible_recording.and_then(|r| r.distance_millimetres.filter(|_| r.point_count > 0));
 
@@ -94,24 +95,16 @@ pub fn mobile_project_ride_recording_metrics(
         recorded_distance_mm
     };
 
-    let trip_distance_mm = if let Some(tracker) = operating_tracker {
-        tracker.resolve_trip_distance_mm(
-            input.is_demo,
-            recorded_distance_mm,
-            recorded_points,
-            input.demo_trip_distance_mm,
-            input.board_trip_distance_mm,
-            input.telemetry_fresh,
-        )
-    } else if input.is_demo {
+    let distance = if input.is_demo {
         input.demo_trip_distance_mm
     } else {
-        recorded_distance_mm.or_else(|| {
-            input
-                .board_trip_distance_mm
-                .filter(|_| input.telemetry_fresh)
-        })
+        recorded_distance_mm.or(input
+            .board_trip_distance_mm
+            .filter(|_| input.telemetry_fresh))
     };
+    let trip_distance_mm = operating_tracker.map_or(distance, |tracker| {
+        tracker.retain_trip(distance, input.is_demo)
+    });
 
     MobileRideRecordingMetricsProjectionDto {
         recording_eligible,
@@ -393,10 +386,7 @@ mod tests {
             platform_identifier: "wheel-a".to_owned(),
         });
         tracker.observe(operating_input(), attempt, 10);
-        assert_eq!(
-            tracker.trip_distance_mm(Some(80_000), 3, None, Some(50_000), true),
-            Some(80_000)
-        );
+        assert_eq!(tracker.retain_trip(Some(80_000), false), Some(80_000));
 
         let demo_live = MobileRideRecordingMetricsInputDto {
             is_demo: true,
@@ -465,6 +455,6 @@ mod tests {
                 trip_distance_mm: None,
             }
         );
-        assert_eq!(tracker.trip_distance_mm(None, 0, None, None, false), None);
+        assert_eq!(tracker.retained_trip_mm(), None);
     }
 }
