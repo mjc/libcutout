@@ -746,117 +746,75 @@ final class ChargingSpotEditorModelTests: XCTestCase {
         XCTAssertNil(model.priceBasis)
     }
 
-    func testExactPriceUsesCurrencyMinorUnitsWithoutFloatingPointRounding() {
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "12.34", currency: "USD", basis: .perHour, locale: Locale(identifier: "en_US")
-            ),
-            MobileChargingPriceDto(amountMinor: 1_234, currency: "USD", minorUnitExponent: 2, basis: .perHour)
-        )
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "12.345", currency: "USD", basis: .perHour, locale: Locale(identifier: "en_US")
-            ))
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "12.34", currency: "", basis: .perHour, locale: Locale(identifier: "en_US")
-            ))
+    func testRustPriceDraftAllowsBlankPaidPriceWithTermsAndParsesBothDecimalSeparators() {
+        let blank = ChargingSpotEditorModel(coordinate: coordinate())
+        blank.confirmLocation()
+        blank.chooseKind(.charging)
+        blank.accessNote = "Ask staff"
+        blank.cost = .paid
+        blank.terms = .purchaseRequired
+        XCTAssertFalse(blank.hasIncompletePrice)
+        XCTAssertTrue(blank.canSave)
+
+        for amount in ["12.34", "12,34"] {
+            XCTAssertEqual(
+                mobileChargingParsePriceDraft(
+                    cost: .paid, amount: amount, currency: "eur", basis: .perHour
+                ),
+                .valid(
+                    price: MobileChargingPriceDto(
+                        amountMinor: 1_234, currency: "EUR", minorUnitExponent: 2, basis: .perHour
+                    ))
+            )
+        }
     }
 
-    func testPriceDraftUsesLocaleDecimalSeparatorAndRejectsGroupingOrJunk() {
-        let expected = MobileChargingPriceDto(
-            amountMinor: 1_234, currency: "EUR", minorUnitExponent: 2, basis: .perHour
-        )
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "12.34", currency: "EUR", basis: .perHour, locale: Locale(identifier: "en_US")
-            ), expected
-        )
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "12,34", currency: "EUR", basis: .perHour, locale: Locale(identifier: "de_DE")
-            ), expected
-        )
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "12,34", currency: "EUR", basis: .perHour, locale: Locale(identifier: "fr_FR")
-            ), expected
-        )
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "١٢٫٣٤", currency: "EUR", basis: .perHour, locale: Locale(identifier: "ar_EG")
-            ), expected
-        )
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "1,234.56", currency: "EUR", basis: .perHour, locale: Locale(identifier: "en_US")
-            ))
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "1.234,56", currency: "EUR", basis: .perHour, locale: Locale(identifier: "de_DE")
-            ))
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "12,3x", currency: "EUR", basis: .perHour, locale: Locale(identifier: "de_DE")
-            ))
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "12.34", currency: "EUR", basis: .perHour, locale: Locale(identifier: "de_DE")
-            ))
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "12", currency: "EUR", basis: .perHour, locale: Locale(identifier: "en_US")
-            )?.amountMinor,
-            1_200
-        )
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "12", currency: "EUR", basis: .perHour, locale: Locale(identifier: "de_DE")
-            )?.amountMinor,
-            1_200
-        )
+    func testRustPriceDraftRejectsMalformedCurrencyGroupingAndMinorUnitOverflow() {
+        for (amount, currency) in [
+            ("12.34", ""), ("12.34", "US"), ("12.34", "US$"), ("1,234.56", "EUR"),
+            ("12.345", "USD"), ("90000000000000.01", "USD"),
+        ] {
+            XCTAssertEqual(
+                mobileChargingParsePriceDraft(
+                    cost: .paid, amount: amount, currency: currency, basis: .perHour
+                ),
+                .invalid
+            )
+        }
     }
 
     func testPriceDraftEnforcesCurrencyPrecisionAndMinorUnitOverflow() {
-        for locale in [Locale(identifier: "en_US"), Locale(identifier: "de_DE")] {
+        XCTAssertEqual(
+            mobileChargingParsePriceDraft(cost: .paid, amount: "12", currency: "JPY", basis: .perHour),
+            .valid(
+                price: MobileChargingPriceDto(
+                    amountMinor: 12, currency: "JPY", minorUnitExponent: 0, basis: .perHour
+                ))
+        )
+        XCTAssertEqual(
+            mobileChargingParsePriceDraft(cost: .paid, amount: "1.234", currency: "KWD", basis: .perHour),
+            .valid(
+                price: MobileChargingPriceDto(
+                    amountMinor: 1_234, currency: "KWD", minorUnitExponent: 3, basis: .perHour
+                ))
+        )
+        XCTAssertEqual(
+            mobileChargingParsePriceDraft(cost: .paid, amount: "1.2300", currency: "USD", basis: .perHour),
+            .valid(
+                price: MobileChargingPriceDto(
+                    amountMinor: 123, currency: "USD", minorUnitExponent: 2, basis: .perHour
+                ))
+        )
+        XCTAssertEqual(
+            mobileChargingParsePriceDraft(cost: .paid, amount: "12.1", currency: "JPY", basis: .perHour),
+            .invalid
+        )
+        for amount in ["1.2301", "90000000000000.01"] {
             XCTAssertEqual(
-                ChargingPriceDraft.makePrice(amount: "12", currency: "JPY", basis: .perHour, locale: locale)?
-                    .amountMinor,
-                12
+                mobileChargingParsePriceDraft(cost: .paid, amount: amount, currency: "USD", basis: .perHour),
+                .invalid
             )
         }
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "12.1", currency: "JPY", basis: .perHour, locale: Locale(identifier: "en_US")
-            ))
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "1.234", currency: "KWD", basis: .perHour, locale: Locale(identifier: "en_US")
-            )?.amountMinor,
-            1_234
-        )
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "1.2300", currency: "USD", basis: .perHour, locale: Locale(identifier: "en_US")
-            )?.amountMinor,
-            123
-        )
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "1.2301", currency: "USD", basis: .perHour, locale: Locale(identifier: "en_US")
-            ))
-        XCTAssertEqual(
-            ChargingPriceDraft.makePrice(
-                amount: "90000000000000.00", currency: "USD", basis: .perHour,
-                locale: Locale(identifier: "en_US")
-            )?.amountMinor,
-            9_000_000_000_000_000
-        )
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(
-                amount: "90000000000000.01", currency: "USD", basis: .perHour,
-                locale: Locale(identifier: "en_US")
-            ))
     }
 
     func testLocalizedEditPriceRoundTripsWithItsInputLocale() async {

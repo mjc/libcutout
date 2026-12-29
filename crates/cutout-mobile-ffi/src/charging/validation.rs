@@ -1,4 +1,117 @@
+use super::dto::{MobileChargingCostDto, MobileChargingPriceBasisDto, MobileChargingPriceDto};
 use super::{MobileChargingInputDto, conversion};
+
+/// Result of parsing the transient amount and currency fields in the editor.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileChargingPriceDraftDto {
+    /// No price has been entered. Paid terms may still be present independently.
+    Absent,
+    /// A complete price accepted by the charging domain constructor.
+    Valid { price: MobileChargingPriceDto },
+    /// A non-empty or partially entered price cannot yet be saved.
+    Invalid,
+}
+
+/// Parses the editor's decimal amount and currency using shared Rust rules.
+/// Both `.` and `,` are accepted as the single decimal separator. Grouping,
+/// signs, exponent notation, and mixed separators are rejected.
+#[must_use]
+#[uniffi::export]
+pub fn mobile_charging_parse_price_draft(
+    cost: MobileChargingCostDto,
+    amount: String,
+    currency: String,
+    basis: Option<MobileChargingPriceBasisDto>,
+) -> MobileChargingPriceDraftDto {
+    if cost == MobileChargingCostDto::Free {
+        return if amount.trim().is_empty() && currency.trim().is_empty() && basis.is_none() {
+            MobileChargingPriceDraftDto::Absent
+        } else {
+            MobileChargingPriceDraftDto::Invalid
+        };
+    }
+
+    let amount = amount.trim();
+    let currency = currency.trim().to_ascii_uppercase();
+    if amount.is_empty() {
+        return if (currency.is_empty() || currency == "USD") && basis.is_none() {
+            MobileChargingPriceDraftDto::Absent
+        } else {
+            MobileChargingPriceDraftDto::Invalid
+        };
+    }
+    let Some(basis) = basis else {
+        return MobileChargingPriceDraftDto::Invalid;
+    };
+    if currency.len() != 3 || !currency.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        return MobileChargingPriceDraftDto::Invalid;
+    }
+    let exponent = currency_exponent(&currency);
+    let normalized = amount.replace(',', ".");
+    if amount.contains(',') && amount.contains('.') {
+        return MobileChargingPriceDraftDto::Invalid;
+    }
+    let mut parts = normalized.split('.');
+    let Some(whole) = parts.next().filter(|part| !part.is_empty()) else {
+        return MobileChargingPriceDraftDto::Invalid;
+    };
+    let fraction = match (parts.next(), parts.next()) {
+        (None, None) => "",
+        (Some(value), None) if !value.is_empty() => value,
+        _ => return MobileChargingPriceDraftDto::Invalid,
+    };
+    if !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+        || fraction.len() > usize::from(exponent)
+            && !fraction[usize::from(exponent)..]
+                .bytes()
+                .all(|byte| byte == b'0')
+    {
+        return MobileChargingPriceDraftDto::Invalid;
+    }
+    let minor_text = format!(
+        "{whole}{:0<width$}",
+        &fraction[..fraction.len().min(usize::from(exponent))],
+        width = usize::from(exponent)
+    );
+    let Some(amount_minor) = minor_text.parse::<u64>().ok() else {
+        return MobileChargingPriceDraftDto::Invalid;
+    };
+    let price = MobileChargingPriceDto {
+        amount_minor,
+        currency,
+        minor_unit_exponent: exponent,
+        basis,
+    };
+    let input = MobileChargingInputDto {
+        coordinate: crate::MobileMapCoordinateDto {
+            latitude_degrees: 0.0,
+            longitude_degrees: 0.0,
+        },
+        access_note: "Outlet".into(),
+        cost,
+        name: None,
+        venue: None,
+        hours: None,
+        terms: None,
+        price: Some(price.clone()),
+        supplies: Vec::new(),
+    };
+    match conversion::input_checked(input) {
+        Ok(_) => MobileChargingPriceDraftDto::Valid { price },
+        Err(_) => MobileChargingPriceDraftDto::Invalid,
+    }
+}
+
+fn currency_exponent(currency: &str) -> u8 {
+    match currency {
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
+        | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        "CLF" | "UYW" => 4,
+        _ => 2,
+    }
+}
 
 /// Editor field containing an invalid value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -227,5 +340,106 @@ mod tests {
             first_issue(value).field,
             MobileChargingValidationFieldDto::Payment
         );
+    }
+
+    #[test]
+    fn paid_terms_do_not_require_a_price() {
+        assert_eq!(
+            mobile_charging_parse_price_draft(
+                MobileChargingCostDto::Paid,
+                "  ".into(),
+                "USD".into(),
+                None,
+            ),
+            MobileChargingPriceDraftDto::Absent
+        );
+        let mut value = input();
+        value.cost = MobileChargingCostDto::Paid;
+        value.terms = Some(crate::MobileChargingTermsDto::DirectFee);
+        assert!(matches!(
+            mobile_charging_validate_editor(value),
+            MobileChargingValidationDto::Valid { .. }
+        ));
+    }
+
+    #[test]
+    fn price_draft_parses_dot_and_comma_with_currency_minor_units() {
+        for amount in ["1.25", "1,25"] {
+            assert_eq!(
+                mobile_charging_parse_price_draft(
+                    MobileChargingCostDto::Paid,
+                    amount.into(),
+                    "usd".into(),
+                    Some(MobileChargingPriceBasisDto::PerHour),
+                ),
+                MobileChargingPriceDraftDto::Valid {
+                    price: MobileChargingPriceDto {
+                        amount_minor: 125,
+                        currency: "USD".into(),
+                        minor_unit_exponent: 2,
+                        basis: MobileChargingPriceBasisDto::PerHour,
+                    }
+                }
+            );
+        }
+        assert!(matches!(
+            mobile_charging_parse_price_draft(
+                MobileChargingCostDto::Paid,
+                "100".into(),
+                "JPY".into(),
+                Some(MobileChargingPriceBasisDto::Purchase),
+            ),
+            MobileChargingPriceDraftDto::Valid {
+                price: MobileChargingPriceDto {
+                    amount_minor: 100,
+                    minor_unit_exponent: 0,
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            mobile_charging_parse_price_draft(
+                MobileChargingCostDto::Paid,
+                "90000000000000.00".into(),
+                "USD".into(),
+                Some(MobileChargingPriceBasisDto::PerCharge),
+            ),
+            MobileChargingPriceDraftDto::Valid {
+                price: MobileChargingPriceDto {
+                    amount_minor: 9_000_000_000_000_000,
+                    ..
+                }
+            }
+        ));
+    }
+
+    #[test]
+    fn price_draft_rejects_invalid_currency_amount_and_domain_bounds() {
+        for (amount, currency) in [
+            ("1.00", ""),
+            ("1.00", "US"),
+            ("1.00", "US$"),
+            ("1.00", "USD"),
+            ("1,234.56", "USD"),
+            ("1.234", "USD"),
+            ("0", "USD"),
+            ("90000000000000.01", "USD"),
+        ] {
+            let actual = mobile_charging_parse_price_draft(
+                MobileChargingCostDto::Paid,
+                amount.into(),
+                currency.into(),
+                Some(MobileChargingPriceBasisDto::PerCharge),
+            );
+            if amount == "1.00" && currency == "USD" {
+                assert!(matches!(actual, MobileChargingPriceDraftDto::Valid { .. }));
+            } else {
+                assert_eq!(
+                    actual,
+                    MobileChargingPriceDraftDto::Invalid,
+                    "{amount} {currency}"
+                );
+            }
+        }
     }
 }

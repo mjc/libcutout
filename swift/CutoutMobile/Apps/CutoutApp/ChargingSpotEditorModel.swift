@@ -116,23 +116,20 @@ final class ChargingSpotEditorModel {
 
     private var parsedPrice: MobileChargingPriceDto? {
         if let originalPrice { return originalPrice }
-        return ChargingPriceDraft.makePrice(
-            amount: priceAmount, currency: priceCurrency, basis: priceBasis, locale: inputLocale
-        )
+        guard case .valid(let price) = priceDraft else { return nil }
+        return price
     }
 
     var hasIncompletePrice: Bool {
-        if blankPriceIsAbsent { return false }
-        return parsedPrice == nil
+        guard originalPrice == nil else { return false }
+        if case .invalid = priceDraft { return true }
+        return false
     }
 
-    /// A blank amount with the untouched USD default is not a price yet.
-    /// Payment terms do not turn that blank amount into a price.
-    private var blankPriceIsAbsent: Bool {
-        let amount = priceAmount.trimmingCharacters(in: .whitespacesAndNewlines)
-        let currency = priceCurrency.trimmingCharacters(in: .whitespacesAndNewlines)
-        return amount.isEmpty && priceBasis == nil
-            && (currency.isEmpty || currency.uppercased() == "USD")
+    private var priceDraft: MobileChargingPriceDraftDto {
+        mobileChargingParsePriceDraft(
+            cost: cost, amount: priceAmount, currency: priceCurrency, basis: priceBasis
+        )
     }
 
     private var editorInput: MobileChargingInputDto {

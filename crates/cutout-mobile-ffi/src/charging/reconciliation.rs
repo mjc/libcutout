@@ -145,4 +145,25 @@ mod tests {
         );
         assert!(!adapter.is_withdrawn("a".into()));
     }
+
+    #[test]
+    fn stale_conflict_readback_is_rejected_after_a_newer_update() {
+        let adapter = MobileChargingReconciliation::new();
+        let conflict_read = adapter.begin_observation();
+        let update_read = adapter.begin_observation();
+
+        let mut latest = spot("a", 12, MobileChargingStatusDto::Published);
+        latest.votes_up = 9;
+        assert_eq!(
+            adapter.reconcile_readback(update_read, latest.clone()),
+            Some(latest.clone())
+        );
+        assert_eq!(
+            adapter.reconcile_readback(
+                conflict_read,
+                spot("a", 11, MobileChargingStatusDto::Published),
+            ),
+            Some(latest)
+        );
+    }
 }

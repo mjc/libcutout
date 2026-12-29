@@ -18,6 +18,7 @@ import uniffi.cutout_mobile_ffi.MobileChargingInputDto
 import uniffi.cutout_mobile_ffi.MobileChargingPowerDraft
 import uniffi.cutout_mobile_ffi.MobileChargingPowerDraftOriginDto
 import uniffi.cutout_mobile_ffi.MobileChargingPriceBasisDto
+import uniffi.cutout_mobile_ffi.MobileChargingPriceDraftDto
 import uniffi.cutout_mobile_ffi.MobileChargingPriceDto
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileChargingSupplyDto
@@ -28,9 +29,9 @@ import uniffi.cutout_mobile_ffi.MobileMapCoordinateDto
 import uniffi.cutout_mobile_ffi.mobileChargingConnectorChoices
 import uniffi.cutout_mobile_ffi.mobileChargingPowerDraft
 import uniffi.cutout_mobile_ffi.mobileChargingPowerVoltageIsValid
+import uniffi.cutout_mobile_ffi.mobileChargingParsePriceDraft
 import uniffi.cutout_mobile_ffi.mobileChargingValidateEditor
 import java.math.BigDecimal
-import java.util.Currency
 import java.util.Locale
 
 /** Native edit form. Rust owns supply inclusion, connector order, and price construction. */
@@ -446,11 +447,19 @@ class ChargingSpotEditorPanel(
             showIssue("${context.getString(R.string.charging_latitude)} / ${context.getString(R.string.charging_longitude)}")
             return
         }
-        val priceDto = try {
-            priceDto()
-        } catch (error: Exception) {
-            showIssue(error.message ?: context.getString(R.string.charging_validation))
-            return
+        val priceDto = if (cost == MobileChargingCostDto.PAID) {
+            when (val parsed = mobileChargingParsePriceDraft(
+                cost, price.text.toString(), currency.text.toString(), priceBasis,
+            )) {
+                MobileChargingPriceDraftDto.Absent -> null
+                is MobileChargingPriceDraftDto.Valid -> parsed.price
+                MobileChargingPriceDraftDto.Invalid -> {
+                    showIssue(context.getString(R.string.charging_validation))
+                    return
+                }
+            }
+        } else {
+            null
         }
         val included = mutableListOf<MobileChargingSupplyDto>()
         for (row in supplyRows) {
@@ -473,33 +482,6 @@ class ChargingSpotEditorPanel(
             is MobileChargingValidationDto.Valid -> onSave(validation.input)
             is MobileChargingValidationDto.Invalid -> showIssue("${validation.issue.field}: ${validation.issue.reason}")
         }
-    }
-
-    private fun priceDto(): MobileChargingPriceDto? {
-        if (cost == MobileChargingCostDto.FREE) return null
-        val amount = price.text.toString().trim()
-        val code = currency.text.toString().trim().uppercase(Locale.ROOT)
-        if (amount.isEmpty() && (code.isEmpty() || code == "USD") && terms == null && priceBasis == null) return null
-        val validation = context.getString(R.string.charging_validation)
-        if (amount.isEmpty() || terms == null || priceBasis == null) error(validation)
-        if (code.length != 3 || code.any { it !in 'A'..'Z' }) error(validation)
-        val exponent = try {
-            Currency.getInstance(code).defaultFractionDigits
-        } catch (_: IllegalArgumentException) {
-            Currency.getInstance(Locale.US).defaultFractionDigits
-        }
-        if (exponent !in 0..4) error(validation)
-        val minor = try {
-            val shifted = BigDecimal(amount).movePointRight(exponent).stripTrailingZeros()
-            if (shifted.scale() > 0) error(validation)
-            shifted.toBigIntegerExact().toString().toULongOrNull() ?: error(validation)
-        } catch (_: NumberFormatException) {
-            error(validation)
-        } catch (_: ArithmeticException) {
-            error(validation)
-        }
-        if (minor == 0UL || minor > 9_000_000_000_000_000UL) error(validation)
-        return MobileChargingPriceDto(minor, code, exponent.toUByte(), checkNotNull(priceBasis))
     }
 
     private fun showIssue(value: String) { issue.text = value; issue.visibility = View.VISIBLE }

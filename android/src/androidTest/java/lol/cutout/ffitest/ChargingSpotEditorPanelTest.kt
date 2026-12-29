@@ -13,8 +13,92 @@ import org.junit.Test
 import uniffi.cutout_mobile_ffi.MobileChargingCostDto
 import uniffi.cutout_mobile_ffi.MobileChargingInputDto
 import uniffi.cutout_mobile_ffi.MobileMapCoordinateDto
+import uniffi.cutout_mobile_ffi.MobileChargingPriceBasisDto
+import uniffi.cutout_mobile_ffi.MobileChargingPriceDraftDto
+import uniffi.cutout_mobile_ffi.MobileChargingPriceDto
+import uniffi.cutout_mobile_ffi.MobileChargingReconciliation
+import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
+import uniffi.cutout_mobile_ffi.MobileChargingStatusDto
+import uniffi.cutout_mobile_ffi.mobileChargingParsePriceDraft
 
 open class ChargingSpotEditorPanelTest {
+    @Test
+    fun rustPriceDraftAcceptsLocalizedDecimalsAndRejectsBadCurrencyAndBounds() {
+        for (amount in listOf("12.34", "12,34")) {
+            assertEquals(
+                MobileChargingPriceDraftDto.Valid(
+                    MobileChargingPriceDto(1_234UL, "EUR", 2u.toUByte(), MobileChargingPriceBasisDto.PER_HOUR),
+                ),
+                mobileChargingParsePriceDraft(
+                    MobileChargingCostDto.PAID, amount, "eur", MobileChargingPriceBasisDto.PER_HOUR,
+                ),
+            )
+        }
+        assertEquals(
+            MobileChargingPriceDraftDto.Absent,
+            mobileChargingParsePriceDraft(MobileChargingCostDto.PAID, " ", "USD", null),
+        )
+        for ((amount, currency) in listOf(
+            "1.00" to "", "1.00" to "US", "1.00" to "US$", "1,234.56" to "USD", "1.234" to "USD",
+            "90000000000000.01" to "USD",
+        )) {
+            assertEquals(
+                MobileChargingPriceDraftDto.Invalid,
+                mobileChargingParsePriceDraft(
+                    MobileChargingCostDto.PAID, amount, currency, MobileChargingPriceBasisDto.PER_HOUR,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun staleConflictReadReturnsTheNewerReadback() {
+        val reconciliation = MobileChargingReconciliation()
+        val staleTicket = reconciliation.beginObservation()
+        val newerTicket = reconciliation.beginObservation()
+        val newer = MobileChargingSpotDto(
+            id = "spot",
+            input = null,
+            owned = true,
+            status = MobileChargingStatusDto.PUBLISHED,
+            localRevision = 12UL,
+            remoteId = null,
+            remoteRevision = 0UL,
+            changeSequence = 0UL,
+            verifiedAtMs = null,
+            vote = null,
+            voteRevision = 0UL,
+            votesUp = 0UL,
+            votesDown = 0UL,
+            pendingOperations = 0U,
+            pendingVote = false,
+        )
+        assertEquals(newer, reconciliation.reconcileReadback(newerTicket, newer))
+        val stale = MobileChargingSpotDto(
+            id = newer.id,
+            input = newer.input,
+            owned = newer.owned,
+            status = newer.status,
+            localRevision = 11UL,
+            remoteId = newer.remoteId,
+            remoteRevision = newer.remoteRevision,
+            changeSequence = newer.changeSequence,
+            verifiedAtMs = newer.verifiedAtMs,
+            vote = newer.vote,
+            voteRevision = newer.voteRevision,
+            votesUp = newer.votesUp,
+            votesDown = newer.votesDown,
+            pendingOperations = newer.pendingOperations,
+            pendingVote = newer.pendingVote,
+        )
+        assertEquals(newer, reconciliation.reconcileReadback(staleTicket, stale))
+
+        val withdrawnReconciliation = MobileChargingReconciliation()
+        val staleBeforeWithdrawal = withdrawnReconciliation.beginObservation()
+        withdrawnReconciliation.recordWithdrawal("spot", 12UL)
+        assertEquals(null, withdrawnReconciliation.reconcileReadback(staleBeforeWithdrawal, newer))
+    }
+
     @Test
     fun emptyAddAndSavedEditKeepTextSelectionAndFocusAcrossValidationAndRestoration() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

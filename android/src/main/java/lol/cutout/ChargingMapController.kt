@@ -9,6 +9,7 @@ import uniffi.cutout_mobile_ffi.MobileChargingInputDto
 import uniffi.cutout_mobile_ffi.MobileChargingMapOwner
 import uniffi.cutout_mobile_ffi.MobileChargingMapSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileChargingResolutionDto
+import uniffi.cutout_mobile_ffi.MobileChargingReconciliation
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileChargingSyncConflictDto
 import uniffi.cutout_mobile_ffi.MobileChargingVoteDto
@@ -38,6 +39,7 @@ data class ChargingMapState(
 /** Bounded charging-directory effects delegating all state and ordering policy to Rust. */
 class ChargingMapController(private val client: AndroidChargingClient) {
     private val owner = MobileChargingMapOwner(MobileChargingFilterDto(null, null, null, null))
+    private val conflictReadbackReconciliation = MobileChargingReconciliation()
     var state = owner.snapshot().toChargingMapState()
         private set
     val filter: MobileChargingFilterDto
@@ -75,6 +77,7 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             completed(closedFailure())
             return
         }
+        val reconciliationTicket = conflictReadbackReconciliation.beginObservation()
         syncState()
         notifyChanged()
         client.withDatabase({ database ->
@@ -91,7 +94,7 @@ class ChargingMapController(private val client: AndroidChargingClient) {
                         request.operationId,
                         request.spotId,
                         request.requestTicket,
-                        readback.getOrNull(),
+                        readback.getOrNull()?.let { conflictReadbackReconciliation.reconcileReadback(reconciliationTicket, it) },
                         null,
                         readback.isFailure,
                     )
@@ -132,6 +135,7 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             completed(closedFailure())
             return
         }
+        val reconciliationTicket = conflictReadbackReconciliation.beginObservation()
         syncState()
         notifyChanged()
         client.withDatabase({ database ->
@@ -148,7 +152,7 @@ class ChargingMapController(private val client: AndroidChargingClient) {
                         request.operationId,
                         receipt.id,
                         request.requestTicket,
-                        readback.getOrNull(),
+                        readback.getOrNull()?.let { conflictReadbackReconciliation.reconcileReadback(reconciliationTicket, it) },
                         null,
                         readback.isFailure,
                     )
@@ -260,12 +264,15 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             completed(closedFailure())
             return
         }
+        val reconciliationTicket = conflictReadbackReconciliation.beginObservation()
         client.withDatabase({ it.chargingSpot(request.id) }) { result ->
             if (owner.snapshot().disposed) {
                 completed(closedFailure())
                 return@withDatabase
             }
-            completed(result)
+            completed(result.map { spot ->
+                spot?.let { conflictReadbackReconciliation.reconcileReadback(reconciliationTicket, it) }
+            })
         }
     }
 
@@ -320,6 +327,7 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             completed(closedFailure())
             return
         }
+        val reconciliationTicket = conflictReadbackReconciliation.beginObservation()
         syncState()
         notifyChanged()
         client.withDatabase({ database ->
@@ -330,20 +338,23 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             }
             database.chargingSpot(receipt.id)
         }) { result ->
+            val reconciledResult = result.map { spot ->
+                spot?.let { conflictReadbackReconciliation.reconcileReadback(reconciliationTicket, it) }
+            }
             val accepted = owner.completeSave(
                 request.id,
                 request.requestTicket,
-                result.getOrNull(),
+                reconciledResult.getOrNull(),
                 result.exceptionOrNull()?.toChargingErrorKind(),
             )
             if (owner.snapshot().disposed) {
-                completed(result)
+                completed(reconciledResult)
                 return@withDatabase
             }
             syncState()
             if (accepted) refreshCurrentViewport()
             notifyChanged()
-            completed(result)
+            completed(reconciledResult)
         }
     }
 
@@ -375,6 +386,9 @@ class ChargingMapController(private val client: AndroidChargingClient) {
             database.withdrawChargingSpot(request.id, request.expectedRevision)
             Unit
         }) { result ->
+            if (result.isSuccess) {
+                conflictReadbackReconciliation.recordWithdrawal(request.id, request.expectedRevision)
+            }
             val accepted = owner.completeWithdrawal(
                 request.id,
                 request.expectedRevision,
