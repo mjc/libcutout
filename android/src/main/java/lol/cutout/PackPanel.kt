@@ -12,6 +12,7 @@ import android.widget.Button
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import uniffi.cutout_mobile_ffi.BatteryCurrent
 import uniffi.cutout_mobile_ffi.MobileBmsAlertLevelDto
 import uniffi.cutout_mobile_ffi.MobileBmsGroupSnapshotDto
@@ -20,7 +21,6 @@ import uniffi.cutout_mobile_ffi.MobileBmsTopologyConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobilePackBatteryDisplayDto
 import uniffi.cutout_mobile_ffi.MobileReadbackAvailabilityDto
-import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.displayedPackCurrents
 import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
 import uniffi.cutout_mobile_ffi.rideVoltageDisplay
@@ -188,6 +188,7 @@ class PackPanel(
             if (inCellMap) null else snapshot?.highestGroupIndex,
             if (inCellMap) null else snapshot?.cellDelta != null,
             if (inCellMap) null else battery != null,
+            if (inCellMap) null else snapshot?.energyPercent != null,
             if (inCellMap) null else snapshot?.voltage != null || telemetry?.voltage != null,
             if (inCellMap) null else snapshot?.let {
                 displayedPackCurrents(it.bmsPackCurrent0?.value, it.bmsPackCurrent1?.value, it.current?.value)
@@ -388,7 +389,7 @@ class PackPanel(
             card.addView(groupExtremeRow(context.getString(R.string.pack_highest), highest.index, "pack.overview.highest"))
         }
 
-        renderMeasurements(snapshot)
+        renderMeasurements(snapshot, battery)
 
         snapshot.groups
             .filter { it.alertLevel == MobileBmsAlertLevelDto.WARNING || it.alertLevel == MobileBmsAlertLevelDto.CRITICAL }
@@ -503,16 +504,15 @@ class PackPanel(
             addView(valueView)
         }
 
-    private fun renderMeasurements(snapshot: MobileBmsSnapshotDto) {
+    private fun renderMeasurements(snapshot: MobileBmsSnapshotDto, battery: MobilePackBatteryDisplayDto?) {
         val currents = displayedPackCurrents(snapshot.bmsPackCurrent0?.value, snapshot.bmsPackCurrent1?.value, snapshot.current?.value)
         val hasBattery = snapshot.energyPercent != null
         val hasVoltage = snapshot.voltage != null
         if (!hasBattery && !hasVoltage && currents.isEmpty() && snapshot.balancingSummary == null && snapshot.faultSummary == null) return
         val card = card()
         if (hasBattery) {
-            metric(card, context.getString(R.string.battery)) {
-                bms?.energyPercent?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + "${it.value.value} %" }
-            }
+            val reading = metricView(card, context.getString(R.string.battery))
+            bindBattery(battery) { current -> reading.text = current?.displayText() ?: "—" }
         }
         if (hasVoltage) {
             val voltageLabel = context.getString(R.string.voltage)
@@ -910,6 +910,11 @@ class PackPanel(
     }
 
     private fun metric(parent: LinearLayout, label: String, customTag: String? = null, value: () -> String?) {
+        val reading = metricView(parent, label, customTag)
+        bind { reading.text = value() ?: "—" }
+    }
+
+    private fun metricView(parent: LinearLayout, label: String, customTag: String? = null): TextView {
         val row = ui.row().apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = ui.dp(48)
@@ -921,9 +926,9 @@ class PackPanel(
             tag = customTag ?: "pack.metric.$label"
         }
         row.addView(reading)
-        bind { reading.text = value() ?: "—" }
         parent.addView(row, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
         parent.addView(HorizonScreenChrome.buildDivider(context))
+        return reading
     }
 
     private fun detailMetric(parent: LinearLayout, label: String, customTag: String, value: () -> String?) {

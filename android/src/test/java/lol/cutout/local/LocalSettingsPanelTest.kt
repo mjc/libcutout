@@ -737,7 +737,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
                 telemetry = baseTelemetry.copy(
                     atMs = MobileMonotonicMillisDto(clockNow),
                     batteryLevelReported = batteryReading(88u, MobileValueSourceDto.REPORTED),
-                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(clockNow + 1uL),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(clockNow + 10_000uL),
                     batteryLevelEstimated = null,
                     batteryLevelEstimatedObservedAtMs = null,
                 ),

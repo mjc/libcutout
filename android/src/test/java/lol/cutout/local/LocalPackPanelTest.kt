@@ -307,7 +307,7 @@ class LocalPackPanelTest : PackPanelTest() {
                 telemetry = baseTelemetry.copy(
                     atMs = MobileMonotonicMillisDto(zeroClock),
                     batteryLevelReported = batteryReading(88u, MobileValueSourceDto.REPORTED),
-                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(zeroClock + 1uL),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(zeroClock + 10_000uL),
                     batteryLevelEstimated = null,
                     batteryLevelEstimatedObservedAtMs = null,
                 ),
@@ -388,6 +388,8 @@ class LocalPackPanelTest : PackPanelTest() {
             )
             panel.render(replay.copy(bms = bmsEstimated, telemetry = freshController))
             assertEquals("≈42%", panel.findViewWithTag<TextView>("pack.overview.energy").text.toString())
+            val batteryTag = "pack.metric.${activity.getString(R.string.battery)}"
+            assertEquals("≈42%", panel.findViewWithTag<TextView>(batteryTag).text.toString())
         } finally {
             host.pause().stop().destroy()
         }
