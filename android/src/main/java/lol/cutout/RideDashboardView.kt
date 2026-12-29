@@ -81,6 +81,7 @@ import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowFreshnessDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
+import uniffi.cutout_mobile_ffi.MobileRideDisplayStore
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
@@ -160,11 +161,6 @@ class RideDashboardView(
     private val onChooseVehicleKind: () -> Unit = {},
     private val onOpenDisplaySettings: (() -> Unit)? = null,
 ) : FrameLayout(context) {
-    private data class DisplayPreferenceTarget(
-        val deviceIdentity: String,
-        val vehicleKind: MobileVehicleKindDto,
-    )
-
     private data class SurfaceKey(
         val displayKind: DisplayKind,
         val showInstruments: Boolean,
@@ -196,10 +192,7 @@ class RideDashboardView(
 
     private var displayPreferences: MobileRideDisplayPreferencesDto =
         mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE)
-    private var customPreferencesLoaded = false
-    private var lastDefaultVehicleKind: MobileVehicleKindDto? = null
-    private var loadingPreferencesTarget: DisplayPreferenceTarget? = null
-    private var loadingPreferencesGeneration: Long = 0L
+    private val displayStore = MobileRideDisplayStore()
 
     private var surfaceKey: SurfaceKey? = null
     private var latestPresentation: BlePresentation? = null
@@ -259,7 +252,6 @@ class RideDashboardView(
     private var horizonRideLayoutProjection: MobileHorizonRideLayoutProjectionDto? = null
     private var horizonSeason = MobileHorizonSeasonDto.SUMMER
     private var horizonSkyTime = MobileHorizonSkyTimeDto.SUNSET
-    private var sceneIdentity: String? = null
     private var lastSceneInk: Int? = null
     private var lastSceneLogoColor: Int? = null
     private var horizonMoreReadingsExpanded = false
@@ -376,9 +368,8 @@ class RideDashboardView(
 
     /** Applies updated Ride display preferences immediately on the visible cockpit surface. */
     fun applyDisplayPreferences(preferences: MobileRideDisplayPreferencesDto) {
-        loadingPreferencesGeneration += 1
+        displayStore.invalidate()
         displayPreferences = mobileNormalizeRideDisplayPreferences(preferences)
-        customPreferencesLoaded = true
         setBackgroundColor(effectivePalette().canvas)
         val activeDemo = demoState
         if (activeDemo != null) {
@@ -398,15 +389,12 @@ class RideDashboardView(
         expectedVehicleKind: MobileVehicleKindDto,
     ): Boolean {
         if (demoState != null) return false
-        val loadingIdentity = loadingPreferencesTarget?.deviceIdentity
-        if (loadingIdentity != null && loadingIdentity != expectedDeviceIdentity) return false
         val activeIdentity = latestPresentation?.let { current ->
             current.session?.connection?.token?.platformIdentifier
                 ?: current.selectedVehicleIdentifier
                 ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
         }
-        if (activeIdentity != null && activeIdentity != expectedDeviceIdentity) return false
-        loadingPreferencesTarget = DisplayPreferenceTarget(expectedDeviceIdentity, expectedVehicleKind)
+        if (!displayStore.accepts(expectedDeviceIdentity, activeIdentity)) return false
         applyDisplayPreferences(preferences)
         return true
     }
@@ -417,7 +405,7 @@ class RideDashboardView(
         MobileHorizonScenePreferencesDto(horizonSeason, horizonSkyTime)
 
     fun applyScenePreferences(preferences: MobileHorizonScenePreferencesDto, expectedDeviceIdentity: String? = null) {
-        if (expectedDeviceIdentity != null && sceneIdentity != null && sceneIdentity != expectedDeviceIdentity) return
+        if (expectedDeviceIdentity != null && !displayStore.accepts(expectedDeviceIdentity, null)) return
         val sceneChanged = horizonSeason != preferences.season || horizonSkyTime != preferences.skyTime
         horizonSeason = preferences.season
         horizonSkyTime = preferences.skyTime
@@ -426,67 +414,34 @@ class RideDashboardView(
         if (sceneChanged) onHorizonChromeChanged?.invoke()
     }
 
-    private fun resetScenePreferences() {
-        horizonSeason = MobileHorizonSeasonDto.SUMMER
-        horizonSkyTime = MobileHorizonSkyTimeDto.SUNSET
-        horizonBackdropDrawable?.setScene(horizonSeason, horizonSkyTime)
-        updateHorizonSceneInk()
+    private fun publishDisplay() {
+        val view = displayStore.snapshot()
+        displayPreferences = view.display
+        applyScenePreferences(view.scene)
+        setBackgroundColor(effectivePalette().canvas)
     }
 
-    /** Resets dashboard display preferences to defaults for [vehicleKind] without clearing saved DB state. */
     fun resetDisplayPreferences(vehicleKind: MobileVehicleKindDto = MobileVehicleKindDto.ELECTRIC_UNICYCLE) {
-        loadingPreferencesTarget = null
-        loadingPreferencesGeneration += 1
-        displayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind)
-        customPreferencesLoaded = false
-        lastDefaultVehicleKind = vehicleKind
-        setBackgroundColor(effectivePalette().canvas)
+        displayStore.select("", vehicleKind, false)
+        publishDisplay()
         latestPresentation?.let { render(it, latestChargeEstimate) }
     }
 
-    /** Loads per-device persisted display preferences from the shared Rust database. */
-    fun loadDisplayPreferences(
+    /** The Rust owner de-duplicates telemetry updates and orders device-scoped work. */
+    fun followDisplayPreferences(
         app: CutoutApplication,
         deviceIdentity: String,
         vehicleKind: MobileVehicleKindDto,
-        onLoadFailed: (() -> Unit)? = null,
+        persistent: Boolean,
     ) {
-        val target = DisplayPreferenceTarget(deviceIdentity, vehicleKind)
-        val targetChanged = loadingPreferencesTarget != target
-        loadingPreferencesTarget = target
-        loadingPreferencesGeneration += 1
-        val generation = loadingPreferencesGeneration
-        if (targetChanged) {
-            displayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind)
-            customPreferencesLoaded = false
-            lastDefaultVehicleKind = vehicleKind
-            setBackgroundColor(effectivePalette().canvas)
-            val activeDemo = demoState
-            if (activeDemo != null) {
-                renderDemo(activeDemo)
-            } else {
-                latestPresentation?.let { render(it, latestChargeEstimate) }
-            }
-        }
-        app.rides.withDatabase({ it.rideDisplayPreferences(deviceIdentity, vehicleKind) }) { result ->
-            if (detachedAfterAttach || loadingPreferencesTarget != target || loadingPreferencesGeneration != generation) {
-                return@withDatabase
-            }
-            result.onSuccess { loaded ->
-                applyDisplayPreferences(loaded)
-            }.onFailure {
-                loadingPreferencesTarget = null
-                onLoadFailed?.invoke()
-            }
-        }
-        val sceneTargetChanged = sceneIdentity != deviceIdentity
-        sceneIdentity = deviceIdentity
-        if (sceneTargetChanged) {
-            resetScenePreferences()
-        }
-        app.rides.withDatabase({ it.horizonScenePreferences(deviceIdentity) }) { result ->
-            if (detachedAfterAttach || sceneIdentity != deviceIdentity) return@withDatabase
-            result.onSuccess { applyScenePreferences(it, deviceIdentity) }
+        val revision = displayStore.follow(deviceIdentity, vehicleKind, persistent) ?: return
+        publishDisplay()
+        if (!persistent) return
+        app.rides.withDatabase({ displayStore.flush(it) }) { result ->
+            if (detachedAfterAttach || !displayStore.isCurrent(revision)) return@withDatabase
+            if (result.isFailure) return@withDatabase
+            publishDisplay()
+            latestPresentation?.let { render(it, latestChargeEstimate) }
         }
     }
 
@@ -494,8 +449,8 @@ class RideDashboardView(
     fun renderDemo(state: DemoDashboardState) {
         val previousDemo = demoState
         if (previousDemo == null || previousDemo.profile != state.profile || demoEfficiencyTracker == null) {
-            loadingPreferencesTarget = null
-            loadingPreferencesGeneration += 1
+            displayStore.select("", resolveHorizonVehicleKind(state.presentation.session?.identity) ?: MobileVehicleKindDto.UNKNOWN, false)
+            publishDisplay()
             lastKnownHorizonTripMm = null
             closeDemoEfficiencyTracker()
             demoEfficiencyTracker = MobileRideEfficiencyTrackerHandle()
@@ -570,7 +525,6 @@ class RideDashboardView(
                 efficiencyTracker = MobileRideEfficiencyTrackerHandle()
             }
             if (trackedAttemptToken != token) {
-                val previousPlatform = trackedAttemptToken?.platformIdentifier
                 cancelStalenessRefresh()
                 activeTracker?.reset()
                 efficiencyTracker?.reset()
@@ -587,12 +541,6 @@ class RideDashboardView(
                 lastObservedAtMs = null
                 lastBatteryPackRevision = null
                 lastKnownHorizonTripMm = null
-                if (previousPlatform != null && previousPlatform != token.platformIdentifier) {
-                    customPreferencesLoaded = false
-                    lastDefaultVehicleKind = null
-                    sceneIdentity = token.platformIdentifier
-                    resetScenePreferences()
-                }
             }
             activeTracker
         }
@@ -623,10 +571,6 @@ class RideDashboardView(
         horizonRideMode = MobileHorizonRideModeDto.UNAVAILABLE
         horizonRideLayoutProjection = null
         val vehicleKind = identity?.vehicleKind
-        if (!customPreferencesLoaded && vehicleKind != null && vehicleKind != lastDefaultVehicleKind) {
-            lastDefaultVehicleKind = vehicleKind
-            displayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind)
-        }
 
         identityTitle = vehicleNickname?.trim()?.takeIf(String::isNotBlank)
             ?: identity?.model
@@ -1356,8 +1300,7 @@ class RideDashboardView(
         detachedAfterAttach = true
         horizonAnimator?.cancel()
         horizonAnimator = null
-        loadingPreferencesTarget = null
-        loadingPreferencesGeneration += 1
+        displayStore.select("", MobileVehicleKindDto.UNKNOWN, false)
         cancelStalenessRefresh()
         removeCallbacks(restoredBannerHideRunnable)
         detailsDialog?.dismiss()

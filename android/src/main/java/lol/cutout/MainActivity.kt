@@ -169,8 +169,6 @@ class MainActivity : Activity() {
     private var moreResultsContainer: LinearLayout? = null
     private var recordOnConnectEnabled: Boolean? = null
     private var recordOnConnectBusy = false
-    private var loadedDisplayVehicle: ActiveDisplayVehicle? = null
-    private var failedDisplayVehicle: ActiveDisplayVehicle? = null
     private var restoreMusicRow: View? = null
     private var restoreMusicDivider: View? = null
     private lateinit var demoController: DemoModeController
@@ -1222,21 +1220,7 @@ class MainActivity : Activity() {
             navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
             val displayVehicle = activeDisplayVehicle(value)
             val hasTargetVehicle = (value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier) != null
-            val nextDisplayVehicle = if (hasTargetVehicle) displayVehicle else null
-            if (nextDisplayVehicle != loadedDisplayVehicle && nextDisplayVehicle != failedDisplayVehicle) {
-                loadedDisplayVehicle = nextDisplayVehicle
-                failedDisplayVehicle = null
-                if (hasTargetVehicle) {
-                    ride.loadDisplayPreferences(app, displayVehicle.deviceIdentity, displayVehicle.resolvedVehicleKind) {
-                        if (loadedDisplayVehicle == nextDisplayVehicle) {
-                            loadedDisplayVehicle = null
-                            failedDisplayVehicle = nextDisplayVehicle
-                        }
-                    }
-                } else {
-                    ride.resetDisplayPreferences(displayVehicle.resolvedVehicleKind)
-                }
-            }
+            ride.followDisplayPreferences(app, displayVehicle.deviceIdentity, displayVehicle.resolvedVehicleKind, hasTargetVehicle)
             ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
             // Hidden panels are rendered when their page is shown, not at telemetry rate.
             if (page == R.string.configuration) {
@@ -1327,8 +1311,6 @@ class MainActivity : Activity() {
         } else {
             clearDemoAlarmState()
             restorePhoneAlarmsToRealSession(ignoreActivityState = false)
-            loadedDisplayVehicle = null
-            failedDisplayVehicle = null
             val connected = isVerifiedConnection(latest)
             if (!connected && latest.selectedVehicleIdentifier == null) {
                 ride.resetDisplayPreferences()
@@ -1558,7 +1540,6 @@ class MainActivity : Activity() {
         if (demoActive != demoController.isActive || activeDisplayVehicle() != target) return
         if (refreshDisplayCard != null) return
         val liveDemoScene = ride.currentScenePreferences().takeIf { demoActive }
-        failedDisplayVehicle = null
         val previewToken = activePresentation().session?.connection?.token
         RideDisplaySettingsDialog.show(
             context = this,
@@ -1613,8 +1594,6 @@ class MainActivity : Activity() {
                 } else {
                     val activeTarget = activeDisplayVehicle()
                     if (!demoActive && activeTarget == target) {
-                        failedDisplayVehicle = null
-                        loadedDisplayVehicle = activeTarget
                         ride.applyDisplayPreferences(saved, target.deviceIdentity, activeTarget.resolvedVehicleKind)
                         syncDisplayUnits()
                         renderTuneContext(latest)

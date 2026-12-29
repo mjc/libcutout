@@ -153,10 +153,7 @@ object RideDisplaySettingsDialog {
         private var dismissed = false
         private var saving = false
         private var readyToEdit = initialPreferences != null || !persistChanges
-        private var prefsLoadFailed = false
-        private var sceneLoadFailed = false
-        private val loadFailed: Boolean get() = prefsLoadFailed || sceneLoadFailed
-        private var loadGeneration = 0
+        private var loadFailed = false
         private var binding = false
         private var sceneDraft = initialScenePreferences
             ?: MobileHorizonScenePreferencesDto(MobileHorizonSeasonDto.SUMMER, MobileHorizonSkyTimeDto.SUNSET)
@@ -494,98 +491,45 @@ object RideDisplaySettingsDialog {
             }
             dialog.show()
 
-            if (persistChanges && initialPreferences == null) {
-                startLoad()
-            }
             refreshPreviewScene()
-            if (persistChanges && initialScenePreferences == null) {
-                startLoadScene()
-            }
+            if (persistChanges && (!readyToEdit || !sceneReady)) startLoad()
             return dialog
         }
 
         private fun retryLoad() {
-            if (saving) return
-            if (initialPreferences == null && prefsLoadFailed && !originalPreferencesKnown) {
-                startLoad()
-            }
-            if (!sceneReady) {
-                sceneLoadFailed = false
-                if (!prefsLoadFailed) {
-                    statusMessage.visibility = View.GONE
-                }
-                refreshUi()
-                startLoadScene()
-            }
-        }
-
-        private fun startLoadScene() {
-            app.rides.withDatabase({ db -> db.horizonScenePreferences(normalizedIdentity) }) { result ->
-                if (dismissed) return@withDatabase
-                result.onSuccess { loaded ->
-                    sceneDraft = loaded
-                    originalScenePreferences = loaded
-                    refreshPreviewScene()
-                    sceneReady = true
-                    sceneLoadFailed = false
-                    if (!prefsLoadFailed) {
-                        statusMessage.visibility = View.GONE
-                    }
-                    refreshUi()
-                }.onFailure {
-                    sceneReady = false
-                    sceneLoadFailed = true
-                    statusMessage.text = context.getString(R.string.ride_display_load_failed)
-                    statusMessage.visibility = View.VISIBLE
-                    refreshUi()
-                }
-            }
+            if (!saving && loadFailed) startLoad()
         }
 
         private fun resetToDefaults() {
             if (saving) return
-            loadGeneration += 1
             readyToEdit = true
-            prefsLoadFailed = false
-            if (!sceneLoadFailed) {
-                statusMessage.visibility = View.GONE
-            }
-            draft = mobileNormalizeRideDisplayPreferences(mobileDefaultRideDisplayPreferences(vehicleKind))
+            draft = mobileDefaultRideDisplayPreferences(vehicleKind)
             refreshUi()
         }
 
         private fun startLoad() {
-            loadGeneration += 1
-            val currentGen = loadGeneration
-            val replaceDraftOnSuccess = !readyToEdit
-            readyToEdit = false
-            prefsLoadFailed = false
-            if (!sceneLoadFailed) {
-                statusMessage.visibility = View.GONE
-            }
+            loadFailed = false
+            statusMessage.visibility = View.GONE
             refreshUi()
-            app.rides.withDatabase({ db ->
-                db.rideDisplayPreferences(normalizedIdentity, vehicleKind)
-            }) { result ->
-                if (dismissed || currentGen != loadGeneration) return@withDatabase
-                result.onSuccess { loaded ->
-                    val normalized = mobileNormalizeRideDisplayPreferences(loaded)
-                    if (replaceDraftOnSuccess) draft = normalized
-                    originalPreferences = normalized
+            app.rides.withDatabase({ it.rideDisplaySettings(normalizedIdentity, vehicleKind) }) { result ->
+                if (dismissed) return@withDatabase
+                result.onSuccess { saved ->
+                    if (!readyToEdit) draft = saved.display
+                    if (!originalPreferencesKnown) originalPreferences = saved.display
+                    if (!sceneReady) {
+                        sceneDraft = saved.scene
+                        originalScenePreferences = saved.scene
+                        refreshPreviewScene()
+                    }
                     originalPreferencesKnown = true
                     readyToEdit = true
-                    prefsLoadFailed = false
-                    if (!sceneLoadFailed) {
-                        statusMessage.visibility = View.GONE
-                    }
-                    refreshUi()
+                    sceneReady = true
                 }.onFailure {
-                    readyToEdit = false
-                    prefsLoadFailed = true
+                    loadFailed = true
                     statusMessage.text = context.getString(R.string.ride_display_load_failed)
                     statusMessage.visibility = View.VISIBLE
-                    refreshUi()
                 }
+                refreshUi()
             }
         }
 
