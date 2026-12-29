@@ -56,7 +56,6 @@ final class DeviceSessionTransport: @unchecked Sendable {
     private let clock: MonotonicClock
     private let chargeEstimator = MobileChargeEstimator()
     private let voltageSagStore = VoltageSagModelStore()
-    private var chargeEstimate = ChargeEstimateState.missingProfile
     private var timer: DispatchSourceTimer?
     private var scheduledWakeupAt: UInt64?
     private var waitingForSubscription: BluetoothUuid?
@@ -117,7 +116,6 @@ final class DeviceSessionTransport: @unchecked Sendable {
 
     func clearChargeEstimateProfile() {
         applyChargeProfile(nil)
-        chargeEstimate = .missingProfile
     }
 
     private func applyChargeProfile(_ profile: MobileChargeProfileDto?) {
@@ -328,12 +326,11 @@ final class DeviceSessionTransport: @unchecked Sendable {
         if supportsPhoneDrive || publishedPhoneDrive == nil {
             publishPhoneDriveSnapshot()
         }
-        chargeEstimate = ChargeEstimateState(
-            chargeEstimator.update(
-                input: MobileChargeEstimateInputDto(
-                    at: at.dto, snapshot: step.telemetry,
-                    freshness: MobileDurationDto(milliseconds: chargeEstimateFreshnessMilliseconds())
-                )))
+        _ = chargeEstimator.update(
+            input: MobileChargeEstimateInputDto(
+                at: at.dto, snapshot: step.telemetry,
+                freshness: MobileDurationDto(milliseconds: chargeEstimateFreshnessMilliseconds())
+            ))
         persistVoltageSag()
         publishSettings(at: at, immediately: publishImmediately)
         if let error = step.result.error { throw CutoutSessionError(error) }
@@ -400,7 +397,8 @@ final class DeviceSessionTransport: @unchecked Sendable {
         execute(pending)
         return CoreBluetoothSessionStep(
             operations: operations,
-            snapshot: TelemetrySnapshot(step.telemetry, chargeEstimate: chargeEstimate),
+            snapshot: TelemetrySnapshot(
+                step.telemetry, chargeEstimate: ChargeEstimateState(chargeEstimator.currentState())),
             semanticTelemetry: step.telemetry,
             captureNotificationEvidence: step.captureNotificationEvidence,
             speedObservation: step.telemetry.speed.flatMap { speed in

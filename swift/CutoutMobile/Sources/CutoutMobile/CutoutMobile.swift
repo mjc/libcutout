@@ -4767,7 +4767,6 @@ struct VoltageSagModelStore {
 public final class VescReadOnlyTransportSession: @unchecked Sendable {
     private let inner: VescReadOnlySession
     private let chargeEstimator = MobileChargeEstimator()
-    private var chargeEstimateState = ChargeEstimateState.missingProfile
 
     public init() {
         self.inner = VescReadOnlySession()
@@ -4783,11 +4782,11 @@ public final class VescReadOnlyTransportSession: @unchecked Sendable {
     }
 
     public var currentSnapshot: TelemetrySnapshot {
-        TelemetrySnapshot(inner.currentSnapshot(), chargeEstimate: chargeEstimateState)
+        TelemetrySnapshot(inner.currentSnapshot(), chargeEstimate: chargeEstimate)
     }
 
     public var chargeEstimate: ChargeEstimateState {
-        chargeEstimateState
+        ChargeEstimateState(chargeEstimator.currentState())
     }
 
     public func configureChargeEstimate(profile: ChargeEstimateProfile) {
@@ -4797,7 +4796,6 @@ public final class VescReadOnlyTransportSession: @unchecked Sendable {
 
     public func clearChargeEstimateProfile() {
         chargeEstimator.clearProfile()
-        chargeEstimateState = .missingProfile
     }
 
     public func linkUp(
@@ -4839,7 +4837,6 @@ public final class VescReadOnlyTransportSession: @unchecked Sendable {
         let actions = result.outputs.map(SessionAction.init)
         if kind == .linkDown {
             chargeEstimator.reset()
-            chargeEstimateState = .missingProfile
         } else {
             refreshChargeEstimate(at: monotonicMilliseconds)
         }
@@ -4847,13 +4844,12 @@ public final class VescReadOnlyTransportSession: @unchecked Sendable {
     }
 
     private func refreshChargeEstimate(at monotonicMilliseconds: MonotonicMilliseconds) {
-        chargeEstimateState = ChargeEstimateState(
-            chargeEstimator.update(
-                input: MobileChargeEstimateInputDto(
-                    at: monotonicMilliseconds.dto,
-                    snapshot: inner.currentSnapshot(),
-                    freshness: MobileDurationDto(milliseconds: 30_000)
-                )))
+        _ = chargeEstimator.update(
+            input: MobileChargeEstimateInputDto(
+                at: monotonicMilliseconds.dto,
+                snapshot: inner.currentSnapshot(),
+                freshness: MobileDurationDto(milliseconds: 30_000)
+            ))
     }
 }
 

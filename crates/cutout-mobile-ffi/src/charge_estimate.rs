@@ -364,10 +364,21 @@ pub struct MobileChargeEstimateInputDto {
 }
 
 /// Rust-owned charging estimate engine for mobile sessions.
-#[derive(Debug, Default, uniffi::Object)]
+#[derive(Debug, uniffi::Object)]
 pub struct MobileChargeEstimator {
     application: ChargeEstimatorApplication,
     session_owner: Mutex<ChargeSessionOwner>,
+    current_state: Mutex<MobileChargeEstimateStateDto>,
+}
+
+impl Default for MobileChargeEstimator {
+    fn default() -> Self {
+        Self {
+            application: ChargeEstimatorApplication::default(),
+            session_owner: Mutex::new(ChargeSessionOwner::default()),
+            current_state: Mutex::new(missing_profile_charge_estimate_state()),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -409,19 +420,39 @@ impl MobileChargeEstimator {
         Arc::new(Self::default())
     }
 
+    /// Returns the most recently projected charge estimate state.
+    #[must_use]
+    pub fn current_state(&self) -> MobileChargeEstimateStateDto {
+        *self
+            .current_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Replaces the usable pack profile and resets bounded history.
     pub fn configure_profile(&self, profile: MobileChargeProfileDto) {
+        let mut current = self
+            .current_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.application.configure_profile(profile.into());
+        *current = missing_profile_charge_estimate_state();
     }
 
     /// Apply an explicit preference change and report whether to delete the stored model.
     pub fn apply_saved_charge_profile(&self, profile: Option<MobileChargeProfileDto>) -> bool {
-        if let Some(profile) = profile {
+        let mut current = self
+            .current_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let clear_model = if let Some(profile) = profile {
             self.application.replace_profile(profile.into())
         } else {
             self.application.clear_profile();
             true
-        }
+        };
+        *current = missing_profile_charge_estimate_state();
+        clear_model
     }
 
     /// Applies the optional estimate basis carried by a board profile.
@@ -435,12 +466,22 @@ impl MobileChargeEstimator {
 
     /// Removes the profile and resets observation windows.
     pub fn clear_profile(&self) {
+        let mut current = self
+            .current_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.application.clear_profile();
+        *current = missing_profile_charge_estimate_state();
     }
 
     /// Resets the current and sag observation windows.
     pub fn reset(&self) {
+        let mut current = self
+            .current_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.application.reset();
+        *current = missing_profile_charge_estimate_state();
     }
 
     /// Returns the durable resistance model in the native persistence record.
@@ -479,12 +520,21 @@ impl MobileChargeEstimator {
 
     /// Clears the durable learned resistance for the active vehicle.
     pub fn clear_voltage_sag_model(&self) {
+        let mut current = self
+            .current_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.application.clear_voltage_sag_model();
+        current.voltage_sag = None;
     }
 
     /// Adapts observed telemetry to the shared estimate operation.
     pub fn update(&self, input: MobileChargeEstimateInputDto) -> MobileChargeEstimateStateDto {
         let snapshot = input.snapshot;
+        let mut current = self
+            .current_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let result = self.application.update(EstimateInput {
             at: input.at.into_core(),
             freshness: CoreDuration::from_milliseconds(input.freshness.milliseconds),
@@ -518,7 +568,10 @@ impl MobileChargeEstimator {
                 battery_temperature: snapshot.battery_temperature.map(core_temperature),
             },
         });
-        mobile_charge_estimate_state(result.state, result.reset_reason, result.voltage_sag)
+        let projected =
+            mobile_charge_estimate_state(result.state, result.reset_reason, result.voltage_sag);
+        *current = projected;
+        projected
     }
 
     /// Only an attempt verified by the link owner can contribute samples. Pass the
@@ -543,16 +596,16 @@ impl MobileChargeEstimator {
             .filter(crate::horizon::verified_attempt)
             .and_then(|c| c.token);
         if owner.token != token {
-            self.application.clear_profile();
+            self.clear_profile();
             owner.token = token;
             owner.profile = None;
         }
         let token = owner.token.as_ref()?;
         let profile = profile.filter(|_| settings_token.as_ref() == Some(token));
         if owner.profile != profile {
-            self.application.clear_profile();
+            self.clear_profile();
             if let Some(profile) = profile {
-                self.application.configure_profile(profile.into());
+                self.configure_profile(profile);
             }
             owner.profile = profile;
         }
@@ -566,6 +619,16 @@ impl MobileChargeEstimator {
         });
         drop(owner);
         Some(estimate)
+    }
+}
+
+const fn missing_profile_charge_estimate_state() -> MobileChargeEstimateStateDto {
+    MobileChargeEstimateStateDto {
+        phase: MobileChargeEstimatePhaseDto::Unavailable {
+            reason: MobileChargeEstimateUnavailableReasonDto::CapacityMissing,
+        },
+        voltage_sag: None,
+        reset_reason: None,
     }
 }
 
@@ -1686,5 +1749,112 @@ pub(crate) mod tests {
             panic!("stable samples produce an estimate, got {:?}", result.phase);
         };
         assert_eq!(estimate.voltage_sag, None);
+    }
+
+    #[test]
+    fn current_state_tracks_configure_observe_reset_and_clear_transitions() {
+        let estimator = MobileChargeEstimator::new();
+        let missing_profile = missing_profile_charge_estimate_state();
+        assert_eq!(estimator.current_state(), missing_profile);
+
+        let profile = charge_profile(MobileVerificationStatusDto::HardwareVerified);
+        estimator.configure_profile(profile);
+        assert_eq!(estimator.current_state(), missing_profile);
+
+        let update = |at| {
+            estimator.update(MobileChargeEstimateInputDto {
+                at: ms(at),
+                snapshot: charge_estimator_snapshot(at, PowerFlowDirection::Charging),
+                freshness: MobileDurationDto {
+                    milliseconds: 60_000,
+                },
+            })
+        };
+
+        for at in [0, 15_000, 30_000] {
+            let observed = update(at);
+            assert_eq!(estimator.current_state(), observed);
+        }
+        let MobileChargeEstimatePhaseDto::Available { .. } = estimator.current_state().phase else {
+            panic!(
+                "expected available estimate after three stable samples, got {:?}",
+                estimator.current_state().phase
+            );
+        };
+
+        estimator.reset();
+        assert_eq!(estimator.current_state(), missing_profile);
+
+        let collecting = update(0);
+        assert_eq!(estimator.current_state(), collecting);
+
+        let mut replacement = profile;
+        replacement.capacity_milliamp_hours = 8_000;
+        assert!(estimator.apply_saved_charge_profile(Some(replacement)));
+        assert_eq!(estimator.current_state(), missing_profile);
+
+        let restarted = update(0);
+        assert_eq!(estimator.current_state(), restarted);
+
+        estimator.clear_profile();
+        assert_eq!(estimator.current_state(), missing_profile);
+    }
+
+    #[test]
+    fn current_state_clears_on_session_drop_and_sag_model_removal() {
+        let estimator = MobileChargeEstimator::new();
+        let missing_profile = missing_profile_charge_estimate_state();
+        let token = MobileConnectionAttemptTokenDto {
+            generation: 1,
+            platform_identifier: "vesc".into(),
+        };
+        let connection = MobileConnectionAttemptSnapshotDto {
+            generation: 1,
+            revision: 1,
+            token: Some(token.clone()),
+            readiness: crate::MobileConnectionReadinessDto::Verified,
+            transport: crate::MobileConnectionTransportStateDto::Connected,
+            deadline_ms: None,
+        };
+        let profile = charge_profile(MobileVerificationStatusDto::HardwareVerified);
+
+        let observed = estimator
+            .observe_session(
+                Some(connection),
+                Some(token),
+                Some(profile),
+                Some(charge_estimator_snapshot(0, PowerFlowDirection::Charging)),
+                ms(0),
+            )
+            .expect("verified session should produce an estimate");
+        assert_eq!(estimator.current_state(), observed);
+
+        assert_eq!(
+            estimator.observe_session(None, None, None, None, ms(1_000)),
+            None
+        );
+        assert_eq!(estimator.current_state(), missing_profile);
+
+        let _ = update_sag_snapshot(
+            &estimator,
+            2_000,
+            2_000,
+            2_000,
+            100_000,
+            BatteryCurrent::Zero,
+        );
+        let with_sag = update_sag_snapshot(
+            &estimator,
+            3_000,
+            3_000,
+            3_000,
+            99_000,
+            BatteryCurrent::CurrentOut { milliamps: 10_000 },
+        );
+        assert!(with_sag.voltage_sag.is_some());
+        assert_eq!(estimator.current_state().voltage_sag, with_sag.voltage_sag);
+
+        estimator.clear_voltage_sag_model();
+        assert_eq!(estimator.current_state().voltage_sag, None);
     }
 }
