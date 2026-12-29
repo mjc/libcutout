@@ -630,6 +630,7 @@ class RideDashboardView(
             snapshot = snapshot,
             nowMs = nowMs,
             isVesc = identity?.protocol == MobileProtocolFamilyDto.VESC,
+            vehicleKind = incomingVehicleKind,
             demoDropout = activeDemo?.inDropout,
             demoWarningActive = activeDemo?.frame?.warningActive == true,
         )
@@ -846,10 +847,7 @@ class RideDashboardView(
                 nowMs = nowMs,
             ),
         )
-        val footpadText = footpadSnapshot?.footpad?.let { pad ->
-            if (frame.footpadContactAvailable) TelemetryValueFormatting.footpad(ui, pad)
-            else context.getString(R.string.ride_footpad_contact_unavailable)
-        }.orEmpty()
+        val footpadText = footpadTelemetry?.let { horizonFootpadContactLabel(ridgeProjection.contactSummary) }
         val vescMotorConfiguration = value.vescMotorConfiguration.takeIf {
             displayKind in setOf(DisplayKind.VESC, DisplayKind.STANDARD_VESC) && value.session?.connection?.token != null &&
                 verified
@@ -931,7 +929,7 @@ class RideDashboardView(
                 add(RideDetailReading(ui.label("vesc.metric.motor_current"), motorCurrentText))
                 add(RideDetailReading(ui.label("vesc.metric.board_angle"), boardAngleText))
                 add(RideDetailReading(ui.label("vesc.metric.controller"), vescTemperatureText))
-                if (footpadText.isNotEmpty()) add(RideDetailReading(ui.label("footpad.title"), footpadText))
+                if (footpadText != null) add(RideDetailReading(ui.label("footpad.title"), footpadText))
             }
             if (displayKind == DisplayKind.STANDARD_VESC) {
                 add(RideDetailReading(ui.label("vesc.metric.pack_voltage"), vescVoltageText))

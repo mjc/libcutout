@@ -13,6 +13,7 @@ import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
 import uniffi.cutout_mobile_ffi.MobileRiderSafetyMetricDescriptorDto
+import uniffi.cutout_mobile_ffi.mobileRideSupportsFootpad
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.rideAngleDisplay
 import uniffi.cutout_mobile_ffi.rideCurrentDisplay
@@ -155,11 +156,12 @@ internal class VescDebugPanel(context: Context) : HorizonPageView(
         unavailableInfo.text = if (stale) staleLabel else UNAVAILABLE_MESSAGE
         unavailableInfo.setTextColor(if (stale) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK)
         unavailableInfo.visibility = if (showLive) View.GONE else View.VISIBLE
+        val showsFootpad = session?.identity?.let { mobileRideSupportsFootpad(it.vehicleKind, it.isRefloat) } == true
         rows.forEach { (key, row) ->
             row.first.visibility = if (
                 key == "session" ||
                 (snapshot != null && (key == "protocol" || key == "notifications")) ||
-                showLive
+                (showLive && (key != "footpad" || showsFootpad))
             ) View.VISIBLE else View.GONE
         }
         row("session", phase)
@@ -186,7 +188,7 @@ internal class VescDebugPanel(context: Context) : HorizonPageView(
         row("pack_voltage", snapshot.voltage?.value?.value?.let { rideVoltageDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } })
         row("battery_current", snapshot.batteryCurrent?.value?.let { TelemetryValueFormatting.current(context, it) })
         row("motor_current", snapshot.motorCurrent?.value?.value?.let { rideCurrentDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } })
-        row("footpad", snapshot.footpad?.let { TelemetryValueFormatting.footpad(ui, it) })
+        row("footpad", snapshot.footpad?.takeIf { showsFootpad }?.let { TelemetryValueFormatting.footpad(ui, it) })
     }
 
     private fun metric(key: String, value: String?, detail: String) { metricValues[key]?.text = value ?: "—"; metricDetails[key]?.text = detail }
