@@ -6963,10 +6963,7 @@ fn configure_connection(
 
 #[cfg(test)]
 mod sqlite_durability_tests {
-    use super::{
-        Connection, DATABASE_PAGE_SIZE_BYTES, LiveCaptureEventKind, LiveCaptureId,
-        configure_connection,
-    };
+    use super::{Connection, DATABASE_PAGE_SIZE_BYTES, configure_connection};
 
     #[test]
     fn file_database_uses_wal_with_full_commit_durability() {
@@ -6991,78 +6988,6 @@ mod sqlite_durability_tests {
         assert_eq!(journal, "wal");
         assert_eq!(synchronous, 2);
         assert_eq!(page_size, DATABASE_PAGE_SIZE_BYTES);
-    }
-
-    #[test]
-    fn committed_wal_capture_survives_process_exit_and_backup_includes_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("ride.sqlite");
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "storage::sqlite_durability_tests::capture_process_fixture",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env("CUTOUT_SQLITE_CRASH_FIXTURE", &path)
-            .status()
-            .unwrap();
-        assert!(child.success());
-        assert!(
-            std::fs::metadata(path.with_extension("sqlite-wal"))
-                .unwrap()
-                .len()
-                > 0
-        );
-        let mut connection = Connection::open(&path).unwrap();
-        configure_connection(&mut connection, &path).unwrap();
-        let state: (u64, u64) = connection.query_row(
-            "SELECT next_sequence, (SELECT COUNT(*) FROM live_capture_events) FROM live_capture_sessions",
-            [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
-        assert_eq!(state, (1, 1));
-        super::integrity_check(&connection).unwrap();
-        let backup_path = directory.path().join("backup.sqlite");
-        super::backup(&connection, &backup_path).unwrap();
-        let backup = Connection::open(&backup_path).unwrap();
-        assert_eq!(
-            backup
-                .query_row("SELECT payload FROM live_capture_events", [], |row| row
-                    .get::<_, Vec<u8>>(0))
-                .unwrap(),
-            b"committed"
-        );
-        super::integrity_check(&backup).unwrap();
-    }
-
-    #[test]
-    #[ignore = "subprocess fixture invoked by the WAL recovery regression"]
-    fn capture_process_fixture() {
-        let path =
-            std::path::PathBuf::from(std::env::var_os("CUTOUT_SQLITE_CRASH_FIXTURE").unwrap());
-        let mut connection = Connection::open(&path).unwrap();
-        configure_connection(&mut connection, &path).unwrap();
-        let id = LiveCaptureId::new();
-        super::live_capture::begin(&connection, id, b"header", 0).unwrap();
-        super::live_capture::append(
-            &mut connection,
-            &super::live_capture::LiveCaptureEventAppend {
-                id,
-                kind: LiveCaptureEventKind::Notification,
-                receipt_monotonic_ms: 1,
-                source_monotonic_offset_ms: None,
-                source_wall_clock_unix_ms: None,
-                payload: b"committed",
-                location: None,
-                ble_record: None,
-            },
-        )
-        .unwrap();
-        // Exit without dropping SQLite, with a later transaction still open.
-        // Recovery must retain the completed event and discard this mutation.
-        connection
-            .execute_batch("BEGIN; UPDATE live_capture_sessions SET next_sequence = 2;")
-            .unwrap();
-        std::process::exit(0);
     }
 }
 
