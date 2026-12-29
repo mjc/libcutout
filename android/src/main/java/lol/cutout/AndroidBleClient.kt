@@ -192,11 +192,9 @@ class AndroidBleClient(
     val settingsDraftOwnerId: String = UUID.randomUUID().toString()
     private val found = linkedMapOf<String, Pair<BluetoothDevice, NearbyPev>>()
     private var connection: Connection? = null
+    // Post-drain transport handoff target while an existing GATT connection drains.
     private var pendingConnectId: String? = null
-    private var pendingRetry: MobileConnectionRetryDto? = null
-    private var pendingRetryDevice: BluetoothDevice? = null
     private var cancelRetryTimer: (() -> Unit)? = null
-    private var restoreSuppressed = false
     private var selectionLoaded = false
     private var selectionLoadInFlight = false
     private var selectionRevision = 0L
@@ -266,11 +264,15 @@ class AndroidBleClient(
                 publishTimer = null
             }
             if (!hasPermissions()) connection?.fail("Bluetooth permission was revoked")
-            else if (callback != null && pendingRetry != null && isEnabled()) {
-                pendingRetryDevice?.let { armRetryTimer(it, checkNotNull(pendingRetry)) }
-            } else if (callback != null) {
-                loadSavedSelectionOnOwner()
-                tryRestoreSelectedDeviceOnOwner()
+            else if (callback != null) {
+                val link = state.linkView()
+                val retry = link.retry
+                if (retry != null && link.stage == MobileLinkStageDto.RETRYING && isEnabled()) {
+                    armRetryTimer(retry)
+                } else {
+                    loadSavedSelectionOnOwner()
+                    tryRestoreSelectedDeviceOnOwner()
+                }
             }
             if (callback != null) publish()
         }
@@ -456,8 +458,9 @@ class AndroidBleClient(
             publish()
             return@postOnOwner
         }
+        val previousRetry = state.linkView().retry
         if (!selectTarget(id)) return@postOnOwner
-        cancelPendingRetryOnOwner()
+        cancelPendingRetryOnOwner(previousRetry)
         state.setSavedLink(id)
         selectionRevision += 1
         val revision = selectionRevision
@@ -473,31 +476,37 @@ class AndroidBleClient(
                 }
             }
         }
-        pendingConnectId = id
         val existing = connection
-        if (existing == null) connectPendingOnOwner() else existing.finishTransport(failed = false)
+        if (existing == null) {
+            pendingConnectId = null
+            startTargetConnection(id, DeviceConnectionIntentDto.USE)
+        } else {
+            pendingConnectId = id
+            existing.finishTransport(failed = false)
+        }
     }
 
-    private fun selectTarget(id: String): Boolean {
-        val accepted = state.applyLinkEvent(MobileLinkEventDto.Select(id, connection == null && pendingRetry == null)).accepted
-        if (accepted) restoreSuppressed = false
-        return accepted
+    private fun selectTarget(id: String): Boolean =
+        state.applyLinkEvent(MobileLinkEventDto.Select(id)).accepted
+
+    private fun resolveBluetoothDevice(id: String): BluetoothDevice? = found[id]?.first ?: run {
+        if (!BluetoothAdapter.checkBluetoothAddress(id)) return null
+        runCatching { manager.adapter?.getRemoteDevice(id) }.getOrNull()
     }
 
     private fun connectPendingOnOwner(intent: DeviceConnectionIntentDto = DeviceConnectionIntentDto.USE) {
         if (closing) return
         val id = pendingConnectId ?: return
         pendingConnectId = null
+        startTargetConnection(id, intent)
+    }
+
+    private fun startTargetConnection(id: String, intent: DeviceConnectionIntentDto) {
+        if (closing) return
         val selected = found[id]
-        val device = selected?.first ?: run {
-            if (!BluetoothAdapter.checkBluetoothAddress(id)) {
-                rejectPendingTransport()
-                return
-            }
-            runCatching { manager.adapter?.getRemoteDevice(id) }.getOrNull() ?: run {
-                rejectPendingTransport()
-                return
-            }
+        val device = resolveBluetoothDevice(id) ?: run {
+            rejectPendingTransport()
+            return
         }
         if (!isEnabled()) { rejectPendingTransport(); return }
         stopScanOnOwner()
@@ -535,12 +544,13 @@ class AndroidBleClient(
 
     fun disconnect() = postOnOwner {
         pendingConnectId = null
-        restoreSuppressed = true
         cancelPendingRetryOnOwner()
         state.setDeviceConnectionIntent(DeviceConnectionIntentDto.USE)
         val existing = connection
-        if (existing != null) existing.finishTransport(failed = false)
-        else {
+        if (existing != null) {
+            existing.suppressRecovery()
+            existing.finishTransport(failed = false)
+        } else {
             cancelBatteryEstimatorObservationsOnOwner()
             state.disconnectConnectionAttempt()
             view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
@@ -600,7 +610,6 @@ class AndroidBleClient(
             return@postOnOwner
         }
         cancelPendingRetryOnOwner()
-        restoreSuppressed = true
         pendingConnectId = null
         stopScanOnOwner()
         state.setDeviceConnectionIntent(DeviceConnectionIntentDto.RECORD_ONLY)
@@ -629,7 +638,6 @@ class AndroidBleClient(
             main.post { completed(false) }
             return@postOnOwner
         }
-        restoreSuppressed = true
         startConnection(selected.first, token, recordOnly = true)
         main.post { completed(true) }
     }
@@ -650,7 +658,6 @@ class AndroidBleClient(
             closeWaiters += completed
             if (closing) return@post
             closing = true
-            restoreSuppressed = true
             cancelBatteryEstimatorObservationsOnOwner()
             batteryEstimatorObserverScope.cancel()
             pendingConnectId = null
@@ -705,12 +712,13 @@ class AndroidBleClient(
     /** Restore only the exact platform identifier explicitly selected by the user. The new
      * transport still passes through fresh service discovery, GATT validation, and Rust detection. */
     private fun tryRestoreSelectedDeviceOnOwner(): Boolean {
-        if (closing || closed || connection != null || pendingRetry != null || pendingConnectId != null || !isEnabled()) return false
-        val saved = state.linkView().savedIdentifier ?: return false
+        if (closing || closed || connection != null || pendingConnectId != null || !isEnabled()) return false
+        val link = state.linkView()
+        if (link.retry != null || link.stage == MobileLinkStageDto.RETRYING) return false
+        val saved = link.savedIdentifier ?: return false
         val id = state.automaticLinkTarget(listOf(saved)) ?: return false
         if (!selectTarget(id)) return false
-        pendingConnectId = id
-        connectPendingOnOwner(DeviceConnectionIntentDto.RECONNECT)
+        startTargetConnection(id, DeviceConnectionIntentDto.RECONNECT)
         return connection != null
     }
 
@@ -740,27 +748,23 @@ class AndroidBleClient(
         }
     }
 
-    private fun scheduleRustRetry(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto) {
+    private fun scheduleRustRetry(token: MobileConnectionAttemptTokenDto) {
         if (closing || closed) return
         val decision = state.requestConnectionRetry(token, now(), secureRandom.nextInt(1001).toUShort())
         when (decision) {
             is MobileConnectionRetryDecisionDto.Scheduled -> {
-                pendingRetry = decision.retry
-                pendingRetryDevice = device
-                armRetryTimer(device, decision.retry)
+                val link = state.linkView()
+                val retry = link.retry
+                if (retry != null && link.stage == MobileLinkStageDto.RETRYING) {
+                    armRetryTimer(retry)
+                }
             }
-            is MobileConnectionRetryDecisionDto.Exhausted -> {
-                pendingRetry = null
-                pendingRetryDevice = null
-                cancelRetryTimer?.invoke(); cancelRetryTimer = null
-                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), telemetry = null,
-                    vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
-            }
+            is MobileConnectionRetryDecisionDto.Exhausted,
             MobileConnectionRetryDecisionDto.Rejected -> {
-                pendingRetry = null
-                pendingRetryDevice = null
-                cancelRetryTimer?.invoke(); cancelRetryTimer = null
+                if (state.linkView().retry == null) {
+                    cancelRetryTimer?.invoke()
+                    cancelRetryTimer = null
+                }
                 view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(), telemetry = null,
                     vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
@@ -768,30 +772,48 @@ class AndroidBleClient(
         }
     }
 
-    private fun armRetryTimer(device: BluetoothDevice, retry: MobileConnectionRetryDto) {
+    private fun armRetryTimer(retry: MobileConnectionRetryDto) {
         cancelRetryTimer?.invoke()
+        cancelRetryTimer = null
+        if (closing || closed || connection != null || !hasPermissions() || !isEnabled()) return
         val remaining = retry.deadlineMs - minOf(retry.deadlineMs, now())
         cancelRetryTimer = timers.after(remaining.toLong()) {
-            if (pendingRetry?.token != retry.token || !hasPermissions() || !isEnabled() || restoreSuppressed) return@after
-            val admitted = state.admitConnectionRetry(retry.token, now())
-            if (admitted == null) {
-                if (state.connectionRetryDeadline(retry.token) != null) armRetryTimer(device, retry)
+            cancelRetryTimer = null
+            if (closing || closed || connection != null || !hasPermissions() || !isEnabled()) return@after
+            val link = state.linkView()
+            val activeRetry = link.retry ?: return@after
+            if (link.stage != MobileLinkStageDto.RETRYING || activeRetry.token != retry.token) return@after
+            val device = resolveBluetoothDevice(activeRetry.platformIdentifier)
+            if (device == null) {
+                state.cancelConnectionRetry(activeRetry.token)
+                state.applyLinkEvent(
+                    MobileLinkEventDto.Progress(state.connectionAttemptSnapshot(), MobileLinkStageDto.FAILED),
+                )
+                view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
+                    telemetry = null, vescMotorConfiguration = null, batterySetup = null,
+                    batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
+                publish()
                 return@after
             }
-            pendingRetry = null
-            pendingRetryDevice = null
-            cancelRetryTimer = null
+            val admitted = state.admitConnectionRetry(activeRetry.token, now())
+            if (admitted == null) {
+                val refreshed = state.linkView()
+                val remainingRetry = refreshed.retry
+                if (refreshed.stage == MobileLinkStageDto.RETRYING && remainingRetry?.token == retry.token) {
+                    armRetryTimer(remainingRetry)
+                }
+                return@after
+            }
             val nextToken = admitted.token ?: return@after
             stopScanOnOwner()
             startConnection(device, nextToken)
         }
     }
 
-    private fun cancelPendingRetryOnOwner() {
+    private fun cancelPendingRetryOnOwner(captured: MobileConnectionRetryDto? = null) {
         cancelRetryTimer?.invoke(); cancelRetryTimer = null
-        pendingRetry?.let { state.cancelConnectionRetry(it.token) }
-        pendingRetry = null
-        pendingRetryDevice = null
+        val retry = captured ?: state.linkView().retry
+        retry?.let { state.cancelConnectionRetry(it.token) }
     }
 
     fun submit(token: MobileConnectionAttemptTokenDto, id: MobileSettingIdDto,
@@ -1131,6 +1153,9 @@ class AndroidBleClient(
         private var retired = false
         private var ending = false
         private var draining = false
+        // Drain-time fence set when disconnect/close supersedes this specific transport handle.
+        private var recoverySuppressed = false
+        fun suppressRecovery() { recoverySuppressed = true }
         private val afterDrainCallbacks = mutableListOf<() -> Unit>()
         private val callbackOverflow = AtomicBoolean()
         private var cancelWakeup: (() -> Unit)? = null
@@ -1524,7 +1549,6 @@ class AndroidBleClient(
             cancelDeadline?.invoke()
             cancelIdentificationTimers()
             val endedAt = now()
-            val retryDevice = device
             val retryToken = token
             (context.applicationContext as CutoutApplication).rides.prepareForTransportEnd(state, token, endedAt) { result ->
                 postOnOwner {
@@ -1537,15 +1561,15 @@ class AndroidBleClient(
                     val schedule = {
                         // connect, disconnect, and close during the drain store their
                         // follow-up here. A retry must not replace that request.
-                        val replaced = pendingConnectId != null || restoreSuppressed
+                        val replaced = pendingConnectId != null || recoverySuppressed || closing
                         if (replaced) state.disconnectConnectionAttempt() else state.connectionLinkDown(retryToken)
                         retire(invalidate = false)
                         connection = null
                         view = view.copy(phase = NativePhase.IDLE, session = state.deviceSessionSnapshot(),
                             telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                             batteryEstimatorPreferences = null,
-                            settings = null, bms = null, problem = true)
-                        if (!replaced) scheduleRustRetry(retryDevice, retryToken)
+                            settings = null, bms = null, problem = !replaced)
+                        if (!replaced) scheduleRustRetry(retryToken)
                         publish()
                         connectPendingOnOwner()
                         runAfterDrainCallbacks()
@@ -1599,6 +1623,7 @@ class AndroidBleClient(
 
         fun beginShutdownDrain(afterDrain: () -> Unit): Boolean {
             if (retired) return false
+            suppressRecovery()
             finishTransport(failed = false, afterDrain = afterDrain)
             return true
         }
@@ -1662,7 +1687,7 @@ class AndroidBleClient(
             if (retired || connection !== this) return
             draining = false
             val wasVerified = state.deviceSessionSnapshot().connection.readiness == MobileConnectionReadinessDto.VERIFIED
-            val replaced = pendingConnectId != null || restoreSuppressed
+            val replaced = pendingConnectId != null || recoverySuppressed || closing
             if (failed && wasVerified && !replaced) {
                 state.connectionLinkDown(token)
                 retire(invalidate = false)
@@ -1671,7 +1696,7 @@ class AndroidBleClient(
                     telemetry = null, vescMotorConfiguration = null, batterySetup = null,
                     batteryEstimatorPreferences = null,
                     settings = null, bms = null, problem = true)
-                scheduleRustRetry(device, token)
+                scheduleRustRetry(token)
             } else {
                 if (failed && !replaced) state.connectionTransportFailed(token) else state.disconnectConnectionAttempt()
                 retire(invalidate = false)
