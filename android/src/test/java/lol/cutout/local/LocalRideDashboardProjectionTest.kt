@@ -382,6 +382,10 @@ class LocalHorizonClassificationAndInvalidationTest {
     private fun <T> privateField(target: Any, name: String): T =
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
 
+    private fun currentTrip(ride: RideDashboardView) =
+        privateField<MobileHorizonOperatingTrackerHandle>(ride, "operatingTracker")
+            .tripDistanceMm(null, 0UL, null, null, false)
+
     private fun operatingFrame(ride: RideDashboardView) =
         checkNotNull(privateField<MobileHorizonOperatingTrackerHandle>(ride, "operatingTracker").snapshot())
 
@@ -1711,7 +1715,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         // Populate trip cache on generation 1.
         ride.render(gen1.copy(telemetry = gen1Telemetry))
         layoutRide(ride)
-        assertEquals(5_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
+        assertEquals(5_000UL, currentTrip(ride))
         val speedBefore = checkNotNull(findTag(ride, "ride.hero.speed"))
 
         // Trigger signal loss (Disconnected/SignalLost) then restoration on generation 1 so restored banner becomes visible.
@@ -1729,7 +1733,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         layoutRide(ride)
         ride.render(gen1.copy(telemetry = gen1Telemetry))
         layoutRide(ride)
-        assertTrue(privateField(ride, "restoredBannerVisible"))
+        assertTrue(operatingFrame(ride).projection.restoredUntilMs != null)
         assertEquals("Signal restored", (findTag(ride, "ride.hero.context") as? TextView)?.text?.toString())
 
         // Switch to generation 2 on the same platform identifier without trip distance.
@@ -1754,8 +1758,8 @@ class LocalHorizonClassificationAndInvalidationTest {
         )
         layoutRide(ride)
 
-        assertNull(privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
-        assertFalse(privateField(ride, "restoredBannerVisible"))
+        assertNull(currentTrip(ride))
+        assertFalse(operatingFrame(ride).projection.restoredUntilMs != null)
         val speedAfter = checkNotNull(findTag(ride, "ride.hero.speed"))
         assertNotSame(speedBefore, speedAfter)
         val tripText = (findTag(ride, "ride.horizon.metric.trip") as? TextView)?.text?.toString()
@@ -1814,7 +1818,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         val unknownLayout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
         assertEquals(1UL, unknownLayout?.connectionGeneration)
         assertEquals(MobileHorizonRideModeDto.UNAVAILABLE, unknownLayout?.mode)
-        assertEquals(2_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
+        assertEquals(2_000UL, currentTrip(ride))
         assertNotNull(findTag(ride, "ride.hero.speed"))
         assertNotNull(findTag(ride, "ride.readings.open"))
 
@@ -1843,7 +1847,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertTrue(scooterLayout?.powerAvailable == true)
         assertNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
         assertNull(privateField<View?>(ride, "horizonHeadroomView"))
-        assertEquals(2_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
+        assertEquals(2_000UL, currentTrip(ride))
         assertNull(operatingFrame(ride).input.powerMilliwatts)
         assertTrue(operatingFrame(ride).projection.usesChargeHero == true)
         assertEquals(

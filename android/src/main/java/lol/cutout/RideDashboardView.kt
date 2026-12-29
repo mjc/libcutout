@@ -32,7 +32,6 @@ import uniffi.cutout_mobile_ffi.MobileChargeEstimateStateDto
 import uniffi.cutout_mobile_ffi.MobileChargeEstimatePhaseDto
 import uniffi.cutout_mobile_ffi.MobileChargeEstimateUnavailableReasonDto
 import uniffi.cutout_mobile_ffi.MobileChargeModeDto
-import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDurationDto
 import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
@@ -171,11 +170,6 @@ class RideDashboardView(
     private var sessionStateRequested = false
     private var efficiencyTracker: MobileRideEfficiencyTrackerHandle? = null
     private var demoEfficiencyTracker: MobileRideEfficiencyTrackerHandle? = null
-    private var trackedAttemptToken: MobileConnectionAttemptTokenDto? = null
-    private var trackedResolvedVehicleKind: MobileVehicleKindDto? = null
-    private var lastObservedSnapshot: MobileTelemetrySnapshotDto? = null
-    private var lastObservedAtMs: ULong? = null
-    private var lastBatteryPackRevision: ULong? = null
 
     private var displayPreferences: MobileRideDisplayPreferencesDto =
         mobileDefaultRideDisplayPreferences(MobileVehicleKindDto.ELECTRIC_UNICYCLE)
@@ -240,7 +234,6 @@ class RideDashboardView(
     private var lastSceneInk: Int? = null
     private var lastSceneLogoColor: Int? = null
     private var horizonMoreReadingsExpanded = false
-    private var lastKnownHorizonTripMm: ULong? = null
     private var speedView: TextView? = null
     private var horizonSpeedStackView: View? = null
     private var horizonUnitView: TextView? = null
@@ -249,7 +242,7 @@ class RideDashboardView(
     private var horizonStandardSummaryRow: View? = null
     private var operatingTracker: MobileHorizonOperatingTrackerHandle? = null
     private val restoredBannerHideRunnable = Runnable {
-        latestPresentation?.let { render(it, latestChargeEstimate) }
+        demoState?.let { renderDemo(it) } ?: latestPresentation?.let { render(it, latestChargeEstimate) }
     }
     private var phoneSpeedReadback: MobilePhoneLocationReadbackDto? = null
     private var recordingSnapshot: MobileRideMapCoreSnapshotDto? = null
@@ -293,9 +286,6 @@ class RideDashboardView(
     private fun closeTracker() {
         cockpitTracker?.close()
         cockpitTracker = null
-        trackedAttemptToken = null
-        lastObservedSnapshot = null
-        lastObservedAtMs = null
         efficiencyTracker?.close()
         efficiencyTracker = null
         operatingTracker?.close()
@@ -429,7 +419,7 @@ class RideDashboardView(
         if (previousDemo == null || previousDemo.profile != state.profile || demoEfficiencyTracker == null) {
             displayStore.select("", resolveHorizonVehicleKind(state.presentation.session?.identity) ?: MobileVehicleKindDto.UNKNOWN, false)
             publishDisplay()
-            lastKnownHorizonTripMm = null
+            closeTracker()
             closeDemoEfficiencyTracker()
             demoEfficiencyTracker = MobileRideEfficiencyTrackerHandle()
         }
@@ -443,7 +433,7 @@ class RideDashboardView(
         vehicleNickname: String? = latestVehicleNickname,
     ) {
         if (demoState != null) {
-            lastKnownHorizonTripMm = null
+            closeTracker()
             closeDemoEfficiencyTracker()
         }
         demoState = null
@@ -469,73 +459,20 @@ class RideDashboardView(
         val verified = rideLink.verified
         active = rideLink.transportActive
 
-        if (activeDemo == null && value.sessionBacked) {
-            cockpitTracker?.reset()
+        val vehicle = identity?.rideVehicle
+        val incomingVehicleKind = vehicle?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
+        val liveAttempt = activeDemo == null && active && token != null && !detachedAfterAttach
+        if (!liveAttempt || value.sessionBacked) {
             cockpitTracker?.close()
             cockpitTracker = null
         }
-
-        val tracker: MobileRideCockpitTracker? = if (activeDemo != null || !active || token == null) {
-            cancelStalenessRefresh()
-            if (activeDemo == null) {
-                lastKnownHorizonTripMm = null
-            }
-            if (trackedAttemptToken != null) {
-                cockpitTracker?.reset()
-                efficiencyTracker?.reset()
-                trackedAttemptToken = null
-                trackedResolvedVehicleKind = null
-                lastObservedSnapshot = null
-                lastObservedAtMs = null
-                lastBatteryPackRevision = null
-            }
-            if (activeDemo != null) {
-                closeTracker()
-            }
-            null
-        } else {
-            val activeTracker = if (value.sessionBacked) {
-                null
-            } else if (detachedAfterAttach) {
-                cockpitTracker
-            } else {
-                requireTracker()
-            }
-            if (!detachedAfterAttach && efficiencyTracker == null) {
-                efficiencyTracker = MobileRideEfficiencyTrackerHandle()
-            }
-            if (trackedAttemptToken != token) {
-                cancelStalenessRefresh()
-                activeTracker?.reset()
-                efficiencyTracker?.reset()
-                removeCallbacks(restoredBannerHideRunnable)
-                trackedAttemptToken = token
-                lastObservedSnapshot = null
-                lastObservedAtMs = null
-                lastBatteryPackRevision = null
-                lastKnownHorizonTripMm = null
-            }
-            activeTracker
+        val tracker = if (liveAttempt && !value.sessionBacked) requireTracker() else null
+        if (!liveAttempt) {
+            efficiencyTracker?.close()
+            efficiencyTracker = null
+        } else if (efficiencyTracker == null) {
+            efficiencyTracker = MobileRideEfficiencyTrackerHandle()
         }
-
-        val vehicle = identity?.rideVehicle
-        val incomingVehicleKind = vehicle?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
-        if (trackedAttemptToken == token && trackedResolvedVehicleKind != null &&
-            trackedResolvedVehicleKind != incomingVehicleKind
-        ) {
-            tracker?.reset()
-            efficiencyTracker?.reset()
-            lastObservedSnapshot = null
-            lastObservedAtMs = null
-            removeCallbacks(restoredBannerHideRunnable)
-        }
-        trackedResolvedVehicleKind = incomingVehicleKind.takeIf { trackedAttemptToken == token && token != null }
-
-        val batteryPackRevision = value.batterySetup?.packRevision
-        if (batteryPackRevision != null && batteryPackRevision != lastBatteryPackRevision) {
-            efficiencyTracker?.reset()
-        }
-        if (batteryPackRevision != null) lastBatteryPackRevision = batteryPackRevision
 
         resolvedVehicleKind = MobileVehicleKindDto.UNKNOWN
         horizonRideMode = MobileHorizonRideModeDto.UNAVAILABLE
@@ -588,19 +525,8 @@ class RideDashboardView(
             sessionPeaks = activeDemo.sessionPeaks
             headroomStale = activeDemo.inDropout || (displayKind != DisplayKind.UNKNOWN && traceProjection.isStale)
         } else {
-            if (verified &&
-                snapshot != null &&
-                liveTelemetryFresh &&
-                !detachedAfterAttach &&
-                active &&
-                token != null
-            ) {
-                val observedAt = snapshot.atMs?.milliseconds ?: nowMs
-                if (snapshot != lastObservedSnapshot || observedAt != lastObservedAtMs) {
-                    tracker?.observeSnapshot(snapshot, observedAt)
-                    lastObservedSnapshot = snapshot
-                    lastObservedAtMs = observedAt
-                }
+            if (token != null) {
+                tracker?.observeScoped(token, incomingVehicleKind, snapshot.takeIf { liveTelemetryFresh }, nowMs)
             }
             if (value.sessionBacked) {
                 val sessionHandle = resolveSessionState()
@@ -630,17 +556,19 @@ class RideDashboardView(
         val footpadSnapshot = flowSnapshot.takeIf { activeDemo?.inDropout != true }
         val powerInput = frame.powerInput
         val efficiencyTrackerForFrame = if (activeDemo != null) demoEfficiencyTracker else efficiencyTracker
-        val canObserve = activeDemo != null ||
-            (active && token != null && verified && !detachedAfterAttach)
-        val powerFlow = if (canObserve && liveSnapshot != null && efficiencyTrackerForFrame != null) {
+        val canObserve = activeDemo != null || (liveAttempt && verified)
+        val scope = efficiencyTrackerForFrame?.prepareScope(
+            MobileRideEfficiencyScopeDto(
+                attempt = token,
+                vehicleKind = incomingVehicleKind,
+                packRevision = value.batterySetup?.packRevision,
+                vescApplication = identity?.takeIf { it.protocol == MobileProtocolFamilyDto.VESC }?.vescApplication,
+            ),
+        )
+        val powerFlow = if (canObserve && liveSnapshot != null && efficiencyTrackerForFrame != null && scope != null) {
             efficiencyTrackerForFrame.observeHorizon(
                 powerInput,
-                MobileRideEfficiencyScopeDto(
-                    attempt = token,
-                    vehicleKind = incomingVehicleKind,
-                    packRevision = batteryPackRevision ?: lastBatteryPackRevision,
-                    vescApplication = identity?.takeIf { it.protocol == MobileProtocolFamilyDto.VESC }?.vescApplication,
-                ),
+                scope,
                 liveSnapshot.chargeMode?.value,
                 batterySample?.percent,
                 liveSnapshot.packCapacityWh,
@@ -731,7 +659,6 @@ class RideDashboardView(
                 verified &&
                 identity?.classificationRequirement == MobileVehicleClassificationRequirementDto.RESOLVED &&
                 sessionGeneration != null &&
-                (activeDemo != null || trackedAttemptToken == token) &&
                 rideLayout.connectionGeneration == sessionGeneration
         val contextVehicleKind = identity?.vehicleKind.takeIf { contextSessionIsCurrent }
 
@@ -1004,6 +931,7 @@ class RideDashboardView(
         }
 
         updateSurface(
+            presentation = value,
             palette = palette,
             snapshot = liveSnapshot,
             ridgeProjection = ridgeProjection,
@@ -2049,6 +1977,7 @@ class RideDashboardView(
             ?: context.getString(R.string.unavailable)
 
     private fun updateSurface(
+        presentation: BlePresentation,
         palette: RideCockpitPalette,
         snapshot: MobileTelemetrySnapshotDto?,
         ridgeProjection: MobileHorizonFootpadRidgeDto,
@@ -2096,7 +2025,7 @@ class RideDashboardView(
         updateDemoControls()
 
         val isBalanceMode = horizonRideLayoutProjection?.allowsHeadroomWarnings == true
-        val condition = latestPresentation.rideLink(demoState?.inDropout, !telemetryFresh, latestPresentation?.telemetry).condition
+        val condition = presentation.rideLink(demoState?.inDropout, !telemetryFresh, presentation.telemetry).condition
         val batteryPercent = batterySample?.percent?.toInt()
         val tracker = operatingTracker ?: MobileHorizonOperatingTrackerHandle().also { operatingTracker = it }
         val nowMs = frame.powerInput.nowMs
@@ -2105,14 +2034,14 @@ class RideDashboardView(
                 condition, resolvedVehicleKind, displayKind, frame.powerInput,
                 snapshot?.chargeMode?.value, batterySample?.percent, ridgeProjection,
             ),
-            attempt = latestPresentation?.session?.connection?.token,
+            attempt = presentation.session?.connection?.token,
             nowMs = nowMs,
         )
         val opProjection = operating.projection
         val restoreUntil = opProjection.restoredUntilMs
         val restoredBannerVisible = restoreUntil != null
         removeCallbacks(restoredBannerHideRunnable)
-        if (restoreUntil != null) {
+        if (restoreUntil != null && demoState == null) {
             postDelayed(restoredBannerHideRunnable, (restoreUntil - nowMs).toLong())
         }
 
@@ -2301,13 +2230,13 @@ class RideDashboardView(
         telemetryFresh: Boolean,
     ): String {
         val recorded = recordingForThisVehicle()
-            ?.takeIf { it.summary.pointCount > 0UL }
-            ?.liveActivityStatistics?.distanceMillimetres
-        val distance = recorded ?: activeDemo?.frame?.tripDistanceMm
-            ?: snapshot?.tripDistance?.value?.value?.takeIf { telemetryFresh }
-            ?: lastKnownHorizonTripMm
-            ?: return context.getString(R.string.unavailable)
-        lastKnownHorizonTripMm = distance
+        val distance = operatingTracker?.tripDistanceMm(
+            recorded?.liveActivityStatistics?.distanceMillimetres,
+            recorded?.summary?.pointCount ?: 0UL,
+            activeDemo?.frame?.tripDistanceMm,
+            snapshot?.tripDistance?.value?.value,
+            telemetryFresh,
+        ) ?: return context.getString(R.string.unavailable)
         return RideMetricFormatting.rideDistance(context, distance, displayPreferences.useMetricUnits)
     }
 

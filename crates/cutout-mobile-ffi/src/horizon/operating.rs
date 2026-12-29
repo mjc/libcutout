@@ -63,6 +63,7 @@ struct OperatingSession {
     tracker: HorizonOperatingTracker,
     attempt: Option<MobileConnectionAttemptTokenDto>,
     frame: Option<MobileRideOperatingFrameDto>,
+    trip_mm: Option<u64>,
 }
 
 impl OperatingSession {
@@ -156,6 +157,28 @@ impl MobileHorizonOperatingTrackerHandle {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .observe(input, attempt, now_ms)
+    }
+
+    /// Recorded distance wins over the board. A demo never borrows a live recording.
+    /// Brief gaps keep this attempt's last known trip, including across classification.
+    #[must_use]
+    pub fn trip_distance_mm(
+        &self,
+        recorded_mm: Option<u64>,
+        recorded_points: u64,
+        demo_mm: Option<u64>,
+        board_mm: Option<u64>,
+        telemetry_fresh: bool,
+    ) -> Option<u64> {
+        let mut session = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        session.trip_mm = demo_mm
+            .or(recorded_mm.filter(|_| recorded_points > 0))
+            .or(board_mm.filter(|_| telemetry_fresh))
+            .or(session.trip_mm);
+        session.trip_mm
     }
 
     #[must_use]

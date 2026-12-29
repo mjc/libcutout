@@ -263,6 +263,15 @@ struct ScopedRideEfficiencyTracker {
     tracker: RideEfficiencyTracker,
 }
 
+impl ScopedRideEfficiencyTracker {
+    fn select(&mut self, scope: &MobileRideEfficiencyScopeDto) {
+        if self.scope.as_ref() != Some(scope) {
+            self.tracker.reset();
+            self.scope = Some(scope.clone());
+        }
+    }
+}
+
 #[derive(Debug, Default, uniffi::Object)]
 pub struct MobileRideEfficiencyTrackerHandle {
     inner: Mutex<ScopedRideEfficiencyTracker>,
@@ -274,6 +283,27 @@ impl MobileRideEfficiencyTrackerHandle {
     #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// Apply a partial session update before rendering, even without live telemetry.
+    /// A missing battery setup retains only the current connection's known revision.
+    #[must_use]
+    pub fn prepare_scope(
+        &self,
+        mut scope: MobileRideEfficiencyScopeDto,
+    ) -> MobileRideEfficiencyScopeDto {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if scope.pack_revision.is_none()
+            && let Some(last) = &inner.scope
+            && last.attempt == scope.attempt
+        {
+            scope.pack_revision = last.pack_revision;
+        }
+        inner.select(&scope);
+        scope
     }
 
     /// Project the rail and admit at most one measured interval for both native clients.
@@ -295,10 +325,7 @@ impl MobileRideEfficiencyTrackerHandle {
             VehicleKind::from(scope.vehicle_kind),
             is_balance_package(scope.vesc_application),
         );
-        if inner.scope.as_ref() != Some(&scope) {
-            inner.tracker.reset();
-            inner.scope = Some(scope);
-        }
+        inner.select(&scope);
         if horizon_ride_mode(resolved_kind) == HorizonRideMode::Unavailable {
             inner.tracker.reset();
             drop(inner);
@@ -3041,6 +3068,39 @@ mod tests {
             is_refloat_package: false,
             footpad_active: false,
         }
+    }
+
+    #[test]
+    fn partial_ride_updates_preserve_pack_and_distance_only_for_the_same_attempt() {
+        let tracker = MobileHorizonOperatingTrackerHandle::new();
+        let efficiency = MobileRideEfficiencyTrackerHandle::new();
+        let kind = MobileVehicleKindDto::Onewheel;
+        let first = efficiency.prepare_scope(efficiency_scope(1, kind, Some(7)));
+        tracker.observe(operating_input(kind), first.attempt, 10);
+        assert_eq!(
+            tracker.trip_distance_mm(Some(80), 0, None, Some(50), true),
+            Some(50)
+        );
+        assert_eq!(
+            tracker.trip_distance_mm(Some(80), 3, None, Some(60), true),
+            Some(80)
+        );
+        let second =
+            efficiency.prepare_scope(efficiency_scope(1, MobileVehicleKindDto::Scooter, None));
+        assert_eq!(second.pack_revision, Some(7));
+        tracker.observe(operating_input(second.vehicle_kind), second.attempt, 20);
+        assert_eq!(
+            tracker.trip_distance_mm(None, 0, None, Some(90), false),
+            Some(80)
+        );
+        let replacement = efficiency.prepare_scope(efficiency_scope(2, kind, None));
+        assert_eq!(replacement.pack_revision, None);
+        tracker.observe(operating_input(kind), replacement.attempt, 30);
+        assert_eq!(tracker.trip_distance_mm(None, 0, None, None, false), None);
+        assert_eq!(
+            tracker.trip_distance_mm(Some(80), 3, Some(20), None, true),
+            Some(20)
+        );
     }
 
     #[test]

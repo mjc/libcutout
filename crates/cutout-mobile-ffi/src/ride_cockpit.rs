@@ -511,6 +511,8 @@ pub fn mobile_all_ride_telemetry_tiles() -> Vec<MobileRideTelemetryTileKindDto> 
 
 #[derive(Debug, Default)]
 struct RideCockpitTrackerState {
+    scope: Option<(crate::MobileConnectionAttemptTokenDto, MobileVehicleKindDto)>,
+    last_sample: Option<(TelemetrySnapshot, u64)>,
     headroom_trace: HeadroomTraceBuffer,
     session_peaks: RideSessionPeaksTracker,
     latest_pwm_at_ms: Option<u64>,
@@ -585,9 +587,38 @@ impl MobileRideCockpitTracker {
     /// Clears retained rolling trace samples, session peaks, and the PWM freshness watermark.
     pub fn reset(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.headroom_trace.clear();
-        state.session_peaks.reset();
-        state.latest_pwm_at_ms = None;
+        *state = RideCockpitTrackerState::default();
+    }
+
+    /// Fallback for feeds without a session-owned cockpit. Re-rendering the same
+    /// sample cannot advance the trace, and an attempt or vehicle change clears it.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI records are passed by value"
+    )]
+    pub fn observe_scoped(
+        &self,
+        attempt: crate::MobileConnectionAttemptTokenDto,
+        vehicle_kind: MobileVehicleKindDto,
+        snapshot: Option<MobileTelemetrySnapshotDto>,
+        now_ms: u64,
+    ) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let scope = Some((attempt, vehicle_kind));
+        if state.scope != scope {
+            *state = RideCockpitTrackerState {
+                scope,
+                ..Default::default()
+            };
+        }
+        if let Some(snapshot) = snapshot {
+            let at = snapshot.at_ms.map_or(now_ms, |v| v.milliseconds);
+            let sample = core_snapshot_for_cockpit(&snapshot);
+            if state.last_sample != Some((sample, at)) {
+                state.observe(&sample, MonotonicTimestamp::from_milliseconds(at));
+                state.last_sample = Some((sample, at));
+            }
+        }
     }
 
     /// Observes one mobile telemetry snapshot at the given monotonic timestamp.
@@ -1190,6 +1221,25 @@ mod tests {
         let waiting =
             mobile_ride_frame(None, 101, true, MobileVehicleKindDto::Onewheel, None, true);
         assert!(!waiting.live && !waiting.stale && !waiting.warning_active);
+    }
+
+    #[test]
+    fn fallback_cockpit_replaces_samples_with_its_attempt_or_vehicle() {
+        let tracker = MobileRideCockpitTracker::new();
+        let token = |generation| crate::MobileConnectionAttemptTokenDto {
+            generation,
+            platform_identifier: "same-board".to_owned(),
+        };
+        let has_sample = || tracker.state.lock().unwrap().last_sample.is_some();
+        let kind = MobileVehicleKindDto::Onewheel;
+        tracker.observe_scoped(token(1), kind, Some(empty_snapshot()), 100);
+        tracker.observe_scoped(token(1), kind, None, 200);
+        assert!(has_sample());
+        tracker.observe_scoped(token(2), kind, None, 300);
+        assert!(!has_sample());
+        tracker.observe_scoped(token(2), kind, Some(empty_snapshot()), 400);
+        tracker.observe_scoped(token(2), MobileVehicleKindDto::Scooter, None, 500);
+        assert!(!has_sample());
     }
 
     #[test]
