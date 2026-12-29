@@ -89,6 +89,7 @@ import uniffi.cutout_mobile_ffi.VoltageReading
 import uniffi.cutout_mobile_ffi.mobileBuildRideDetailTimeline
 import uniffi.cutout_mobile_ffi.mobileDiscoveryCandidateFromAdvertisement
 import uniffi.cutout_mobile_ffi.mobileRideMapLimits
+import uniffi.cutout_mobile_ffi.mobileRideReplayBounds
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)

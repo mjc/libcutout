@@ -14,9 +14,11 @@ import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDetectionActionDto
 import uniffi.cutout_mobile_ffi.MobileDetectionEventDto
 import uniffi.cutout_mobile_ffi.MobileDisconnectActionDto
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileProtocolProbeActionDto
 import uniffi.cutout_mobile_ffi.MobileProtocolProbeEventDto
 import uniffi.cutout_mobile_ffi.MobileTransportWriteLimitDto
+import uniffi.cutout_mobile_ffi.vescIdentificationRequests
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = LocalTestApplication::class)
@@ -77,7 +79,27 @@ class ConnectionAttemptDetectionContractTest {
             )
             assertTrue(reprobe is MobileProtocolProbeActionDto.SendVescIdentification)
             reprobe as MobileProtocolProbeActionDto.SendVescIdentification
-            assertEquals(4, reprobe.requests.size)
+            val expectedRequests = vescIdentificationRequests(
+                MobileMonotonicMillisDto(2_100UL),
+                MobileTransportWriteLimitDto(20U),
+            )
+            assertTrue(expectedRequests.isNotEmpty())
+            assertEquals(expectedRequests.size, reprobe.requests.size)
+            expectedRequests.zip(reprobe.requests).forEach { (expected, actual) ->
+                assertEquals(expected.kind, actual.kind)
+                org.junit.Assert.assertArrayEquals(expected.channel, actual.channel)
+                org.junit.Assert.assertArrayEquals(expected.bytes, actual.bytes)
+                assertEquals(expected.writeMode, actual.writeMode)
+                assertEquals(expected.operationId, actual.operationId)
+                assertEquals(expected.applicationQuery, actual.applicationQuery)
+                assertEquals(expected.phoneDrive, actual.phoneDrive)
+                assertEquals(expected.ingest, actual.ingest)
+                assertEquals(expected.faultHistoryReadback, actual.faultHistoryReadback)
+                assertEquals(expected.bmsSnapshot, actual.bmsSnapshot)
+                assertEquals(expected.rawTelemetry, actual.rawTelemetry)
+                assertEquals(expected.vescRealtimeTelemetry, actual.vescRealtimeTelemetry)
+                assertEquals(expected.veteranProtocolModelId, actual.veteranProtocolModelId)
+            }
             assertEquals(2_000UL, reprobe.recheckAfterMs)
 
             val clamped = state.nextProtocolProbeAction(

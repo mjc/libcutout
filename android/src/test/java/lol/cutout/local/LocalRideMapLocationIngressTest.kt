@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicReference
 class LocalRideMapLocationIngressTest {
     @Test
     fun callbackAdmittedBeforeStopAndRestartKeepsItsOriginalRecordingIdentity() {
-        val core = MobileRideMapCore.new()
+        val core = MobileRideMapCore()
         try {
             val started = core.startGpsOnly(1_000uL)
             val callback = core.admitLocationCallback(2_000uL, 1_700_000_002_000uL, listOf(sample(1)))
@@ -44,11 +44,11 @@ class LocalRideMapLocationIngressTest {
 
     @Test
     fun fullLocationQueueBackpressuresTheNextAdmissionWithoutDroppingSamples() {
-        val core = MobileRideMapCore.new()
+        val core = MobileRideMapCore()
         try {
             core.startGpsOnly(1_000uL)
             val callbacks = (0 until 64).map { index ->
-                core.admitLocationCallback(2_000uL + index * 1_000uL, 1_700_000_002_000uL + index * 1_000uL, listOf(sample(index)))
+                core.admitLocationCallback(2_000uL + index.toULong() * 1_000uL, 1_700_000_002_000uL + index.toULong() * 1_000uL, listOf(sample(index)))
             }
             val started = CountDownLatch(1)
             val admitted = CountDownLatch(1)
@@ -74,7 +74,7 @@ class LocalRideMapLocationIngressTest {
 
     @Test
     fun staleLocationDemandReceiptIsRejectedAfterNewerEnvironment() {
-        val core = MobileRideMapCore.new()
+        val core = MobileRideMapCore()
         try {
             val controller = core.newLocationDemandController()
             val earlier = controller.observeEnvironment(

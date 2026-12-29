@@ -41,6 +41,7 @@ import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
 import uniffi.cutout_mobile_ffi.MobileRideSpeedEvidenceDto
 import uniffi.cutout_mobile_ffi.mobileClassifyRideMeasurementQuality
 import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
+import uniffi.cutout_mobile_ffi.mobileRideReplayBounds
 import uniffi.cutout_mobile_ffi.mobileSpeedEvidenceIsSpikeWarning
 import uniffi.cutout_mobile_ffi.rideAccelGDisplay
 import uniffi.cutout_mobile_ffi.rideAngleDisplay

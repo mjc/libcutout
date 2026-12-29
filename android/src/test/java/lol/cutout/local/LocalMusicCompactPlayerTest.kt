@@ -1,7 +1,7 @@
 package lol.cutout.local
 
 import android.content.Context
-import java.io.File
+import android.database.sqlite.SQLiteDatabase
 import android.view.View
 import lol.cutout.AndroidMusicClient
 import lol.cutout.AndroidMusicPresentation
@@ -37,7 +37,31 @@ import uniffi.cutout_mobile_ffi.openRideDatabase
 class LocalMusicCompactPlayerTest : MusicCompactPlayerTest() {
     @Test
     fun rustHistoryPolicyOwnerSupersedesOldRequestAndSurvivesReopen() {
-        val file = File.createTempFile("music-history-policy-", ".sqlite")
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<CutoutApplication>()
+        val file = context.getDatabasePath("ride.sqlite")
+        file.parentFile?.mkdirs()
+        openRideDatabase(file.absolutePath).use { db ->
+            MobileMusicHistoryPolicyOwner(db, null)
+            db.shutdown()
+        }
+        val flags = SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
+        val previous: Pair<String?, Long> = SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { sqlDb ->
+            val current = sqlDb.rawQuery(
+                "SELECT default_music_history_policy, default_music_history_policy_revision FROM app_preferences WHERE id = 1",
+                null,
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val policy = if (cursor.isNull(0)) null else cursor.getString(0)
+                    policy to cursor.getLong(1)
+                } else {
+                    null to 0L
+                }
+            }
+            sqlDb.execSQL(
+                "UPDATE app_preferences SET default_music_history_policy = NULL, default_music_history_policy_revision = 0 WHERE id = 1",
+            )
+            current
+        }
         try {
             openRideDatabase(file.absolutePath).use { database ->
                 val owner = MobileMusicHistoryPolicyOwner(database, "opaque_item")
@@ -60,7 +84,15 @@ class LocalMusicCompactPlayerTest : MusicCompactPlayerTest() {
                     MobileMusicHistoryPolicyOwner(database, null).snapshot().policy)
             }
         } finally {
-            file.delete()
+            openRideDatabase(file.absolutePath).use { it.shutdown() }
+            SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { sqlDb ->
+                sqlDb.execSQL(
+                    "INSERT INTO app_preferences (id, default_music_history_policy, default_music_history_policy_revision) VALUES (1, ?, ?) " +
+                        "ON CONFLICT(id) DO UPDATE SET default_music_history_policy = excluded.default_music_history_policy, " +
+                        "default_music_history_policy_revision = excluded.default_music_history_policy_revision",
+                    arrayOf<Any?>(previous.first, previous.second),
+                )
+            }
         }
     }
 

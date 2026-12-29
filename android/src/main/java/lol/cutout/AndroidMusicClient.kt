@@ -143,7 +143,7 @@ class AndroidMusicClient(
     )
     private var selectedProvider = initialPreferences.provider
     @Volatile private var historyPolicyOwner: MobileMusicHistoryPolicyOwner? = null
-    @Volatile private var latestHistoryPolicyRequestId = 0L
+    @Volatile private var latestHistoryPolicyRequestId = 0uL
     private var spotifyHistoryReadbackRevision = 0L
     @Volatile var latestPresentation = AndroidMusicPresentation(
         selectedProvider = selectedProvider,

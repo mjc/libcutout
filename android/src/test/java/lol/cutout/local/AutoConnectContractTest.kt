@@ -1,6 +1,9 @@
 package lol.cutout.local
 
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import lol.cutout.CutoutApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -23,19 +26,40 @@ import uniffi.cutout_mobile_ffi.openRideDatabase
 @Config(sdk = [35], application = LocalTestApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AutoConnectContractTest {
-    private fun withTempDbPath(label: String, block: (File) -> Unit) {
-        val file = File.createTempFile("cutout-auto-connect-$label-", ".sqlite")
+    private fun withResetAutoConnectDb(block: (File) -> Unit) {
+        val context = ApplicationProvider.getApplicationContext<CutoutApplication>()
+        val file = context.getDatabasePath("ride.sqlite")
+        file.parentFile?.mkdirs()
+        openRideDatabase(file.absolutePath).use { db ->
+            db.autoConnectEnabled()
+            db.shutdown()
+        }
+        val flags = SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
+        val previous: Int? = SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { sqlDb ->
+            val current = sqlDb.rawQuery("SELECT auto_connect_enabled FROM app_preferences WHERE id = 1", null).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getInt(0) else null
+            }
+            sqlDb.execSQL("UPDATE app_preferences SET auto_connect_enabled = NULL WHERE id = 1")
+            current
+        }
         try {
             block(file)
         } finally {
-            file.delete()
+            openRideDatabase(file.absolutePath).use { it.shutdown() }
+            SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { sqlDb ->
+                sqlDb.execSQL(
+                    "INSERT INTO app_preferences (id, auto_connect_enabled) VALUES (1, ?) " +
+                        "ON CONFLICT(id) DO UPDATE SET auto_connect_enabled = excluded.auto_connect_enabled",
+                    arrayOf<Any?>(previous),
+                )
+            }
         }
     }
 
     @Test
     fun defaultIsTrueAndPersistsAcrossReopen() {
         assertTrue(mobileDefaultAutoConnectEnabled())
-        withTempDbPath("persist") { file ->
+        withResetAutoConnectDb { file ->
             openRideDatabase(file.absolutePath).use { db ->
                 assertTrue(db.autoConnectEnabled())
                 assertEquals(
@@ -56,7 +80,7 @@ class AutoConnectContractTest {
 
     @Test
     fun legacyImportNeverOverwritesExistingFalse() {
-        withTempDbPath("legacy") { file ->
+        withResetAutoConnectDb { file ->
             openRideDatabase(file.absolutePath).use { db ->
                 assertEquals(
                     MobileAutoConnectPreferenceDto(enabled = false, migratedLegacy = true),
