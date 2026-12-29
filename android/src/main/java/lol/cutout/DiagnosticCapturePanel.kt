@@ -63,8 +63,8 @@ import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
 import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
-import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
+import uniffi.cutout_mobile_ffi.MobileRideLinkProgressDto
 import uniffi.cutout_mobile_ffi.captureBatchAdmission
 import uniffi.cutout_mobile_ffi.captureHistorySendBadge
 import uniffi.cutout_mobile_ffi.captureHistoryPresentationState
@@ -1681,12 +1681,7 @@ class DiagnosticCapturePanel(
     ): Boolean {
         if (!captureState.ready || !lifecycle.canStart) return false
         val connectedId = connectedCapturePlatformIdentifier()
-        val stage = bleState.link?.stage
-        val connectionInProgress = stage == MobileLinkStageDto.IDENTIFIED ||
-            stage == MobileLinkStageDto.CONNECTING ||
-            stage == MobileLinkStageDto.DISCOVERING ||
-            stage == MobileLinkStageDto.SUBSCRIBING ||
-            stage == MobileLinkStageDto.RETRYING
+        val connectionInProgress = bleState.rideLink().progress != MobileRideLinkProgressDto.IDLE
         return when {
             connectedId != null -> platformId == null || platformId == connectedId
             !connectionInProgress -> true
