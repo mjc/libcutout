@@ -196,6 +196,27 @@ pub fn mobile_ride_shows_footpad_stop(
     )
 }
 
+/// Shared telemetry staleness window in monotonic milliseconds.
+///
+/// Backed by [`cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS`]. An observation is fresh
+/// while `now_ms.saturating_sub(observed_at_ms) <= window` and stale strictly after (`>`).
+#[must_use]
+#[uniffi::export]
+pub fn mobile_ride_telemetry_stale_after_ms() -> u64 {
+    cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS
+}
+
+/// Returns `true` only when `observed_at_ms` is not in the future and is strictly older than
+/// [`mobile_ride_telemetry_stale_after_ms`], matching [`cutout_ride_maps::telemetry_freshness`].
+#[must_use]
+#[uniffi::export]
+pub fn mobile_ride_telemetry_is_stale(observed_at_ms: u64, now_ms: u64) -> bool {
+    cutout_ride_maps::telemetry_freshness(
+        Some(cutout_ride_maps::MonotonicMilliseconds::new(observed_at_ms)),
+        cutout_ride_maps::MonotonicMilliseconds::new(now_ms),
+    ) == cutout_ride_maps::TelemetryFreshness::Stale
+}
+
 /// Configurable primary Ride instrument presentation.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
 pub enum MobileRideFaceStyleDto {
@@ -1912,5 +1933,38 @@ mod tests {
 
         db.shutdown().unwrap();
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn mobile_ride_telemetry_staleness_matches_session_snapshot_and_boundary() {
+        let stale_after_ms = mobile_ride_telemetry_stale_after_ms();
+        assert_eq!(
+            stale_after_ms,
+            cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS
+        );
+        assert_eq!(
+            stale_after_ms,
+            crate::CutoutSessionStateHandle::new()
+                .ride_session_snapshot()
+                .stale_after_ms
+        );
+
+        let observed_at_ms = 10_000_u64;
+        assert!(!mobile_ride_telemetry_is_stale(
+            observed_at_ms,
+            observed_at_ms - 1
+        ));
+        assert!(!mobile_ride_telemetry_is_stale(
+            observed_at_ms,
+            observed_at_ms + stale_after_ms - 1
+        ));
+        assert!(!mobile_ride_telemetry_is_stale(
+            observed_at_ms,
+            observed_at_ms + stale_after_ms
+        ));
+        assert!(mobile_ride_telemetry_is_stale(
+            observed_at_ms,
+            observed_at_ms + stale_after_ms + 1
+        ));
     }
 }

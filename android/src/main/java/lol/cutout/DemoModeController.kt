@@ -26,6 +26,7 @@ import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.MobileVehicleSelectionException
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainException
+import uniffi.cutout_mobile_ffi.mobileRideTelemetryStaleAfterMs
 import java.io.Closeable
 
 /** Snapshot published by [DemoModeController] to drive production UI panels without DB writes. */
@@ -428,7 +429,8 @@ class DemoModeController(
     companion object {
         private const val TAG = "CutoutDemoMode"
         internal const val DEFAULT_TICK_INTERVAL_MS = 250L
-        internal const val STALE_AFTER_MS = 2_000uL
+        internal val STALE_AFTER_MS: ULong
+            get() = mobileRideTelemetryStaleAfterMs()
         internal const val DEFAULT_DROPOUT_DURATION_MS = 4_500uL
         private const val DROPOUT_IMMEDIATE_ADVANCE_MS = 2_500uL
         private const val MAX_STEP_CHUNK_MS = 500uL

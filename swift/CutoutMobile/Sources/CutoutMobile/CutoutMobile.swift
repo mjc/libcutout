@@ -3903,7 +3903,9 @@ public enum EucRideUpdateFreshness: Equatable, Hashable, Sendable {
 }
 
 public enum RideTelemetryFreshnessPolicy {
-    public static let staleAfter = MonotonicMilliseconds(2_000)
+    public static var staleAfter: MonotonicMilliseconds {
+        MonotonicMilliseconds(mobileRideTelemetryStaleAfterMs())
+    }
 }
 
 public struct EucRideUpdateAge: Equatable, Hashable, Sendable {
@@ -3921,12 +3923,16 @@ public func rideUpdateAge(
     at now: MonotonicMilliseconds,
     staleAfter staleThreshold: MonotonicMilliseconds
 ) -> EucRideUpdateAge {
-    guard let updatedAt else {
+    guard let updatedAt, updatedAt.rawValue <= now.rawValue else {
         return EucRideUpdateAge(elapsed: nil, freshness: .unavailable)
     }
 
     let elapsed = now.elapsed(since: updatedAt)
-    let freshness: EucRideUpdateFreshness = elapsed.rawValue > staleThreshold.rawValue ? .stale : .fresh
+    let isStale =
+        staleThreshold == RideTelemetryFreshnessPolicy.staleAfter
+        ? mobileRideTelemetryIsStale(observedAtMs: updatedAt.rawValue, nowMs: now.rawValue)
+        : elapsed.rawValue > staleThreshold.rawValue
+    let freshness: EucRideUpdateFreshness = isStale ? .stale : .fresh
     return EucRideUpdateAge(elapsed: elapsed, freshness: freshness)
 }
 
