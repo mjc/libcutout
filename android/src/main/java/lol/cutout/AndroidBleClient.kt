@@ -234,14 +234,29 @@ class AndroidBleClient(
                 Log.w("CutoutBle", "Bluetooth operation could not complete", error)
                 val active = connection
                 if (active != null) active.finishTransport(failed = true)
-                else view = view.copy(scanning = false, link = null,
-                    telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorPreferences = null,
-                    settings = null, bms = null, problem = true)
+                else clearConnectionPresentation(problem = true, scanning = false, link = null)
                 stopScanOnOwner()
                 publish()
             }
         }
+    }
+
+    private fun clearConnectionPresentation(
+        problem: Boolean,
+        scanning: Boolean = view.scanning,
+        link: MobileLinkViewDto? = view.link,
+    ) {
+        view = view.copy(
+            scanning = scanning,
+            link = link,
+            telemetry = null,
+            vescMotorConfiguration = null,
+            batterySetup = null,
+            batteryEstimatorPreferences = null,
+            settings = null,
+            bms = null,
+            problem = problem,
+        )
     }
 
     fun hasPermissions(): Boolean = arrayOf(Manifest.permission.BLUETOOTH_SCAN,
@@ -519,9 +534,8 @@ class AndroidBleClient(
     private fun startConnection(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto, recordOnly: Boolean = false) {
         cancelBatteryEstimatorObservationsOnOwner()
         estimatorStorage.reset()
-        view = view.copy(telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-            batteryEstimatorPreferences = null, settings = null, bms = null,
-            problem = false, notificationCount = 0UL)
+        clearConnectionPresentation(problem = false)
+        view = view.copy(notificationCount = 0UL)
         val next = Connection(token, device, recordOnly)
         connection = next
         if (!recordOnly) restoreStoredVehicleKind(token)
@@ -543,9 +557,7 @@ class AndroidBleClient(
         } else {
             cancelBatteryEstimatorObservationsOnOwner()
             state.disconnectConnectionAttempt()
-            view = view.copy(
-                telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                batteryEstimatorPreferences = null, settings = null, bms = null)
+            clearConnectionPresentation(problem = view.problem)
             publish()
         }
     }
@@ -753,9 +765,7 @@ class AndroidBleClient(
                     cancelRetryTimer?.invoke()
                     cancelRetryTimer = null
                 }
-                view = view.copy(telemetry = null,
-                    vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
+                clearConnectionPresentation(problem = true)
             }
         }
     }
@@ -774,9 +784,7 @@ class AndroidBleClient(
             val device = resolveBluetoothDevice(activeRetry.platformIdentifier)
             if (device == null) {
                 state.cancelConnectionRetry(activeRetry.token)
-                view = view.copy(
-                    telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
+                clearConnectionPresentation(problem = true)
                 publish()
                 return@after
             }
@@ -1483,9 +1491,7 @@ class AndroidBleClient(
                         val replacement = state.finishTransportDrain()
                         retire(invalidate = false)
                         connection = null
-                        view = view.copy(
-                            telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                            batteryEstimatorPreferences = null, settings = null, bms = null, problem = true)
+                        clearConnectionPresentation(problem = true)
                         publish()
                         connectPendingOnOwner(replacement)
                     }
@@ -1515,21 +1521,7 @@ class AndroidBleClient(
                     val schedule = {
                         // connect, disconnect, and close during the drain store their
                         // follow-up here. A retry must not replace that request.
-                        val replaced = state.linkView().draining || closing
-                        val replacement = if (replaced) state.finishTransportDrain() else {
-                            state.connectionLinkDown(retryToken)
-                            null
-                        }
-                        retire(invalidate = false)
-                        connection = null
-                        view = view.copy(
-                            telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                            batteryEstimatorPreferences = null,
-                            settings = null, bms = null, problem = !replaced)
-                        if (!replaced) scheduleRustRetry(retryToken)
-                        publish()
-                        connectPendingOnOwner(replacement)
-                        runAfterDrainCallbacks()
+                        finishTransportOnOwner(failed = true)
                     }
                     if (diagnostics.hasWriter(retryToken)) {
                         if (captureLinkUp) diagnostics.linkDown(retryToken)
@@ -1642,27 +1634,19 @@ class AndroidBleClient(
         private fun completeTransportOnOwner(failed: Boolean) {
             if (retired || connection !== this) return
             draining = false
-            val wasVerified = state.deviceSessionSnapshot().connection.readiness == MobileConnectionReadinessDto.VERIFIED
+            finishTransportOnOwner(failed)
+        }
+
+        private fun finishTransportOnOwner(failed: Boolean) {
+            if (retired || connection !== this) return
             val replaced = state.linkView().draining || closing
             var replacement: String? = null
-            if (failed && wasVerified && !replaced) {
-                state.connectionLinkDown(token)
-                retire(invalidate = false)
-                connection = null
-                view = view.copy(
-                    telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorPreferences = null,
-                    settings = null, bms = null, problem = true)
-                scheduleRustRetry(token)
-            } else {
-                if (failed && !replaced) state.connectionTransportFailed(token) else replacement = state.finishTransportDrain()
-                retire(invalidate = false)
-                connection = null
-                view = view.copy(
-                    telemetry = null, vescMotorConfiguration = null, batterySetup = null,
-                    batteryEstimatorPreferences = null,
-                    settings = null, bms = null, problem = failed && !replaced)
-            }
+            if (failed && !replaced) state.connectionTransportFailed(token)
+            else replacement = state.finishTransportDrain()
+            retire(invalidate = false)
+            connection = null
+            clearConnectionPresentation(problem = failed && !replaced)
+            if (failed && !replaced) scheduleRustRetry(token)
             publish()
             connectPendingOnOwner(replacement)
             runAfterDrainCallbacks()
