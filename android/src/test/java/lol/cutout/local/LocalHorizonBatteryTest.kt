@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.os.Looper
 import android.os.SystemClock
@@ -356,7 +357,7 @@ class LocalHorizonBatteryTest {
         val session = checkNotNull(base.session)
         val telemetry = checkNotNull(base.telemetry)
         return base.copy(
-            session = session.copy(
+            link = fixtureLink(session.copy(
                 connection = session.connection.copy(
                     readiness = readiness,
                     transport = transport,
@@ -368,7 +369,7 @@ class LocalHorizonBatteryTest {
                     classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
                     vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
                 ),
-            ),
+            )),
             telemetry = telemetry.copy(
                 atMs = MobileMonotonicMillisDto(atMs),
                 operatingState = operatingState,

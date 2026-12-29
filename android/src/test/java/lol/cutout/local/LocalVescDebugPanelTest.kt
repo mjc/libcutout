@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.view.View
 import android.widget.TextView
@@ -42,7 +43,7 @@ class LocalVescDebugPanelTest {
                 vescApplicationQuery = null,
                 model = null,
             )
-            val fixture = replay.copy(session = session.copy(identity = identity))
+            val fixture = replay.copy(link = fixtureLink(session.copy(identity = identity)))
             val panel = VescDebugPanel(activity)
             activity.setContentView(panel)
             panel.render(fixture)
@@ -55,7 +56,7 @@ class LocalVescDebugPanelTest {
             assertSame(voltage, panel.findViewWithTag<View>("vesc.debug.row.pack_voltage"))
             assertNotEquals(original, voltage.text.toString())
             NativeSurfaceCapture.save(panel, "vesc-debug-dark")
-            panel.render(fixture.copy(session = fixture.session!!.copy(connection = connection.copy(readiness = MobileConnectionReadinessDto.PENDING))))
+            panel.render(fixture.copy(link = fixtureLink(fixture.session!!.copy(connection = connection.copy(readiness = MobileConnectionReadinessDto.PENDING)))))
             assertFalse(voltage.isShown)
         } finally { host.pause().stop().destroy() }
     }

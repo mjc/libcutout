@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.content.Intent
 import android.view.View
@@ -116,9 +117,9 @@ class LocalProductionAppTest : ProductionAppTest() {
             )) {
                 activity.render(
                     base.copy(
-                        session = session.copy(
+                        link = fixtureLink(session.copy(
                             connection = session.connection.copy(readiness = readiness),
-                        ),
+                        )),
                     ),
                 )
                 shadowOf(activity.mainLooper).idle()
@@ -139,9 +140,9 @@ class LocalProductionAppTest : ProductionAppTest() {
 
             activity.render(
                 base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                    ),
+                    )),
                 ),
             )
             shadowOf(activity.mainLooper).idle()
@@ -152,9 +153,9 @@ class LocalProductionAppTest : ProductionAppTest() {
 
             activity.render(
                 base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.FAILED),
-                    ),
+                    )),
                 ),
             )
             shadowOf(activity.mainLooper).idle()

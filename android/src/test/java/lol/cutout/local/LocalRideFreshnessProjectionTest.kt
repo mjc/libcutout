@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.graphics.drawable.GradientDrawable
 import android.os.Looper
@@ -463,13 +464,13 @@ class LocalRideFreshnessProjectionTest {
             rideWarningSeverity = MobileHorizonWarningSeverityDto.CAUTION,
         )
         val presentation = base.copy(
-            session = session.copy(
+            link = fixtureLink(session.copy(
                 connection = session.connection.copy(
                     readiness = MobileConnectionReadinessDto.VERIFIED,
                     transport = MobileConnectionTransportStateDto.CONNECTED,
                 ),
                 identity = identity,
-            ),
+            )),
             telemetry = telemetry,
         )
 
@@ -668,7 +669,7 @@ class LocalRideFreshnessProjectionTest {
     ) = productionReplayPresentation().let { base ->
         val session = checkNotNull(base.session)
         base.copy(
-            session = session.copy(
+            link = fixtureLink(session.copy(
                 connection = session.connection.copy(
                     readiness = MobileConnectionReadinessDto.VERIFIED,
                     transport = MobileConnectionTransportStateDto.CONNECTED,
@@ -681,7 +682,7 @@ class LocalRideFreshnessProjectionTest {
                     vescApplication = vescApplication,
                     vescApplicationQuery = null,
                 ),
-            ),
+            )),
             telemetry = telemetry,
         )
     }

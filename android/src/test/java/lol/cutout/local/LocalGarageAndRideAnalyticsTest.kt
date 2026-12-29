@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
@@ -187,12 +188,12 @@ class LocalGarageAndRideAnalyticsTest {
             val replay = productionReplayPresentation()
             val replaySession = checkNotNull(replay.session)
             val connectingPresentation = replay.copy(
-                session = replaySession.copy(
+                link = fixtureLink(replaySession.copy(
                     connection = replaySession.connection.copy(
                         token = replaySession.connection.token?.copy(platformIdentifier = vehicleId),
                         readiness = MobileConnectionReadinessDto.PENDING,
                     ),
-                ),
+                )),
             )
             panel.render(connectingPresentation, permitted = true, enabled = true, hasScanned = true)
             layoutAtPhoneSize(activity, panel)
@@ -202,11 +203,11 @@ class LocalGarageAndRideAnalyticsTest {
             val connectingSession = checkNotNull(connectingPresentation.session)
             val failedPresentation = connectingPresentation.copy(
                 problem = true,
-                session = connectingSession.copy(
+                link = fixtureLink(connectingSession.copy(
                     connection = connectingSession.connection.copy(
                         readiness = MobileConnectionReadinessDto.FAILED,
                     ),
-                ),
+                )),
             )
             panel.render(failedPresentation, permitted = true, enabled = true, hasScanned = true)
             layoutAtPhoneSize(activity, panel)
@@ -909,12 +910,12 @@ class LocalGarageAndRideAnalyticsTest {
         val session = checkNotNull(replay.session)
         val id = UUID.randomUUID().toString()
         val board = replay.copy(
-            session = session.copy(
+            link = fixtureLink(session.copy(
                 connection = session.connection.copy(
                     readiness = MobileConnectionReadinessDto.VERIFIED,
                     token = checkNotNull(session.connection.token).copy(platformIdentifier = id),
                 ),
-            ),
+            )),
             telemetry = checkNotNull(replay.telemetry).copy(
                 atMs = MobileMonotonicMillisDto(1_000uL),
                 batteryLevelReported = BatteryLevelReading(
@@ -1018,7 +1019,7 @@ class LocalGarageAndRideAnalyticsTest {
             val replaySession = checkNotNull(replay.session)
             val baseToken = checkNotNull(replaySession.connection.token)
             val voltageOnlySample = replay.copy(
-                session = replaySession.copy(
+                link = fixtureLink(replaySession.copy(
                     connection = replaySession.connection.copy(
                         token = baseToken.copy(platformIdentifier = vescId),
                         readiness = MobileConnectionReadinessDto.VERIFIED,
@@ -1026,7 +1027,7 @@ class LocalGarageAndRideAnalyticsTest {
                     identity = checkNotNull(replaySession.identity).copy(
                         vehicleKind = MobileVehicleKindDto.ESKATE,
                     ),
-                ),
+                )),
                 telemetry = checkNotNull(replay.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(1_000uL),
                     batteryLevelReported = null,
@@ -1074,12 +1075,12 @@ class LocalGarageAndRideAnalyticsTest {
             // Coalesced voltage + speed delta must keep unchanged battery %, and subsequent speed-only delta
             // must not advance batteryObservedAtMs or wipe voltage.
             val bothInitial = replay.copy(
-                session = replaySession.copy(
+                link = fixtureLink(replaySession.copy(
                     connection = replaySession.connection.copy(
                         token = baseToken.copy(platformIdentifier = "coalesce-wheel"),
                         readiness = MobileConnectionReadinessDto.VERIFIED,
                     ),
-                ),
+                )),
                 telemetry = checkNotNull(replay.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(2_000uL),
                     voltageObservedAtMs = MobileMonotonicMillisDto(2_000uL),

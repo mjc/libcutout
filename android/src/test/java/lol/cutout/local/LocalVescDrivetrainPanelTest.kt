@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.os.Looper
 import android.text.InputFilter
@@ -175,7 +176,7 @@ class LocalVescDrivetrainPanelTest {
             val sessionSnapshot = state.deviceSessionSnapshot()
             activity.setContentView(ride)
             ride.render(BlePresentation(
-                session = sessionSnapshot.copy(connection = sessionSnapshot.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED)),
+                link = fixtureLink(sessionSnapshot.copy(connection = sessionSnapshot.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED))),
                 telemetry = state.connectionTelemetrySnapshot(token),
                 vescMotorConfiguration = config,
             ))
@@ -186,10 +187,10 @@ class LocalVescDrivetrainPanelTest {
             assertEquals("10.5 Ah · 777 Wh", details[labels.label("vesc.configuration.mc.si_battery_ah")])
             assertEquals("279.125 mm", details[labels.label("vesc.drivetrain.wheel_diameter")])
             ride.render(BlePresentation(
-                session = sessionSnapshot.copy(
+                link = fixtureLink(sessionSnapshot.copy(
                     connection = sessionSnapshot.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
                     identity = sessionSnapshot.identity?.copy(vescApplication = MobileVescApplicationDiscoveryDto.ABSENT),
-                ),
+                )),
                 telemetry = state.connectionTelemetrySnapshot(token),
                 vescMotorConfiguration = config,
             ))
@@ -223,7 +224,7 @@ class LocalVescDrivetrainPanelTest {
         fun observeFixture() {
             val current = checkNotNull(state.deviceSessionSnapshot().connection.token)
             val frame = BlePresentation(
-                session = state.deviceSessionSnapshot(),
+                link = fixtureLink(state.deviceSessionSnapshot()),
                 telemetry = state.connectionTelemetrySnapshot(current),
                 settings = state.settings(),
             )
@@ -511,7 +512,7 @@ class LocalVescDrivetrainPanelTest {
                     submit = { _, _, _, _ -> },
                 )
                 host.get().setContentView(panel)
-                val value = BlePresentation(session = state.deviceSessionSnapshot())
+                val value = BlePresentation(link = fixtureLink(state.deviceSessionSnapshot()))
                 panel.renderVehicleSetup(value)
                 val editor = checkNotNull(panel.findViewWithTag<View>("vesc.drivetrain.editor"))
                 val diameter = field(editor, "wheel-diameter")
@@ -694,7 +695,7 @@ class LocalVescDrivetrainPanelTest {
             model = null,
         )
         return BlePresentation(
-            session = MobileDeviceSessionSnapshotDto(connection = connection, identity = identity),
+            link = fixtureLink(MobileDeviceSessionSnapshotDto(connection = connection, identity = identity)),
             settings = settings,
         )
     }

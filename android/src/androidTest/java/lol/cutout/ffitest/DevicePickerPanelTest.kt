@@ -112,9 +112,9 @@ open class DevicePickerPanelTest {
                 MobileConnectionReadinessDto.CONFLICTED,
             )) {
                 val terminal = replay.copy(
-                    session = replay.session!!.copy(
+                    link = fixtureLink(replay.session!!.copy(
                         connection = replay.session!!.connection.copy(readiness = readiness),
-                    ),
+                    )),
                 )
                 panel.render(terminal, permitted = true, enabled = true, hasScanned = true)
                 check(tagged<ProgressBar>(panel, "picker_spinner").visibility == View.GONE) {

@@ -123,11 +123,11 @@ open class RideDashboardProjectionTest {
         check(verifiedSpeed.isNotBlank() && verifiedSpeed != activity.getString(lol.cutout.R.string.unavailable))
 
         val pending = replay.copy(
-            session = checkNotNull(replay.session).copy(
+            link = fixtureLink(checkNotNull(replay.session).copy(
                 connection = checkNotNull(replay.session).connection.copy(
                     readiness = MobileConnectionReadinessDto.PENDING,
                 ),
-            ),
+            )),
         )
         ride.render(pending)
         check(tagged<TextView>(ride, "ride.hero.speed") === speed) {
@@ -168,9 +168,9 @@ open class RideDashboardProjectionTest {
             }
             for (kind in MobileVehicleKindDto.entries) {
                 for (application in listOf(null, MobileVescApplicationDiscoveryDto.PENDING, MobileVescApplicationDiscoveryDto.ABSENT)) {
-                    ride.render(replay.copy(session = session.copy(identity = identity.copy(
+                    ride.render(replay.copy(link = fixtureLink(session.copy(identity = identity.copy(
                         vehicleKind = kind, vescApplication = application,
-                    ))))
+                    )))))
                     layout(ride, 1080, 1920)
                     check(hasFootpadRidge(ride) == (kind == MobileVehicleKindDto.ONEWHEEL)) {
                         "$kind/$application showed the wrong ridge surface at font scale $fontScale"
@@ -422,7 +422,7 @@ open class RideDashboardProjectionTest {
         val ui = CutoutUi(activity)
         activity.setContentView(ride)
         ride.render(replay.copy(
-            session = session.copy(identity = identity),
+            link = fixtureLink(session.copy(identity = identity)),
             telemetry = checkNotNull(replay.telemetry).copy(
                 distance = distance(87_800_000UL),
                 tripDistance = distance(100_000UL),
@@ -496,11 +496,11 @@ open class RideDashboardProjectionTest {
 
         for (kind in listOf(MobileVehicleKindDto.ONEWHEEL, MobileVehicleKindDto.ELECTRIC_UNICYCLE)) {
             ride.render(replay.copy(
-                session = session.copy(identity = identity.copy(
+                link = fixtureLink(session.copy(identity = identity.copy(
                     vehicleKind = kind,
                     classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
                     classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
-                )),
+                ))),
                 telemetry = freshTelemetry,
             ))
             layout(ride, 1080, 2200)
@@ -541,7 +541,7 @@ open class RideDashboardProjectionTest {
         )
         val ride = RideDashboardView(activity, {}, {})
         activity.setContentView(ride)
-        ride.render(replay.copy(session = session, telemetry = telemetry))
+        ride.render(replay.copy(link = fixtureLink(session), telemetry = telemetry))
         layout(ride, 1080, 2200)
 
         val backdrop = tagged<View>(ride, "ride.horizon.backdrop")
@@ -563,7 +563,7 @@ open class RideDashboardProjectionTest {
             footpad = footpad.copy(adc2Milliunits = null, adc2ScaleMaxMilliunits = null),
             footpadAdc2ObservedAtMs = null,
         )
-        ride.render(replay.copy(session = session, telemetry = rightUnavailable))
+        ride.render(replay.copy(link = fixtureLink(session), telemetry = rightUnavailable))
         layout(ride, 1080, 2200)
         val unavailableSemantics = checkNotNull(backdrop.contentDescription).toString()
         check(unavailableSemantics.contains(activity.getString(lol.cutout.R.string.ride_footpad_channel_unavailable))) {
@@ -580,20 +580,20 @@ open class RideDashboardProjectionTest {
         val identity = checkNotNull(session.identity)
         for (kind in listOf(MobileVehicleKindDto.UNKNOWN, MobileVehicleKindDto.ESKATE)) {
             for (application in listOf(null, MobileVescApplicationDiscoveryDto.PENDING, MobileVescApplicationDiscoveryDto.ABSENT)) {
-                ride.render(replay.copy(session = session.copy(identity = identity.copy(
-                    vehicleKind = kind, vescApplication = application))))
+                ride.render(replay.copy(link = fixtureLink(session.copy(identity = identity.copy(
+                    vehicleKind = kind, vescApplication = application)))))
                 assertNoBalanceInstruments(ride, CutoutUi(activity))
             }
         }
 
         for (kind in listOf(MobileVehicleKindDto.ONEWHEEL, MobileVehicleKindDto.ELECTRIC_UNICYCLE)) {
             for (application in listOf(null, MobileVescApplicationDiscoveryDto.PENDING, MobileVescApplicationDiscoveryDto.ABSENT)) {
-                ride.render(replay.copy(session = session.copy(identity = identity.copy(
+                ride.render(replay.copy(link = fixtureLink(session.copy(identity = identity.copy(
                     vehicleKind = kind,
                     classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
                     classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
                     vescApplication = application,
-                ))))
+                )))))
                 check(tagged<View>(ride, "euc.ride.headroom").visibility == View.VISIBLE) {
                     "$kind should keep the Balance headroom selected by Rust for a standard VESC"
                 }
@@ -632,8 +632,8 @@ open class RideDashboardProjectionTest {
             check(detailValue(ride, energyLabel) == before)
             assertNoBalanceInstruments(ride, CutoutUi(context))
             val session = checkNotNull(replay.session)
-            ride.render(replay.copy(session = session.copy(connection = session.connection.copy(
-                readiness = MobileConnectionReadinessDto.PENDING))))
+            ride.render(replay.copy(link = fixtureLink(session.copy(connection = session.connection.copy(
+                readiness = MobileConnectionReadinessDto.PENDING)))))
             check(detailValue(ride, energyLabel) == context.getString(lol.cutout.R.string.unavailable))
             ride.render(replay)
             check(detailValue(ride, energyLabel) == before)
@@ -664,8 +664,8 @@ open class RideDashboardProjectionTest {
         check(detailValue(ride, ui.label("vesc.metric.ride_time")) == unavailable)
         val session = checkNotNull(replay.session)
         val token = checkNotNull(session.connection.token)
-        ride.render(replay.copy(session = session.copy(connection = session.connection.copy(
-            token = token.copy(platformIdentifier = "other-board")))))
+        ride.render(replay.copy(link = fixtureLink(session.copy(connection = session.connection.copy(
+            token = token.copy(platformIdentifier = "other-board"))))))
         check(detailValue(ride, ui.label("vesc.metric.ride_time")) == "1:05")
         check(detailValue(ride, ui.label("vesc.metric.trip")) == trip)
         ride.render(replay)
@@ -696,9 +696,9 @@ open class RideDashboardProjectionTest {
         tagged<View>(ride, "ride.customize-display").performClick()
         check(openedTune == 1)
         val session = checkNotNull(replay.session)
-        ride.render(replay.copy(session = session.copy(identity = checkNotNull(session.identity).copy(
+        ride.render(replay.copy(link = fixtureLink(session.copy(identity = checkNotNull(session.identity).copy(
             vehicleKind = MobileVehicleKindDto.UNKNOWN,
-            classificationRequirement = MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED))))
+            classificationRequirement = MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED)))))
         tagged<View>(ride, "ride.choose-vehicle-kind").performClick()
         check(choseKind == 1)
         assertNoBalanceInstruments(ride, CutoutUi(activity))
@@ -727,11 +727,11 @@ open class RideDashboardProjectionTest {
 
             for (requirement in listOf(MobileVehicleClassificationRequirementDto.PENDING,
                 MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED)) {
-                ride.render(replay.copy(session = session.copy(identity = identity.copy(
+                ride.render(replay.copy(link = fixtureLink(session.copy(identity = identity.copy(
                     vehicleKind = MobileVehicleKindDto.UNKNOWN,
                     classificationRequirement = requirement,
                     vescApplication = if (requirement == MobileVehicleClassificationRequirementDto.PENDING)
-                        MobileVescApplicationDiscoveryDto.PENDING else MobileVescApplicationDiscoveryDto.ABSENT))))
+                        MobileVescApplicationDiscoveryDto.PENDING else MobileVescApplicationDiscoveryDto.ABSENT)))))
                 val width = (360 * context.resources.displayMetrics.density).toInt()
                 val height = (760 * context.resources.displayMetrics.density).toInt()
                 for ((w, h) in listOf(width to height, height to width)) {
@@ -774,10 +774,10 @@ open class RideDashboardProjectionTest {
 
     private fun BlePresentation.withStandardVesc(): BlePresentation {
         val session = checkNotNull(session)
-        return copy(session = session.copy(identity = checkNotNull(session.identity).copy(
+        return copy(link = fixtureLink(session.copy(identity = checkNotNull(session.identity).copy(
             protocol = MobileProtocolFamilyDto.VESC, vehicleKind = MobileVehicleKindDto.ESKATE,
             vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
-            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED)),
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED))),
             telemetry = checkNotNull(telemetry).copy(speed = null, batteryLevelReported = null,
                 batteryLevelEstimated = null, vescOperatingMode = null, vescWarning = null,
                 vescStopReason = null, pitch = null, footpad = null))
@@ -834,7 +834,7 @@ open class RideDashboardProjectionTest {
         )
         val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong())
         return copy(
-            session = session.copy(identity = identity),
+            link = fixtureLink(session.copy(identity = identity)),
             telemetry = checkNotNull(telemetry).copy(
                 atMs = now,
                 operatingState = operatingState,

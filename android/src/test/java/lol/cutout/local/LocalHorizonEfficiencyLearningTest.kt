@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.os.Looper
 import android.os.SystemClock
@@ -158,7 +159,7 @@ class LocalHorizonEfficiencyLearningTest {
             powerObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
         return base.copy(
-            session = session.copy(
+            link = fixtureLink(session.copy(
                 connection = session.connection.copy(
                     generation = connectionToken.generation,
                     token = connectionToken,
@@ -166,7 +167,7 @@ class LocalHorizonEfficiencyLearningTest {
                     transport = MobileConnectionTransportStateDto.CONNECTED,
                 ),
                 identity = identity,
-            ),
+            )),
             telemetry = telemetry,
         )
     }

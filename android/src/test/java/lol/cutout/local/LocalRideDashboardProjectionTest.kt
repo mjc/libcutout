@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -314,15 +315,14 @@ class LocalHorizonClassificationAndInvalidationTest {
         val token = MobileConnectionAttemptTokenDto(generation = generation, platformIdentifier = platformIdentifier)
         val baseTelemetry = checkNotNull(harness.projection.telemetry)
         BlePresentation(
-            link = state.linkView(),
-            session = baseSession.copy(
+            link = fixtureLink(baseSession.copy(
                 connection = baseSession.connection.copy(
                     generation = generation,
                     token = token,
                     readiness = MobileConnectionReadinessDto.VERIFIED,
                     transport = MobileConnectionTransportStateDto.CONNECTED,
                 ),
-            ),
+            )),
             telemetry = baseTelemetry.copy(
                 atMs = now,
                 speedObservedAtMs = baseTelemetry.speed?.let { now },
@@ -423,9 +423,9 @@ class LocalHorizonClassificationAndInvalidationTest {
 
         val frame = freshAeroPresentation()
         val session = checkNotNull(frame.session)
-        ride.render(frame.copy(session = session.copy(
+        ride.render(frame.copy(link = fixtureLink(session.copy(
             connection = session.connection.copy(readiness = MobileConnectionReadinessDto.PENDING),
-        )))
+        ))))
         assertTrue("A recent sample cannot keep an unverified connection moving", clock.isPaused)
         ride.render(frame)
         assertFalse(clock.isPaused)
@@ -445,7 +445,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             model = null,
         )
 
-        ride.render(base.copy(session = session.copy(identity = identity)))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity))))
         layoutRide(ride)
 
         val layout = checkNotNull(privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection"))
@@ -488,7 +488,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         val selectionIdentity = identity.copy(
             classificationRequirement = MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED,
         )
-        ride.render(base.copy(session = session.copy(identity = selectionIdentity)))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = selectionIdentity))))
         layoutRide(ride)
 
         val selectionLayout = checkNotNull(
@@ -533,7 +533,7 @@ class LocalHorizonClassificationAndInvalidationTest {
 
         ride.render(
             base.copy(
-                session = session.copy(identity = identity),
+                link = fixtureLink(session.copy(identity = identity)),
                 telemetry = checkNotNull(base.telemetry).copy(
                     operatingState = RideOperatingState.RIDING,
                     vescOperatingMode = MobileVescRideOperatingModeDto.NORMAL,
@@ -604,7 +604,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             footpadContactObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
 
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
         layoutRide(ride)
 
         val unavailable = activity.getString(R.string.ride_footpad_contact_unavailable)
@@ -629,10 +629,10 @@ class LocalHorizonClassificationAndInvalidationTest {
         )
         ride.render(
             base.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.PENDING),
                     identity = identity,
-                ),
+                )),
             ),
         )
         layoutRide(ride)
@@ -665,7 +665,7 @@ class LocalHorizonClassificationAndInvalidationTest {
 
         ride.render(
             base.copy(
-                session = session.copy(identity = identity),
+                link = fixtureLink(session.copy(identity = identity)),
                 telemetry = checkNotNull(base.telemetry).copy(
                     operatingState = RideOperatingState.RIDING,
                     vescOperatingMode = MobileVescRideOperatingModeDto.NORMAL,
@@ -727,7 +727,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             footpadAdc2ObservedAtMs = MobileMonotonicMillisDto(staleAtMs),
         )
         val presentation = base.copy(
-            session = session.copy(identity = identity),
+            link = fixtureLink(session.copy(identity = identity)),
             telemetry = telemetry,
         )
 
@@ -792,7 +792,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             footpadAdc1ObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
             footpadAdc2ObservedAtMs = MobileMonotonicMillisDto(firstAtMs),
         )
-        var presentation = base.copy(session = session.copy(identity = identity), telemetry = firstTelemetry)
+        var presentation = base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = firstTelemetry)
         ride.render(presentation)
         layoutRide(ride)
         val initialProjection = checkNotNull(
@@ -949,7 +949,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             footpadAdc1ObservedAtMs = MobileMonotonicMillisDto(nowMs),
             footpadAdc2ObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
         layoutRide(ride)
 
         val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
@@ -983,7 +983,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             footpad = footpadBothActive(),
         )
 
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
         layoutRide(ride)
 
         val layout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
@@ -1019,7 +1019,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 powerMilliwatts = -640_000L,
                 powerObservedAtMs = powerObservedAtMs,
             ).copy(operatingState = RideOperatingState.RIDING)
-            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
             layoutRide(ride)
 
             val layout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
@@ -1073,7 +1073,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
             powerObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
         layoutRide(ride)
 
         val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
@@ -1135,7 +1135,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 },
                 batteryCurrentObservedAtMs = currentAtMs?.let(::MobileMonotonicMillisDto),
             )
-            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
             layoutRide(ride)
 
             val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
@@ -1193,7 +1193,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 speed = efficiencySpeed(),
                 powerDomain = domain,
             )
-            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
             layoutRide(ride)
 
             val viewTracker = checkNotNull(
@@ -1217,7 +1217,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             speed = efficiencySpeed(),
             powerDomain = MobilePowerMeasurementDomainDto.BATTERY_PACK,
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = packPower))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = packPower))
         layoutRide(ride)
         val viewTracker = checkNotNull(
             privateField<MobileRideEfficiencyTrackerHandle?>(ride, "efficiencyTracker"),
@@ -1233,7 +1233,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             ),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = trustedPackPower))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = trustedPackPower))
         layoutRide(ride)
         assertEquals(MobileRideEfficiencyStatusDto.LEARNING, viewTracker.projection(nowMs, false).status)
 
@@ -1262,7 +1262,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             powerDomain = MobilePowerMeasurementDomainDto.UNKNOWN,
             powerObservedAtMs = null,
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = calculatedPackPower))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = calculatedPackPower))
         layoutRide(ride)
 
         assertEquals(
@@ -1307,7 +1307,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             powerDomain = MobilePowerMeasurementDomainDto.UNKNOWN,
             powerObservedAtMs = null,
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = firstTelemetry))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = firstTelemetry))
         layoutRide(ride)
 
         ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
@@ -1316,7 +1316,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             atMs = MobileMonotonicMillisDto(secondAtMs),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(secondAtMs),
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = staggeredTelemetry))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = staggeredTelemetry))
         layoutRide(ride)
 
         val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
@@ -1370,7 +1370,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 },
                 batteryCurrentObservedAtMs = currentAtMs?.let(::MobileMonotonicMillisDto),
             )
-            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
             layoutRide(ride)
 
             val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
@@ -1398,7 +1398,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             ),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = trusted))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = trusted))
         layoutRide(ride)
         val tracker = checkNotNull(
             privateField<MobileRideEfficiencyTrackerHandle?>(ride, "efficiencyTracker"),
@@ -1442,7 +1442,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 powerDomain = domain,
                 powerObservedAtMs = MobileMonotonicMillisDto(nowMs),
             )
-            ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+            ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
             layoutRide(ride)
 
             val view = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
@@ -1480,7 +1480,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             ),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = telemetry))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry))
         layoutRide(ride)
 
         ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
@@ -1490,7 +1490,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             speedObservedAtMs = MobileMonotonicMillisDto(currentAtMs),
             batteryCurrentObservedAtMs = MobileMonotonicMillisDto(currentAtMs),
         )
-        ride.render(base.copy(session = session.copy(identity = identity), telemetry = refreshedCurrent))
+        ride.render(base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = refreshedCurrent))
         layoutRide(ride)
         val flowView = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
         val flow = checkNotNull(privateField<MobileHorizonPowerFlowDto?>(flowView, "projection"))
@@ -1532,13 +1532,13 @@ class LocalHorizonClassificationAndInvalidationTest {
                 traceProjection = lowDippingTrace,
                 inDropout = false,
                 presentation = baseDemo.presentation.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         identity = identity.copy(
                             vehicleKind = MobileVehicleKindDto.SCOOTER,
                             vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
                             classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
                         ),
-                    ),
+                    )),
                     telemetry = baseDemo.presentation.telemetry?.copy(
                         vescWarning = MobileVescRideWarningDto.NONE,
                         vescStopReason = MobileVescRideStopReasonDto.NONE,
@@ -1561,13 +1561,13 @@ class LocalHorizonClassificationAndInvalidationTest {
             // UNAVAILABLE mode with pending classification ignores headroom trace and keeps common instruments mounted.
             val unavailableState = driveState.copy(
                 presentation = driveState.presentation.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         identity = identity.copy(
                             vehicleKind = MobileVehicleKindDto.UNKNOWN,
                             vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
                             classificationRequirement = MobileVehicleClassificationRequirementDto.PENDING,
                         ),
-                    ),
+                    )),
                 ),
             )
             ride.renderDemo(unavailableState)
@@ -1668,12 +1668,12 @@ class LocalHorizonClassificationAndInvalidationTest {
         // Trigger signal loss (Disconnected/SignalLost) then restoration on generation 1 so restored banner becomes visible.
         ride.render(
             gen1.copy(
-                session = gen1Session.copy(
+                link = fixtureLink(gen1Session.copy(
                     connection = gen1Session.connection.copy(
                         readiness = MobileConnectionReadinessDto.DISCONNECTED,
                         transport = MobileConnectionTransportStateDto.DISCONNECTED,
                     ),
-                ),
+                )),
                 telemetry = gen1Telemetry,
             ),
         )
@@ -1688,14 +1688,14 @@ class LocalHorizonClassificationAndInvalidationTest {
         val now = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong())
         ride.render(
             gen1.copy(
-                session = gen1Session.copy(
+                link = fixtureLink(gen1Session.copy(
                     connection = gen1Session.connection.copy(
                         generation = 2UL,
                         token = gen2Token,
                         readiness = MobileConnectionReadinessDto.VERIFIED,
                         transport = MobileConnectionTransportStateDto.CONNECTED,
                     ),
-                ),
+                )),
                 telemetry = gen1Telemetry.copy(
                     atMs = now,
                     speedObservedAtMs = gen1Telemetry.speedObservedAtMs?.let { now },
@@ -1746,7 +1746,7 @@ class LocalHorizonClassificationAndInvalidationTest {
 
         ride.render(
             base.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     identity = baseIdentity.copy(
                         protocol = MobileProtocolFamilyDto.VESC,
                         vehicleKind = MobileVehicleKindDto.UNKNOWN,
@@ -1755,7 +1755,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                         vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
                         vescApplicationQuery = null,
                     ),
-                ),
+                )),
                 telemetry = telemetryWithTrip,
             ),
         )
@@ -1772,7 +1772,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         // Resolve classification on the exact same connection token/generation.
         ride.render(
             base.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     identity = baseIdentity.copy(
                         protocol = MobileProtocolFamilyDto.VESC,
                         vehicleKind = MobileVehicleKindDto.SCOOTER,
@@ -1781,7 +1781,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                         vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
                         vescApplicationQuery = null,
                     ),
-                ),
+                )),
                 telemetry = chargingTelemetry,
             ),
         )
@@ -1813,7 +1813,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         )
         ride.render(
             base.copy(
-                session = session.copy(identity = ebikeIdentity),
+                link = fixtureLink(session.copy(identity = ebikeIdentity)),
                 telemetry = telemetryWithTrip,
             ),
         )
@@ -1848,7 +1848,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             ebikeAssistLevelObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
         val presentation = base.copy(
-            session = session.copy(identity = identity),
+            link = fixtureLink(session.copy(identity = identity)),
             telemetry = telemetry,
         )
         fun contextPill(): TextView = checkNotNull(findTag(ride, "ride.hero.context") as? TextView)
@@ -1900,9 +1900,9 @@ class LocalHorizonClassificationAndInvalidationTest {
 
         ride.render(
             presentation.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     identity = identity.copy(vehicleKind = MobileVehicleKindDto.SCOOTER),
-                ),
+                )),
                 telemetry = telemetry,
             ),
         )
@@ -1911,13 +1911,13 @@ class LocalHorizonClassificationAndInvalidationTest {
 
         ride.render(
             presentation.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     identity = identity.copy(
                         vehicleKind = MobileVehicleKindDto.UNKNOWN,
                         classificationProvenance = MobileVehicleClassificationProvenanceDto.UNKNOWN,
                         classificationRequirement = MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED,
                     ),
-                ),
+                )),
                 telemetry = telemetry,
             ),
         )
@@ -1926,9 +1926,9 @@ class LocalHorizonClassificationAndInvalidationTest {
 
         ride.render(
             presentation.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(generation = 2UL),
-                ),
+                )),
                 telemetry = telemetry,
             ),
         )
@@ -1941,12 +1941,12 @@ class LocalHorizonClassificationAndInvalidationTest {
         )
         ride.render(
             presentation.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(
                         generation = 2UL,
                         token = replacementToken,
                     ),
-                ),
+                )),
                 telemetry = telemetry.copy(
                     atMs = MobileMonotonicMillisDto(nowMs),
                     ebikeAssistLevel = null,
@@ -1985,7 +1985,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             vescWarning = MobileVescRideWarningDto.MOTOR_TEMPERATURE,
         )
         val ridePresentation = base.copy(
-            session = session.copy(identity = identity),
+            link = fixtureLink(session.copy(identity = identity)),
             telemetry = telemetry,
         )
 
@@ -2028,7 +2028,7 @@ class LocalHorizonClassificationAndInvalidationTest {
             batteryTemperature = temperature(100),
             batteryTemperatureObservedAtMs = MobileMonotonicMillisDto(nowMs),
         )
-        val presentation = base.copy(session = session.copy(identity = identity), telemetry = telemetry)
+        val presentation = base.copy(link = fixtureLink(session.copy(identity = identity)), telemetry = telemetry)
 
         ride.render(presentation)
         layoutRide(ride)

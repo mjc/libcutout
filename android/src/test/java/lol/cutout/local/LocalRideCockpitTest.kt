@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import lol.cutout.ffitest.hasFootpadRidge
 import android.app.Activity
 import android.content.Context
@@ -137,7 +138,7 @@ class LocalRideCockpitTest {
                 val telemetry = checkNotNull(base.telemetry)
                 val now = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
                 return base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
                         identity = checkNotNull(session.identity).copy(
                             protocol = MobileProtocolFamilyDto.VESC,
@@ -146,7 +147,7 @@ class LocalRideCockpitTest {
                             classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
                             vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
                         ),
-                    ),
+                    )),
                     telemetry = telemetry.copy(
                         atMs = MobileMonotonicMillisDto(now),
                         speedObservedAtMs = MobileMonotonicMillisDto(now),
@@ -220,14 +221,14 @@ class LocalRideCockpitTest {
             val replay = freshReplay()
             val session = checkNotNull(replay.session)
             val wheel = replay.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
                     identity = checkNotNull(session.identity).copy(
                         protocol = MobileProtocolFamilyDto.VESC,
                         vehicleKind = MobileVehicleKindDto.ONEWHEEL,
                         vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
                     ),
-                ),
+                )),
             )
             fun temperature(celsius: Int) = TemperatureReading(
                 Temperature(celsius * 1_000),
@@ -363,9 +364,9 @@ class LocalRideCockpitTest {
                     val presentation = freshReplay().let { replay ->
                         val session = checkNotNull(replay.session)
                         replay.copy(
-                            session = session.copy(
+                            link = fixtureLink(session.copy(
                                 identity = checkNotNull(session.identity).copy(vehicleKind = vehicleKind),
-                            ),
+                            )),
                         )
                     }
                     ride.applyDisplayPreferences(mobileDefaultRideDisplayPreferences(vehicleKind))
@@ -409,9 +410,9 @@ class LocalRideCockpitTest {
             fun sampleAt(pwmPermille: Short, speedMmPerS: Int): lol.cutout.BlePresentation {
                 val now = SystemClock.elapsedRealtime().toULong()
                 return base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                    ),
+                    )),
                     telemetry = telemetry.copy(
                         atMs = MobileMonotonicMillisDto(now),
                         speedObservedAtMs = MobileMonotonicMillisDto(now),
@@ -499,9 +500,9 @@ class LocalRideCockpitTest {
             val fresh = productionReplayPresentation().let { replay ->
                 val session = checkNotNull(replay.session)
                 replay.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                    ),
+                    )),
                     telemetry = checkNotNull(replay.telemetry).copy(
                         atMs = MobileMonotonicMillisDto(t0),
                         speedObservedAtMs = MobileMonotonicMillisDto(t0),
@@ -587,9 +588,9 @@ class LocalRideCockpitTest {
 
             // High PWM (90% -> 10% headroom) triggers REDUCE_ACCELERATION warning banner.
             val presentation = replay.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                ),
+                )),
                 telemetry = checkNotNull(replay.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(t0),
                     speedObservedAtMs = MobileMonotonicMillisDto(t0),
@@ -899,7 +900,7 @@ class LocalRideCockpitTest {
             val pwms = listOf(300, 380, 620, 480)
             sampleTimes.zip(pwms).forEach { (at, pwm) ->
                 val p = replay.copy(
-                    session = refloatSession,
+                    link = fixtureLink(refloatSession),
                     telemetry = checkNotNull(replay.telemetry).copy(
                         atMs = MobileMonotonicMillisDto(at),
                         speedObservedAtMs = MobileMonotonicMillisDto(at),
@@ -966,7 +967,7 @@ class LocalRideCockpitTest {
                 emptyList(), emptyList(), emptyList(), null, null,
             )
             val freshVesc = replay.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
                     identity = checkNotNull(session.identity).copy(
                         protocol = MobileProtocolFamilyDto.VESC,
@@ -975,7 +976,7 @@ class LocalRideCockpitTest {
                         classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
                         vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
                     ),
-                ),
+                )),
                 telemetry = checkNotNull(replay.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(t0),
                     speedObservedAtMs = MobileMonotonicMillisDto(t0),
@@ -1156,9 +1157,9 @@ class LocalRideCockpitTest {
             val replay = productionReplayPresentation()
             val session = checkNotNull(replay.session)
             val highPwm = replay.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                ),
+                )),
                 telemetry = checkNotNull(replay.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(t0),
                     speedObservedAtMs = MobileMonotonicMillisDto(t0),
@@ -1183,7 +1184,7 @@ class LocalRideCockpitTest {
             // Also verify VESC hardware warning and Telemetry lost clearing in large-text mode.
             val t1 = SystemClock.elapsedRealtime().toULong()
             val vescWarning = highPwm.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
                     identity = checkNotNull(session.identity).copy(
                         protocol = MobileProtocolFamilyDto.VESC,
@@ -1192,7 +1193,7 @@ class LocalRideCockpitTest {
                         classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
                         vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
                     ),
-                ),
+                )),
                 telemetry = checkNotNull(highPwm.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(t1),
                     speedObservedAtMs = MobileMonotonicMillisDto(t1),
@@ -1279,8 +1280,7 @@ class LocalRideCockpitTest {
             val baseIdentity = checkNotNull(baseSession.identity)
 
             fun presentationFor(id: String, kind: MobileVehicleKindDto, protocol: MobileProtocolFamilyDto) = base.copy(
-                link = base.link?.copy(selectedIdentifier = id, platformIdentifier = id),
-                session = baseSession.copy(
+                link = fixtureLink(baseSession.copy(
                     connection = baseSession.connection.copy(
                         token = baseToken.copy(platformIdentifier = id),
                         readiness = MobileConnectionReadinessDto.VERIFIED,
@@ -1292,7 +1292,7 @@ class LocalRideCockpitTest {
                             MobileVescApplicationDiscoveryDto.REFLOAT
                         } else null,
                     ),
-                ),
+                )),
             )
 
             // 1. Connect Wheel A and wait for its saved prefs to load.
@@ -1410,7 +1410,7 @@ class LocalRideCockpitTest {
                 val telemetry = checkNotNull(base.telemetry)
                 val sampleMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
                 return base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(
                             transport = transportState,
                             readiness = readiness,
@@ -1422,7 +1422,7 @@ class LocalRideCockpitTest {
                             classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
                             vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
                         ),
-                    ),
+                    )),
                     telemetry = telemetry.copy(
                         atMs = MobileMonotonicMillisDto(sampleMs),
                         speedObservedAtMs = MobileMonotonicMillisDto(sampleMs),
@@ -1593,7 +1593,7 @@ class LocalRideCockpitTest {
 
             ride.render(
                 BlePresentation(
-                    session = latestSession,
+                    link = fixtureLink(latestSession),
                     telemetry = latestTelemetry,
                     settings = latestSettings,
                     sessionBacked = true,
@@ -1620,7 +1620,7 @@ class LocalRideCockpitTest {
 
             // Emit only the second frame in BlePresentation(sessionBacked = true); the 82% peak exists only in Rust's session owner.
             val sessionPresentation = BlePresentation(
-                session = latestSession,
+                link = fixtureLink(latestSession),
                 telemetry = latestTelemetry,
                 settings = latestSettings,
                 sessionBacked = true,
@@ -1708,9 +1708,9 @@ class LocalRideCockpitTest {
         val now = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val session = checkNotNull(replay.session)
         replay.copy(
-            session = session.copy(
+            link = fixtureLink(session.copy(
                 connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-            ),
+            )),
             telemetry = checkNotNull(replay.telemetry).copy(
                 atMs = MobileMonotonicMillisDto(now),
                 speedObservedAtMs = MobileMonotonicMillisDto(now),

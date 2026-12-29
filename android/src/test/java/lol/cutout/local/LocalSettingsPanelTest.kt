@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.os.SystemClock
 import android.view.View
@@ -330,7 +331,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
                 classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
                 vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
             )
-            val skatePresentation = replay.copy(session = replay.session?.copy(identity = skateIdentity))
+            val skatePresentation = replay.copy(link = fixtureLink(replay.session?.copy(identity = skateIdentity)))
             panel.renderTuneContext(
                 presentation = skatePresentation,
                 phoneControlAvailability = MobilePhoneDriveAvailabilityDto.Ready,
@@ -346,7 +347,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             val ebikeIdentity = skateIdentity.copy(vehicleKind = MobileVehicleKindDto.EBIKE)
             panel.render(settings.copy(settingDescriptors = emptyList(), actionDescriptors = emptyList()))
             panel.renderTuneContext(
-                presentation = skatePresentation.copy(session = skatePresentation.session?.copy(identity = ebikeIdentity), bms = null),
+                presentation = skatePresentation.copy(link = fixtureLink(skatePresentation.session?.copy(identity = ebikeIdentity)), bms = null),
                 phoneControlAvailability = MobilePhoneDriveAvailabilityDto.Unavailable(
                     MobilePhoneDriveUnavailableReasonDto.VEHICLE_UNSUPPORTED,
                 ),
@@ -758,7 +759,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
 
             val session = checkNotNull(replay.session)
             panel.renderTuneContext(replay.copy(
-                session = session.copy(connection = session.connection.copy(readiness = MobileConnectionReadinessDto.PENDING)),
+                link = fixtureLink(session.copy(connection = session.connection.copy(readiness = MobileConnectionReadinessDto.PENDING))),
                 bms = null,
                 telemetry = baseTelemetry.copy(
                     atMs = MobileMonotonicMillisDto(clockNow),

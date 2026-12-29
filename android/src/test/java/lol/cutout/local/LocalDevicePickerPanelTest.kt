@@ -234,7 +234,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             state.beginConnectionAttempt(vehicleId, 1uL)
             state.applyLinkEvent(MobileLinkEventDto.Progress(state.connectionAttemptSnapshot(), MobileLinkStageDto.CONNECTING))
             panel.render(
-                BlePresentation(link = state.linkView(), session = state.linkView().session),
+                BlePresentation(link = state.linkView()),
                 permitted = true, enabled = true, hasScanned = true,
             )
             assertEquals(activity.getString(R.string.garage_connecting), connectButton.text.toString())
@@ -247,7 +247,7 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
             state.applyLinkEvent(MobileLinkEventDto.Progress(state.connectionAttemptSnapshot(), MobileLinkStageDto.FAILED))
             val failedLink = state.linkView()
             panel.render(
-                BlePresentation(link = failedLink, session = failedLink.session, problem = true),
+                BlePresentation(link = failedLink, problem = true),
                 permitted = true,
                 enabled = true,
                 hasScanned = true,

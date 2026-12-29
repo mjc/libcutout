@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import lol.cutout.ffitest.hasFootpadRidge
 import android.app.Activity
 import android.content.Context
@@ -181,10 +182,10 @@ class NativeProductionSurfaceScreenshotTest {
                 ),
             )
             repeat(36) {
-                activity.render(baseReplay.copy(session = onewheelSession, telemetry = stampTelemetry(cruise, nowTs())))
+                activity.render(baseReplay.copy(link = fixtureLink(onewheelSession), telemetry = stampTelemetry(cruise, nowTs())))
                 org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
             }
-            activity.render(baseReplay.copy(session = onewheelSession, telemetry = stampTelemetry(riding, nowTs())))
+            activity.render(baseReplay.copy(link = fixtureLink(onewheelSession), telemetry = stampTelemetry(riding, nowTs())))
             val root = activity.window.decorView
             fun metric(name: String) = checkNotNull(root.findViewWithTag<android.widget.TextView>("ride.horizon.metric.$name")).text.toString()
             check(metric("efficiency") == "18.4")
@@ -206,7 +207,7 @@ class NativeProductionSurfaceScreenshotTest {
             val chargeTs = nowTs()
             activity.render(
                 baseReplay.copy(
-                    session = onewheelSession,
+                    link = fixtureLink(onewheelSession),
                     telemetry = stampTelemetry(
                         baseTelemetry.copy(
                             speed = uniffi.cutout_mobile_ffi.SpeedReading(
@@ -285,7 +286,7 @@ class NativeProductionSurfaceScreenshotTest {
             val pushTs = nowTs()
             activity.render(
                 replay.copy(
-                    session = eucSession,
+                    link = fixtureLink(eucSession),
                     telemetry = stampTelemetry(
                         telemetry.copy(
                             pwm = uniffi.cutout_mobile_ffi.DutyCycle(740),
@@ -299,7 +300,7 @@ class NativeProductionSurfaceScreenshotTest {
             val alarmTs = nowTs()
             activity.render(
                 replay.copy(
-                    session = eucSession,
+                    link = fixtureLink(eucSession),
                     telemetry = stampTelemetry(
                         telemetry.copy(
                             pwm = uniffi.cutout_mobile_ffi.DutyCycle(890),
@@ -317,7 +318,7 @@ class NativeProductionSurfaceScreenshotTest {
             )
             activity.render(
                 replay.copy(
-                    session = eucSession,
+                    link = fixtureLink(eucSession),
                     telemetry = stampTelemetry(
                         telemetry.copy(
                             pwm = uniffi.cutout_mobile_ffi.DutyCycle(890),
@@ -458,11 +459,11 @@ class NativeProductionSurfaceScreenshotTest {
             wheelDiameterMicrometres = 90_000u, wheelCircumferenceMm = 283UL,
             motorPolePairs = 7u, motorToWheelRatioMilli = 2_500u,
         ) else null
-        return replay.copy(session = session.copy(identity = checkNotNull(session.identity).copy(
+        return replay.copy(link = fixtureLink(session.copy(identity = checkNotNull(session.identity).copy(
             protocol = MobileProtocolFamilyDto.VESC, vehicleKind = MobileVehicleKindDto.ESKATE,
             classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
             classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
-            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT, vescApplicationQuery = null, model = null)),
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT, vescApplicationQuery = null, model = null))),
             telemetry = telemetry.copy(
                 speed = if (knownSpeed) checkNotNull(telemetry.speed).copy(value = Speed(10_000),
                     source = MobileValueSourceDto.CALCULATED) else null,

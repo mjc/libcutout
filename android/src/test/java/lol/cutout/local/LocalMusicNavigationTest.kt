@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -173,9 +174,9 @@ class LocalMusicNavigationTest {
             val session = checkNotNull(base.session)
             activity.render(
                 base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                    ),
+                    )),
                 ),
             )
             Shadows.shadowOf(activity.mainLooper).idle()
@@ -291,9 +292,9 @@ class LocalMusicNavigationTest {
             val session = checkNotNull(base.session)
             activity.render(
                 base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                    ),
+                    )),
                 ),
             )
             context.music.presentSoundCloudSnapshot(
@@ -317,9 +318,9 @@ class LocalMusicNavigationTest {
 
             activity.render(
                 base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.FAILED),
-                    ),
+                    )),
                 ),
             )
             Shadows.shadowOf(activity.mainLooper).idle()
@@ -396,9 +397,9 @@ class LocalMusicNavigationTest {
             val base = productionReplayPresentation()
             val session = checkNotNull(base.session)
             val verified = base.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                ),
+                )),
             )
             clickNavTab(decor, R.string.devices)
             activity.render(verified)
@@ -437,9 +438,9 @@ class LocalMusicNavigationTest {
             assertEquals(View.GONE, compact.visibility)
             activity.render(
                 base.copy(
-                    session = session.copy(
+                    link = fixtureLink(session.copy(
                         connection = session.connection.copy(readiness = MobileConnectionReadinessDto.FAILED),
-                    ),
+                    )),
                 ),
             )
             Shadows.shadowOf(activity.mainLooper).idle()
@@ -505,14 +506,14 @@ class LocalMusicNavigationTest {
         val base = productionReplayPresentation()
         val session = checkNotNull(base.session)
         val verified = base.copy(
-            session = session.copy(
+            link = fixtureLink(session.copy(
                 connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-            ),
+            )),
         )
         val failed = base.copy(
-            session = session.copy(
+            link = fixtureLink(session.copy(
                 connection = session.connection.copy(readiness = MobileConnectionReadinessDto.FAILED),
-            ),
+            )),
         )
         val vehicleId = checkNotNull(session.connection.token?.platformIdentifier)
         awaitDatabase(context) { db ->
@@ -573,14 +574,14 @@ class LocalMusicNavigationTest {
             val base = productionReplayPresentation()
             val session = checkNotNull(base.session)
             val verified = base.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED),
-                ),
+                )),
             )
             val failed = base.copy(
-                session = session.copy(
+                link = fixtureLink(session.copy(
                     connection = session.connection.copy(readiness = MobileConnectionReadinessDto.FAILED),
-                ),
+                )),
             )
 
             // Phone Alarms opened from Tune falls back to Devices after losing verified connection.

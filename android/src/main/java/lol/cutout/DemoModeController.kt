@@ -384,7 +384,6 @@ class DemoModeController(
         val state = ownedSessionState ?: return
         revision += 1uL
         val alarm = alarmHeadroomPermille()
-        val sessionSnapshot = state.deviceSessionSnapshot()
         val settingsSnapshot = state.settings()
         val bmsSnapshot = state.bmsSnapshot()
         val drivetrainDraft = device.drivetrainDraft()
@@ -403,7 +402,6 @@ class DemoModeController(
             scanning = false,
             devices = emptyList(),
             link = state.linkView(),
-            session = sessionSnapshot,
             telemetry = step.telemetry,
             settings = settingsSnapshot,
             bms = bmsSnapshot,

@@ -43,7 +43,7 @@ open class ChargeEstimateRuntimeTest {
             val verified = originalSession.copy(connection = originalSession.connection.copy(
                 readiness = MobileConnectionReadinessDto.VERIFIED,
             ))
-            val charging = replay.copy(session = verified, telemetry = chargingTelemetry)
+            val charging = replay.copy(link = fixtureLink(verified), telemetry = chargingTelemetry)
             val state = runtime.observe(charging.session, charging.settings, charging.telemetry)
             checkNotNull(state) { "Connected Rust replay telemetry should be sampled by the Rust estimator" }
             if (charging.settings?.defaultChargeProfile == null) {
@@ -124,7 +124,7 @@ open class ChargeEstimateRuntimeTest {
                     batteryLevelEstimated = level,
                     batteryLevelEstimatedObservedAtMs = level?.let { observedAt },
                 )
-                val presentation = replay.copy(session = session, settings = settings, telemetry = current)
+                val presentation = replay.copy(link = fixtureLink(session), settings = settings, telemetry = current)
                 val state = checkNotNull(runtime.observe(session, settings, current))
                 val evidence = "battery=$percent phase=${state.phase}"
                 dashboard.render(presentation, state)

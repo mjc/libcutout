@@ -6,6 +6,8 @@ import lol.cutout.PevSession
 import lol.cutout.smoke.eucReplayGatt
 import lol.cutout.smoke.eucReplayInputs
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileLinkViewDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
 
@@ -16,8 +18,8 @@ internal fun productionReplayPresentation(): BlePresentation = CutoutSessionStat
     state.connectionLinkEstablished(token)
     state.observeConnectionGatt(token, eucReplayGatt())
     var latest = BlePresentation()
-    val session = PevSession(state, token, { clock }, {}) { snapshot, telemetry, settings ->
-        latest = BlePresentation(link = state.linkView(), session = snapshot,
+    val session = PevSession(state, token, { clock }, {}) { _, telemetry, settings ->
+        latest = BlePresentation(link = state.linkView(),
             telemetry = telemetry, settings = settings)
     }
     for (input in eucReplayInputs().filter { it.kind == MobileSessionInputKindDto.NOTIFICATION }) {
@@ -32,4 +34,13 @@ internal fun productionReplayPresentation(): BlePresentation = CutoutSessionStat
             speedObservedAtMs = latest.telemetry?.speedObservedAtMs?.let { now },
         ),
     )
+}
+
+/** Give synthetic replay snapshots the same single link container as production. */
+internal fun fixtureLink(session: MobileDeviceSessionSnapshotDto?): MobileLinkViewDto? {
+    session ?: return null
+    val id = session.connection.token?.platformIdentifier
+    return CutoutSessionStateHandle().use { state ->
+        state.linkView().copy(platformIdentifier = id, selectedIdentifier = id, session = session)
+    }
 }
