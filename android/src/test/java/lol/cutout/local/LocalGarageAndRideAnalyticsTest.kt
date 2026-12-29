@@ -906,14 +906,17 @@ class LocalGarageAndRideAnalyticsTest {
 
     @Test
     fun garageFlushAndReconnectWorkWithoutAnActivityOrPicker() {
-        val context = org.robolectric.RuntimeEnvironment.getApplication()
-        val dbName = "garage-owner-${UUID.randomUUID()}.sqlite"
-        val runtime = RideMapRuntime(context, dbName)
+        val runtime = org.robolectric.RuntimeEnvironment.getApplication<LocalTestApplication>().rides
         val replay = productionReplayPresentation()
         val session = checkNotNull(replay.session)
-        val id = checkNotNull(session.connection.token).platformIdentifier
+        val id = UUID.randomUUID().toString()
         val board = replay.copy(
-            session = session.copy(connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED)),
+            session = session.copy(
+                connection = session.connection.copy(
+                    readiness = MobileConnectionReadinessDto.VERIFIED,
+                    token = checkNotNull(session.connection.token).copy(platformIdentifier = id),
+                ),
+            ),
             telemetry = checkNotNull(replay.telemetry).copy(
                 atMs = MobileMonotonicMillisDto(1_000uL),
                 batteryLevelReported = BatteryLevelReading(
@@ -940,8 +943,7 @@ class LocalGarageAndRideAnalyticsTest {
                 assertEquals(10_030uL, stored().lastConnectedAtMs)
             }
         } finally {
-            runtime.close()
-            context.deleteDatabase(dbName)
+            await<Unit> { done -> runtime.withDatabase({ it.removeGarageVehicle(id) }, done) }
         }
     }
 
