@@ -94,6 +94,13 @@ extension WatchSnapshot {
         case .unavailable:
             powerObservedAt = nil
         }
+        let resolvedKind = mobileResolveHorizonVehicleKind(
+            vehicleKind: vehicleKind,
+            isRefloatPackage: isRefloatPackage,
+            hasFootpad: false
+        )
+        let ridge = horizonFootpadProjection(telemetry: t, vehicleKind: resolvedKind, now: now)
+        let pad = ridge.mode == .hidden ? nil : t.footpad
         let wristFrame = mobileResolveHorizonWristFrame(
             input: MobileHorizonWristInputDto(
                 displayIsLive: connection == nil,
@@ -112,9 +119,9 @@ extension WatchSnapshot {
                 motorTemperatureAtMs: t.motorTemperature == nil ? nil : t.motorTemperatureObservedAt?.rawValue,
                 controllerTemperatureAtMs: t.controllerTemperature == nil
                     ? nil : t.controllerTemperatureObservedAt?.rawValue,
-                footpadContactAtMs: t.footpad?.contactState == nil ? nil : t.footpadContactObservedAt?.rawValue,
-                footpadAdc1AtMs: t.footpad?.adc1Milliunits == nil ? nil : t.footpadAdc1ObservedAt?.rawValue,
-                footpadAdc2AtMs: t.footpad?.adc2Milliunits == nil ? nil : t.footpadAdc2ObservedAt?.rawValue,
+                footpadContactAtMs: pad?.contactState == nil ? nil : t.footpadContactObservedAt?.rawValue,
+                footpadAdc1AtMs: pad?.adc1Milliunits == nil ? nil : t.footpadAdc1ObservedAt?.rawValue,
+                footpadAdc2AtMs: pad?.adc2Milliunits == nil ? nil : t.footpadAdc2ObservedAt?.rawValue,
                 nowMs: now.rawValue,
                 nowEpochMs: Int64(sent.timeIntervalSince1970 * 1_000)
             )
@@ -124,12 +131,6 @@ extension WatchSnapshot {
             return
         }
         let ride = EucRideScreenState(phase: .live, displayState: display)
-        let resolvedKind = mobileResolveHorizonVehicleKind(
-            vehicleKind: vehicleKind,
-            isRefloatPackage: isRefloatPackage,
-            hasFootpad: false
-        )
-        let footpadContactFresh = wristFrame.footpadContactFresh
         let freshSpeedRaw = wristFrame.speedMmPerS.map { Speed(value: $0) }
         if let raw = freshSpeedRaw {
             let displaySpeed = rideSpeedDisplayForUnits(
@@ -170,11 +171,6 @@ extension WatchSnapshot {
         if let operatingProjection {
             projection = operatingProjection
         } else {
-            let footpadActive =
-                footpadContactFresh
-                && (t.footpad?.contactState == .left
-                    || t.footpad?.contactState == .right
-                    || t.footpad?.contactState == .both)
             let speedMmPerS = freshSpeedRaw.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
             projection = mobileProjectHorizonOperatingState(
                 input: makeHorizonOperatingInput(
@@ -186,7 +182,7 @@ extension WatchSnapshot {
                     powerMilliwatts: freshPowerMilliwatts,
                     batteryPercent: battery.map { UInt8(clamping: max(0, min(100, $0))) },
                     isRefloatPackage: isRefloatPackage,
-                    footpadActive: footpadActive
+                    footpadActive: ridge.leftContact || ridge.rightContact
                 )
             )
         }
@@ -244,15 +240,10 @@ extension WatchSnapshot {
             }
         showsWarningRing = wristProjection.showsWarningRing
         if state == .live {
-            footpad = Self.projectFootpad(
-                t,
-                vehicleKind: resolvedKind,
-                now: now,
-                adc1Fresh: wristFrame.footpadAdc1Fresh,
-                adc2Fresh: wristFrame.footpadAdc2Fresh
-            )
+            footpad = Self.projectFootpad(ridge)
             isBalancing = projection.label == .balancing
             let warning = Self.resolveWarning(
+                showsFootpad: ridge.mode != .hidden,
                 telemetry: t,
                 operatingState: ride.operatingState,
                 freshSpeedMmPerS: freshSpeedRaw?.value,
@@ -276,87 +267,25 @@ extension WatchSnapshot {
         }
     }
 
-    private static func projectFootpad(
-        _ telemetry: TelemetrySnapshot,
-        vehicleKind: MobileVehicleKindDto,
-        now: MonotonicMilliseconds,
-        adc1Fresh: Bool,
-        adc2Fresh: Bool
-    ) -> Footpad? {
-        let footpad = telemetry.footpad
-        let contact = footpad?.contactState.map { state -> MobileFootpadContactState in
-            switch state {
-            case .none: .none
-            case .left: .left
-            case .right: .right
-            case .both: .both
-            }
-        }
-        let dto = footpad.map {
-            MobileFootpadTelemetryV2Dto(
-                state: $0.state,
-                contactState: contact,
-                adc1: $0.adc1Milliunits.map {
-                    MobileFootpadAdcReadingDto(
-                        milliunits: $0,
-                        scaleMaxMilliunits: footpad?.adc1ScaleMaxMilliunits
-                    )
-                },
-                adc2: $0.adc2Milliunits.map {
-                    MobileFootpadAdcReadingDto(
-                        milliunits: $0,
-                        scaleMaxMilliunits: footpad?.adc2ScaleMaxMilliunits
-                    )
-                }
-            )
-        }
-        let ridge = mobileProjectHorizonFootpadRidgeTimed(
-            input: MobileHorizonFootpadRidgeInputDto(
-                vehicleKind: vehicleKind,
-                footpad: dto,
-                contactObservedAtMs: telemetry.footpadContactObservedAt?.rawValue,
-                adc1ObservedAtMs: telemetry.footpadAdc1ObservedAt?.rawValue,
-                adc2ObservedAtMs: telemetry.footpadAdc2ObservedAt?.rawValue,
-                nowMs: now.rawValue
-            )
-        )
+    private static func projectFootpad(_ ridge: MobileHorizonFootpadRidgeDto) -> Footpad? {
+        let mode: Footpad.Mode
         switch ridge.mode {
-        case .hidden:
-            return nil
-        case .unavailable:
-            return Footpad(
-                mode: .unavailable,
-                leftContact: nil, rightContact: nil,
-                leftIntensity: nil, rightIntensity: nil)
-        case .contactOnly:
-            let contactAvailable = ridge.contactSummary != .unavailable
-            return Footpad(
-                mode: .contactOnly,
-                leftContact: contactAvailable ? ridge.leftContact : nil,
-                rightContact: contactAvailable ? ridge.rightContact : nil,
-                leftIntensity: nil, rightIntensity: nil)
-        case .analog:
-            let contactAvailable = ridge.contactSummary != .unavailable
-            let leftSignalAvailable =
-                adc1Fresh
-                && footpad?.adc1Milliunits != nil
-                && (footpad?.adc1ScaleMaxMilliunits ?? 0) > 0
-            let rightSignalAvailable =
-                adc2Fresh
-                && footpad?.adc2Milliunits != nil
-                && (footpad?.adc2ScaleMaxMilliunits ?? 0) > 0
-            return Footpad(
-                mode: .analog,
-                leftContact: contactAvailable ? ridge.leftContact : nil,
-                rightContact: contactAvailable ? ridge.rightContact : nil,
-                leftIntensity: leftSignalAvailable
-                    ? Double(ridge.leftGlowPermille) / 1000 : nil,
-                rightIntensity: rightSignalAvailable
-                    ? Double(ridge.rightGlowPermille) / 1000 : nil)
+        case .hidden: return nil
+        case .unavailable: mode = .unavailable
+        case .contactOnly: mode = .contactOnly
+        case .analog: mode = .analog
         }
+        let contactAvailable = ridge.contactSummary != .unavailable
+        return Footpad(
+            mode: mode,
+            leftContact: contactAvailable ? ridge.leftContact : nil,
+            rightContact: contactAvailable ? ridge.rightContact : nil,
+            leftIntensity: ridge.leftChannelAvailable ? Double(ridge.leftGlowPermille) / 1000 : nil,
+            rightIntensity: ridge.rightChannelAvailable ? Double(ridge.rightGlowPermille) / 1000 : nil)
     }
 
     private static func resolveWarning(
+        showsFootpad: Bool,
         telemetry t: TelemetrySnapshot,
         operatingState: RideOperatingState,
         freshSpeedMmPerS: Int32?,
@@ -390,10 +319,12 @@ extension WatchSnapshot {
             case .roll:
                 if operatingState != .parked { return ("Roll stop", true) }
             case .switchHalf, .switchFull:
-                if mobileRideShowsFootpadStop(
-                    operatingState: operatingState.coreDto,
-                    speedMmPerS: freshSpeedMmPerS
-                ) {
+                if showsFootpad
+                    && mobileRideShowsFootpadStop(
+                        operatingState: operatingState.coreDto,
+                        speedMmPerS: freshSpeedMmPerS
+                    )
+                {
                     return ("Footpad off", false)
                 }
             case .reverse:

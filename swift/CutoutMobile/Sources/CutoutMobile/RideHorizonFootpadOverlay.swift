@@ -201,6 +201,22 @@ enum HorizonFootpadRidgeGeometry {
     }
 }
 
+/// Map native measurements once for the Rust projection shared by Ride and Watch.
+public func horizonFootpadProjection(
+    telemetry: TelemetrySnapshot?, vehicleKind: MobileVehicleKindDto, now: MonotonicMilliseconds
+) -> MobileHorizonFootpadRidgeDto {
+    return mobileProjectHorizonFootpadRidgeTimed(
+        input: MobileHorizonFootpadRidgeInputDto(
+            vehicleKind: vehicleKind,
+            footpad: HorizonFootpadRidgeGeometry.mapFootpadDto(telemetry?.footpad),
+            contactObservedAtMs: telemetry?.footpadContactObservedAt?.rawValue,
+            adc1ObservedAtMs: telemetry?.footpadAdc1ObservedAt?.rawValue,
+            adc2ObservedAtMs: telemetry?.footpadAdc2ObservedAt?.rawValue,
+            nowMs: now.rawValue
+        )
+    )
+}
+
 /// Integrated left and right footpad ridges painted into the Balance foreground landscape.
 ///
 /// Glow width, brightness, length, and gradient span respond independently to each qualified ADC
@@ -224,16 +240,7 @@ struct HorizonFootpadRidgeOverlay: View {
     }
 
     func projection(at nowMs: MonotonicMilliseconds) -> MobileHorizonFootpadRidgeDto {
-        return mobileProjectHorizonFootpadRidgeTimed(
-            input: MobileHorizonFootpadRidgeInputDto(
-                vehicleKind: vehicleKind,
-                footpad: HorizonFootpadRidgeGeometry.mapFootpadDto(effectiveTelemetry?.footpad),
-                contactObservedAtMs: effectiveTelemetry?.footpadContactObservedAt?.rawValue,
-                adc1ObservedAtMs: effectiveTelemetry?.footpadAdc1ObservedAt?.rawValue,
-                adc2ObservedAtMs: effectiveTelemetry?.footpadAdc2ObservedAt?.rawValue,
-                nowMs: nowMs.rawValue
-            )
-        )
+        horizonFootpadProjection(telemetry: effectiveTelemetry, vehicleKind: vehicleKind, now: nowMs)
     }
 
     var body: some View {

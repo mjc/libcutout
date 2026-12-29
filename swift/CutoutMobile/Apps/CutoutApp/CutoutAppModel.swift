@@ -1033,7 +1033,6 @@ final class CutoutAppModel {
         vehicleKind: MobileVehicleKindDto,
         telemetry: TelemetrySnapshot?,
         batteryPercent: Int?,
-        footpad: FootpadTelemetry?,
         isRefloatPackage: Bool,
         isStale: Bool,
         linkStage: MobileLinkStageDto,
@@ -1048,7 +1047,7 @@ final class CutoutAppModel {
         let resolvedKind = mobileResolveHorizonVehicleKind(
             vehicleKind: vehicleKind,
             isRefloatPackage: isRefloatPackage,
-            hasFootpad: footpad != nil
+            hasFootpad: false
         )
         let isMetricFresh: (MonotonicMilliseconds?) -> Bool = { stamp in
             guard let freshReadingsAt, let fallback = telemetry?.at ?? freshReadingsAt as MonotonicMilliseconds? else {
@@ -1056,23 +1055,15 @@ final class CutoutAppModel {
             }
             return RideDisplayPolicy.telemetryIsFresh(observedAt: stamp ?? fallback, now: freshReadingsAt)
         }
-        let footpadActive =
-            mobileRideSupportsFootpad(
-                vehicleKind: resolvedKind,
-                isRefloatPackage: isRefloatPackage
-            )
-            && telemetry?.footpadContactObservedAt != nil
-            && isMetricFresh(telemetry?.footpadContactObservedAt)
-            && (footpad?.contactState == .left
-                || footpad?.contactState == .right
-                || footpad?.contactState == .both)
+        let sampleNow = freshReadingsAt ?? telemetry?.at ?? core.now()
+        let ridge = horizonFootpadProjection(telemetry: telemetry, vehicleKind: resolvedKind, now: sampleNow)
         let speedMmPerS =
             isMetricFresh(telemetry?.speedObservedAt)
             ? telemetry?.speed.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
             : nil
         let operatingPowerMw = resolvedHorizonOperatingPower(
             telemetry: telemetry,
-            now: freshReadingsAt ?? telemetry?.at ?? core.now()
+            now: sampleNow
         )
         let input = makeHorizonOperatingInput(
             condition: condition,
@@ -1083,7 +1074,7 @@ final class CutoutAppModel {
             powerMilliwatts: operatingPowerMw,
             batteryPercent: batteryPercent.map { UInt8(clamping: max(0, min(100, $0))) },
             isRefloatPackage: isRefloatPackage,
-            footpadActive: footpadActive
+            footpadActive: ridge.leftContact || ridge.rightContact
         )
         if lastHorizonOperatingInput == input, let cached = horizonOperatingProjection {
             return cached
@@ -2771,7 +2762,6 @@ final class CutoutAppModel {
                     vehicleKind: vehicleKind,
                     telemetry: telemetry,
                     batteryPercent: freshBattery,
-                    footpad: telemetry.footpad,
                     isRefloatPackage: isRefloat,
                     isStale: stale,
                     linkStage: device.link.stage,

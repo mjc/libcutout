@@ -5763,7 +5763,6 @@ extension CutoutAppModelTests {
         model.start()
 
         let footpadBoth = FootpadTelemetry(state: 0x03, contactState: .both)
-        let footpadOff = FootpadTelemetry(state: 0x00, contactState: FootpadContactState.none)
 
         let ready = model.resolveHorizonOperatingProjection(
             vehicleKind: .onewheel,
@@ -5773,7 +5772,6 @@ extension CutoutAppModelTests {
                 operatingState: .parked
             ),
             batteryPercent: 72,
-            footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live
@@ -5788,10 +5786,10 @@ extension CutoutAppModelTests {
                 at: MonotonicMilliseconds(2_000),
                 speed: Speed(value: 0),
                 operatingState: .riding,
+                footpad: footpadBoth,
                 footpadContactObservedAt: MonotonicMilliseconds(2_000)
             ),
             batteryPercent: 72,
-            footpad: footpadBoth,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live
@@ -5807,10 +5805,10 @@ extension CutoutAppModelTests {
                 speed: Speed(value: 0),
                 speedObservedAt: MonotonicMilliseconds(9_000),
                 operatingState: .parked,
+                footpad: footpadBoth,
                 footpadContactObservedAt: MonotonicMilliseconds(2_000)
             ),
             batteryPercent: 72,
-            footpad: footpadBoth,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live,
@@ -5826,7 +5824,6 @@ extension CutoutAppModelTests {
                 operatingState: .parked
             ),
             batteryPercent: 72,
-            footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live
@@ -5844,7 +5841,6 @@ extension CutoutAppModelTests {
                 chargeMode: .charging
             ),
             batteryPercent: 84,
-            footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live
@@ -5863,7 +5859,6 @@ extension CutoutAppModelTests {
                 chargeMode: .charging
             ),
             batteryPercent: 100,
-            footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live
@@ -5881,7 +5876,6 @@ extension CutoutAppModelTests {
                 chargeMode: .notCharging
             ),
             batteryPercent: 92,
-            footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live
@@ -5899,7 +5893,6 @@ extension CutoutAppModelTests {
                 power: Power(value: 350_000)
             ),
             batteryPercent: 91,
-            footpad: footpadBoth,
             isRefloatPackage: true,
             isStale: true,
             linkStage: .live
@@ -5916,7 +5909,6 @@ extension CutoutAppModelTests {
                 power: Power(value: 350_000)
             ),
             batteryPercent: 91,
-            footpad: footpadBoth,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live
@@ -5933,7 +5925,6 @@ extension CutoutAppModelTests {
                 operatingState: .parked
             ),
             batteryPercent: 91,
-            footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
             linkStage: .live
@@ -5953,10 +5944,10 @@ extension CutoutAppModelTests {
                 at: MonotonicMilliseconds(2_000),
                 speed: Speed(value: 0),
                 operatingState: .riding,
+                footpad: FootpadTelemetry(state: 0x03, contactState: .both),
                 footpadContactObservedAt: MonotonicMilliseconds(2_000)
             ),
             batteryPercent: 72,
-            footpad: FootpadTelemetry(state: 0x03, contactState: .both),
             isRefloatPackage: false,
             isStale: false,
             linkStage: .live
@@ -6172,7 +6163,6 @@ extension CutoutAppModelTests {
                 powerObservedAt: drawAt
             ),
             batteryPercent: 72,
-            footpad: nil,
             isRefloatPackage: false,
             isStale: false,
             linkStage: .live,
@@ -6196,7 +6186,6 @@ extension CutoutAppModelTests {
                 powerObservedAt: regenAt
             ),
             batteryPercent: 72,
-            footpad: nil,
             isRefloatPackage: false,
             isStale: false,
             linkStage: .live,

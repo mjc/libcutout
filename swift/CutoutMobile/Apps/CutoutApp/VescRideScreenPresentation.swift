@@ -216,6 +216,7 @@ struct VescRideScreenPresentation {
     var warningCard: PevWarningCard? {
         guard let snapshot,
             let card = mobileRideWarningCard(
+                vehicleKind: snapshot.vehicleKind,
                 warning: snapshot.warning, stop: snapshot.stopReason,
                 operatingState: snapshot.operatingState, speedMmPerS: snapshot.boardSpeed?.value
             )

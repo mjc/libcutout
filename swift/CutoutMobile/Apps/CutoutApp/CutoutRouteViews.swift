@@ -459,7 +459,6 @@ enum HorizonRideRouteProjection {
             vehicleKind: vehicleKind,
             telemetry: telemetry,
             batteryPercent: batteryPercent,
-            footpad: nil,
             isRefloatPackage: isRefloatPackage,
             isStale: isStale,
             linkStage: model.device.link.stage,
@@ -1296,8 +1295,6 @@ struct VescRideRouteView: View {
                                     vehicleKind: resolvedVehicleKind,
                                     telemetry: telemetry,
                                     batteryPercent: battery,
-                                    footpad: rideLayoutProjection.footpadAvailable && telemetryFresh
-                                        ? snapshot?.footpad : nil,
                                     isRefloatPackage: snapshot?.application == .refloat
                                         || snapshot?.application == .float,
                                     isStale: stale,

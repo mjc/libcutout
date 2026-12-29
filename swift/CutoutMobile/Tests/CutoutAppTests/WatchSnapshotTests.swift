@@ -513,6 +513,29 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertNil(untrusted.footpad?.rightIntensity)
     }
 
+    func testSkateboardIgnoresRefloatContactsSwitchStopAndFootpadExpiry() {
+        let telemetry = TelemetrySnapshot(
+            at: .init(10_000), speed: .init(value: 3000), speedObservedAt: .init(10_000),
+            operatingState: .riding, vescStopReason: .switchFull,
+            footpad: FootpadTelemetry(
+                state: 3, contactState: .both, adc1Milliunits: 2880, adc1ScaleMaxMilliunits: 4095),
+            footpadContactObservedAt: .init(9000), footpadAdc1ObservedAt: .init(8500))
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
+        frame.setTelemetry(
+            .init(telemetry: telemetry), now: .init(10_000),
+            board: true, vehicleKind: .onewheel, isRefloatPackage: true)
+        XCTAssertNotNil(frame.footpad)
+        XCTAssertEqual(frame.activeWarning?.title, "Footpad off")
+        let earlierExpiry = frame.expires
+
+        frame.setTelemetry(
+            .init(telemetry: telemetry), now: .init(10_000),
+            board: true, vehicleKind: .eskate, isRefloatPackage: true)
+        XCTAssertNil(frame.footpad)
+        XCTAssertNil(frame.activeWarning)
+        XCTAssertGreaterThan(frame.expires, earlierExpiry)
+    }
+
     func testWatchExpiryIncludesFootpadFreshnessWithOperatingProjection() {
         let operatingProjection = mobileProjectHorizonOperatingState(
             input: makeHorizonOperatingInput(
