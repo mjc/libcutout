@@ -160,6 +160,9 @@ fn diagnostic_card(
 /// Current readings and the first instant a displayed value must be recomputed.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct MobileRideFrameDto {
+    /// Render the metrics and compute power from the same dashboard selection.
+    pub dashboard: Option<crate::MobileRiderDashboardProjectionDto>,
+    pub power_input: crate::MobileHorizonPowerFlowInputDto,
     /// Aggregate telemetry admission, independent of individual channel clocks.
     pub live: bool,
     /// A previously present sample has expired, or a demo has dropped out.
@@ -237,6 +240,58 @@ fn next_expiry(
         .min()
 }
 
+fn power_input(
+    snapshot: Option<&MobileTelemetrySnapshotDto>,
+    dashboard: Option<&crate::MobileRiderDashboardProjectionDto>,
+    now_ms: u64,
+) -> crate::MobileHorizonPowerFlowInputDto {
+    use crate::{
+        MobilePowerMeasurementDomainDto as Domain,
+        MobileRiderDashboardMetricDescriptorDto as Metric,
+    };
+    let (power, source) = dashboard
+        .and_then(|d| {
+            d.dashboard_metrics.iter().find_map(|metric| {
+                if let Metric::Power { power, source } = metric {
+                    Some((power.map(|v| v.value), *source))
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap_or_default();
+    let domain = snapshot.map_or(Domain::Unknown, |s| s.power_domain);
+    let reported = snapshot.and_then(|s| s.power);
+    let fallback = reported
+        .filter(|r| domain == Domain::BatteryPack && r.source == MobileValueSourceDto::Reported);
+    let observed = snapshot
+        .and_then(|s| s.power_observed_at_ms)
+        .map(|t| t.milliseconds);
+    crate::MobileHorizonPowerFlowInputDto {
+        power_milliwatts: power.or_else(|| reported.map(|v| v.value.value)),
+        power_source: source,
+        power_domain: domain,
+        power_observed_at_ms: observed,
+        reported_power_fallback_milliwatts: fallback.map(|v| v.value.value),
+        reported_power_fallback_observed_at_ms: fallback.and(observed),
+        battery_current: snapshot.and_then(|s| s.battery_current).map(|v| v.value),
+        battery_current_observed_at_ms: snapshot
+            .and_then(|s| s.battery_current_observed_at_ms)
+            .map(|t| t.milliseconds),
+        voltage_observed_at_ms: snapshot
+            .and_then(|s| s.voltage_observed_at_ms)
+            .map(|t| t.milliseconds),
+        operating_state: snapshot.map_or(RideOperatingState::Unknown, |s| s.operating_state),
+        speed_mm_per_s: snapshot
+            .and_then(|s| s.speed)
+            .map(|v| v.value.value.unsigned_abs()),
+        speed_observed_at_ms: snapshot
+            .and_then(|s| s.speed_observed_at_ms)
+            .map(|t| t.milliseconds),
+        now_ms,
+    }
+}
+
 /// Resolve once per frame. Demo time is supplied by the replay, never by a wall timer.
 #[uniffi::export]
 #[must_use]
@@ -290,7 +345,15 @@ pub fn mobile_ride_frame(
         legacy_motor_temperature_millicelsius: None,
         legacy_observed_at_ms: None,
     };
+    let dashboard = s.map(|snapshot| {
+        cutout_core::RiderDashboardProjection::from_input(crate::core_rider_dashboard_input(
+            snapshot,
+        ))
+        .into()
+    });
     MobileRideFrameDto {
+        power_input: power_input(s, dashboard.as_ref(), now_ms),
+        dashboard,
         live,
         stale,
         refresh_at_ms: s

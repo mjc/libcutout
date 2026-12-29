@@ -982,37 +982,8 @@ fn core_operating_input(v: MobileHorizonOperatingInputDto) -> HorizonOperatingIn
     }
 }
 
-#[derive(Debug, Default, uniffi::Object)]
-pub struct MobileHorizonOperatingTrackerHandle {
-    inner: Mutex<HorizonOperatingTracker>,
-}
-
-#[uniffi::export]
-impl MobileHorizonOperatingTrackerHandle {
-    #[uniffi::constructor]
-    #[must_use]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
-    }
-
-    pub fn reset(&self) {
-        self.inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
-    }
-
-    pub fn update(
-        &self,
-        input: MobileHorizonOperatingInputDto,
-    ) -> MobileHorizonOperatingProjectionDto {
-        self.inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .update(core_operating_input(input))
-            .into()
-    }
-}
+mod operating;
+pub use operating::*;
 
 #[uniffi::export]
 #[must_use]
@@ -3067,6 +3038,76 @@ mod tests {
             is_refloat_package: false,
             footpad_active: false,
         }
+    }
+
+    #[test]
+    fn operating_readers_share_recovery_until_a_new_attempt_or_loss() {
+        let tracker = MobileHorizonOperatingTrackerHandle::new();
+        let token = |generation| {
+            Some(crate::MobileConnectionAttemptTokenDto {
+                generation,
+                platform_identifier: "wheel".into(),
+            })
+        };
+        let live = operating_input(MobileVehicleKindDto::Onewheel);
+        let lost = MobileHorizonOperatingInputDto {
+            condition: MobileHorizonConnectionConditionDto::DataStale,
+            ..live
+        };
+        assert!(tracker.observe(lost, token(1), 100).projection.is_missing);
+        let restored = tracker.observe(live, token(1), 200);
+        assert!(restored.projection.is_restored_transition);
+        assert_eq!(restored.restored_until_ms, Some(2700));
+        assert_eq!(tracker.observe(live, token(1), 700), restored);
+        let moving = MobileHorizonOperatingInputDto {
+            speed_mm_per_s: Some(7000),
+            ..live
+        };
+        let next = tracker.observe(moving, token(1), 1200);
+        assert!(!next.projection.is_restored_transition);
+        assert_eq!(next.restored_until_ms, Some(2700));
+        assert_eq!(
+            tracker.observe(lost, token(1), 1300).restored_until_ms,
+            None
+        );
+        assert!(
+            !tracker
+                .observe(live, token(2), 1400)
+                .projection
+                .is_restored_transition
+        );
+        tracker.reset();
+        assert!(tracker.snapshot().is_none());
+    }
+
+    #[test]
+    fn operating_readings_require_independent_speed_and_signed_power_evidence() {
+        let ridge = mobile_project_horizon_footpad_ridge_timed(timed_footpad_input());
+        let input = |flow| {
+            mobile_ride_operating_input(
+                MobileHorizonConnectionConditionDto::Live,
+                MobileVehicleKindDto::Eskate,
+                MobileRideDisplayKindDto::StandardVesc,
+                Some(flow),
+                None,
+                Some(70),
+                ridge,
+            )
+        };
+        let mut flow = power_flow_input();
+        flow.power_milliwatts = Some(-300_000);
+        let contradictory = input(flow);
+        assert_eq!(contradictory.power_milliwatts, None);
+        assert!(!contradictory.footpad_active);
+        flow.battery_current = Some(crate::BatteryCurrent::CurrentIn { milliamps: 200 });
+        assert_eq!(input(flow).power_milliwatts, Some(-300_000));
+        flow.speed_observed_at_ms = None;
+        assert_eq!(input(flow).speed_mm_per_s, None);
+        flow.speed_mm_per_s = Some(0);
+        flow.speed_observed_at_ms = Some(flow.now_ms);
+        assert_eq!(input(flow).speed_mm_per_s, Some(0));
+        flow.speed_observed_at_ms = Some(flow.now_ms + 1);
+        assert_eq!(input(flow).speed_mm_per_s, None);
     }
 
     #[test]
