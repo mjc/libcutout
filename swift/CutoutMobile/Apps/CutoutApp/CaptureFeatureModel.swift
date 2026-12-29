@@ -399,9 +399,12 @@ final class CaptureFeatureModel {
                 withMutation(keyPath: \.status) {}
             }
         case .progress(let generation, let progress):
+            let previousStatus = owner.snapshot().status
             if owner.applyProgress(generation: generation.dto, progress: Self.progressDTO(from: progress)) {
                 invalidateProjection()
-                withMutation(keyPath: \.status) {}
+                if owner.snapshot().status != previousStatus {
+                    withMutation(keyPath: \.status) {}
+                }
             }
         case .finished(let generation, let fileURL, let artifactId):
             if owner.applyFinished(generation: generation.dto, filePath: fileURL.path, artifactId: artifactId) {

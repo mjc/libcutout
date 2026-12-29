@@ -431,13 +431,17 @@ public struct MusicProviderSelectionStore {
         }
     }
 
+    private init(rawDatabase: RideDatabaseHandle?, rawDefaults: UserDefaults?) {
+        self.database = rawDatabase
+        self.defaults = rawDefaults
+    }
+
     /// Uses `RustPersistenceStore.shared` when available, otherwise fails closed to Apple Music.
     public init() {
         if let shared = RustPersistenceStore.shared {
             self.init(database: shared, defaults: .standard)
         } else {
-            database = nil
-            defaults = nil
+            self.init(rawDatabase: nil, rawDefaults: nil)
         }
     }
 
@@ -446,8 +450,7 @@ public struct MusicProviderSelectionStore {
         if defaults === UserDefaults.standard, let shared = RustPersistenceStore.shared {
             self.init(database: shared, defaults: defaults)
         } else {
-            database = nil
-            self.defaults = defaults
+            self.init(rawDatabase: nil, rawDefaults: defaults)
         }
     }
 
@@ -478,7 +481,7 @@ public struct MusicProviderSelectionStore {
 /// Persists whether the user asked the app to monitor the selected music provider.
 /// The provider session itself remains owned by the platform adapter; this is
 /// only the durable setup intent used to restore monitoring on the next launch.
-public struct MusicMonitoringPreferenceStore {
+public struct MusicMonitoringPreferenceStore: @unchecked Sendable {
     private static let key = "io.cutout.music.monitoring.enabled"
     private let database: RideDatabaseHandle?
     private let defaults: UserDefaults?
@@ -495,13 +498,17 @@ public struct MusicMonitoringPreferenceStore {
         }
     }
 
+    private init(rawDatabase: RideDatabaseHandle?, rawDefaults: UserDefaults?) {
+        self.database = rawDatabase
+        self.defaults = rawDefaults
+    }
+
     /// Uses `RustPersistenceStore.shared` when available, otherwise fails closed to disabled.
     public init() {
         if let shared = RustPersistenceStore.shared {
             self.init(database: shared, defaults: .standard)
         } else {
-            database = nil
-            defaults = nil
+            self.init(rawDatabase: nil, rawDefaults: nil)
         }
     }
 
@@ -510,10 +517,11 @@ public struct MusicMonitoringPreferenceStore {
         if defaults === UserDefaults.standard, let shared = RustPersistenceStore.shared {
             self.init(database: shared, defaults: defaults)
         } else {
-            database = nil
-            self.defaults = defaults
+            self.init(rawDatabase: nil, rawDefaults: defaults)
         }
     }
+
+    public var requiresDatabaseLoad: Bool { database != nil }
 
     public var isEnabled: Bool {
         if let database {
@@ -521,6 +529,12 @@ public struct MusicMonitoringPreferenceStore {
         }
         guard let defaults else { return false }
         return musicMonitoringEnabledFromStorage(value: defaults.object(forKey: Self.key) as? Bool)
+    }
+
+    public func loadEnabled() async -> Bool {
+        await Task.detached(priority: .utility) { [self] in
+            isEnabled
+        }.value
     }
 
     public func setEnabled(_ enabled: Bool) {

@@ -86,6 +86,9 @@ final class MusicFeatureModel {
         historyPreferenceSaveError == nil ? .listeningHistory : .preferences
     }
     var commandFeedback: MusicCommandFeedback?
+    @ObservationIgnored private var startupMonitoringLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var monitoringPreferenceRevision: UInt64 = 0
+    @ObservationIgnored private var pendingStartupMonitoringSceneIsActive: Bool?
     @ObservationIgnored private var activeSpotifyHandoffFeedbackRequest: MusicCommandFeedbackRequest?
     @ObservationIgnored private var observationError: MobileRideMapError?
     @ObservationIgnored private var historyPersistenceError: MobileRideMapError?
@@ -521,7 +524,15 @@ final class MusicFeatureModel {
         #endif
     }
 
+    private func cancelStartupMonitoringLoad() {
+        monitoringPreferenceRevision &+= 1
+        startupMonitoringLoadTask?.cancel()
+        startupMonitoringLoadTask = nil
+        pendingStartupMonitoringSceneIsActive = nil
+    }
+
     func stopMonitoring() {
+        cancelStartupMonitoringLoad()
         let completion = providerLifecycle.cancelMonitor()
         soundcloudProvider.applyCompletion(completion)
         let suspension = MobileMusicProviderSuspension(
@@ -553,7 +564,31 @@ final class MusicFeatureModel {
             settingsNowPlaying = projectedNowPlaying()
             return
         }
-        guard monitoringPreferenceStore.isEnabled else { return }
+        guard monitoringPreferenceStore.requiresDatabaseLoad else {
+            applyStartupMonitoringPreference(enabled: monitoringPreferenceStore.isEnabled, sceneIsActive: sceneIsActive)
+            return
+        }
+        pendingStartupMonitoringSceneIsActive = sceneIsActive
+        guard startupMonitoringLoadTask == nil else { return }
+        let loadRevision = monitoringPreferenceRevision
+        let store = monitoringPreferenceStore
+        startupMonitoringLoadTask = Task { [weak self, store] in
+            let enabled = await store.loadEnabled()
+            guard let self, !Task.isCancelled, self.monitoringPreferenceRevision == loadRevision else { return }
+            self.startupMonitoringLoadTask = nil
+            let sceneActive = self.pendingStartupMonitoringSceneIsActive ?? sceneIsActive
+            self.pendingStartupMonitoringSceneIsActive = nil
+            self.applyStartupMonitoringPreference(enabled: enabled, sceneIsActive: sceneActive)
+        }
+    }
+
+    private func applyStartupMonitoringPreference(enabled: Bool, sceneIsActive: Bool) {
+        guard enabled, !isDisconnectingSpotify else { return }
+        if selectedProvider.profile.interface == .appHandoffOnly {
+            if sceneIsActive { soundcloudProvider.start() }
+            settingsNowPlaying = projectedNowPlaying()
+            return
+        }
         providerLifecycle.requestMonitor(request: .observe)
         guard sceneIsActive else {
             _ = providerLifecycle.suspend()
@@ -563,6 +598,9 @@ final class MusicFeatureModel {
     }
 
     func sceneDidEnterBackground() {
+        if startupMonitoringLoadTask != nil {
+            pendingStartupMonitoringSceneIsActive = false
+        }
         let suspension = providerLifecycle.suspend()
         soundcloudProvider.applySuspension(suspension)
         if selectedProvider.profile.interface == .appHandoffOnly {
@@ -590,7 +628,10 @@ final class MusicFeatureModel {
     }
 
     func sceneDidBecomeActive() -> Bool {
-        providerLifecycle.resume() == .restored
+        if startupMonitoringLoadTask != nil {
+            pendingStartupMonitoringSceneIsActive = true
+        }
+        return providerLifecycle.resume() == .restored
     }
 
     func connect() {
@@ -601,6 +642,7 @@ final class MusicFeatureModel {
 
     private func requestMonitoring(_ request: MobileMusicProviderMonitorRequest) {
         guard !isDisconnectingSpotify else { return }
+        cancelStartupMonitoringLoad()
         monitoringPreferenceStore.setEnabled(true)
         _ = providerLifecycle.resume()
         if request == .observe, effects.isRunning(in: .monitor) { return }
@@ -675,6 +717,7 @@ final class MusicFeatureModel {
 
     func selectProvider(_ provider: MobileMusicProviderDto) {
         guard !isDisconnectingSpotify else { return }
+        cancelStartupMonitoringLoad()
         let previousProvider = selectedProvider
         if previousProvider == .soundCloud, provider != .soundCloud { nativeSoundCloud.stop() }
         #if canImport(SpotifyiOS) && os(iOS)

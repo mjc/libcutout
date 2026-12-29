@@ -271,7 +271,7 @@ final class CutoutAppModelTests: XCTestCase {
 
     #if !os(iOS)
         @MainActor
-        func testMusicMonitoringStartsWhenHistoryIsDisabled() throws {
+        func testMusicMonitoringStartsWhenHistoryIsDisabled() async throws {
             let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
             let monitoringPreference = MusicMonitoringPreferenceStore(database: database)
             let previousPreference = monitoringPreference.isEnabled
@@ -285,12 +285,14 @@ final class CutoutAppModelTests: XCTestCase {
             XCTAssertEqual(model.music.historyPolicy, .disabled)
             model.start()
 
-            XCTAssertEqual(model.music.nowPlaying?.provider, .appleMusic)
-            XCTAssertEqual(model.music.nowPlaying?.state, .unavailable)
+            await Self.waitUntil("music monitoring starts when history is disabled") {
+                model.music.nowPlaying?.provider == .appleMusic
+                    && model.music.nowPlaying?.state == .unavailable
+            }
         }
 
         @MainActor
-        func testMusicMonitoringWaitsForActiveSceneAfterStartup() throws {
+        func testMusicMonitoringWaitsForActiveSceneAfterStartup() async throws {
             let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
             let monitoringPreference = MusicMonitoringPreferenceStore(database: database)
             let previousPreference = monitoringPreference.isEnabled
@@ -302,13 +304,16 @@ final class CutoutAppModelTests: XCTestCase {
             )
 
             model.start(sceneIsActive: false)
+            try await Task.sleep(for: .milliseconds(50))
 
             XCTAssertNil(model.music.nowPlaying)
 
             model.appDidBecomeActive()
 
-            XCTAssertEqual(model.music.nowPlaying?.provider, .appleMusic)
-            XCTAssertEqual(model.music.nowPlaying?.state, .unavailable)
+            await Self.waitUntil("music monitoring starts after scene becomes active") {
+                model.music.nowPlaying?.provider == .appleMusic
+                    && model.music.nowPlaying?.state == .unavailable
+            }
         }
 
     #endif
