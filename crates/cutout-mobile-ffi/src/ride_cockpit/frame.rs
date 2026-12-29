@@ -49,38 +49,102 @@ fn show_warning(
         || mobile_ride_shows_footpad_stop(operating_state, speed_mm_per_s)
 }
 
+/// The phone uses localization keys and the paired Watch receives compact titles.
+fn warning_labels(
+    vehicle_kind: MobileVehicleKindDto,
+    warning: MobileVescRideWarningDto,
+    stop: MobileVescRideStopReasonDto,
+) -> Option<(&'static str, &'static str, bool)> {
+    use MobileVescRideStopReasonDto as S;
+    use MobileVescRideWarningDto as W;
+    let supports_footpad = cutout_core::ride_supports_footpad(vehicle_kind.into());
+    Some(match warning {
+        W::Unknown => return None,
+        W::LowVoltage => ("vesc.warning.low_voltage", "Low voltage", true),
+        W::HighVoltage => ("vesc.warning.high_voltage", "High voltage", true),
+        W::MosfetTemperature => ("vesc.warning.mosfet_temperature", "Controller hot", true),
+        W::MotorTemperature => ("vesc.warning.motor_temperature", "Motor hot", true),
+        W::Current => ("vesc.warning.current", "High current", false),
+        W::SpeedPushback => ("vesc.warning.duty_pushback", "Speed pushback", false),
+        W::DutyPushback => ("vesc.warning.duty_pushback", "Duty pushback", false),
+        W::TemperaturePushback => (
+            "vesc.warning.temperature_pushback",
+            "Controller warm",
+            false,
+        ),
+        W::Wheelslip => ("vesc.warning.wheelslip", "Wheelslip", true),
+        W::Sensors => ("vesc.warning.sensors", "Sensor fault", true),
+        W::LowBattery => ("vesc.warning.low_battery", "Low battery", false),
+        W::Error => ("vesc.warning.error", "Board error", true),
+        W::BmsConnection => ("vesc.warning.error", "BMS offline", true),
+        W::None => match stop {
+            S::None => return None,
+            S::SwitchHalf | S::SwitchFull if !supports_footpad => return None,
+            S::SwitchHalf => ("vesc.stop.switch_half", "Footpad off", false),
+            S::SwitchFull => ("vesc.stop.switch_full", "Footpad off", false),
+            S::Pitch => ("vesc.stop.pitch", "Pitch stop", true),
+            S::Roll => ("vesc.stop.roll", "Roll stop", true),
+            S::Reverse => ("vesc.stop.reverse", "Reverse stop", false),
+            S::QuickStop => ("vesc.stop.quick_stop", "Quick stop", false),
+        },
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRideWristWarningDto {
+    pub title: String,
+    pub critical: bool,
+}
+
+/// Prefer controller faults to stops, then fall back to the evaluated wrist margin.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_wrist_warning(
+    vehicle_kind: MobileVehicleKindDto,
+    warning: MobileVescRideWarningDto,
+    stop: MobileVescRideStopReasonDto,
+    operating_state: RideOperatingState,
+    speed_mm_per_s: Option<i32>,
+    margin: crate::MobileHorizonMarginSeverityDto,
+    board: bool,
+) -> Option<MobileRideWristWarningDto> {
+    use crate::MobileHorizonMarginSeverityDto as Severity;
+    use MobileVescRideStopReasonDto as S;
+    use MobileVescRideWarningDto as W;
+    let warning = if warning == W::Unknown {
+        W::None
+    } else {
+        warning
+    };
+    let retained_stop = warning == W::None
+        && operating_state == RideOperatingState::Parked
+        && !matches!(stop, S::SwitchHalf | S::SwitchFull);
+    if !retained_stop
+        && show_warning(warning, stop, operating_state, speed_mm_per_s)
+        && let Some((_, title, critical)) = warning_labels(vehicle_kind, warning, stop)
+    {
+        return Some(MobileRideWristWarningDto {
+            title: title.into(),
+            critical,
+        });
+    }
+    let metric = if board { "Duty" } else { "PWM" };
+    let (title, critical) = match margin {
+        Severity::Alarm => (format!("{metric} low"), true),
+        Severity::Caution => (format!("{metric} caution"), false),
+        Severity::Healthy | Severity::Stale | Severity::Unavailable => return None,
+    };
+    Some(MobileRideWristWarningDto { title, critical })
+}
+
 fn diagnostic_card(
     vehicle_kind: MobileVehicleKindDto,
     warning: MobileVescRideWarningDto,
     stop: MobileVescRideStopReasonDto,
 ) -> Option<MobileRideWarningCardDto> {
-    use MobileVescRideStopReasonDto as S;
     use MobileVescRideWarningDto as W;
+    let (title, _, _) = warning_labels(vehicle_kind, warning, stop)?;
     let supports_footpad = cutout_core::ride_supports_footpad(vehicle_kind.into());
-    let title = match warning {
-        W::Unknown => return None,
-        W::LowVoltage => "vesc.warning.low_voltage",
-        W::HighVoltage => "vesc.warning.high_voltage",
-        W::MosfetTemperature => "vesc.warning.mosfet_temperature",
-        W::MotorTemperature => "vesc.warning.motor_temperature",
-        W::Current => "vesc.warning.current",
-        W::SpeedPushback | W::DutyPushback => "vesc.warning.duty_pushback",
-        W::TemperaturePushback => "vesc.warning.temperature_pushback",
-        W::Wheelslip => "vesc.warning.wheelslip",
-        W::Sensors => "vesc.warning.sensors",
-        W::LowBattery => "vesc.warning.low_battery",
-        W::Error | W::BmsConnection => "vesc.warning.error",
-        W::None => match stop {
-            S::None => return None,
-            S::SwitchHalf | S::SwitchFull if !supports_footpad => return None,
-            S::SwitchHalf => "vesc.stop.switch_half",
-            S::SwitchFull => "vesc.stop.switch_full",
-            S::Pitch => "vesc.stop.pitch",
-            S::Roll => "vesc.stop.roll",
-            S::Reverse => "vesc.stop.reverse",
-            S::QuickStop => "vesc.stop.quick_stop",
-        },
-    };
     Some(MobileRideWarningCardDto {
         title_key: title.to_owned(),
         detail_key: if warning == W::None {

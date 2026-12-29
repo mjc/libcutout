@@ -1071,8 +1071,13 @@ mod tests {
         s.footpad_contact_observed_at_ms = Some(MobileMonotonicMillisDto { milliseconds: 3100 });
         s.vesc_warning = Some(MobileVescRideWarningDto::None);
         s.vesc_stop_reason = Some(crate::MobileVescRideStopReasonDto::SwitchFull);
-        let kind = MobileVehicleKindDto::Eskate;
-        assert!(!crate::mobile_ride_supports_footpad(kind, true));
+        let vehicle = crate::mobile_ride_vehicle(
+            MobileVehicleKindDto::Eskate,
+            Some(crate::MobileProtocolFamilyDto::Vesc),
+            Some(crate::MobileVescApplicationDiscoveryDto::Refloat),
+        );
+        assert!(!vehicle.shows_footpad);
+        let kind = vehicle.vehicle_kind;
         let frame = mobile_ride_frame(Some(s), 5000, true, kind, None, false);
         assert_eq!(frame.refresh_at_ms, Some(7001));
         assert_eq!(frame.diagnostic_title_key, None);
@@ -1087,6 +1092,39 @@ mod tests {
         .unwrap();
         assert!(!current.shows_footpad);
         assert_eq!(current.title_key, "vesc.warning.duty_pushback");
+    }
+
+    #[test]
+    fn wrist_switch_warnings_require_a_balance_board_and_never_hide_other_alarms() {
+        use crate::{MobileHorizonMarginSeverityDto as M, MobileVescRideStopReasonDto as S};
+        use MobileVehicleKindDto as K;
+        use MobileVescRideWarningDto as W;
+        let wrist = |kind, warning, speed, margin| {
+            mobile_ride_wrist_warning(
+                kind,
+                warning,
+                S::SwitchHalf,
+                RideOperatingState::Parked,
+                Some(speed),
+                margin,
+                true,
+            )
+        };
+        assert_eq!(wrist(K::Eskate, W::None, 1000, M::Healthy), None);
+        assert_eq!(wrist(K::Onewheel, W::None, 0, M::Healthy), None);
+        assert_eq!(
+            wrist(K::Onewheel, W::None, 1000, M::Healthy).unwrap().title,
+            "Footpad off"
+        );
+        let alarm = wrist(K::Eskate, W::None, 1000, M::Alarm).unwrap();
+        assert_eq!(alarm.title, "Duty low");
+        assert!(alarm.critical);
+        assert_eq!(
+            wrist(K::Eskate, W::LowVoltage, 1000, M::Alarm)
+                .unwrap()
+                .title,
+            "Low voltage"
+        );
     }
 
     #[test]

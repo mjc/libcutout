@@ -809,15 +809,11 @@ pub const fn horizon_ride_mode(kind: VehicleKind) -> HorizonRideMode {
 
 /// Resolves the effective Horizon vehicle kind, treating identified Refloat `Unknown`
 /// VESC sessions as Onewheel balance boards without promoting from footpad presence alone.
-///
-/// `has_footpad` is retained for signature compatibility and ignored.
 #[must_use]
 pub const fn resolve_horizon_vehicle_kind(
     kind: VehicleKind,
     is_refloat_package: bool,
-    has_footpad: bool,
 ) -> VehicleKind {
-    let _ = has_footpad;
     match kind {
         VehicleKind::Unknown if is_refloat_package => VehicleKind::Onewheel,
         other => other,
@@ -897,7 +893,7 @@ pub const fn resolve_horizon_ride_layout(
     input: HorizonRideLayoutInput,
 ) -> HorizonRideLayoutProjection {
     let resolved_vehicle_kind =
-        resolve_horizon_vehicle_kind(input.vehicle_kind, input.is_refloat_package, false);
+        resolve_horizon_vehicle_kind(input.vehicle_kind, input.is_refloat_package);
     let mode = horizon_ride_mode(resolved_vehicle_kind);
     let shows_headroom = match mode {
         HorizonRideMode::Balance => true,
@@ -2234,7 +2230,7 @@ impl HorizonOperatingTracker {
     /// continuity across temporary link loss for the same resolved vehicle identity.
     pub fn update(&mut self, input: HorizonOperatingInput) -> HorizonOperatingProjection {
         let effective_kind =
-            resolve_horizon_vehicle_kind(input.vehicle_kind, input.is_refloat_package, false);
+            resolve_horizon_vehicle_kind(input.vehicle_kind, input.is_refloat_package);
         let next_identity = if effective_kind == VehicleKind::Onewheel && input.is_refloat_package {
             OperatingIdentity::Refloat
         } else {
@@ -3653,15 +3649,15 @@ mod tests {
     #[test]
     fn unknown_refloat_resolves_to_balance_and_footpad_alone_stays_unknown() {
         assert_eq!(
-            resolve_horizon_vehicle_kind(VehicleKind::Unknown, true, false),
+            resolve_horizon_vehicle_kind(VehicleKind::Unknown, true),
             VehicleKind::Onewheel
         );
         assert_eq!(
-            resolve_horizon_vehicle_kind(VehicleKind::Unknown, false, true),
+            resolve_horizon_vehicle_kind(VehicleKind::Unknown, false),
             VehicleKind::Unknown
         );
         assert_eq!(
-            resolve_horizon_vehicle_kind(VehicleKind::Ebike, true, true),
+            resolve_horizon_vehicle_kind(VehicleKind::Ebike, true),
             VehicleKind::Ebike
         );
         let mut tracker = HorizonOperatingTracker::new();

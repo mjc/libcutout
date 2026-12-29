@@ -291,21 +291,9 @@ impl MobileRideEfficiencyTrackerHandle {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let is_balance_package = match scope.vesc_application {
-            Some(
-                crate::MobileVescApplicationDiscoveryDto::Refloat
-                | crate::MobileVescApplicationDiscoveryDto::Float,
-            ) => true,
-            Some(
-                crate::MobileVescApplicationDiscoveryDto::Pending
-                | crate::MobileVescApplicationDiscoveryDto::Absent,
-            )
-            | None => false,
-        };
         let resolved_kind = resolve_horizon_vehicle_kind(
             VehicleKind::from(scope.vehicle_kind),
-            is_balance_package,
-            false,
+            is_balance_package(scope.vesc_application),
         );
         if inner.scope.as_ref() != Some(&scope) {
             inner.tracker.reset();
@@ -1126,33 +1114,64 @@ impl From<HorizonRideLayoutProjection> for MobileHorizonRideLayoutProjectionDto 
     }
 }
 
-#[uniffi::export]
-#[must_use]
-pub fn mobile_resolve_horizon_vehicle_kind(
-    vehicle_kind: MobileVehicleKindDto,
-    is_refloat_package: bool,
-    has_footpad: bool,
-) -> MobileVehicleKindDto {
-    resolve_horizon_vehicle_kind(
-        VehicleKind::from(vehicle_kind),
-        is_refloat_package,
-        has_footpad,
-    )
-    .into()
+/// The controller's reading set is separate from the vehicle's physical capabilities.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileRideDisplayKindDto {
+    Euc,
+    StandardVesc,
+    BalanceVesc,
+    Unknown,
 }
 
-/// Use the same classified capability for standalone diagnostics and Ride.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideVehicleDto {
+    pub vehicle_kind: MobileVehicleKindDto,
+    pub display_kind: MobileRideDisplayKindDto,
+    pub shows_footpad: bool,
+}
+
+fn is_balance_package(application: Option<crate::MobileVescApplicationDiscoveryDto>) -> bool {
+    use crate::MobileVescApplicationDiscoveryDto as App;
+    matches!(application, Some(App::Refloat | App::Float))
+}
+
+/// Resolve the identity once for Ride, Watch, diagnostics and vehicle preferences.
+/// Raw sensor values are deliberately absent from this interface.
 #[uniffi::export]
 #[must_use]
-pub fn mobile_ride_supports_footpad(
+pub fn mobile_ride_vehicle(
     vehicle_kind: MobileVehicleKindDto,
-    is_refloat_package: bool,
-) -> bool {
-    cutout_core::ride_supports_footpad(resolve_horizon_vehicle_kind(
-        vehicle_kind.into(),
-        is_refloat_package,
-        false,
-    ))
+    protocol_family: Option<crate::MobileProtocolFamilyDto>,
+    vesc_application: Option<crate::MobileVescApplicationDiscoveryDto>,
+) -> MobileRideVehicleDto {
+    use crate::{MobileProtocolFamilyDto as Protocol, MobileVescApplicationDiscoveryDto as App};
+    use MobileRideDisplayKindDto as Display;
+    let display_kind = match protocol_family {
+        Some(Protocol::VeteranLeaperkimNosfet | Protocol::BegodeGotway) => Display::Euc,
+        Some(Protocol::Catalog) if vehicle_kind == MobileVehicleKindDto::ElectricUnicycle => {
+            Display::Euc
+        }
+        Some(Protocol::Vesc) if is_balance_package(vesc_application) => Display::BalanceVesc,
+        Some(Protocol::Vesc) if vesc_application == Some(App::Absent) => Display::StandardVesc,
+        Some(Protocol::Vesc | Protocol::Backfire | Protocol::Catalog) | None => Display::Unknown,
+    };
+    let kind =
+        resolve_horizon_vehicle_kind(vehicle_kind.into(), display_kind == Display::BalanceVesc);
+    MobileRideVehicleDto {
+        vehicle_kind: kind.into(),
+        display_kind,
+        shows_footpad: cutout_core::ride_supports_footpad(kind),
+    }
+}
+
+/// Balance firmware reports direction in the motor speed. Other instruments retain signed speed.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_display_speed(raw_mm_per_s: i32, display_kind: MobileRideDisplayKindDto) -> i32 {
+    match display_kind {
+        MobileRideDisplayKindDto::BalanceVesc => raw_mm_per_s.saturating_abs(),
+        _ => raw_mm_per_s,
+    }
 }
 
 /// Resolves Horizon's generation-bound layout visibility and availability projection in Rust.
@@ -1734,32 +1753,51 @@ mod tests {
 
     #[test]
     fn vehicle_kind_resolution_preserves_all_six_kinds_and_promotes_only_identified_refloat() {
+        use crate::{MobileProtocolFamilyDto as P, MobileVescApplicationDiscoveryDto as App};
+        use MobileRideDisplayKindDto as D;
+        use MobileVehicleKindDto as K;
         for kind in [
-            MobileVehicleKindDto::ElectricUnicycle,
-            MobileVehicleKindDto::Onewheel,
-            MobileVehicleKindDto::Eskate,
-            MobileVehicleKindDto::Scooter,
-            MobileVehicleKindDto::Ebike,
-            MobileVehicleKindDto::Emoto,
+            K::ElectricUnicycle,
+            K::Onewheel,
+            K::Eskate,
+            K::Scooter,
+            K::Ebike,
+            K::Emoto,
+            K::Unknown,
         ] {
-            for is_refloat_package in [false, true] {
-                for has_footpad in [false, true] {
-                    assert_eq!(
-                        mobile_resolve_horizon_vehicle_kind(kind, is_refloat_package, has_footpad),
-                        kind,
-                        "{kind:?} must keep its classification"
-                    );
-                }
+            for (application, display) in [
+                (Some(App::Refloat), D::BalanceVesc),
+                (Some(App::Float), D::BalanceVesc),
+                (Some(App::Absent), D::StandardVesc),
+                (Some(App::Pending), D::Unknown),
+                (None, D::Unknown),
+            ] {
+                let result = mobile_ride_vehicle(kind, Some(P::Vesc), application);
+                let expected = if kind == K::Unknown && display == D::BalanceVesc {
+                    K::Onewheel
+                } else {
+                    kind
+                };
+                assert_eq!(result.vehicle_kind, expected);
+                assert_eq!(result.display_kind, display);
+                assert_eq!(result.shows_footpad, expected == K::Onewheel);
             }
+            let catalog = mobile_ride_vehicle(kind, Some(P::Catalog), Some(App::Refloat));
+            assert_eq!(catalog.vehicle_kind, kind);
+            assert_eq!(
+                catalog.display_kind,
+                if kind == K::ElectricUnicycle {
+                    D::Euc
+                } else {
+                    D::Unknown
+                }
+            );
         }
+        assert_eq!(mobile_ride_display_speed(-100, D::StandardVesc), -100);
+        assert_eq!(mobile_ride_display_speed(-100, D::BalanceVesc), 100);
         assert_eq!(
-            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, true, false),
-            MobileVehicleKindDto::Onewheel
-        );
-        assert_eq!(
-            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, false, true),
-            MobileVehicleKindDto::Unknown,
-            "footpad presence alone never classifies a vehicle"
+            mobile_ride_display_speed(i32::MIN, D::BalanceVesc),
+            i32::MAX
         );
     }
 
@@ -2960,19 +2998,7 @@ mod tests {
     }
 
     #[test]
-    fn vehicle_kind_and_connection_condition_resolve_in_rust() {
-        assert_eq!(
-            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, true, false),
-            MobileVehicleKindDto::Onewheel
-        );
-        assert_eq!(
-            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Unknown, false, true),
-            MobileVehicleKindDto::Unknown
-        );
-        assert_eq!(
-            mobile_resolve_horizon_vehicle_kind(MobileVehicleKindDto::Eskate, true, true),
-            MobileVehicleKindDto::Eskate
-        );
+    fn connection_condition_resolves_in_rust() {
         assert_eq!(
             mobile_resolve_horizon_connection_condition(
                 MobileHorizonConnectionStateDto::WaitingForData
