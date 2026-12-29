@@ -202,34 +202,291 @@ if [[ "$destination" == platform=iOS,* ]]; then
   spotify_client_id="$(cutout_require_spotify_client_id)" || exit
 fi
 lock_directory="$derived_data/.run-ios-ui-tests.lock"
+reclaim_lock_directory="$derived_data/.run-ios-ui-tests.lock.reclaim"
+lock_acquired=false
+lock_owner_written=false
+reclaim_lock_held=false
+cleanup_started=false
+my_pid=""
+my_start=""
+lock_owner_pid=""
+lock_owner_start=""
+active_child_pid=""
 simulator_device=""
 prior_appearance=""
 prior_increase_contrast=""
 prior_content_size=""
 
-mkdir -p "$derived_data"
-if ! mkdir "$lock_directory" 2>/dev/null; then
+process_start_time() {
+  local pid="$1" output
+  output="$(/bin/ps -o lstart= -p "$pid" 2>/dev/null || true)"
+  output="${output#"${output%%[![:space:]]*}"}"
+  output="${output%"${output##*[![:space:]]}"}"
+  printf '%s' "$output"
+}
+
+read_lock_owner() {
+  local owner_file="$1" line
+  lock_owner_pid=""
+  lock_owner_start=""
+  [[ -f "$owner_file" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      pid=*) lock_owner_pid="${line#pid=}" ;;
+      start=*) lock_owner_start="${line#start=}" ;;
+    esac
+  done <"$owner_file"
+  [[ "$lock_owner_pid" =~ ^[0-9]+$ && -n "$lock_owner_start" ]]
+}
+
+write_lock_owner() {
+  local owner_pid="$1" owner_start="$2" tmp_owner
+  tmp_owner="$lock_directory/.owner.$$.$RANDOM"
+  if ! printf 'pid=%s\nstart=%s\n' "$owner_pid" "$owner_start" >"$tmp_owner"; then
+    rm -f "$tmp_owner" 2>/dev/null || true
+    return 1
+  fi
+  if ! mv -f "$tmp_owner" "$lock_directory/owner"; then
+    rm -f "$tmp_owner" 2>/dev/null || true
+    return 1
+  fi
+}
+
+is_lock_owner_stale() {
+  local owner_pid="$1" recorded_start="$2" current_start kill_err
+  if kill_err="$(LC_ALL=C /bin/kill -0 "$owner_pid" 2>&1)"; then
+    :
+  elif [[ "$kill_err" == *"Operation not permitted"* ]]; then
+    :
+  else
+    return 0
+  fi
+  current_start="$(process_start_time "$owner_pid")"
+  if [[ -z "$current_start" || "$current_start" != "$recorded_start" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+release_reclaim_lock() {
+  if [[ "$reclaim_lock_held" == true ]]; then
+    rmdir "$reclaim_lock_directory" 2>/dev/null || true
+    reclaim_lock_held=false
+  fi
+}
+
+collect_descendants() {
+  local parent="$1" child
+  for child in $(/usr/bin/pgrep -P "$parent" 2>/dev/null || true); do
+    collect_descendants "$child"
+    printf '%s\n' "$child"
+  done
+}
+
+stop_process_tree() {
+  local root_pid="$1"
+  local -a tree_pids=()
+  local child="" any_alive=false
+  [[ -n "$root_pid" ]] || return 0
+  while IFS= read -r child; do
+    [[ -n "$child" ]] && tree_pids+=("$child")
+  done < <(collect_descendants "$root_pid")
+  tree_pids+=("$root_pid")
+
+  # Signal descendants bottom-up before root_pid so child trees stay intact.
+  for child in "${tree_pids[@]}"; do
+    /bin/kill -TERM "$child" 2>/dev/null || true
+  done
+  for _ in {1..10}; do
+    any_alive=false
+    for child in "${tree_pids[@]}"; do
+      if /bin/kill -0 "$child" 2>/dev/null; then
+        any_alive=true
+        break
+      fi
+    done
+    [[ "$any_alive" == false ]] && break
+    sleep 0.1
+  done
+  if /bin/kill -0 "$root_pid" 2>/dev/null; then
+    while IFS= read -r child; do
+      [[ -n "$child" ]] && tree_pids+=("$child")
+    done < <(collect_descendants "$root_pid")
+  fi
+  for child in "${tree_pids[@]}"; do
+    /bin/kill -KILL "$child" 2>/dev/null || true
+  done
+  wait "$root_pid" 2>/dev/null || true
+}
+
+acquire_lock() {
+  local owner_pid_local owner_start_local
+  local missing_owner_attempts=0 max_missing_owner_attempts=20
+  local reclaim_attempts=0 max_reclaim_attempts=20
+  local total_attempts=0 max_total_attempts=50
+
+  my_pid="$$"
+  my_start="$(process_start_time "$my_pid")"
+  if [[ -z "$my_start" ]]; then
+    echo "failed to determine process start time for iOS UI test lock" >&2
+    return 1
+  fi
+
+  mkdir -p "$derived_data"
+
+  while (( total_attempts < max_total_attempts )); do
+    total_attempts=$((total_attempts + 1))
+
+    if mkdir "$lock_directory" 2>/dev/null; then
+      lock_acquired=true
+      lock_owner_written=false
+      if ! write_lock_owner "$my_pid" "$my_start"; then
+        echo "failed to write owner metadata for iOS UI test lock" >&2
+        return 1
+      fi
+      lock_owner_written=true
+      return 0
+    fi
+
+    if [[ ! -d "$lock_directory" ]]; then
+      continue
+    fi
+
+    if ! read_lock_owner "$lock_directory/owner"; then
+      missing_owner_attempts=$((missing_owner_attempts + 1))
+      if (( missing_owner_attempts < max_missing_owner_attempts )); then
+        sleep 0.05
+        continue
+      fi
+      echo "iOS UI tests are already running for $derived_data" >&2
+      return 1
+    fi
+
+    owner_pid_local="$lock_owner_pid"
+    owner_start_local="$lock_owner_start"
+
+    if ! is_lock_owner_stale "$owner_pid_local" "$owner_start_local"; then
+      echo "iOS UI tests are already running for $derived_data" >&2
+      return 1
+    fi
+
+    if ! mkdir "$reclaim_lock_directory" 2>/dev/null; then
+      reclaim_attempts=$((reclaim_attempts + 1))
+      if (( reclaim_attempts < max_reclaim_attempts )); then
+        sleep 0.05
+        continue
+      fi
+      echo "iOS UI tests are already running for $derived_data" >&2
+      return 1
+    fi
+    reclaim_lock_held=true
+
+    if [[ ! -d "$lock_directory" ]]; then
+      release_reclaim_lock
+      continue
+    fi
+
+    if ! read_lock_owner "$lock_directory/owner"; then
+      release_reclaim_lock
+      missing_owner_attempts=$((missing_owner_attempts + 1))
+      if (( missing_owner_attempts < max_missing_owner_attempts )); then
+        sleep 0.05
+        continue
+      fi
+      echo "iOS UI tests are already running for $derived_data" >&2
+      return 1
+    fi
+
+    owner_pid_local="$lock_owner_pid"
+    owner_start_local="$lock_owner_start"
+
+    if ! is_lock_owner_stale "$owner_pid_local" "$owner_start_local"; then
+      release_reclaim_lock
+      echo "iOS UI tests are already running for $derived_data" >&2
+      return 1
+    fi
+
+    echo "reclaiming stale iOS UI test lock for $derived_data (pid=$owner_pid_local)" >&2
+    rm -f "$lock_directory/owner" "$lock_directory"/.owner.* 2>/dev/null || true
+    if ! rmdir "$lock_directory" 2>/dev/null; then
+      release_reclaim_lock
+      echo "iOS UI tests are already running for $derived_data" >&2
+      return 1
+    fi
+
+    if mkdir "$lock_directory" 2>/dev/null; then
+      lock_acquired=true
+      lock_owner_written=false
+      if ! write_lock_owner "$my_pid" "$my_start"; then
+        release_reclaim_lock
+        echo "failed to write owner metadata for iOS UI test lock" >&2
+        return 1
+      fi
+      lock_owner_written=true
+      release_reclaim_lock
+      return 0
+    fi
+
+    release_reclaim_lock
+  done
+
   echo "iOS UI tests are already running for $derived_data" >&2
-  exit 1
-fi
+  return 1
+}
+
 cleanup() {
-  cleanup_status=$?
-  restore_status=0
+  cleanup_status="${1:-$?}"
+  local restore_status=0 current_owner_pid="" current_owner_start=""
+  if [[ "$cleanup_started" == true ]]; then
+    exit "$cleanup_status"
+  fi
+  cleanup_started=true
   trap - EXIT
+  trap '' INT TERM HUP
   set +e
+
+  if [[ -n "$active_child_pid" ]]; then
+    stop_process_tree "$active_child_pid"
+    active_child_pid=""
+  fi
+
   if [[ -n "$simulator_device" ]]; then
     [[ -z "$prior_appearance" ]] || /usr/bin/xcrun simctl ui "$simulator_device" appearance "$prior_appearance" >/dev/null || restore_status=$?
     [[ -z "$prior_increase_contrast" ]] || /usr/bin/xcrun simctl ui "$simulator_device" increase_contrast "$prior_increase_contrast" >/dev/null || restore_status=$?
     [[ -z "$prior_content_size" ]] || /usr/bin/xcrun simctl ui "$simulator_device" content_size "$prior_content_size" >/dev/null || restore_status=$?
   fi
-  rmdir "$lock_directory" || restore_status=$?
+
+  if [[ "$lock_acquired" == true && -d "$lock_directory" ]]; then
+    if [[ -f "$lock_directory/owner" ]]; then
+      if read_lock_owner "$lock_directory/owner"; then
+        current_owner_pid="$lock_owner_pid"
+        current_owner_start="$lock_owner_start"
+      fi
+      if [[ "$current_owner_pid" == "$my_pid" && "$current_owner_start" == "$my_start" ]]; then
+        rm -f "$lock_directory/owner" "$lock_directory"/.owner.* || restore_status=$?
+        rmdir "$lock_directory" || restore_status=$?
+      fi
+    elif [[ "$lock_owner_written" == false ]]; then
+      rm -f "$lock_directory"/.owner.* || restore_status=$?
+      rmdir "$lock_directory" || restore_status=$?
+    fi
+    lock_acquired=false
+  fi
+
+  release_reclaim_lock
+
   if (( cleanup_status == 0 && restore_status != 0 )); then
     echo "failed to restore simulator UI settings or release the test lock" >&2
     cleanup_status=$restore_status
   fi
   exit "$cleanup_status"
 }
-trap cleanup EXIT
+trap 'cleanup' EXIT
+trap 'cleanup 129' HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
+
+acquire_lock || exit 1
 
 if [[ -n "$requested_appearance$requested_increase_contrast$requested_content_size" ]]; then
   if [[ "$destination" != platform=iOS\ Simulator,* ]]; then
@@ -310,38 +567,37 @@ if [[ "$quiet" == true ]]; then
   xcodebuild_args+=(-quiet)
 fi
 
+run_managed_command() {
+  local status=0
+  "$@" &
+  active_child_pid=$!
+  wait "$active_child_pid" || status=$?
+  active_child_pid=""
+  return "$status"
+}
+
 run_timed_xcodebuild() {
   local duration="$1"
   shift
-  local pid deadline=$((SECONDS + duration))
+  local pid deadline=$((SECONDS + duration)) status=0
   "$@" &
   pid=$!
+  active_child_pid="$pid"
   while /bin/kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS >= deadline )); then
-      kill_descendants() {
-        local signal="$1" parent="$2" child
-        for child in $(/usr/bin/pgrep -P "$parent" 2>/dev/null); do
-          kill_descendants "$signal" "$child"
-          /bin/kill -"$signal" "$child" 2>/dev/null || true
-        done
-      }
-      kill_descendants TERM "$pid"
-      for _ in {1..10}; do
-        /bin/kill -0 "$pid" 2>/dev/null || break
-        sleep 0.1
-      done
-      kill_descendants KILL "$pid"
-      /bin/kill -KILL "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
+      stop_process_tree "$pid"
+      active_child_pid=""
       return 124
     fi
-    sleep 1
+    sleep 0.2
   done
-  wait "$pid"
+  wait "$pid" || status=$?
+  active_child_pid=""
+  return "$status"
 }
 
 if [[ "$clean" == true ]]; then
-  cargo cutout xcodebuild -- "${xcodebuild_args[@]}" clean
+  run_managed_command cargo cutout xcodebuild -- "${xcodebuild_args[@]}" clean
 fi
 
 if [[ "$mode" == "enumerate-tests" ]]; then
@@ -350,7 +606,7 @@ if [[ "$mode" == "enumerate-tests" ]]; then
     exit 2
   fi
   mkdir -p "$(dirname "$enumeration_output")"
-  cargo cutout xcodebuild -- \
+  run_managed_command cargo cutout xcodebuild -- \
     "${xcodebuild_args[@]}" \
     -parallel-testing-enabled NO \
     -enumerate-tests \
@@ -415,7 +671,7 @@ if [[ "$mode" == "test" ]]; then
   exit "$test_status"
 fi
 
-cargo cutout xcodebuild -- "${xcodebuild_args[@]}" build-for-testing
+run_managed_command cargo cutout xcodebuild -- "${xcodebuild_args[@]}" build-for-testing
 if [[ -n "$spotify_client_id" ]]; then
   cutout_verify_embedded_spotify_client_id \
     "$derived_data/Build/Products/Debug-iphoneos/CutoutApp.app" \

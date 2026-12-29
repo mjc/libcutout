@@ -254,3 +254,180 @@ if ! grep -q "skipped 1" "$tmp/skipped-result.log"; then
   cat "$tmp/skipped-result.log" >&2
   exit 1
 fi
+
+# Lock ownership, live contention, SIGTERM cleanup, and stale-lock recovery.
+mkdir -p "$tmp/sigterm-run" "$tmp/lock-bin" "$tmp/succeed-bin"
+cp "$root/tests/scripts/fixtures/ui-test-timeout-cargo.sh" "$tmp/lock-bin/cargo"
+cat >"$tmp/succeed-bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+EOF
+chmod +x "$tmp/lock-bin/cargo" "$tmp/succeed-bin/cargo"
+
+live_derived_data="$tmp/live-lock-derived-data"
+PATH="$tmp/lock-bin:$PATH" CUTOUT_TIMEOUT_TEST_DIR="$tmp/sigterm-run" \
+  CUTOUT_IOS_UI_TEST_DERIVED_DATA="$live_derived_data" \
+  "$root/scripts/run-ios-ui-tests.sh" --timeout 30 \
+  -only-testing:CutoutAppUITests/CutoutAppUITests/testExample \
+  >"$tmp/live-holder.log" 2>&1 &
+live_pid=$!
+
+for attempt in {1..50}; do
+  if [[ -f "$live_derived_data/.run-ios-ui-tests.lock/owner" && -f "$tmp/sigterm-run/child.pid" ]]; then
+    break
+  fi
+  sleep 0.1
+done
+if [[ ! -f "$live_derived_data/.run-ios-ui-tests.lock/owner" || ! -f "$tmp/sigterm-run/child.pid" ]]; then
+  kill -KILL "$live_pid" 2>/dev/null || true
+  wait "$live_pid" 2>/dev/null || true
+  cat "$tmp/live-holder.log" >&2
+  echo "live lock holder did not initialize owner metadata and child process" >&2
+  exit 1
+fi
+
+expected_live_start="$(/bin/ps -o lstart= -p "$live_pid")"
+expected_live_start="${expected_live_start#"${expected_live_start%%[![:space:]]*}"}"
+expected_live_start="${expected_live_start%"${expected_live_start##*[![:space:]]}"}"
+if ! grep -Fxq "pid=$live_pid" "$live_derived_data/.run-ios-ui-tests.lock/owner" \
+  || ! grep -Fxq "start=$expected_live_start" "$live_derived_data/.run-ios-ui-tests.lock/owner"; then
+  cat "$live_derived_data/.run-ios-ui-tests.lock/owner" >&2
+  kill -TERM "$live_pid" 2>/dev/null || true
+  wait "$live_pid" 2>/dev/null || true
+  echo "lock owner metadata did not match live holder pid and start time" >&2
+  exit 1
+fi
+
+# A concurrent invocation must fail closed while the lock holder is alive.
+if PATH="$tmp/succeed-bin:$PATH" \
+  CUTOUT_IOS_UI_TEST_DERIVED_DATA="$live_derived_data" \
+  "$root/scripts/run-ios-ui-tests.sh" --build-only >"$tmp/contention.log" 2>&1
+then
+  kill -TERM "$live_pid" 2>/dev/null || true
+  wait "$live_pid" 2>/dev/null || true
+  echo "expected live lock holder to reject concurrent invocation" >&2
+  exit 1
+fi
+if ! grep -Fq "iOS UI tests are already running for $live_derived_data" "$tmp/contention.log"; then
+  kill -TERM "$live_pid" 2>/dev/null || true
+  wait "$live_pid" 2>/dev/null || true
+  cat "$tmp/contention.log" >&2
+  exit 1
+fi
+[[ -d "$live_derived_data/.run-ios-ui-tests.lock" ]]
+
+# SIGTERM must stop the runner and its resistant descendant, exit 143, and release the lock.
+live_child="$(<"$tmp/sigterm-run/child.pid")"
+kill -TERM "$live_pid"
+live_status=0
+wait "$live_pid" || live_status=$?
+assert_equal "143" "$live_status"
+for attempt in {1..50}; do
+  if ! kill -0 "$live_child" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$live_child" =~ ^[0-9]+$ ]] && kill -0 "$live_child" 2>/dev/null; then
+  kill -KILL "$live_child" 2>/dev/null || true
+  echo "SIGTERM left a test descendant running" >&2
+  exit 1
+fi
+[[ ! -e "$live_derived_data/.run-ios-ui-tests.lock" ]]
+[[ ! -e "$live_derived_data/.run-ios-ui-tests.lock.reclaim" ]]
+
+# SIGTERM during --build-only (run_managed_command) must also exit 143 and release the lock.
+mkdir -p "$tmp/build-sigterm-run"
+build_derived_data="$tmp/build-sigterm-derived-data"
+PATH="$tmp/lock-bin:$PATH" CUTOUT_TIMEOUT_TEST_DIR="$tmp/build-sigterm-run" \
+  CUTOUT_IOS_UI_TEST_DERIVED_DATA="$build_derived_data" \
+  "$root/scripts/run-ios-ui-tests.sh" --build-only \
+  >"$tmp/build-sigterm.log" 2>&1 &
+build_pid=$!
+
+for attempt in {1..50}; do
+  if [[ -f "$build_derived_data/.run-ios-ui-tests.lock/owner" && -f "$tmp/build-sigterm-run/child.pid" ]]; then
+    break
+  fi
+  sleep 0.1
+done
+[[ -f "$build_derived_data/.run-ios-ui-tests.lock/owner" && -f "$tmp/build-sigterm-run/child.pid" ]]
+build_child="$(<"$tmp/build-sigterm-run/child.pid")"
+kill -TERM "$build_pid"
+build_status=0
+wait "$build_pid" || build_status=$?
+assert_equal "143" "$build_status"
+for attempt in {1..50}; do
+  if ! kill -0 "$build_child" 2>/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$build_child" =~ ^[0-9]+$ ]] && kill -0 "$build_child" 2>/dev/null; then
+  kill -KILL "$build_child" 2>/dev/null || true
+  echo "SIGTERM during --build-only left a build descendant running" >&2
+  exit 1
+fi
+[[ ! -e "$build_derived_data/.run-ios-ui-tests.lock" ]]
+[[ ! -e "$build_derived_data/.run-ios-ui-tests.lock.reclaim" ]]
+
+# Stale lock left by a dead PID (simulating SIGKILL) must be reclaimed cleanly.
+true &
+dead_pid=$!
+wait "$dead_pid"
+stale_dead_derived_data="$tmp/stale-dead-derived-data"
+mkdir -p "$stale_dead_derived_data/.run-ios-ui-tests.lock"
+printf 'pid=%s\nstart=Mon Jan  1 00:00:00 1970\n' "$dead_pid" \
+  >"$stale_dead_derived_data/.run-ios-ui-tests.lock/owner"
+touch "$stale_dead_derived_data/.run-ios-ui-tests.lock/.owner.$dead_pid.1234"
+if ! PATH="$tmp/succeed-bin:$PATH" \
+  CUTOUT_IOS_UI_TEST_DERIVED_DATA="$stale_dead_derived_data" \
+  "$root/scripts/run-ios-ui-tests.sh" --build-only >"$tmp/stale-dead.log" 2>&1
+then
+  cat "$tmp/stale-dead.log" >&2
+  echo "expected stale lock from dead PID to be reclaimed" >&2
+  exit 1
+fi
+if ! grep -Fq "reclaiming stale iOS UI test lock" "$tmp/stale-dead.log"; then
+  cat "$tmp/stale-dead.log" >&2
+  exit 1
+fi
+[[ ! -e "$stale_dead_derived_data/.run-ios-ui-tests.lock" ]]
+[[ ! -e "$stale_dead_derived_data/.run-ios-ui-tests.lock.reclaim" ]]
+
+# Stale lock with a mismatched lstart for a reused PID must be reclaimed without signaling it.
+reused_derived_data="$tmp/reused-pid-derived-data"
+mkdir -p "$reused_derived_data/.run-ios-ui-tests.lock"
+printf 'pid=%s\nstart=Mon Jan  1 00:00:00 1970\n' "$$" \
+  >"$reused_derived_data/.run-ios-ui-tests.lock/owner"
+if ! PATH="$tmp/succeed-bin:$PATH" \
+  CUTOUT_IOS_UI_TEST_DERIVED_DATA="$reused_derived_data" \
+  "$root/scripts/run-ios-ui-tests.sh" --build-only >"$tmp/reused-pid.log" 2>&1
+then
+  cat "$tmp/reused-pid.log" >&2
+  echo "expected stale lock with mismatched lstart to be reclaimed" >&2
+  exit 1
+fi
+if ! grep -Fq "reclaiming stale iOS UI test lock" "$tmp/reused-pid.log"; then
+  cat "$tmp/reused-pid.log" >&2
+  exit 1
+fi
+[[ ! -e "$reused_derived_data/.run-ios-ui-tests.lock" ]]
+[[ ! -e "$reused_derived_data/.run-ios-ui-tests.lock.reclaim" ]]
+
+# An unowned empty lock directory must continue to fail closed.
+unowned_derived_data="$tmp/unowned-lock-derived-data"
+mkdir -p "$unowned_derived_data/.run-ios-ui-tests.lock"
+if PATH="$tmp/succeed-bin:$PATH" \
+  CUTOUT_IOS_UI_TEST_DERIVED_DATA="$unowned_derived_data" \
+  "$root/scripts/run-ios-ui-tests.sh" --build-only >"$tmp/unowned-lock.log" 2>&1
+then
+  echo "expected unowned empty lock directory to fail closed" >&2
+  exit 1
+fi
+if ! grep -Fq "iOS UI tests are already running for $unowned_derived_data" "$tmp/unowned-lock.log"; then
+  cat "$tmp/unowned-lock.log" >&2
+  exit 1
+fi
+[[ -d "$unowned_derived_data/.run-ios-ui-tests.lock" ]]
