@@ -86,7 +86,9 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         preferences.getString("store", null)?.let { encoded ->
             runCatching { Base64.decode(encoded, Base64.NO_WRAP) }.getOrNull()
         }
-    )
+    ).also { loaded ->
+        loaded.loadErrorMessage()?.let { Log.w(TAG, it) }
+    }
     private var record: MobileRgbLightingAccessoryRecord? = try {
         store.selectVehicle(null)
     } catch (error: Exception) {

@@ -58,6 +58,7 @@ public final class LightingAccessoryPersistence {
         if let bytes = defaults.data(forKey: Key.store) {
             let loaded = MobileRgbLightingAccessoryStore.load(bytes: bytes)
             store = loaded
+            lastPersistenceError = loaded.loadErrorMessage()
             do {
                 record = try loaded.selectVehicle(vehicleIdentifier: nil)
             } catch {

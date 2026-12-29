@@ -44,6 +44,19 @@ struct WireEntry {
 #[derive(Debug, uniffi::Object)]
 pub struct MobileRgbLightingAccessoryStore {
     inner: AccessoryStore,
+    load_error: Option<MobileRgbLightingRecordError>,
+}
+
+impl MobileRgbLightingAccessoryStore {
+    fn empty(load_error: Option<MobileRgbLightingRecordError>) -> Arc<Self> {
+        Arc::new(Self {
+            load_error,
+            inner: AccessoryStore::new(
+                super::mobile_melk_lighting_profile_version(),
+                super::mobile_melk_lighting_capabilities_fingerprint(),
+            ),
+        })
+    }
 }
 
 #[uniffi::export]
@@ -56,12 +69,7 @@ impl MobileRgbLightingAccessoryStore {
     #[uniffi::constructor]
     #[must_use]
     pub fn new() -> Arc<Self> {
-        Arc::new(Self {
-            inner: AccessoryStore::new(
-                super::mobile_melk_lighting_profile_version(),
-                super::mobile_melk_lighting_capabilities_fingerprint(),
-            ),
-        })
+        Self::empty(None)
     }
 
     /// Loads a versioned collection, rejecting invalid or duplicate identities.
@@ -71,6 +79,7 @@ impl MobileRgbLightingAccessoryStore {
     #[uniffi::constructor]
     pub fn decode(bytes: Vec<u8>) -> Result<Arc<Self>, MobileRgbLightingRecordError> {
         Ok(Arc::new(Self {
+            load_error: None,
             inner: AccessoryStore::decode(
                 &bytes,
                 super::mobile_melk_lighting_profile_version(),
@@ -85,9 +94,16 @@ impl MobileRgbLightingAccessoryStore {
     /// whether corrupt product state should be discarded.
     #[uniffi::constructor]
     pub fn load(bytes: Option<Vec<u8>>) -> Arc<Self> {
-        bytes
-            .and_then(|bytes| Self::decode(bytes).ok())
-            .unwrap_or_else(Self::new)
+        match bytes {
+            None => Self::new(),
+            Some(bytes) => Self::decode(bytes).unwrap_or_else(|error| Self::empty(Some(error))),
+        }
+    }
+
+    /// Report the original decoding failure without requiring a second decode or a platform fallback.
+    #[must_use]
+    pub fn load_error_message(&self) -> Option<String> {
+        self.load_error.map(|error| error.to_string())
     }
 
     /// Encodes every accessory and its profile fingerprint atomically.
@@ -215,9 +231,11 @@ mod tests {
     #[test]
     fn durable_load_uses_one_rust_owned_empty_fallback_for_missing_and_corrupt_bytes() {
         let absent = MobileRgbLightingAccessoryStore::load(None);
+        assert_eq!(absent.load_error_message(), None);
         assert!(absent.select_vehicle(None).unwrap().is_none());
 
         let corrupt = MobileRgbLightingAccessoryStore::load(Some(vec![0xff, 0x00]));
+        assert!(corrupt.load_error_message().is_some());
         assert!(corrupt.select_vehicle(None).unwrap().is_none());
 
         let populated = MobileRgbLightingAccessoryStore::new();
@@ -225,6 +243,7 @@ mod tests {
             .pair(A.into(), None, "fingerprint".into())
             .unwrap();
         let reopened = MobileRgbLightingAccessoryStore::load(Some(populated.encode().unwrap()));
+        assert_eq!(reopened.load_error_message(), None);
         assert_eq!(
             reopened
                 .select_vehicle(None)
@@ -557,6 +576,7 @@ mod tests {
         assert_eq!(paired_again.alias().as_deref(), Some("old aero lights"));
         assert!(reopened.select_vehicle(None).unwrap().is_none());
         reopened.pair(B.into(), None, "fingerprint".into()).unwrap();
+        assert_eq!(reopened.load_error_message(), None);
         assert_eq!(
             reopened
                 .select_vehicle(None)
@@ -565,6 +585,7 @@ mod tests {
                 .platform_identifier(),
             B
         );
+        assert_eq!(reopened.load_error_message(), None);
         assert_eq!(
             reopened
                 .select_vehicle(Some("aero".into()))
