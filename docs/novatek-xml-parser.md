@@ -92,7 +92,7 @@ filename shape and 1,826 count; it is generated metadata, not a device capture.
 The maximum workload has exactly 2,048 files and is padded with allowed trailing
 whitespace to exactly 524,288 bytes.
 
-The following run used Rust 1.99.0, release optimization, on the development
+The following run used release optimization on the development
 machine on 2026-10-04. These are local measurements, not iOS/Android latency
 claims.
 

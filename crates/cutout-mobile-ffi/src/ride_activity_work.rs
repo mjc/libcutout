@@ -701,9 +701,7 @@ pub fn charge_estimate_freshness_milliseconds() -> u64 {
 }
 
 /// Live Activity PWM usage is critical only above 800 permille.
-#[must_use]
-#[uniffi::export]
-pub fn live_activity_pwm_is_critical(usage_permille: u16) -> bool {
+pub(crate) fn live_activity_pwm_is_critical(usage_permille: u16) -> bool {
     cutout_core::live_activity_pwm_is_critical(usage_permille)
 }
 

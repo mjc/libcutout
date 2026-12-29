@@ -278,9 +278,7 @@ pub fn capture_submission_error_message(error: MobileCaptureSubmissionError) -> 
 }
 
 /// English confirmation name for one disclosed category.
-#[must_use]
-#[uniffi::export]
-pub fn capture_disclosure_label(category: MobileCaptureDisclosureCategory) -> String {
+fn capture_disclosure_label(category: MobileCaptureDisclosureCategory) -> String {
     match category {
         MobileCaptureDisclosureCategory::DeviceIdentifiers => "device and platform identifiers",
         MobileCaptureDisclosureCategory::Location => "location",

@@ -221,18 +221,6 @@ pub(super) fn filter(
     })
 }
 
-/// Applies the domain vote toggle for mobile selection controls.
-#[must_use]
-#[uniffi::export]
-pub fn mobile_charging_vote_selection(
-    current: Option<super::MobileChargingVoteDto>,
-    selected: super::MobileChargingVoteDto,
-) -> Option<super::MobileChargingVoteDto> {
-    let selected: ride_maps::ChargingVote = selected.into();
-    let current = current.map(Into::into);
-    selected.select(current).map(Into::into)
-}
-
 /// Suggests a household outlet supply, or an Unknown supply for an EV station.
 /// Malformed and unsupported country codes have no country context and return Unknown.
 #[must_use]
@@ -265,21 +253,6 @@ pub fn mobile_charging_power_suggestion(
             .outlet_count()
             .map(ride_maps::OutletCount::get),
     }
-}
-
-/// Returns canonical household outlet choices, with the editable default first.
-/// Malformed and unsupported country codes return the Unknown choice.
-#[must_use]
-#[uniffi::export]
-pub fn mobile_charging_outlet_choices(
-    country_code: Option<String>,
-) -> Vec<MobileChargingConnectorDto> {
-    let country = country_code.and_then(|code| ride_maps::ChargingCountry::new(&code).ok());
-    ride_maps::charging_outlet_choices(country.as_ref())
-        .iter()
-        .cloned()
-        .map(Into::into)
-        .collect()
 }
 
 /// Orders the complete connector catalogue for a GPS-derived country.
@@ -371,25 +344,6 @@ mod tests {
                 connectors: vec![MobileChargingConnectorDto::Unknown],
                 outlet_count: None,
             }
-        );
-    }
-
-    #[test]
-    fn outlet_choices_use_the_canonical_country_catalogue() {
-        assert_eq!(
-            mobile_charging_outlet_choices(Some("us".into())),
-            vec![
-                MobileChargingConnectorDto::Nema5_15,
-                MobileChargingConnectorDto::TypeA,
-            ]
-        );
-        assert_eq!(
-            mobile_charging_outlet_choices(Some("GB".into())),
-            vec![MobileChargingConnectorDto::TypeG]
-        );
-        assert_eq!(
-            mobile_charging_outlet_choices(Some("not-a-country".into())),
-            vec![MobileChargingConnectorDto::Unknown]
         );
     }
 
@@ -512,35 +466,6 @@ mod tests {
         assert_eq!(
             storage_error(persistence::StorageError::InvalidDatabaseIdentity),
             MobileChargingError::StorageFailure
-        );
-    }
-
-    #[test]
-    fn venue_filter_converts_and_vote_selection_toggles() {
-        let converted = filter(MobileChargingFilterDto {
-            venue: Some(MobileChargingVenueDto::Cafe),
-            ..MobileChargingFilterDto::default()
-        })
-        .unwrap();
-        assert_eq!(converted.venue, Some(ride_maps::ChargingVenue::Cafe));
-
-        assert_eq!(
-            mobile_charging_vote_selection(None, crate::MobileChargingVoteDto::Up),
-            Some(crate::MobileChargingVoteDto::Up)
-        );
-        assert_eq!(
-            mobile_charging_vote_selection(
-                Some(crate::MobileChargingVoteDto::Up),
-                crate::MobileChargingVoteDto::Up,
-            ),
-            None
-        );
-        assert_eq!(
-            mobile_charging_vote_selection(
-                Some(crate::MobileChargingVoteDto::Up),
-                crate::MobileChargingVoteDto::Down,
-            ),
-            Some(crate::MobileChargingVoteDto::Down)
         );
     }
 

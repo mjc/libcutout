@@ -3,29 +3,60 @@ package lol.cutout.ffitest
 import android.app.Activity
 import android.content.Intent
 import android.view.View
-import android.view.ViewGroup
+import android.widget.Switch
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import lol.cutout.CutoutApplication
-import lol.cutout.CutoutUi
 import lol.cutout.MainActivity
 import lol.cutout.R
 import org.junit.Test
 
 open class ProductionAppTest {
     @Test
-    open fun launcherOpensDevicePickerAndGeneralSetupWithoutAConnectedPev() = withActivity { activity ->
-        val context = activity
-        check(visibleText(activity, context.getString(R.string.picker_title)))
-        check(activity.window.decorView.findViewWithTag<View>("picker_auto_connect") != null)
-        check(activity.window.decorView.findViewWithTag<View>("picker_record_on_connect") != null)
-        clickDescription(activity, context.getString(R.string.more))
-        check(activity.window.decorView.findViewWithTag<View>("more.search") != null)
-        check(activity.window.decorView.findViewWithTag<View>("more.on_this_phone") != null)
-        check(activity.window.decorView.findViewWithTag<View>("more.permissions")?.performClick() == true)
-        check(visibleText(activity, context.getString(R.string.setup_location)))
-        check(activity.window.decorView.findViewWithTag<View>("navigation.${R.string.ride}").performClick())
-        check(visibleText(activity, context.getString(R.string.picker_title)))
+    fun launcherOpensDevicePickerAndGeneralSetupWithoutAConnectedPev() = withActivity { activity ->
+        val decor = activity.window.decorView
+        check(visibleText(activity, activity.getString(R.string.picker_title)))
+        listOf(R.string.devices, R.string.map, R.string.more).forEach { tab ->
+            check(decor.findViewWithTag<View>("navigation.$tab") != null)
+        }
+        check(decor.findViewWithTag<View>("navigation.${R.string.ride}") == null)
+        check(decor.findViewWithTag<View>("navigation.${R.string.configuration}") == null)
+        check(decor.findViewWithTag<View>("picker_auto_connect") != null)
+        check(decor.findViewWithTag<View>("picker_record_on_connect") != null)
+        check(decor.findViewWithTag<View>("picker_setup") == null)
+
+        clickDescription(activity, activity.getString(R.string.more))
+        check(decor.findViewWithTag<View>("more.search") != null)
+        check(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
+        check(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<View>("settings_record_on_connect") == null)
+        listOf(
+            "more.lighting",
+            "more.camera",
+            "more.watches",
+            "more.garage",
+            "more.music",
+            "more.captures",
+            "more.permissions",
+            "more.account",
+            "more.privacy_support",
+        ).forEach { tag ->
+            check(checkNotNull(decor.findViewWithTag<View>(tag)).isShown)
+        }
+
+        check(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).performClick())
+        check(checkNotNull(decor.findViewWithTag<Switch>("phone.preferences.record_on_connect")).isShown)
+        check(checkNotNull(decor.findViewWithTag<View>("phone.preferences.alarms")).isShown)
+        check(checkNotNull(decor.findViewWithTag<View>("phone.preferences.ride_display")).isShown)
+        check(viewTree(decor).first { it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back) }.performClick())
+        check(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
+
+        check(checkNotNull(decor.findViewWithTag<View>("more.permissions")).performClick())
+        check(checkNotNull(decor.findViewWithTag<View>("permissions.screen")).isShown)
+        check(viewTree(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
+        check(checkNotNull(decor.findViewWithTag<View>("more.permissions")).isShown)
+
+        check(checkNotNull(decor.findViewWithTag<View>("navigation.${R.string.devices}")).performClick())
+        check(visibleText(activity, activity.getString(R.string.picker_title)))
     }
 
     @Test
@@ -60,16 +91,12 @@ open class ProductionAppTest {
         } finally { instrumentation.runOnMainSync { activity.finish() } }
     }
 
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
     private fun clickDescription(activity: Activity, text: String) {
-        val target = children(activity.window.decorView).single {
+        val target = viewTree(activity.window.decorView).single {
             it.isShown && it.isClickable && it.contentDescription?.toString() == text
         }
         check(target.performClick())
     }
     private fun visibleText(activity: Activity, text: String): Boolean =
-        children(activity.window.decorView).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == text }
+        viewTree(activity.window.decorView).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == text }
 }

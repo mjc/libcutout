@@ -23,7 +23,7 @@ import uniffi.cutout_mobile_ffi.MobilePhoneDriveAvailabilityDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveInputPhaseDto
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalPhoneDriveTest {
     @Test

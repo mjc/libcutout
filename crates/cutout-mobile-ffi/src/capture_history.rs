@@ -2,12 +2,12 @@
 
 use crate::{
     MobileCaptureArtifactIdDto, MobileCaptureOriginDto, MobileCaptureSubmissionSourceDto,
-    MobileCaptureSubmissionStatusDto, MobilePevcapCaptureBuilder, MobilePevcapEncodingDto,
-    MobilePevcapImportReceiptDto, MobileRideDatabaseError, MobileRideIdDto,
-    MobileVerifiedStringDto, MobileWallClockUnixMillisDto, RideDatabaseHandle,
-    map_ride_database_error, mobile_pevcap_receipt, mobile_query_limit, mobile_ride_id,
-    persistence,
+    MobileCaptureSubmissionStatusDto, MobilePevcapEncodingDto, MobileRideDatabaseError,
+    MobileRideIdDto, MobileVerifiedStringDto, MobileWallClockUnixMillisDto, RideDatabaseHandle,
+    map_ride_database_error, mobile_query_limit, mobile_ride_id, persistence,
 };
+#[cfg(test)]
+use crate::{MobilePevcapCaptureBuilder, MobilePevcapImportReceiptDto, mobile_pevcap_receipt};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -524,38 +524,6 @@ impl RideDatabaseHandle {
             .map_err(map_ride_database_error)
     }
 
-    /// Retains the actual consumed-writer receipt, never a caller-supplied path or DTO.
-    /// Call off native callback/UI threads; failures leave the saved file available.
-    ///
-    /// # Errors
-    /// Returns `CaptureNotFinished` for ready, active, finalizing or failed writers,
-    /// or the typed persistence error. Flushing is not sufficient admission.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI exports require owned object and optional string arguments"
-    )]
-    pub fn retain_finished_capture(
-        &self,
-        builder: Arc<MobilePevcapCaptureBuilder>,
-        origin: MobileCaptureOriginDto,
-        advertised_name: Option<String>,
-        published_at: MobileWallClockUnixMillisDto,
-    ) -> Result<MobilePevcapImportReceiptDto, MobileRideDatabaseError> {
-        let artifact = builder
-            .writer
-            .completed_artifact()
-            .ok_or(MobileRideDatabaseError::CaptureNotFinished)?;
-        self.inner
-            .retain_finished_capture(
-                &artifact,
-                origin.into(),
-                advertised_name.as_deref(),
-                published_at.into_core(),
-            )
-            .map(mobile_pevcap_receipt)
-            .map_err(map_ride_database_error)
-    }
-
     /// Reads published capture metadata without opening source or managed artifact files.
     ///
     /// Like other database queries, call off native callback/UI threads. This does not import
@@ -641,6 +609,31 @@ pub struct MobileLiveCaptureHistoryEntryDto {
     pub stored_bytes: u64,
     /// Canonical source alias and durable private Send state, distinct from import receipt.
     pub submission: MobileCaptureHistorySubmissionDto,
+}
+
+#[cfg(test)]
+impl RideDatabaseHandle {
+    pub(crate) fn retain_finished_capture(
+        &self,
+        builder: &MobilePevcapCaptureBuilder,
+        origin: MobileCaptureOriginDto,
+        advertised_name: Option<&str>,
+        published_at: MobileWallClockUnixMillisDto,
+    ) -> Result<MobilePevcapImportReceiptDto, MobileRideDatabaseError> {
+        let artifact = builder
+            .writer
+            .completed_artifact()
+            .ok_or(MobileRideDatabaseError::CaptureNotFinished)?;
+        self.inner
+            .retain_finished_capture(
+                &artifact,
+                origin.into(),
+                advertised_name,
+                published_at.into_core(),
+            )
+            .map(mobile_pevcap_receipt)
+            .map_err(map_ride_database_error)
+    }
 }
 
 /// Shared history-row state so native clients do not reinterpret interruption and integrity.

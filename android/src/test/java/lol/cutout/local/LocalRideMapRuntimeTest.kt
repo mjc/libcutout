@@ -9,7 +9,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = LocalTestApplication::class)
+@Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalRideMapRuntimeTest : RideMapRuntimeTest() {
     override fun awaitCallback(latch: CountDownLatch, timeout: Long, unit: TimeUnit): Boolean =

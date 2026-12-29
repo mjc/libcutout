@@ -1,5 +1,7 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.content.Context
@@ -9,7 +11,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -92,7 +93,7 @@ import uniffi.cutout_mobile_ffi.mobileRideMapLimits
 import uniffi.cutout_mobile_ffi.mobileRideReplayBounds
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalGarageAndRideAnalyticsTest {
 
@@ -1068,6 +1069,7 @@ class LocalGarageAndRideAnalyticsTest {
             val (outcomes, savedVehicles) = await<Pair<List<MobileGarageRecordOutcomeDto>, List<MobileGarageVehicleDto>>> { done ->
                 runtime.withDatabase({ db ->
                     runCatching { db.removeGarageVehicle(vescId) }
+                    runCatching { db.removeGarageVehicle("coalesce-wheel") }
                     val recorder = db.garageSnapshotRecorder()
                     val o1 = recorder.recordObservation(obs1)
                     // Re-rendering retained snapshot later (same telemetry atMs = 1_000uL) must NOT restamp batteryObservedAtMs.
@@ -1170,7 +1172,12 @@ class LocalGarageAndRideAnalyticsTest {
             assertEquals(110_000uL, cRec4?.batteryObservedAtMs)
         } finally {
             try {
-                await<Unit> { done -> runtime.withDatabase({ it.removeGarageVehicle(vescId) }, done) }
+                await<Unit> { done ->
+                    runtime.withDatabase({ db ->
+                        runCatching { db.removeGarageVehicle(vescId) }
+                        runCatching { db.removeGarageVehicle("coalesce-wheel") }
+                    }, done)
+                }
             } catch (_: Exception) {
                 // Best-effort shared test database cleanup.
             }
@@ -1268,8 +1275,8 @@ class LocalGarageAndRideAnalyticsTest {
         )
         panel.render(presentation, permitted = true, enabled = true, hasScanned = true)
         layoutAtPhoneSize(activity, panel)
-        assertTrue(children(panel).any { it.tag == "picker_row:$savedId" })
-        assertTrue(children(panel).any { it.tag == "picker_row:$otherId" })
+        assertTrue(viewTree(panel).any { it.tag == "picker_row:$savedId" })
+        assertTrue(viewTree(panel).any { it.tag == "picker_row:$otherId" })
 
         val garageVehicle = MobileGarageVehicleDto(
             platformIdentifier = savedId,
@@ -1287,13 +1294,13 @@ class LocalGarageAndRideAnalyticsTest {
 
         assertTrue(tagged<View>(panel, "picker_garage_nav").performClick())
         layoutAtPhoneSize(activity, panel)
-        assertTrue(children(panel).any { it.tag == "picker_garage_row:$savedId" })
+        assertTrue(viewTree(panel).any { it.tag == "picker_garage_row:$savedId" })
 
         assertTrue(tagged<View>(panel, "nested.back").performClick())
         assertTrue(tagged<View>(panel, "picker_scan_nav").performClick())
         layoutAtPhoneSize(activity, panel)
-        assertFalse(children(panel).any { it.tag == "picker_row:$savedId" })
-        assertTrue(children(panel).any { it.tag == "picker_row:$otherId" })
+        assertFalse(viewTree(panel).any { it.tag == "picker_row:$savedId" })
+        assertTrue(viewTree(panel).any { it.tag == "picker_row:$otherId" })
         assertEquals(View.GONE, tagged<View>(panel, "picker_recovery").visibility)
     }
 
@@ -1316,12 +1323,7 @@ class LocalGarageAndRideAnalyticsTest {
         return checkNotNull(result.get()).getOrThrow()
     }
 
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
-
-    private fun findTag(root: View, tag: String): View? = children(root).firstOrNull { it.tag == tag }
+    private fun findTag(root: View, tag: String): View? = viewTree(root).firstOrNull { it.tag == tag }
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         findTag(root, tag) as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")

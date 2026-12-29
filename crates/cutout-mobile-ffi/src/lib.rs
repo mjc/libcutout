@@ -2692,33 +2692,12 @@ impl CutoutSessionStateHandle {
         self.observe_begode_name_probe_unscoped()
             .unwrap_or_else(|| self.resolution())
     }
-    pub fn observe_begode_name_probe_at(
-        &self,
-        started_at_ms: u64,
-    ) -> DeviceDetectionResolutionRecord {
-        self.observe_begode_name_probe_unscoped_at(started_at_ms)
-            .unwrap_or_else(|| self.resolution())
-    }
     pub fn observe_begode_firmware_probe(&self) -> DeviceDetectionResolutionRecord {
         self.observe_begode_firmware_probe_unscoped()
             .unwrap_or_else(|| self.resolution())
     }
-    pub fn observe_begode_firmware_probe_at(
-        &self,
-        started_at_ms: u64,
-    ) -> DeviceDetectionResolutionRecord {
-        self.observe_begode_firmware_probe_unscoped_at(started_at_ms)
-            .unwrap_or_else(|| self.resolution())
-    }
     pub fn observe_begode_imu_probe(&self) -> DeviceDetectionResolutionRecord {
         self.observe_begode_imu_probe_unscoped()
-            .unwrap_or_else(|| self.resolution())
-    }
-    pub fn observe_begode_imu_probe_at(
-        &self,
-        started_at_ms: u64,
-    ) -> DeviceDetectionResolutionRecord {
-        self.observe_begode_imu_probe_unscoped_at(started_at_ms)
             .unwrap_or_else(|| self.resolution())
     }
     pub fn observe_begode_name_probe_timeout(&self) -> DeviceDetectionResolutionRecord {
@@ -3361,22 +3340,6 @@ impl CutoutSessionStateHandle {
             .transpose()
     }
 
-    /// Compares an opaque persisted marker with a platform identity without exposing marker
-    /// parsing to Swift.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the persisted bytes are invalid or unsupported.
-    #[allow(clippy::needless_pass_by_value)] // UniFFI exports own boundary values.
-    pub fn ride_session_marker_matches_platform_identifier(
-        &self,
-        marker: Vec<u8>,
-        platform_identifier: &str,
-    ) -> Result<bool, MobileRideSessionMarkerError> {
-        let marker = CoreRideSessionMarker::decode(&marker)?;
-        Ok(marker.identity().platform_identifier() == platform_identifier)
-    }
-
     /// Reconciles a persisted marker with the platform identity restored by `CoreBluetooth`.
     ///
     /// # Errors
@@ -3487,21 +3450,6 @@ impl CutoutSessionStateHandle {
         })
     }
 
-    /// Updates the selected device's threshold as unused PWM headroom percent.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the requested headroom is invalid or persistence fails.
-    pub fn set_phone_alarm_pwm_headroom_percent(
-        &self,
-        device_identity: String,
-        headroom_percent: u8,
-    ) -> Result<MobilePhoneAlarmActionsDto, MobilePhoneAlarmError> {
-        let threshold =
-            cutout_core::PwmDutyAlarmThreshold::from_headroom_percent(headroom_percent)?;
-        self.set_phone_alarm_pwm_duty_percent(device_identity, threshold.duty_percent())
-    }
-
     /// Updates native notification capability and returns deliveries invalidated by the change.
     pub fn set_phone_alarm_delivery_capability(
         &self,
@@ -3548,6 +3496,21 @@ impl CutoutSessionStateHandle {
 }
 
 impl CutoutSessionStateHandle {
+    /// Compares an opaque persisted marker with a platform identity without exposing marker
+    /// parsing to Swift.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the persisted bytes are invalid or unsupported.
+    #[allow(clippy::needless_pass_by_value)]
+    pub(crate) fn ride_session_marker_matches_platform_identifier(
+        marker: Vec<u8>,
+        platform_identifier: &str,
+    ) -> Result<bool, MobileRideSessionMarkerError> {
+        let marker = CoreRideSessionMarker::decode(&marker)?;
+        Ok(marker.identity().platform_identifier() == platform_identifier)
+    }
+
     pub(crate) fn signal_battery_estimator_projection_changed(&self) {
         self.battery_estimator_projection_changes
             .send_modify(|revision| *revision = revision.saturating_add(1));
@@ -4158,23 +4121,6 @@ pub fn mobile_catalog_protocol_display_name(catalog_protocol_id: String) -> Opti
         .map(|id| id.display_name().to_owned())
 }
 
-/// Service to bind when a channel UUID occurs under more than one service.
-///
-/// Backfire telemetry returns F1F0. Other channels return nothing.
-#[must_use]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "UniFFI exports owned sequences"
-)]
-#[uniffi::export]
-pub fn mobile_preferred_subscription_service(channel: Vec<u8>) -> Option<Vec<u8>> {
-    let Ok(channel) = <[u8; 16]>::try_from(channel) else {
-        return None;
-    };
-    cutout_protocols::preferred_subscription_service(&GattChannel::from_bytes(channel))
-        .map(|service| service.as_bytes().to_vec())
-}
-
 /// Whether unresolved capture may enable this characteristic.
 #[must_use]
 #[allow(
@@ -4244,27 +4190,6 @@ pub fn mobile_discovery_candidate_from_advertisement(
     }
 }
 
-/// Manual picker placeholder for future record/capture flow.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_manual_discovery_candidate() -> DiscoveryCandidate {
-    DiscoveryCandidate {
-        platform_identifier: "manual-add".to_owned(),
-        display_name: "Manual add / record unknown device".to_owned(),
-        product_category: "Unknown rideable".to_owned(),
-        evidence: "Manual placeholder".to_owned(),
-        detail: "Capture flow later".to_owned(),
-        is_picker_candidate: true,
-        support: DiscoveryCandidateSupport::ManualPlaceholder,
-        recommended_action: DiscoveryCandidateSupport::ManualPlaceholder.recommended_action(),
-        section: DiscoveryCandidateSupport::ManualPlaceholder.picker_section(),
-        connection_route: None,
-        electric_unicycle_model: None,
-        protocol_family: None,
-        disabled_reason: Some("Capture flow later".to_owned()),
-    }
-}
-
 /// Canonicalizes one discovered device display name without opening the database.
 ///
 /// Empty and identifier-equal names are returned as absent.
@@ -4285,64 +4210,12 @@ pub fn normalize_device_display_name(
         .map_err(map_ride_database_error)
 }
 
-/// Ambiguous picker candidate that requires user confirmation before routing.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_ambiguous_discovery_candidate(
-    platform_identifier: String,
-    display_name: String,
-    detail: String,
-) -> DiscoveryCandidate {
-    DiscoveryCandidate {
-        platform_identifier,
-        display_name,
-        product_category: "Electric unicycle".to_owned(),
-        evidence: "Ambiguous identity evidence".to_owned(),
-        detail,
-        is_picker_candidate: true,
-        support: DiscoveryCandidateSupport::Ambiguous,
-        recommended_action: DiscoveryCandidateSupport::Ambiguous.recommended_action(),
-        section: DiscoveryCandidateSupport::Ambiguous.picker_section(),
-        connection_route: None,
-        electric_unicycle_model: None,
-        protocol_family: None,
-        disabled_reason: Some("Needs user confirmation".to_owned()),
-    }
-}
-
-/// Conflicting picker candidate that must not route automatically.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_conflicting_discovery_candidate(
-    platform_identifier: String,
-    display_name: String,
-    detail: String,
-) -> DiscoveryCandidate {
-    DiscoveryCandidate {
-        platform_identifier,
-        display_name,
-        product_category: "Electric unicycle".to_owned(),
-        evidence: "Conflicting identity evidence".to_owned(),
-        detail,
-        is_picker_candidate: true,
-        support: DiscoveryCandidateSupport::Conflicting,
-        recommended_action: DiscoveryCandidateSupport::Conflicting.recommended_action(),
-        section: DiscoveryCandidateSupport::Conflicting.picker_section(),
-        connection_route: None,
-        electric_unicycle_model: None,
-        protocol_family: None,
-        disabled_reason: Some("Conflicting identity evidence".to_owned()),
-    }
-}
-
 /// Build a mobile discovery candidate from Begode/Gotway protocol identity evidence.
-#[must_use]
 #[allow(
     clippy::needless_pass_by_value,
-    reason = "UniFFI exports owned records"
+    reason = "Shared with mobile discovery candidate conversion"
 )]
-#[uniffi::export]
-pub fn mobile_discovery_candidate_from_begode_identity_probe(
+fn mobile_discovery_candidate_from_begode_identity_probe(
     platform_identifier: String,
     display_name: String,
     probe: MobileBegodeIdentityProbeDto,
@@ -4769,25 +4642,6 @@ fn family_label(family: MobileProtocolFamilyDto) -> &'static str {
         MobileProtocolFamilyDto::Backfire => ProtocolFamily::Backfire.display_name(),
         MobileProtocolFamilyDto::Catalog => "Catalog PEV",
     }
-}
-
-/// Build a mobile discovery candidate from caller-owned Begode detection output.
-#[must_use]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "UniFFI exports owned records"
-)]
-#[uniffi::export]
-pub fn mobile_discovery_candidate_from_begode_detection_resolution(
-    platform_identifier: String,
-    display_name: String,
-    resolution: DeviceDetectionResolutionRecord,
-) -> DiscoveryCandidate {
-    mobile_discovery_candidate_from_detection_resolution(
-        platform_identifier,
-        display_name,
-        resolution,
-    )
 }
 
 /// Build a mobile discovery candidate from Veteran/NOSFET protocol identity.
@@ -7830,19 +7684,6 @@ pub struct MobileTrailIdDto {
     pub value: String,
 }
 
-/// One indexed trail segment.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct MobileTrailSegmentDto {
-    /// Stable trail identifier owning this segment.
-    pub trail_id: MobileTrailIdDto,
-    /// Segment sequence within its trail.
-    pub sequence: u32,
-    /// Segment start coordinate.
-    pub start: MobileMapCoordinateDto,
-    /// Segment end coordinate.
-    pub end: MobileMapCoordinateDto,
-}
-
 /// Validated WGS84 viewport bounds. A minimum longitude greater than the maximum crosses the
 /// antimeridian.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -7853,42 +7694,10 @@ pub struct MobileGeoBoundsDto {
     pub maximum_longitude_degrees: f64,
 }
 
-/// Stable cursor for a subsequent trail-segment page.
-#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
-pub struct MobileTrailSegmentCursorDto {
-    pub trail_id: MobileTrailIdDto,
-    pub sequence: u32,
-}
-
-/// One bounded page of indexed trail segments.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct MobileTrailSegmentPageDto {
-    pub segments: Vec<MobileTrailSegmentDto>,
-    pub next_cursor: Option<MobileTrailSegmentCursorDto>,
-}
-
-/// One indexed charging/food map point.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct MobileMapPointDto {
-    /// Stable point identifier.
-    pub id: String,
-    /// User-visible point name.
-    pub name: String,
-    /// Point coordinate.
-    pub coordinate: MobileMapCoordinateDto,
-}
-
 /// Stable cursor for a subsequent map-point page.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileMapPointCursorDto {
     pub id: String,
-}
-
-/// One bounded page of indexed map points.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct MobileMapPointPageDto {
-    pub points: Vec<MobileMapPointDto>,
-    pub next_cursor: Option<MobileMapPointCursorDto>,
 }
 
 /// Stable error categories for the Rust-owned ride database boundary.
@@ -8150,14 +7959,6 @@ fn mobile_ride_id_string(id: &MobileRideIdDto) -> String {
         Ok(bytes) => Uuid::from_bytes(bytes).hyphenated().to_string(),
         Err(_) => hex::encode(&id.bytes),
     }
-}
-
-fn parse_mobile_trail_id(
-    id: &MobileTrailIdDto,
-) -> Result<persistence::TrailId, MobileRideDatabaseError> {
-    Uuid::parse_str(&id.value)
-        .map(persistence::TrailId::from_uuid)
-        .map_err(|_| MobileRideDatabaseError::InvalidIdentifier)
 }
 
 fn mobile_map_coordinate(
@@ -8841,27 +8642,6 @@ impl RideDatabaseHandle {
         }
     }
 
-    /// Stores raw BMS voltage samples independently of ride lifecycle.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the device identity, timestamp, queue, or storage
-    /// transaction is invalid.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI exports owned identity and sample buffers."
-    )]
-    pub fn record_bms_voltage_samples(
-        &self,
-        device_identity: String,
-        samples: Vec<MobileStoredBmsVoltageSampleDto>,
-    ) -> Result<(), MobileRideDatabaseError> {
-        let samples = stored_bms_voltage_samples(&device_identity, samples)?;
-        self.application
-            .record_bms_voltage_samples(&samples)
-            .map_err(map_ride_database_error)
-    }
-
     /// Queues one bounded BMS batch without waiting for SQLite completion.
     ///
     /// The returned request ID can be matched with a terminal outcome from
@@ -9018,28 +8798,6 @@ impl RideDatabaseHandle {
         self.inner
             .find_ride_filtered(ride_id, mobile_history_query(&filter))
             .map(|ride| ride.as_ref().map(mobile_ride_record_dto))
-            .map_err(map_ride_database_error)
-    }
-
-    /// Saves the user's bounded music-history retention choice for one ride.
-    ///
-    /// Disabling history also deletes previously retained music events.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the ride, policy, worker, or stored history is invalid.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI owns boundary identifiers"
-    )]
-    pub fn save_music_history_policy(
-        &self,
-        ride_id: MobileRideIdDto,
-        policy: MobileMusicHistoryPolicyDto,
-    ) -> Result<(), MobileRideDatabaseError> {
-        let ride_id = parse_mobile_ride_id(&ride_id)?;
-        self.inner
-            .save_music_history_policy(ride_id, policy.into())
             .map_err(map_ride_database_error)
     }
 
@@ -9310,134 +9068,6 @@ impl RideDatabaseHandle {
             .map_err(map_ride_database_error)
     }
 
-    /// Appends and spatially indexes one trail segment.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the trail or spatial index rejects the segment.
-    #[allow(clippy::needless_pass_by_value, reason = "UniFFI owns boundary DTOs")]
-    pub fn append_trail_segment(
-        &self,
-        trail_id: MobileTrailIdDto,
-        sequence: u32,
-        start: MobileMapCoordinateDto,
-        end: MobileMapCoordinateDto,
-    ) -> Result<(), MobileRideDatabaseError> {
-        let trail_id = parse_mobile_trail_id(&trail_id)?;
-        let start = mobile_map_coordinate(start)?;
-        let end = mobile_map_coordinate(end)?;
-        self.inner
-            .append_trail_segment(trail_id, sequence, start, end)
-            .map_err(map_ride_database_error)
-    }
-
-    /// Queries indexed trail segments intersecting a WGS84 bounding box.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the bounds, cursor, limit, or worker is invalid.
-    pub fn trail_segments_in_bounds(
-        &self,
-        bounds: MobileGeoBoundsDto,
-        cursor: Option<MobileTrailSegmentCursorDto>,
-        limit: u32,
-    ) -> Result<MobileTrailSegmentPageDto, MobileRideDatabaseError> {
-        let bounds = mobile_geo_bounds(bounds)?;
-        let cursor = cursor
-            .map(|cursor| {
-                parse_mobile_trail_id(&cursor.trail_id)
-                    .map(|trail_id| persistence::TrailSegmentCursor::new(trail_id, cursor.sequence))
-            })
-            .transpose()?;
-        let limit = mobile_query_limit(limit)?;
-        self.inner
-            .trail_segments_in_bounds(bounds, cursor, limit)
-            .map(|page| MobileTrailSegmentPageDto {
-                segments: page
-                    .segments()
-                    .iter()
-                    .map(|segment| MobileTrailSegmentDto {
-                        trail_id: MobileTrailIdDto {
-                            value: segment.trail_id.uuid().to_string(),
-                        },
-                        sequence: segment.sequence,
-                        start: mobile_map_coordinate_dto(segment.start),
-                        end: mobile_map_coordinate_dto(segment.end),
-                    })
-                    .collect(),
-                next_cursor: page
-                    .next_cursor()
-                    .map(|cursor| MobileTrailSegmentCursorDto {
-                        trail_id: MobileTrailIdDto {
-                            value: cursor.trail_id().uuid().to_string(),
-                        },
-                        sequence: cursor.sequence(),
-                    }),
-            })
-            .map_err(map_ride_database_error)
-    }
-
-    /// Stores and spatially indexes one charging/food map point.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the point or spatial index rejects the value.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI owns boundary strings"
-    )]
-    pub fn create_map_point(
-        &self,
-        name: String,
-        coordinate: MobileMapCoordinateDto,
-    ) -> Result<String, MobileRideDatabaseError> {
-        let coordinate = mobile_map_coordinate(coordinate)?;
-        self.inner
-            .create_map_point(&name, coordinate)
-            .map(|id| id.uuid().to_string())
-            .map_err(map_ride_database_error)
-    }
-
-    /// Queries indexed map points intersecting a WGS84 bounding box.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the bounds, cursor, limit, or worker is invalid.
-    pub fn map_points_in_bounds(
-        &self,
-        bounds: MobileGeoBoundsDto,
-        cursor: Option<MobileMapPointCursorDto>,
-        limit: u32,
-    ) -> Result<MobileMapPointPageDto, MobileRideDatabaseError> {
-        let bounds = mobile_geo_bounds(bounds)?;
-        let cursor = cursor
-            .map(|cursor| {
-                Uuid::parse_str(&cursor.id)
-                    .map(persistence::MapPointId::from_uuid)
-                    .map(persistence::MapPointCursor::new)
-                    .map_err(|_| MobileRideDatabaseError::InvalidIdentifier)
-            })
-            .transpose()?;
-        let limit = mobile_query_limit(limit)?;
-        self.inner
-            .map_points_in_bounds(bounds, cursor, limit)
-            .map(|page| MobileMapPointPageDto {
-                points: page
-                    .points()
-                    .iter()
-                    .map(|point| MobileMapPointDto {
-                        id: point.id.uuid().to_string(),
-                        name: point.name.clone(),
-                        coordinate: mobile_map_coordinate_dto(point.coordinate),
-                    })
-                    .collect(),
-                next_cursor: page.next_cursor().map(|cursor| MobileMapPointCursorDto {
-                    id: cursor.id().uuid().to_string(),
-                }),
-            })
-            .map_err(map_ride_database_error)
-    }
-
     /// Rebuilds all derived spatial indexes from their canonical tables.
     ///
     /// # Errors
@@ -9594,26 +9224,6 @@ impl RideDatabaseHandle {
     ) -> Result<(), MobileRideDatabaseError> {
         self.inner
             .save_device_name(&platform_identifier, &display_name, updated_at_milliseconds)
-            .map_err(map_ride_database_error)
-    }
-
-    /// Migrates a legacy display name through Rust's canonical device-name policy.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the identity, name, or worker is invalid.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI owns boundary strings"
-    )]
-    pub fn migrate_device_name(
-        &self,
-        platform_identifier: String,
-        display_name: String,
-        updated_at_milliseconds: u64,
-    ) -> Result<Option<String>, MobileRideDatabaseError> {
-        self.inner
-            .migrate_device_name(&platform_identifier, &display_name, updated_at_milliseconds)
             .map_err(map_ride_database_error)
     }
 
@@ -10035,8 +9645,7 @@ impl RideDatabaseHandle {
 
     /// Loads the committed durable summary prefix for a ride.
     ///
-    /// Open rides do not acquire a current clock through this read. Use `summary_at` to project
-    /// moving and elapsed time to an explicit logical monotonic instant.
+    /// Open rides do not acquire a current clock through this read.
     ///
     /// # Errors
     ///
@@ -10065,17 +9674,76 @@ impl RideDatabaseHandle {
         })
     }
 
-    /// Projects a stored ride summary to an explicit logical monotonic instant.
+    /// Stops the process-wide worker and invalidates every handle to it.
     ///
-    /// This read-only projection lets live and durable views compare moving and elapsed time
-    /// at the same instant without changing the ride or advancing its committed checkpoint.
+    /// This is an explicit process-wide teardown operation. Callers must not use any
+    /// `RideDatabaseHandle` after shutdown; subsequent requests from other handles return
+    /// `WorkerStopped` until the process opens a new database service.
     ///
     /// # Errors
     ///
-    /// Returns a typed database error when the ride identifier is invalid, the ride is absent,
-    /// or the worker cannot provide the summary.
-    #[allow(clippy::needless_pass_by_value, reason = "UniFFI owns boundary DTOs")]
-    pub fn summary_at(
+    /// Returns a typed database error when the worker cannot stop cleanly.
+    pub fn shutdown(&self) -> Result<(), MobileRideDatabaseError> {
+        self.inner
+            .clone()
+            .shutdown()
+            .map_err(map_ride_database_error)
+    }
+}
+
+impl RideDatabaseHandle {
+    /// Stores raw BMS voltage samples independently of ride lifecycle.
+    ///
+    /// Kept Rust-only (not exported via UniFFI) for existing integration tests.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the device identity, timestamp, queue, or storage
+    /// transaction is invalid.
+    #[doc(hidden)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "Matches Rust integration-test signature without exporting via UniFFI."
+    )]
+    pub fn record_bms_voltage_samples(
+        &self,
+        device_identity: String,
+        samples: Vec<MobileStoredBmsVoltageSampleDto>,
+    ) -> Result<(), MobileRideDatabaseError> {
+        let samples = stored_bms_voltage_samples(&device_identity, samples)?;
+        self.application
+            .record_bms_voltage_samples(&samples)
+            .map_err(map_ride_database_error)
+    }
+
+    /// Saves the user's bounded music-history retention choice for one ride.
+    ///
+    /// Kept Rust-only (not exported via UniFFI) for existing integration tests.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed database error when the ride, policy, worker, or stored history is invalid.
+    #[doc(hidden)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "Matches Rust integration-test signature without exporting via UniFFI."
+    )]
+    pub fn save_music_history_policy(
+        &self,
+        ride_id: MobileRideIdDto,
+        policy: MobileMusicHistoryPolicyDto,
+    ) -> Result<(), MobileRideDatabaseError> {
+        let ride_id = parse_mobile_ride_id(&ride_id)?;
+        self.inner
+            .save_music_history_policy(ride_id, policy.into())
+            .map_err(map_ride_database_error)
+    }
+}
+
+#[cfg(test)]
+impl RideDatabaseHandle {
+    #[allow(clippy::needless_pass_by_value)]
+    fn summary_at(
         &self,
         id: MobileRideIdDto,
         logical_at_milliseconds: u64,
@@ -10097,22 +9765,6 @@ impl RideDatabaseHandle {
                 ride_maps::MonotonicMilliseconds::new(logical_at_milliseconds),
             )),
         })
-    }
-
-    /// Stops the process-wide worker and invalidates every handle to it.
-    ///
-    /// This is an explicit process-wide teardown operation. Callers must not use any
-    /// `RideDatabaseHandle` after shutdown; subsequent requests from other handles return
-    /// `WorkerStopped` until the process opens a new database service.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed database error when the worker cannot stop cleanly.
-    pub fn shutdown(&self) -> Result<(), MobileRideDatabaseError> {
-        self.inner
-            .clone()
-            .shutdown()
-            .map_err(map_ride_database_error)
     }
 }
 
@@ -12472,21 +12124,6 @@ impl MobileRideMapCore {
         self.transition_at(MobileRideEventDto::Stop, at_ms)
     }
 
-    /// Marks the open ride interrupted after a platform interruption.
-    ///
-    /// Rust persists the interruption before the native client releases its current core, so a
-    /// later restore can apply the configured recovery window without losing the ride identity.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when no open ride exists or durable storage rejects the transition.
-    pub fn interrupt_at(
-        &self,
-        at_ms: u64,
-    ) -> Result<MobileRideMapCoreSnapshotDto, MobileRideMapCoreErrorDto> {
-        self.transition_at(MobileRideEventDto::Interrupt, at_ms)
-    }
-
     /// Saves a stopped ride and removes it from the active projection.
     ///
     /// # Errors
@@ -13315,6 +12952,7 @@ impl MobileRideMapCoreInner {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn validate_music_recording(
         &self,
         expected: &MobileRideMapRecordingTokenDto,
@@ -13406,6 +13044,21 @@ impl MobileRideMapCoreInner {
 }
 
 impl MobileRideMapCore {
+    /// Marks the open ride interrupted after a platform interruption.
+    ///
+    /// Kept Rust-only (not exported via UniFFI) for existing integration tests.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no open ride exists or durable storage rejects the transition.
+    #[doc(hidden)]
+    pub fn interrupt_at(
+        &self,
+        at_ms: u64,
+    ) -> Result<MobileRideMapCoreSnapshotDto, MobileRideMapCoreErrorDto> {
+        self.transition_at(MobileRideEventDto::Interrupt, at_ms)
+    }
+
     #[cfg(test)]
     pub(crate) fn start_gps_only_with_candidate(
         &self,
@@ -15210,27 +14863,6 @@ impl MobilePevcapCaptureBuilder {
             .collect())
     }
 
-    /// Decodes the acknowledged active recording at the selected capture time.
-    ///
-    /// # Errors
-    /// Returns an unknown profile, retired writer, or failed source-read error.
-    pub fn capture_research_readback(
-        &self,
-        profile_id: String,
-        at_ms: u64,
-    ) -> Result<Vec<MobileCaptureResearchDecodedValueDto>, MobileCaptureResearchError> {
-        self.capture_research_readback_batch(vec![MobileCaptureResearchReadbackRequestDto {
-            profile_id,
-            at_ms,
-        }])
-        .map(|results| {
-            results
-                .into_iter()
-                .next()
-                .map_or_else(Vec::new, |result| result.values)
-        })
-    }
-
     /// Reads all observation cutoffs with one pinned scan of the active capture.
     ///
     /// # Errors
@@ -15505,55 +15137,6 @@ impl MobilePevcapCaptureBuilder {
         ))
     }
 
-    /// Records an inbound notification with Rust-decoded telemetry and phone location context.
-    #[allow(clippy::needless_pass_by_value)]
-    #[must_use]
-    pub fn record_notification_with_context(
-        &self,
-        monotonic_ms: MobileMonotonicMillisDto,
-        characteristic: Vec<u8>,
-        service: Vec<u8>,
-        bytes: Vec<u8>,
-        telemetry: Option<MobileRawTelemetryReadbackDto>,
-        phone_location: Option<MobilePhoneLocationSampleDto>,
-    ) -> MobileCaptureWriteOutcomeDto {
-        self.record_notification_inner(
-            monotonic_ms,
-            characteristic,
-            service,
-            bytes,
-            telemetry,
-            None,
-            phone_location,
-            MobileCaptureNotificationEvidenceDto::Unclassified,
-        )
-    }
-
-    /// Records a notification with its Rust-produced semantic telemetry snapshot.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
-    #[must_use]
-    pub fn record_notification_with_context_and_semantic_telemetry(
-        &self,
-        monotonic_ms: MobileMonotonicMillisDto,
-        characteristic: Vec<u8>,
-        service: Vec<u8>,
-        bytes: Vec<u8>,
-        telemetry: Option<MobileRawTelemetryReadbackDto>,
-        semantic_telemetry: Option<MobileTelemetrySnapshotDto>,
-        phone_location: Option<MobilePhoneLocationSampleDto>,
-    ) -> MobileCaptureWriteOutcomeDto {
-        self.record_notification_inner(
-            monotonic_ms,
-            characteristic,
-            service,
-            bytes,
-            telemetry,
-            semantic_telemetry,
-            phone_location,
-            MobileCaptureNotificationEvidenceDto::Unclassified,
-        )
-    }
-
     /// Records decoded telemetry with evidence from the verified Rust session step.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
     #[must_use]
@@ -15756,6 +15339,53 @@ impl MobilePevcapCaptureBuilder {
 }
 
 impl MobilePevcapCaptureBuilder {
+    #[cfg(test)]
+    #[allow(clippy::needless_pass_by_value)]
+    fn record_notification_with_context(
+        &self,
+        monotonic_ms: MobileMonotonicMillisDto,
+        characteristic: Vec<u8>,
+        service: Vec<u8>,
+        bytes: Vec<u8>,
+        telemetry: Option<MobileRawTelemetryReadbackDto>,
+        phone_location: Option<MobilePhoneLocationSampleDto>,
+    ) -> MobileCaptureWriteOutcomeDto {
+        self.record_notification_inner(
+            monotonic_ms,
+            characteristic,
+            service,
+            bytes,
+            telemetry,
+            None,
+            phone_location,
+            MobileCaptureNotificationEvidenceDto::Unclassified,
+        )
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub(crate) fn record_notification_with_context_and_semantic_telemetry(
+        &self,
+        monotonic_ms: MobileMonotonicMillisDto,
+        characteristic: Vec<u8>,
+        service: Vec<u8>,
+        bytes: Vec<u8>,
+        telemetry: Option<MobileRawTelemetryReadbackDto>,
+        semantic_telemetry: Option<MobileTelemetrySnapshotDto>,
+        phone_location: Option<MobilePhoneLocationSampleDto>,
+    ) -> MobileCaptureWriteOutcomeDto {
+        self.record_notification_inner(
+            monotonic_ms,
+            characteristic,
+            service,
+            bytes,
+            telemetry,
+            semantic_telemetry,
+            phone_location,
+            MobileCaptureNotificationEvidenceDto::Unclassified,
+        )
+    }
+
     fn send_record(&self, record: PevcapRecord) -> MobileCaptureWriteOutcomeDto {
         self.send_record_with_admission(
             record,
@@ -17150,16 +16780,6 @@ impl VescReadOnlySession {
     #[must_use]
     pub fn with_board_profile(board_profile: VescBoardProfile) -> Arc<Self> {
         Self::make(Some(board_profile), None)
-    }
-
-    /// Creates a profiled VESC session sharing the app's Rust-owned session state.
-    #[uniffi::constructor]
-    #[must_use]
-    pub fn with_board_profile_and_session_state(
-        board_profile: VescBoardProfile,
-        session_state: Arc<CutoutSessionStateHandle>,
-    ) -> Arc<Self> {
-        Self::make(Some(board_profile), Some(session_state))
     }
 
     /// Drives one input and returns owned outputs plus any stable error DTO.
@@ -19437,14 +19057,17 @@ mod tests {
             .expect("active rides are restorable");
 
         assert!(
-            source
-                .ride_session_marker_matches_platform_identifier(marker.clone(), "vesc-1")
-                .expect("valid marker should compare")
+            CutoutSessionStateHandle::ride_session_marker_matches_platform_identifier(
+                marker.clone(),
+                "vesc-1"
+            )
+            .expect("valid marker should compare")
         );
         assert!(
-            !source
-                .ride_session_marker_matches_platform_identifier(marker, "aero-2")
-                .expect("valid marker should compare")
+            !CutoutSessionStateHandle::ride_session_marker_matches_platform_identifier(
+                marker, "aero-2"
+            )
+            .expect("valid marker should compare")
         );
     }
 
@@ -20385,7 +20008,7 @@ mod tests {
 
         let resolution = session.observe_notification(begode_frame.to_vec());
         assert!(!resolution.awaits_passive_evidence);
-        let candidate = mobile_discovery_candidate_from_begode_detection_resolution(
+        let candidate = mobile_discovery_candidate_from_detection_resolution(
             "ios-local-conflict".to_owned(),
             "Conflicting wheel".to_owned(),
             resolution,
@@ -20441,9 +20064,9 @@ mod tests {
     #[test]
     fn mobile_probe_correlation_expires_only_unanswered_probes() {
         let session = CutoutSessionStateHandle::new();
-        let _ = session.observe_begode_name_probe_at(1_000);
-        let _ = session.observe_begode_firmware_probe_at(1_001);
-        let _ = session.observe_begode_imu_probe_at(1_002);
+        let _ = session.observe_begode_name_probe_unscoped_at(1_000);
+        let _ = session.observe_begode_firmware_probe_unscoped_at(1_001);
+        let _ = session.observe_begode_imu_probe_unscoped_at(1_002);
         let _ = session.observe_notification(b"NAME=Falcon".to_vec());
 
         let expired = session.expire_begode_probe_responses(3_003);
@@ -20504,7 +20127,7 @@ mod tests {
         let _ = session.observe_begode_name_probe();
         let resolution = session.observe_begode_name_probe_timeout();
 
-        let candidate = mobile_discovery_candidate_from_begode_detection_resolution(
+        let candidate = mobile_discovery_candidate_from_detection_resolution(
             "ios-local-falcon".to_owned(),
             "GotWay_002441".to_owned(),
             resolution,
@@ -20555,7 +20178,7 @@ mod tests {
         let _ = session.observe_begode_name_probe();
         let resolution = session.observe_notification(b"NAME=Falcon\0".to_vec());
 
-        let candidate = mobile_discovery_candidate_from_begode_detection_resolution(
+        let candidate = mobile_discovery_candidate_from_detection_resolution(
             "ios-local-falcon-malformed".to_owned(),
             "GotWay_002441".to_owned(),
             resolution,
@@ -20586,7 +20209,7 @@ mod tests {
         let _ = session.observe_begode_name_probe();
         let resolution = session.observe_begode_name_probe_timeout();
 
-        let candidate = mobile_discovery_candidate_from_begode_detection_resolution(
+        let candidate = mobile_discovery_candidate_from_detection_resolution(
             "ios-local-falcon-missing".to_owned(),
             "GotWay_002441".to_owned(),
             resolution,
@@ -21465,60 +21088,6 @@ mod tests {
         );
         assert!(!bare_bas.is_picker_candidate);
         assert_eq!(bare_bas.support, DiscoveryCandidateSupport::RejectedNoise);
-    }
-
-    #[test]
-    fn mobile_manual_discovery_candidate_is_typed_placeholder() {
-        let candidate = mobile_manual_discovery_candidate();
-
-        assert!(candidate.is_picker_candidate);
-        assert_eq!(candidate.display_name, "Manual add / record unknown device");
-        assert_eq!(
-            candidate.support,
-            DiscoveryCandidateSupport::ManualPlaceholder
-        );
-        assert_eq!(candidate.connection_route, None);
-        assert_eq!(candidate.electric_unicycle_model, None);
-        assert_eq!(
-            candidate.disabled_reason,
-            Some("Capture flow later".to_owned())
-        );
-    }
-
-    #[test]
-    fn mobile_ambiguous_discovery_candidate_requires_confirmation_without_route() {
-        let candidate = mobile_ambiguous_discovery_candidate(
-            "ios-local-begode".to_owned(),
-            "GotWay_002441".to_owned(),
-            "Falcon or Falcon variant".to_owned(),
-        );
-
-        assert!(candidate.is_picker_candidate);
-        assert_eq!(candidate.support, DiscoveryCandidateSupport::Ambiguous);
-        assert_eq!(candidate.connection_route, None);
-        assert_eq!(candidate.electric_unicycle_model, None);
-        assert_eq!(
-            candidate.disabled_reason,
-            Some("Needs user confirmation".to_owned())
-        );
-    }
-
-    #[test]
-    fn mobile_conflicting_discovery_candidate_stays_unrouteable() {
-        let candidate = mobile_conflicting_discovery_candidate(
-            "ios-local-conflict".to_owned(),
-            "Conflicting wheel".to_owned(),
-            "Veteran frame conflicts with Begode banner".to_owned(),
-        );
-
-        assert!(candidate.is_picker_candidate);
-        assert_eq!(candidate.support, DiscoveryCandidateSupport::Conflicting);
-        assert_eq!(candidate.connection_route, None);
-        assert_eq!(candidate.electric_unicycle_model, None);
-        assert_eq!(
-            candidate.disabled_reason,
-            Some("Conflicting identity evidence".to_owned())
-        );
     }
 
     #[test]
@@ -23341,9 +22910,9 @@ mod tests {
         let builder = MobilePevcapCaptureBuilder::new(wc(1234), "wheel-a".into(), None);
         let retain = || {
             database.retain_finished_capture(
-                Arc::clone(&builder),
+                &builder,
                 MobileCaptureOriginDto::Manual,
-                Some("GW-Falcon".into()),
+                Some("GW-Falcon"),
                 wc(9999),
             )
         };
@@ -23360,7 +22929,7 @@ mod tests {
         assert!(!failed.start_writer(source.to_string_lossy().into_owned()));
         assert_eq!(
             database.retain_finished_capture(
-                failed,
+                &failed,
                 MobileCaptureOriginDto::Manual,
                 None,
                 wc(9999)
@@ -24045,59 +23614,6 @@ mod tests {
         let sixty = run(60);
         assert!(sixty.0 >= thirty.0 * 19 / 10 && sixty.0 <= thirty.0 * 21 / 10);
         assert!(sixty.1 >= thirty.1 * 19 / 10 && sixty.1 <= thirty.1 * 21 / 10);
-    }
-
-    #[test]
-    fn spatial_pages_round_trip_mobile_cursors_and_antimeridian_bounds() {
-        let _guard = RIDE_DATABASE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let path = std::env::temp_dir().join(format!(
-            "cutout-mobile-spatial-{}-{}.sqlite3",
-            std::process::id(),
-            thread::current().name().unwrap_or("test")
-        ));
-        let _ = fs::remove_file(&path);
-        let database =
-            open_ride_database(path.to_string_lossy().into_owned()).expect("mobile database opens");
-        database
-            .create_map_point(
-                "east".into(),
-                MobileMapCoordinateDto {
-                    latitude_degrees: 0.0,
-                    longitude_degrees: 179.5,
-                },
-            )
-            .expect("east point is stored");
-        database
-            .create_map_point(
-                "west".into(),
-                MobileMapCoordinateDto {
-                    latitude_degrees: 0.0,
-                    longitude_degrees: -179.5,
-                },
-            )
-            .expect("west point is stored");
-
-        let bounds = MobileGeoBoundsDto {
-            minimum_latitude_degrees: -1.0,
-            maximum_latitude_degrees: 1.0,
-            minimum_longitude_degrees: 179.0,
-            maximum_longitude_degrees: -179.0,
-        };
-        let first = database
-            .map_points_in_bounds(bounds, None, 1)
-            .expect("first page is returned");
-        assert_eq!(first.points.len(), 1);
-        let second = database
-            .map_points_in_bounds(bounds, first.next_cursor, 1)
-            .expect("cursor returns the second page");
-        assert_eq!(second.points.len(), 1);
-        assert_ne!(first.points[0].id, second.points[0].id);
-        assert!(second.next_cursor.is_none());
-
-        database.shutdown().expect("database shuts down");
-        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -28669,7 +28185,7 @@ mod tests {
         );
         assert_eq!(
             core.begin_record_music_event_for_recording(
-                recording,
+                &recording,
                 direct,
                 MobileMusicRideEventKindDto::Play,
                 2_000,

@@ -27,7 +27,7 @@ import uniffi.cutout_mobile_ffi.mobileMapRouteSingletonsGeojson
 import uniffi.cutout_mobile_ffi.mobileMapSpeedSegmentsGeojson
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalRideMapPanelLayoutTest : RideMapPanelLayoutTest() {
     @org.junit.Test

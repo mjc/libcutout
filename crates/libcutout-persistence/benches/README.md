@@ -36,7 +36,7 @@ after measurement.
 ## Run
 
 Use a Linux host supported by Valgrind, provided in the Linux development shell.
-The library and runner versions must match. Use the workspace's pinned Rust 1.99
+The library and runner versions must match. Use the workspace's pinned Rust 1.100.1
 toolchain and install the 0.19.4 runner locally under ignored build output:
 
 ```sh

@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 import uniffi.cutout_mobile_ffi.MobileChargingConnectorDto
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = LocalTestApplication::class)
+@Config(sdk = [35])
 class ChargingConnectorArtworkTest {
     @Test
     fun everyRustConnectorUsesItsSwiftAssetAndAssetsInflateAsNativeVectors() {

@@ -139,21 +139,6 @@ impl RideDatabaseHandle {
             .map_err(crate::map_ride_database_error)
     }
 
-    /// Performs a one-time legacy migration into SQLite. Writes only when no row exists yet and
-    /// returns the authoritative stored bytes.
-    ///
-    /// # Errors
-    /// Returns [`MobileRideDatabaseError`] when the bytes are invalid or the store cannot be
-    /// queried or committed.
-    pub fn import_legacy_rgb_lighting_accessory_store_bytes(
-        &self,
-        bytes: Vec<u8>,
-    ) -> Result<Option<Vec<u8>>, MobileRideDatabaseError> {
-        self.inner
-            .import_legacy_rgb_lighting_accessory_store_bytes(bytes)
-            .map_err(crate::map_ride_database_error)
-    }
-
     /// Reconciles SQLite lighting accessory storage with optional legacy preference bytes.
     ///
     /// When `legacy_store_bytes` is `Some`, attempts a one-time insert-if-absent so an existing
@@ -916,12 +901,6 @@ mod tests {
                     store_bytes: Some(b"first".to_vec()),
                     clear_legacy: true,
                 }
-            );
-            assert_eq!(
-                database
-                    .import_legacy_rgb_lighting_accessory_store_bytes(b"second".to_vec())
-                    .expect("ignore second"),
-                Some(b"first".to_vec())
             );
         }
         {

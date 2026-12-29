@@ -74,7 +74,7 @@ impl CutoutSessionStateHandle {
             .map(str::to_owned);
         let marker_matches = match (marker.as_ref(), pending_identifier.as_deref()) {
             (Some(marker), Some(identifier)) => Some(
-                self.ride_session_marker_matches_platform_identifier(marker.clone(), identifier)
+                Self::ride_session_marker_matches_platform_identifier(marker.clone(), identifier)
                     .unwrap_or(false),
             ),
             _ => None,
@@ -111,7 +111,7 @@ impl CutoutSessionStateHandle {
             .map(<[u8]>::to_vec);
         let marker_matches = match (marker.as_ref(), platform_identifier.as_deref()) {
             (Some(marker), Some(identifier)) => Some(
-                self.ride_session_marker_matches_platform_identifier(marker.clone(), identifier)
+                Self::ride_session_marker_matches_platform_identifier(marker.clone(), identifier)
                     .unwrap_or(false),
             ),
             _ => None,

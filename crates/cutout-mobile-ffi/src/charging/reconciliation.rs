@@ -41,25 +41,6 @@ impl MobileChargingReconciliation {
         self.inner.record_withdrawal(id, revision);
     }
 
-    /// Reconciles a page against newer local observations and returns page membership.
-    #[allow(clippy::needless_pass_by_value, reason = "UniFFI exports own strings")]
-    pub fn reconcile_page(
-        &self,
-        request_ticket: u64,
-        append: bool,
-        current_page: Vec<MobileChargingSpotDto>,
-        selected_spot_id: Option<String>,
-        incoming: Vec<MobileChargingSpotDto>,
-    ) -> Vec<MobileChargingSpotDto> {
-        self.inner.reconcile_page(
-            request_ticket,
-            append,
-            current_page,
-            selected_spot_id.as_deref(),
-            incoming,
-        )
-    }
-
     /// Accepts a readback only when it is current for this spot.
     pub fn reconcile_readback(
         &self,
@@ -67,15 +48,6 @@ impl MobileChargingReconciliation {
         spot: MobileChargingSpotDto,
     ) -> Option<MobileChargingSpotDto> {
         self.inner.reconcile_readback(request_ticket, spot)
-    }
-
-    /// Reconciles the authoritative local row after a conflict resolution.
-    pub fn reconcile_resolution(
-        &self,
-        request_ticket: u64,
-        spot: MobileChargingSpotDto,
-    ) -> Option<MobileChargingSpotDto> {
-        self.inner.reconcile_resolution(request_ticket, spot)
     }
 
     /// Reports whether a successful withdrawal still fences actions on this spot.
@@ -119,17 +91,7 @@ mod tests {
         latest.pending_operations = 3;
         assert_eq!(
             adapter.reconcile_readback(readback, latest.clone()),
-            Some(latest.clone())
-        );
-        assert_eq!(
-            adapter.reconcile_page(
-                page,
-                false,
-                vec![],
-                None,
-                vec![spot("a", 6, MobileChargingStatusDto::Published)]
-            ),
-            vec![latest]
+            Some(latest)
         );
         adapter.record_withdrawal("a".into(), 7);
         assert!(adapter.is_withdrawn("a".into()));
@@ -138,12 +100,6 @@ mod tests {
                 .reconcile_readback(page, spot("a", 8, MobileChargingStatusDto::Published))
                 .is_none()
         );
-        let restored = spot("a", 8, MobileChargingStatusDto::Published);
-        assert_eq!(
-            adapter.reconcile_resolution(adapter.begin_observation(), restored.clone()),
-            Some(restored)
-        );
-        assert!(!adapter.is_withdrawn("a".into()));
     }
 
     #[test]

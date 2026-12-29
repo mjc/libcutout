@@ -2,7 +2,6 @@ package lol.cutout.ffitest
 
 import android.content.Intent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
@@ -172,10 +171,6 @@ open class PackPanelTest {
         )
     }
 
-    private fun texts(root: View): List<String> = descendants(root).filterIsInstance<TextView>().map { it.text.toString() }.toList()
-    private fun buttons(root: View): List<Button> = descendants(root).filterIsInstance<Button>().toList()
-    private fun descendants(root: View): Sequence<View> = sequence {
-        yield(root)
-        if (root is ViewGroup) for (i in 0 until root.childCount) yieldAll(descendants(root.getChildAt(i)))
-    }
+    private fun texts(root: View): List<String> = viewTree(root).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+    private fun buttons(root: View): List<Button> = viewTree(root).filterIsInstance<Button>().toList()
 }

@@ -7,16 +7,16 @@ use cutout_application::capture_writer::{
 };
 use cutout_core::ConnectionAttemptToken;
 
+use crate::{CutoutSessionStateHandle, MobileCaptureWriteOutcomeDto, MobilePevcapCaptureBuilder};
+#[cfg(test)]
 use crate::{
-    CutoutSessionStateHandle, DiscoveryElectricUnicycleModel, MobileCaptureWriteOutcomeDto,
-    MobilePevcapCaptureBuilder, MobileProtocolFamilyDto, MobileResolvedIdentityDto,
+    DiscoveryElectricUnicycleModel, MobileProtocolFamilyDto, MobileResolvedIdentityDto,
     MobileVerificationStatusDto, MobileVerifiedStringDto,
 };
 
 /// Capture identity from a protocol-confirmed model, never a provisional picker selection.
-#[must_use]
-#[uniffi::export]
-pub fn capture_resolved_identity(
+#[cfg(test)]
+fn capture_resolved_identity(
     model: Option<DiscoveryElectricUnicycleModel>,
 ) -> Option<MobileResolvedIdentityDto> {
     let (protocol_family, model) = match model? {
@@ -112,12 +112,12 @@ impl CutoutSessionStateHandle {
     }
 }
 
-#[uniffi::export]
+#[cfg(test)]
 impl MobilePevcapCaptureBuilder {
     /// Admits identity and its evidence in one metadata update. Rejection preserves
     /// the last admitted identity and annotations, including label-closure capacity.
     #[must_use]
-    pub fn update_resolved_identity(
+    pub(crate) fn update_resolved_identity(
         &self,
         identity: MobileResolvedIdentityDto,
         evidence: Option<String>,
@@ -132,10 +132,7 @@ impl MobilePevcapCaptureBuilder {
             detail,
         ))
     }
-}
 
-#[cfg(test)]
-impl MobilePevcapCaptureBuilder {
     fn update_capture_identity_metadata(
         &self,
         identity: cutout_core::PevcapResolvedIdentity,

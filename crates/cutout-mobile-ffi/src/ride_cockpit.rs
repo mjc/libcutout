@@ -183,9 +183,7 @@ pub fn mobile_project_ride_temperature(
 ///
 /// Ready boards can keep the last dismount reason until the next engagement.
 /// Leave the diagnostic stop reason intact. Motion overrides a parked state.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_ride_shows_footpad_stop(
+pub(crate) fn mobile_ride_shows_footpad_stop(
     operating_state: crate::RideOperatingState,
     speed_mm_per_s: Option<i32>,
 ) -> bool {
@@ -845,25 +843,23 @@ impl RideDatabaseHandle {
         device_identity: String,
         preferences: MobileRideDisplayPreferencesDto,
     ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
-        self.save_ride_display_settings(device_identity, preferences, None)
+        self.save_ride_display_settings(&device_identity, preferences, None)
     }
+}
 
+impl RideDatabaseHandle {
     /// Persists the complete Ride display edit for one device. An unchanged scene
     /// should be omitted so a separate scene edit cannot be overwritten.
     ///
     /// # Errors
     /// Returns a typed database error if the identity is invalid or the edit cannot commit.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI owns boundary strings and records"
-    )]
-    pub fn save_ride_display_settings(
+    pub(crate) fn save_ride_display_settings(
         &self,
-        device_identity: String,
+        device_identity: &str,
         preferences: MobileRideDisplayPreferencesDto,
         scene: Option<crate::MobileHorizonScenePreferencesDto>,
     ) -> Result<MobileRideDisplayPreferencesDto, MobileRideDatabaseError> {
-        let target = parse_ride_display_target(&device_identity)?;
+        let target = parse_ride_display_target(device_identity)?;
         self.inner
             .save_ride_display_settings(target, preferences.into(), scene.map(Into::into))
             .map(Into::into)

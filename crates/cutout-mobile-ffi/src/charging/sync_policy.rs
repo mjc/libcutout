@@ -673,9 +673,7 @@ pub fn mobile_charging_registration_admission(
 }
 
 /// Reconciles a lost registration claim against the latest persisted credential state.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_reconcile_lost_registration_claim(
+fn mobile_charging_reconcile_lost_registration_claim(
     persisted: MobileChargingSyncCredentialState,
 ) -> MobileChargingRegistrationResolution {
     match persisted {
@@ -699,9 +697,7 @@ pub fn mobile_charging_reconcile_lost_registration_claim(
 }
 
 /// Reconciles a failed registration attempt against the latest persisted credential state.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_reconcile_registration_failure(
+fn mobile_charging_reconcile_registration_failure(
     persisted: MobileChargingSyncCredentialState,
     error: MobileChargingError,
 ) -> MobileChargingRegistrationResolution {
@@ -727,9 +723,7 @@ pub fn mobile_charging_reconcile_registration_failure(
 }
 
 /// Maps a public-refresh admission to its terminal sync status.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_reconcile_public_refresh(
+fn mobile_charging_reconcile_public_refresh(
     persisted: MobileChargingSyncCredentialState,
 ) -> MobileChargingRegistrationResolution {
     match persisted {
@@ -749,9 +743,7 @@ pub fn mobile_charging_reconcile_public_refresh(
 }
 
 /// Adds one Rust sync result and selects the next run action.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_sync_observe_summary(
+fn mobile_charging_sync_observe_summary(
     state: MobileChargingSyncRunState,
     summary: MobileChargingSyncSummaryDto,
 ) -> MobileChargingSyncStep {
@@ -759,9 +751,7 @@ pub fn mobile_charging_sync_observe_summary(
 }
 
 /// Selects a bounded retry or terminal result while retaining progress.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_sync_observe_error(
+fn mobile_charging_sync_observe_error(
     state: MobileChargingSyncRunState,
     error: MobileChargingError,
 ) -> MobileChargingSyncStep {

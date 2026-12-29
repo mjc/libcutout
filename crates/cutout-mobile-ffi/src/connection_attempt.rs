@@ -509,13 +509,6 @@ pub fn aggregate_write_dispositions(
     cutout_core::PevcapWriteDisposition::aggregate(&chunks).into()
 }
 
-/// Milliseconds of silence before protocol detection evaluates its current evidence.
-#[uniffi::export]
-#[must_use]
-pub fn protocol_detection_response_timeout_ms() -> u64 {
-    cutout_core::DeviceIdentityState::PROBE_RESPONSE_TIMEOUT.as_milliseconds()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -993,10 +986,6 @@ mod tests {
         assert_eq!(
             aggregate_write_dispositions(vec![]),
             MobilePevcapWriteDispositionDto::Rejected
-        );
-        assert_eq!(
-            protocol_detection_response_timeout_ms(),
-            cutout_core::DeviceIdentityState::PROBE_RESPONSE_TIMEOUT.as_milliseconds()
         );
     }
 

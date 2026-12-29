@@ -1,10 +1,9 @@
 //! Shared, allocation-free checksum and CRC primitives for PEV wire protocols.
 
-use crc::{Algorithm, CRC_16_IBM_3740, CRC_16_MODBUS, CRC_16_XMODEM, Crc};
+use crc::{Algorithm, CRC_16_MODBUS, CRC_16_XMODEM, Crc};
 
 const XMODEM: Crc<u16> = Crc::<u16>::new(&CRC_16_XMODEM);
 const MODBUS: Crc<u16> = Crc::<u16>::new(&CRC_16_MODBUS);
-const CCITT_FALSE: Crc<u16> = Crc::<u16>::new(&CRC_16_IBM_3740);
 
 /// `FarDriver` CRC-16: reflected polynomial `0xA001` (`0x8005`), reflected shift-register init `0x7F3C`, xorout `0x0000`.
 ///
@@ -43,34 +42,14 @@ pub(crate) fn crc16_modbus(bytes: &[u8]) -> u16 {
 ///
 /// Used by Backfire, Zydtech, Daly BMS, ANT BMS, and Tenways TX frames.
 #[must_use]
-#[allow(dead_code)]
 pub(crate) fn crc16_modbus_le_bytes(bytes: &[u8]) -> [u8; 2] {
     crc16_modbus(bytes).to_le_bytes()
-}
-
-/// Computes CRC-16/MODBUS encoded big-endian (`[high, low]`) on the wire.
-///
-/// Used by Tenways RX frames and Tuya BLE inner payloads.
-#[must_use]
-#[allow(dead_code)]
-pub(crate) fn crc16_modbus_be_bytes(bytes: &[u8]) -> [u8; 2] {
-    crc16_modbus(bytes).to_be_bytes()
-}
-
-/// Computes CRC-16/CCITT-FALSE (poly `0x1021`, init `0xFFFF`, non-reflected, xorout `0x0000`).
-///
-/// Used by Specialized Turbo TCX2+ frames.
-#[must_use]
-#[allow(dead_code)]
-pub(crate) fn crc16_ccitt_false(bytes: &[u8]) -> u16 {
-    CCITT_FALSE.checksum(bytes)
 }
 
 /// Computes the `FarDriver` 16-bit CRC (reflected poly `0xA001`, init `0x7F3C`, xorout `0x0000`).
 ///
 /// Used by `FarDriver` 16-byte controller telemetry frames.
 #[must_use]
-#[allow(dead_code)]
 pub(crate) fn crc16_fardriver(bytes: &[u8]) -> u16 {
     FARDRIVER.checksum(bytes)
 }
@@ -87,7 +66,6 @@ pub fn crc32_ieee(bytes: &[u8]) -> u32 {
 ///
 /// Used by classic Xiaomi M365, Ninebot One, Ninebot ES/Max, and XBOT frames.
 #[must_use]
-#[allow(dead_code)]
 pub(crate) fn complemented_sum16(bytes: &[u8]) -> u16 {
     let sum = bytes
         .iter()
@@ -99,7 +77,6 @@ pub(crate) fn complemented_sum16(bytes: &[u8]) -> u16 {
 ///
 /// Used by JBD / Xiaoxiang / LLT standalone BMS frames.
 #[must_use]
-#[allow(dead_code)]
 pub(crate) fn twos_complement_sum16(bytes: &[u8]) -> u16 {
     let sum = bytes
         .iter()
@@ -111,7 +88,6 @@ pub(crate) fn twos_complement_sum16(bytes: &[u8]) -> u16 {
 ///
 /// Used by LENZOD, Greenway BMS, JK/Jikong BMS, `InMotion` V1, and NAVEE frames.
 #[must_use]
-#[allow(dead_code)]
 pub(crate) fn sum8(bytes: &[u8]) -> u8 {
     bytes.iter().fold(0_u8, |acc, &byte| acc.wrapping_add(byte))
 }
@@ -120,7 +96,6 @@ pub(crate) fn sum8(bytes: &[u8]) -> u8 {
 ///
 /// Used by `InMotion` V2 and Fiido frames.
 #[must_use]
-#[allow(dead_code)]
 pub(crate) fn xor8(bytes: &[u8]) -> u8 {
     bytes.iter().fold(0_u8, |acc, &byte| acc ^ byte)
 }
@@ -137,10 +112,6 @@ mod tests {
         assert_eq!(crc16_modbus(b""), 0xffff);
         assert_eq!(crc16_modbus(b"123456789"), 0x4b37);
         assert_eq!(crc16_modbus_le_bytes(b"123456789"), [0x37, 0x4b]);
-        assert_eq!(crc16_modbus_be_bytes(b"123456789"), [0x4b, 0x37]);
-
-        assert_eq!(crc16_ccitt_false(b""), 0xffff);
-        assert_eq!(crc16_ccitt_false(b"123456789"), 0x29b1);
 
         assert_eq!(crc32_ieee(b""), 0x0000_0000);
         assert_eq!(crc32_ieee(b"123456789"), 0xcbf4_3926);

@@ -420,33 +420,6 @@ impl MobileRideMapCore {
         }
         Ok(context)
     }
-    /// Queues an observation for its captured recording rather than a later current ride.
-    ///
-    /// # Errors
-    /// Returns stale ownership or the existing bounded storage admission failure.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI owns arguments at the native boundary"
-    )]
-    pub fn begin_record_music_event_for_recording(
-        &self,
-        expected: MobileRideMapRecordingTokenDto,
-        snapshot: crate::MobileMusicSnapshotDto,
-        kind: crate::MobileMusicRideEventKindDto,
-        monotonic_at_ms: u64,
-        wall_clock_at_ms: u64,
-        clock_uncertainty_ms: u64,
-    ) -> Result<Arc<crate::MobileRideMapMusicCommand>, MobileRideMapCoreErrorDto> {
-        let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        state.validate_music_recording(&expected)?;
-        state.queue_music_event(
-            snapshot,
-            kind,
-            monotonic_at_ms,
-            wall_clock_at_ms,
-            clock_uncertainty_ms,
-        )
-    }
     /// Consumes the exact classified transition once and queues it under captured ownership.
     ///
     /// # Errors
@@ -527,5 +500,28 @@ fn resolve_admitted_music_context(
                 generation: token.generation,
             },
         }),
+    }
+}
+
+#[cfg(test)]
+impl MobileRideMapCore {
+    pub(crate) fn begin_record_music_event_for_recording(
+        &self,
+        expected: &MobileRideMapRecordingTokenDto,
+        snapshot: crate::MobileMusicSnapshotDto,
+        kind: crate::MobileMusicRideEventKindDto,
+        monotonic_at_ms: u64,
+        wall_clock_at_ms: u64,
+        clock_uncertainty_ms: u64,
+    ) -> Result<Arc<crate::MobileRideMapMusicCommand>, MobileRideMapCoreErrorDto> {
+        let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        state.validate_music_recording(expected)?;
+        state.queue_music_event(
+            snapshot,
+            kind,
+            monotonic_at_ms,
+            wall_clock_at_ms,
+            clock_uncertainty_ms,
+        )
     }
 }

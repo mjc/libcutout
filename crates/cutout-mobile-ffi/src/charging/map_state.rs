@@ -254,27 +254,6 @@ pub struct MobileChargingMapSnapshotDto {
     pub disposed: bool,
 }
 
-/// Returns the shared viewport page size for charging-directory queries.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_map_page_size() -> u32 {
-    CHARGING_MAP_PAGE_SIZE
-}
-
-/// Returns the shared maximum retained charging-directory rows.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_map_result_limit() -> u32 {
-    CHARGING_MAP_RESULT_LIMIT
-}
-
-/// Returns the sentinel busy identifier used while creating a new spot.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_map_new_spot_id() -> String {
-    CHARGING_MAP_NEW_SPOT_ID.to_owned()
-}
-
 /// Maps an unexpected non-cancellation database failure to the shared fallback error.
 #[uniffi::export]
 #[must_use]
@@ -295,9 +274,7 @@ pub fn mobile_charging_error_kind(error: MobileChargingError) -> MobileChargingE
 }
 
 /// Reports whether a charging spot status belongs in map/list page membership.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_is_visible_status(status: MobileChargingStatusDto) -> bool {
+fn mobile_charging_is_visible_status(status: MobileChargingStatusDto) -> bool {
     persistence::ChargingStatus::from(status).visible()
 }
 
@@ -340,9 +317,7 @@ pub fn mobile_charging_effective_sync_status(
 }
 
 /// Reports whether a completed community sync round should refresh the local map cache.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_charging_sync_should_refresh_cache(
+fn mobile_charging_sync_should_refresh_cache(
     reported: MobileChargingCommunitySyncStatusDto,
     downloaded_count: u32,
 ) -> bool {
@@ -1521,30 +1496,6 @@ impl MobileChargingMapOwner {
         }
     }
 
-    /// Returns follow-up local refresh work for a completed sync round if its generation matches.
-    #[must_use]
-    pub fn finish_community_sync_round(
-        &self,
-        generation: u64,
-        result: MobileChargingCommunitySyncStatusDto,
-        downloaded_count: u32,
-    ) -> MobileChargingSyncStepPlanDto {
-        let state = self.lock_state();
-        if state.disposed || state.sync_generation != generation {
-            return MobileChargingSyncStepPlanDto {
-                should_refresh_cache: false,
-                should_load_blocked: false,
-            };
-        }
-        MobileChargingSyncStepPlanDto {
-            should_refresh_cache: mobile_charging_sync_should_refresh_cache(
-                result,
-                downloaded_count,
-            ),
-            should_load_blocked: true,
-        }
-    }
-
     /// Advances to the next queued sync round or releases the in-flight slot.
     #[must_use]
     pub fn next_community_sync_round(&self, generation: u64) -> Option<bool> {
@@ -1727,9 +1678,6 @@ mod tests {
 
     #[test]
     fn database_policy_constants_and_error_fallbacks_are_shared() {
-        assert_eq!(mobile_charging_map_page_size(), 100);
-        assert_eq!(mobile_charging_map_result_limit(), 500);
-        assert_eq!(mobile_charging_map_new_spot_id(), "__new_charging_spot__");
         assert_eq!(
             mobile_charging_fallback_error(MobileChargingDatabaseFailureStage::Open),
             MobileChargingError::Unavailable
@@ -2126,13 +2074,6 @@ mod tests {
         assert!(
             !owner.complete_blocked_operations_load(blocked_gen, vec![conflict("op", "a", 1)],)
         );
-        let step = owner.finish_community_sync_round(
-            sync_plan.generation,
-            MobileChargingCommunitySyncStatusDto::Synced,
-            2,
-        );
-        assert!(!step.should_refresh_cache);
-        assert!(!step.should_load_blocked);
         assert!(
             owner
                 .next_community_sync_round(sync_plan.generation)
@@ -2189,23 +2130,8 @@ mod tests {
         assert!(second.run_now);
         assert_ne!(second.generation, first.generation);
 
-        let stale_step = owner.finish_community_sync_round(
-            first.generation,
-            MobileChargingCommunitySyncStatusDto::Synced,
-            1,
-        );
-        assert!(!stale_step.should_refresh_cache);
-        assert!(!stale_step.should_load_blocked);
-
         let queued = owner.request_community_sync(true);
         assert!(!queued.run_now);
-        let step = owner.finish_community_sync_round(
-            second.generation,
-            MobileChargingCommunitySyncStatusDto::Synced,
-            2,
-        );
-        assert!(step.should_refresh_cache);
-        assert!(step.should_load_blocked);
         assert_eq!(
             owner.next_community_sync_round(second.generation),
             Some(true)

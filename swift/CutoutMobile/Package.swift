@@ -49,13 +49,6 @@ let package = Package(
             resources: [.process("Localizable.xcstrings")]
         ),
         .executableTarget(
-            name: "CutoutLiveActivityExtension",
-            dependencies: ["CutoutMobile"],
-            path: "Apps/CutoutLiveActivityExtension",
-            exclude: ["Info.plist"],
-            resources: [.process("Assets.xcassets")]
-        ),
-        .executableTarget(
             name: "CutoutMobileLiveValidator",
             dependencies: ["CutoutMobile"],
             path: "Tests/CutoutMobileLiveValidator"

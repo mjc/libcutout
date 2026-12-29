@@ -1,7 +1,6 @@
 package lol.cutout.ffitest
 
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Switch
 import android.widget.TextView
 import android.app.Activity
@@ -48,7 +47,7 @@ open class LightingPanelTest {
                 ))
                 activity.setContentView(panel)
                 val labels = CutoutUi(activity)
-                val summaries = descendants(panel).filterIsInstance<TextView>().map { it.text.toString() }.toSet()
+                val summaries = viewTree(panel).filterIsInstance<TextView>().map { it.text.toString() }.toSet()
                 check(summaries.contains(activity.getString(R.string.lighting_preset_solid_summary, 64)))
                 check(summaries.contains(activity.getString(R.string.lighting_preset_effect_summary,
                     mobileMelkLightingPatternCatalog().first { it.id.toInt() == 1 }.name, 91)))
@@ -203,11 +202,4 @@ open class LightingPanelTest {
             }
         } finally { client.stop(); instrumentation.runOnMainSync { activity.finish() } }
     }
-
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
-
-    private fun descendants(view: View): Sequence<View> = children(view)
 }

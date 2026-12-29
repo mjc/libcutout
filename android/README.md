@@ -6,7 +6,7 @@ is required. Generated bindings and native libraries remain ignored.
 
 ```sh
 devenv tasks run test:kotlin-bindings-smoke
-devenv tasks run build:android-app
+devenv tasks run build:android-tests
 CUTOUT_ANDROID_DEVICE=ADDRESS:5555 CUTOUT_ANDROID_SERIAL=PHONE_SERIAL devenv tasks run test:android-device
 CUTOUT_ANDROID_DEVICE=ADDRESS:5555 CUTOUT_ANDROID_SERIAL=PHONE_SERIAL devenv tasks run run:android-app
 ```
@@ -23,8 +23,7 @@ use `adb -s PHONE_SERIAL tcpip 5555`, then `adb connect ADDRESS:5555`, through t
 same devenv. Verify the network endpoint's hardware serial before installation.
 
 Keep one native build active. Reuse the existing Cargo/Gradle caches; the shared
-runner caps Cargo at one job and Gradle at two workers/1536 MiB. `build:android-app`
-is an alias for the existing APK build task, not a separate native pipeline.
+runner caps Cargo at one job and Gradle at two workers/1536 MiB.
 
 The app opens on Devices. Ride becomes available with a Rust connection attempt;
 Settings renders the shared ordinary-configuration catalog. The panels follow

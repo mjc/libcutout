@@ -417,7 +417,7 @@ impl HistoryOwnerState {
             include_short_rides: self.include_short_rides,
             selected_week: self.selected_week,
             has_active_filters: self.has_active_filters(),
-            search_debounce_ms: mobile_history_search_debounce_ms(self.search_text.clone()),
+            search_debounce_ms: mobile_history_search_debounce_ms(&self.search_text),
             error: self.error.clone(),
             route_error: self.route_error.clone(),
             detail_route_error: self.detail_route_error.clone(),
@@ -513,17 +513,11 @@ pub fn mobile_normalize_history_search_text(text: String) -> Option<String> {
 }
 
 /// Returns the Rust-owned debounce delay in milliseconds for `search_text`.
-#[uniffi::export]
-#[must_use]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "UniFFI passes String arguments by value"
-)]
-pub fn mobile_history_search_debounce_ms(search_text: String) -> u32 {
-    if mobile_normalize_history_search_text(search_text).is_some() {
-        SEARCH_DEBOUNCE_MS
-    } else {
+fn mobile_history_search_debounce_ms(search_text: &str) -> u32 {
+    if search_text.trim().is_empty() {
         0
+    } else {
+        SEARCH_DEBOUNCE_MS
     }
 }
 

@@ -88,13 +88,6 @@ final class CutoutAppUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, springboard.debugDescription)
     }
 
-    func attachScreenshot(of application: XCUIApplication, named name: String) {
-        let attachment = XCTAttachment(screenshot: application.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
     func assertConnectedSurface(
         for family: ConnectedDeviceFamily,
         requiredMetricLabel: String? = nil,
@@ -1413,10 +1406,7 @@ final class CutoutAppUITests: XCTestCase {
     }
 
     func navigationTab(_ id: String, title: String) -> XCUIElement {
-        let tab = app.tabBars.buttons["dashboard.nav.\(id)"]
-        if tab.exists { return tab }
-        let customTab = app.buttons["dashboard.nav.\(id)"]
-        return customTab.exists ? customTab : app.tabBars.buttons[title]
+        navigationTab(in: app, id: id, title: title)
     }
 
     func tapNavigationTab(_ id: String, title: String) {
@@ -1432,6 +1422,24 @@ final class CutoutAppUITests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
             row.tap()
         }
+    }
+}
+
+extension XCTestCase {
+    @MainActor
+    func navigationTab(in application: XCUIApplication, id: String, title: String) -> XCUIElement {
+        let tab = application.tabBars.buttons["dashboard.nav.\(id)"]
+        if tab.exists { return tab }
+        let customTab = application.buttons["dashboard.nav.\(id)"]
+        return customTab.exists ? customTab : application.tabBars.buttons[title]
+    }
+
+    @MainActor
+    func attachScreenshot(of application: XCUIApplication, named name: String, screenshot: XCUIScreenshot? = nil) {
+        let attachment = XCTAttachment(screenshot: screenshot ?? application.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
 

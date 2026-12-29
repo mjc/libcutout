@@ -371,9 +371,7 @@ pub fn mobile_live_activity_instrument(
 }
 
 /// Whether the persisted (or legacy absent) instrument supports balance headroom presentation.
-#[uniffi::export]
-#[must_use]
-pub fn mobile_live_activity_uses_balance_instruments(
+fn mobile_live_activity_uses_balance_instruments(
     instrument: Option<MobileLiveActivityInstrumentDto>,
     identity_source: MobileLiveActivityIdentitySourceDto,
 ) -> bool {

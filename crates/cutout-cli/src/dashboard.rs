@@ -1861,9 +1861,10 @@ impl fmt::Display for BmsCurrentSummary<'_> {
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 struct BmsPageSummary<'a>(&'a BatteryPagePayload);
 
+#[cfg(test)]
 impl fmt::Display for BmsPageSummary<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let page = self.0.page();
@@ -1880,9 +1881,10 @@ impl fmt::Display for BmsPageSummary<'_> {
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 struct LatestBmsTemperatureSummary(BatteryPagePayload);
 
+#[cfg(test)]
 impl fmt::Display for LatestBmsTemperatureSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let page = self.0.page();

@@ -14,7 +14,7 @@ import org.robolectric.annotation.GraphicsMode
 import uniffi.cutout_mobile_ffi.openRideDatabase
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = LocalTestApplication::class)
+@Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ShareRoutePrivacyContractTest {
     private fun withResetPrivacyRadiusDb(block: (File) -> Unit) {

@@ -18,7 +18,6 @@ authors = ["Scott Lamb <slamb@slamb.org>"]
 build = false
 include = [
     "src/**/*",
-    "benches",
     "Cargo.toml",
 ]
 autolib = false
@@ -56,16 +55,6 @@ h265 = []
 [lib]
 name = "retina"
 path = "src/lib.rs"
-
-[[bench]]
-name = "client"
-path = "benches/client.rs"
-harness = false
-
-[[bench]]
-name = "depacketize"
-path = "benches/depacketize.rs"
-harness = false
 
 [dependencies.base64]
 version = "0.23.1"

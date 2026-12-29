@@ -1,5 +1,7 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import lol.cutout.ffitest.fixtureLink
 import lol.cutout.ffitest.hasFootpadRidge
 import android.app.Activity
@@ -83,7 +85,7 @@ class NativeProductionSurfaceScreenshotTest {
             val initialReplay = productionReplayPresentation()
             val initialTelemetry = checkNotNull(initialReplay.telemetry)
             activity.render(initialReplay.copy(telemetry = stampTelemetry(initialTelemetry, nowTs())))
-            val navigation = descendants(activity.window.decorView).single {
+            val navigation = viewTree(activity.window.decorView).single {
                 it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.ride)
             }
             check(navigation.performClick())
@@ -192,7 +194,7 @@ class NativeProductionSurfaceScreenshotTest {
             check(metric("efficiency") == "18.4") { "Expected 18.4, rendered ${metric("efficiency")}" }
             check(metric("range") == "14" && metric("range.unit") == "mi")
             NativeSurfaceCapture.save(activity.window.decorView, "app-ride-onewheel", widthDp = 390, heightDp = 814)
-            val face = descendants(root).filterIsInstance<RideDashboardView>().single { it.isShown }
+            val face = viewTree(root).filterIsInstance<RideDashboardView>().single { it.isShown }
             check(face.height == (722 * density).toInt()) {
                 "Ride viewport height was ${face.height / density}dp with the reference navigation inset"
             }
@@ -265,7 +267,7 @@ class NativeProductionSurfaceScreenshotTest {
             )
             NativeSurfaceCapture.save(activity.window.decorView, "app-ride-charge", widthDp = 390, heightDp = 814)
 
-            val tune = descendants(activity.window.decorView).single {
+            val tune = viewTree(activity.window.decorView).single {
                 it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.configuration)
             }
             check(tune.performClick())
@@ -382,7 +384,7 @@ class NativeProductionSurfaceScreenshotTest {
             (activity.application as CutoutApplication).bluetooth.stopScan()
             val replay = productionReplayPresentation()
             activity.render(replay)
-            fun open(label: Int) = descendants(activity.window.decorView).single {
+            fun open(label: Int) = viewTree(activity.window.decorView).single {
                 it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(label)
             }.performClick()
             check(open(R.string.more))
@@ -436,7 +438,7 @@ class NativeProductionSurfaceScreenshotTest {
                             lol.cutout.CutoutUi(context).label("vesc.metric.pack_voltage") }.value
                         check(energy.endsWith(" V")) { "Standard Ride did not retain its pack-voltage detail" }
                         check(ride.findViewWithTag<View>("ride.horizon.more_readings") != null)
-                        check(!hasFootpadRidge(ride) && descendants(ride).none {
+                        check(!hasFootpadRidge(ride) && viewTree(ride).none {
                             it.tag == "euc.ride.headroom" || it.tag == "ride.metric.board_angle" ||
                             it.tag == "ride.accessible.metric.board_angle" || it.tag == "ride.accessible.metric.headroom" }) {
                             "A standard VESC host capture included balance-board instruments"
@@ -488,13 +490,6 @@ class NativeProductionSurfaceScreenshotTest {
     }
 
     private fun mode(dark: Boolean) = if (dark) "dark" else "light"
-
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is android.view.ViewGroup) {
-            for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
-        }
-    }
 
     private fun device(id: String, name: String, serviceUuid: String): NearbyPev {
         val candidate = mobileDiscoveryCandidateFromAdvertisement(

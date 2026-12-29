@@ -53,64 +53,44 @@ import Foundation
                 print("target=melk id=\(preferredPlatformIdentifier)")
             }
             session.start(preferredPlatformIdentifier: preferredPlatformIdentifier)
+            var announcedReady = false
             while !validationState.snapshot().finished {
-                while true {
-                    let snapshot = validationState.snapshot()
-                    guard !snapshot.ready, !snapshot.finished,
-                        Date().timeIntervalSince(startedAt) < timeout
-                    else { break }
-                    var retried = false
-                    for line in input.drain() {
-                        if handle(
-                            line,
-                            session: session,
-                            preferredPlatformIdentifier: preferredPlatformIdentifier,
-                            validationState: validationState
-                        ) {
-                            validationState.finish()
-                        }
-                        if validationState.consumeRetry() {
-                            retried = true
-                            break
-                        }
+                let snapshot = validationState.snapshot()
+                if !snapshot.ready {
+                    if Date().timeIntervalSince(startedAt) >= timeout {
+                        print(snapshot.failed ? "validation=failed" : "validation=timeout")
+                        session.stop()
+                        exit(EXIT_FAILURE)
                     }
-                    if retried {
-                        startedAt = Date()
-                        continue
+                } else if !announcedReady {
+                    if snapshot.failed {
+                        print("validation=failed")
+                        session.stop()
+                        exit(EXIT_FAILURE)
                     }
-                    RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
+                    print("ready: enter commands (help for list, retry to rediscover, quit to disconnect)")
+                    announcedReady = true
                 }
 
-                let discoveryResult = validationState.snapshot()
-                if discoveryResult.ready, !discoveryResult.failed {
-                    print("ready: enter commands (help for list, retry to rediscover, quit to disconnect)")
-                    var retried = false
-                    while !validationState.snapshot().finished {
-                        for line in input.drain() {
-                            if handle(
-                                line,
-                                session: session,
-                                preferredPlatformIdentifier: preferredPlatformIdentifier,
-                                validationState: validationState
-                            ) {
-                                validationState.finish()
-                            }
-                            if validationState.consumeRetry() {
-                                retried = true
-                                break
-                            }
-                        }
-                        if retried {
-                            startedAt = Date()
-                            break
-                        }
-                        RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
+                var retried = false
+                for line in input.drain() {
+                    if handle(
+                        line,
+                        session: session,
+                        preferredPlatformIdentifier: preferredPlatformIdentifier,
+                        validationState: validationState
+                    ) {
+                        validationState.finish()
                     }
-                } else {
-                    print(discoveryResult.failed ? "validation=failed" : "validation=timeout")
-                    session.stop()
-                    exit(EXIT_FAILURE)
+                    if validationState.consumeRetry() {
+                        startedAt = Date()
+                        announcedReady = false
+                        retried = true
+                        break
+                    }
                 }
+                if retried || validationState.snapshot().finished { continue }
+                RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
             }
             session.stop()
             if validationState.snapshot().failed { exit(EXIT_FAILURE) }

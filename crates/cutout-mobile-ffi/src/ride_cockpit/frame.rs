@@ -100,9 +100,8 @@ pub struct MobileRideWristWarningDto {
 }
 
 /// Prefer controller faults to stops, then fall back to the evaluated wrist margin.
-#[uniffi::export]
 #[must_use]
-pub fn mobile_ride_wrist_warning(
+pub(crate) fn mobile_ride_wrist_warning(
     vehicle_kind: MobileVehicleKindDto,
     warning: MobileVescRideWarningDto,
     stop: MobileVescRideStopReasonDto,

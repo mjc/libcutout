@@ -2,7 +2,6 @@ package lol.cutout.ffitest
 
 import android.content.Intent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.SeekBar
@@ -70,7 +69,7 @@ open class SettingsPanelTest {
                     submitAction = { _, id, _ -> submitted += id }) { _, _, _, _ -> }
                 activity.setContentView(panel)
                 panel.render(rustProjection)
-                val button = descendants(panel).firstOrNull {
+                val button = viewTree(panel).firstOrNull {
                     it is Button && it.tag == "settings.action.button.horn"
                 } as? Button ?: error("Rust action descriptor did not create a Tune action")
                 check(button.text.toString() == CutoutUi(activity).label("actions.horn.label")) {
@@ -88,7 +87,7 @@ open class SettingsPanelTest {
                 )
                 panel.render(rustProjection.copy(actions = listOf(busy)))
                 check(!button.isEnabled) { "Rust-busy action remained available" }
-                check(descendants(panel).filterIsInstance<TextView>().any {
+                check(viewTree(panel).filterIsInstance<TextView>().any {
                     it.text.toString() == CutoutUi(activity).label("controls.waiting")
                 }) { "Rust action progress status was not shown" }
 
@@ -98,7 +97,7 @@ open class SettingsPanelTest {
                 )
                 panel.render(rustProjection.copy(actions = listOf(refused)))
                 val refusalText = CutoutUi(activity).label("controls.refusal.stationary")
-                check(descendants(panel).filterIsInstance<TextView>().any { it.text.toString() == refusalText }) {
+                check(viewTree(panel).filterIsInstance<TextView>().any { it.text.toString() == refusalText }) {
                     "Rust action refusal was not shown to the rider"
                 }
             }
@@ -160,9 +159,9 @@ open class SettingsPanelTest {
                     transport = null,
                 ))
                 panel.render(currentReported)
-                val booleanRow = descendants(panel).firstOrNull { it.tag == booleanDescriptor.id }
+                val booleanRow = viewTree(panel).firstOrNull { it.tag == booleanDescriptor.id }
                     ?: error("Missing boolean row")
-                val reportedOn = descendants(booleanRow).firstOrNull { it is Button && it.tag == true } as? Button
+                val reportedOn = viewTree(booleanRow).firstOrNull { it is Button && it.tag == true } as? Button
                     ?: error("Missing reported boolean button")
                 val settingName = labels.label(booleanDescriptor.labelKey)
                 check(reportedOn.contentDescription.toString().contains(settingName))
@@ -177,7 +176,7 @@ open class SettingsPanelTest {
                     ) else it
                 })
                 panel.render(replayBooleanSnapshot)
-                val replayOn = descendants(booleanRow).firstOrNull { it is Button && it.tag == true } as? Button
+                val replayOn = viewTree(booleanRow).firstOrNull { it is Button && it.tag == true } as? Button
                     ?: error("Missing replay boolean button")
                 check(replayOn.contentDescription.toString().contains(labels.label("settings.value.replay"))) {
                     "Replay state was not distinguished from live wheel readback"
@@ -193,7 +192,7 @@ open class SettingsPanelTest {
                     ) else it
                 })
                 panel.render(requestedOffSnapshot)
-                val requestedOff = descendants(booleanRow).firstOrNull { it is Button && it.tag == false } as? Button
+                val requestedOff = viewTree(booleanRow).firstOrNull { it is Button && it.tag == false } as? Button
                     ?: error("Missing requested boolean button")
                 check(requestedOff.contentDescription.toString().contains(labels.label("controls.accessibility.requested"))) {
                     "Requested boolean selection was not announced"
@@ -249,9 +248,9 @@ open class SettingsPanelTest {
                 )) {
                     "Apply button does not identify the setting and draft value"
                 }
-                val numericRow = descendants(panel).firstOrNull { it.tag == numericDescriptor.id }
+                val numericRow = viewTree(panel).firstOrNull { it.tag == numericDescriptor.id }
                     ?: error("Missing numeric row")
-                val decrement = descendants(numericRow).filterIsInstance<TextView>()
+                val decrement = viewTree(numericRow).filterIsInstance<TextView>()
                     .firstOrNull { it.text.toString() == "−" }
                 val decrementLabel = activity.getString(R.string.setting_decrease, numericName, "")
                 check(decrement?.contentDescription.toString().startsWith(decrementLabel.substringBeforeLast(":"))) {
@@ -324,10 +323,10 @@ open class SettingsPanelTest {
                 activity.setContentView(panel)
                 panel.render(presentation)
                 val editor = tagged<EditText>(panel, "settings.editor.${descriptor.id}")
-                val row = descendants(panel).first { it.tag == descriptor.id }
-                val decrement = descendants(row).filterIsInstance<TextView>()
+                val row = viewTree(panel).first { it.tag == descriptor.id }
+                val decrement = viewTree(row).filterIsInstance<TextView>()
                     .first { it.text.toString() == "−" }
-                val increment = descendants(row).filterIsInstance<TextView>()
+                val increment = viewTree(row).filterIsInstance<TextView>()
                     .first { it.text.toString() == "+" }
 
                 editor.setText("1.1")
@@ -574,25 +573,12 @@ open class SettingsPanelTest {
         }
     }
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        if (view is ViewGroup) for (index in 0 until view.childCount) {
-            val child = view.getChildAt(index)
-            yield(child)
-            yieldAll(descendants(child))
-        }
-    }
-
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
-
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
-        children(root).filterIsInstance<T>().firstOrNull { it.tag == tag }
+        viewTree(root).filterIsInstance<T>().firstOrNull { it.tag == tag }
             ?: error("Missing ${T::class.java.simpleName} tagged $tag")
 
     private fun visibleText(root: View, text: String) =
-        children(root).any { it.isShown && it is android.widget.TextView && it.text.toString() == text }
+        viewTree(root).any { it.isShown && it is android.widget.TextView && it.text.toString() == text }
 
-    private fun isDescendant(root: View, target: View) = children(root).any { it === target }
+    private fun isDescendant(root: View, target: View) = viewTree(root).any { it === target }
 }

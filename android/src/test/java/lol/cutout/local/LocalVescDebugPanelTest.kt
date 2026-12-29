@@ -23,7 +23,7 @@ import uniffi.cutout_mobile_ffi.Voltage
 
 /** DTO-shaped UI fixture; protocol admission is covered independently by Rust replay tests. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-night-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-night-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalVescDebugPanelTest {
     @Test

@@ -447,33 +447,6 @@ pub(crate) fn readback_batch(
 
 #[uniffi::export]
 impl RideDatabaseHandle {
-    /// Replays retained input bytes without issuing any wheel commands.
-    /// Unknown research profiles return unavailable values after source validation.
-    ///
-    /// # Errors
-    /// Returns an invalid source, resource bound or storage failure.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI exports require owned strings"
-    )]
-    pub fn capture_research_readback(
-        &self,
-        source: MobileCaptureSubmissionSourceDto,
-        profile_id: String,
-        at_ms: u64,
-    ) -> Result<Vec<MobileCaptureResearchDecodedValueDto>, MobileCaptureResearchError> {
-        self.capture_research_readback_batch(
-            source,
-            vec![MobileCaptureResearchReadbackRequestDto { profile_id, at_ms }],
-        )
-        .map(|results| {
-            results
-                .into_iter()
-                .next()
-                .map_or_else(Vec::new, |result| result.values)
-        })
-    }
-
     /// Reads all displayed observation cutoffs in one retained transport scan.
     /// Unknown profiles keep their request position with unavailable values.
     ///

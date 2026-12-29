@@ -671,9 +671,11 @@ pub fn music_provider_profile(provider: MobileMusicProviderDto) -> MobileMusicPr
 }
 
 /// Restores the durable provider selection, preserving the Apple Music default.
-#[uniffi::export]
+///
+/// Kept Rust-only (not exported via UniFFI) for existing integration tests.
+#[doc(hidden)]
 #[must_use]
-#[allow(clippy::needless_pass_by_value)] // UniFFI owns strings at this boundary.
+#[allow(clippy::needless_pass_by_value)] // Keeps signature aligned with storage callers.
 pub fn music_provider_from_storage(value: Option<String>) -> MobileMusicProviderDto {
     application::provider_from_storage(value.as_deref()).into()
 }
@@ -1233,31 +1235,6 @@ impl MobileMusicProviderLifecycle {
     pub fn begin_music_observation(&self) -> Arc<crate::MobileMusicObservationRequest> {
         self.observation_queue()
             .admit_for_owner(&self.observation_owner)
-    }
-
-    /// Classifies within the ordered observation's authoritative ride context.
-    ///
-    /// # Errors
-    /// Returns malformed or full pending music input without advancing a rejected baseline.
-    pub fn observe_music_for_ride(
-        &self,
-        ride_id: Option<String>,
-        snapshot: MobileMusicSnapshotDto,
-        wall_clock_at_ms: u64,
-        clock_uncertainty_ms: u64,
-    ) -> Result<Option<MobileMusicObservationDecision>, MobileRideMapCoreErrorDto> {
-        let snapshot = CoreMusicSnapshot::try_from(snapshot)?;
-        self.inner
-            .observe_for_ride(ride_id, snapshot, wall_clock_at_ms, clock_uncertainty_ms)
-            .map(|decision| decision.as_ref().map(Self::project_observation))
-            .map_err(|error| match error {
-                application::ObserveRideError::PendingHistory => {
-                    MobileRideMapCoreErrorDto::PendingMusicHistory
-                }
-                application::ObserveRideError::HistoryFull => {
-                    MobileRideMapCoreErrorDto::MusicHistoryFull
-                }
-            })
     }
 
     /// Orders live player presentation independently of ride-history acceptance.

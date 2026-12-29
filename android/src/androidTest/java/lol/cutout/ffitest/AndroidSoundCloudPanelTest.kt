@@ -1,7 +1,6 @@
 package lol.cutout.ffitest
 
 import android.view.View
-import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import lol.cutout.AndroidSoundCloudPanel
@@ -40,7 +39,7 @@ open class AndroidSoundCloudPanelTest {
                     ),
                     elapsedSeconds = 91,
                 ))
-                val text = descendants(panel).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+                val text = viewTree(panel).filterIsInstance<TextView>().map { it.text.toString() }.toList()
                 check(text.contains("Riding Song") && text.contains("Artist Name"))
                 check(text.contains(context.getString(lol.cutout.R.string.music_soundcloud_elapsed, 1, 31)))
                 check(panel.findViewWithTag<View>("music.soundcloud.track-link")?.visibility == View.VISIBLE)
@@ -81,8 +80,4 @@ open class AndroidSoundCloudPanelTest {
 
     protected open fun capturePanel(panel: View) = Unit
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
-    }
 }

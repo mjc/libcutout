@@ -2,22 +2,6 @@ plugins {
     id("com.android.application") version "9.5.3"
 }
 
-val configuredDebugKeystore = providers.gradleProperty("cutout.android.debugKeystore")
-    .orElse(providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEYSTORE"))
-    .orNull
-    ?.trim()
-    ?.takeIf { it.isNotEmpty() }
-val resolvedDebugKeystore = when {
-    configuredDebugKeystore != null -> file(configuredDebugKeystore).also { candidate ->
-        require(candidate.isFile) {
-            "CUTOUT_ANDROID_DEBUG_KEYSTORE does not exist: ${candidate.path} " +
-                "(refusing to generate a throwaway debug keystore)"
-        }
-    }
-    else -> file("${System.getProperty("user.home")}/.config/secrets/android-debug.keystore")
-        .takeIf { it.isFile }
-}
-
 android {
     namespace = "lol.cutout.wear"
     val wearApi = providers.environmentVariable("CUTOUT_WEAR_OS_COMPILE_API").get()
@@ -27,23 +11,10 @@ android {
         }
     }
     buildToolsVersion = providers.environmentVariable("CUTOUT_ANDROID_BUILD_TOOLS").get()
-    signingConfigs {
-        getByName("debug") {
-            if (resolvedDebugKeystore != null) {
-                storeFile = resolvedDebugKeystore
-                storePassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_STORE_PASSWORD")
-                    .orElse("android").get()
-                keyAlias = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_ALIAS")
-                    .orElse("androiddebugkey").get()
-                keyPassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_PASSWORD")
-                    .orElse("android").get()
-            }
-        }
-    }
     defaultConfig {
         applicationId = "lol.cutout"
-        minSdk = 33
-        targetSdk = 37
+        minSdk = providers.environmentVariable("CUTOUT_ANDROID_MIN_API").get().toInt()
+        targetSdk = providers.environmentVariable("CUTOUT_ANDROID_API").get().toInt()
         versionCode = 1
         versionName = "1.0"
     }

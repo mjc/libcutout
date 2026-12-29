@@ -1,9 +1,10 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import android.app.Activity
 import android.os.SystemClock
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import java.time.Duration
@@ -426,10 +427,6 @@ class LocalPackPanelTest : PackPanelTest() {
         )
 
     private fun texts(root: View): List<String> =
-        descendants(root).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        viewTree(root).filterIsInstance<TextView>().map { it.text.toString() }.toList()
 
-    private fun descendants(root: View): Sequence<View> = sequence {
-        yield(root)
-        if (root is ViewGroup) for (i in 0 until root.childCount) yieldAll(descendants(root.getChildAt(i)))
-    }
 }

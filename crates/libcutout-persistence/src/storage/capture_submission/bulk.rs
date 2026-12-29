@@ -5,7 +5,7 @@ use super::{
     CaptureSubmissionError, CaptureSubmissionLocalPayloadState, CaptureSubmissionProgress,
     CaptureSubmissionSource, CaptureSubmissionStatus, CaptureSubmissionTransferError,
     CaptureSubmissionTransport, LiveCaptureId, LiveCaptureIntegrity, LiveCaptureState,
-    PevcapEncoding, RideDatabase, validate_live_capture_submission_provenance,
+    RideDatabase, validate_live_capture_submission_provenance,
 };
 use crate::CaptureArtifactId;
 use cutout_core::{
@@ -113,16 +113,6 @@ pub struct CaptureSubmissionBatchCandidate {
 enum PlannedSource {
     LiveCapture {
         id: LiveCaptureId,
-        #[allow(
-            dead_code,
-            reason = "retained for deferred capture preview reconciliation"
-        )]
-        digest: String,
-        #[allow(
-            dead_code,
-            reason = "retained for deferred capture preview reconciliation"
-        )]
-        bytes: u64,
         status_fingerprint: Option<String>,
         evidence_fingerprint: String,
     },
@@ -341,28 +331,6 @@ struct ReviewInventory {
     source_indices: HashMap<String, usize>,
     canonical_digests: HashMap<String, String>,
     managed_aliases: HashMap<String, Vec<ManagedFileLocator>>,
-    previews: Vec<DeferredPreview>,
-}
-
-struct DeferredLivePreview {
-    source_id: String,
-    id: LiveCaptureId,
-    entry: super::LiveCaptureHistoryEntry,
-    status: Option<CaptureSubmissionStatus>,
-    evidence: CaptureAttachments,
-}
-
-struct DeferredCanonicalPreview {
-    source_id: String,
-    capture: StoredPevcapCapture,
-    evidence: CaptureAttachments,
-    digest: String,
-}
-
-#[allow(dead_code, reason = "retained for deferred capture preview path")]
-enum DeferredPreview {
-    Live(Box<DeferredLivePreview>),
-    Canonical(Box<DeferredCanonicalPreview>),
 }
 
 struct ReviewNotify<'a> {
@@ -462,14 +430,6 @@ fn review(
         &mut dispatched,
         send,
     )?;
-    finish_previews(
-        database,
-        &mut inventory,
-        &notify,
-        &cancel,
-        &mut dispatched,
-        send,
-    );
     if !cancel.load(Ordering::Acquire) {
         collect_managed_files(
             database,
@@ -637,8 +597,6 @@ fn collect_live_history(
             );
             let source = PlannedSource::LiveCapture {
                 id: entry.id,
-                digest: String::new(),
-                bytes: entry.stored_bytes,
                 status_fingerprint: fingerprint,
                 evidence_fingerprint: evidence_fingerprint(&evidence),
             };
@@ -885,321 +843,6 @@ fn flush_committed(
     let plan = snapshot_plan(database, inventory, cancel);
     let _summary = send.send(database, &plan, &source_ids);
     dispatched.extend(source_ids);
-}
-
-fn has_unsent_eligible(inventory: &ReviewInventory, sent: &HashSet<String>) -> bool {
-    inventory.candidates.iter().any(|candidate| {
-        candidate.eligibility == CaptureSubmissionBatchEligibility::Eligible
-            && !sent.contains(&candidate.source_artifact_id)
-    })
-}
-
-fn unsent_eligible_count(inventory: &ReviewInventory, sent: &HashSet<String>) -> usize {
-    inventory
-        .candidates
-        .iter()
-        .filter(|candidate| {
-            candidate.eligibility == CaptureSubmissionBatchEligibility::Eligible
-                && !sent.contains(&candidate.source_artifact_id)
-        })
-        .count()
-}
-
-enum PreviewBody {
-    Ready(ReviewedPayload),
-    /// Send all became ready, or Stop was requested, before this payload read finished.
-    Paused,
-}
-
-enum PreviewControl {
-    Leave,
-    Retry { made_progress: bool },
-    Done,
-}
-
-fn finish_previews(
-    database: &RideDatabase,
-    inventory: &mut ReviewInventory,
-    notify: &ReviewNotify<'_>,
-    cancel: &Arc<AtomicBool>,
-    dispatched: &mut HashSet<String>,
-    send: &mut dyn CommittedReviewSend,
-) {
-    let jobs = std::mem::take(&mut inventory.previews);
-    'jobs: for job in jobs {
-        let mut accept_pause = true;
-        loop {
-            if notify.cancel.load(Ordering::Acquire) {
-                break 'jobs;
-            }
-            // Captures already accepted start uploading before the next payload read.
-            flush_committed(database, inventory, cancel, dispatched, send);
-            if notify.cancel.load(Ordering::Acquire) {
-                break 'jobs;
-            }
-            let control = match &job {
-                DeferredPreview::Live(job) => preview_live_job(
-                    database,
-                    inventory,
-                    notify,
-                    cancel,
-                    dispatched,
-                    send,
-                    accept_pause,
-                    job,
-                ),
-                DeferredPreview::Canonical(job) => preview_canonical_job(
-                    database,
-                    inventory,
-                    notify,
-                    cancel,
-                    dispatched,
-                    send,
-                    accept_pause,
-                    job,
-                ),
-            };
-            match control {
-                PreviewControl::Leave => break 'jobs,
-                PreviewControl::Retry { made_progress } => {
-                    if !made_progress {
-                        accept_pause = false;
-                    }
-                    if notify.cancel.load(Ordering::Acquire) {
-                        break 'jobs;
-                    }
-                }
-                PreviewControl::Done => {
-                    flush_committed(database, inventory, cancel, dispatched, send);
-                    break;
-                }
-            }
-        }
-    }
-}
-
-fn pause_current_preview(
-    notify: &ReviewNotify<'_>,
-    inventory: &ReviewInventory,
-    dispatched: &HashSet<String>,
-    send: &mut dyn CommittedReviewSend,
-    accept_pause: bool,
-) -> bool {
-    notify.cancel.load(Ordering::Acquire)
-        || (accept_pause && has_unsent_eligible(inventory, dispatched) && send.yield_preview())
-}
-
-fn note_paused_read(
-    database: &RideDatabase,
-    inventory: &ReviewInventory,
-    cancel: &Arc<AtomicBool>,
-    dispatched: &mut HashSet<String>,
-    send: &mut dyn CommittedReviewSend,
-) -> PreviewControl {
-    if cancel.load(Ordering::Acquire) {
-        return PreviewControl::Leave;
-    }
-    let before = unsent_eligible_count(inventory, dispatched);
-    flush_committed(database, inventory, cancel, dispatched, send);
-    if cancel.load(Ordering::Acquire) {
-        return PreviewControl::Leave;
-    }
-    PreviewControl::Retry {
-        made_progress: unsent_eligible_count(inventory, dispatched) < before,
-    }
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "preview step threads review state, cancellation, and streaming sender"
-)]
-fn preview_live_job(
-    database: &RideDatabase,
-    inventory: &mut ReviewInventory,
-    notify: &ReviewNotify<'_>,
-    cancel: &Arc<AtomicBool>,
-    dispatched: &mut HashSet<String>,
-    send: &mut dyn CommittedReviewSend,
-    accept_pause: bool,
-    job: &DeferredLivePreview,
-) -> PreviewControl {
-    let read = wait_for_queue(notify.cancel, || {
-        read_live_preview(database, job.id, &job.evidence, &mut || {
-            pause_current_preview(notify, inventory, dispatched, send, accept_pause)
-        })
-    });
-    match read {
-        Ok(None) => PreviewControl::Leave,
-        Ok(Some(PreviewBody::Paused)) => {
-            note_paused_read(database, inventory, cancel, dispatched, send)
-        }
-        Ok(Some(PreviewBody::Ready(summary))) => {
-            apply_live_preview(
-                inventory,
-                notify,
-                job.source_id.clone(),
-                &job.entry,
-                job.status.clone(),
-                &job.evidence,
-                Ok(summary),
-            );
-            PreviewControl::Done
-        }
-        Err(error) => {
-            apply_live_preview(
-                inventory,
-                notify,
-                job.source_id.clone(),
-                &job.entry,
-                job.status.clone(),
-                &job.evidence,
-                Err(map_preview_error(&error)),
-            );
-            PreviewControl::Done
-        }
-    }
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "preview step threads review state, cancellation, and streaming sender"
-)]
-fn preview_canonical_job(
-    database: &RideDatabase,
-    inventory: &mut ReviewInventory,
-    notify: &ReviewNotify<'_>,
-    cancel: &Arc<AtomicBool>,
-    dispatched: &mut HashSet<String>,
-    send: &mut dyn CommittedReviewSend,
-    accept_pause: bool,
-    job: &DeferredCanonicalPreview,
-) -> PreviewControl {
-    let read = wait_for_queue(notify.cancel, || {
-        read_canonical_preview(
-            database,
-            &job.digest,
-            job.capture.artifact_size,
-            job.capture.encoding,
-            &job.evidence,
-            &mut || pause_current_preview(notify, inventory, dispatched, send, accept_pause),
-        )
-    });
-    match read {
-        Ok(None) => PreviewControl::Leave,
-        Ok(Some(PreviewBody::Paused)) => {
-            note_paused_read(database, inventory, cancel, dispatched, send)
-        }
-        Ok(Some(PreviewBody::Ready(summary))) => {
-            let preview = if summary.summary.bytes != job.capture.artifact_size
-                || summary.summary.sha256 != job.digest
-            {
-                Err(CaptureSubmissionBatchEligibility::Corrupt)
-            } else {
-                Ok(summary)
-            };
-            apply_imported_preview(
-                inventory,
-                notify,
-                job.source_id.clone(),
-                &job.capture,
-                &job.evidence,
-                preview,
-            );
-            PreviewControl::Done
-        }
-        Err(error) => {
-            apply_imported_preview(
-                inventory,
-                notify,
-                job.source_id.clone(),
-                &job.capture,
-                &job.evidence,
-                Err(map_preview_error(&error)),
-            );
-            PreviewControl::Done
-        }
-    }
-}
-
-fn apply_live_preview(
-    inventory: &mut ReviewInventory,
-    notify: &ReviewNotify<'_>,
-    source_id: String,
-    entry: &super::LiveCaptureHistoryEntry,
-    status: Option<CaptureSubmissionStatus>,
-    evidence: &CaptureAttachments,
-    preview: Result<ReviewedPayload, CaptureSubmissionBatchEligibility>,
-) {
-    let Some(index) = inventory.source_indices.get(&source_id).copied() else {
-        return;
-    };
-    let (summary, failure) = match preview {
-        Ok(summary) => (Some(summary), None),
-        Err(failure) => (None, Some(failure)),
-    };
-    let mut candidate = candidate_for_live(
-        source_id.clone(),
-        entry,
-        status,
-        evidence,
-        summary.as_ref(),
-        failure,
-    );
-    candidate.alias_count = inventory.candidates[index].alias_count;
-    if let Some(digest) = candidate.source_sha256.clone() {
-        inventory
-            .canonical_digests
-            .insert(digest.clone(), source_id.clone());
-        let updated = match inventory.sources.get(&source_id) {
-            Some(PlannedSource::LiveCapture {
-                id,
-                status_fingerprint,
-                evidence_fingerprint,
-                ..
-            }) => Some(PlannedSource::LiveCapture {
-                id: *id,
-                digest,
-                bytes: candidate.source_bytes,
-                status_fingerprint: status_fingerprint.clone(),
-                evidence_fingerprint: evidence_fingerprint.clone(),
-            }),
-            _ => None,
-        };
-        if let Some(updated) = updated {
-            inventory.sources.insert(source_id, updated);
-        }
-    }
-    inventory.candidates[index] = candidate;
-    publish(&inventory.candidates[index], notify);
-}
-
-fn apply_imported_preview(
-    inventory: &mut ReviewInventory,
-    notify: &ReviewNotify<'_>,
-    source_id: String,
-    capture: &StoredPevcapCapture,
-    evidence: &CaptureAttachments,
-    preview: Result<ReviewedPayload, CaptureSubmissionBatchEligibility>,
-) {
-    let Some(index) = inventory.source_indices.get(&source_id).copied() else {
-        return;
-    };
-    let status = capture.submission.status.clone();
-    let (summary, failure) = match preview {
-        Ok(summary) => (Some(summary), None),
-        Err(failure) => (None, Some(failure)),
-    };
-    let mut candidate = candidate_for_imported(
-        source_id,
-        capture,
-        status,
-        evidence,
-        summary.as_ref(),
-        failure,
-    );
-    candidate.alias_count = inventory.candidates[index].alias_count;
-    inventory.candidates[index] = candidate;
-    publish(&inventory.candidates[index], notify);
 }
 
 fn collect_managed_files(
@@ -1733,86 +1376,6 @@ fn map_preview_error(error: &CaptureSubmissionError) -> CaptureSubmissionBatchEl
         | CaptureSubmissionError::InvalidState
         | CaptureSubmissionError::Storage(_) => CaptureSubmissionBatchEligibility::Unavailable,
     }
-}
-
-fn read_live_preview(
-    database: &RideDatabase,
-    id: LiveCaptureId,
-    evidence: &CaptureAttachments,
-    should_pause: &mut dyn FnMut() -> bool,
-) -> Result<PreviewBody, CaptureSubmissionError> {
-    let directory = tempfile::tempdir().map_err(super::StorageError::from)?;
-    let path = directory.path().join("review.jsonl");
-    let exported = database
-        .export_live_capture_pausing(id, &path, should_pause)
-        .map_err(|_| CaptureSubmissionError::NotFound)?;
-    let Some(_) = exported else {
-        return Ok(PreviewBody::Paused);
-    };
-    if should_pause() {
-        return Ok(PreviewBody::Paused);
-    }
-    Ok(PreviewBody::Ready(inspect_payload(
-        &path,
-        CoreEncoding::Jsonl,
-        evidence,
-    )?))
-}
-
-fn read_canonical_preview(
-    database: &RideDatabase,
-    digest: &str,
-    expected_bytes: u64,
-    encoding: PevcapEncoding,
-    evidence: &CaptureAttachments,
-    should_pause: &mut dyn FnMut() -> bool,
-) -> Result<PreviewBody, CaptureSubmissionError> {
-    let directory = tempfile::tempdir().map_err(super::StorageError::from)?;
-    let path = directory.path().join("review.pevcap");
-    let exported = database.export_pevcap_capture_pausing(digest, &path, should_pause)?;
-    let Some(_) = exported else {
-        return Ok(PreviewBody::Paused);
-    };
-    if should_pause() {
-        return Ok(PreviewBody::Paused);
-    }
-    let reviewed = inspect_payload(&path, encoding, evidence)?;
-    if reviewed.summary.bytes != expected_bytes || reviewed.summary.sha256 != digest {
-        return Err(CaptureSubmissionError::InvalidCapture);
-    }
-    Ok(PreviewBody::Ready(reviewed))
-}
-
-#[allow(dead_code, reason = "retained for deferred capture preview path")]
-fn preview_live_capture(
-    database: &RideDatabase,
-    id: LiveCaptureId,
-    evidence: &CaptureAttachments,
-) -> Result<ReviewedPayload, CaptureSubmissionError> {
-    let directory = tempfile::tempdir().map_err(super::StorageError::from)?;
-    let path = directory.path().join("review.jsonl");
-    database
-        .export_live_capture(id, &path)
-        .map_err(|_| CaptureSubmissionError::NotFound)?;
-    inspect_payload(&path, CoreEncoding::Jsonl, evidence)
-}
-
-#[allow(dead_code, reason = "retained for deferred capture preview path")]
-fn preview_canonical_capture(
-    database: &RideDatabase,
-    digest: &str,
-    expected_bytes: u64,
-    encoding: PevcapEncoding,
-    evidence: &CaptureAttachments,
-) -> Result<ReviewedPayload, CaptureSubmissionError> {
-    let directory = tempfile::tempdir().map_err(super::StorageError::from)?;
-    let path = directory.path().join("review.pevcap");
-    database.export_pevcap_capture(digest, &path)?;
-    let reviewed = inspect_payload(&path, encoding, evidence)?;
-    if reviewed.summary.bytes != expected_bytes || reviewed.summary.sha256 != digest {
-        return Err(CaptureSubmissionError::InvalidCapture);
-    }
-    Ok(reviewed)
 }
 
 #[derive(Clone, Debug)]

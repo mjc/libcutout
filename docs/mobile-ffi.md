@@ -267,14 +267,15 @@ incremental `test` action; `build:ios-ui-tests` uses `build-for-testing`.
 There is deliberately no `test-without-building` shortcut that can reuse an
 app from an older source revision.
 
-The Kotlin smoke remains a generation test because Kotlin does not consume the
-Swift XCFramework:
+The Kotlin smoke remains a Gradle-backed generation test because Kotlin does
+not consume the Swift XCFramework:
 
 ```console
 devenv tasks run test:kotlin-bindings-smoke
 ```
 
-The task uses the JNA jar pinned by the devenv environment.
+The task runs through Gradle using the JNA version pinned by the devenv
+environment.
 
 ### Kotlin session usage
 
@@ -324,7 +325,7 @@ permissions, GATT queues and transport receipt delivery for LIBCU-34.
 ### Android app and physical tests
 
 The production Gradle project is `android/`, application ID `lol.cutout`, for
-Android 13/API33 or newer (physical ARM64, headless x86_64 emulator). It reuses the original test project's SDK,
+Android 13/API33 or newer (physical ARM64). It reuses the original test project's SDK,
 generator, native staging and Gradle cache. Its native launcher provides Devices,
 Ride and descriptor-driven Configuration. `PevSession` consumes the shared Rust
 owner; `AndroidBleClient` supplies permission-aware scanning, GATT inventory,
@@ -406,8 +407,7 @@ SDK licenses for this composition. Its `CUTOUT_ANDROID_API`,
 `devenv.lock` owns the JDK, Gradle, Kotlin host compiler and SDK package pin.
 Android Gradle and Kotlin plugins are pinned in the Android build file. The
 JNA Android AAR supplies its native dispatcher. Default builds package only
-`arm64-v8a`; explicit emulator builds package only `x86_64`. Linux x86_64 devenv
-also provisions the API 35 Google APIs emulator image and emulator binary.
+`arm64-v8a`.
 
 The local runner serializes its own invocations, uses one Cargo compiler job and at
 most two Gradle workers, runs Kotlin compilation within the capped Gradle JVM,
@@ -591,7 +591,7 @@ offline simulator/UI evidence: this is the proof that the phone reached the
 camera network, not proof that the Mac was connected to it.
 
 The deployment task builds, verifies, and installs on a connected device
-using the `ios-device-deploy` SecretSpec scope. A normal deployment does not
+using the `ios-signing` SecretSpec scope. A normal deployment does not
 launch the app, so install and launch remain separate checks; installation can
 complete while the phone is locked. Configure the task's
 `CUTOUT_IOS_DEVELOPMENT_TEAM` and `CUTOUT_SPOTIFY_CLIENT_ID` in the OS keychain
@@ -599,7 +599,7 @@ with `devenv shell -- secretspec set --profile development NAME --provider keyri
 (`NAME` is one variable at a time); certificates and
 provisioning profiles remain managed by Xcode. `CUTOUT_IOS_APP_BUNDLE_ID` is
 forwarded when set. To explicitly launch after installation, use
-`secretspec run --scope ios-device-deploy --profile development -- cargo cutout ios deploy --launch`;
+`secretspec run --scope ios-signing --profile development -- cargo cutout ios deploy --launch`;
 an accepted launch command does not establish visible UI while the phone is
 locked. For custom launch arguments, pass them
 after `--launch --`; for example, append `-- --launch-smoke` to
@@ -614,18 +614,7 @@ The live connection tasks run the opt-in macOS CoreBluetooth validators. Set
 `CUTOUT_MELK_VALIDATION_TIMEOUT` or `CUTOUT_MELK_PLATFORM_IDENTIFIER` for the
 MELK validator timeout or remembered peripheral identity.
 
-Pull the newest capture files from a connected iPhone with:
-
-```console
-devenv shell -- cargo cutout ios captures
-```
-
-This shares device discovery with deployment. `CUTOUT_IOS_DEVICE_UDID` selects
-a device, `CUTOUT_IOS_APP_BUNDLE_ID` selects the app, and
-`CUTOUT_IOS_CAPTURE_DESTINATION` overrides `target/ios-captures`.
-`CUTOUT_IOS_CAPTURE_LIMIT` is a positive file count, defaulting to five.
-
-The deployment and ad-hoc export tasks select the `development` profile and
+The deployment and export tasks select the `development` profile and
 provide an audit reason automatically:
 
 ```console
@@ -634,7 +623,7 @@ devenv tasks run export:ios-ad-hoc-ipa
 ```
 
 The profile also accepts optional App Store Connect API key values for device
-deployment, physical iOS UI tests, and ad-hoc export:
+deployment, physical iOS UI tests, and exports:
 `CUTOUT_APPSTORE_AUTH_KEY_PATH`, `CUTOUT_APPSTORE_AUTH_KEY_ID`, and
 `CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID`. Store private key material with the same
 profile and keyring options. For `CUTOUT_APPSTORE_AUTH_KEY_PATH`, store the
@@ -646,52 +635,13 @@ session. SecretSpec does not commit the material.
 
 `devenv tasks run export:ios-ad-hoc-ipa` and
 `devenv tasks run export:ios-app-store-connect-ipa` run
-`cargo cutout xcodebuild -- ... archive` and `/usr/bin/xcrun xcodebuild -exportArchive`
-under the `ios-ad-hoc-export` SecretSpec scope, writing a temporary
-`ExportOptions.plist` for `release-testing` (`target/xcode-ad-hoc`) or
-`app-store-connect` (`target/xcode-app-store`). Failed builds stop the workflow
-without deleting existing app products or archives.
+`cargo cutout ios export --method ad-hoc|app-store` under the `ios-signing`
+SecretSpec scope, invoking `cargo cutout xcodebuild -- ... archive` and
+`/usr/bin/xcrun xcodebuild -exportArchive` with a temporary `ExportOptions.plist`
+for `release-testing` (`target/xcode-ad-hoc`) or `app-store-connect`
+(`target/xcode-app-store`). Failed builds stop the workflow without deleting
+existing app products or archives.
 
 Xcode beta may still emit App Intents metadata warnings even though the app has
 no App Intents dependency. Those warnings come from Xcode's build pipeline and
 must not be hidden by filtering stderr.
-
-### Headless Linux Android acceptance
-
-On an x86_64 Linux host with readable/writable `/dev/kvm`, run the production
-app and JNI instrumentation in a project-owned API 35 Google APIs emulator:
-
-```console
-devenv tasks run test:android-emulator
-```
-
-The Linux devenv provisions the emulator and system image. The runner builds
-`x86_64-linux-android`, packages only the matching `x86_64` JNI libraries, and
-creates its AVD under ignored `target/android-tests/avd`. It uses KVM, two guest
-cores, 2 GiB RAM, software rendering, no window/audio/cameras and no snapshots.
-It does not use the desktop display or gaming session. It owns the emulator
-process handle, validates its explicit adb serial, AVD name, API and ABI before
-installation, and stops that process in a `finally` block, including on failure.
-The physical-device modes retain their ARM64/non-emulator guards.
-
-The default emulator selection runs `MobileFfiTest` and `ProductionAppTest`:
-real Kotlin/JNA/Rust calls, public capture replay, stale callbacks, SQLite
-reopen, production launch/navigation and Ride rendering. It then launches the
-production activity and retains its rendered screenshot. This establishes
-emulator/JNI acceptance, not physical Bluetooth, camera or whole-app parity.
-`test:android-ui` remains the separate ARM64 macOS Robolectric entrypoint.
-
-The default `build` mode produces the physical ARM64 APKs. Pass `--abi x86_64`
-to build emulator APKs without replacing or validating the ARM64 artifacts.
-
-Unset physical target selectors when using emulator mode. `--test-class` can
-select a specific instrumentation class or comma-separated list. Each run
-retains strict instrumentation results, raw logs, JUnit and a screenshot when
-capture is available. A crash, incomplete run, skipped result or zero-test run
-fails. Inspect the retained log before retrying.
-
-The emulator command follows the pinned tool help and the Android
-[command-line](https://developer.android.com/studio/run/emulator-commandline)
-and [acceleration](https://developer.android.com/studio/run/emulator-acceleration)
-contracts. Newer tooling may expose other launch interfaces; the runner uses
-the executable declared by this checkout.

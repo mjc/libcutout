@@ -22,8 +22,7 @@ stay in the iOS adapter.
    under Users Management before authorizing it.
 3. Store `CUTOUT_SPOTIFY_CLIENT_ID` in the Devenv SecretSpec development
    profile's OS keyring. The physical UI test runner and device deployment
-   resolve it with the `ios-device-deploy` scope; ad-hoc export uses its own
-   signing scope. The shared Xcode build helpers pass it as the
+   resolve it with the `ios-signing` scope. The shared Xcode build helpers pass it as the
    `SPOTIFY_CLIENT_ID` build setting, which is substituted into `Info.plist`
    at build time and is never committed. Physical builds fail instead of
    silently producing a Spotify-disabled app when it is missing. Local Mac

@@ -23,7 +23,7 @@ import uniffi.cutout_mobile_ffi.mobileDefaultAutoConnectEnabled
 import uniffi.cutout_mobile_ffi.openRideDatabase
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = LocalTestApplication::class)
+@Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AutoConnectContractTest {
     private fun withResetAutoConnectDb(block: (File) -> Unit) {

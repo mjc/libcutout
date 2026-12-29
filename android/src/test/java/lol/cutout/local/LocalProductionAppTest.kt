@@ -1,10 +1,10 @@
 package lol.cutout.local
 
 import lol.cutout.ffitest.fixtureLink
+import lol.cutout.ffitest.viewTree
 import android.app.Activity
 import android.content.Intent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Switch
@@ -37,62 +37,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalProductionAppTest : ProductionAppTest() {
-    @Test
-    override fun launcherOpensDevicePickerAndGeneralSetupWithoutAConnectedPev() {
-        val context = ApplicationProvider.getApplicationContext<CutoutApplication>()
-        val host = Robolectric.buildActivity(MainActivity::class.java).setup().visible()
-        try {
-            val activity = host.get()
-            val decor = activity.window.decorView
-            assertTrue(visibleText(activity, activity.getString(R.string.picker_title)))
-            listOf(R.string.devices, R.string.map, R.string.more).forEach { tab ->
-                assertNotNull(decor.findViewWithTag<View>("navigation.$tab"))
-            }
-            assertNull(decor.findViewWithTag<View>("navigation.${R.string.ride}"))
-            assertNull(decor.findViewWithTag<View>("navigation.${R.string.configuration}"))
-            assertNotNull(decor.findViewWithTag<View>("picker_auto_connect"))
-            assertNotNull(decor.findViewWithTag<View>("picker_record_on_connect"))
-            assertNull(decor.findViewWithTag<View>("picker_setup"))
-
-            clickDescription(activity, activity.getString(R.string.more))
-            shadowOf(activity.mainLooper).idle()
-            assertNotNull(decor.findViewWithTag<View>("more.search"))
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
-            assertNull(decor.findViewWithTag<View>("more.on_this_phone").findViewWithTag<View>("settings_record_on_connect"))
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.lighting")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.camera")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.watches")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.garage")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.music")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.captures")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.permissions")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.account")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.privacy_support")).isShown)
-
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).performClick())
-            shadowOf(activity.mainLooper).idle()
-            assertTrue(checkNotNull(decor.findViewWithTag<Switch>("phone.preferences.record_on_connect")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("phone.preferences.alarms")).isShown)
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("phone.preferences.ride_display")).isShown)
-            assertTrue(children(decor).first { it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back) }.performClick())
-            shadowOf(activity.mainLooper).idle()
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.on_this_phone")).isShown)
-
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.permissions")).performClick())
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("permissions.screen")).isShown)
-            assertTrue(children(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("more.permissions")).isShown)
-
-            assertTrue(checkNotNull(decor.findViewWithTag<View>("navigation.${R.string.devices}")).performClick())
-            assertTrue(visibleText(activity, activity.getString(R.string.picker_title)))
-        } finally {
-            host.pause().stop().destroy()
-        }
-    }
-
     @Test
     fun unverifiedConnectionStatesKeepDevicesTabAndVerifiedOpensRide() {
         val context = ApplicationProvider.getApplicationContext<CutoutApplication>()
@@ -194,7 +141,7 @@ class LocalProductionAppTest : ProductionAppTest() {
             search.setText("pcap")
             search.requestFocus()
             assertTrue(checkNotNull(decor.findViewWithTag<View>("more.captures")).performClick())
-            assertTrue(children(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
+            assertTrue(viewTree(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
 
             shadowOf(activity.mainLooper).idle()
             assertTrue(search.hasFocus())
@@ -265,7 +212,7 @@ class LocalProductionAppTest : ProductionAppTest() {
             assertNotNull("Expected Ride Detail to open directly from Last saved ride", detailBack)
             assertTrue(detailBack!!.isShown)
 
-            assertTrue(children(decor).none { it.tag == "nested.back" && it.isShown })
+            assertTrue(viewTree(decor).none { it.tag == "nested.back" && it.isShown })
             val backField = MainActivity::class.java.getDeclaredMethod("navigateBack").apply {
                 isAccessible = true
             }
@@ -325,18 +272,13 @@ class LocalProductionAppTest : ProductionAppTest() {
         return checkNotNull(outcome).getOrThrow()
     }
 
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
-
     private fun clickDescription(activity: Activity, text: String) {
-        val target = children(activity.window.decorView).single {
+        val target = viewTree(activity.window.decorView).single {
             it.isShown && it.isClickable && it.contentDescription?.toString() == text
         }
         assertTrue(target.performClick())
     }
 
     private fun visibleText(activity: Activity, text: String): Boolean =
-        children(activity.window.decorView).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == text }
+        viewTree(activity.window.decorView).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == text }
 }

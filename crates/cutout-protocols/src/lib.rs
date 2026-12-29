@@ -159,8 +159,6 @@ mod request_encoder;
 mod session;
 pub use device_actions::*;
 pub use device_settings::*;
-mod simulator;
-pub use simulator::{AeroSettingsReadback, AeroSettingsSimulator, AeroSimulatorWrite};
 mod util;
 mod vesc_codec;
 mod veteran_bms;
@@ -189,8 +187,6 @@ pub use request_encoder::{
     RequestDisposition, VescCanTarget, VescRequestEncoder, VeteranCommandMode,
     VeteranCommandModeDetector, begode_identification_probes,
 };
-#[cfg(feature = "dangerous-controls")]
-pub use session::DangerousControlSession;
 pub use session::{
     BegodeFalconModel, BegodeNotificationDecoder, BenignControlOperation, BenignControlSession,
     DangerousActuationOperation, NoopNotificationDecoder, NosfetAeroModel, NotificationBufferState,

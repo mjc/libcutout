@@ -83,7 +83,7 @@ open class PhoneAlarmPanelTest {
                 check(find<Button>(panel, "phone-alarm.permission.settings").isShown)
                 check(find<Button>(panel, "phone-alarm.pwm-duty.decrease").isEnabled.not())
                 check(find<Button>(panel, "phone-alarm.pwm-duty.increase").isEnabled)
-                check(descendants(panel).filterIsInstance<TextView>().none { it.text.toString().contains("opaque-platform-id") })
+                check(viewTree(panel).filterIsInstance<TextView>().none { it.text.toString().contains("opaque-platform-id") })
 
                 panel.render(PhoneAlarmPresentation(
                     preferences = MobilePhoneAlarmPreferencesDto("opaque-platform-id", true, 100u.toUByte(), 0u.toUByte()),
@@ -103,10 +103,6 @@ open class PhoneAlarmPanelTest {
         checkNotNull((root as? ViewGroup)?.findViewWithTag(tag) as? T) { "Missing $tag" }
 
     private inline fun <reified T : View> find(root: View, noinline predicate: (T) -> Boolean): T =
-        checkNotNull(descendants(root).filterIsInstance<T>().firstOrNull(predicate))
+        checkNotNull(viewTree(root).filterIsInstance<T>().firstOrNull(predicate))
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
-    }
 }

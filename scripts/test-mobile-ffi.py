@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Kotlin smoke build and Android test/device runner."""
+"""Kotlin FFI smoke and Android test/device runner."""
 
 from __future__ import annotations
 
-import argparse, json, os, platform, re, shutil, socket, subprocess, sys, time
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +20,7 @@ REPLAY_CAPTURE = ROOT / "crates/cutout-cli/fixtures/pevcap/aero-veteran-live.jso
 APP, GRADLE_CACHE = "lol.cutout", TARGET / "android-tests/gradle-cache"
 RUNNER = f"{APP}.test/androidx.test.runner.AndroidJUnitRunner"
 ANDROID_TARGETS = {"arm64-v8a": "aarch64-linux-android", "x86_64": "x86_64-linux-android"}
-EMULATOR_TESTS = "lol.cutout.ffitest.MobileFfiTest,lol.cutout.ffitest.ProductionAppTest"
+HOST_SMOKE_TEST = "lol.cutout.local.LocalMobileFfiSmokeTest"
 SHARED_LABEL_PREFIXES = (
     "device.", "settings.", "actions.", "controls.", "euc.", "vesc.", "ride.", "status.",
     "footpad.", "music.", "bms.", "lighting.", "charging.", "setup.", "navigation.",
@@ -92,31 +98,25 @@ def prepare(env: dict[str, str], *, android: bool, abi: str = "arm64-v8a") -> Pa
     return library
 
 
-def host(env: dict[str, str]) -> None:
+def _run_unit_tests(env: dict[str, str], *extra_args: str) -> None:
     library = prepare(env, android=False)
-    classpath = os.pathsep.join([env.get("CUTOUT_JNA_JAR") or env["JNA_JAR"], env["KOTLIN_COROUTINES_JAR"]])
-    heap = env.get("CUTOUT_KOTLINC_HEAP", "4g")
-    if not re.fullmatch(r"[1-9][0-9]*[kKmMgG]?", heap):
-        raise ValueError("CUTOUT_KOTLINC_HEAP must be a positive JVM heap size such as 4g")
-    jar = TARGET / "uniffi-smoke/kotlin-smoke.jar"
-    sources = [
-        BINDINGS / "uniffi/cutout_mobile_ffi/cutout_mobile_ffi.kt",
-        ANDROID / "src/main/java/lol/cutout/GattOperationQueue.kt",
-        ANDROID / "src/main/java/lol/cutout/PevSession.kt",
-        ANDROID / "src/main/java/lol/cutout/PhoneDriveSession.kt",
-        ROOT / "tests/mobile-ffi/shared/MobileFfiSmoke.kt",
-        ROOT / "tests/mobile-ffi/shared/AndroidTransportSmoke.kt",
-        ROOT / "tests/mobile-ffi/shared/EucReplaySmoke.kt",
-        REPLAY_SOURCE, ROOT / "tests/mobile-ffi/kotlin-smoke.kt",
-    ]
-    run(["kotlinc", f"-J-Xmx{heap}", *map(str, sources), "-cp", classpath, "-include-runtime", "-d", str(jar)], env)
-    run(["java", f"-Djava.library.path={library.parent}", f"-Djna.library.path={library.parent}",
-         "-cp", f"{jar}{os.pathsep}{classpath}", "Kotlin_smokeKt"], env)
+    shutil.rmtree(TARGET / "android-tests/build/test-results/testDebugUnitTest", ignore_errors=True)
+    shutil.rmtree(TARGET / "android-tests/build/ui-artifacts/database", ignore_errors=True)
+    run(["gradle", "--no-daemon", "--max-workers=2", "--console=plain", "--project-cache-dir", str(GRADLE_CACHE),
+         f"-Pcutout.native.library.dir={library.parent}", "-p", str(ANDROID), ":testDebugUnitTest", *extra_args], env)
+
+
+def host(env: dict[str, str]) -> None:
+    _run_unit_tests(env, "--tests", HOST_SMOKE_TEST)
+
+
+def local(env: dict[str, str]) -> None:
+    if platform.system() != "Darwin" or platform.machine().lower() not in ("arm64", "aarch64"):
+        raise ValueError("Local Robolectric UI tests require ARM64 macOS")
+    _run_unit_tests(env)
 
 
 def build(env: dict[str, str], abi: str = "arm64-v8a") -> list[Path]:
-    if (ks := env.get("CUTOUT_ANDROID_DEBUG_KEYSTORE", "").strip()) and not Path(ks).is_file():
-        raise ValueError(f"CUTOUT_ANDROID_DEBUG_KEYSTORE does not exist: {ks}")
     library = prepare(env, android=True, abi=abi)
     link = TARGET / "android-tests/jniLibs" / abi / library.name
     link.parent.mkdir(parents=True, exist_ok=True)
@@ -133,15 +133,6 @@ def build(env: dict[str, str], abi: str = "arm64-v8a") -> list[Path]:
             raise ValueError(f"Expected exactly one {variant} APK, found {elems}")
         apks.append(folder / elems[0]["outputFile"])
     return apks
-
-
-def local(env: dict[str, str]) -> None:
-    if platform.system() != "Darwin" or platform.machine().lower() not in ("arm64", "aarch64"):
-        raise ValueError("Local Robolectric UI tests require ARM64 macOS")
-    library = prepare(env, android=False)
-    shutil.rmtree(TARGET / "android-tests/build/test-results/testDebugUnitTest", ignore_errors=True)
-    run(["gradle", "--no-daemon", "--max-workers=2", "--console=plain", "--project-cache-dir", str(GRADLE_CACHE),
-         f"-Pcutout.native.library.dir={library.parent}", "-p", str(ANDROID), "testDebugUnitTest"], env)
 
 
 def install_and_run(selector: str, env: dict[str, str], apks: list[Path],
@@ -194,66 +185,9 @@ def device(env: dict[str, str], selector: str | None, expected_serial: str | Non
     install_and_run(selector, env, build(env, "arm64-v8a"), run_tests=not launch, launch=launch, test_class=test_class)
 
 
-def emulator(env: dict[str, str], test_class: str) -> None:
-    if platform.system() != "Linux" or platform.machine() != "x86_64" or not os.access("/dev/kvm", os.R_OK | os.W_OK):
-        raise ValueError("Headless emulator mode requires x86_64 Linux with read/write /dev/kvm")
-    run(["emulator", "-accel-check"], env, timeout=30)
-    run(["adb", "start-server"], env, timeout=30)
-    apks = build(env, "x86_64")
-    avd_home = TARGET / "android-tests/avd"
-    avd_home.mkdir(parents=True, exist_ok=True)
-    emu_env = {k: v for k, v in env.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "PULSE_SERVER")} | {"ANDROID_AVD_HOME": str(avd_home)}
-    sdk, img_type = env["CUTOUT_ANDROID_SDK_PLATFORM"], env["CUTOUT_ANDROID_SYSTEM_IMAGE_TYPE"]
-    avd_name = f"cutout-api{sdk}-{img_type}-x86_64"
-    if not (avd_home / f"{avd_name}.ini").exists():
-        run(["avdmanager", "create", "avd", "--name", avd_name, "--package",
-             f"system-images;android-{sdk};{img_type};x86_64", "--device", "pixel_2",
-             "--path", str(avd_home / f"{avd_name}.avd")], emu_env, timeout=90)
-    port = next((p for p in range(5554, 5584, 2) if _ports_free(p)), None)
-    if port is None:
-        raise ValueError("No available emulator console/adb port pair")
-    selector = f"emulator-{port}"
-    proc = subprocess.Popen(
-        ["emulator", "-avd", avd_name, "-port", str(port), "-no-window", "-no-audio", "-no-boot-anim",
-         "-no-snapshot", "-accel", "on", "-gpu", "swiftshader", "-cores", "2", "-memory", "2048",
-         "-camera-back", "none", "-camera-front", "none"], cwd=ROOT, env=emu_env,
-    )
-    try:
-        deadline = time.monotonic() + 240
-        while True:
-            if proc.poll() is not None:
-                raise ValueError(f"Emulator exited ({proc.returncode})")
-            res = subprocess.run(["adb", "-s", selector, "shell", "getprop", "sys.boot_completed"],
-                                 env=emu_env, capture_output=True, text=True, timeout=10)
-            if res.returncode == 0 and res.stdout.strip() == "1":
-                break
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Emulator did not finish booting within 240 seconds")
-            time.sleep(2)
-        install_and_run(selector, emu_env, apks, run_tests=True, launch=True, test_class=test_class)
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=10)
-
-
-def _ports_free(port: int) -> bool:
-    try:
-        with socket.socket() as c, socket.socket() as a:
-            c.bind(("127.0.0.1", port))
-            a.bind(("127.0.0.1", port + 1))
-        return True
-    except OSError:
-        return False
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("host", "build", "device", "app", "local", "emulator"))
+    parser.add_argument("mode", choices=("host", "build", "device", "app", "local"))
     parser.add_argument("--device", default=os.environ.get("CUTOUT_ANDROID_DEVICE"))
     parser.add_argument("--expected-serial", default=os.environ.get("CUTOUT_ANDROID_SERIAL"))
     parser.add_argument("--abi", choices=tuple(ANDROID_TARGETS), help="JNI ABI for build mode")
@@ -261,8 +195,6 @@ def main() -> int:
     args = parser.parse_args()
     if args.abi and args.mode != "build":
         parser.error("--abi is supported only by build mode")
-    if args.mode == "emulator" and (args.device or args.expected_serial):
-        parser.error("Emulator mode owns its target; unset physical-device selectors")
     if not (env_root := os.environ.get("DEVENV_ROOT")) or Path(env_root).resolve() != ROOT:
         parser.error("Run from this repository's devenv")
     env = dict(os.environ, CARGO_BUILD_JOBS="3" if os.environ.get("CUTOUT_ANDROID_CI") == "1" else "1")
@@ -272,10 +204,8 @@ def main() -> int:
         build(env, args.abi or "arm64-v8a")
     elif args.mode == "local":
         local(env)
-    elif args.mode in ("device", "app"):
-        device(env, args.device, args.expected_serial, args.mode == "app", args.test_class)
     else:
-        emulator(env, args.test_class or EMULATOR_TESTS)
+        device(env, args.device, args.expected_serial, args.mode == "app", args.test_class)
     return 0
 
 

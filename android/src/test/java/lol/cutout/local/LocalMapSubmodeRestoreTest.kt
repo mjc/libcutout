@@ -1,8 +1,9 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import android.content.Intent
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import lol.cutout.MainActivity
@@ -18,7 +19,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalMapSubmodeRestoreTest {
     @Test
@@ -53,7 +54,7 @@ class LocalMapSubmodeRestoreTest {
             var activity = controller.get()
             activity.window.decorView.findViewWithTag<Button>("ride_map_mode_history").performClick()
             fun navigate(label: String) {
-                checkNotNull(descendants(activity.window.decorView).firstOrNull {
+                checkNotNull(viewTree(activity.window.decorView).firstOrNull {
                     it.isShown && it.isClickable && it.contentDescription?.toString() == label
                 }).performClick()
             }
@@ -88,11 +89,6 @@ class LocalMapSubmodeRestoreTest {
         } finally {
             controller.pause().stop().destroy()
         }
-    }
-
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
     }
 
 }

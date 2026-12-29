@@ -1,5 +1,7 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.os.SystemClock
@@ -402,7 +404,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             assertEquals("", search.text.toString())
 
             search.setText(numericLabel)
-            assertTrue(descendants(panel).first { it.tag == numericDescriptor.id }.isShown)
+            assertTrue(viewTree(panel).first { it.tag == numericDescriptor.id }.isShown)
 
             val openDetail = panel.findViewWithTag<View>("settings.open-detail.${numericDescriptor.id}")
             assertTrue(openDetail.performClick())
@@ -496,7 +498,7 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             panel.render(seededSettings)
             panel.renderVehicleSetup(replay.copy(settings = seededSettings))
 
-            val allSettingsShortcut = descendants(panel).first {
+            val allSettingsShortcut = viewTree(panel).first {
                 it.tag?.toString()?.startsWith("settings.shortcut.") == true &&
                     it.contentDescription == "All wheel settings"
             }
@@ -609,8 +611,8 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             assertTrue(waiting.isShown)
             assertEquals("Waiting for data", waiting.text.toString())
             val root = panel.findViewWithTag<ViewGroup>(descriptor.id)
-            assertTrue(descendants(root).filter { it.tag is Boolean }.none { it.isSelected })
-            val shortcut = descendants(panel).first {
+            assertTrue(viewTree(root).filter { it.tag is Boolean }.none { it.isSelected })
+            val shortcut = viewTree(panel).first {
                 it.tag?.toString()?.startsWith("settings.shortcut.") == true && it.contentDescription == "All wheel settings"
             }
             shortcut.performClick()
@@ -793,8 +795,4 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
         }
     }
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))
-    }
 }

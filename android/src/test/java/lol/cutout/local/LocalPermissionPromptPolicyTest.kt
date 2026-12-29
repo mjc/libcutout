@@ -41,7 +41,7 @@ import uniffi.cutout_mobile_ffi.MobileRideSourceDto
 import uniffi.cutout_mobile_ffi.MobileRideSummaryDto
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalPermissionPromptPolicyTest {
     private val btPermissions = arrayOf(

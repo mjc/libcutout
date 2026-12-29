@@ -17,7 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = LocalTestApplication::class)
+@Config(sdk = [35])
 class LocalWatchesPanelTest {
     @Test
     fun failedRefreshAndRetryKeepLastKnownCompanionAssociation() {

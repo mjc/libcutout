@@ -1,7 +1,6 @@
 package lol.cutout.ffitest
 
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -76,7 +75,7 @@ open class DevicePickerPanelTest {
             panel.render(BlePresentation(devices = listOf(nearby)), permitted = true, enabled = true, hasScanned = true)
 
             val card = tagged<View>(panel, "picker_row:device-internal-id")
-            val text = children(card).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            val text = viewTree(card).filterIsInstance<TextView>().map { it.text.toString() }.toList()
             check(text.contains(candidate.displayName))
             check(!text.contains(nearby.id)) { "Platform identifier leaked into the primary picker card" }
             check(!text.contains(candidate.productCategory) && !text.contains(candidate.evidence) &&
@@ -140,13 +139,8 @@ open class DevicePickerPanelTest {
         advertisedName = candidate.displayName,
     )
 
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
-
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         findTag(root, tag) as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
 
-    private fun findTag(root: View, tag: String): View? = children(root).firstOrNull { it.tag == tag }
+    private fun findTag(root: View, tag: String): View? = viewTree(root).firstOrNull { it.tag == tag }
 }

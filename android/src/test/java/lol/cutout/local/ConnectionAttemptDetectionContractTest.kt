@@ -21,7 +21,7 @@ import uniffi.cutout_mobile_ffi.MobileTransportWriteLimitDto
 import uniffi.cutout_mobile_ffi.vescIdentificationRequests
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = LocalTestApplication::class)
+@Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ConnectionAttemptDetectionContractTest {
     private val vescReply = byteArrayOf(

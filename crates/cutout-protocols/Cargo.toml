@@ -45,4 +45,3 @@ sha2.workspace = true
 [features]
 default = []
 capture-replay = ["cutout-core/serde"]
-dangerous-controls = []

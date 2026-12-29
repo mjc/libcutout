@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.content.Intent
 import android.os.SystemClock
 import android.view.View
-import android.view.ViewGroup
 import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -106,7 +105,7 @@ open class RideDashboardProjectionTest {
         val replaySpeed = checkNotNull(replay.telemetry?.speed).value.value.toDouble()
         val expectedSpeed = String.format(Locale.getDefault(), "%.1f", replaySpeed * 0.0022369362920544)
         check(originalSpeed == expectedSpeed) { "Ride speed did not use Swift's millimeters-per-second to mph conversion" }
-        check(children(ride).filterIsInstance<TextView>().any { it.text.toString().trim() == speedUnit }) {
+        check(viewTree(ride).filterIsInstance<TextView>().any { it.text.toString().trim() == speedUnit }) {
             "The Ride hero did not render its localized speed unit"
         }
     }
@@ -180,7 +179,7 @@ open class RideDashboardProjectionTest {
                             "$kind/$application did not use the resolved Rust Balance headroom layout"
                         }
                     } else {
-                        check(children(ride).none { it.tag == "euc.ride.headroom" }) {
+                        check(viewTree(ride).none { it.tag == "euc.ride.headroom" }) {
                             "$kind/$application exposed headroom outside the resolved Balance layout"
                         }
                     }
@@ -463,7 +462,7 @@ open class RideDashboardProjectionTest {
             check(detailValue(ride, ui.label(key)) != null) { "Standard Ride omitted $key" }
         }
         assertNoBalanceInstruments(ride, ui)
-        check(children(ride).filterIsInstance<ScrollView>().all { it.isShown })
+        check(viewTree(ride).filterIsInstance<ScrollView>().all { it.isShown })
 
         // A retained estimated SOC is presented as an estimate; voltage is the fallback.
         val replayTelemetry = checkNotNull(productionReplayPresentation().telemetry)
@@ -721,7 +720,7 @@ open class RideDashboardProjectionTest {
                 onChooseVehicleKind = { choices++ })
             activity.setContentView(ride)
             ride.render(replay)
-            check(children(ride).any { it.tag == "ride.hero.speed" })
+            check(viewTree(ride).any { it.tag == "ride.hero.speed" })
             val energyLabel = ui.label("vesc.metric.pack_voltage")
             val verifiedEnergy = checkNotNull(detailValue(ride, energyLabel))
 
@@ -736,17 +735,17 @@ open class RideDashboardProjectionTest {
                 val height = (760 * context.resources.displayMetrics.density).toInt()
                 for ((w, h) in listOf(width to height, height to width)) {
                     layout(ride, w, h)
-                    check(children(ride).any { it.tag == "ride.hero.speed" }) {
+                    check(viewTree(ride).any { it.tag == "ride.hero.speed" }) {
                         "$requirement hid common Ride speed surface during verified pending classification"
                     }
-                    check(children(ride).none { it.tag == "ride.horizon.more_readings" ||
+                    check(viewTree(ride).none { it.tag == "ride.horizon.more_readings" ||
                         it.tag == "ride.customize-display" }) {
                         "$requirement exposed vehicle-specific Ride controls before Rust resolved vehicle classification"
                     }
                 }
                 if (requirement == MobileVehicleClassificationRequirementDto.PENDING) {
                     check(hasText(ride, localized(ui, activity, "device.type.discovery_pending")))
-                    check(children(ride).none { it.tag == "ride.choose-vehicle-kind" }) {
+                    check(viewTree(ride).none { it.tag == "ride.choose-vehicle-kind" }) {
                         "Pending discovery offered physical classification before Rust requested it"
                     }
                 } else {
@@ -768,7 +767,7 @@ open class RideDashboardProjectionTest {
             check(detailValue(ride, energyLabel) == verifiedEnergy)
             tagged<View>(ride, "ride.customize-display").performClick()
             check(tuneOpens == 1 && choices == 1)
-            check(children(ride).none { it.tag == "ride.choose-vehicle-kind" })
+            check(viewTree(ride).none { it.tag == "ride.choose-vehicle-kind" })
         }
     }
 
@@ -784,7 +783,7 @@ open class RideDashboardProjectionTest {
     }
 
     private fun assertNoBalanceInstruments(ride: RideDashboardView, ui: CutoutUi) {
-        check(!hasFootpadRidge(ride) && children(ride).none { it.tag == "euc.ride.headroom" ||
+        check(!hasFootpadRidge(ride) && viewTree(ride).none { it.tag == "euc.ride.headroom" ||
             it.tag == "ride.accessible.metric.headroom" }) { "Standard VESC acquired balance-board instruments" }
         listOf("vesc.metric.board_angle", "vesc.duty_headroom.label", "footpad.title", "ride.safety.pwm_headroom").forEach {
             check(!hasText(ride, ui.label(it))) { "Generic/standard VESC displayed balance-specific $it" }
@@ -884,11 +883,11 @@ open class RideDashboardProjectionTest {
     }
 
     private fun hasText(root: View, expected: String): Boolean =
-        children(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
+        viewTree(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
 
     private fun hasLocalizedText(root: View, ui: CutoutUi, activity: Activity, key: String): Boolean {
         val expected = localized(ui, activity, key)
-        return hasText(root, expected) || children(root).any { it.contentDescription?.toString()?.contains(expected) == true }
+        return hasText(root, expected) || viewTree(root).any { it.contentDescription?.toString()?.contains(expected) == true }
     }
 
     private fun detailValue(ride: RideDashboardView, label: String): String? =
@@ -898,13 +897,8 @@ open class RideDashboardProjectionTest {
         check(it != activity.getString(lol.cutout.R.string.setting_unknown)) { "Missing Ride localization key $key" }
     }
 
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
-
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
-        children(root).firstOrNull { it.tag == tag } as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
+        viewTree(root).firstOrNull { it.tag == tag } as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
 
 }
 

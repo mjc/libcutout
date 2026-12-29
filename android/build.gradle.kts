@@ -1,7 +1,5 @@
+import com.android.build.api.dsl.ApplicationExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.provider.ValueSource
-import org.gradle.api.provider.ValueSourceParameters
 
 buildscript {
     repositories {
@@ -29,7 +27,7 @@ val configuredDebugKeystore = providers.gradleProperty("cutout.android.debugKeys
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
 val resolvedDebugKeystore = when {
-    configuredDebugKeystore != null -> file(configuredDebugKeystore).also { candidate ->
+    configuredDebugKeystore != null -> rootProject.file(configuredDebugKeystore).also { candidate ->
         require(candidate.isFile) {
             "CUTOUT_ANDROID_DEBUG_KEYSTORE does not exist: ${candidate.path} " +
                 "(refusing to generate a throwaway debug keystore)"
@@ -38,29 +36,46 @@ val resolvedDebugKeystore = when {
     else -> file("${System.getProperty("user.home")}/.config/secrets/android-debug.keystore")
         .takeIf { it.isFile }
 }
+val debugStorePassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_STORE_PASSWORD")
+    .orElse("android").get()
+val debugKeyAlias = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_ALIAS")
+    .orElse("androiddebugkey").get()
+val debugKeyPassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_PASSWORD")
+    .orElse("android").get()
 
-abstract class RustlsPlatformVerifierVersion : ValueSource<String, RustlsPlatformVerifierVersion.Parameters> {
-    interface Parameters : ValueSourceParameters {
-        val lockFile: RegularFileProperty
-    }
+val releaseKeystorePath = providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE")
+    .orNull?.trim()?.takeIf { it.isNotEmpty() }
+val releaseKeyAlias = providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEY_ALIAS")
+    .orElse(providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE_ALIAS"))
+    .orNull?.trim()?.takeIf { it.isNotEmpty() }
+val releasePassword = providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD")
+    .orNull?.takeIf { it.isNotEmpty() }
+    ?: providers.environmentVariable("CUTOUT_ANDROID_RELEASE_PASSWORD_FILE")
+        .orElse(providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD_FILE"))
+        .orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { path -> file(path).takeIf { it.isFile }?.readText()?.trimEnd('\r', '\n') }
 
-    override fun obtain(): String {
-        val block = parameters.lockFile.get().asFile.readText()
-            .split("[[package]]")
-            .single { packageBlock ->
-                packageBlock.lineSequence().any {
-                    it.trim() == "name = \"rustls-platform-verifier-android\""
+// Must match rustls-platform-verifier-android in Cargo.lock.
+val rustlsPlatformVerifierVersion = "0.2.0"
+
+layout.buildDirectory.set(repository.resolve("target/android-tests/build"))
+
+allprojects {
+    plugins.withId("com.android.application") {
+        extensions.configure(ApplicationExtension::class.java) {
+            signingConfigs {
+                getByName("debug") {
+                    if (resolvedDebugKeystore != null) {
+                        storeFile = resolvedDebugKeystore
+                        storePassword = debugStorePassword
+                        keyAlias = debugKeyAlias
+                        keyPassword = debugKeyPassword
+                    }
                 }
             }
-        return block.lineSequence().first { it.trimStart().startsWith("version = ") }
-            .substringAfter('"').substringBefore('"')
+        }
     }
 }
-
-val rustlsPlatformVerifierVersion = providers.of(RustlsPlatformVerifierVersion::class.java) {
-    parameters.lockFile.set(layout.projectDirectory.file("../Cargo.lock"))
-}
-layout.buildDirectory.set(repository.resolve("target/android-tests/build"))
 
 android {
     namespace = "lol.cutout"
@@ -71,16 +86,16 @@ android {
     }
     buildToolsVersion = providers.environmentVariable("CUTOUT_ANDROID_BUILD_TOOLS").get()
     ndkPath = providers.environmentVariable("ANDROID_NDK_ROOT").get()
-    signingConfigs {
-        getByName("debug") {
-            if (resolvedDebugKeystore != null) {
-                storeFile = resolvedDebugKeystore
-                storePassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_STORE_PASSWORD")
-                    .orElse("android").get()
-                keyAlias = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_ALIAS")
-                    .orElse("androiddebugkey").get()
-                keyPassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_PASSWORD")
-                    .orElse("android").get()
+    val hasReleaseSigning = releaseKeystorePath != null && releaseKeyAlias != null && releasePassword != null
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                val store = rootProject.file(releaseKeystorePath!!)
+                require(store.isFile) { "CUTOUT_ANDROID_RELEASE_KEYSTORE does not exist: ${store.path}" }
+                storeFile = store
+                storePassword = releasePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releasePassword
             }
         }
     }
@@ -97,6 +112,9 @@ android {
     buildTypes {
         release {
             manifestPlaceholders["appName"] = "CutOut PEV"
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
     sourceSets["main"].apply {
@@ -143,7 +161,7 @@ tasks.withType<Test>().configureEach {
 configurations.configureEach {
     resolutionStrategy.eachDependency {
         if (requested.group == "org.rustls" && requested.name == "rustls-platform-verifier") {
-            useVersion(rustlsPlatformVerifierVersion.get())
+            useVersion(rustlsPlatformVerifierVersion)
             because("Android verifier support must match the Rust Cargo.lock component")
         }
     }

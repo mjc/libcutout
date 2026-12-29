@@ -53,7 +53,7 @@ open class MusicCompactPlayerTest {
         check(title.layout.getEllipsisCount(0) > 0 && artist.layout.getEllipsisCount(0) > 0) {
             "Long title and artist should truncate within the compact metadata column"
         }
-        val transport = descendants(player).filter { it.tag?.toString()?.startsWith("music.command.") == true }
+        val transport = viewTree(player).filter { it.tag?.toString()?.startsWith("music.command.") == true }
         check(transport.map { it.tag.toString() }.toSet() == setOf("music.command.pause"))
         val pauseButton = player.findViewWithTag<View>("music.command.pause")
         player.render(presentation.copy(snapshot = presentation.snapshot?.copy(positionMilliseconds = 73_000uL)))
@@ -93,7 +93,7 @@ open class MusicCompactPlayerTest {
         check(player.findViewWithTag<View>("music.command.open_provider") == null)
         check(player.findViewWithTag<View>("music.command.play")?.visibility != View.VISIBLE)
         player.render(AndroidMusicPresentation(snapshot = presentation().snapshot, listenerAccessGranted = false))
-        check(descendants(player).none { it.visibility == View.VISIBLE && it.tag?.toString()?.startsWith("music.command.") == true })
+        check(viewTree(player).none { it.visibility == View.VISIBLE && it.tag?.toString()?.startsWith("music.command.") == true })
     }
 
     @org.junit.Test
@@ -102,7 +102,7 @@ open class MusicCompactPlayerTest {
         val callbacks = MusicCompactPlayer(context, client, onOpenDetails = { expanded++ })
         callbacks.render(presentation())
         check(callbacks.findViewWithTag<View>("music.expand").performClick())
-        check(descendants(callbacks).none { it.contentDescription == context.getString(lol.cutout.R.string.music_hide) })
+        check(viewTree(callbacks).none { it.contentDescription == context.getString(lol.cutout.R.string.music_hide) })
         check(expanded == 1)
     }
 
@@ -151,7 +151,7 @@ open class MusicCompactPlayerTest {
         val expanded = MusicPanel(context, client, onOpenSettings = {}, onHidePlayer = {}, onDone = {})
         try {
             val caps = MobileMusicCapabilitiesDto(previous = true, play = true, pause = true, next = true, openProvider = true)
-            fun visibleCommands(view: View) = descendants(view).filter {
+            fun visibleCommands(view: View) = viewTree(view).filter {
                 it.visibility == View.VISIBLE && it.tag?.toString()?.startsWith("music.command.") == true
             }.map { it.tag.toString().removePrefix("music.command.") }.toList()
             val playing = presentation(state = MobileMusicPlaybackStateDto.PLAYING, capabilities = caps)
@@ -226,8 +226,4 @@ open class MusicCompactPlayerTest {
         }
     }
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
-    }
 }

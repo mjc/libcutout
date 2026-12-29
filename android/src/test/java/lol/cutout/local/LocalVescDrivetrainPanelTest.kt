@@ -1,12 +1,13 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.os.Looper
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -61,7 +62,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = LocalTestApplication::class)
+@Config(sdk = [35])
 class LocalVescDrivetrainPanelTest {
     @Test
     fun controllerGeometryArrivingAfterEmptyLoadOnlyFillsUntouchedFields() {
@@ -707,11 +708,7 @@ class LocalVescDrivetrainPanelTest {
     }
 
     private fun clickNavigation(activity: Activity, label: Int) {
-        fun descendants(view: View): Sequence<View> = sequence {
-            yield(view)
-            if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
-        }
-        val target = descendants(activity.window.decorView).single {
+        val target = viewTree(activity.window.decorView).single {
             it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(label)
         }
         assertTrue(target.performClick())

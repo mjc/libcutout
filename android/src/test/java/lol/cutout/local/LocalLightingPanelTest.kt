@@ -1,5 +1,7 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -9,7 +11,6 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.util.Base64
 import android.view.View
-import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.SeekBar
 import android.widget.Switch
@@ -79,7 +80,7 @@ class LocalLightingPanelTest {
                     permissionMissing = false,
                 ),
             )
-            val texts = descendants(panel).filterIsInstance<TextView>().map { it.text.toString() }
+            val texts = viewTree(panel).filterIsInstance<TextView>().map { it.text.toString() }
             assertTrue(texts.contains(activity.getString(R.string.lighting_pair_guidance)))
             assertNotNull(panel.findViewWithTag<View>("lighting.find_strip"))
             val cancel = checkNotNull(panel.findViewWithTag<View>("lighting.cancel"))
@@ -221,7 +222,7 @@ class LocalLightingPanelTest {
                 activity.getString(R.string.lighting_status_pending),
                 panel.findViewWithTag<TextView>("lighting.brightness.status")?.text?.toString(),
             )
-            val allText = descendants(panel).filterIsInstance<TextView>().map { it.text.toString() }
+            val allText = viewTree(panel).filterIsInstance<TextView>().map { it.text.toString() }
             assertFalse(allText.any { it.startsWith("ID ") || it.matches(Regex("^Effect \\d+$")) })
             assertTrue(allText.contains(activity.getString(R.string.lighting_preset_solid_summary, 64)))
             assertTrue(
@@ -517,12 +518,4 @@ class LocalLightingPanelTest {
         }
     }
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                yieldAll(descendants(view.getChildAt(index)))
-            }
-        }
-    }
 }

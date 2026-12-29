@@ -1,8 +1,8 @@
 # Settings safety UX policy
 
 This policy applies to the Tune/settings surface and keeps a submitted command
-distinct from a wheel-reported state. It is deliberately shared by the CLI,
-simulator, and Swift UI; Swift renders the Rust-owned state and does not invent
+distinct from a wheel-reported state. It is deliberately shared by the CLI
+and Swift UI; Swift renders the Rust-owned state and does not invent
 protocol behavior.
 
 This is the required behavior, not a claim of complete enforcement. The

@@ -1,5 +1,7 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
@@ -122,7 +124,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalPhase2AnalyticsAndDemoTest {
 
@@ -190,7 +192,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             val monthKey = SimpleDateFormat("yyyy-MM", Locale.US).format(Date(rideStartWallMs))
             val expectedMonthTitle = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(Date(rideStartWallMs))
             val monthHeader = tagged<View>(panel, "ride_history_month_header_$monthKey")
-            val headerTexts = children(monthHeader).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            val headerTexts = viewTree(monthHeader).filterIsInstance<TextView>().map { it.text.toString() }.toList()
             assertTrue("Expected month title '$expectedMonthTitle' in $headerTexts", headerTexts.contains(expectedMonthTitle))
             assertTrue(
                 "Expected month header summary with ride count & distance in $headerTexts",
@@ -553,7 +555,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             )
 
             // Hidden detail layer switcher was removed; controller layer state stays driven cleanly without resetting the cursor.
-            val initialTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
+            val initialTimeline = viewTree(panel).filterIsInstance<RideDetailTimelineView>().first()
             initialTimeline.seekToElapsedMs(2_000uL)
             assertEquals(2_000uL, initialTimeline.currentCursor()?.cursorElapsedMs)
 
@@ -563,12 +565,12 @@ class LocalPhase2AnalyticsAndDemoTest {
             controller.setMapLayerMode(RideMapLayerMode.SATELLITE)
             assertEquals(RideMapLayerMode.SATELLITE, mapSurface.currentLayerMode())
             assertEquals(RideMapLayerMode.SATELLITE, controller.state.mapLayerMode)
-            val afterSatelliteTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
+            val afterSatelliteTimeline = viewTree(panel).filterIsInstance<RideDetailTimelineView>().first()
             assertEquals(2_000uL, afterSatelliteTimeline.currentCursor()?.cursorElapsedMs)
 
             controller.setMapLayerMode(RideMapLayerMode.HYBRID)
             assertEquals(RideMapLayerMode.HYBRID, mapSurface.currentLayerMode())
-            val afterHybridTimeline = children(panel).filterIsInstance<RideDetailTimelineView>().first()
+            val afterHybridTimeline = viewTree(panel).filterIsInstance<RideDetailTimelineView>().first()
             assertEquals(2_000uL, afterHybridTimeline.currentCursor()?.cursorElapsedMs)
 
             // Navigating back restores Standard layer mode on both the map surface and controller state.
@@ -636,7 +638,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             val ui = CutoutUi(activity)
             val demoCtrl = activity.demoControllerForTest()
 
-            fun navItemWithDescription(descRes: Int): View = children(root).first {
+            fun navItemWithDescription(descRes: Int): View = viewTree(root).first {
                 it.isClickable && it.contentDescription?.toString() == activity.getString(descRes)
             }
 
@@ -704,7 +706,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertTrue(openPack.performClick())
             shadowOf(activity.mainLooper).idle()
             layoutAtPhoneSize(activity, root)
-            assertTrue(children(root).any { it is TextView && it.text == activity.getString(R.string.pack_unknown_topology) })
+            assertTrue(viewTree(root).any { it is TextView && it.text == activity.getString(R.string.pack_unknown_topology) })
             assertNotNull(tagged<View>(root, "pack.return-to-ride"))
             assertNull(findTag(root, "pack.explore-cell-map"))
             assertTrue(tagged<View>(root, "nested.back").performClick())
@@ -1091,10 +1093,10 @@ class LocalPhase2AnalyticsAndDemoTest {
 
             val demoCtrl = activity.demoControllerForTest()
             demoCtrl.stepTo(2_000uL)
-            val rideView = children(root).filterIsInstance<RideDashboardView>().first()
+            val rideView = viewTree(root).filterIsInstance<RideDashboardView>().first()
             val gpsTextBefore = findTag(root, "ride.gps.speed")?.let { (it as TextView).text.toString() }
             val sessionStrip = checkNotNull(findTag(root, "ride.cockpit.session_strip"))
-            val sessionTextsBefore = children(sessionStrip).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            val sessionTextsBefore = viewTree(sessionStrip).filterIsInstance<TextView>().map { it.text.toString() }.toList()
 
             rideView.renderRecording(null)
             rideView.renderPhoneSpeed(
@@ -1115,7 +1117,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             )
             layoutAtPhoneSize(activity, root)
             val gpsTextAfter = findTag(root, "ride.gps.speed")?.let { (it as TextView).text.toString() }
-            val sessionTextsAfter = children(sessionStrip).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            val sessionTextsAfter = viewTree(sessionStrip).filterIsInstance<TextView>().map { it.text.toString() }.toList()
             assertEquals(gpsTextBefore, gpsTextAfter)
             assertEquals(sessionTextsBefore, sessionTextsAfter)
 
@@ -1401,12 +1403,7 @@ class LocalPhase2AnalyticsAndDemoTest {
         return checkNotNull(result.get()).getOrThrow()
     }
 
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
-
-    private fun findTag(root: View, tag: String): View? = children(root).firstOrNull { it.tag == tag }
+    private fun findTag(root: View, tag: String): View? = viewTree(root).firstOrNull { it.tag == tag }
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
         findTag(root, tag) as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")

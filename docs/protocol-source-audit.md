@@ -17,8 +17,6 @@ settings assumptions below; source inspection is not physical acceptance.
   - Clone used for audit: `.protocol-references/eucplanet`.
   - License: MIT.
   - Relevant files:
-    - `docs/protocols/veteran.md`
-    - `docs/protocols/begode.md`
     - `app/src/main/java/com/eried/eucplanet/ble/VeteranModel.kt`
     - `app/src/main/java/com/eried/eucplanet/ble/VeteranCommands.kt`
     - `app/src/main/java/com/eried/eucplanet/ble/BegodeCommands.kt`

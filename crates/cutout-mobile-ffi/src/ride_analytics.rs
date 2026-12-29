@@ -754,7 +754,7 @@ impl RideDatabaseHandle {
             None,
             ticket.limit,
             ticket.now_wall_clock_ms,
-            ticket.filter.clone(),
+            &ticket.filter,
         )?;
         let page = &mut snapshot.page;
         while page.rides.len() < ticket.retain_count as usize {
@@ -793,45 +793,6 @@ impl RideDatabaseHandle {
             }
         }
         Ok(snapshot)
-    }
-
-    /// Loads the first history page, filter vehicles, period totals, weekly buckets, and personal
-    /// records through one native boundary using the same filter and wall-clock snapshot.
-    ///
-    /// # Errors
-    /// Returns a [`MobileRideDatabaseError`] if the cursor, limit, or database query fails.
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI owns boundary filter DTOs"
-    )]
-    pub fn ride_history_snapshot(
-        &self,
-        cursor: Option<crate::MobileRideCursorDto>,
-        limit: u32,
-        now_wall_clock_ms: u64,
-        filter: MobileRideHistoryFilterDto,
-    ) -> Result<MobileRideHistorySnapshotDto, MobileRideDatabaseError> {
-        let snapshot = self
-            .inner
-            .ride_history_snapshot(
-                crate::history_cursor(cursor)?,
-                crate::mobile_query_limit(limit)?,
-                now_wall_clock_ms,
-                mobile_history_query(&filter),
-            )
-            .map_err(map_ride_database_error)?;
-        Ok(MobileRideHistorySnapshotDto {
-            page: crate::history_page_dto(&snapshot.page),
-            vehicles: snapshot
-                .vehicles
-                .iter()
-                .map(crate::history_vehicle_dto)
-                .collect(),
-            last_7_days: snapshot.last_7_days.into(),
-            last_30_days: snapshot.last_30_days.into(),
-            all_time: snapshot.all_time.into(),
-            analytics: snapshot.analytics.into(),
-        })
     }
 
     /// Computes an exact ride history rollup across all matching stored rides in a single
@@ -965,6 +926,38 @@ impl RideDatabaseHandle {
                 points: item.points.into_iter().map(Into::into).collect(),
             })
             .collect())
+    }
+}
+
+impl RideDatabaseHandle {
+    fn ride_history_snapshot(
+        &self,
+        cursor: Option<crate::MobileRideCursorDto>,
+        limit: u32,
+        now_wall_clock_ms: u64,
+        filter: &MobileRideHistoryFilterDto,
+    ) -> Result<MobileRideHistorySnapshotDto, MobileRideDatabaseError> {
+        let snapshot = self
+            .inner
+            .ride_history_snapshot(
+                crate::history_cursor(cursor)?,
+                crate::mobile_query_limit(limit)?,
+                now_wall_clock_ms,
+                mobile_history_query(filter),
+            )
+            .map_err(map_ride_database_error)?;
+        Ok(MobileRideHistorySnapshotDto {
+            page: crate::history_page_dto(&snapshot.page),
+            vehicles: snapshot
+                .vehicles
+                .iter()
+                .map(crate::history_vehicle_dto)
+                .collect(),
+            last_7_days: snapshot.last_7_days.into(),
+            last_30_days: snapshot.last_30_days.into(),
+            all_time: snapshot.all_time.into(),
+            analytics: snapshot.analytics.into(),
+        })
     }
 }
 
@@ -1952,7 +1945,7 @@ mod tests {
         let _ = core.save().unwrap();
 
         let snapshot = db
-            .ride_history_snapshot(None, 1, 1_750_000_030_000, history_filter_before(None))
+            .ride_history_snapshot(None, 1, 1_750_000_030_000, &history_filter_before(None))
             .unwrap();
         assert_eq!(snapshot.page.rides.len(), 1);
         assert!(snapshot.page.next_cursor.is_some());
@@ -2070,7 +2063,7 @@ mod tests {
                 snapshot.page.next_cursor,
                 10,
                 1_750_000_030_000,
-                history_filter_before(None),
+                &history_filter_before(None),
             )
             .unwrap();
         assert_eq!(next_page.page.rides.len(), 1);

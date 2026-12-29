@@ -70,10 +70,9 @@ Simulator UI tests use an isolated database, isolated Keychain account, and an
 explicit HTTP loopback service through the real Rust operation. They traverse
 Home → gear → confirmation → cancel → confirm → force quit/relaunch, inspect
 server authorization, and verify retained local ride identifiers and captures.
-The accessibility variant runs at the largest accessibility text size.
-Run both cases with the [Simulator integration harness](account-deletion-ui-test-harness.md),
-which provisions fresh test accounts and verifies server ownership and authorization
-after the UI flow. The harness reuses the existing build caches.
+The accessibility variant runs at the largest accessibility text size. Running
+both cases requires provisioning fresh test accounts and verifying server
+ownership and authorization after the UI flow.
 
 These tests do not establish production deployment, external backup enforcement,
 or App Review acceptance. LIBCU-953 retains the existing review question about

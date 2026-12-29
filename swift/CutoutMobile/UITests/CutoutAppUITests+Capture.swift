@@ -310,14 +310,6 @@ extension CutoutAppUITests {
         app.launchEnvironment["CUTOUT_UI_TEST_RIDE_DATABASE_ID"] = UUID().uuidString
         app.launch()
 
-        func waitForReady(_ element: XCUIElement) {
-            let ready = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in element.exists && element.isEnabled && element.isHittable },
-                object: element
-            )
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription)
-        }
-
         // Database captures finish durably before an explicit file export.
         enterCapture()
         let finish = app.buttons["capture.stop"]
@@ -449,14 +441,6 @@ extension CutoutAppUITests {
         let databaseID = UUID().uuidString
         app.launchEnvironment["CUTOUT_UI_TEST_RIDE_DATABASE_ID"] = databaseID
         app.launch()
-
-        func waitForReady(_ element: XCUIElement) {
-            let ready = XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in element.exists && element.isEnabled && element.isHittable },
-                object: element
-            )
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription)
-        }
 
         func receiptOperationID(in container: XCUIElement) throws -> String {
             let receipt = app.descendants(matching: .any)["captures.send.receipt"]
@@ -922,5 +906,13 @@ extension CutoutAppUITests {
         throws
     {
         try assertCaptureSetupAccessible()
+    }
+
+    func waitForReady(_ element: XCUIElement) {
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in element.exists && element.isEnabled && element.isHittable },
+            object: element
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, app.debugDescription)
     }
 }

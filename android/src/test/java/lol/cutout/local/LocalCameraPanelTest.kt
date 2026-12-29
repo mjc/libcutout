@@ -1,8 +1,9 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import android.app.Activity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import lol.cutout.AndroidCameraClient
@@ -124,7 +125,7 @@ class LocalCameraPanelTest : CameraPanelTest() {
 
             assertEquals(View.VISIBLE, panel.findViewWithTag<View>("camera.files.card")?.visibility)
             assertNotNull(panel.findViewWithTag<View>("camera.media.export.${clip1.path}"))
-            val texts = descendants(panel).filterIsInstance<TextView>().map { it.text.toString() }
+            val texts = viewTree(panel).filterIsInstance<TextView>().map { it.text.toString() }
             assertTrue(texts.any { it.contains(activity.getString(R.string.camera_media_download_paused)) })
             assertTrue(texts.any { it.contains(activity.getString(R.string.camera_media_saved_phone)) })
         } finally {
@@ -134,12 +135,4 @@ class LocalCameraPanelTest : CameraPanelTest() {
         }
     }
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                yieldAll(descendants(view.getChildAt(index)))
-            }
-        }
-    }
 }

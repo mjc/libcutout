@@ -57,7 +57,8 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(readings.frame.maxY, player.frame.minY + 2)
         attachScreenshot(
-            named: landscape ? "euc-main-landscape" : "euc-main",
+            of: app,
+            named: landscape ? "website-euc-main-landscape" : "website-euc-main",
             screenshot: XCUIScreen.main.screenshot()
         )
         readings.tap()
@@ -118,7 +119,7 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
         XCTAssertTrue(brightness.isEnabled, app.debugDescription)
         brightness.adjust(toNormalizedSliderPosition: 0.72)
         XCTAssertFalse((brightness.value as? String ?? "").isEmpty, app.debugDescription)
-        attachScreenshot(named: "rgb")
+        attachScreenshot(of: app, named: "website-rgb")
     }
 
     func testTune() throws {
@@ -137,7 +138,7 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
         XCTAssertTrue(displayBrightness.isEnabled, app.debugDescription)
         XCTAssertTrue((displayBrightness.value as? String ?? "").contains("30"), app.debugDescription)
         XCTAssertTrue(app.buttons["settings.open-alarms"].exists, app.debugDescription)
-        attachScreenshot(named: "tune")
+        attachScreenshot(of: app, named: "website-tune")
     }
 
     func testRideTracking() throws {
@@ -153,7 +154,7 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
         let summary = element("ride-map.summary")
         XCTAssertTrue(summary.waitForExistence(timeout: 10), app.debugDescription)
         assertRideSummaryHasCompleteReadback(summary)
-        attachScreenshot(named: "ride-tracking")
+        attachScreenshot(of: app, named: "website-ride-tracking")
     }
 
     func testChargingMap() throws {
@@ -182,7 +183,7 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
                 app.debugDescription
             )
         }
-        attachScreenshot(named: "charging-map")
+        attachScreenshot(of: app, named: "website-charging-map")
     }
 
     private func launch(scene: String, extraArguments: [String] = []) {
@@ -216,25 +217,20 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
     }
 
     private func selectTab(_ id: String, title: String) {
-        let tab = navigationTab(id, title: title)
+        let tab = navigationTab(in: app, id: id, title: title)
         if tab.waitForExistence(timeout: 5) {
             XCTAssertTrue(tab.isHittable, app.debugDescription)
             tab.tap()
             return
         }
 
-        let more = navigationTab("more", title: "More")
+        let more = navigationTab(in: app, id: "more", title: "More")
         XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
         more.tap()
         let item = element("dashboard.nav.\(id)")
         XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(item.label, title, app.debugDescription)
         item.tap()
-    }
-
-    private func navigationTab(_ id: String, title: String) -> XCUIElement {
-        let identified = app.tabBars.buttons["dashboard.nav.\(id)"]
-        return identified.exists ? identified : app.tabBars.buttons[title]
     }
 
     private func element(_ identifier: String) -> XCUIElement {
@@ -278,12 +274,5 @@ final class CutoutWebsiteScreenshotTests: XCTestCase {
     private static func matches(pattern: String, in text: String) -> [NSTextCheckingResult] {
         guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
         return expression.matches(in: text, range: NSRange(text.startIndex..., in: text))
-    }
-
-    private func attachScreenshot(named scene: String, screenshot: XCUIScreenshot? = nil) {
-        let attachment = XCTAttachment(screenshot: screenshot ?? app.screenshot())
-        attachment.name = "website-\(scene)"
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

@@ -70,9 +70,9 @@ import uniffi.cutout_mobile_ffi.mobileSettingSliderValue
 import uniffi.cutout_mobile_ffi.mobileSettingStepNumber
 import uniffi.cutout_mobile_ffi.openRideDatabase
 
-class MobileFfiTest {
+open class MobileFfiTest {
     @Before
-    fun reportProcess() {
+    open fun reportProcess() {
         val status = Bundle()
         status.putString("cutoutPid", Process.myPid().toString())
         InstrumentationRegistry.getInstrumentation().sendStatus(2, status)
@@ -746,7 +746,7 @@ class MobileFfiTest {
         this[35] = pwmDecipermille.toByte()
     }
 
-    private fun withStorage(test: (File) -> Unit) {
+    protected fun withStorage(test: (File) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val storage = Files.createTempDirectory(context.cacheDir.toPath(), "cutout-ffi-").toFile()
         try {

@@ -38,7 +38,7 @@ import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 
 /** Local-only capture lifecycle coverage; device runs must use an isolated target database. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = LocalTestApplication::class)
+@Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalDiagnosticCaptureClientTest {
     // Direct calls run on the test looper. Queue I/O completions there too,

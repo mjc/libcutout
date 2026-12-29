@@ -17,11 +17,8 @@ mod sync_policy;
 mod validation;
 
 pub use account::MobileCommunityAccountDeletionReceiptDto;
-pub use conversion::{
-    mobile_charging_connector_choices, mobile_charging_outlet_choices,
-    mobile_charging_power_suggestion, mobile_charging_vote_selection,
-};
-pub use discovery::{MobileChargingDiscovery, MobileChargingDiscoveryRequestDto};
+pub use conversion::{mobile_charging_connector_choices, mobile_charging_power_suggestion};
+pub use discovery::MobileChargingDiscoveryRequestDto;
 pub use dto::*;
 pub use location::*;
 pub use map_state::*;

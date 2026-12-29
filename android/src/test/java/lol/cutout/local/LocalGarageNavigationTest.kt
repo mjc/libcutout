@@ -1,5 +1,7 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import android.content.Intent
 import android.view.View
 import lol.cutout.CutoutApplication
@@ -15,7 +17,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-night-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-night-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalGarageNavigationTest {
     @Test
@@ -30,20 +32,15 @@ class LocalGarageNavigationTest {
             assertTrue(visibleText(host.get(), host.get().getString(R.string.watches_title)))
             assertTrue(visible("watches.alarms").performClick())
             assertTrue(visibleText(host.get(), host.get().getString(R.string.phone_alarm_title)))
-            assertTrue(descendants(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
+            assertTrue(viewTree(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
             visible("watches.alarms")
-            assertTrue(descendants(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
+            assertTrue(viewTree(decor).first { it.tag == "nested.back" && it.isShown }.performClick())
             visible("more.watches")
         } finally { host.pause().stop().destroy() }
     }
 
     private fun visibleText(activity: MainActivity, value: String): Boolean =
-        descendants(activity.window.decorView).any { it.isShown && it is android.widget.TextView && it.text == value }
-
-    private fun descendants(root: View): List<View> = buildList {
-        add(root)
-        if (root is android.view.ViewGroup) for (index in 0 until root.childCount) addAll(descendants(root.getChildAt(index)))
-    }
+        viewTree(activity.window.decorView).any { it.isShown && it is android.widget.TextView && it.text == value }
 
     @Test
     fun garageIsReachableFromMoreAndUsesTheExistingDevicePicker() {

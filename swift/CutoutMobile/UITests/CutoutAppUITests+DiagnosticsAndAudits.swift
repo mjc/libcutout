@@ -968,21 +968,6 @@ extension CutoutAppUITests {
         try performVisibleLayoutAccessibilityAudit(ignoringNilElementContrastWarning: true)
     }
 
-    private func scrollSafetyWarningAboveNavigation(
-        _ warning: XCUIElement,
-        in screen: XCUIElement
-    ) {
-        let tabBar = app.tabBars.firstMatch
-        let viewport = unobscuredFrame(in: screen, above: tabBar)
-        scrollElementFrameIntoViewport(
-            warning,
-            in: screen,
-            maxScrolls: 12,
-            occludedBy: tabBar,
-            requiresFullVisibility: warning.frame.height <= viewport.height
-        )
-    }
-
     func testVescRidePassesAccessibilityAuditWithPseudolocalizedTextAtAccessibilityDynamicType() throws {
         XCTAssertTrue(pairAvailableDevice(.vesc))
         guard let screen = connectedScreen(timeout: 20) else {

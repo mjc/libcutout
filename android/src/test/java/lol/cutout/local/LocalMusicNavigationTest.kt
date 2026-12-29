@@ -1,12 +1,13 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import lol.cutout.ffitest.fixtureLink
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.view.View
-import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.Switch
@@ -42,7 +43,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w393dp-h852dp-night-xhdpi", application = LocalTestApplication::class)
+@Config(sdk = [35], qualifiers = "w393dp-h852dp-night-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalMusicNavigationTest {
     @Test
@@ -66,7 +67,7 @@ class LocalMusicNavigationTest {
             choose.performClick()
             assertTrue(checkNotNull(decor.findViewWithTag<View>("music.soundcloud.player")).isShown)
             assertFalse(checkNotNull(decor.findViewWithTag<View>("music.player.screen")).isShown)
-            val back = descendants(decor).single {
+            val back = viewTree(decor).single {
                 it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back)
             }
             back.performClick()
@@ -147,7 +148,7 @@ class LocalMusicNavigationTest {
             assertSame(musicRow, decor.findViewWithTag<View>("more.music"))
             assertFalse(restore.isShown)
             assertTrue(
-                descendants(decor).any {
+                viewTree(decor).any {
                     it.isShown && it.isClickable && it.contentDescription?.toString() == context.getString(R.string.camera)
                 },
             )
@@ -184,7 +185,7 @@ class LocalMusicNavigationTest {
             assertTrue(open.isShown)
             open.performClick()
             assertTrue(checkNotNull(decor.findViewWithTag<View>("phone-alarm.configured")).visibility == View.GONE)
-            val back = descendants(decor).single {
+            val back = viewTree(decor).single {
                 it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back)
             }
             back.performClick()
@@ -253,14 +254,14 @@ class LocalMusicNavigationTest {
             assertTrue(checkNotNull(decor.findViewWithTag<View>("music.settings.screen")).isShown)
             assertNotNull(decor.findViewWithTag<View>("music.provider.apple_music"))
 
-            val backFromSettings = descendants(decor).single {
+            val backFromSettings = viewTree(decor).single {
                 it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back)
             }
             backFromSettings.performClick()
             Shadows.shadowOf(activity.mainLooper).idle()
             assertTrue(checkNotNull(decor.findViewWithTag<View>("music.soundcloud.player")).isShown)
 
-            val backFromSoundCloud = descendants(decor).single {
+            val backFromSoundCloud = viewTree(decor).single {
                 it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back)
             }
             backFromSoundCloud.performClick()
@@ -326,7 +327,7 @@ class LocalMusicNavigationTest {
             Shadows.shadowOf(activity.mainLooper).idle()
             assertTrue(checkNotNull(decor.findViewWithTag<View>("music.soundcloud.player")).isShown)
 
-            val backFromSoundCloud = descendants(decor).single {
+            val backFromSoundCloud = viewTree(decor).single {
                 it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back)
             }
             backFromSoundCloud.performClick()
@@ -642,7 +643,7 @@ class LocalMusicNavigationTest {
         assertTrue(checkNotNull(decor.findViewWithTag<View>("navigation.$tabId")).performClick())
     }
 
-    private fun visibleBackButton(activity: MainActivity, decor: View): View = descendants(decor).single {
+    private fun visibleBackButton(activity: MainActivity, decor: View): View = viewTree(decor).single {
         it.isShown && it.isClickable && it.contentDescription?.toString() == activity.getString(R.string.back)
     }
 
@@ -665,8 +666,4 @@ class LocalMusicNavigationTest {
         failure?.let { throw it }
     }
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
-    }
 }

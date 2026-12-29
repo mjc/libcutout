@@ -22,12 +22,6 @@ xcuserdata/
 *.xcuserstate
 # Xcode-generated SwiftPM workspace state; Package.swift owns the canonical lockfile.
 **/*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-# br doctor per-run artifacts
-.doctor/
-
-# MemPalace generated file
-entities.json
 # Keep raw capture payloads out of MemPalace; file durable facts instead.
 *.pevcap.jsonl
 crates/cutout-mobile-ffi/generated/
-crates/cutout-mobile-ffi/CutoutMobileFFI/

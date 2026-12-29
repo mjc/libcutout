@@ -1,14 +1,11 @@
 use super::{
-    MobileBluetoothUuid, MobileMelkLightingError, MobileMelkLightingGattEvidence,
-    MobileMelkLightingProfile, MobileMelkLightingRestoreDecisionKindDto,
-    MobileMelkLightingRestoreMarker, MobileMelkLightingRestoreStateDto,
-    MobileMelkLightingWriteModeDto, MobileRgbLightingAccessoryRecord,
+    MobileBluetoothUuid, MobileMelkLightingRestoreStateDto, MobileRgbLightingAccessoryRecord,
     MobileRgbLightingConfirmationStateDto, MobileRgbLightingConnectionStateDto,
     MobileRgbLightingProfileKindDto, MobileRgbLightingRecordError,
     mobile_melk_lighting_capabilities, mobile_melk_lighting_capabilities_fingerprint,
     mobile_melk_lighting_pattern_catalog, mobile_melk_lighting_profile_version,
 };
-use cutout_protocols::{MELK_NOTIFY_CHANNEL, MELK_WRITE_CHANNEL};
+use cutout_protocols::MELK_WRITE_CHANNEL;
 
 #[test]
 fn saved_bluetooth_identity_is_canonical_at_the_mobile_boundary() {
@@ -39,18 +36,6 @@ fn mobile_bluetooth_uuid_round_trips_the_core_uuid_without_bytes_or_text() {
     assert_eq!(uuid::Uuid::from(mobile_uuid), MELK_WRITE_CHANNEL.as_uuid());
 }
 
-fn observed_profile() -> std::sync::Arc<MobileMelkLightingProfile> {
-    MobileMelkLightingProfile::new(
-        "MELK-OC21  6A".to_owned(),
-        MobileMelkLightingGattEvidence {
-            service_present: true,
-            write_without_response: true,
-            notify_or_indicate: true,
-        },
-    )
-    .expect("observed MELK evidence should select the profile")
-}
-
 #[test]
 fn mobile_capabilities_match_the_melk_evidence_record() {
     let capabilities = mobile_melk_lighting_capabilities();
@@ -79,114 +64,6 @@ fn profile_catalog_and_fingerprint_are_owned_by_rust() {
     assert_eq!(
         mobile_melk_lighting_capabilities_fingerprint(),
         "1,2,3,4,5,6,7,8,9,10,16,22,75|0|0|0|0"
-    );
-}
-
-#[test]
-fn profile_requires_complete_gatt_evidence_without_a_name_filter() {
-    let result = MobileMelkLightingProfile::new(
-        "MELK-OC21  6A".to_owned(),
-        MobileMelkLightingGattEvidence {
-            service_present: true,
-            write_without_response: true,
-            notify_or_indicate: false,
-        },
-    );
-    assert!(matches!(
-        result,
-        Err(MobileMelkLightingError::InvalidGattEvidence)
-    ));
-
-    let result = MobileMelkLightingProfile::new(
-        "Govee_H607C_D635".to_owned(),
-        MobileMelkLightingGattEvidence {
-            service_present: true,
-            write_without_response: true,
-            notify_or_indicate: true,
-        },
-    );
-    assert!(result.is_ok());
-}
-
-#[test]
-fn writes_include_transport_and_confirmation_policy() {
-    let profile = observed_profile();
-    let write = profile.set_power(true);
-
-    assert_eq!(write.characteristic, MELK_WRITE_CHANNEL.as_uuid().into());
-    assert_eq!(
-        write.confirmation_characteristic,
-        MELK_NOTIFY_CHANNEL.as_uuid().into()
-    );
-    assert_eq!(write.mode, MobileMelkLightingWriteModeDto::WithoutResponse);
-    assert_eq!(write.minimum_interval_ms, Some(50));
-    assert_eq!(write.payload, [0x7e, 0x00, 0x04, 0x01, 0, 0, 0, 0, 0xef]);
-}
-#[test]
-fn initialization_writes_use_the_melk_write_channel() {
-    let writes = observed_profile().initialization();
-    assert_eq!(writes.len(), 2);
-    assert_eq!(writes[0].payload, [0x7e, 0x07, 0x83]);
-    assert_eq!(writes[1].payload, [0x7e, 0x04, 0x04]);
-    assert!(
-        writes
-            .iter()
-            .all(|write| write.characteristic == MELK_WRITE_CHANNEL.as_uuid().into())
-    );
-    assert!(
-        writes
-            .iter()
-            .all(|write| write.mode == MobileMelkLightingWriteModeDto::WithoutResponse)
-    );
-}
-
-#[test]
-fn brightness_rejects_values_outside_the_protocol_range() {
-    let profile = observed_profile();
-    assert_eq!(
-        profile.set_brightness(101),
-        Err(MobileMelkLightingError::InvalidBrightness)
-    );
-}
-
-#[test]
-fn restore_marker_requires_opt_in_and_same_platform_identity() {
-    let marker = MobileMelkLightingRestoreMarker::new(
-        "melk-1".to_owned(),
-        MobileMelkLightingRestoreStateDto {
-            power_on: true,
-            red: 1,
-            green: 2,
-            blue: 3,
-            brightness: 42,
-            playback: None,
-        },
-    )
-    .expect("bounded restore state should be accepted");
-
-    assert_eq!(
-        marker.recover("melk-1".to_owned(), false).kind,
-        MobileMelkLightingRestoreDecisionKindDto::Disabled
-    );
-    assert_eq!(
-        marker.recover("melk-2".to_owned(), true).kind,
-        MobileMelkLightingRestoreDecisionKindDto::DifferentAccessory
-    );
-    let decision = marker.recover("melk-1".to_owned(), true);
-    assert_eq!(
-        decision.kind,
-        MobileMelkLightingRestoreDecisionKindDto::Restore
-    );
-    assert_eq!(
-        decision.requested,
-        Some(MobileMelkLightingRestoreStateDto {
-            power_on: true,
-            red: 1,
-            green: 2,
-            blue: 3,
-            brightness: 42,
-            playback: None,
-        })
     );
 }
 

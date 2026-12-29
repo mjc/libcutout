@@ -12,10 +12,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const GENERATED_PACKAGE: &str = "target/swift-ffi";
-const LEGACY_PACKAGES: [&str; 2] = [
-    "target/swift-ffi/CutoutMobileFFI",
-    "crates/cutout-mobile-ffi/CutoutMobileFFI",
-];
 const FFI_GENERATIONS: &str = "target/swift-ffi/generations";
 const RUST_TARGETS: [&str; 3] = [
     "aarch64-apple-ios",
@@ -25,13 +21,19 @@ const RUST_TARGETS: [&str; 3] = [
 const SWIFT_TOOLS_VERSION: &str = "6.4";
 const DEPLOYMENT_MAJOR: u16 = 27;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ExportMethod {
+    AdHoc,
+    AppStore,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 enum DevCommand {
     SwiftFfi,
     Swift(Vec<String>),
     Xcodebuild(Vec<String>),
     IosDeploy(Option<Vec<String>>),
-    IosCaptures,
+    IosExport(ExportMethod),
 }
 
 fn main() -> ExitCode {
@@ -53,7 +55,7 @@ fn run_cli() -> Result<ExitCode> {
         DevCommand::Swift(rest) => build_apple_client(&root, "swift", &rest),
         DevCommand::Xcodebuild(rest) => build_apple_client(&root, "xcodebuild", &rest),
         DevCommand::IosDeploy(launch) => deploy_ios(&root, launch).map(|()| ExitCode::SUCCESS),
-        DevCommand::IosCaptures => pull_ios_captures(&root).map(|()| ExitCode::SUCCESS),
+        DevCommand::IosExport(method) => export_ios(&root, method).map(|()| ExitCode::SUCCESS),
     }
 }
 
@@ -64,14 +66,17 @@ fn parse_cli(args: &[String]) -> Result<DevCommand> {
         ["swift-ffi"] => Ok(DevCommand::SwiftFfi),
         ["swift", "--", rest @ ..] => Ok(DevCommand::Swift(own(rest))),
         ["xcodebuild", "--", rest @ ..] => Ok(DevCommand::Xcodebuild(own(rest))),
-        ["ios", "captures"] => Ok(DevCommand::IosCaptures),
         ["ios", "deploy"] => Ok(DevCommand::IosDeploy(None)),
         ["ios", "deploy", "--launch"] => Ok(DevCommand::IosDeploy(Some(Vec::new()))),
-        ["ios", "deploy", "--launch", "--", rest @ ..] | ["ios", "deploy", "--", rest @ ..] => {
+        ["ios", "deploy", "--launch", "--", rest @ ..] => {
             Ok(DevCommand::IosDeploy(Some(own(rest))))
         }
+        ["ios", "export", "--method", "ad-hoc"] => Ok(DevCommand::IosExport(ExportMethod::AdHoc)),
+        ["ios", "export", "--method", "app-store"] => {
+            Ok(DevCommand::IosExport(ExportMethod::AppStore))
+        }
         _ => bail!(
-            "usage: cutout-dev swift-ffi | swift -- <args> | xcodebuild -- <args> | ios deploy [--launch [-- <args>...]] | ios captures"
+            "usage: cutout-dev swift-ffi | swift -- <args> | xcodebuild -- <args> | ios deploy [--launch [-- <args>...]] | ios export --method <ad-hoc|app-store>"
         ),
     }
 }
@@ -261,32 +266,23 @@ fn ffi_selector_manifest(generation: &str) -> String {
 
 fn prune_generations(root: &Path, selected: &str) -> Result<()> {
     let dir = root.join(FFI_GENERATIONS);
-    if dir.is_dir() {
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let is_hex = |s: &str| {
-                s.len() == 64
-                    && s.bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            };
-            if entry.file_type()?.is_dir()
-                && entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|s| is_hex(s) && s != selected)
-            {
-                fs::remove_dir_all(entry.path())?;
-            }
-        }
+    if !dir.is_dir() {
+        return Ok(());
     }
-    for rel in LEGACY_PACKAGES {
-        let p = root.join(rel);
-        if let Ok(meta) = fs::symlink_metadata(&p) {
-            if meta.is_dir() {
-                fs::remove_dir_all(&p)?;
-            } else {
-                fs::remove_file(&p)?;
-            }
+    let is_hex = |s: &str| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir()
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|s| is_hex(s) && s != selected)
+        {
+            fs::remove_dir_all(entry.path())?;
         }
     }
     Ok(())
@@ -299,16 +295,85 @@ fn deploy_ios(root: &Path, launch: Option<Vec<String>>) -> Result<()> {
     );
     let lock = lock_swift_ffi(root)?;
     prepare_swift_ffi(root)?;
-    let device = resolve_device_udid(root)?;
-    let team = env::var("CUTOUT_IOS_DEVELOPMENT_TEAM")
-        .context("CUTOUT_IOS_DEVELOPMENT_TEAM is required")?;
+    let device = resolve_device_udid()?;
+    let team = ios_development_team()?;
     let spotify_id = spotify_client_id()?;
     let auth = ios_appstore_auth_arguments()?;
     let derived = root.join("target/xcode-device-signed");
     let product = derived.join("Build/Products/Debug-iphoneos/CutoutApp.app");
-    let mut build = command("/usr/bin/xcrun");
+    let mut build = ios_xcodebuild(
+        root,
+        &format!("platform=iOS,id={device}"),
+        &team,
+        &spotify_id,
+        &auth,
+    );
     build
-        .current_dir(root.join("swift/CutoutMobile"))
+        .arg("-derivedDataPath")
+        .arg(&derived)
+        .arg("CODE_SIGN_IDENTITY=Apple Development")
+        .arg("build");
+    run(&mut build, "build signed iPhone app")?;
+    drop(lock);
+    install_and_launch_ios(&device, &product, launch)
+}
+
+fn export_ios(root: &Path, method: ExportMethod) -> Result<()> {
+    ensure!(cfg!(target_os = "macos"), "iOS export requires macOS");
+    let lock = lock_swift_ffi(root)?;
+    prepare_swift_ffi(root)?;
+    let team = ios_development_team()?;
+    let spotify_id = spotify_client_id()?;
+    let auth = ios_appstore_auth_arguments()?;
+    let (sub, plist_method) = match method {
+        ExportMethod::AdHoc => ("target/xcode-ad-hoc", "release-testing"),
+        ExportMethod::AppStore => ("target/xcode-app-store", "app-store-connect"),
+    };
+    let base = root.join(sub);
+    let arc_path = base.join("CutoutApp.xcarchive");
+    let exp_dir = base.join("export");
+    let mut archive = ios_xcodebuild(root, "generic/platform=iOS", &team, &spotify_id, &auth);
+    archive.arg("-archivePath").arg(&arc_path).arg("archive");
+    run(&mut archive, "archive signed iOS app")?;
+    drop(lock);
+    if exp_dir.exists() {
+        fs::remove_dir_all(&exp_dir)?;
+    }
+    fs::create_dir_all(&exp_dir)?;
+    let tmp = tempfile::tempdir()?;
+    let plist = tmp.path().join("ExportOptions.plist");
+    fs::write(&plist, export_options_plist(plist_method, &team))?;
+    run(
+        command("/usr/bin/xcrun")
+            .args(["xcodebuild", "-exportArchive", "-archivePath"])
+            .arg(&arc_path)
+            .arg("-exportPath")
+            .arg(&exp_dir)
+            .arg("-exportOptionsPlist")
+            .arg(&plist)
+            .arg("-allowProvisioningUpdates")
+            .args(&auth),
+        "export iOS IPA",
+    )?;
+    for entry in fs::read_dir(&exp_dir)? {
+        let path = entry?.path();
+        if path.extension() == Some(OsStr::new("ipa")) {
+            println!("{}", path.display());
+            return Ok(());
+        }
+    }
+    bail!("no .ipa produced in {}", exp_dir.display());
+}
+
+fn ios_xcodebuild(
+    root: &Path,
+    destination: &str,
+    team: &str,
+    spotify_id: &str,
+    auth: &[String],
+) -> Command {
+    let mut cmd = command("/usr/bin/xcrun");
+    cmd.current_dir(root.join("swift/CutoutMobile"))
         .args([
             "xcodebuild",
             "-project",
@@ -316,38 +381,37 @@ fn deploy_ios(root: &Path, launch: Option<Vec<String>>) -> Result<()> {
             "-scheme",
             "CutoutApp",
             "-destination",
-            &format!("platform=iOS,id={device}"),
-            "-derivedDataPath",
+            destination,
+            "-allowProvisioningUpdates",
         ])
-        .arg(&derived)
-        .arg("-allowProvisioningUpdates")
-        .args(&auth)
+        .args(auth)
         .args([
             "CODE_SIGNING_ALLOWED=YES",
             "CODE_SIGNING_REQUIRED=YES",
             "CODE_SIGN_STYLE=Automatic",
-            "CODE_SIGN_IDENTITY=Apple Development",
         ])
-        .arg(format!("DEVELOPMENT_TEAM={team}"));
-    if let Ok(bundle) = env::var("CUTOUT_IOS_APP_BUNDLE_ID") {
-        build.arg(format!("PRODUCT_BUNDLE_IDENTIFIER={bundle}"));
+        .arg(format!("DEVELOPMENT_TEAM={team}"))
+        .arg(format!("SPOTIFY_CLIENT_ID={spotify_id}"));
+    if let Some(bundle) = env::var("CUTOUT_IOS_APP_BUNDLE_ID")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    {
+        cmd.arg(format!("PRODUCT_BUNDLE_IDENTIFIER={bundle}"));
     }
-    run(
-        build
-            .arg(format!("SPOTIFY_CLIENT_ID={spotify_id}"))
-            .arg("build"),
-        "build signed iPhone app",
-    )?;
-    drop(lock);
-    install_and_launch_ios(&device, &product, &spotify_id, launch)
+    cmd
 }
 
-fn install_and_launch_ios(
-    device: &str,
-    product: &Path,
-    spotify_id: &str,
-    launch: Option<Vec<String>>,
-) -> Result<()> {
+fn export_options_plist(method: &str, team: &str) -> String {
+    let escaped = team
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>method</key><string>{method}</string><key>signingStyle</key><string>automatic</string><key>teamID</key><string>{escaped}</string></dict></plist>\n"
+    )
+}
+
+fn install_and_launch_ios(device: &str, product: &Path, launch: Option<Vec<String>>) -> Result<()> {
     ensure!(product.is_dir(), "missing {}", product.display());
     let out = command("/usr/bin/plutil")
         .args(["-convert", "json", "-o", "-", "--"])
@@ -362,10 +426,6 @@ fn install_and_launch_ios(
     let bundle_id = info["CFBundleIdentifier"]
         .as_str()
         .context("missing CFBundleIdentifier")?;
-    ensure!(
-        info["SpotifyClientID"].as_str() == Some(spotify_id),
-        "Spotify client ID mismatch in Info.plist"
-    );
     run(
         devicectl(&["device", "install", "app", "--device", device]).arg(product),
         "install iPhone app",
@@ -393,81 +453,14 @@ fn install_and_launch_ios(
     Ok(())
 }
 
-fn pull_ios_captures(root: &Path) -> Result<()> {
-    ensure!(cfg!(target_os = "macos"), "iOS capture pull requires macOS");
-    let device = resolve_device_udid(root)?;
-    let bundle = env::var("CUTOUT_IOS_APP_BUNDLE_ID").unwrap_or_else(|_| "lol.cutout.app".into());
-    let dest = env::var_os("CUTOUT_IOS_CAPTURE_DESTINATION")
-        .map_or_else(|| root.join("target/ios-captures"), PathBuf::from);
-    let limit: usize = env::var("CUTOUT_IOS_CAPTURE_LIMIT")
-        .unwrap_or_else(|_| "5".into())
-        .parse()
-        .context("CUTOUT_IOS_CAPTURE_LIMIT must be a positive integer")?;
-    ensure!(limit > 0, "CUTOUT_IOS_CAPTURE_LIMIT must be positive");
-    let tmp = target_tempdir(root)?;
-    let listing = tmp.path().join("captures.json");
-    let container = [
-        "--domain-type",
-        "appDataContainer",
-        "--domain-identifier",
-        &bundle,
-    ];
-    run(
-        devicectl(&["device", "info", "files", "--device", &device])
-            .args(container)
-            .args(["--subdirectory", "Documents", "--json-output"])
-            .arg(&listing),
-        "list captures",
-    )?;
-    let doc: Value = serde_json::from_slice(&fs::read(&listing)?)?;
-    let captures = capture_names(&doc, limit)?;
-    ensure!(!captures.is_empty(), "no captures found in {bundle}");
-    fs::create_dir_all(&dest)?;
-    for name in captures {
-        let out = dest.join(name);
-        run(
-            devicectl(&["device", "copy", "from", "--device", &device])
-                .args(container)
-                .args(["--source", &format!("Documents/{name}"), "--destination"])
-                .arg(&out),
-            &format!("copy {name}"),
-        )?;
-        println!("{}", out.display());
-    }
-    Ok(())
-}
-
-fn capture_names(doc: &Value, limit: usize) -> Result<Vec<&str>> {
-    let files = doc["result"]["files"]
-        .as_array()
-        .context("no files array")?;
-    let mut items: Vec<(&str, &str)> = files
-        .iter()
-        .filter_map(|f| {
-            let name = f["name"].as_str()?;
-            (name.starts_with("cutout-btle-capture-")
-                && Path::new(name).extension() == Some(OsStr::new("jsonl"))
-                && !name.contains(['/', '\\']))
-            .then(|| {
-                (
-                    name,
-                    f["metadata"]["lastModDate"].as_str().unwrap_or_default(),
-                )
-            })
-        })
-        .collect();
-    items.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
-    Ok(items.into_iter().take(limit).map(|(n, _)| n).collect())
-}
-
-fn resolve_device_udid(root: &Path) -> Result<String> {
+fn resolve_device_udid() -> Result<String> {
     if let Some(udid) = env::var("CUTOUT_IOS_DEVICE_UDID")
         .ok()
         .filter(|v| !v.is_empty())
     {
         return Ok(udid);
     }
-    let tmp = target_tempdir(root)?;
+    let tmp = tempfile::tempdir()?;
     let out = tmp.path().join("devices.json");
     run(
         devicectl(&["list", "devices", "--json-output"]).arg(&out),
@@ -488,31 +481,19 @@ fn resolve_device_udid(root: &Path) -> Result<String> {
         .context("no connected booted physical iOS device found")
 }
 
+fn ios_development_team() -> Result<String> {
+    env::var("CUTOUT_IOS_DEVELOPMENT_TEAM")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .context("CUTOUT_IOS_DEVELOPMENT_TEAM is required")
+}
+
 fn spotify_client_id() -> Result<String> {
-    for name in ["CUTOUT_SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_ID"] {
-        if let Ok(val) = env::var(name)
-            && !val.trim().is_empty()
-        {
-            return Ok(val);
-        }
-    }
-    let path = env::var_os("CUTOUT_SPOTIFY_CLIENT_ID_FILE")
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("XDG_CONFIG_HOME")
-                .map(|d| PathBuf::from(d).join("libcutout/spotify-client-id"))
-        })
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(|d| PathBuf::from(d).join(".config/libcutout/spotify-client-id"))
-        })
-        .context("CUTOUT_SPOTIFY_CLIENT_ID is required")?;
-    let val = fs::read_to_string(&path)
-        .with_context(|| format!("read {}", path.display()))?
-        .trim()
-        .to_owned();
-    ensure!(!val.is_empty(), "Spotify client ID must not be empty");
-    Ok(val)
+    ["CUTOUT_SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_ID"]
+        .into_iter()
+        .find_map(|k| env::var(k).ok().filter(|v| !v.trim().is_empty()))
+        .context("CUTOUT_SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_ID is required")
 }
 
 fn ios_appstore_auth_arguments() -> Result<Vec<String>> {
@@ -549,32 +530,18 @@ fn devicectl(args: &[&str]) -> Command {
     cmd
 }
 
-fn target_tempdir(root: &Path) -> Result<tempfile::TempDir> {
-    let dir = root.join("target");
-    fs::create_dir_all(&dir)?;
-    Ok(tempfile::tempdir_in(dir)?)
+fn xcode_developer_dir() -> PathBuf {
+    env::var_os("CUTOUT_DEVELOPER_DIR")
+        .filter(|v| !v.is_empty())
+        .map_or_else(
+            || PathBuf::from("/Applications/Xcode.app/Contents/Developer"),
+            PathBuf::from,
+        )
 }
 
 fn command(program: impl AsRef<OsStr>) -> Command {
-    let default = PathBuf::from("/Applications/Xcode.app/Contents/Developer");
-    let dev_dir = env::var_os("CUTOUT_DEVELOPER_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| default.is_dir().then_some(default.clone()))
-        .or_else(|| {
-            Command::new("/usr/bin/xcode-select")
-                .arg("-p")
-                .env_remove("SDKROOT")
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-        })
-        .unwrap_or(default);
     let mut cmd = Command::new(program);
-    cmd.env("DEVELOPER_DIR", dev_dir)
+    cmd.env("DEVELOPER_DIR", xcode_developer_dir())
         .env_remove("SDKROOT")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER");
@@ -619,14 +586,24 @@ mod tests {
                 DevCommand::IosDeploy(Some(sv(&["--smoke"]))),
             ),
             (
-                sv(&["ios", "deploy", "--", "--smoke"]),
-                DevCommand::IosDeploy(Some(sv(&["--smoke"]))),
+                sv(&["ios", "export", "--method", "ad-hoc"]),
+                DevCommand::IosExport(ExportMethod::AdHoc),
             ),
-            (sv(&["ios", "captures"]), DevCommand::IosCaptures),
+            (
+                sv(&["ios", "export", "--method", "app-store"]),
+                DevCommand::IosExport(ExportMethod::AppStore),
+            ),
         ] {
             assert_eq!(parse_cli(&args).unwrap(), expected);
         }
-        for bad in [sv(&[]), sv(&["swift", "test"]), sv(&["ios", "verify-app"])] {
+        for bad in [
+            sv(&[]),
+            sv(&["swift", "test"]),
+            sv(&["ios", "deploy", "--", "--smoke"]),
+            sv(&["ios", "export"]),
+            sv(&["ios", "export", "--method", "enterprise"]),
+            sv(&["ios", "captures"]),
+        ] {
             assert!(parse_cli(&bad).is_err());
         }
         assert!(build_apple_client(Path::new("unused"), "swift", &sv(&["--skip-build"])).is_err());
@@ -644,40 +621,18 @@ mod tests {
         for name in [&selected, &stale, "keep-me"] {
             fs::create_dir_all(base.join(name)).unwrap();
         }
-        for rel in LEGACY_PACKAGES {
-            fs::create_dir_all(root.path().join(rel)).unwrap();
-        }
         prune_generations(root.path(), &selected).unwrap();
         assert!(
             base.join(&selected).is_dir()
                 && !base.join(&stale).exists()
                 && base.join("keep-me").is_dir()
         );
-        for rel in LEGACY_PACKAGES {
-            assert!(!root.path().join(rel).exists());
-        }
     }
 
     #[test]
-    fn capture_names_filters_sorts_and_limits() {
-        let doc = serde_json::json!({"result": {"files": [
-            {"name": "cutout-btle-capture-old.jsonl", "metadata": {"lastModDate": "2026-01-01"}},
-            {"name": "other.jsonl", "metadata": {"lastModDate": "2026-12-01"}},
-            {"name": "cutout-btle-capture-new.jsonl", "metadata": {"lastModDate": "2026-02-01"}},
-            {"name": "cutout-btle-capture-../escape.jsonl"},
-            {"name": "cutout-btle-capture-note.txt"}
-        ]}});
-        assert_eq!(
-            capture_names(&doc, 1).unwrap(),
-            ["cutout-btle-capture-new.jsonl"]
-        );
-        assert_eq!(
-            capture_names(&doc, 5).unwrap(),
-            [
-                "cutout-btle-capture-new.jsonl",
-                "cutout-btle-capture-old.jsonl"
-            ]
-        );
-        assert!(capture_names(&serde_json::json!({}), 5).is_err());
+    fn export_options_plist_escapes_team_id() {
+        let plist = export_options_plist("release-testing", "A&B<C>");
+        assert!(plist.contains("<key>method</key><string>release-testing</string>"));
+        assert!(plist.contains("<key>teamID</key><string>A&amp;B&lt;C&gt;</string>"));
     }
 }

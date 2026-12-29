@@ -13,7 +13,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
             throw XCTSkip("Charging service acceptance requires Simulator")
         #endif
         guard let baseURLString = ProcessInfo.processInfo.environment["CUTOUT_UI_TEST_CHARGING_SERVICE_BASE_URL"] else {
-            throw XCTSkip("Run scripts/run-service-ui-tests.py charging")
+            throw XCTSkip("Set CUTOUT_UI_TEST_CHARGING_SERVICE_BASE_URL to run charging service UI tests.")
         }
         let baseURL = try XCTUnwrap(URL(string: baseURLString), "Invalid charging service base URL")
         let runID = UUID().uuidString
@@ -49,7 +49,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
                 $0.change_sequence > previousSequence && $0.spot?.votes.up == up && $0.spot?.votes.down == down
             }
         }
-        attachScreenshot(voter, name: "Independent client reads and votes on the service spot")
+        attachScreenshot(of: voter, named: "Independent client reads and votes on the service spot")
         voter.terminate()
 
         openCharging(owner)
@@ -75,7 +75,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
             owner.staticTexts["charging.selected.access-note"].label.contains(updatedNote), owner.debugDescription)
         let ownerRetry = owner.buttons["charging.sync.retry"]
         XCTAssertTrue(ownerRetry.waitForExistence(timeout: 20), owner.debugDescription)
-        attachScreenshot(owner, name: "Queued offline edit survives app relaunch")
+        attachScreenshot(of: owner, named: "Queued offline edit survives app relaunch")
         try await setServiceOffline(false, at: baseURL)
         ownerRetry.tap()
         _ = try await waitForServiceState(at: baseURL) { $0.spot?.access_note == updatedNote }
@@ -95,7 +95,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
             predicate: NSPredicate(format: "label CONTAINS %@", updatedNote),
             object: voter.staticTexts["charging.selected.access-note"])
         XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 20), .completed, voter.debugDescription)
-        attachScreenshot(voter, name: "Cached client converges to the owner's edit after reconnecting")
+        attachScreenshot(of: voter, named: "Cached client converges to the owner's edit after reconnecting")
         voter.terminate()
 
         openCharging(owner)
@@ -112,7 +112,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         openCharging(voter)
         XCTAssertTrue(voter.buttons["charging.empty.add"].waitForExistence(timeout: 20), voter.debugDescription)
         XCTAssertFalse(servicePin(in: voter).exists, voter.debugDescription)
-        attachScreenshot(voter, name: "Withdrawal removes the other client's cached pin")
+        attachScreenshot(of: voter, named: "Withdrawal removes the other client's cached pin")
     }
 
     private struct ServiceSpot: Decodable {
@@ -210,7 +210,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         reload.isInverted = true
         XCTAssertEqual(XCTWaiter.wait(for: [reload], timeout: 3), .completed)
         XCTAssertTrue(empty.exists)
-        attachScreenshot(app, name: "Charging empty results with a stable map")
+        attachScreenshot(of: app, named: "Charging empty results with a stable map")
     }
 
     func testPinVotesToggleReplaceAndPersistWithoutOpeningDetails() throws {
@@ -229,7 +229,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts["charging.selected.access-note"].label.contains("Outlet beside the entrance"),
             app.debugDescription)
-        attachScreenshot(app, name: "Charging selected-pin access note and votes")
+        attachScreenshot(of: app, named: "Charging selected-pin access note and votes")
         // Screen-coordinate conversion can round an exact 44-point target down slightly.
         XCTAssertGreaterThanOrEqual(up.frame.width, 44 - 0.000001)
         XCTAssertGreaterThanOrEqual(up.frame.height, 44 - 0.000001)
@@ -243,7 +243,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         waitForSelection(down, selected: false)
         up.tap()
         waitForSelection(up, selected: true)
-        attachScreenshot(app, name: "Charging selected-pin check and X")
+        attachScreenshot(of: app, named: "Charging selected-pin check and X")
         app.terminate()
         openCharging(app)
         libraryPin(in: app).tap()
@@ -251,7 +251,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["charging.pending-vote"].exists)
         app.buttons["charging.details.open"].firstMatch.tap()
         XCTAssertTrue(app.descendants(matching: .any)["charging.spot.details-screen"].waitForExistence(timeout: 5))
-        attachScreenshot(app, name: "Charging supply and access details")
+        attachScreenshot(of: app, named: "Charging supply and access details")
         let access = app.descendants(matching: .any)["charging.details.access"].firstMatch
         XCTAssertTrue(access.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(
@@ -260,7 +260,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         let power = app.staticTexts["120 V · US 3 Prong"]
         if !power.exists { app.swipeUp() }
         XCTAssertTrue(power.exists, app.debugDescription)
-        attachScreenshot(app, name: "Charging supply details")
+        attachScreenshot(of: app, named: "Charging supply details")
         app.buttons["charging.details.done"].tap()
         XCTAssertTrue(app.buttons["charging.vote.up"].waitForExistence(timeout: 5))
     }
@@ -285,7 +285,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(close.isHittable, app.debugDescription)
         XCTAssertTrue(app.frame.contains(close.frame), app.debugDescription)
-        attachScreenshot(app, name: "Long charging access note fits the presentation")
+        attachScreenshot(of: app, named: "Long charging access note fits the presentation")
         let edit = app.buttons["charging.details.edit"]
         let details = app.descendants(matching: .any)["charging.spot.details-screen"].firstMatch
         let scroll = details.scrollViews.firstMatch
@@ -294,7 +294,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         XCTAssertTrue(edit.isHittable, app.debugDescription)
         XCTAssertTrue(app.frame.contains(edit.frame), app.debugDescription)
         XCTAssertTrue(app.buttons["charging.details.delete"].isHittable, app.debugDescription)
-        attachScreenshot(app, name: "Long charging access note scrolls to its actions")
+        attachScreenshot(of: app, named: "Long charging access note scrolls to its actions")
         edit.tap()
         XCTAssertTrue(app.buttons["charging.editor.save"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(
@@ -346,7 +346,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         let noCoffee = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: coffee)
         XCTAssertEqual(XCTWaiter.wait(for: [noCoffee], timeout: 5), .completed, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Library"].firstMatch.exists)
-        attachScreenshot(app, name: "Charging filtered list")
+        attachScreenshot(of: app, named: "Charging filtered list")
         app.buttons.containing(.staticText, identifier: "Library").firstMatch.tap()
         XCTAssertTrue(app.buttons["charging.vote.up"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(
@@ -416,7 +416,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         app.buttons["charging.placement.confirm"].tap()
         XCTAssertTrue(app.buttons["charging.editor.save"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["charging.placement.confirm"].exists, app.debugDescription)
-        attachScreenshot(app, name: "Charging Add opens placement before the unselected form")
+        attachScreenshot(of: app, named: "Charging Add opens placement before the unselected form")
 
         XCTAssertFalse(app.textFields["charging.editor.latitude"].exists)
         XCTAssertFalse(app.textFields["charging.editor.longitude"].exists)
@@ -708,7 +708,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         for kind in ["charging", "food", "ev"] {
             XCTAssertFalse(app.buttons["charging.editor.kind.\(kind)"].isSelected)
         }
-        attachScreenshot(app, name: "Charging placement retained after changing map mode")
+        attachScreenshot(of: app, named: "Charging placement retained after changing map mode")
     }
 
     func testCollapsedOptionalPriceErrorCanReopenDetails() throws {
@@ -742,7 +742,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         XCTAssertTrue(summary.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(summary.isHittable, app.debugDescription)
         XCTAssertFalse(app.buttons["charging.editor.save"].isEnabled)
-        attachScreenshot(app, name: "Charging collapsed optional-details validation")
+        attachScreenshot(of: app, named: "Charging collapsed optional-details validation")
         summary.tap()
         let priceError = app.staticTexts["charging.editor.price.error"]
         revealChargingControl(priceError, in: app)
@@ -816,7 +816,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         XCTAssertEqual(
             app.staticTexts["charging.placement.instructions"].label,
             "Move the map to position the pin.", app.debugDescription)
-        attachScreenshot(app, name: "Charging placement card at largest text size")
+        attachScreenshot(of: app, named: "Charging placement card at largest text size")
         for control in [cancel, useLocation, confirm] {
             revealPlacementAction(control, in: placement, visibleViewport: visiblePlacementRect)
             XCTAssertTrue(control.isHittable, control.debugDescription)
@@ -830,7 +830,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         revealPlacementAction(confirm, in: placement, visibleViewport: visiblePlacementRect)
         XCTAssertTrue(confirm.isHittable, confirm.debugDescription)
         XCTAssertTrue(visiblePlacementRect.contains(confirm.frame), confirm.debugDescription)
-        attachScreenshot(app, name: "Charging placement confirmation visible at largest text size")
+        attachScreenshot(of: app, named: "Charging placement confirmation visible at largest text size")
         confirm.tap()
         XCTAssertTrue(
             app.descendants(matching: .any)["charging.editor.screen"].waitForExistence(timeout: 5), app.debugDescription
@@ -864,7 +864,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
             app.debugDescription
         )
         app.buttons["charging.details.done"].tap()
-        attachScreenshot(app, name: "Charging spot saved at largest text size")
+        attachScreenshot(of: app, named: "Charging spot saved at largest text size")
 
         app.terminate()
         openCharging(app)
@@ -881,7 +881,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         }
         XCTAssertTrue(persistedAccessNote.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(persistedAccessNote.label.contains(savedAccessNote), app.debugDescription)
-        attachScreenshot(app, name: "Charging spot persists in list after relaunch")
+        attachScreenshot(of: app, named: "Charging spot persists in list after relaunch")
     }
 
     private func libraryPin(in app: XCUIApplication) -> XCUIElement {
@@ -925,7 +925,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         let compactEditor = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in editor.frame.minY > app.frame.height * 0.25 }, object: editor)
         XCTAssertEqual(XCTWaiter.wait(for: [compactEditor], timeout: 5), .completed, app.debugDescription)
-        attachScreenshot(app, name: "Charging spot required fields")
+        attachScreenshot(of: app, named: "Charging spot required fields")
 
         fillRequiredFieldsAndSave(in: app, note: note)
     }
@@ -959,7 +959,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [noteHasFocus], timeout: 5), .completed, app.debugDescription)
         accessNote.typeText(note)
         if let keyboardScreenshot {
-            attachScreenshot(app, name: keyboardScreenshot)
+            attachScreenshot(of: app, named: keyboardScreenshot)
         }
         dismissChargingKeyboard(in: app)
         let freeCost = app.buttons["charging.editor.kind.charging"]
@@ -1094,12 +1094,5 @@ final class ChargingMapDeviceUITests: XCTestCase {
             object: button
         )
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 10), .completed, button.debugDescription)
-    }
-
-    private func attachScreenshot(_ app: XCUIApplication, name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

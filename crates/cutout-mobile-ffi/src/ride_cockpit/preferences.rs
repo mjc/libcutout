@@ -75,7 +75,7 @@ impl Change {
                 Self::Save(view.display, Some(view.scene))
             }
             Self::Save(display, scene) => Self::Save(
-                db.save_ride_display_settings(id.to_owned(), display.clone(), *scene)?,
+                db.save_ride_display_settings(id, display.clone(), *scene)?,
                 *scene,
             ),
             Self::Scene(scene) => {

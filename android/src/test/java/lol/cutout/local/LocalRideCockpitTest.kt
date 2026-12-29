@@ -1,5 +1,7 @@
 package lol.cutout.local
 
+import lol.cutout.ffitest.viewTree
+
 import lol.cutout.ffitest.fixtureLink
 import lol.cutout.ffitest.hasFootpadRidge
 import android.app.Activity
@@ -171,7 +173,7 @@ class LocalRideCockpitTest {
             assertEquals(HorizonAlertLevel.NONE, ride.horizonAlertLevel())
             assertEquals(View.GONE, tagged<View>(ride, "ride.cockpit.warning").visibility)
             assertTrue(ride.contentDescription.toString().contains(CutoutUi(context).label("vesc.stop.switch_full")))
-            val healthyHeadroom = children(tagged<View>(ride, "euc.ride.headroom"))
+            val healthyHeadroom = viewTree(tagged<View>(ride, "euc.ride.headroom"))
                 .filterIsInstance<TextView>().first { it.text.toString() == "100%" }
             assertEquals(HorizonTokens.INK, healthyHeadroom.currentTextColor)
 
@@ -194,7 +196,7 @@ class LocalRideCockpitTest {
             ))
             layoutView(ride, 1080, 2200)
             assertEquals(HorizonAlertLevel.NONE, ride.horizonAlertLevel())
-            val unavailableHeadroom = children(tagged<View>(ride, "euc.ride.headroom"))
+            val unavailableHeadroom = viewTree(tagged<View>(ride, "euc.ride.headroom"))
                 .filterIsInstance<TextView>().first { it.text.toString() == "--" }
             assertEquals(HorizonTokens.MUTED, unavailableHeadroom.currentTextColor)
 
@@ -382,10 +384,10 @@ class LocalRideCockpitTest {
                     assertEquals(
                         "Horizon logo missing for $vehicleKind at font scale $fontScale",
                         true,
-                        children(ride).any { it.tag == "ride.horizon.logo" },
+                        viewTree(ride).any { it.tag == "ride.horizon.logo" },
                     )
-                    assertTrue("Horizon speed missing for $vehicleKind at font scale $fontScale", children(ride).any { it.tag == "ride.hero.speed" })
-                    assertTrue("Horizon battery missing for $vehicleKind at font scale $fontScale", children(ride).any { it.tag == "ride.readings.open" })
+                    assertTrue("Horizon speed missing for $vehicleKind at font scale $fontScale", viewTree(ride).any { it.tag == "ride.hero.speed" })
+                    assertTrue("Horizon battery missing for $vehicleKind at font scale $fontScale", viewTree(ride).any { it.tag == "ride.readings.open" })
                 }
             }
         } finally {
@@ -819,12 +821,12 @@ class LocalRideCockpitTest {
             assertTrue("Timed out waiting for scene preferences", awaitCondition {
                 tagged<Switch>(decor, "ride.display.session_strip").isEnabled
             })
-            assertTrue(children(decor).filterIsInstance<TextView>().any { it.text.endsWith(" · Horizon") })
+            assertTrue(viewTree(decor).filterIsInstance<TextView>().any { it.text.endsWith(" · Horizon") })
             assertFalse(hasText(decor, "Trail Pine"))
             assertFalse(hasText(decor, "Graphite Signal"))
-            assertFalse(children(decor).any { it.tag == "ride.display.palette.trail_pine" })
-            assertNull(children(decor).firstOrNull { it.tag == "ride.display.envelope_ribbon" })
-            assertNull(children(decor).firstOrNull { it.tag == "ride.display.face.horizon" })
+            assertFalse(viewTree(decor).any { it.tag == "ride.display.palette.trail_pine" })
+            assertNull(viewTree(decor).firstOrNull { it.tag == "ride.display.envelope_ribbon" })
+            assertNull(viewTree(decor).firstOrNull { it.tag == "ride.display.face.horizon" })
             assertTrue(tagged<View>(decor, "ride.display.additional").performClick())
             assertNull(decor.findViewWithTag<View>("ride.display.save"))
             val seasons = tagged<ViewGroup>(decor, "ride.display.horizon.season")
@@ -1310,7 +1312,7 @@ class LocalRideCockpitTest {
 
             // 2. Open display settings on Wheel A via Tune, change the session strip, go back, and switch to Wheel B
             // BEFORE draining the async save/load callbacks.
-            assertNull(children(ride).firstOrNull { it.tag == "ride.customize-display" })
+            assertNull(viewTree(ride).firstOrNull { it.tag == "ride.customize-display" })
             tagged<View>(activity.window.decorView, "navigation.${R.string.configuration}").performClick()
             ShadowLooper.idleMainLooper()
             tagged<View>(activity.window.decorView, "settings.open-ride-display").performClick()
@@ -1642,7 +1644,7 @@ class LocalRideCockpitTest {
             layoutView(ride, 1080, 2200)
 
             val headroomCard = tagged<View>(ride, "euc.ride.headroom")
-            val headroomTexts = children(headroomCard).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            val headroomTexts = viewTree(headroomCard).filterIsInstance<TextView>().map { it.text.toString() }.toList()
             val resolvedHandle = org.robolectric.util.ReflectionHelpers.getField<CutoutSessionStateHandle?>(ride, "sessionState")
             assertTrue(
                 "Expected live 80% headroom from session-backed trace, got=$headroomTexts " +
@@ -1707,7 +1709,7 @@ class LocalRideCockpitTest {
     }
 
     private fun findRideDashboard(root: View): RideDashboardView =
-        children(root).filterIsInstance<RideDashboardView>().first()
+        viewTree(root).filterIsInstance<RideDashboardView>().first()
 
     private fun freshReplay() = productionReplayPresentation().let { replay ->
         val now = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
@@ -1769,14 +1771,9 @@ class LocalRideCockpitTest {
     }
 
     private fun hasText(root: View, expected: String): Boolean =
-        children(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
-
-    private fun children(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(children(view.getChildAt(index)))
-    }
+        viewTree(root).filterIsInstance<TextView>().any { it.text.toString() == expected }
 
     private inline fun <reified T : View> tagged(root: View, tag: String): T =
-        children(root).firstOrNull { it.tag == tag } as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
+        viewTree(root).firstOrNull { it.tag == tag } as? T ?: error("Missing ${T::class.java.simpleName} tagged $tag")
 
 }

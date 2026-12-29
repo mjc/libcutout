@@ -5449,22 +5449,6 @@ impl RideDatabase {
         ))
     }
 
-    /// Same export as [`Self::export_pevcap_capture`]. `None` means `should_pause`
-    /// asked to stop before another stored chunk, and the partial file is removed.
-    pub(crate) fn export_pevcap_capture_pausing(
-        &self,
-        digest: &str,
-        destination: &Path,
-        should_pause: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<String>, StorageError> {
-        self.export_pevcap_capture_with_chunk_hook_inner(
-            digest,
-            destination,
-            |_| Ok(()),
-            should_pause,
-        )
-    }
-
     #[cfg(test)]
     pub(crate) fn export_pevcap_capture_with_chunk_hook(
         &self,

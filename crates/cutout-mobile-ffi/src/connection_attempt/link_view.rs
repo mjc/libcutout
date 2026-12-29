@@ -551,23 +551,6 @@ impl CutoutSessionStateHandle {
         clippy::needless_pass_by_value,
         reason = "UniFFI exports own boundary strings"
     )]
-    pub fn cockpit_scope_matches(
-        &self,
-        identity: String,
-        lookup: crate::MobileVehicleKindDto,
-    ) -> bool {
-        self.lock_inner()
-            .session_state()
-            .connection
-            .preferences()
-            .cockpit
-            .matches(&identity, lookup.into())
-    }
-
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI exports own boundary strings"
-    )]
     pub fn remember_link_name(&self, identifier: String, name: String) {
         self.lock_inner()
             .link_preferences_mut()

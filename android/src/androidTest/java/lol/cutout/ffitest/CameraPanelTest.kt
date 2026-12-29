@@ -1,7 +1,6 @@
 package lol.cutout.ffitest
 
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import android.app.Activity
@@ -38,7 +37,7 @@ open class CameraPanelTest {
                 check(panel.findViewWithTag<View>("camera.truth.card")?.visibility == View.GONE) {
                     "Camera truth must remain hidden until Rust has accepted read-only evidence"
                 }
-                check(descendants(panel).none { it is TextView && it.hint?.contains("IP", ignoreCase = true) == true }) {
+                check(viewTree(panel).none { it is TextView && it.hint?.contains("IP", ignoreCase = true) == true }) {
                     "The fixed Rust-owned camera origin must not gain an IP-entry field"
                 }
             }
@@ -118,8 +117,4 @@ open class CameraPanelTest {
         recordingRequest = recording, stillRequest = still,
     )
 
-    private fun descendants(view: View): Sequence<View> = sequence {
-        yield(view)
-        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
-    }
 }
