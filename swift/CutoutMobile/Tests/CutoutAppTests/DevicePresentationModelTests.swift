@@ -337,6 +337,55 @@ final class DevicePresentationModelTests: XCTestCase {
     }
 
     @MainActor
+    func testRideMapIdentityUsesRustSelectedIdentifier() throws {
+        let suiteName = "DevicePresentationModelTests.selectedLinkIdentity.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = DevicePickerSelectionStore(defaults: defaults)
+        store.save(platformIdentifier: "saved-wheel")
+        let model = makeFixture(selectedDeviceStore: store)
+
+        XCTAssertEqual(model.rideMapVehicleIdentity, "saved-wheel")
+
+        model.renderFixture(
+            ConnectionSelection(platformIdentifier: "active-wheel", title: "Active wheel", route: nil))
+        XCTAssertEqual(model.rideMapVehicleIdentity, "active-wheel")
+
+        model.clearSelection()
+        XCTAssertEqual(model.rideMapVehicleIdentity, "saved-wheel")
+    }
+
+    @MainActor
+    func testGarageActionStateUsesRustLinkProjection() {
+        let model = makeFixture()
+        let identifier = "active-wheel"
+        model.renderFixture(ConnectionSelection(platformIdentifier: identifier, title: "Active wheel", route: nil))
+
+        XCTAssertEqual(model.garageActionState(for: identifier.uppercased()), .connected)
+        XCTAssertEqual(model.garageActionState(for: "saved-wheel"), .saved)
+
+        model.fixture.stage = .failed
+        model.refreshLink()
+        XCTAssertEqual(model.garageActionState(for: identifier), .retry)
+        XCTAssertEqual(model.garageActionState(for: "saved-wheel"), .connect)
+    }
+
+    @MainActor
+    func testFailedLinkWithoutDiagnosticDoesNotInventScanFailureText() {
+        let model = makeFixture()
+        let row = DevicePickerRow(
+            id: "nearby-wheel", title: "Nearby wheel", subtitle: "", detail: "",
+            state: .supported(action: "Connect"), symbolName: "circle")
+        let scan = DevicePickerScanState(status: .scanning, rows: [row])
+        model.fixture.scanState = scan
+        model.fixture.stage = .failed
+        model.refreshLink()
+
+        XCTAssertEqual(model.scanState?.status, scan.status)
+        XCTAssertEqual(model.scanState?.rows.map(\.id), [row.id])
+    }
+
+    @MainActor
     func testCommitsPairSelectionOnlyAfterAcceptedAction() throws {
         let suiteName = "DevicePresentationModelTests.devicePair.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

@@ -79,6 +79,8 @@ final class DevicePickerAppearanceTests: XCTestCase {
         }
         let upper = identifier.uppercased()
         XCTAssertEqual(state(.connecting, active: upper), .connecting)
+        XCTAssertEqual(state(.identified, active: upper), .connecting)
+        XCTAssertEqual(state(.retrying, active: upper), .connecting)
         XCTAssertEqual(state(.live, active: upper), .connected)
         XCTAssertEqual(state(.live, active: "other"), .saved)
         XCTAssertEqual(state(.failed, active: upper), .retry)

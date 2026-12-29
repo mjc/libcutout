@@ -159,8 +159,8 @@ final class DevicePresentationModel {
         if view.unavailableSelection {
             return .failed(localizedAppText("picker.error.device_no_longer_available"), rows: scan?.rows ?? [])
         }
-        if view.stage == .failed {
-            return .failed(SessionConnectionPhase.fromLink(view).displayText, rows: scan?.rows ?? [])
+        if view.stage == .failed, let failure = view.diagnostic?.failure {
+            return .failed(failure.displayText, rows: scan?.rows ?? [])
         }
         return scan
     }
@@ -254,7 +254,7 @@ final class DevicePresentationModel {
     func refreshSettings() { withMutation(keyPath: \.settings) {} }
 
     var rideMapVehicleIdentity: String? {
-        connectionState.selection?.platformIdentifier ?? savedPlatformIdentifier
+        link.selectedIdentifier
     }
 
     var rideMapVehicleName: String? {

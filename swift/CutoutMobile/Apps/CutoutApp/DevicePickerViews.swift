@@ -239,10 +239,12 @@ struct DevicePickerView: View {
                         .foregroundStyle(RideHorizonTheme.peach)
                         .accessibilityHidden(true)
                 }
-                Text(statusMessage)
-                    .font(.footnote)
-                    .foregroundStyle(actionState == .retry ? RideHorizonTheme.ink : palette.mutedInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let statusMessage {
+                    Text(statusMessage)
+                        .font(.footnote)
+                        .foregroundStyle(actionState == .retry ? RideHorizonTheme.ink : palette.mutedInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
             .id("device-picker.connection-status")
@@ -263,13 +265,12 @@ struct DevicePickerView: View {
         for actionState: GarageVehicleConnectionActionState,
         isNearby: Bool,
         vehicleTitle: String
-    ) -> String {
+    ) -> String? {
         switch actionState {
         case .connecting:
             return localizedAppText("picker.announcement.connecting", vehicleTitle)
         case .retry:
-            if let statusText = connectionState.statusText { return statusText }
-            return "Couldn’t connect to \(vehicleTitle). Check that it’s awake and nearby."
+            return connectionState.statusText
         case .connected:
             return localizedAppText("picker.status.live")
         case .connect, .saved:
