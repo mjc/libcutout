@@ -196,11 +196,13 @@ impl MobileChargingStopPrompts {
                     .observe(None, context.can_present)
                     .into();
             };
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if !state
+            let restore = self
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
                 .history()
-                .is_some_and(|(ride_id, _)| ride_id == observation.ride_id)
-            {
+                .is_none_or(|(ride_id, _)| ride_id != observation.ride_id);
+            let restored = if restore {
                 let stored = database
                     .as_ref()
                     .and_then(|database| {
@@ -213,11 +215,19 @@ impl MobileChargingStopPrompts {
                     .into_iter()
                     .filter_map(|(lat, lon)| ride_maps::Coordinate::from_fixed_parts(lat, lon).ok())
                     .collect();
-                *state =
+                Some(
                     cutout_application::charging::stop_prompt::ChargingStopPromptService::restored(
                         observation.ride_id,
                         locations,
-                    );
+                    ),
+                )
+            } else {
+                None
+            };
+            // Synchronous UI dismissal must never wait on the SQLite worker.
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(restored) = restored {
+                *state = restored;
             }
             state.observe(Some(observation), context.can_present).into()
         })
@@ -318,9 +328,7 @@ fn unix_seconds(milliseconds: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cutout_core::{
-        ChargeMode, Measured, MonotonicTimestamp, RideOperatingState, Speed, TelemetrySnapshot,
-    };
+    use cutout_core::{ChargeMode, Measured, MonotonicTimestamp, Speed, TelemetrySnapshot};
 
     fn location() -> MobilePhoneLocationSampleDto {
         MobilePhoneLocationSampleDto {
@@ -422,6 +430,23 @@ mod tests {
 
     #[tokio::test]
     async fn charging_stop_history_survives_repeat_observation_without_database() {
+        exercise_history(None).await;
+    }
+
+    #[test]
+    fn acknowledged_stop_survives_a_new_policy_and_reopened_database() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let path = std::env::temp_dir().join(format!("cutout-stop-{}.sqlite3", Uuid::new_v4()));
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(exercise_history(Some(&path)));
+        let _ = std::fs::remove_file(path);
+    }
+
+    async fn exercise_history(path: Option<&std::path::Path>) {
         let ride = MobileRideMapCore::new();
         ride.ensure_recording_for_vehicle_with_connection_generation(
             "wheel",
@@ -438,16 +463,32 @@ mod tests {
             can_present: true,
             phone_connected_to_power: true,
         };
-        let policy = Arc::new(MobileChargingStopPrompts::new(None));
+        let open = |path: &std::path::Path| {
+            crate::open_ride_database(path.to_string_lossy().into_owned()).unwrap()
+        };
+        let database = path.map(open);
+        let policy = Arc::new(MobileChargingStopPrompts::new(database.clone()));
         let decision = Arc::clone(&policy)
             .observe(Arc::clone(&ride), Arc::clone(&session), context)
             .await;
         let MobileChargingStopDecisionDto::Offer { prompt } = decision else {
             panic!("expected first prompt")
         };
-        assert!(Arc::clone(&policy).presented(prompt.clone()).await);
+        assert!(Arc::clone(&policy).presented(prompt).await);
         policy.dismiss();
-        let decision = policy.observe(ride, session, context).await;
+        let decision = policy
+            .observe(Arc::clone(&ride), Arc::clone(&session), context)
+            .await;
+        assert_eq!(decision, MobileChargingStopDecisionDto::NearbyPrompt);
+        let (Some(path), Some(database)) = (path, database) else {
+            return;
+        };
+        database.shutdown().unwrap();
+        drop(database);
+        let database = open(path);
+        let restored = Arc::new(MobileChargingStopPrompts::new(Some(Arc::clone(&database))));
+        let decision = restored.observe(ride, session, context).await;
+        database.shutdown().unwrap();
         assert_eq!(decision, MobileChargingStopDecisionDto::NearbyPrompt);
     }
 }
