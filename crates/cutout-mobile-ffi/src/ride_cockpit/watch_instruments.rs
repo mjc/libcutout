@@ -268,14 +268,14 @@ mod tests {
             duration_milliseconds: 60_000,
             distance_millimetres: 1_000_000,
         });
-        assert!(super::mobile_watch_ride(Active, None, None, true).is_none());
-        assert!(super::mobile_watch_ride(Stopped, stats, None, true).is_none());
-        let paused = super::mobile_watch_ride(Paused, stats, Some(10_000), true).unwrap();
+        assert!(mobile_watch_ride(Active, None, None, true).is_none());
+        assert!(mobile_watch_ride(Stopped, stats, None, true).is_none());
+        let paused = mobile_watch_ride(Paused, stats, Some(10_000), true).unwrap();
         assert!(!paused.recording);
         assert_eq!(paused.duration, crate::ride_duration_text(60_000));
         assert_eq!(paused.distance.text, "1.0");
         assert_eq!(paused.average.unwrap().text, "36.0");
-        let active = super::mobile_watch_ride(Active, stats, None, false).unwrap();
+        let active = mobile_watch_ride(Active, stats, None, false).unwrap();
         assert!(active.recording);
         assert_eq!(active.distance.text, "0.6");
         assert!(active.average.is_none());
