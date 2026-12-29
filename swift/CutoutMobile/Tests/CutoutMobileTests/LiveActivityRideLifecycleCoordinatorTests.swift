@@ -1072,7 +1072,10 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testBackgroundBeforeRecoveryStillFlushesAndRestoresOriginalIdentity() async throws {
-        let markerStore = RideSessionMarkerStore()
+        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.bg-recovery.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let markerStore = RideSessionMarkerStore(defaults: defaults)
         let source = CutoutSessionStateHandle()
         let original = try source.reduceRideSession(input: .start(platformIdentifier: "wheel"))
         markerStore.save(try XCTUnwrap(source.exportRideSessionMarker()))
@@ -1120,7 +1123,10 @@ final class LiveActivityRideLifecycleCoordinatorTests: XCTestCase {
     }
 
     func testExplicitStopBeforeRecoveryClearsMarkerAndFencesLateRecovery() async throws {
-        let markerStore = RideSessionMarkerStore()
+        let suiteName = "LiveActivityRideLifecycleCoordinatorTests.stop-recovery.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let markerStore = RideSessionMarkerStore(defaults: defaults)
         let original = CutoutSessionStateHandle()
         _ = try original.reduceRideSession(input: .start(platformIdentifier: "wheel"))
         markerStore.save(try XCTUnwrap(original.exportRideSessionMarker()))

@@ -284,8 +284,10 @@ final class BatteryEstimatorFfiTests: XCTestCase {
         let initial = try await requireNext(observer, nowMs: 0)
 
         let cancelledObserver = session.createBatteryEstimatorObserver()
+        let started = expectation(description: "cancelled observer task started")
         let pending = Task {
-            await withTaskCancellationHandler {
+            started.fulfill()
+            return await withTaskCancellationHandler {
                 await cancelledObserver.next(
                     afterGeneration: initial.generation,
                     afterSummaryRevision: initial.summaryRevision,
@@ -296,7 +298,8 @@ final class BatteryEstimatorFfiTests: XCTestCase {
                 cancelledObserver.cancel()
             }
         }
-        try await Task.sleep(for: .milliseconds(20))
+        await fulfillment(of: [started], timeout: 5)
+        await Task.yield()
         pending.cancel()
         let cancelledResult = await pending.value
         XCTAssertNil(cancelledResult)

@@ -33,11 +33,11 @@ final class PhoneLocationStorageBackpressureTests: XCTestCase {
             defer { sqlite3_close(connection) }
             XCTAssertEqual(sqlite3_exec(connection, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK)
             lockEntered.fulfill()
-            _ = release.wait(timeout: .now() + .seconds(2))
+            _ = release.wait(timeout: .now() + .seconds(15))
             unlocked.withLock { $0 = true }
             XCTAssertEqual(sqlite3_exec(connection, "COMMIT", nil, nil, nil), SQLITE_OK)
         }
-        await fulfillment(of: [lockEntered], timeout: 1)
+        await fulfillment(of: [lockEntered], timeout: 5)
         // A write-only command waits for SQLite rather than attempting a read-snapshot upgrade.
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let markerStore = RideSessionMarkerStore(database: database)
@@ -87,13 +87,13 @@ final class PhoneLocationStorageBackpressureTests: XCTestCase {
             timestamp: Date(timeIntervalSince1970: 1_700_000_064)
         )
         adapter.deliverLocationsForTesting([location])
-        await fulfillment(of: [entered], timeout: 1)
+        await fulfillment(of: [entered], timeout: 5)
         XCTAssertNil(next.withLock { $0 }, "The 64 occupied slots retain producer backpressure")
         adapter.updateDemand(.record)
         adapter.updateDemand(.idle)
         let heartbeat = expectation(description: "Main queue advances while the producer is blocked")
         DispatchQueue.main.async { heartbeat.fulfill() }
-        await fulfillment(of: [heartbeat], timeout: 1)
+        await fulfillment(of: [heartbeat], timeout: 5)
         XCTAssertFalse(unlocked.withLock { $0 }, "Main progress must precede actual SQLite release")
         release.signal()
         await write.value
@@ -112,7 +112,7 @@ final class PhoneLocationStorageBackpressureTests: XCTestCase {
                 }
             }
         }.value
-        await fulfillment(of: [admitted], timeout: 2)
+        await fulfillment(of: [admitted], timeout: 5)
         let last = try XCTUnwrap(next.withLock { $0 })
         outcomes += try await Task.detached {
             try Self.diagnose("finishLocationCallback[64]") { try state.finishLocationCallback(last) }

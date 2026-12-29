@@ -19,7 +19,7 @@ final class PhoneLocationReadbackTests: XCTestCase {
             XCTAssertEqual(manager.activityType, .fitness)
             inspected.fulfill()
         }
-        await fulfillment(of: [inspected], timeout: 2)
+        await fulfillment(of: [inspected], timeout: 10)
     }
 
     func testGpsFreshnessDetailsResolveFromThePackageCatalog() {

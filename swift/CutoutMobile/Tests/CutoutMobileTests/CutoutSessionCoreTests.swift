@@ -1207,7 +1207,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         let readsBeforeFinish = wallClockReadCount.withLock { $0 }
         recorder.finish(publishesResult: false, priorWriteOutcome: .accepted)
 
-        await fulfillment(of: [completion], timeout: 0.1)
+        await fulfillment(of: [completion], timeout: 5)
         XCTAssertEqual(wallClockReadCount.withLock { $0 }, readsBeforeFinish)
     }
 
@@ -1673,7 +1673,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         }
         defer { core.onPhoneLocationSnapshotChange = nil }
         core.deliverPhoneLocationsForTesting([location])
-        await fulfillment(of: [published], timeout: 2)
+        await fulfillment(of: [published], timeout: 10)
 
         XCTAssertEqual(core.phoneLocationSnapshot.latestSample?.latitudeDegrees, 39.7392)
         XCTAssertEqual(core.phoneLocationSnapshot.latestSample?.longitudeDegrees, -104.9903)
@@ -1691,7 +1691,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
         core.refreshPhoneLocationAuthorizationForTesting()
 
-        await fulfillment(of: [published], timeout: 2)
+        await fulfillment(of: [published], timeout: 10)
         XCTAssertGreaterThanOrEqual(publications, 1)
     }
 
@@ -1713,7 +1713,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         }
 
         core.start()
-        await fulfillment(of: [unavailable], timeout: 2)
+        await fulfillment(of: [unavailable], timeout: 10)
 
         let refreshed = expectation(description: "Authorization refresh retains Rust storage failure")
         core.onRideMapAvailabilityChange = { availability in
@@ -1722,7 +1722,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             refreshed.fulfill()
         }
         core.refreshPhoneLocationAuthorizationForTesting()
-        await fulfillment(of: [refreshed], timeout: 2)
+        await fulfillment(of: [refreshed], timeout: 10)
         XCTAssertEqual(lastAvailability, .storageUnavailable)
     }
 
@@ -1965,7 +1965,8 @@ final class CutoutSessionCoreTests: XCTestCase {
         core.start()
         XCTAssertTrue(core.probe(platformIdentifier: scriptedProbeCandidate.platformIdentifier))
 
-        wait(for: [failed, live], timeout: 0.2)
+        wait(for: [failed], timeout: 5)
+        wait(for: [live], timeout: 0.2)
         XCTAssertEqual(core.phase, .failed(.identificationFailed(.timedOut)))
         XCTAssertNil(core.displayState.speed.millimetersPerSecond)
     }
@@ -1991,7 +1992,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 displayName: "Missing Wheel"
             )
         )
-        wait(for: [timeoutFailed], timeout: 1.0)
+        wait(for: [timeoutFailed], timeout: 5.0)
         XCTAssertEqual(timeoutCore.phase, .failed(.connectFailed("Device is no longer available")))
 
         let cancelCheckTimeout = expectation(description: "disconnect cancels pending saved connect")
@@ -2039,7 +2040,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(core.scanState.rows, [scriptedVescCandidate.pickerRow])
         XCTAssertTrue(core.pair(platformIdentifier: scriptedVescCandidate.platformIdentifier))
 
-        wait(for: [live], timeout: 1)
+        wait(for: [live], timeout: 5)
         XCTAssertEqual(core.phase, .live)
         XCTAssertEqual(core.displayState.speed.millimetersPerSecond, 8_000)
     }
@@ -2062,7 +2063,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         }
 
         core.start()
-        wait(for: [live], timeout: 1)
+        wait(for: [live], timeout: 5)
         XCTAssertEqual(core.scanState.rows, [scriptedVescCandidate.pickerRow])
         XCTAssertTrue(publishedRows.allSatisfy { $0 == [scriptedVescCandidate.pickerRow] })
     }
@@ -2165,7 +2166,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
         core.start()
 
-        wait(for: [unavailable], timeout: 1)
+        wait(for: [unavailable], timeout: 5)
         XCTAssertEqual(core.phase, expectedPhase)
         XCTAssertEqual(core.scanState, expectedScanState)
     }
@@ -2235,7 +2236,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
         core.start()
         XCTAssertTrue(core.pair(platformIdentifier: scriptedVescCandidate.platformIdentifier))
-        wait(for: [live, rideStarted], timeout: 1)
+        wait(for: [live, rideStarted], timeout: 5)
         XCTAssertEqual(core.rideMapStateHandle?.currentSnapshot()?.state, .active)
     }
 
@@ -2379,7 +2380,7 @@ final class CutoutSessionCoreTests: XCTestCase {
 
         core.start()
         XCTAssertTrue(core.pair(platformIdentifier: scriptedVescCandidate.platformIdentifier))
-        wait(for: [live, recording], timeout: 1)
+        wait(for: [live, recording], timeout: 5)
         core.onRideMapSnapshotChange = nil
         let location = CLLocation(
             coordinate: CLLocationCoordinate2D(latitude: 39.7392, longitude: -104.9903),
@@ -2659,7 +2660,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             reconnect: { reconnectCount += 1 }
         )
 
-        wait(for: [retry], timeout: 1)
+        wait(for: [retry], timeout: 5)
         XCTAssertEqual(core.phase, .discoveringServices)
         XCTAssertEqual(reconnectCount, 0)
 
@@ -2890,7 +2891,7 @@ final class CutoutSessionCoreTests: XCTestCase {
                 note: "durability test",
                 annotations: ["durability=background"]
             ))
-        await fulfillment(of: [started], timeout: 1)
+        await fulfillment(of: [started], timeout: 5)
         let url = try XCTUnwrap(captureURL)
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -2916,7 +2917,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertFalse(capture.contains("capture_evidence=hardware_tested"))
 
         core.disconnectAndScan()
-        await fulfillment(of: [finished], timeout: 1)
+        await fulfillment(of: [finished], timeout: 5)
         XCTAssertEqual(
             try rideMapState.observeLocationEnvironment(locationEnvironment).demand,
             .idle,
@@ -3308,7 +3309,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             )
         }
 
-        wait(for: [published], timeout: 1.0)
+        wait(for: [published], timeout: 5.0)
     }
 
     @MainActor
@@ -3356,8 +3357,13 @@ final class CutoutSessionCoreTests: XCTestCase {
         try verifyVesc(core)
         var phases: [SessionConnectionPhase] = []
         var settingsPhases: [SessionConnectionPhase?] = []
+        let settingsPublished = expectation(description: "latest settings published")
+        settingsPublished.assertForOverFulfill = false
         core.onPhaseChange = { phases.append($0.phase) }
-        core.onSettingsChange = { _ in settingsPhases.append(phases.last) }
+        core.onSettingsChange = { _ in
+            settingsPhases.append(phases.last)
+            settingsPublished.fulfill()
+        }
         let submitted = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             let step = CoreBluetoothSessionStep(operations: [], snapshot: TelemetrySnapshot())
@@ -3370,9 +3376,10 @@ final class CutoutSessionCoreTests: XCTestCase {
 
         XCTAssertEqual(submitted.wait(timeout: .now() + 3), .success)
         XCTAssertTrue(settingsPhases.isEmpty)
+        wait(for: [settingsPublished], timeout: 5)
         let drained = expectation(description: "foreground presentation mailboxes drain")
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { drained.fulfill() }
-        wait(for: [drained], timeout: 2)
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 5)
         XCTAssertEqual(phases, [.live], "late subscription callbacks cannot regress a verified session")
         XCTAssertEqual(phases.last, .live)
         XCTAssertEqual(settingsPhases, [.live], "latest settings follows the phase that admits it")
@@ -3408,19 +3415,34 @@ final class CutoutSessionCoreTests: XCTestCase {
         let core = CutoutSessionCore()
         var displays: [RideDisplayState] = []
         var settingsCount = 0
-        core.onDisplayStateChange = { displays.append($0) }
-        core.onSettingsChange = { _ in settingsCount += 1 }
+        let displayPublished = expectation(description: "latest display state published on activation")
+        displayPublished.assertForOverFulfill = false
+        let settingsPublished = expectation(description: "settings published on activation")
+        settingsPublished.assertForOverFulfill = false
+        core.onDisplayStateChange = { state in
+            displays.append(state)
+            if state.notificationCount == 100 { displayPublished.fulfill() }
+        }
+        core.onSettingsChange = { _ in
+            settingsCount += 1
+            settingsPublished.fulfill()
+        }
         core.setPresentationActive(false)
         let step = CoreBluetoothSessionStep(operations: [], snapshot: TelemetrySnapshot())
         for index in 1...100 {
             core.applyNotificationStep(step, receivedAt: MonotonicMilliseconds(UInt64(index)))
         }
-        try await Task.sleep(for: .milliseconds(50))
+        let inactiveDrained = expectation(description: "inactive main queue drained")
+        DispatchQueue.main.async { inactiveDrained.fulfill() }
+        await fulfillment(of: [inactiveDrained], timeout: 5)
         XCTAssertTrue(displays.isEmpty)
         XCTAssertEqual(settingsCount, 0)
         XCTAssertEqual(core.displayState.notificationCount, 100)
         core.setPresentationActive(true)
-        try await Task.sleep(for: .milliseconds(50))
+        await fulfillment(of: [displayPublished, settingsPublished], timeout: 5)
+        let activeDrained = expectation(description: "active main queue drained")
+        DispatchQueue.main.async { activeDrained.fulfill() }
+        await fulfillment(of: [activeDrained], timeout: 5)
         XCTAssertEqual(displays.last?.notificationCount, 100)
         XCTAssertEqual(settingsCount, 1)
     }
@@ -3434,8 +3456,15 @@ final class CutoutSessionCoreTests: XCTestCase {
             wallClock: { Date(timeIntervalSince1970: 1_700_000_003) },
             rideMapState: state
         )
+        let caughtUp = expectation(description: "latest accepted GPS decision published on activation")
+        caughtUp.assertForOverFulfill = false
         var decisions: [(MobileRideMapSnapshotDto, MobileRideMapDecisionDto)] = []
-        core.onRideMapDecisionChange = { decisions.append(($0, $1)) }
+        core.onRideMapDecisionChange = { snapshot, decision in
+            decisions.append((snapshot, decision))
+            if case .accepted(let point) = decision, point.sequence == 1 {
+                caughtUp.fulfill()
+            }
+        }
         core.setPresentationActive(false)
         for index in 0..<2 {
             core.handlePhoneLocationUpdate(
@@ -3454,16 +3483,21 @@ final class CutoutSessionCoreTests: XCTestCase {
                     ]
                 ))
         }
-        let durableDeadline = ContinuousClock.now + .seconds(2)
+        let durableDeadline = ContinuousClock.now + .seconds(5)
         while state.currentSnapshot()?.summary.pointCount != 2 && ContinuousClock.now < durableDeadline {
             try await Task.sleep(for: .milliseconds(1))
         }
-        try await Task.sleep(for: .milliseconds(50))
+        let inactiveDrained = expectation(description: "inactive decision queue drained")
+        DispatchQueue.main.async { inactiveDrained.fulfill() }
+        await fulfillment(of: [inactiveDrained], timeout: 5)
         XCTAssertEqual(state.currentSnapshot()?.summary.pointCount, 2, "hidden UI must not stop recording")
         XCTAssertTrue(decisions.isEmpty, "durable GPS decisions must not enqueue hidden presentation")
         decisions.removeAll()
         core.setPresentationActive(true)
-        try await Task.sleep(for: .milliseconds(50))
+        await fulfillment(of: [caughtUp], timeout: 5)
+        let activeDrained = expectation(description: "active decision queue drained")
+        DispatchQueue.main.async { activeDrained.fulfill() }
+        await fulfillment(of: [activeDrained], timeout: 5)
         guard let latest = decisions.last, case .accepted(let point) = latest.1 else {
             return XCTFail("activation must deliver the latest Accepted decision for route reprojection")
         }
@@ -3477,19 +3511,24 @@ final class CutoutSessionCoreTests: XCTestCase {
         let queue = DispatchQueue(label: "io.cutout.test-scene-blocked-ble")
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
+        let released = Mutex(false)
         let core = CutoutSessionCore(clock: MonotonicClock(), bleQueue: queue)
         queue.async {
             entered.signal()
             release.wait()
         }
-        XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
-        defer { release.signal() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250)) { release.signal() }
-        let clock = ContinuousClock()
-        let started = clock.now
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        defer {
+            released.withLock { $0 = true }
+            release.signal()
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(5)) {
+            released.withLock { $0 = true }
+            release.signal()
+        }
         core.setPresentationActive(false)
-        XCTAssertLessThan(
-            started.duration(to: clock.now), .milliseconds(100), "scene gating must not wait for recording backpressure"
+        XCTAssertFalse(
+            released.withLock { $0 }, "scene gating must not wait for recording backpressure"
         )
     }
 

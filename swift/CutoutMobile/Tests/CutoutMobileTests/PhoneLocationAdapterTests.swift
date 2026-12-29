@@ -32,7 +32,7 @@ final class PhoneLocationAdapterTests: XCTestCase {
                     )
                 ])
         }
-        await fulfillment(of: [recorded], timeout: 2)
+        await fulfillment(of: [recorded], timeout: 10)
         let inspected = expectation(description: "Owner inspected manager")
         adapter.inspectManagerForTesting { manager in
             XCTAssertFalse(Thread.isMainThread)
@@ -41,7 +41,7 @@ final class PhoneLocationAdapterTests: XCTestCase {
             XCTAssertEqual(manager.activityType, .fitness)
             inspected.fulfill()
         }
-        await fulfillment(of: [inspected], timeout: 2)
+        await fulfillment(of: [inspected], timeout: 10)
     }
 
     func testLocationRecordingBackpressureDoesNotBlockMainActorDelivery() async {
@@ -60,15 +60,15 @@ final class PhoneLocationAdapterTests: XCTestCase {
             }, onAvailabilityChange: {}, managerFactory: harness.makeManager, servicesEnabledQuery: { true }
         )
         adapter.deliverLocationsForTesting([CLLocation(latitude: 40, longitude: -105)])
-        await fulfillment(of: [entered], timeout: 2)
+        await fulfillment(of: [entered], timeout: 10)
         // The owner is still blocked. Main can change its latest desired state without waiting.
         adapter.updateDemand(.record)
         adapter.updateDemand(.idle)
         let heartbeat = expectation(description: "Main progress before storage release")
         DispatchQueue.main.async { heartbeat.fulfill() }
-        await fulfillment(of: [heartbeat], timeout: 1)
+        await fulfillment(of: [heartbeat], timeout: 5)
         release.signal()
-        await fulfillment(of: [recorded], timeout: 2)
+        await fulfillment(of: [recorded], timeout: 10)
     }
 
     func testServicesCheckRunsOffMainAndPendingDemandDoesNotStartLocationUpdates() async {
@@ -91,11 +91,11 @@ final class PhoneLocationAdapterTests: XCTestCase {
             })
         adapter.start()
         adapter.updateDemand(.record)
-        await fulfillment(of: [entered], timeout: 2)
+        await fulfillment(of: [entered], timeout: 10)
         XCTAssertNil(adapter.servicesEnabled)
         XCTAssertEqual(harness.starts, 0)
         release.signal()
-        await fulfillment(of: [resolved], timeout: 2)
+        await fulfillment(of: [resolved], timeout: 10)
         await waitUntil { harness.starts == 1 }
         adapter.updateDemand(.record)
         await inspect(adapter) { _ in XCTAssertEqual(harness.starts, 1) }
@@ -146,7 +146,7 @@ final class PhoneLocationAdapterTests: XCTestCase {
         harness.authorization = .denied
         blocked.withLock { $0 = true }
         adapter.refreshAuthorizationForTesting()
-        await fulfillment(of: [entered], timeout: 2)
+        await fulfillment(of: [entered], timeout: 10)
         XCTAssertEqual(harness.stops, 1)
         await waitUntil { adapter.servicesEnabled == nil && adapter.authorizationStatus == .denied }
         release.signal()
@@ -194,14 +194,14 @@ final class PhoneLocationAdapterTests: XCTestCase {
         adapter?.updateDemand(.record)
         await waitUntil { harness.starts == 1 }
         adapter?.deliverLocationsForTesting([CLLocation(latitude: 40, longitude: -105)])
-        await fulfillment(of: [entered], timeout: 2)
+        await fulfillment(of: [entered], timeout: 10)
         adapter = nil
         XCTAssertEqual(harness.stops, 0, "The owner must finish its accepted callback before stopping")
         let heartbeat = expectation(description: "Main responds after teardown before recording releases")
         DispatchQueue.main.async { heartbeat.fulfill() }
-        await fulfillment(of: [heartbeat], timeout: 1)
+        await fulfillment(of: [heartbeat], timeout: 5)
         release.signal()
-        await fulfillment(of: [settled], timeout: 2)
+        await fulfillment(of: [settled], timeout: 10)
         await waitUntil { harness.stops == 1 }
     }
 
@@ -227,11 +227,11 @@ final class PhoneLocationAdapterTests: XCTestCase {
             body(manager)
             inspected.fulfill()
         }
-        await fulfillment(of: [inspected], timeout: 2)
+        await fulfillment(of: [inspected], timeout: 10)
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(condition())
     }

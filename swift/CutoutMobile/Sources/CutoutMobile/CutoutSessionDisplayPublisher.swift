@@ -11,6 +11,42 @@ extension CutoutSessionDisplayPublishing {
     func setActive(_ active: Bool) {}
 }
 
+protocol CutoutDisplayTimerScheduling: AnyObject, Sendable {
+    var now: ContinuousClock.Instant { get }
+    func setEventHandler(_ handler: @escaping @Sendable () -> Void)
+    func schedule(after duration: Duration)
+    func cancelScheduling()
+    func invalidate()
+}
+
+private final class MainQueueDisplayTimer: CutoutDisplayTimerScheduling, @unchecked Sendable {
+    private let timer = DispatchSource.makeTimerSource(queue: .main)
+    var now: ContinuousClock.Instant { .now }
+
+    init() {
+        timer.schedule(deadline: .distantFuture)
+    }
+
+    func setEventHandler(_ handler: @escaping @Sendable () -> Void) {
+        timer.setEventHandler(handler: handler)
+        timer.resume()
+    }
+
+    func schedule(after duration: Duration) {
+        let parts = duration.components
+        let delay = max(0, Double(parts.seconds) + Double(parts.attoseconds) / 1e18)
+        timer.schedule(deadline: .now() + delay, leeway: .milliseconds(1))
+    }
+
+    func cancelScheduling() {
+        timer.schedule(deadline: .distantFuture)
+    }
+
+    func invalidate() {
+        timer.cancel()
+    }
+}
+
 /// Holds one replaceable rendering payload before crossing the main queue.
 /// Recording, alarms and protocol effects have independent delivery paths.
 final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unchecked Sendable {
@@ -32,12 +68,13 @@ final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unch
     private let backgroundIntervalMilliseconds: UInt64?
     private let onDisplayStateChange: (RideDisplayState) -> Void
     private let onRecord: (String) -> Void
-    private let timer: DispatchSourceTimer
+    private let timer: any CutoutDisplayTimerScheduling
 
     init(
         clock: MonotonicClock,
         intervalMilliseconds: UInt64 = 333,
         backgroundIntervalMilliseconds: UInt64? = nil,
+        timer: (any CutoutDisplayTimerScheduling)? = nil,
         onDisplayStateChange: @escaping (RideDisplayState) -> Void,
         onRecord: @escaping (String) -> Void
     ) {
@@ -46,13 +83,12 @@ final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unch
         self.backgroundIntervalMilliseconds = backgroundIntervalMilliseconds
         self.onDisplayStateChange = onDisplayStateChange
         self.onRecord = onRecord
-        timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .distantFuture)
-        timer.setEventHandler { [weak self] in self?.deliver() }
-        timer.resume()
+        let resolvedTimer = timer ?? MainQueueDisplayTimer()
+        self.timer = resolvedTimer
+        resolvedTimer.setEventHandler { [weak self] in self?.deliver() }
     }
 
-    deinit { timer.cancel() }
+    deinit { timer.invalidate() }
 
     func submit(_ value: RideDisplayState, queuedAt: MonotonicMilliseconds) {
         let active = state.withLock { $0.active }
@@ -85,7 +121,7 @@ final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unch
         state.withLock { state in
             state.pending = nil
             state.due = nil
-            timer.schedule(deadline: .distantFuture)
+            timer.cancelScheduling()
         }
     }
 
@@ -95,18 +131,19 @@ final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unch
             let interval = state.active ? intervalMilliseconds : backgroundIntervalMilliseconds
         else {
             state.due = nil
-            timer.schedule(deadline: .distantFuture)
+            timer.cancelScheduling()
             return false
         }
         let elapsed = state.lastPublication.map { now.elapsed(since: $0).rawValue } ?? interval
         let warningChanged = state.active && state.lastSeverity.map { $0 != pending.severity } == true
         let delay = warningChanged || elapsed >= interval ? 0 : interval - elapsed
+        let timerNow = timer.now
         if let due = state.due {
-            if delay == 0, due <= .now { return true }
-            if delay > 0, due > .now { return false }
+            if delay == 0, due <= timerNow { return true }
+            if delay > 0, due > timerNow { return false }
         }
-        state.due = .now.advanced(by: .milliseconds(delay))
-        timer.schedule(deadline: .now() + .milliseconds(Int(delay)), leeway: .milliseconds(1))
+        state.due = timerNow.advanced(by: .milliseconds(delay))
+        timer.schedule(after: .milliseconds(delay))
         return delay == 0
     }
 
@@ -117,11 +154,10 @@ final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unch
             guard state.active || backgroundIntervalMilliseconds != nil else { return nil }
             guard let pending = state.pending else { return nil }
             guard let due = state.due else { return nil }
-            if due > .now {
+            let timerNow = timer.now
+            if due > timerNow {
                 // A timer event already queued before rescheduling cannot consume a newer payload early.
-                let parts = ContinuousClock.now.duration(to: due).components
-                let delay = max(0, Double(parts.seconds) + Double(parts.attoseconds) / 1e18)
-                timer.schedule(deadline: .now() + delay, leeway: .milliseconds(1))
+                timer.schedule(after: timerNow.duration(to: due))
                 return nil
             }
             state.pending = nil
@@ -132,7 +168,7 @@ final class CutoutSessionDisplayPublisher: CutoutSessionDisplayPublishing, @unch
                 ? pending.severity
                     ?? EucRideScreenState(phase: .live, displayState: pending.value).warningSeverity
                 : nil
-            timer.schedule(deadline: .distantFuture)
+            timer.cancelScheduling()
             return pending
         }
         guard let pending else { return }
