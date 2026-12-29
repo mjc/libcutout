@@ -296,7 +296,8 @@ struct RideVideoExportSheet: View {
     let routePoints: [MobileRideMapRouteDisplayPoint]
     let routeIsComplete: Bool
     let routeIsSimplified: Bool
-    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var configuredRadiusM = 200
+    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var configuredRadiusM = Int(
+        ShareRoutePrivacySettings.defaultRadius)
     @State private var options = RideVideoExportOptions()
     @State private var routeRadiusM = ShareRoutePrivacySettings.defaultRadius
     @State private var exportTask: Task<Void, Never>?

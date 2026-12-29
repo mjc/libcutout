@@ -44,7 +44,8 @@ struct RideMapHistoryMusicDetail {
 
 struct RideMapHistoryDetailView: View {
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
-    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var shareRadiusM = 200
+    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var shareRadiusM = Int(
+        ShareRoutePrivacySettings.defaultRadius)
 
     let initialHistoryID: String?
     let rides: [MobileRideMapHistorySummaryDto]

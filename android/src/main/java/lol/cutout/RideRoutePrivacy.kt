@@ -10,8 +10,12 @@ import android.view.View
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import uniffi.cutout_mobile_ffi.MobileRideMapRouteProjectionDto
+import uniffi.cutout_mobile_ffi.MobileShareRouteCoverageDto
 import uniffi.cutout_mobile_ffi.MobileShareRoutePointDto
 import uniffi.cutout_mobile_ffi.MobileSharedRideRouteDto
+import uniffi.cutout_mobile_ffi.mobileShareRouteCoversRide
+import uniffi.cutout_mobile_ffi.mobileShareRoutePreference
+import uniffi.cutout_mobile_ffi.mobileShareRouteRadiusIsSupported
 import uniffi.cutout_mobile_ffi.mobileShareRouteRadiiM
 import uniffi.cutout_mobile_ffi.mobileSharedRideRoute
 
@@ -22,10 +26,9 @@ internal class RideRoutePrivacyPreferences(context: Context) {
     val radiiMeters: List<Int> get() = supportedRadii
 
     var defaultRadiusMeters: Int
-        get() = preferences.getInt(KEY_RADIUS_METERS, supportedRadii.firstOrNull() ?: 200)
-            .takeIf(supportedRadii::contains) ?: (supportedRadii.firstOrNull() ?: 200)
+        get() = mobileShareRoutePreference(preferences.getInt(KEY_RADIUS_METERS, 0).toUInt()).toInt()
         set(value) {
-            require(value in supportedRadii)
+            require(mobileShareRouteRadiusIsSupported(value.toUInt()))
             preferences.edit().putInt(KEY_RADIUS_METERS, value).apply()
         }
 
@@ -43,32 +46,17 @@ internal fun MobileRideMapRouteProjectionDto.shareRoutePoints(): List<MobileShar
         )
     }
 
-internal fun shareRouteProjectionCoversRide(
-    hasPoints: Boolean,
-    sourcePointCount: ULong,
-    candidatePointCount: ULong,
-    canonicalStartVisible: Boolean,
-    canonicalEndVisible: Boolean,
-    firstSequence: ULong?,
-    canonicalStartSequence: ULong?,
-    lastSequence: ULong?,
-    canonicalEndSequence: ULong?,
-): Boolean = hasPoints &&
-    canonicalStartVisible && canonicalEndVisible &&
-    sourcePointCount > 0uL && candidatePointCount == sourcePointCount &&
-    firstSequence != null && firstSequence == canonicalStartSequence &&
-    lastSequence != null && lastSequence == canonicalEndSequence
-
-internal fun MobileRideMapRouteProjectionDto.hasCompleteRouteScope(): Boolean = shareRouteProjectionCoversRide(
-    hasPoints = points.isNotEmpty(),
-    sourcePointCount = sourcePointCount,
-    candidatePointCount = candidatePointCount,
-    canonicalStartVisible = canonicalStartVisible,
-    canonicalEndVisible = canonicalEndVisible,
-    firstSequence = points.firstOrNull()?.sequence,
-    canonicalStartSequence = canonicalStartSequence,
-    lastSequence = points.lastOrNull()?.sequence,
-    canonicalEndSequence = canonicalEndSequence,
+internal fun MobileRideMapRouteProjectionDto.hasCompleteRouteScope(): Boolean = mobileShareRouteCoversRide(
+    MobileShareRouteCoverageDto(
+        sourcePointCount = sourcePointCount,
+        candidatePointCount = candidatePointCount,
+        canonicalStartVisible = canonicalStartVisible,
+        canonicalEndVisible = canonicalEndVisible,
+        firstSequence = points.firstOrNull()?.sequence,
+        canonicalStartSequence = canonicalStartSequence,
+        lastSequence = points.lastOrNull()?.sequence,
+        canonicalEndSequence = canonicalEndSequence,
+    ),
 )
 
 internal fun MobileRideMapRouteProjectionDto.isSimplifiedRoutePreview(): Boolean =

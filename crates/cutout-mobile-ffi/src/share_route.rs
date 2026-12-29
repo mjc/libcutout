@@ -22,6 +22,19 @@ pub struct MobileShareRouteZoneDto {
     pub radius_m: u32,
 }
 
+/// Evidence that a route projection includes the complete canonical ride.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileShareRouteCoverageDto {
+    pub source_point_count: u64,
+    pub candidate_point_count: u64,
+    pub canonical_start_visible: bool,
+    pub canonical_end_visible: bool,
+    pub first_sequence: Option<u64>,
+    pub canonical_start_sequence: Option<u64>,
+    pub last_sequence: Option<u64>,
+    pub canonical_end_sequence: Option<u64>,
+}
+
 /// The preview and the outbound file are derived from exactly the same visible lines.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct MobileSharedRideRouteDto {
@@ -37,6 +50,40 @@ pub fn mobile_share_route_radii_m() -> Vec<u32> {
     SHARE_ROUTE_RADII_M.to_vec()
 }
 
+/// Whether a requested endpoint radius is an explicit supported privacy choice.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_share_route_radius_is_supported(radius_m: u32) -> bool {
+    SHARE_ROUTE_RADII_M.contains(&radius_m)
+}
+
+/// Normalize a missing or invalid preference independently of export validation.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_share_route_preference(radius_m: Option<u32>) -> u32 {
+    radius_m
+        .filter(|&r| mobile_share_route_radius_is_supported(r))
+        .unwrap_or(SHARE_ROUTE_RADII_M[0])
+}
+
+/// Return true only when metadata proves that the complete ride is shareable.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes records by value"
+)]
+pub fn mobile_share_route_covers_ride(coverage: MobileShareRouteCoverageDto) -> bool {
+    coverage.source_point_count > 0
+        && coverage.candidate_point_count == coverage.source_point_count
+        && coverage.canonical_start_visible
+        && coverage.canonical_end_visible
+        && coverage.first_sequence.is_some()
+        && coverage.first_sequence == coverage.canonical_start_sequence
+        && coverage.last_sequence.is_some()
+        && coverage.last_sequence == coverage.canonical_end_sequence
+}
+
 /// Project the entire ordered route before sharing. Never run on just a viewport.
 #[uniffi::export]
 #[must_use]
@@ -49,6 +96,13 @@ pub fn mobile_shared_ride_route(
     radius_m: u32,
     zones: Vec<MobileShareRouteZoneDto>,
 ) -> MobileSharedRideRouteDto {
+    // An unknown radius must not silently produce a less-protected shared route.
+    if !mobile_share_route_radius_is_supported(radius_m) {
+        return MobileSharedRideRouteDto {
+            points: Vec::new(),
+            geo_json: None,
+        };
+    }
     let source: Vec<_> = points
         .iter()
         .map(|p| ShareRoutePoint {
@@ -317,6 +371,7 @@ mod tests {
     fn no_export_for_invalid_or_entirely_trimmed_routes() {
         for (longitudes, radius) in [
             (vec![0.0, 0.01, 0.02, 0.03], 0),
+            (vec![0.0, 0.01, 0.02, 0.03], 201),
             (vec![0.0, 0.0001, 0.0002, 0.0003], 200),
             (vec![0.0, 0.02, 0.04], 200),
             (vec![0.0, 0.01, 0.02, f64::NAN], 200),
@@ -471,5 +526,52 @@ mod tests {
             mobile_map_charging_spots_geojson(vec![make_spot("invalid", 91.0)], None),
             cutout_ride_maps::EMPTY_FEATURE_COLLECTION
         );
+    }
+
+    fn complete_coverage() -> MobileShareRouteCoverageDto {
+        MobileShareRouteCoverageDto {
+            source_point_count: 4,
+            candidate_point_count: 4,
+            canonical_start_visible: true,
+            canonical_end_visible: true,
+            first_sequence: Some(10),
+            canonical_start_sequence: Some(10),
+            last_sequence: Some(13),
+            canonical_end_sequence: Some(13),
+        }
+    }
+
+    #[test]
+    fn route_radius_requires_an_explicit_supported_choice() {
+        assert!(mobile_share_route_radius_is_supported(200));
+        assert!(mobile_share_route_radius_is_supported(1_000));
+        assert!(!mobile_share_route_radius_is_supported(0));
+        assert!(!mobile_share_route_radius_is_supported(201));
+        assert_eq!(mobile_share_route_preference(None), 200);
+        assert_eq!(mobile_share_route_preference(Some(201)), 200);
+        assert_eq!(mobile_share_route_preference(Some(500)), 500);
+    }
+
+    #[test]
+    fn route_coverage_requires_both_canonical_endpoints_and_all_candidates() {
+        let coverage = complete_coverage();
+        assert!(mobile_share_route_covers_ride(coverage));
+
+        let mut incomplete = coverage;
+        incomplete.candidate_point_count -= 1;
+        assert!(!mobile_share_route_covers_ride(incomplete));
+
+        let mut missing_start = coverage;
+        missing_start.first_sequence = Some(11);
+        assert!(!mobile_share_route_covers_ride(missing_start));
+
+        let mut hidden_end = coverage;
+        hidden_end.canonical_end_visible = false;
+        assert!(!mobile_share_route_covers_ride(hidden_end));
+
+        let mut empty = coverage;
+        empty.source_point_count = 0;
+        empty.candidate_point_count = 0;
+        assert!(!mobile_share_route_covers_ride(empty));
     }
 }

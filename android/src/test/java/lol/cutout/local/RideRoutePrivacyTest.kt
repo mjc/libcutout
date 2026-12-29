@@ -3,7 +3,9 @@ package lol.cutout.local
 import lol.cutout.RideVideoRouteSample
 import lol.cutout.rideVideoCursorMatchesRetainedPoint
 import lol.cutout.rideVideoRouteSegments
-import lol.cutout.shareRouteProjectionCoversRide
+import uniffi.cutout_mobile_ffi.MobileShareRouteCoverageDto
+import uniffi.cutout_mobile_ffi.mobileShareRouteCoversRide
+import uniffi.cutout_mobile_ffi.mobileShareRouteRadiusIsSupported
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,44 +14,53 @@ class RideRoutePrivacyTest {
     @Test
     fun shareRouteRequiresWholeRideScopeAndCanonicalEndpoints() {
         assertTrue(
-            shareRouteProjectionCoversRide(
-                hasPoints = true,
-                sourcePointCount = 12u,
-                candidatePointCount = 12u,
-                canonicalStartVisible = true,
-                canonicalEndVisible = true,
-                firstSequence = 0u,
-                canonicalStartSequence = 0u,
-                lastSequence = 11u,
-                canonicalEndSequence = 11u,
+            mobileShareRouteCoversRide(
+                MobileShareRouteCoverageDto(
+                    sourcePointCount = 12u,
+                    candidatePointCount = 12u,
+                    canonicalStartVisible = true,
+                    canonicalEndVisible = true,
+                    firstSequence = 0u,
+                    canonicalStartSequence = 0u,
+                    lastSequence = 11u,
+                    canonicalEndSequence = 11u,
+                ),
             ),
         )
         assertFalse(
-            shareRouteProjectionCoversRide(
-                hasPoints = true,
-                sourcePointCount = 12u,
-                candidatePointCount = 11u,
-                canonicalStartVisible = true,
-                canonicalEndVisible = true,
-                firstSequence = 0u,
-                canonicalStartSequence = 0u,
-                lastSequence = 11u,
-                canonicalEndSequence = 11u,
+            mobileShareRouteCoversRide(
+                MobileShareRouteCoverageDto(
+                    sourcePointCount = 12u,
+                    candidatePointCount = 11u,
+                    canonicalStartVisible = true,
+                    canonicalEndVisible = true,
+                    firstSequence = 0u,
+                    canonicalStartSequence = 0u,
+                    lastSequence = 11u,
+                    canonicalEndSequence = 11u,
+                ),
             ),
         )
         assertFalse(
-            shareRouteProjectionCoversRide(
-                hasPoints = true,
-                sourcePointCount = 12u,
-                candidatePointCount = 12u,
-                canonicalStartVisible = true,
-                canonicalEndVisible = true,
-                firstSequence = 1u,
-                canonicalStartSequence = 0u,
-                lastSequence = 11u,
-                canonicalEndSequence = 11u,
+            mobileShareRouteCoversRide(
+                MobileShareRouteCoverageDto(
+                    sourcePointCount = 12u,
+                    candidatePointCount = 12u,
+                    canonicalStartVisible = true,
+                    canonicalEndVisible = true,
+                    firstSequence = 1u,
+                    canonicalStartSequence = 0u,
+                    lastSequence = 11u,
+                    canonicalEndSequence = 11u,
+                ),
             ),
         )
+    }
+
+    @Test
+    fun unsupportedRouteRadiusIsRejectedByRustPolicy() {
+        assertTrue(mobileShareRouteRadiusIsSupported(200u))
+        assertFalse(mobileShareRouteRadiusIsSupported(201u))
     }
 
     @Test

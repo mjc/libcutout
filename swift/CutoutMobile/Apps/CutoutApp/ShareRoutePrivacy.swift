@@ -3,7 +3,8 @@ import CutoutMobileFFI
 import SwiftUI
 
 struct ShareRoutePrivacySettingsView: View {
-    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var endpointRadiusM = 200
+    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var endpointRadiusM = Int(
+        ShareRoutePrivacySettings.defaultRadius)
 
     var body: some View {
         ScrollView {
@@ -36,12 +37,9 @@ struct ShareRoutePrivacySettingsView: View {
         .horizonScreenCanvas()
         .navigationTitle(localizedAppText("setup.share_privacy"))
         .onAppear {
-            guard let storedRadius = UInt32(exactly: endpointRadiusM),
-                ShareRoutePrivacySettings.radii.contains(storedRadius)
-            else {
-                endpointRadiusM = Int(ShareRoutePrivacySettings.defaultRadius)
-                return
-            }
+            endpointRadiusM = Int(
+                ShareRoutePrivacySettings.validRadius(UInt32(clamping: endpointRadiusM))
+            )
         }
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -52,25 +50,27 @@ struct ShareRoutePrivacySettingsView: View {
 enum ShareRoutePrivacySettings {
     static let radiusKey = "ride.share.endpoint-radius-m"
     static var radii: [UInt32] { mobileShareRouteRadiiM() }
-    static var defaultRadius: UInt32 { radii.first ?? 200 }
+    static var defaultRadius: UInt32 { mobileShareRoutePreference(radiusM: nil) }
     static func validRadius(_ radiusM: UInt32) -> UInt32 {
-        radii.contains(radiusM) ? radiusM : defaultRadius
+        mobileShareRoutePreference(radiusM: radiusM)
     }
 
     static func coversRide(
         _ points: [MobileRideMapRouteDisplayPoint],
         endpointMetadata: MobileRideMapRouteEndpointMetadata
     ) -> Bool {
-        guard endpointMetadata.sourcePointCount > 0,
-            endpointMetadata.candidatePointCount == endpointMetadata.sourcePointCount,
-            endpointMetadata.canonicalStartVisible,
-            endpointMetadata.canonicalEndVisible,
-            let startSequence = endpointMetadata.canonicalStartSequence,
-            let endSequence = endpointMetadata.canonicalEndSequence,
-            points.first?.sequence == startSequence,
-            points.last?.sequence == endSequence
-        else { return false }
-        return true
+        mobileShareRouteCoversRide(
+            coverage: MobileShareRouteCoverageDto(
+                sourcePointCount: endpointMetadata.sourcePointCount,
+                candidatePointCount: endpointMetadata.candidatePointCount,
+                canonicalStartVisible: endpointMetadata.canonicalStartVisible,
+                canonicalEndVisible: endpointMetadata.canonicalEndVisible,
+                firstSequence: points.first?.sequence,
+                canonicalStartSequence: endpointMetadata.canonicalStartSequence,
+                lastSequence: points.last?.sequence,
+                canonicalEndSequence: endpointMetadata.canonicalEndSequence
+            )
+        )
     }
 
     static func project(

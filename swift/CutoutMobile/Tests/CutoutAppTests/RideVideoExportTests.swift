@@ -23,6 +23,8 @@ final class RideVideoExportTests: XCTestCase {
         XCTAssertTrue(ShareRoutePrivacySettings.coversRide(points, endpointMetadata: metadata(4)))
         XCTAssertFalse(ShareRoutePrivacySettings.coversRide(points, endpointMetadata: metadata(3)))
         XCTAssertFalse(ShareRoutePrivacySettings.coversRide(Array(points.dropFirst()), endpointMetadata: metadata(4)))
+        XCTAssertFalse(mobileShareRouteRadiusIsSupported(radiusM: 201))
+        XCTAssertEqual(ShareRoutePrivacySettings.validRadius(201), ShareRoutePrivacySettings.defaultRadius)
         let trimmed = ShareRoutePrivacySettings.project(points, radiusM: 200)
         XCTAssertNotNil(trimmed.geoJson)
         XCTAssertEqual(trimmed.points.map(\.longitudeDegrees), [0.003, 0.006])
