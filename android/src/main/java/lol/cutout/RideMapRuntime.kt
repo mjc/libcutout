@@ -8,9 +8,10 @@ import android.util.Log
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
-import uniffi.cutout_mobile_ffi.MobileGarageRecordOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileGarageCommand
+import uniffi.cutout_mobile_ffi.MobileGarageOwner
 import uniffi.cutout_mobile_ffi.MobileGarageSnapshotObservationDto
-import uniffi.cutout_mobile_ffi.MobileGarageSnapshotRecorder
+import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
@@ -68,9 +69,8 @@ class RideMapRuntime internal constructor(context: Context, private val database
         ThreadPoolExecutor.AbortPolicy(),
     )
     private val observers = linkedSetOf<(RideMapPresentation) -> Unit>()
-    private val garageObservers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
-    // Accessed only on the database worker, which also closes the handle.
-    private var garageRecorder: MobileGarageSnapshotRecorder? = null
+    private val garageObservers = java.util.concurrent.CopyOnWriteArraySet<(List<MobileGarageVehicleDto>) -> Unit>()
+    private val garageOwner = MobileGarageOwner()
     private val lock = Any()
     private val requiredWorkLock = Any()
     private val selectionLock = Any()
@@ -164,12 +164,12 @@ class RideMapRuntime internal constructor(context: Context, private val database
         return Closeable { synchronized(lock) { observers -= observer } }
     }
 
-    internal fun observeGarageChanges(observer: () -> Unit): AutoCloseable {
+    internal fun observeGarageChanges(observer: (List<MobileGarageVehicleDto>) -> Unit): AutoCloseable {
         garageObservers.add(observer)
         return Closeable { garageObservers.remove(observer) }
     }
 
-    /** Called on the BLE owner. The one database worker orders writes and disconnects. */
+    /** Called on the BLE owner, independent of any Activity. */
     internal fun recordGarageSnapshot(
         value: BlePresentation,
         state: CutoutSessionStateHandle,
@@ -178,30 +178,24 @@ class RideMapRuntime internal constructor(context: Context, private val database
     ) {
         val observation = if (state.isRecordOnlyConnection()) null else
             garageObservationForPresentation(value, wallMs, elapsedMs)
-        if (observation == null) {
-            if (!state.admitGarageDisconnect()) return
-        } else if (!state.admitGarageObservation(observation)) {
-            return
+        val command = observation?.let { MobileGarageCommand.Observe(it) }
+            ?: MobileGarageCommand.Disconnect(wallMs, elapsedMs)
+        submitGarage(command) { result ->
+            result.onFailure { Log.w("CutoutGarage", "Failed to sync vehicle snapshot", it) }
         }
-        withDatabase({ db ->
-            val recorder = garageRecorder ?: db.garageSnapshotRecorder().also { garageRecorder = it }
-            if (observation == null) {
-                recorder.disconnect(wallMs, elapsedMs)
-            } else {
-                val named = if (observation.displayName.isBlank()) {
-                    val name = db.listGarageVehicles().firstOrNull {
-                        it.platformIdentifier == observation.platformIdentifier
-                    }?.displayName
-                    observation.copy(displayName = name.orEmpty())
-                } else observation
-                recorder.recordObservation(named)
+    }
+
+    internal fun submitGarage(command: MobileGarageCommand, completed: (Result<Boolean>) -> Unit) {
+        if (closed) return
+        val work = garageOwner.submit(command) ?: return
+        withDatabase({ db -> work.execute(db) }) { result ->
+            work.close()
+            if (closed) return@withDatabase
+            if (result.getOrNull() == true && garageObservers.isNotEmpty()) {
+                val rows = garageOwner.snapshot().vehicles
+                garageObservers.forEach { it(rows) }
             }
-        }) { result ->
-            result.onSuccess { outcome ->
-                if (!closed && outcome != MobileGarageRecordOutcomeDto.Unchanged) {
-                    garageObservers.forEach { it() }
-                }
-            }.onFailure { Log.w("CutoutGarage", "Failed to sync vehicle snapshot", it) }
+            completed(result)
         }
     }
 
@@ -586,8 +580,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
 
     private fun closeNativeHandles() {
         garageObservers.clear()
-        garageRecorder?.close()
-        garageRecorder = null
+        garageOwner.close()
         synchronized(selectionLock) {
             historySelection?.clearSelection()
             historySelection?.close()

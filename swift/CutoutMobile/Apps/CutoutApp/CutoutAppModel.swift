@@ -117,13 +117,12 @@ final class CutoutAppModel {
     @ObservationIgnored private var rideDisplayPreferencesGeneration: UInt64 = 0
     @ObservationIgnored private var rideDisplayPreferencesSaveGenerations: [String: UInt64] = [:]
 
-    private(set) var garageVehicles: [MobileGarageVehicleDto] = []
-    private(set) var garageError: String?
+    private let garageOwner: MobileGarageOwner
+    private var garageView: MobileGarageViewDto
+    var garageVehicles: [MobileGarageVehicleDto] { garageView.vehicles }
+    var garageError: String? { garageView.error }
     private let garageDatabaseOverride: RideDatabaseHandle?
     private let usesDefaultPersistenceStore: Bool
-    @ObservationIgnored private var garageTask: Task<Void, Never>?
-    @ObservationIgnored private var garageGeneration: UInt64 = 0
-    @ObservationIgnored private var garageSnapshotRecorder: MobileGarageSnapshotRecorder?
 
     func garageNickname(for platformIdentifier: String?) -> String? {
         guard let platformIdentifier else { return nil }
@@ -1566,97 +1565,45 @@ final class CutoutAppModel {
 
     @discardableResult
     func refreshGarageVehicles() -> Task<Void, Never> {
-        enqueueGarageOperation { database in
-            try database.listGarageVehicles()
-        }
+        performGarage(.refresh) ?? Task {}
     }
 
     @discardableResult
     func renameGarageVehicle(platformIdentifier: String, nickname: String?) -> Task<Void, Never> {
-        let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedNickname = trimmed?.isEmpty == false ? trimmed : nil
-        return enqueueGarageOperation { database in
-            try database.renameGarageVehicle(
-                platformIdentifier: platformIdentifier,
-                nickname: normalizedNickname
-            )
-            return try database.listGarageVehicles()
-        }
+        performGarage(.rename(platformIdentifier: platformIdentifier, nickname: nickname)) ?? Task {}
     }
 
     @discardableResult
     func removeGarageVehicle(platformIdentifier: String) -> Task<Void, Never> {
-        return enqueueGarageOperation { database in
-            try database.removeGarageVehicle(platformIdentifier: platformIdentifier)
-            return try database.listGarageVehicles()
-        }
+        performGarage(.remove(platformIdentifier: platformIdentifier)) ?? Task {}
     }
 
-    private func enqueueGarageOperation(
-        _ operation: @escaping @Sendable (RideDatabaseHandle) throws -> [MobileGarageVehicleDto]
-    ) -> Task<Void, Never> {
-        garageGeneration &+= 1
-        let generation = garageGeneration
-        let priorTask = garageTask
-        let overrideDatabase = garageDatabaseOverride
-        let usesDefaultStore = usesDefaultPersistenceStore
-        let task = Task { @MainActor [weak self] in
-            _ = await priorTask?.value
-            guard let self, !Task.isCancelled else { return }
-            do {
-                let database: RideDatabaseHandle?
-                if let overrideDatabase {
-                    database = overrideDatabase
-                } else if usesDefaultStore {
-                    database = try await RustPersistenceStore.open()
-                } else {
-                    database = nil
-                }
-                guard let database else { return }
-                let updated = try await Task.detached(priority: .userInitiated) {
-                    try operation(database)
-                }.value
-                guard !Task.isCancelled, self.garageGeneration == generation else { return }
-                self.garageVehicles = updated
-                self.garageError = nil
-            } catch {
-                guard !Task.isCancelled, self.garageGeneration == generation else { return }
-                self.garageError = "Garage snapshot failed: \(error.localizedDescription)"
-            }
-        }
-        garageTask = task
-        return task
-    }
-
-    private func flushGarageSnapshotOnDisconnect() async {
+    // Reserve the operation in Rust before the first suspension. Always read the
+    // current projection on the main actor, even when workers finish out of order.
+    @discardableResult
+    private func performGarage(_ command: MobileGarageCommand) -> Task<Void, Never>? {
         guard garageDatabaseOverride != nil || usesDefaultPersistenceStore,
-            core.rideSessionStateHandle.admitGarageDisconnect()
-        else { return }
-        do {
-            let database: RideDatabaseHandle?
-            if let garageDatabaseOverride {
-                database = garageDatabaseOverride
-            } else if usesDefaultPersistenceStore {
-                database = try await RustPersistenceStore.open()
-            } else {
-                database = nil
+            let work = garageOwner.submit(command: command)
+        else { return nil }
+        let databaseOverride = garageDatabaseOverride
+        return Task { @MainActor [weak self] in
+            let database: RideDatabaseHandle
+            do {
+                if let databaseOverride {
+                    database = databaseOverride
+                } else {
+                    database = try await RustPersistenceStore.open()
+                }
+            } catch {
+                self?.garageView.error = error.localizedDescription
+                return
             }
-            guard let database else { return }
-            let recorder = garageSnapshotRecorder ?? database.garageSnapshotRecorder()
-            garageSnapshotRecorder = recorder
-            let wallNowMs = UInt64(max(0, Date().timeIntervalSince1970 * 1_000))
-            let monotonicNowMs = core.now().rawValue
-            let outcome = try await Task.detached(priority: .userInitiated) {
-                try recorder.disconnect(wallNowMs: wallNowMs, monotonicNowMs: monotonicNowMs)
+            let changed = await Task.detached(priority: .userInitiated) {
+                // Rust publishes an error alongside the last good rows on failure.
+                (try? work.execute(database: database)) ?? true
             }.value
-            guard case .recorded(_) = outcome else { return }
-            let updated = try await Task.detached(priority: .userInitiated) {
-                try database.listGarageVehicles()
-            }.value
-            garageVehicles = updated
-            garageError = nil
-        } catch {
-            garageError = "Garage disconnect snapshot failed: \(error.localizedDescription)"
+            guard changed, let self else { return }
+            garageView = garageOwner.snapshot()
         }
     }
 
@@ -1699,48 +1646,7 @@ final class CutoutAppModel {
             voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue,
             batteryObservedAtMs: battery?.observedAtMs
         )
-        guard core.rideSessionStateHandle.admitGarageObservation(observation: observation) else { return }
-        let priorTask = garageTask
-        let overrideDatabase = garageDatabaseOverride
-        let usesDefaultStore = usesDefaultPersistenceStore
-        garageGeneration &+= 1
-        let generation = garageGeneration
-        let task = Task { @MainActor [weak self] in
-            _ = await priorTask?.value
-            guard let self, !Task.isCancelled else { return }
-            do {
-                let database: RideDatabaseHandle?
-                if let overrideDatabase {
-                    database = overrideDatabase
-                } else if usesDefaultStore {
-                    database = try await RustPersistenceStore.open()
-                } else {
-                    database = nil
-                }
-                guard let database else { return }
-                let recorder = self.garageSnapshotRecorder ?? database.garageSnapshotRecorder()
-                self.garageSnapshotRecorder = recorder
-                let outcome = try await Task.detached(priority: .userInitiated) {
-                    try recorder.recordObservation(observation: observation)
-                }.value
-                let didPersist: Bool
-                switch outcome {
-                case .recorded(_), .switched(_, _): didPersist = true
-                case .unchanged: didPersist = false
-                }
-                guard didPersist else { return }
-                let updated = try await Task.detached(priority: .userInitiated) {
-                    try database.listGarageVehicles()
-                }.value
-                guard !Task.isCancelled, self.garageGeneration == generation else { return }
-                self.garageVehicles = updated
-                self.garageError = nil
-            } catch {
-                guard !Task.isCancelled, self.garageGeneration == generation else { return }
-                self.garageError = "Garage snapshot failed: \(error.localizedDescription)"
-            }
-        }
-        garageTask = task
+        performGarage(.observe(observation: observation))
     }
 
     private static func verifiedSessionVehicleKind(
@@ -1908,7 +1814,6 @@ final class CutoutAppModel {
         restorationMarkerLoadTask?.cancel()
         rideDisplayPreferencesLoadTask?.cancel()
         rideDisplayPreferencesSaveTask?.cancel()
-        garageTask?.cancel()
         websiteScreenshotRideFeed?.cancel()
         stopMusicMonitoring()
     }
@@ -1948,16 +1853,11 @@ final class CutoutAppModel {
         }
         let selectedDeviceStore = DevicePickerSelectionStore()
         let restoredDeviceSelection = await selectedDeviceStore.load()
-        let initialGarageVehicles: [MobileGarageVehicleDto]
-        let initialGarageError: String?
-        do {
-            initialGarageVehicles = try await Task.detached(priority: .userInitiated) {
-                try database.listGarageVehicles()
+        let garageOwner = MobileGarageOwner()
+        if let refresh = garageOwner.submit(command: .refresh) {
+            _ = await Task.detached(priority: .userInitiated) {
+                try? refresh.execute(database: database)
             }.value
-            initialGarageError = nil
-        } catch {
-            initialGarageVehicles = []
-            initialGarageError = "Garage snapshot failed: \(error.localizedDescription)"
         }
         try Task.checkCancellation()
         #if DEBUG && os(iOS) && targetEnvironment(simulator)
@@ -1995,8 +1895,7 @@ final class CutoutAppModel {
             websiteScreenshotRideFeed: websiteScreenshotRideFeed,
             garageDatabase: database,
             usesDefaultPersistenceStore: true,
-            initialGarageVehicles: initialGarageVehicles,
-            initialGarageError: initialGarageError
+            garageOwner: garageOwner
         )
     }
 
@@ -2070,8 +1969,7 @@ final class CutoutAppModel {
         websiteScreenshotRideFeed: Task<Void, Never>? = nil,
         garageDatabase: RideDatabaseHandle? = nil,
         usesDefaultPersistenceStore: Bool = false,
-        initialGarageVehicles: [MobileGarageVehicleDto] = [],
-        initialGarageError: String? = nil
+        garageOwner: MobileGarageOwner = MobileGarageOwner()
     ) {
         let rideHistory = RideHistoryModel(
             stateProvider: rideHistoryQueryProvider ?? { core.rideMapStateHandle },
@@ -2104,8 +2002,8 @@ final class CutoutAppModel {
         self.websiteScreenshotRideFeed = websiteScreenshotRideFeed
         self.garageDatabaseOverride = garageDatabase
         self.usesDefaultPersistenceStore = usesDefaultPersistenceStore
-        self.garageVehicles = initialGarageVehicles
-        self.garageError = initialGarageError
+        self.garageOwner = garageOwner
+        self.garageView = garageOwner.snapshot()
         chargingStops = ChargingStopPromptModel(
             state: core.rideMapStateHandle, session: core.rideSessionStateHandle,
             now: { core.now().rawValue }
@@ -2805,8 +2703,11 @@ final class CutoutAppModel {
             return false
         }
         if phase == .live { maybePersistGarageSnapshot(from: platformDisplay) }
-        await garageTask?.value
-        await flushGarageSnapshotOnDisconnect()
+        await performGarage(
+            .disconnect(
+                wallNowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1_000)),
+                monotonicNowMs: core.now().rawValue
+            ))?.value
         persistBatteryEstimatorStateIfNeeded(force: true)
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
         resetBatteryEstimatorState()

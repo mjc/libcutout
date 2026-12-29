@@ -5205,6 +5205,30 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
+    func testGarageMutationsPublishTheCurrentRustRowsEvenWhenAwaitedInReverse() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let id = "garage-order-\(UUID().uuidString)"
+        defer { try? database.removeGarageVehicle(platformIdentifier: id) }
+        try database.upsertGarageVehicle(
+            record: MobileGarageVehicleUpsertDto(
+                platformIdentifier: id, displayName: "Board", nickname: nil, vehicleKind: .onewheel,
+                lastConnectedAtMs: 1, lastBatteryPercent: 0, lastVoltageMv: nil,
+                lastOdometerMm: nil, batteryObservedAtMs: 1))
+        let model = CutoutAppModel(core: SessionDriverSpy(rows: []), garageDatabase: database)
+        let load = model.refreshGarageVehicles()
+        let first = model.renameGarageVehicle(platformIdentifier: id, nickname: "First")
+        let second = model.renameGarageVehicle(platformIdentifier: id, nickname: "  Last  ")
+        await second.value
+        await first.value
+        await load.value
+        XCTAssertNil(model.garageError)
+        XCTAssertEqual(model.garageVehicles.first { $0.platformIdentifier == id }?.nickname, "Last")
+        await model.removeGarageVehicle(platformIdentifier: id).value
+        XCTAssertNil(model.garageError)
+        XCTAssertFalse(model.garageVehicles.contains { $0.platformIdentifier == id })
+    }
+
+    @MainActor
     func testGarageSnapshotDoesNotRestampBatteryOnStaleDisconnectOrBatteryFreeTelemetry() async throws {
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let platformID = "garage-battery-\(UUID().uuidString)"

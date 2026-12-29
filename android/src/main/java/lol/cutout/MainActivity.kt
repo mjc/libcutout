@@ -48,6 +48,7 @@ import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileGarageCommand
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
@@ -424,7 +425,7 @@ class MainActivity : Activity() {
         }
         setContentView(rootWrapper)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
-        observations += app.rides.observeGarageChanges(::loadGarageVehicles)
+        observations += app.rides.observeGarageChanges(::applyGarageVehicles)
         observations += app.rides.observe { value ->
             app.latestRide = value
             ride.renderRecording(value.snapshot)
@@ -1485,53 +1486,25 @@ class MainActivity : Activity() {
     }
 
     private fun loadGarageVehicles() {
-        app.rides.withDatabase({ it.listGarageVehicles() }) { result ->
-            result.fold(
-                onSuccess = { vehicles ->
-                    applyGarageVehicles(vehicles)
-                    scanIfNeeded()
-                },
-                onFailure = { error ->
-                    Log.w(TAG, "Failed to load garage vehicles", error)
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this, "Could not load saved vehicles.", Toast.LENGTH_LONG).show()
-                    }
-                },
-            )
-        }
+        submitGarage(MobileGarageCommand.Refresh, "Could not load saved vehicles.", ::scanIfNeeded)
     }
 
     private fun renameGarageVehicle(platformIdentifier: String, nickname: String?) {
-        app.rides.withDatabase({ db ->
-            db.renameGarageVehicle(platformIdentifier, nickname)
-            db.listGarageVehicles()
-        }) { result ->
-            result.fold(
-                onSuccess = ::applyGarageVehicles,
-                onFailure = { error ->
-                    Log.w(TAG, "Failed to rename garage vehicle $platformIdentifier", error)
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this, "Could not rename this vehicle.", Toast.LENGTH_LONG).show()
-                    }
-                },
-            )
-        }
+        submitGarage(MobileGarageCommand.Rename(platformIdentifier, nickname), "Could not rename this vehicle.")
     }
 
     private fun removeGarageVehicle(platformIdentifier: String) {
-        app.rides.withDatabase({ db ->
-            db.removeGarageVehicle(platformIdentifier)
-            db.listGarageVehicles()
-        }) { result ->
-            result.fold(
-                onSuccess = ::applyGarageVehicles,
-                onFailure = { error ->
-                    Log.w(TAG, "Failed to remove garage vehicle $platformIdentifier", error)
-                    if (!isFinishing && !isDestroyed) {
-                        Toast.makeText(this, "Could not remove this vehicle.", Toast.LENGTH_LONG).show()
-                    }
-                },
-            )
+        submitGarage(MobileGarageCommand.Remove(platformIdentifier), "Could not remove this vehicle.")
+    }
+
+    private fun submitGarage(command: MobileGarageCommand, errorText: String, onSuccess: () -> Unit = {}) {
+        app.rides.submitGarage(command) { result ->
+            if (!isFinishing && !isDestroyed) {
+                result.onSuccess { onSuccess() }.onFailure { error ->
+                    Log.w(TAG, errorText, error)
+                    Toast.makeText(this, errorText, Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 

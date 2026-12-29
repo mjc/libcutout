@@ -1,5 +1,8 @@
 //! `UniFFI` bindings for durable multi-vehicle garage snapshots and session snapshot recording.
 
+mod owner;
+pub use owner::*;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cutout_application::ride_activity::telemetry_sample_is_fresh;
@@ -836,6 +839,93 @@ mod tests {
             std::env::temp_dir().join(format!("cutout-ffi-garage-{}.sqlite", uuid::Uuid::new_v4()));
         let handle = crate::open_ride_database(db_path.to_string_lossy().into_owned()).unwrap();
         (db_path, handle)
+    }
+
+    #[test]
+    fn garage_owner_orders_writes_even_when_the_last_worker_runs_first() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (_path, db) = open_test_database();
+        let owner = MobileGarageOwner::new();
+        let observation = MobileGarageSnapshotObservationDto {
+            platform_identifier: "garage-owner".to_owned(),
+            display_name: "Original".to_owned(),
+            vehicle_kind: MobileVehicleKindDto::Onewheel,
+            connected: true,
+            wall_now_ms: 10_000,
+            monotonic_now_ms: 100,
+            battery_percent: Some(0),
+            voltage_mv: None,
+            odometer_mm: None,
+            battery_fresh: true,
+            voltage_fresh: false,
+            telemetry_observed_at_ms: Some(100),
+            battery_observed_at_ms: Some(100),
+            voltage_observed_at_ms: None,
+        };
+        let observe = || MobileGarageCommand::Observe {
+            observation: observation.clone(),
+        };
+        // A cancelled native dispatch must leave the same sample admissible.
+        drop(Arc::clone(&owner).submit(observe()).unwrap());
+        let first = Arc::clone(&owner).submit(observe()).unwrap();
+        assert!(Arc::clone(&owner).submit(observe()).is_none());
+        let rename = Arc::clone(&owner)
+            .submit(MobileGarageCommand::Rename {
+                platform_identifier: "garage-owner".into(),
+                nickname: Some("  My wheel  ".into()),
+            })
+            .unwrap();
+        let disconnect = || MobileGarageCommand::Disconnect {
+            wall_now_ms: 10_010,
+            monotonic_now_ms: 110,
+        };
+        drop(Arc::clone(&owner).submit(disconnect()).unwrap());
+        let flush = Arc::clone(&owner).submit(disconnect()).unwrap();
+        assert!(Arc::clone(&owner).submit(disconnect()).is_none());
+        assert!(flush.execute(Arc::clone(&db)).unwrap());
+        let row = &owner.snapshot().vehicles[0];
+        assert_eq!(row.nickname.as_deref(), Some("My wheel"));
+        assert_eq!(row.last_battery_percent, Some(0));
+        assert_eq!(row.last_connected_at_ms, 10_010);
+        let reconnect = Arc::clone(&owner).submit(observe()).unwrap();
+        let remove = Arc::clone(&owner)
+            .submit(MobileGarageCommand::Remove {
+                platform_identifier: "garage-owner".into(),
+            })
+            .unwrap();
+        remove.execute(Arc::clone(&db)).unwrap();
+        // A late worker must never replay the insert or publish an obsolete row.
+        first.execute(Arc::clone(&db)).unwrap();
+        rename.execute(Arc::clone(&db)).unwrap();
+        reconnect.execute(Arc::clone(&db)).unwrap();
+        assert!(owner.snapshot().vehicles.is_empty());
+        if let Some(work) = Arc::clone(&owner).submit(disconnect()) {
+            work.execute(Arc::clone(&db)).unwrap();
+        }
+        assert!(db.list_garage_vehicles().unwrap().is_empty());
+    }
+
+    #[test]
+    fn garage_owner_keeps_errors_on_their_request_and_publishes_the_latest_projection() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (_path, db) = open_test_database();
+        let owner = MobileGarageOwner::new();
+        let bad = Arc::clone(&owner)
+            .submit(MobileGarageCommand::Rename {
+                platform_identifier: "missing".into(),
+                nickname: None,
+            })
+            .unwrap();
+        let refresh = Arc::clone(&owner)
+            .submit(MobileGarageCommand::Refresh)
+            .unwrap();
+        assert!(refresh.execute(Arc::clone(&db)).unwrap());
+        assert_eq!(bad.execute(db), Err(MobileRideDatabaseError::NotFound));
+        assert_eq!(owner.snapshot().error, None);
     }
 
     #[test]

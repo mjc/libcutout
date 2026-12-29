@@ -59,6 +59,7 @@ import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileGarageRecordOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileGarageCommand
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
 import uniffi.cutout_mobile_ffi.MobileGeoBoundsDto
@@ -941,6 +942,15 @@ class LocalGarageAndRideAnalyticsTest {
                 assertEquals(10_010uL, disconnected.lastConnectedAtMs)
                 runtime.recordGarageSnapshot(board, state, 10_030uL, 1_030uL)
                 assertEquals(10_030uL, stored().lastConnectedAtMs)
+                var rows = emptyList<MobileGarageVehicleDto>()
+                runtime.observeGarageChanges { rows = it }.use {
+                    await<Boolean> { done -> runtime.submitGarage(MobileGarageCommand.Rename(id, "  Wheel  "), done) }
+                    assertEquals("Wheel", rows.single { it.platformIdentifier == id }.nickname)
+                    await<Boolean> { done -> runtime.submitGarage(MobileGarageCommand.Remove(id), done) }
+                    runtime.recordGarageSnapshot(BlePresentation(), state, 10_040uL, 1_040uL)
+                    await<Boolean> { done -> runtime.submitGarage(MobileGarageCommand.Refresh, done) }
+                    assertTrue(rows.none { it.platformIdentifier == id })
+                }
             }
         } finally {
             await<Unit> { done -> runtime.withDatabase({ it.removeGarageVehicle(id) }, done) }

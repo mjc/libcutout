@@ -98,8 +98,6 @@ pub struct LinkPreferences {
     pub selection: super::SavedSelection,
     /// Preference lookup and presentation scope.
     pub cockpit: super::CockpitSelection,
-    /// Deduplication before native database work is scheduled.
-    pub garage: super::GarageObservationGate,
     /// Last saved peripheral, independent of the active selection.
     pub saved_identifier: Option<String>,
     /// User preference for automatic connection.
