@@ -3,23 +3,27 @@ use super::append_location_with_result;
 use super::{
     Command, SegmentStartReasonInput, SpatialSchemaState, abort_pevcap_import, append_location,
     append_location_with_moving_time, append_pevcap_location_batch, append_queued_location_batch,
-    append_trail_segment, apply_verified_connection_admission, backup, begin_pevcap_import,
-    checkpoint_location_observation, checkpoint_stationary_location_observation,
-    clear_last_connected_device, clear_ride_session_marker, clear_selected_device,
-    create_map_point, create_ride, create_started_live_ride, create_started_ride, create_trail,
+    append_trail_segment, apply_verified_connection_admission, auto_connect_enabled, backup,
+    begin_pevcap_import, checkpoint_location_observation,
+    checkpoint_stationary_location_observation, clear_last_connected_device,
+    clear_ride_session_marker, clear_selected_device, create_map_point, create_ride,
+    create_started_live_ride, create_started_ride, create_trail, default_music_history_policy,
     delete_music_history, device_name, export_ride_json, find_ride, find_ride_filtered,
-    finish_pevcap_import, integrity_check, last_connected_device,
-    list_ride_history_vehicle_options, list_rides, load_ride_restore_snapshot, load_summary,
-    load_summary_with_duration, map_points_in_bounds, migrate_device_name, music_events,
-    music_history, music_history_policy, music_history_state, music_history_with_state,
-    newest_recoverable_ride, pevcap_import_receipt, phone_alarm_preferences,
-    project_history_context, project_route_points, rebuild_spatial_indexes,
-    reconcile_voltage_sag_model, record_bms_voltage_samples, record_music_event,
-    remember_last_connected_device, remember_selected_device, remove_voltage_sag_model,
-    ride_session_marker, route_points, save_device_name, save_music_event,
+    finish_pevcap_import, import_legacy_auto_connect_enabled,
+    import_legacy_default_music_history_policy, import_legacy_share_route_privacy_radius_m,
+    integrity_check, last_connected_device, list_ride_history_vehicle_options, list_rides,
+    load_ride_restore_snapshot, load_summary, load_summary_with_duration, map_points_in_bounds,
+    migrate_device_name, music_events, music_history, music_history_policy, music_history_state,
+    music_history_with_state, newest_recoverable_ride, pevcap_import_receipt,
+    phone_alarm_preferences, project_history_context, project_route_points,
+    rebuild_spatial_indexes, reconcile_voltage_sag_model, record_bms_voltage_samples,
+    record_music_event, remember_last_connected_device, remember_selected_device,
+    remove_voltage_sag_model, ride_session_marker, route_points, save_auto_connect_enabled,
+    save_default_music_history_policy, save_device_name, save_music_event,
     save_music_history_policy, save_phone_alarm_preferences, save_ride_session_marker,
-    save_selected_device, save_voltage_sag_model, selected_device, settle_inactive_live_ride,
-    settle_recovered_ride, sqlite_capabilities, trail_segments_in_bounds,
+    save_selected_device, save_share_route_privacy_radius_m, save_voltage_sag_model,
+    selected_device, settle_inactive_live_ride, settle_recovered_ride,
+    share_route_privacy_radius_m, sqlite_capabilities, trail_segments_in_bounds,
     transition_ride_with_telemetry, update_ride_map_metadata_with_moving_time, voltage_sag_model,
 };
 use rusqlite::Connection;
@@ -999,6 +1003,37 @@ impl DatabaseWorker<'_> {
                     &device_identity,
                     legacy,
                     now_milliseconds,
+                ));
+            }
+            Command::DefaultMusicHistoryPolicy { reply } => {
+                let _ = reply.send(default_music_history_policy(connection));
+            }
+            Command::SaveDefaultMusicHistoryPolicy { policy, reply } => {
+                let _ = reply.send(save_default_music_history_policy(connection, policy));
+            }
+            Command::ImportLegacyDefaultMusicHistoryPolicy { policy, reply } => {
+                let _ = reply.send(import_legacy_default_music_history_policy(
+                    connection, policy,
+                ));
+            }
+            Command::AutoConnectEnabled { reply } => {
+                let _ = reply.send(auto_connect_enabled(connection));
+            }
+            Command::SaveAutoConnectEnabled { enabled, reply } => {
+                let _ = reply.send(save_auto_connect_enabled(connection, enabled));
+            }
+            Command::ImportLegacyAutoConnectEnabled { enabled, reply } => {
+                let _ = reply.send(import_legacy_auto_connect_enabled(connection, enabled));
+            }
+            Command::ShareRoutePrivacyRadiusM { reply } => {
+                let _ = reply.send(share_route_privacy_radius_m(connection));
+            }
+            Command::SaveShareRoutePrivacyRadiusM { radius_m, reply } => {
+                let _ = reply.send(save_share_route_privacy_radius_m(connection, radius_m));
+            }
+            Command::ImportLegacyShareRoutePrivacyRadiusM { radius_m, reply } => {
+                let _ = reply.send(import_legacy_share_route_privacy_radius_m(
+                    connection, radius_m,
                 ));
             }
             Command::SaveRideSessionMarker { marker, reply } => {

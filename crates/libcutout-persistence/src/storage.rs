@@ -18,9 +18,9 @@ use cutout_ride_maps::{
     RidePointCount, RidePointSequence, RideRecoveryDecision, RideSegmentStartReason, RideSummary,
     RouteCameraBounds, RouteCameraRegion, RouteDisplayBudget, RouteDisplayPoint,
     RouteEndpointMetadata, RoutePrivacyPolicy, RouteProjectionAccumulator,
-    RouteSegmentDisplayMetadata, RouteTelemetryState, RouteViewport, TransitionError,
-    VehicleIdentity, WallClockUnixMilliseconds, count_segment_runs, route_admission,
-    route_camera_region, route_segment_display_metadata,
+    RouteSegmentDisplayMetadata, RouteTelemetryState, RouteViewport, SHARE_ROUTE_RADII_M,
+    TransitionError, VehicleIdentity, WallClockUnixMilliseconds, count_segment_runs,
+    route_admission, route_camera_region, route_segment_display_metadata,
 };
 use hex::encode as hex_encode;
 use rusqlite::types::Value;
@@ -1136,6 +1136,27 @@ pub struct VoltageSagReconcileResult {
     pub active_model: Option<VoltageSagModelRecord>,
     /// Whether the caller should delete the legacy entry now that `SQLite` owns the state.
     pub clear_legacy: bool,
+}
+
+/// Durable default listening-history preference for future rides.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DefaultMusicHistoryPolicySnapshot {
+    /// Effective default policy for future rides ([`MusicHistoryPolicy::Disabled`] when unset).
+    pub policy: MusicHistoryPolicy,
+    /// Monotonic revision incremented on each committed write (`0` when unset).
+    pub revision: u64,
+    /// Whether a default policy has been durably persisted in `SQLite`.
+    pub initialized: bool,
+}
+
+impl Default for DefaultMusicHistoryPolicySnapshot {
+    fn default() -> Self {
+        Self {
+            policy: MusicHistoryPolicy::Disabled,
+            revision: 0,
+            initialized: false,
+        }
+    }
 }
 
 /// Persisted phone-generated alarm preferences for one stable device identity.
@@ -4797,6 +4818,127 @@ impl RideDatabase {
         })
     }
 
+    /// Loads the durable default listening-history policy for future rides.
+    ///
+    /// When no choice has been persisted yet, returns [`MusicHistoryPolicy::Disabled`] with
+    /// `revision: 0` and `initialized: false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the schema cannot be initialized or the stored value cannot
+    /// be decoded.
+    pub fn default_music_history_policy(
+        &self,
+    ) -> Result<DefaultMusicHistoryPolicySnapshot, StorageError> {
+        self.request(|reply| Command::DefaultMusicHistoryPolicy { reply })
+    }
+
+    /// Persists the default listening-history policy for future rides and atomically increments
+    /// its durable monotonic revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot commit the updated preference or the
+    /// persisted revision cannot be incremented.
+    pub fn save_default_music_history_policy(
+        &self,
+        policy: MusicHistoryPolicy,
+    ) -> Result<DefaultMusicHistoryPolicySnapshot, StorageError> {
+        self.request(move |reply| Command::SaveDefaultMusicHistoryPolicy { policy, reply })
+    }
+
+    /// Performs a one-time legacy migration of the default listening-history policy.
+    ///
+    /// Only writes when no default policy has been persisted yet (`revision == 0`); never
+    /// overwrites an already-persisted choice. Returns the authoritative committed snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot query or commit the preference.
+    pub fn import_legacy_default_music_history_policy(
+        &self,
+        policy: MusicHistoryPolicy,
+    ) -> Result<DefaultMusicHistoryPolicySnapshot, StorageError> {
+        self.request(move |reply| Command::ImportLegacyDefaultMusicHistoryPolicy { policy, reply })
+    }
+
+    /// Loads whether the app should automatically connect to the saved vehicle when discovered.
+    ///
+    /// Defaults to `true` when unset.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot query the preference.
+    pub fn auto_connect_enabled(&self) -> Result<bool, StorageError> {
+        self.request(|reply| Command::AutoConnectEnabled { reply })
+    }
+
+    /// Persists whether the app should automatically connect to the saved vehicle when discovered.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot commit the preference.
+    pub fn save_auto_connect_enabled(&self, enabled: bool) -> Result<bool, StorageError> {
+        self.request(move |reply| Command::SaveAutoConnectEnabled { enabled, reply })
+    }
+
+    /// Performs a one-time legacy migration of the auto-connect preference.
+    ///
+    /// Only writes when no value has been persisted yet; returns the authoritative stored value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot query or commit the preference.
+    pub fn import_legacy_auto_connect_enabled(&self, enabled: bool) -> Result<bool, StorageError> {
+        self.request(move |reply| Command::ImportLegacyAutoConnectEnabled { enabled, reply })
+    }
+
+    /// Loads the default share-route endpoint privacy radius in metres.
+    ///
+    /// Defaults to `200` (`SHARE_ROUTE_RADII_M[0]`) and normalizes any unsupported stored value to
+    /// `200` using the shared `cutout_ride_maps` rule.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot query the preference.
+    pub fn share_route_privacy_radius_m(&self) -> Result<u32, StorageError> {
+        self.request(|reply| Command::ShareRoutePrivacyRadiusM { reply })
+    }
+
+    /// Persists the default share-route endpoint privacy radius in metres.
+    ///
+    /// Accepts only radii in [`cutout_ride_maps::SHARE_ROUTE_RADII_M`] (`200`, `100`, `500`,
+    /// `1000`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::InvalidStoredValue`] for unsupported radii or a storage error when
+    /// the worker cannot commit the preference.
+    pub fn save_share_route_privacy_radius_m(&self, radius_m: u32) -> Result<u32, StorageError> {
+        if !SHARE_ROUTE_RADII_M.contains(&radius_m) {
+            return Err(StorageError::InvalidStoredValue {
+                field: "share route privacy radius",
+                value: radius_m.to_string(),
+            });
+        }
+        self.request(move |reply| Command::SaveShareRoutePrivacyRadiusM { radius_m, reply })
+    }
+
+    /// Performs a one-time legacy migration of the default share-route privacy radius in metres.
+    ///
+    /// Only writes when no value has been persisted yet; normalizes invalid legacy input to `200`
+    /// (`SHARE_ROUTE_RADII_M[0]`). Returns the authoritative stored value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot query or commit the preference.
+    pub fn import_legacy_share_route_privacy_radius_m(
+        &self,
+        radius_m: u32,
+    ) -> Result<u32, StorageError> {
+        self.request(move |reply| Command::ImportLegacyShareRoutePrivacyRadiusM { radius_m, reply })
+    }
+
     /// Stores opaque Rust-owned ride-session marker bytes.
     ///
     /// # Errors
@@ -6790,6 +6932,39 @@ enum Command {
         legacy: Option<VoltageSagLegacyImport>,
         now_milliseconds: u64,
         reply: Reply<VoltageSagReconcileResult>,
+    },
+    DefaultMusicHistoryPolicy {
+        reply: Reply<DefaultMusicHistoryPolicySnapshot>,
+    },
+    SaveDefaultMusicHistoryPolicy {
+        policy: MusicHistoryPolicy,
+        reply: Reply<DefaultMusicHistoryPolicySnapshot>,
+    },
+    ImportLegacyDefaultMusicHistoryPolicy {
+        policy: MusicHistoryPolicy,
+        reply: Reply<DefaultMusicHistoryPolicySnapshot>,
+    },
+    AutoConnectEnabled {
+        reply: Reply<bool>,
+    },
+    SaveAutoConnectEnabled {
+        enabled: bool,
+        reply: Reply<bool>,
+    },
+    ImportLegacyAutoConnectEnabled {
+        enabled: bool,
+        reply: Reply<bool>,
+    },
+    ShareRoutePrivacyRadiusM {
+        reply: Reply<u32>,
+    },
+    SaveShareRoutePrivacyRadiusM {
+        radius_m: u32,
+        reply: Reply<u32>,
+    },
+    ImportLegacyShareRoutePrivacyRadiusM {
+        radius_m: u32,
+        reply: Reply<u32>,
     },
     SaveRideSessionMarker {
         marker: Vec<u8>,
@@ -10496,6 +10671,260 @@ fn device_name(
         )
         .optional()
         .map_err(StorageError::from)
+}
+
+const DEFAULT_AUTO_CONNECT_ENABLED: bool = true;
+
+const fn default_share_route_privacy_radius_m() -> u32 {
+    SHARE_ROUTE_RADII_M[0]
+}
+
+fn normalize_share_route_privacy_radius_m(radius_m: u32) -> u32 {
+    if SHARE_ROUTE_RADII_M.contains(&radius_m) {
+        radius_m
+    } else {
+        default_share_route_privacy_radius_m()
+    }
+}
+
+fn ensure_app_preferences_schema(connection: &Connection) -> Result<(), StorageError> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS app_preferences (
+            id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+            default_music_history_policy TEXT CHECK (
+                default_music_history_policy IN ('disabled', 'opaque_item', 'human_readable')
+            ),
+            default_music_history_policy_revision INTEGER NOT NULL DEFAULT 0 CHECK (
+                default_music_history_policy_revision >= 0
+            ),
+            auto_connect_enabled INTEGER CHECK (auto_connect_enabled IN (0, 1)),
+            share_route_privacy_radius_m INTEGER CHECK (
+                share_route_privacy_radius_m IS NULL OR share_route_privacy_radius_m > 0
+            ),
+            CHECK (
+                (default_music_history_policy IS NULL AND default_music_history_policy_revision = 0)
+                OR (default_music_history_policy IS NOT NULL AND default_music_history_policy_revision >= 1)
+            )
+        );",
+    )?;
+    Ok(())
+}
+
+fn default_music_history_policy_in_tx(
+    connection: &Connection,
+) -> Result<DefaultMusicHistoryPolicySnapshot, StorageError> {
+    let row = connection
+        .query_row(
+            "SELECT default_music_history_policy, default_music_history_policy_revision
+             FROM app_preferences WHERE id = 1",
+            [],
+            |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()?;
+    match row {
+        None | Some((None, 0)) => Ok(DefaultMusicHistoryPolicySnapshot::default()),
+        Some((Some(raw_policy), raw_revision)) => {
+            if raw_revision < 1 {
+                return Err(StorageError::InvalidStoredValue {
+                    field: "default music history policy revision",
+                    value: raw_revision.to_string(),
+                });
+            }
+            let policy = parse_policy(&raw_policy)?;
+            let revision =
+                u64::try_from(raw_revision).map_err(|_| StorageError::InvalidStoredValue {
+                    field: "default music history policy revision",
+                    value: raw_revision.to_string(),
+                })?;
+            Ok(DefaultMusicHistoryPolicySnapshot {
+                policy,
+                revision,
+                initialized: true,
+            })
+        }
+        Some((None, raw_revision)) => Err(StorageError::InvalidStoredValue {
+            field: "default music history policy revision",
+            value: raw_revision.to_string(),
+        }),
+    }
+}
+
+fn default_music_history_policy(
+    connection: &Connection,
+) -> Result<DefaultMusicHistoryPolicySnapshot, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    default_music_history_policy_in_tx(connection)
+}
+
+fn save_default_music_history_policy(
+    connection: &Connection,
+    policy: MusicHistoryPolicy,
+) -> Result<DefaultMusicHistoryPolicySnapshot, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    let current_revision: i64 = transaction
+        .query_row(
+            "SELECT default_music_history_policy_revision FROM app_preferences WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    if current_revision < 0 || current_revision == i64::MAX {
+        return Err(StorageError::InvalidStoredValue {
+            field: "default music history policy revision",
+            value: current_revision.to_string(),
+        });
+    }
+    let next_revision = current_revision + 1;
+    transaction.execute(
+        "INSERT INTO app_preferences (id, default_music_history_policy, default_music_history_policy_revision)
+         VALUES (1, ?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET
+             default_music_history_policy = excluded.default_music_history_policy,
+             default_music_history_policy_revision = excluded.default_music_history_policy_revision",
+        params![policy_name(policy), next_revision],
+    )?;
+    let revision = u64::try_from(next_revision).map_err(|_| StorageError::InvalidStoredValue {
+        field: "default music history policy revision",
+        value: next_revision.to_string(),
+    })?;
+    transaction.commit()?;
+    Ok(DefaultMusicHistoryPolicySnapshot {
+        policy,
+        revision,
+        initialized: true,
+    })
+}
+
+fn import_legacy_default_music_history_policy(
+    connection: &Connection,
+    policy: MusicHistoryPolicy,
+) -> Result<DefaultMusicHistoryPolicySnapshot, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO app_preferences (id, default_music_history_policy, default_music_history_policy_revision)
+         VALUES (1, ?1, 1)
+         ON CONFLICT(id) DO UPDATE SET
+             default_music_history_policy = excluded.default_music_history_policy,
+             default_music_history_policy_revision = 1
+         WHERE app_preferences.default_music_history_policy_revision = 0
+           AND app_preferences.default_music_history_policy IS NULL",
+        params![policy_name(policy)],
+    )?;
+    let snapshot = default_music_history_policy_in_tx(&transaction)?;
+    transaction.commit()?;
+    Ok(snapshot)
+}
+
+fn auto_connect_enabled_in_tx(connection: &Connection) -> Result<bool, StorageError> {
+    let stored = connection
+        .query_row(
+            "SELECT auto_connect_enabled FROM app_preferences WHERE id = 1",
+            [],
+            |row| row.get::<_, Option<bool>>(0),
+        )
+        .optional()?;
+    Ok(stored.flatten().unwrap_or(DEFAULT_AUTO_CONNECT_ENABLED))
+}
+
+fn auto_connect_enabled(connection: &Connection) -> Result<bool, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    auto_connect_enabled_in_tx(connection)
+}
+
+fn save_auto_connect_enabled(connection: &Connection, enabled: bool) -> Result<bool, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    connection.execute(
+        "INSERT INTO app_preferences (id, auto_connect_enabled)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             auto_connect_enabled = excluded.auto_connect_enabled",
+        params![enabled],
+    )?;
+    Ok(enabled)
+}
+
+fn import_legacy_auto_connect_enabled(
+    connection: &Connection,
+    enabled: bool,
+) -> Result<bool, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO app_preferences (id, auto_connect_enabled)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             auto_connect_enabled = excluded.auto_connect_enabled
+         WHERE app_preferences.auto_connect_enabled IS NULL",
+        params![enabled],
+    )?;
+    let authoritative = auto_connect_enabled_in_tx(&transaction)?;
+    transaction.commit()?;
+    Ok(authoritative)
+}
+
+fn share_route_privacy_radius_m_in_tx(connection: &Connection) -> Result<u32, StorageError> {
+    let stored = connection
+        .query_row(
+            "SELECT share_route_privacy_radius_m FROM app_preferences WHERE id = 1",
+            [],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()?;
+    Ok(match stored.flatten() {
+        Some(raw) => u32::try_from(raw)
+            .map(normalize_share_route_privacy_radius_m)
+            .unwrap_or_else(|_| default_share_route_privacy_radius_m()),
+        None => default_share_route_privacy_radius_m(),
+    })
+}
+
+fn share_route_privacy_radius_m(connection: &Connection) -> Result<u32, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    share_route_privacy_radius_m_in_tx(connection)
+}
+
+fn save_share_route_privacy_radius_m(
+    connection: &Connection,
+    radius_m: u32,
+) -> Result<u32, StorageError> {
+    if !SHARE_ROUTE_RADII_M.contains(&radius_m) {
+        return Err(StorageError::InvalidStoredValue {
+            field: "share route privacy radius",
+            value: radius_m.to_string(),
+        });
+    }
+    ensure_app_preferences_schema(connection)?;
+    connection.execute(
+        "INSERT INTO app_preferences (id, share_route_privacy_radius_m)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             share_route_privacy_radius_m = excluded.share_route_privacy_radius_m",
+        params![i64::from(radius_m)],
+    )?;
+    Ok(radius_m)
+}
+
+fn import_legacy_share_route_privacy_radius_m(
+    connection: &Connection,
+    radius_m: u32,
+) -> Result<u32, StorageError> {
+    let normalized = normalize_share_route_privacy_radius_m(radius_m);
+    ensure_app_preferences_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO app_preferences (id, share_route_privacy_radius_m)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             share_route_privacy_radius_m = excluded.share_route_privacy_radius_m
+         WHERE app_preferences.share_route_privacy_radius_m IS NULL",
+        params![i64::from(normalized)],
+    )?;
+    let authoritative = share_route_privacy_radius_m_in_tx(&transaction)?;
+    transaction.commit()?;
+    Ok(authoritative)
 }
 
 fn ensure_voltage_sag_tombstones_schema(connection: &Connection) -> Result<(), StorageError> {
@@ -14259,5 +14688,307 @@ mod elapsed_time_persistence_tests {
             .unwrap();
 
         assert!(load_moving_time_checkpoint(&connection, ride_id).is_err());
+    }
+}
+
+#[cfg(test)]
+mod app_preferences_tests {
+    use super::{
+        DefaultMusicHistoryPolicySnapshot, RideDatabase, SHARE_ROUTE_RADII_M, StorageError,
+        default_music_history_policy, ensure_app_preferences_schema,
+        import_legacy_share_route_privacy_radius_m, save_default_music_history_policy,
+        save_share_route_privacy_radius_m, share_route_privacy_radius_m,
+    };
+    use cutout_music::MusicHistoryPolicy;
+    use rusqlite::Connection;
+    use tempfile::tempdir;
+
+    #[test]
+    fn defaults_match_product_contract_and_persist_across_reopen() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("rides.sqlite");
+
+        {
+            let database = RideDatabase::open(&path).unwrap();
+            assert_eq!(
+                database.default_music_history_policy().unwrap(),
+                DefaultMusicHistoryPolicySnapshot {
+                    policy: MusicHistoryPolicy::Disabled,
+                    revision: 0,
+                    initialized: false,
+                }
+            );
+            assert!(database.auto_connect_enabled().unwrap());
+            assert_eq!(database.share_route_privacy_radius_m().unwrap(), 200);
+
+            assert_eq!(
+                database
+                    .save_default_music_history_policy(MusicHistoryPolicy::HumanReadable)
+                    .unwrap(),
+                DefaultMusicHistoryPolicySnapshot {
+                    policy: MusicHistoryPolicy::HumanReadable,
+                    revision: 1,
+                    initialized: true,
+                }
+            );
+            assert!(!database.save_auto_connect_enabled(false).unwrap());
+            assert_eq!(
+                database.save_share_route_privacy_radius_m(500).unwrap(),
+                500
+            );
+        }
+
+        let reopened = RideDatabase::open(&path).unwrap();
+        assert_eq!(
+            reopened.default_music_history_policy().unwrap(),
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::HumanReadable,
+                revision: 1,
+                initialized: true,
+            }
+        );
+        assert!(!reopened.auto_connect_enabled().unwrap());
+        assert_eq!(reopened.share_route_privacy_radius_m().unwrap(), 500);
+    }
+
+    #[test]
+    fn default_music_history_policy_increments_revision_monotonically() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("rides.sqlite");
+        let database = RideDatabase::open(&path).unwrap();
+
+        let first = database
+            .save_default_music_history_policy(MusicHistoryPolicy::Disabled)
+            .unwrap();
+        assert_eq!(
+            first,
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::Disabled,
+                revision: 1,
+                initialized: true,
+            }
+        );
+
+        let second = database
+            .save_default_music_history_policy(MusicHistoryPolicy::Disabled)
+            .unwrap();
+        assert_eq!(
+            second,
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::Disabled,
+                revision: 2,
+                initialized: true,
+            }
+        );
+
+        let third = database
+            .save_default_music_history_policy(MusicHistoryPolicy::OpaqueItem)
+            .unwrap();
+        assert_eq!(
+            third,
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::OpaqueItem,
+                revision: 3,
+                initialized: true,
+            }
+        );
+    }
+
+    #[test]
+    fn legacy_import_writes_when_unset_and_never_overwrites_existing_values() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("rides.sqlite");
+        let database = RideDatabase::open(&path).unwrap();
+
+        // Create the singleton row via auto-connect first so music and radius columns are NULL.
+        assert!(!database.import_legacy_auto_connect_enabled(false).unwrap());
+        assert!(!database.import_legacy_auto_connect_enabled(true).unwrap());
+
+        // Music policy is still unset and migrates cleanly to revision 1.
+        assert_eq!(
+            database.default_music_history_policy().unwrap(),
+            DefaultMusicHistoryPolicySnapshot::default()
+        );
+        assert_eq!(
+            database
+                .import_legacy_default_music_history_policy(MusicHistoryPolicy::OpaqueItem)
+                .unwrap(),
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::OpaqueItem,
+                revision: 1,
+                initialized: true,
+            }
+        );
+        // Repeating import never overwrites the persisted DB choice or bumps revision.
+        assert_eq!(
+            database
+                .import_legacy_default_music_history_policy(MusicHistoryPolicy::HumanReadable)
+                .unwrap(),
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::OpaqueItem,
+                revision: 1,
+                initialized: true,
+            }
+        );
+
+        // Explicit save bumps revision and subsequent legacy import leaves it untouched.
+        assert_eq!(
+            database
+                .save_default_music_history_policy(MusicHistoryPolicy::Disabled)
+                .unwrap(),
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::Disabled,
+                revision: 2,
+                initialized: true,
+            }
+        );
+        assert_eq!(
+            database
+                .import_legacy_default_music_history_policy(MusicHistoryPolicy::HumanReadable)
+                .unwrap(),
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::Disabled,
+                revision: 2,
+                initialized: true,
+            }
+        );
+
+        // Share-route radius initializes once and refuses to be overwritten by legacy import.
+        assert_eq!(
+            database
+                .import_legacy_share_route_privacy_radius_m(1_000)
+                .unwrap(),
+            1_000
+        );
+        assert_eq!(
+            database
+                .import_legacy_share_route_privacy_radius_m(100)
+                .unwrap(),
+            1_000
+        );
+        assert_eq!(
+            database
+                .import_legacy_share_route_privacy_radius_m(999)
+                .unwrap(),
+            1_000
+        );
+        assert_eq!(database.share_route_privacy_radius_m().unwrap(), 1_000);
+        assert!(!database.auto_connect_enabled().unwrap());
+    }
+
+    #[test]
+    fn share_route_privacy_radius_validates_writes_and_normalizes_legacy_and_corrupt_reads() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("rides.sqlite");
+        let database = RideDatabase::open(&path).unwrap();
+
+        for radius in SHARE_ROUTE_RADII_M {
+            assert_eq!(
+                database.save_share_route_privacy_radius_m(radius).unwrap(),
+                radius
+            );
+            assert_eq!(database.share_route_privacy_radius_m().unwrap(), radius);
+        }
+
+        database.save_share_route_privacy_radius_m(500).unwrap();
+        for invalid in [0, 150, 999, u32::MAX] {
+            let error = database
+                .save_share_route_privacy_radius_m(invalid)
+                .unwrap_err();
+            assert!(matches!(
+                error,
+                StorageError::InvalidStoredValue {
+                    field: "share route privacy radius",
+                    ..
+                }
+            ));
+        }
+        assert_eq!(database.share_route_privacy_radius_m().unwrap(), 500);
+
+        let connection = Connection::open_in_memory().unwrap();
+        ensure_app_preferences_schema(&connection).unwrap();
+        connection
+            .execute(
+                "INSERT INTO app_preferences (id, share_route_privacy_radius_m) VALUES (1, 999)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(share_route_privacy_radius_m(&connection).unwrap(), 200);
+        assert!(matches!(
+            save_share_route_privacy_radius_m(&connection, 750),
+            Err(StorageError::InvalidStoredValue {
+                field: "share route privacy radius",
+                ..
+            })
+        ));
+        assert_eq!(share_route_privacy_radius_m(&connection).unwrap(), 200);
+
+        let fresh_connection = Connection::open_in_memory().unwrap();
+        assert_eq!(
+            import_legacy_share_route_privacy_radius_m(&fresh_connection, 0).unwrap(),
+            200
+        );
+        // Once normalized default is committed by legacy import, later legacy values do not overwrite.
+        assert_eq!(
+            import_legacy_share_route_privacy_radius_m(&fresh_connection, 500).unwrap(),
+            200
+        );
+    }
+
+    #[test]
+    fn schema_is_idempotent_and_enforces_constraints_and_revision_bounds() {
+        let connection = Connection::open_in_memory().unwrap();
+        ensure_app_preferences_schema(&connection).unwrap();
+        ensure_app_preferences_schema(&connection).unwrap();
+
+        assert!(
+            connection
+                .execute(
+                    "INSERT INTO app_preferences (id, auto_connect_enabled) VALUES (2, 1)",
+                    [],
+                )
+                .is_err()
+        );
+        assert!(
+            connection
+                .execute(
+                    "INSERT INTO app_preferences (id, default_music_history_policy, default_music_history_policy_revision)
+                     VALUES (1, 'disabled', 0)",
+                    [],
+                )
+                .is_err()
+        );
+        assert!(
+            connection
+                .execute(
+                    "INSERT INTO app_preferences (id, default_music_history_policy, default_music_history_policy_revision)
+                     VALUES (1, NULL, 1)",
+                    [],
+                )
+                .is_err()
+        );
+
+        connection
+            .execute(
+                "INSERT INTO app_preferences (id, default_music_history_policy, default_music_history_policy_revision)
+                 VALUES (1, 'opaque_item', ?1)",
+                [i64::MAX],
+            )
+            .unwrap();
+        assert!(matches!(
+            save_default_music_history_policy(&connection, MusicHistoryPolicy::HumanReadable),
+            Err(StorageError::InvalidStoredValue {
+                field: "default music history policy revision",
+                ..
+            })
+        ));
+        assert_eq!(
+            default_music_history_policy(&connection).unwrap(),
+            DefaultMusicHistoryPolicySnapshot {
+                policy: MusicHistoryPolicy::OpaqueItem,
+                revision: u64::try_from(i64::MAX).unwrap(),
+                initialized: true,
+            }
+        );
     }
 }
