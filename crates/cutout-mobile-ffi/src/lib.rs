@@ -69,6 +69,8 @@ mod ride_photos;
 pub use ride_photos::*;
 mod share_route;
 pub use share_route::*;
+mod route_cursor_privacy;
+pub use route_cursor_privacy::*;
 mod ride_cockpit;
 pub use ride_cockpit::*;
 mod horizon;

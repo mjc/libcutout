@@ -20,6 +20,7 @@ struct RideVideoExportFrame: View {
     let cursor: MobileRideDetailCursorDto?
     let options: RideVideoExportOptions
     let points: [MobileShareRoutePointDto]
+    let cursorIndex: MobileShareRouteCursorIndex?
     var sourceFrame: CGImage? = nil
 
     var body: some View {
@@ -107,8 +108,8 @@ struct RideVideoExportFrame: View {
                 with: .color(RideMapHorizonColors.warmApricotFill),
                 style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round)
             )
-            if ShareRoutePrivacySettings.cursorIsRetained(cursor, by: points),
-                let cursor,
+            if let cursor,
+                ShareRoutePrivacySettings.cursorIsRetained(cursor, by: cursorIndex),
                 let latitudeE7 = cursor.latitudeE7,
                 let longitudeE7 = cursor.longitudeE7
             {
@@ -135,6 +136,7 @@ enum RideVideoExporter {
     ) async throws -> URL {
         let count = Int(handle.videoFrameCount())
         guard count > 0, options.hasTelemetry else { throw ExportError.noFrames }
+        let cursorIndex = options.route ? MobileShareRouteCursorIndex(points: points) : nil
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ride-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let settings: [String: Any] = [
@@ -158,7 +160,8 @@ enum RideVideoExporter {
                 guard let time = handle.videoFrameTimeUs(frameIndex: UInt32(index)),
                     let cursor = handle.videoFrame(presentationUs: time, rideOffsetMs: 0)
                 else { throw ExportError.frameRender }
-                let view = RideVideoExportFrame(cursor: cursor, options: options, points: options.route ? points : [])
+                let view = RideVideoExportFrame(
+                    cursor: cursor, options: options, points: options.route ? points : [], cursorIndex: cursorIndex)
                 let renderer = ImageRenderer(content: view)
                 renderer.scale = 1
                 guard let image = renderer.cgImage else { throw ExportError.frameRender }
@@ -219,6 +222,7 @@ enum RideVideoExporter {
             guard let pool = receiver.pixelBufferPool else {
                 throw reader.error ?? ExportError.writerUnavailable
             }
+            let cursorIndex = options.route ? MobileShareRouteCursorIndex(points: points) : nil
             var firstPresentation: CMTime?
             var renderedCount = 0
             let ciContext = CIContext()
@@ -246,7 +250,8 @@ enum RideVideoExporter {
                 guard relativeUs >= 0 else { throw ExportError.frameRender }
                 let cursor = handle.videoFrame(presentationUs: UInt64(relativeUs), rideOffsetMs: rideOffsetMs)
                 let view = RideVideoExportFrame(
-                    cursor: cursor, options: options, points: options.route ? points : [], sourceFrame: cgImage)
+                    cursor: cursor, options: options, points: options.route ? points : [],
+                    cursorIndex: cursorIndex, sourceFrame: cgImage)
                 let renderer = ImageRenderer(content: view)
                 renderer.scale = 1
                 guard let image = renderer.cgImage else { throw ExportError.frameRender }
@@ -670,6 +675,7 @@ struct RideVideoExportSheet: View {
                 let frame = RideVideoExportFrame(
                     cursor: cursor, options: previewOptions,
                     points: sharedPoints,
+                    cursorIndex: previewOptions.route ? MobileShareRouteCursorIndex(points: sharedPoints) : nil,
                     sourceFrame: cgImage)
                 let renderer = ImageRenderer(content: frame)
                 renderer.scale = 0.25

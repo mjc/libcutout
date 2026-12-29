@@ -92,16 +92,14 @@ enum ShareRoutePrivacySettings {
 
     static func cursorIsRetained(
         _ cursor: MobileRideDetailCursorDto?,
-        by points: [MobileShareRoutePointDto]
+        by index: MobileShareRouteCursorIndex?
     ) -> Bool {
-        guard let cursor, !cursor.inGap,
-            let latitudeE7 = cursor.latitudeE7,
-            let longitudeE7 = cursor.longitudeE7
-        else { return false }
-        return points.contains { point in
-            Int64((point.latitudeDegrees * 10_000_000).rounded()) == Int64(latitudeE7)
-                && Int64((point.longitudeDegrees * 10_000_000).rounded()) == Int64(longitudeE7)
-        }
+        guard let cursor, let index else { return false }
+        return index.containsCursor(
+            latitudeE7: cursor.latitudeE7,
+            longitudeE7: cursor.longitudeE7,
+            inGap: cursor.inGap
+        )
     }
 
     static func formattedRadius(_ radiusM: UInt32) -> String {

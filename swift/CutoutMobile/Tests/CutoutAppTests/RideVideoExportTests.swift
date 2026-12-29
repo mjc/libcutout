@@ -73,13 +73,15 @@ final class RideVideoExportTests: XCTestCase {
             longitudeDegrees: -105,
             connectedToPrevious: false
         )
-        XCTAssertTrue(ShareRoutePrivacySettings.cursorIsRetained(cursor, by: [retained]))
+        let retainedIndex = MobileShareRouteCursorIndex(points: [retained])
+        XCTAssertTrue(ShareRoutePrivacySettings.cursorIsRetained(cursor, by: retainedIndex))
         let privatePoint = MobileShareRoutePointDto(
             latitudeDegrees: 40.001,
             longitudeDegrees: -105,
             connectedToPrevious: false
         )
-        XCTAssertFalse(ShareRoutePrivacySettings.cursorIsRetained(cursor, by: [privatePoint]))
+        let privateIndex = MobileShareRouteCursorIndex(points: [privatePoint])
+        XCTAssertFalse(ShareRoutePrivacySettings.cursorIsRetained(cursor, by: privateIndex))
     }
 
     func testLocationRequiresOptInAndCannotReplaceAllTelemetry() {
@@ -234,4 +236,18 @@ final class RideVideoExportTests: XCTestCase {
         XCTAssertEqual(times[1], 0.2, accuracy: 0.03)
         XCTAssertEqual(times[2], 0.9, accuracy: 0.03)
     }
+
+    func testRustRouteCursorIndexRejectsGapsAndUnretainedBoundaryCoordinates() {
+        let index = MobileShareRouteCursorIndex(points: [
+            MobileShareRoutePointDto(
+                latitudeDegrees: 40.000_000_04,
+                longitudeDegrees: -105.000_000_04,
+                connectedToPrevious: false
+            )
+        ])
+        XCTAssertTrue(index.containsCursor(latitudeE7: 400_000_000, longitudeE7: -1_050_000_000, inGap: false))
+        XCTAssertFalse(index.containsCursor(latitudeE7: 400_000_001, longitudeE7: -1_050_000_000, inGap: false))
+        XCTAssertFalse(index.containsCursor(latitudeE7: 400_000_000, longitudeE7: -1_050_000_000, inGap: true))
+    }
+
 }

@@ -1,8 +1,7 @@
 package lol.cutout.local
 
-import lol.cutout.RideVideoRouteSample
-import lol.cutout.rideVideoCursorMatchesRetainedPoint
-import lol.cutout.rideVideoRouteSegments
+import uniffi.cutout_mobile_ffi.MobileShareRouteCursorIndex
+import uniffi.cutout_mobile_ffi.MobileShareRoutePointDto
 import uniffi.cutout_mobile_ffi.MobileShareRouteCoverageDto
 import uniffi.cutout_mobile_ffi.mobileShareRouteCoversRide
 import uniffi.cutout_mobile_ffi.mobileShareRouteRadiusIsSupported
@@ -65,14 +64,15 @@ class RideRoutePrivacyTest {
 
     @Test
     fun videoCursorMarkerAppearsOnlyAtAnExactRetainedCoordinate() {
-        val route = rideVideoRouteSegments(
-            listOf(
-                RideVideoRouteSample(40.0, -105.0, false),
-                RideVideoRouteSample(40.1, -105.1, true),
-            ),
+        val retained = listOf(
+            MobileShareRoutePointDto(40.00000004, -105.00000004, false),
+            MobileShareRoutePointDto(40.1, -105.1, true),
         )
-
-        assertTrue(rideVideoCursorMatchesRetainedPoint(400_000_000, -1_050_000_000, route))
-        assertFalse(rideVideoCursorMatchesRetainedPoint(400_010_000, -1_050_000_000, route))
+        MobileShareRouteCursorIndex(retained).use { index ->
+            assertTrue(index.containsCursor(400_000_000, -1_050_000_000, false))
+            assertFalse(index.containsCursor(400_010_000, -1_050_000_000, false))
+            assertFalse(index.containsCursor(400_000_001, -1_050_000_000, false))
+            assertFalse(index.containsCursor(400_000_000, -1_050_000_000, true))
+        }
     }
 }
