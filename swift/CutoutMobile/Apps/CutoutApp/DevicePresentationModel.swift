@@ -125,29 +125,11 @@ final class DevicePresentationModel {
         let snapshot = link.session
         return snapshot.connection.token != nil || snapshot.identity != nil ? snapshot : nil
     }
-    private(set) var vescMotorConfiguration: MobileVescMotorConfigurationDto?
-    private var vescMotorConfigurationToken: ConnectionAttemptToken?
-    private var vescMotorConfigurationRevision: UInt64?
-
-    func applyVescMotorConfiguration(
-        _ configuration: MobileVescMotorConfigurationDto?, token: ConnectionAttemptToken, revision: UInt64
-    ) {
-        guard deviceSessionSnapshot?.connection.token == token,
-            deviceSessionSnapshot?.vescMotorConfigurationRevision == revision
-        else { return }
-        vescMotorConfiguration = configuration
-        vescMotorConfigurationToken = token
-        vescMotorConfigurationRevision = revision
-    }
-
-    func needsVescMotorConfiguration(token: ConnectionAttemptToken, revision: UInt64) -> Bool {
-        vescMotorConfigurationToken != token || vescMotorConfigurationRevision != revision
-    }
-
-    func clearVescMotorConfiguration() {
-        vescMotorConfiguration = nil
-        vescMotorConfigurationToken = nil
-        vescMotorConfigurationRevision = nil
+    var vescMotorConfiguration: MobileVescMotorConfigurationDto? {
+        guard let snapshot = deviceSessionSnapshot, snapshot.identity?.protocol == .vesc,
+            let token = snapshot.connection.token
+        else { return nil }
+        return source?.motorConfiguration(for: token)
     }
 
     /// Only a resolved user association has a vehicle-type edit control in Tune.
@@ -226,9 +208,6 @@ final class DevicePresentationModel {
 
     // Callbacks invalidate observations. A delayed callback never writes an old view back.
     func refreshLink() {
-        if let token = vescMotorConfigurationToken, token != link.session.connection.token {
-            clearVescMotorConfiguration()
-        }
         withMutation(keyPath: \.link) {}
     }
 
@@ -243,11 +222,23 @@ final class DevicePresentationModel {
     }
 
     var faultHistoryReadback: FaultHistoryReadback?
-    var bmsSnapshot: BmsSnapshot?
+    var bmsSnapshot: BmsSnapshot? {
+        access(keyPath: \.bmsSnapshot)
+        return source?.currentBms()
+    }
+
+    func refreshBms() { withMutation(keyPath: \.bmsSnapshot) {} }
+
     var phoneLocationReadback = PhoneLocationReadback(
         snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
     )
-    var settings: DeviceSettings?
+    var settings: DeviceSettings? {
+        access(keyPath: \.settings)
+        guard link.stage == .live else { return nil }
+        return source?.settings
+    }
+
+    func refreshSettings() { withMutation(keyPath: \.settings) {} }
 
     var rideMapVehicleIdentity: String? {
         connectionState.selection?.platformIdentifier ?? savedPlatformIdentifier
@@ -334,14 +325,12 @@ final class DevicePresentationModel {
 
     func clearSelection() {
         _ = session.applyLinkEvent(event: .clear)
-        settings = nil
         refreshLink()
     }
 
     func present(_ view: MobileLinkViewDto) {
         guard view.accepted else { return }
         refreshLink()
-        if view.stage != .live { settings = nil }
     }
 
     func pair(

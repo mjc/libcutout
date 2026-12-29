@@ -170,14 +170,14 @@ final class DevicePresentationModelTests: XCTestCase {
             wheelDiameterMicrometres: 279_125, motorPoles: 30, gearRatioMilli: 1_250,
             drivetrainDraft: MobileVescDrivetrainDraft(
                 wheelDiameterMm: "279.125", motorPolePairs: "15", motorToWheelRatio: "1.25"))
-        model.applyVescMotorConfiguration(configuration, token: token, revision: 1)
+        model.fixture.controller = (token, configuration)
         XCTAssertEqual(model.vescMotorConfiguration, configuration)
 
         model.renderSessionFixture(
             MobileDeviceSessionSnapshotDto(
                 connection: state.connectionAttemptSnapshot(), identity: identity,
                 vescMotorConfigurationRevision: 2))
-        model.applyVescMotorConfiguration(nil, token: token, revision: 2)
+        model.fixture.controller = nil
         XCTAssertNil(model.vescMotorConfiguration, "A newer empty controller readback clears old facts")
 
         let replacement = try XCTUnwrap(
@@ -186,7 +186,7 @@ final class DevicePresentationModelTests: XCTestCase {
             MobileDeviceSessionSnapshotDto(
                 connection: state.connectionAttemptSnapshot(), identity: identity,
                 vescMotorConfigurationRevision: 1))
-        model.applyVescMotorConfiguration(configuration, token: token, revision: 1)
+        model.fixture.controller = (token, configuration)
         XCTAssertNil(model.vescMotorConfiguration, "A late reply from the previous attempt is rejected")
         XCTAssertEqual(replacement, model.deviceSessionSnapshot?.connection.token)
     }
@@ -518,6 +518,12 @@ final class DevicePresentationModelTests: XCTestCase {
 @MainActor
 final class FixtureLinkSource: DeviceLinkReading {
     let session = CutoutSessionStateHandle()
+    var settings: DeviceSettings { session.settings() }
+    func currentBms() -> BmsSnapshot? { nil }
+    var controller: (ConnectionAttemptToken, MobileVescMotorConfigurationDto)?
+    func motorConfiguration(for token: ConnectionAttemptToken) -> MobileVescMotorConfigurationDto? {
+        controller?.0 == token ? controller?.1 : nil
+    }
     var stage: MobileLinkStageDto?
     var snapshot: MobileDeviceSessionSnapshotDto?
     var scanState = DevicePickerScanState(status: .idle, rows: [])

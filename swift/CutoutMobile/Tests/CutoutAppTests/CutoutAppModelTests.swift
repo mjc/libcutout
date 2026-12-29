@@ -383,6 +383,7 @@ final class CutoutAppModelTests: XCTestCase {
         )
         XCTAssertTrue(
             observesChange({ _ = tune.body }) {
+                _ = core.rideSessionStateHandle.connectionTransportFailed(token: token)
                 core.onPhaseChange?(
                     SessionConnectionPresentation(
                         phase: .failed(.sessionFailed("write channel unavailable")),
@@ -4626,7 +4627,22 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     var onFaultHistoryReadbackChange: ((FaultHistoryReadback?) -> Void)? {
         didSet { recordCallbackRegistration("faultHistory") }
     }
-    var onBmsSnapshotChange: ((BmsSnapshot?) -> Void)? { didSet { recordCallbackRegistration("bmsSnapshot") } }
+    private var fixtureBms: BmsSnapshot?
+    private var bmsCallback: ((BmsSnapshot?) -> Void)?
+    func currentBms() -> BmsSnapshot? { fixtureBms }
+    var onBmsSnapshotChange: ((BmsSnapshot?) -> Void)? {
+        get {
+            guard let callback = bmsCallback else { return nil }
+            return { [weak self] value in
+                self?.fixtureBms = value
+                callback(value)
+            }
+        }
+        set {
+            bmsCallback = newValue
+            recordCallbackRegistration("bmsSnapshot")
+        }
+    }
     var onPhoneLocationSnapshotChange: ((MobilePhoneLocationSnapshotDto, MonotonicMilliseconds) -> Void)? {
         didSet { recordCallbackRegistration("phoneLocation") }
     }

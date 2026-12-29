@@ -5,6 +5,9 @@ import Observation
 
 @MainActor
 protocol DeviceLinkReading: AnyObject {
+    var settings: DeviceSettings { get }
+    func currentBms() -> BmsSnapshot?
+    func motorConfiguration(for token: ConnectionAttemptToken) -> MobileVescMotorConfigurationDto?
     func currentLink() -> MobileLinkViewDto
     var scanState: DevicePickerScanState { get }
     var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? { get }
@@ -36,7 +39,6 @@ protocol CutoutSessionDriving: DeviceLinkReading {
     var onProtocolIdentityCandidateChange: ((DevicePickerDiscoveryCandidate?) -> Void)? { get set }
     var onBluetoothRestorationResolved: ((String?) -> Void)? { get set }
     var electricUnicycleModel: ElectricUnicycleModel? { get }
-    var settings: DeviceSettings { get }
 
     func setPresentationActive(_ active: Bool)
     func start()
@@ -122,6 +124,14 @@ extension ConnectionSelection {
 }
 
 extension CutoutSessionDriving {
+    func currentBms() -> BmsSnapshot? {
+        rideSessionStateHandle.bmsSnapshot().map(BmsSnapshot.init)
+    }
+
+    func motorConfiguration(for token: ConnectionAttemptToken) -> MobileVescMotorConfigurationDto? {
+        rideSessionStateHandle.connectionVescMotorConfiguration(token: token)
+    }
+
     func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
         // Transport already submitted the observation before dispatching to Main.
         // A queued callback can only invalidate a view of its own attempt.
@@ -343,6 +353,7 @@ final class SessionDriverProxy: CutoutSessionDriving {
     }
     var rideSessionStateHandle: CutoutSessionStateHandle { current.rideSessionStateHandle }
     func currentLink() -> MobileLinkViewDto { current.currentLink() }
+    func currentBms() -> BmsSnapshot? { current.currentBms() }
     var scanState: DevicePickerScanState { scanner.scanState }
     var usesRustSessionCockpitTracking: Bool { current.usesRustSessionCockpitTracking }
     var rideMapStateHandle: MobileRideMapState? { current.rideMapStateHandle }

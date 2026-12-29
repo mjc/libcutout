@@ -977,13 +977,13 @@ final class CutoutAppModel {
             self.device.refreshLink()
             self.phoneDrive.refresh()
         }
-        driver.onSettingsChange = { [weak self, weak driver] snapshot in
+        driver.onSettingsChange = { [weak self, weak driver] _ in
             guard let self, let driver, self.demoDriver === driver else { return }
-            self.device.settings = snapshot
+            self.device.refreshSettings()
         }
-        driver.onBmsSnapshotChange = { [weak self, weak driver] bmsSnapshot in
+        driver.onBmsSnapshotChange = { [weak self, weak driver] _ in
             guard let self, let driver, self.demoDriver === driver else { return }
-            self.device.bmsSnapshot = bmsSnapshot
+            self.device.refreshBms()
         }
         driver.onPhoneDriveSnapshotChange = { [weak self, weak driver] _ in
             guard let self, let driver, self.demoDriver === driver else { return }
@@ -1020,8 +1020,8 @@ final class CutoutAppModel {
         _ = driver.rideSessionStateHandle.observeLink(
             event: .identify(identifier: selection.platformIdentifier), label: selection.linkLabel, diagnostic: nil)
         device.refreshLink()
-        device.settings = driver.settings
-        device.bmsSnapshot = driver.bmsSnapshot
+        device.refreshSettings()
+        device.refreshBms()
         device.displayState = driver.displayState
         phoneDrive.refresh()
         driver.start()
@@ -1041,8 +1041,8 @@ final class CutoutAppModel {
         if restorePickerState {
             resetBatteryEstimatorState()
             device.refreshLink()
-            device.settings = nil
-            device.bmsSnapshot = nil
+            device.refreshSettings()
+            device.refreshBms()
             device.faultHistoryReadback = nil
             device.displayState = RideDisplayState()
             phoneDrive.refresh()
@@ -1809,25 +1809,14 @@ final class CutoutAppModel {
     @ObservationIgnored private var activeVescDrivetrainEditor: VescDrivetrainEditor?
 
     private func refreshVescMotorConfiguration(for snapshot: MobileDeviceSessionSnapshotDto) {
-        guard snapshot.identity?.protocol == .vesc, let token = snapshot.connection.token else {
-            device.clearVescMotorConfiguration()
+        guard snapshot.identity?.protocol == .vesc, snapshot.identity?.vescApplication == .absent,
+            let token = snapshot.connection.token
+        else {
             activeVescDrivetrainEditor = nil
             return
         }
-        let revision = snapshot.vescMotorConfigurationRevision
-        guard snapshot.identity?.vescApplication == .absent else {
-            activeVescDrivetrainEditor = nil
-            if device.needsVescMotorConfiguration(token: token, revision: revision) {
-                let configuration = activeCore.rideSessionStateHandle.connectionVescMotorConfiguration(token: token)
-                device.applyVescMotorConfiguration(configuration, token: token, revision: revision)
-            }
-            return
-        }
-        guard device.needsVescMotorConfiguration(token: token, revision: revision) else { return }
-        let configuration = activeCore.rideSessionStateHandle.connectionVescMotorConfiguration(token: token)
-        device.applyVescMotorConfiguration(configuration, token: token, revision: revision)
         if activeVescDrivetrainEditor?.token == token {
-            activeVescDrivetrainEditor?.applySuggestion(configuration?.drivetrainDraft)
+            activeVescDrivetrainEditor?.applySuggestion(device.vescMotorConfiguration?.drivetrainDraft)
         } else {
             activeVescDrivetrainEditor = nil
         }
@@ -2228,15 +2217,15 @@ final class CutoutAppModel {
                         self.core.rideSessionStateHandle.connectionAttemptSnapshot().revision
                             == snapshot.connection.revision
                     else { return }
-                    self.device.settings = snapshot
+                    self.device.refreshSettings()
                 },
                 faultHistory: { [weak self] faultHistoryReadback in
                     guard let self, !self.isDemoActive else { return }
                     self.device.faultHistoryReadback = faultHistoryReadback
                 },
-                bmsSnapshot: { [weak self] bmsSnapshot in
+                bmsSnapshot: { [weak self] _ in
                     guard let self, !self.isDemoActive else { return }
-                    self.device.bmsSnapshot = bmsSnapshot
+                    self.device.refreshBms()
                     if let displayState = self.latestPlatformDisplayState {
                         self.refreshBatterySetupWhenEvidenceChanges(from: displayState)
                     }
@@ -2878,7 +2867,7 @@ final class CutoutAppModel {
     }
 
     private func clearSettings() {
-        device.settings = nil
+        device.refreshSettings()
     }
 
     func forgetSavedDevice() async {
