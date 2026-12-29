@@ -64,6 +64,7 @@ final class DevicePickerAppearanceTests: XCTestCase {
         let view = DevicePickerView(
             scanState: DevicePickerScanState(status: .idle, rows: [savedRow, otherRow]),
             pair: { _ in },
+            garageActionState: { _ in .connect },
             garageVehicles: [savedGarage]
         )
 
@@ -71,67 +72,20 @@ final class DevicePickerAppearanceTests: XCTestCase {
     }
 
     @MainActor
-    func testGarageActionStateProjectsOnlyConnectionState() {
-        let vehicle = MobileGarageVehicleDto(
-            platformIdentifier: "abcdefff-2222-3333-4444-555555555555",
-            displayName: "Lynx",
-            nickname: "Daily Wheel",
-            vehicleKind: .electricUnicycle,
-            lastConnectedAtMs: 1_800_000_000_000,
-            lastBatteryPercent: 80,
-            lastVoltageMv: 148_000,
-            lastOdometerMm: nil,
-            batteryObservedAtMs: 1_800_000_000_000
-        )
-        let upperSelection = ConnectionSelection(
-            platformIdentifier: vehicle.platformIdentifier.uppercased(),
-            title: "Lynx",
-            route: .electricUnicycle,
-            protocolFamily: .veteranLeaperkimNosfet
-        )
-
-        XCTAssertEqual(
-            GarageRouteView.actionState(
-                for: vehicle,
-                connectionState: .connecting(upperSelection, phase: .discoveringServices)
-            ),
-            .connecting
-        )
-        XCTAssertEqual(
-            GarageRouteView.actionState(
-                for: vehicle,
-                connectionState: .connected(upperSelection)
-            ),
-            .connected
-        )
-        XCTAssertEqual(
-            GarageRouteView.actionState(
-                for: vehicle,
-                connectionState: .failed(upperSelection, .connectFailed("Out of reach"))
-            ),
-            .retry
-        )
-        XCTAssertEqual(
-            GarageRouteView.actionState(
-                for: vehicle,
-                connectionState: .failed(
-                    ConnectionSelection(
-                        platformIdentifier: "other-vehicle",
-                        title: "Other",
-                        route: .electricUnicycle
-                    ),
-                    .connectFailed("Out of reach")
-                )
-            ),
-            .connect
-        )
-        XCTAssertEqual(
-            GarageRouteView.actionState(
-                for: vehicle,
-                connectionState: .picker
-            ),
-            .connect
-        )
+    func testGarageCardsUseRustActionAndEligibility() {
+        let identifier = "abcdefff-2222-3333-4444-555555555555"
+        func state(_ stage: MobileLinkStageDto, active: String?) -> GarageVehicleConnectionActionState {
+            mobileGarageActionState(stage: stage, activeIdentifier: active, identifier: identifier)
+        }
+        let upper = identifier.uppercased()
+        XCTAssertEqual(state(.connecting, active: upper), .connecting)
+        XCTAssertEqual(state(.live, active: upper), .connected)
+        XCTAssertEqual(state(.live, active: "other"), .saved)
+        XCTAssertEqual(state(.failed, active: upper), .retry)
+        XCTAssertEqual(state(.failed, active: "other"), .connect)
+        XCTAssertEqual(state(.scanning, active: nil), .connect)
+        XCTAssertFalse(state(.live, active: upper).isActionable)
+        XCTAssertTrue(state(.failed, active: upper).isActionable)
     }
 
     func testGarageNicknameNormalizationTrimsWhitespaceAndClearsDefaultName() {

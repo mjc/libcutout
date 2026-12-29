@@ -3,13 +3,9 @@ import Foundation
 import SwiftUI
 
 /// Connection action state for the fixed-size trailing slot on a garage vehicle card.
-public enum GarageVehicleConnectionActionState: Equatable, Sendable {
-    case connect
-    case connecting
-    case connected
-    case saved
-    case retry
+public typealias GarageVehicleConnectionActionState = MobileGarageActionStateDto
 
+extension MobileGarageActionStateDto {
     public var title: String {
         switch self {
         case .connect:
@@ -26,7 +22,7 @@ public enum GarageVehicleConnectionActionState: Equatable, Sendable {
     }
 
     public var isActionable: Bool {
-        self == .connect || self == .retry
+        mobileGarageActionEnabled(action: self)
     }
 }
 

@@ -5177,7 +5177,7 @@ extension CutoutAppModelTests {
         model.start()
 
         XCTAssertEqual(
-            GarageRouteView.actionState(for: vehicle, connectionState: model.connectionState),
+            model.device.garageActionState(for: vehicle.platformIdentifier),
             GarageVehicleConnectionActionState.connect)
 
         XCTAssertTrue(model.connectGarageVehicle(vehicle))
@@ -5191,16 +5191,17 @@ extension CutoutAppModelTests {
         XCTAssertEqual(selection.platformIdentifier, vehicle.platformIdentifier)
 
         XCTAssertEqual(
-            GarageRouteView.actionState(for: vehicle, connectionState: model.connectionState),
+            model.device.garageActionState(for: vehicle.platformIdentifier),
             GarageVehicleConnectionActionState.connecting)
 
-        XCTAssertEqual(GarageRouteView.actionState(for: vehicle, connectionState: .connected(selection)), .connected)
-        XCTAssertFalse(GarageRouteView.actionState(for: vehicle, connectionState: .connected(selection)).isActionable)
+        driver.emitPhase(.live)
+        XCTAssertEqual(model.device.garageActionState(for: vehicle.platformIdentifier), .connected)
+        XCTAssertFalse(model.device.garageActionState(for: vehicle.platformIdentifier).isActionable)
         XCTAssertFalse(GarageVehicleConnectionActionState.saved.isActionable)
 
         driver.emitPhase(.failed(.connectFailed("Device is no longer available")))
         XCTAssertEqual(
-            GarageRouteView.actionState(for: vehicle, connectionState: model.connectionState),
+            model.device.garageActionState(for: vehicle.platformIdentifier),
             GarageVehicleConnectionActionState.retry)
     }
 

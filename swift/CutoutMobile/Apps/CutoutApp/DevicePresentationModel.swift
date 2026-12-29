@@ -207,7 +207,10 @@ final class DevicePresentationModel {
     }
 
     func garageActionState(for platformIdentifier: String) -> MobileGarageActionStateDto {
-        session.garageActionState(platformIdentifier: platformIdentifier)
+        let view = link
+        return mobileGarageActionState(
+            stage: view.stage, activeIdentifier: view.platformIdentifier, identifier: platformIdentifier
+        )
     }
 
     // Callbacks invalidate observations. A delayed callback never writes an old view back.

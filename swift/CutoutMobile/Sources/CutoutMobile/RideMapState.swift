@@ -552,15 +552,15 @@ public struct MobileRideMapRouteProjection: Equatable, Hashable, Sendable {
         )
     }
 
-    /// Whether display LOD omitted candidate points after viewport filtering.
-    public var pointsOmittedByBudget: Bool {
-        UInt64(points.count) < candidatePointCount
+    public var budgetOmissions: MobileHistoryRouteOmissions {
+        mobileHistoryRouteOmissions(
+            displayedPoints: UInt64(points.count), candidatePoints: candidatePointCount,
+            displayedSegments: displayedSegmentCount, candidateSegments: candidateSegmentCount
+        )
     }
 
-    /// Whether route segments were omitted by the bounded display projection.
-    public var segmentsOmittedByBudget: Bool {
-        displayedSegmentCount < candidateSegmentCount
-    }
+    public var pointsOmittedByBudget: Bool { budgetOmissions.points }
+    public var segmentsOmittedByBudget: Bool { budgetOmissions.segments }
 
 }
 

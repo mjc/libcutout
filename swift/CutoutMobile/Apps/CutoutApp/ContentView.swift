@@ -991,9 +991,7 @@ struct ContentView: View {
             if let vehicle = model.garageVehicles.first(where: { $0.platformIdentifier == platformIdentifier }) {
                 GarageVehicleDetailView(
                     vehicle: vehicle,
-                    actionState: GarageRouteView.actionState(
-                        model.device.garageActionState(for: platformIdentifier)
-                    ),
+                    actionState: model.device.garageActionState(for: platformIdentifier),
                     onBack: { closeNestedDestination() },
                     onConnect: {
                         connectGarageVehicle(vehicle)
