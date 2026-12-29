@@ -1938,6 +1938,19 @@ enum SpatialSchemaState {
     Failed(String),
 }
 
+/// A committed picker lookup and receipts for retiring legacy platform keys.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RememberedDevice {
+    /// Current selection, independent of a name-only lookup.
+    pub platform_identifier: Option<String>,
+    /// Name of the requested device, or of the selection when no device was requested.
+    pub display_name: Option<String>,
+    /// The old selection key has been superseded by SQLite.
+    pub migrated_selection: bool,
+    /// The old name was resolved for this exact identity.
+    pub migrated_name: bool,
+}
+
 /// Opaque synchronous handle to the one process-owned ride database worker.
 #[derive(Clone)]
 pub struct RideDatabase {
@@ -3775,6 +3788,26 @@ impl RideDatabase {
             platform_identifier,
             display_name,
             updated_at_ms,
+            reply,
+        })
+    }
+
+    /// Resolve a saved selection and its name without racing a concurrent selection change.
+    ///
+    /// # Errors
+    /// Returns a storage error if validation, the lookup, or migration fails.
+    pub fn resolve_remembered_device(
+        &self,
+        requested: Option<String>,
+        legacy: Option<String>,
+        name: Option<String>,
+        now: u64,
+    ) -> Result<RememberedDevice, StorageError> {
+        self.request(move |reply| Command::ResolveRememberedDevice {
+            requested,
+            legacy,
+            name,
+            now,
             reply,
         })
     }
@@ -6525,6 +6558,13 @@ enum Command {
         display_name: Option<String>,
         updated_at_ms: u64,
         reply: Reply<()>,
+    },
+    ResolveRememberedDevice {
+        requested: Option<String>,
+        legacy: Option<String>,
+        name: Option<String>,
+        now: u64,
+        reply: Reply<RememberedDevice>,
     },
     SelectedDevice {
         reply: Reply<Option<String>>,
@@ -10305,6 +10345,52 @@ fn decode_music_event(row: &rusqlite::Row<'_>) -> Result<MusicRideEvent, rusqlit
     })
 }
 
+fn resolve_remembered_device(
+    connection: &mut Connection,
+    requested: Option<&str>,
+    legacy: Option<&str>,
+    name: Option<&str>,
+    now: u64,
+) -> Result<RememberedDevice, StorageError> {
+    let tx = connection.transaction()?;
+    let mut selected = selected_device(&tx)?;
+    let candidate = legacy.map(str::trim).filter(|id| !id.is_empty());
+    if selected.is_none()
+        && let Some(id) = candidate
+    {
+        let id = normalize_stored_text(id, "platform identifier")?;
+        save_selected_device(&tx, &id, now)?;
+        selected = Some(id);
+    }
+    let target = requested.map(str::trim).or(selected.as_deref());
+    let mut display_name = target.map(|id| device_name(&tx, id)).transpose()?.flatten();
+    // Legacy selection reads supply the name belonging to the old selection.
+    // A name-only lookup supplies a name keyed by the requested identity.
+    let migrated_name = name.is_some()
+        && target.is_some()
+        && (if legacy.is_some() {
+            target == candidate
+        } else {
+            requested.is_some()
+        });
+    if migrated_name
+        && display_name.is_none()
+        && let Some(id) = target
+    {
+        let id = normalize_stored_text(id, "platform identifier")?;
+        if let Some(valid) = normalize_optional_device_name(name, &id)? {
+            display_name = migrate_device_name(&tx, &id, &valid, now)?;
+        }
+    }
+    tx.commit()?;
+    Ok(RememberedDevice {
+        platform_identifier: selected,
+        display_name,
+        migrated_selection: legacy.is_some(),
+        migrated_name,
+    })
+}
+
 fn remember_selected_device(
     connection: &mut Connection,
     platform_identifier: &str,
@@ -10313,21 +10399,14 @@ fn remember_selected_device(
 ) -> Result<(), StorageError> {
     let transaction = connection.transaction()?;
     if let Some(display_name) = display_name {
-        transaction.execute(
-            "INSERT INTO devices (platform_identifier, display_name, updated_at_ms)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(platform_identifier) DO UPDATE SET display_name = excluded.display_name,
-                 updated_at_ms = excluded.updated_at_ms",
-            params![platform_identifier, display_name, updated_at_ms],
+        save_device_name(
+            &transaction,
+            platform_identifier,
+            display_name,
+            updated_at_ms,
         )?;
     }
-    transaction.execute(
-        "INSERT INTO selected_device (singleton_key, platform_identifier, updated_at_ms)
-         VALUES (?1, ?2, ?3)
-         ON CONFLICT(singleton_key) DO UPDATE SET platform_identifier = excluded.platform_identifier,
-             updated_at_ms = excluded.updated_at_ms",
-        params![SelectedDeviceKey::VALUE.blob(), platform_identifier, updated_at_ms],
-    )?;
+    save_selected_device(&transaction, platform_identifier, updated_at_ms)?;
     transaction.commit()?;
     Ok(())
 }

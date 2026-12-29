@@ -815,6 +815,21 @@ impl DatabaseWorker<'_> {
             } => {
                 let _ = reply.send(device_name(connection, &platform_identifier));
             }
+            Command::ResolveRememberedDevice {
+                requested,
+                legacy,
+                name,
+                now,
+                reply,
+            } => {
+                let _ = reply.send(super::resolve_remembered_device(
+                    connection,
+                    requested.as_deref(),
+                    legacy.as_deref(),
+                    name.as_deref(),
+                    now,
+                ));
+            }
             Command::SelectedDevice { reply } => {
                 let _ = reply.send(selected_device(connection));
             }

@@ -209,54 +209,14 @@ private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
         if let displayName { names[platformIdentifier] = displayName }
     }
 
-    func selectedDevice() throws -> String? {
-        if isClosed { throw StubError.closed }
-        return selected
-    }
-
-    func deviceName(platformIdentifier: String) throws -> String? {
-        if isClosed { throw StubError.closed }
-        return names[platformIdentifier]
-    }
-
-    func migrateDeviceName(
-        platformIdentifier: String, displayName: String, updatedAtMilliseconds _: UInt64
-    ) throws -> String? {
-        if isClosed { throw StubError.closed }
-        if names[platformIdentifier] == nil { names[platformIdentifier] = displayName }
-        return names[platformIdentifier]
-    }
-
     func resolveRememberedDevice(
-        requestedPlatformIdentifier: String?, legacyPlatformIdentifier: String?,
-        legacyDisplayName: String?, updatedAtMilliseconds: UInt64
+        requestedPlatformIdentifier: String?, legacyPlatformIdentifier _: String?,
+        legacyDisplayName _: String?, updatedAtMilliseconds _: UInt64
     ) throws -> MobileRememberedDeviceDto {
         if isClosed { throw StubError.closed }
-        let migratedSelection = selected == nil && legacyPlatformIdentifier != nil
-        if selected == nil {
-            selected =
-                legacyPlatformIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
-                .nilIfEmpty
-        }
-        let identifier = selected
-        let nameIdentifier = requestedPlatformIdentifier ?? identifier
-        let matchingLegacyName =
-            requestedPlatformIdentifier != nil
-            || legacyPlatformIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) == identifier
-        let oldName = matchingLegacyName ? legacyDisplayName : nil
-        let existingName = nameIdentifier.flatMap { names[$0] }
-        let migratedName = oldName != nil && nameIdentifier != nil
-        if existingName == nil, let oldName, let nameIdentifier {
-            _ = try migrateDeviceName(
-                platformIdentifier: nameIdentifier, displayName: oldName,
-                updatedAtMilliseconds: updatedAtMilliseconds)
-        }
         return MobileRememberedDeviceDto(
-            platformIdentifier: identifier, displayName: nameIdentifier.flatMap { names[$0] },
-            migratedSelection: migratedSelection, migratedName: migratedName)
+            platformIdentifier: selected,
+            displayName: (requestedPlatformIdentifier ?? selected).flatMap { names[$0] },
+            migratedSelection: false, migratedName: false)
     }
-}
-
-extension String {
-    fileprivate var nilIfEmpty: String? { isEmpty ? nil : self }
 }
