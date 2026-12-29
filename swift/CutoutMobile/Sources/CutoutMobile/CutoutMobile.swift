@@ -1612,7 +1612,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             vescOperatingMode: dto.vescOperatingMode.map(VescRideOperatingMode.init),
             vescWarning: dto.vescWarning,
             rideWarningSeverity: dto.rideWarningSeverity,
-            vescStopReason: dto.vescStopReason.map(VescRideStopReason.init),
+            vescStopReason: dto.vescStopReason,
             ebikeAssistLevel: dto.ebikeAssistLevel.flatMap { reading in
                 reading.source == .reported ? reading.value.value : nil
             },
@@ -1951,27 +1951,7 @@ extension VescRideWarning {
     }
 }
 
-public enum VescRideStopReason: Equatable, Hashable, Sendable {
-    case none
-    case pitch
-    case roll
-    case switchHalf
-    case switchFull
-    case reverse
-    case quickStop
-
-    fileprivate init(_ dto: MobileVescRideStopReasonDto) {
-        switch dto {
-        case .none: self = .none
-        case .pitch: self = .pitch
-        case .roll: self = .roll
-        case .switchHalf: self = .switchHalf
-        case .switchFull: self = .switchFull
-        case .reverse: self = .reverse
-        case .quickStop: self = .quickStop
-        }
-    }
-}
+public typealias VescRideStopReason = CutoutMobileFFI.MobileVescRideStopReasonDto
 
 /// Canonical physical type projected by the shared Rust device owner.
 public typealias VehicleKind = MobileVehicleKindDto
@@ -4660,15 +4640,6 @@ extension RideDatabaseHandle: VoltageSagModelDatabase {}
 /// Persists per-device learned voltage-sag models in the Rust database with legacy `UserDefaults`
 /// migration and tombstone cleanup.
 struct VoltageSagModelStore {
-    private struct Record: Codable {
-        let schemaVersion: UInt16
-        let deviceIdentity: String
-        let effectiveResistanceMilliohms: UInt32
-        let observations: UInt16
-        let hardwareVerified: Bool
-        let lastLearnedWallClockMilliseconds: Int64
-    }
-
     private static let logger = Logger(subsystem: "io.cutout.mobile", category: "voltage-sag")
     private static let keyPrefix = "io.cutout.voltage-sag.v1."
     private let defaults: UserDefaults
@@ -4691,7 +4662,10 @@ struct VoltageSagModelStore {
         let key = Self.keyPrefix + deviceIdentity
         if let database {
             if let data = defaults.data(forKey: key) {
-                if data.isEmpty {
+                switch inspectVoltageSagLegacyRecord(
+                    deviceIdentity: deviceIdentity, bytes: Array(data)
+                ) {
+                case .tombstone:
                     do {
                         try database.removeVoltageSagModel(deviceIdentity: deviceIdentity)
                         defaults.removeObject(forKey: key)
@@ -4701,24 +4675,26 @@ struct VoltageSagModelStore {
                         )
                     }
                     return nil
-                }
-                guard let (model, learnedAtMilliseconds) = decodeLegacyModel(from: data, deviceIdentity: deviceIdentity)
-                else {
-                    return nil
-                }
-                do {
-                    try database.saveVoltageSagModel(
-                        deviceIdentity: deviceIdentity,
-                        model: model,
-                        learnedAtMilliseconds: learnedAtMilliseconds
-                    )
-                    defaults.removeObject(forKey: key)
-                } catch {
+                case .invalid:
                     Self.logger.error(
-                        "Failed to migrate legacy voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                        "Rejected legacy voltage-sag record for \(deviceIdentity, privacy: .private)"
                     )
+                    return nil
+                case .migrate(let model, let learnedAtMilliseconds):
+                    do {
+                        try database.saveVoltageSagModel(
+                            deviceIdentity: deviceIdentity,
+                            model: model,
+                            learnedAtMilliseconds: learnedAtMilliseconds
+                        )
+                        defaults.removeObject(forKey: key)
+                    } catch {
+                        Self.logger.error(
+                            "Failed to migrate legacy voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                        )
+                    }
+                    return model
                 }
-                return model
             }
             do {
                 return try database.voltageSagModel(deviceIdentity: deviceIdentity)
@@ -4730,7 +4706,14 @@ struct VoltageSagModelStore {
             }
         }
         guard let data = defaults.data(forKey: key) else { return nil }
-        return decodeLegacyModel(from: data, deviceIdentity: deviceIdentity)?.model
+        guard
+            case .migrate(let model, _) = inspectVoltageSagLegacyRecord(
+                deviceIdentity: deviceIdentity, bytes: Array(data)
+            )
+        else {
+            return nil
+        }
+        return model
     }
 
     /// Persists the learned voltage-sag model for `deviceIdentity`, falling back to `UserDefaults`
@@ -4819,24 +4802,20 @@ struct VoltageSagModelStore {
         for deviceIdentity: String,
         learnedAtMilliseconds: UInt64
     ) -> Bool {
-        let record = Record(
-            schemaVersion: model.schemaVersion,
-            deviceIdentity: deviceIdentity,
-            effectiveResistanceMilliohms: model.effectiveResistanceMilliohms,
-            observations: model.observations,
-            hardwareVerified: model.hardwareVerified,
-            lastLearnedWallClockMilliseconds: Int64(clamping: learnedAtMilliseconds)
-        )
-        do {
-            let data = try JSONEncoder().encode(record)
-            defaults.set(data, forKey: Self.keyPrefix + deviceIdentity)
-            return true
-        } catch {
+        guard
+            let data = encodeVoltageSagLegacyRecord(
+                deviceIdentity: deviceIdentity,
+                model: model,
+                learnedAtMilliseconds: learnedAtMilliseconds
+            )
+        else {
             Self.logger.error(
-                "Failed to encode legacy voltage-sag record for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                "Rejected invalid voltage-sag fallback model for \(deviceIdentity, privacy: .private)"
             )
             return false
         }
+        defaults.set(Data(data), forKey: Self.keyPrefix + deviceIdentity)
+        return true
     }
 }
 

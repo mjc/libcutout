@@ -9,6 +9,8 @@ mod battery_setup;
 pub use battery_setup::*;
 mod charge_estimate;
 pub use charge_estimate::*;
+mod voltage_sag_legacy;
+pub use voltage_sag_legacy::*;
 mod charging;
 pub use charging::*;
 #[cfg(unix)]

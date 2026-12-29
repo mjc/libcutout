@@ -149,6 +149,32 @@ final class VoltageSagModelStoreTests: XCTestCase {
         XCTAssertNil(store.load(for: "wheel-b"))
     }
 
+    func testRustRejectsLegacyRecordsThatFailModelValidation() throws {
+        let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = VoltageSagModelStore(defaults: defaults)
+        let identity = "wheel-invalid"
+        let legacy = Data(
+            #"{"schemaVersion":1,"deviceIdentity":"wheel-invalid","effectiveResistanceMilliohms":125,"observations":0,"hardwareVerified":true,"lastLearnedWallClockMilliseconds":1234}"#
+                .utf8
+        )
+        defaults.set(legacy, forKey: "io.cutout.voltage-sag.v1.\(identity)")
+
+        XCTAssertNil(store.load(for: identity))
+        XCTAssertFalse(
+            store.save(
+                MobileVoltageSagModelDto(
+                    schemaVersion: 1,
+                    effectiveResistanceMilliohms: 125,
+                    observations: 0,
+                    hardwareVerified: true
+                ),
+                for: identity
+            )
+        )
+    }
+
     func testFailedRemoveWritesTombstoneThatClearsDatabaseOnRecovery() throws {
         let database = StubVoltageSagDatabase()
         let suiteName = "VoltageSagModelStoreTests.\(UUID().uuidString)"
