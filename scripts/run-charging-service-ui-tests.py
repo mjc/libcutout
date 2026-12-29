@@ -442,13 +442,35 @@ def main() -> int:
                 log_name = "native-test.log"
                 test_timeout = 1800
             else:
-                command = ["cargo", "cutout", "ios", "ui-test", "--verbose", "--timeout", "1200",
-                           "--appearance", "light", "--content-size", "large", "--",
-                           "-destination", f"platform=iOS Simulator,id={args.simulator_udid}", "-jobs", "2",
-                           "-only-testing:" + SELECTOR]
+                command = [
+                    "cargo", "cutout", "xcodebuild", "--",
+                    "-project", str(ROOT / "swift/CutoutMobile/CutoutApp.xcodeproj"),
+                    "-scheme", "CutoutApp",
+                    "-destination", f"platform=iOS Simulator,id={args.simulator_udid}",
+                    "-derivedDataPath", str(ROOT / "target/xcode-ui-tests"),
+                    "-jobs", "2",
+                    "-parallel-testing-enabled", "NO",
+                    f"-only-testing:{SELECTOR}",
+                    "test",
+                ]
                 log_name = "ui-test.log"
                 test_timeout = 1500
             with (evidence / log_name).open("w") as test_log:
+                if not args.native_only:
+                    run_process_group(
+                        ["xcrun", "simctl", "boot", args.simulator_udid],
+                        cwd=ROOT, check=False, env=test_environment,
+                        stdout=test_log, stderr=subprocess.STDOUT, timeout=60,
+                    )
+                    for sim_cmd in (
+                        ["xcrun", "simctl", "bootstatus", args.simulator_udid, "-b"],
+                        ["xcrun", "simctl", "ui", args.simulator_udid, "appearance", "light"],
+                        ["xcrun", "simctl", "ui", args.simulator_udid, "content_size", "large"],
+                    ):
+                        run_process_group(
+                            sim_cmd, cwd=ROOT, check=True, env=test_environment,
+                            stdout=test_log, stderr=subprocess.STDOUT, timeout=60,
+                        )
                 run_process_group(command, cwd=ROOT, check=True, env=test_environment,
                                   stdout=test_log, stderr=subprocess.STDOUT, timeout=test_timeout)
             result = readback(database)

@@ -144,7 +144,7 @@ The Swift app consumes a generated package selector in ignored build state:
 ```text
 target/swift-ffi
 ├── Package.swift
-└── generations/<receipt>/CutoutMobileFFI
+└── generations/<generation>/CutoutMobileFFI
     ├── Sources/CutoutMobileFFI/cutout_mobile_ffi.swift
     └── cutout_mobile_ffiFFI.xcframework
 ```
@@ -152,7 +152,7 @@ target/swift-ffi
 The XCFramework contains static iOS device, iOS simulator, and macOS slices.
 `swift/CutoutMobile/Package.swift` depends on `target/swift-ffi` by local path.
 The selector manifest contains literal paths to the Sources and XCFramework
-inside one immutable `generations/<receipt>/CutoutMobileFFI` directory. SwiftPM,
+inside one immutable `generations/<generation>/CutoutMobileFFI` directory. SwiftPM,
 Xcode, SourceKit, tests, and app builds therefore resolve a specific generation.
 Successful publication atomically selects the replacement and removes obsolete
 managed generations. The selected package stays immutable; historical package
@@ -191,73 +191,24 @@ The standalone ensure command is `devenv shell -- cargo cutout swift-ffi`.
 The generated FFI package and native products require iOS 27 and macOS 27.
 The shared prepare step selects Swift tools 6.4 and passes version 27 deployment
 targets to Rust and C build scripts as well as Cargo Swift's package metadata.
-Every supported prepare operation invokes `cargo swift`, including when the
-source hash and selected generation are unchanged. Cargo Swift compiles and
-bundles the ARM64 archives. Before sealing the package, the shared prepare step
-runs `cutout-uniffi-bindgen` from the same immutable workspace snapshot against
-the packaged macOS archive, then installs its Swift wrapper and matching headers
-and module maps in every slice. This uses the workspace's locked UniFFI version
-for both Swift and Kotlin. The Nix Cargo Swift package patches its metadata
-reader to the same UniFFI 0.32.2 version. No consumer edits or
-separate preparation command are needed. Cargo owns incremental
-compilation and configuration freshness; the project has no separate Cargo
-environment resolver or source-fingerprint early reuse shortcut.
+It runs `cargo swift` directly to compile and bundle the ARM64 archives, then
+runs `cutout-uniffi-bindgen` against the packaged macOS archive and installs
+its Swift wrapper and matching headers and module maps in every slice. This uses
+the workspace's locked UniFFI version for both Swift and Kotlin. The Nix Cargo
+Swift package patches its metadata reader to the same UniFFI 0.32.2 version.
+No consumer edits or separate preparation command are needed. Cargo owns
+incremental compilation and configuration freshness.
 
-The generator keeps private source snapshots in the repository's sibling
-`.cutout-ffi-sources/<repository-path-hash>/<source-hash>` directory. This preserves
-Cargo's ancestor/global configuration lookup without loading the project's
-configuration twice. Both `.cargo/config` and `.cargo/config.toml`, when present,
-are copied so Cargo applies its normal precedence. Repeated prepares of the
-current snapshot preserve its compilation paths and mtimes so Cargo can reuse
-its cache. Switching source identity removes the previous snapshot after the new
-copy is ready. Returning to an earlier identity therefore copies fresh inputs
-rather than resurrecting old mtimes against artifacts built from later sources.
-Relative files and directories named by those Cargo
-configuration files are copied into the snapshot at their original paths. A
-damaged private snapshot (including a Cargo-rewritten lockfile)
-is moved aside and rebuilt from current inputs. A corrupt published generation is
-moved aside until its verified replacement is selected. Successful publication
-removes the damaged package payload as well as obsolete managed generations;
-unchanged publication also removes older packages left by previous prepares.
-A lock serializes publication and holds the selector stable throughout supported
-builds. Their native processes retain that lock, so a replacement cannot remove
-the generation while they use it. Pruning recognizes generated receipts and
-leaves unrelated paths and symlink targets untouched.
-The separate source-snapshot cache retains only the current snapshot. A healthy
-capture or repair removes obsolete source copies and quarantined snapshots while
-that lock is held. A failed capture leaves the last valid snapshot available.
-The noninteractive Cargo generator inherits a clone of that lock on stdin, so
-an orphaned generator retains ownership if its coordinating process is killed.
-The native output receipt identifies the immutable
-generation; unchanged output avoids rewriting the selector, but never skips
-the Cargo invocation.
-
-Every build of the shared `CutoutMobile` target also runs the `VerifyRustArtifact`
-build-tool plugin. Its sandboxed Rust checker validates the generation pinned
-by the resolved package graph, comparing the source fingerprint and hashes of
-the bindings, manifest, headers, module maps, and static libraries with its
-receipt. Missing or changed inputs fail the build. The checker writes only its
-plugin output directory. Generation refuses to publish if Rust inputs changed
-while it was compiling.
-
-For a direct native build, the checker also compares the pinned generation's
-receipt with the selected generation's receipt. This checks against the
-currently selected prepared output; it does not inspect the actual Rust
-toolchain or resolve Cargo configuration. The selected generation is expected
-to have been prepared with the current build configuration. Use the explicit
-Cargo pipeline to establish that freshness.
-
-Direct Xcode builds and SourceKit indexing do not hold the publication lock for
-their full lifetime. Finish those reads before preparing a replacement, then
-resolve the current package selection before building or indexing again. The
-supported Cargo build commands coordinate preparation and native readers under
-one lock; the sandboxed checker alone cannot provide that coordination.
-
-A generated Swift source records the Rust source identity. The plugin emits a
-second Swift source with the verified artifact identity, preserving it when
-unchanged. These compilation inputs invalidate linking after an implementation-only
-Rust change even when the UniFFI interface is identical. Generated receipts and
-checker executables remain ignored alongside the generated package.
+Each prepared package is placed in a content-hashed
+`target/swift-ffi/generations/<generation>/CutoutMobileFFI` directory. Under
+`.generation.lock`, publication atomically rewrites `target/swift-ffi/Package.swift`
+to select the new generation and prunes obsolete managed generations while
+leaving unrelated paths untouched. Supported `cargo cutout swift --` and
+`cargo cutout xcodebuild --` invocations hold that lock across preparation and
+the native command, so a concurrent prepare cannot prune a generation in use.
+Direct Xcode builds and SourceKit indexing do not hold `.generation.lock` for
+their full lifetime; finish those reads before preparing a replacement, then
+resolve the current package selection before building or indexing again.
 
 Use the normal command; no separate regeneration invocation is needed:
 
@@ -267,12 +218,10 @@ devenv shell -- cargo cutout xcodebuild -- -project swift/CutoutMobile/CutoutApp
 ```
 
 Normal tasks ensure FFI and run the native incremental build. Direct native
-Swift or Xcode builds check their pinned inputs through the plugin, but the
-plugin cannot generate Rust artifacts before package graph resolution. A missing
-selector therefore needs standalone preparation; stale inputs require the
-explicit Cargo pipeline or standalone ensure before a new native build.
-Commands that skip building also skip plugin verification and cannot establish
-freshness. There is no hidden Swift executable interception or argument parser.
+Swift or Xcode builds consume the already-selected package and cannot generate
+a missing selector or refresh stale Rust inputs. Use standalone preparation
+or the explicit Cargo pipeline before a direct native build. There is no hidden
+Swift executable interception or argument parser.
 
 The generated package is never committed. Do not copy its sources or archives
 into the app package.
@@ -298,9 +247,7 @@ The treefmt Git hook uses the same configuration. The quality gate runs
 inputs while they run. This command can rewrite files; use a disposable
 checkout in CI. Shell entry does not automatically run the treefmt task.
 
-The `cutout-dev` Rust tests check generation, receipts, recovery, and lock
-ownership. The shell tests cover app-product selection and UI-test timeout
-cleanup without running on a device.
+The `cutout-dev` Rust tests check generation, pruning, and lock ownership.
 
 The native warm-cache regression changes only a Rust function's implementation
 and verifies A then B at runtime through default SwiftPM and Xcode, without
@@ -323,11 +270,10 @@ Build the real iOS UI-test graph without running UI automation:
 devenv tasks run build:ios-ui-tests
 ```
 
-Every UI-test invocation uses the shared Rust pipeline followed by Xcode's
-normal incremental `test` action; `--build-only` uses `build-for-testing`.
-There is deliberately no
-`test-without-building` shortcut that can reuse an app from an older source
-revision.
+UI-test invocations use `cargo cutout xcodebuild --` with Xcode's normal
+incremental `test` action; `build:ios-ui-tests` uses `build-for-testing`.
+There is deliberately no `test-without-building` shortcut that can reuse an
+app from an older source revision.
 
 The Kotlin smoke remains a generation test because Kotlin does not consume the
 Swift XCFramework:
@@ -633,14 +579,11 @@ acceptance remains in LIBCU-390 after those prerequisites.
 
 ### App build and deployment behavior
 
-The app build task targets an ARM64 iOS Simulator. The Mac command builds the
-iPhone app for Apple Silicon Mac and opens it. Its
-bundle helper accepts only the CutoutApp project and scheme on a macOS
-destination; other builds must select their own product instead of reusing a
-retained device app. The Mac build, device deployment, and ad-hoc archive check
-the built app's name, Bluetooth usage description, device family, and supported
-orientations before continuing. These checks live in `cutout-dev` and are covered
-by its Rust tests.
+The app build task targets an ARM64 iOS Simulator. `run:ios-app-on-mac` builds
+the iPhone app for Apple Silicon Mac via `cargo cutout xcodebuild --` and opens
+the built bundle. The device deployment task checks the built app's name,
+Bluetooth usage description, device family, and supported orientations before
+installing.
 ## R3 Pro camera validation on iPhone
 
 The R3 Pro creates the local network that owns `192.168.1.254`. The Mac does
@@ -657,14 +600,7 @@ media file with its reported size. Keep those artifacts separate from the
 offline simulator/UI evidence: this is the proof that the phone reached the
 camera network, not proof that the Mac was connected to it.
 
-The Mac command builds the iPhone app for Apple Silicon Mac and opens it. The
-Mac build, device deployment, and ad-hoc archive check the built app's name,
-Bluetooth usage description, device family, and supported orientations before
-continuing. These checks live in `cutout-dev` and are covered by its Rust tests.
-To check an existing Debug or Release bundle directly, use
-`devenv shell -- cargo cutout ios verify-app /path/to/CutoutApp.app`.
-
-The phone deployment task builds, verifies, and installs on a connected device
+The deployment task builds, verifies, and installs on a connected device
 using the `ios-device-deploy` SecretSpec scope. A normal deployment does not
 launch the app, so install and launch remain separate checks; installation can
 complete while the phone is locked. Configure the task's
@@ -718,16 +654,13 @@ while the command runs. When all three values are set, `xcodebuild` authenticate
 with the App Store Connect API key instead of Xcode's interactive Apple Account
 session. SecretSpec does not commit the material.
 
-`devenv tasks run export:ios-ad-hoc-ipa` archives and exports a
-release-testing IPA with the `ios-ad-hoc-export` scope. It uses Xcode's current
-export method and the signing environment documented in the shared Swift
-tooling.
-
-Default exports always build and verify a current archive through the shared
-Rust pipeline, even when `CUTOUT_IOS_AD_HOC_ARCHIVE_PATH` already exists.
-Set `CUTOUT_IOS_AD_HOC_ARCHIVE` explicitly to export an existing archive without
-rebuilding; a missing explicit archive is an error. Failed builds stop the
-workflow without deleting existing app products or archives.
+`devenv tasks run export:ios-ad-hoc-ipa` and
+`devenv tasks run export:ios-app-store-connect-ipa` run
+`cargo cutout xcodebuild -- ... archive` and `/usr/bin/xcrun xcodebuild -exportArchive`
+under the `ios-ad-hoc-export` SecretSpec scope, writing a temporary
+`ExportOptions.plist` for `release-testing` (`target/xcode-ad-hoc`) or
+`app-store-connect` (`target/xcode-app-store`). Failed builds stop the workflow
+without deleting existing app products or archives.
 
 Xcode beta may still emit App Intents metadata warnings even though the app has
 no App Intents dependency. Those warnings come from Xcode's build pipeline and

@@ -43,4 +43,4 @@ generation_b="$(generation)"
 [[ ! -e "$root/target/swift-ffi/generations/$generation_a" ]]
 [[ -d "$root/target/swift-ffi/generations/$generation_b/CutoutMobileFFI" ]]
 
-echo "PASS: production SwiftPM A -> B through cutout-dev and VerifyRustArtifact ($generation_a -> $generation_b)"
+echo "PASS: production SwiftPM A -> B through cutout-dev ($generation_a -> $generation_b)"

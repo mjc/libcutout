@@ -36,17 +36,18 @@ create another full target cache for this harness. Shut down the owned Simulator
 after both settings cells finish.
 
 The harness runs these existing tests through
-`cargo cutout ios ui-test`, using the same Simulator for each settings cell:
+`cargo cutout xcodebuild --`, using the same Simulator for each settings cell:
 
 - `testPickerSurfaceHomeMapRouteAccountDeletionRetainsLocalData` with Large
   Dynamic Type
 - `testPickerSurfaceHomeMapRouteAccountDeletionAtAccessibilityDynamicTypeRetainsLocalData`
   with Accessibility XXXL Dynamic Type
 
-Both use Light appearance. The UI runner owns Simulator settings, per-run
-timeouts (1,200 seconds), arm64 build configuration, build work, and `.xcresult`
-output. Its standard Derived Data and Cargo caches remain reusable by later
-runs.
+Both use Light appearance. Before each cell, the harness boots the Simulator
+and sets appearance and Dynamic Type via `xcrun simctl ui`, then invokes
+`cargo cutout xcodebuild --` with `-derivedDataPath target/xcode-ui-tests`,
+`-jobs 2`, `-parallel-testing-enabled NO`, and a 1,200-second timeout. The
+Derived Data and Cargo caches remain reusable by later runs.
 
 After both UI tests pass, the harness checks SQLite and public HTTP readback:
 the two tested contributor accounts are gone, there are exactly two matching

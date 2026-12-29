@@ -1,10 +1,10 @@
 # Settings simulator
 
-`cutout-dev simulator aero-settings` runs the deterministic NOSFET Aero
+`cutout-protocols`'s `aero_settings_simulator` example runs the deterministic NOSFET Aero
 settings simulator without Bluetooth hardware:
 
 ```text
-devenv shell -- cargo run -p cutout-dev -- simulator aero-settings
+devenv shell -- cargo run -p cutout-protocols --example aero_settings_simulator
 ```
 
 The simulator is Rust-owned and wraps the production

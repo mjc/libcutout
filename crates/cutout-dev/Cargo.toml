@@ -8,10 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-hex.workspace = true
 anyhow.workspace = true
-cutout-core = { path = "../cutout-core", version = "0.1.0" }
-cutout-protocols = { path = "../cutout-protocols", version = "0.1.0" }
+hex.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile = "3.27.0"

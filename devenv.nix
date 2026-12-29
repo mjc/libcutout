@@ -19,6 +19,96 @@ let
     # with the same bare Swift compiler used by direct shell commands.
     printf 'import Foundation\n' | swiftc -typecheck -
   '';
+  exportIosIpa =
+    method: sub:
+    let
+      isAdHoc = method == "ad-hoc";
+      plistMethod = if isAdHoc then "release-testing" else "app-store-connect";
+      reason =
+        if isAdHoc then
+          "Export a signed CutoutApp ad-hoc archive"
+        else
+          "Export a signed CutoutApp App Store Connect IPA without uploading it";
+      exportScript = ''
+        base="$DEVENV_ROOT/target/${sub}"
+        arc_path="$base/CutoutApp.xcarchive"
+        exp_dir="$base/export"
+        team="''${CUTOUT_IOS_DEVELOPMENT_TEAM:-2RH32Y5HM5}"
+        spotify_id="''${CUTOUT_SPOTIFY_CLIENT_ID:?CUTOUT_SPOTIFY_CLIENT_ID is required}"
+        auth_args=()
+        key_path="''${CUTOUT_APPSTORE_AUTH_KEY_PATH:-}"
+        key_id="''${CUTOUT_APPSTORE_AUTH_KEY_ID:-}"
+        issuer_id="''${CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID:-}"
+        if [[ -n "$key_path" || -n "$key_id" || -n "$issuer_id" ]]; then
+          if [[ -z "$key_path" || -z "$key_id" || -z "$issuer_id" ]]; then
+            echo "Set all three CUTOUT_APPSTORE_AUTH_KEY_{PATH,ID,ISSUER_ID} values together" >&2
+            exit 1
+          fi
+          if [[ ! -f "$key_path" ]]; then
+            echo "CUTOUT_APPSTORE_AUTH_KEY_PATH does not point to an existing file: $key_path" >&2
+            exit 1
+          fi
+          auth_args=(
+            -authenticationKeyPath "$key_path"
+            -authenticationKeyID "$key_id"
+            -authenticationKeyIssuerID "$issuer_id"
+          )
+        fi
+        signing_args=(
+          CODE_SIGNING_ALLOWED=YES
+          CODE_SIGNING_REQUIRED=YES
+          CODE_SIGN_STYLE=Automatic
+          "DEVELOPMENT_TEAM=$team"
+        )
+        if [[ -n "''${CUTOUT_IOS_APP_BUNDLE_ID:-}" ]]; then
+          signing_args+=("PRODUCT_BUNDLE_IDENTIFIER=$CUTOUT_IOS_APP_BUNDLE_ID")
+        fi
+        cargo cutout xcodebuild -- \
+          -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
+          -scheme CutoutApp \
+          -destination 'generic/platform=iOS' \
+          -archivePath "$arc_path" \
+          -allowProvisioningUpdates \
+          "''${auth_args[@]+"''${auth_args[@]}"}" \
+          "''${signing_args[@]}" \
+          "SPOTIFY_CLIENT_ID=$spotify_id" \
+          archive
+        rm -rf "$exp_dir"
+        mkdir -p "$exp_dir"
+        plist_dir="$(mktemp -d)"
+        trap 'rm -rf "$plist_dir"' EXIT
+        plist="$plist_dir/ExportOptions.plist"
+        esc_team="''${team//&/&amp;}"
+        esc_team="''${esc_team//</&lt;}"
+        esc_team="''${esc_team//>/&gt;}"
+        team_xml=""
+        if [[ -n "$team" ]]; then
+          team_xml="<key>teamID</key><string>$esc_team</string>"
+        fi
+        printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>method</key><string>${plistMethod}</string><key>signingStyle</key><string>automatic</string>%s</dict></plist>\n' "$team_xml" > "$plist"
+        /usr/bin/xcrun xcodebuild -exportArchive \
+          -archivePath "$arc_path" \
+          -exportPath "$exp_dir" \
+          -exportOptionsPlist "$plist" \
+          -allowProvisioningUpdates \
+          "''${auth_args[@]+"''${auth_args[@]}"}"
+        shopt -s nullglob
+        ipas=("$exp_dir"/*.ipa)
+        if (( ''${#ipas[@]} == 0 )); then
+          echo "no .ipa produced in $exp_dir" >&2
+          exit 1
+        fi
+        printf '%s\n' "''${ipas[0]}"
+      '';
+    in
+    assert method == "ad-hoc" || method == "app-store";
+    {
+      exec = ''
+        secretspec run --profile development --scope ios-ad-hoc-export --reason ${lib.escapeShellArg reason} -- \
+          bash -euo pipefail -c ${lib.escapeShellArg exportScript}
+      '';
+      after = [ "check:xcode-ios" ];
+    };
   swiftTask = command: {
     exec = command;
     after = [ "check:xcode-ios" ];
@@ -487,8 +577,22 @@ in
   '';
   tasks."run:ios-app-on-mac" = {
     exec = ''
-      product="$(cargo cutout ios build-mac)"
-      exec /usr/bin/open -n "$product"
+      dd="''${CUTOUT_IOS_APP_DERIVED_DATA:-$DEVENV_ROOT/target/xcode-designed-for-iphone}"
+      dest="''${CUTOUT_IOS_APP_BUILD_DESTINATION:-platform=macOS,id=00008103-001935121A8A001E}"
+      spotify_args=()
+      spotify_id="''${CUTOUT_SPOTIFY_CLIENT_ID:-''${SPOTIFY_CLIENT_ID:-}}"
+      if [[ -n "$spotify_id" ]]; then
+        spotify_args+=("SPOTIFY_CLIENT_ID=$spotify_id")
+      fi
+      cargo cutout xcodebuild -- \
+        -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
+        -scheme CutoutApp \
+        -destination "$dest" \
+        -configuration Debug \
+        -derivedDataPath "$dd" \
+        "''${spotify_args[@]+"''${spotify_args[@]}"}" \
+        build
+      exec /usr/bin/open -n "$dd/Build/Products/Debug-iphoneos/CutoutApp.app"
     '';
     after = [ "check:xcode-ios" ];
   };
@@ -498,18 +602,8 @@ in
     '';
     after = [ "check:xcode-ios" ];
   };
-  tasks."export:ios-ad-hoc-ipa" = {
-    exec = ''
-      secretspec run --profile development --scope ios-ad-hoc-export --reason "Export a signed CutoutApp ad-hoc archive" -- cargo cutout ios export-ipa --method ad-hoc
-    '';
-    after = [ "check:xcode-ios" ];
-  };
-  tasks."export:ios-app-store-connect-ipa" = {
-    exec = ''
-      secretspec run --profile development --scope ios-ad-hoc-export --reason "Export a signed CutoutApp App Store Connect IPA without uploading it" -- cargo cutout ios export-ipa --method app-store
-    '';
-    after = [ "check:xcode-ios" ];
-  };
+  tasks."export:ios-ad-hoc-ipa" = exportIosIpa "ad-hoc" "xcode-ad-hoc";
+  tasks."export:ios-app-store-connect-ipa" = exportIosIpa "app-store" "xcode-app-store";
 
   tasks."devenv:enterTest".exec = lib.mkIf pkgs.stdenv.isDarwin swiftToolchainCheck;
 

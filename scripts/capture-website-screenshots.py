@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
-import re
 import shutil
 import struct
 import subprocess
@@ -29,7 +29,6 @@ CASES = {
         "three fictional local spots: Juniper Corner Library, Bluebird Coffee Room, Riverglass Charge Stop",
     ),
 }
-RESULT_PATTERN = re.compile(r"\(([^()]*\.xcresult)\)")
 GIT_STATUS_PATHS = ["--", ".", ":(exclude)docs/mockups/cutout-site/assets/screenshots/en"]
 DEFAULT_DESTINATION = "platform=iOS Simulator,name=Cutout iPhone 15 iOS 27,OS=latest"
 
@@ -47,15 +46,43 @@ def require_simulator_destination(destination: str) -> None:
         raise SystemExit("Screenshot capture requires an iOS Simulator destination; physical-device destinations are refused.")
 
 
-def run(command: list[str], *, capture: bool = False) -> subprocess.CompletedProcess[str]:
+def run(
+    command: list[str], *, capture: bool = False, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         command,
         cwd=ROOT,
         text=True,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.STDOUT if capture else None,
+        timeout=timeout,
         check=True,
     )
+
+
+def simulator_device(destination: str) -> str:
+    for prefix in ("id=", "name="):
+        for part in destination.split(","):
+            if part.startswith(prefix):
+                return part.removeprefix(prefix)
+    raise ValueError(f"Simulator destination needs id= or name=: {destination}")
+
+
+@contextlib.contextmanager
+def simulator_ui(destination: str, settings: dict[str, str]):
+    device = simulator_device(destination)
+    subprocess.run(["xcrun", "simctl", "boot", device], cwd=ROOT, check=False)
+    run(["xcrun", "simctl", "bootstatus", device, "-b"])
+    previous: list[tuple[str, str]] = []
+    try:
+        for key, value in settings.items():
+            current = run(["xcrun", "simctl", "ui", device, key], capture=True).stdout.strip()
+            previous.append((key, current))
+            run(["xcrun", "simctl", "ui", device, key, value])
+        yield
+    finally:
+        for key, prev in reversed(previous):
+            subprocess.run(["xcrun", "simctl", "ui", device, key, prev], cwd=ROOT, check=False)
 
 
 def png_dimensions(path: Path) -> tuple[int, int]:
@@ -97,7 +124,8 @@ def device_metadata(summary: dict) -> tuple[dict, str | None]:
 def main() -> int:
     if sys.platform != "darwin" or os.uname().machine != "arm64":
         raise SystemExit("Screenshot capture requires the supported Apple Silicon Devenv host.")
-    require_simulator_destination(effective_destination(os.environ))
+    destination = effective_destination(os.environ)
+    require_simulator_destination(destination)
     devenv_root = os.environ.get("DEVENV_ROOT")
     if not devenv_root or Path(devenv_root).resolve() != ROOT:
         raise SystemExit("Run from the repository Devenv: devenv shell -- python3 scripts/capture-website-screenshots.py")
@@ -108,38 +136,46 @@ def main() -> int:
     if dirty_source:
         raise SystemExit("Refusing capture from a dirty source tree; commit the harness and fixtures first.")
 
-    try:
-        runner = run(
-            [
-                "cargo",
-                "cutout",
-                "ios",
-                "ui-test",
-                "--timeout",
-                "1200",
-                "--appearance",
-                "dark",
-                "--increase-contrast",
-                "disabled",
-                "--content-size",
-                "large",
-                "--",
-                "-only-testing:CutoutAppUITests/CutoutWebsiteScreenshotTests",
-            ],
-            capture=True,
-        )
-    except subprocess.CalledProcessError as error:
-        if error.stdout:
-            print(error.stdout, end="", file=sys.stderr)
-        raise SystemExit(error.returncode) from error
-    print(runner.stdout, end="")
-    matches = RESULT_PATTERN.findall(runner.stdout)
-    if not matches:
-        raise SystemExit("The UI test runner passed without reporting its result bundle path.")
-    result_bundle = Path(matches[-1])
-
+    derived_data = str(ROOT / (os.environ.get("CUTOUT_IOS_UI_TEST_DERIVED_DATA") or "target/xcode-ui-tests"))
     with tempfile.TemporaryDirectory(prefix="cutout-website-screenshots-") as temporary:
         temporary_path = Path(temporary)
+        result_bundle = temporary_path / "Result.xcresult"
+        command = [
+            "cargo",
+            "cutout",
+            "xcodebuild",
+            "--",
+            "-project",
+            str(ROOT / "swift/CutoutMobile/CutoutApp.xcodeproj"),
+            "-scheme",
+            "CutoutApp",
+            "-destination",
+            destination,
+            "-derivedDataPath",
+            derived_data,
+            "-parallel-testing-enabled",
+            "NO",
+            "-resultBundlePath",
+            str(result_bundle),
+            "-only-testing:CutoutAppUITests/CutoutWebsiteScreenshotTests",
+            "-quiet",
+            "test",
+        ]
+        try:
+            with simulator_ui(
+                destination,
+                {
+                    "appearance": "dark",
+                    "increase_contrast": "disabled",
+                    "content_size": "large",
+                },
+            ):
+                run(command, timeout=1200)
+        except subprocess.CalledProcessError as error:
+            if error.stdout:
+                print(error.stdout, end="", file=sys.stderr)
+            raise SystemExit(error.returncode) from error
+
         exported = temporary_path / "attachments"
         run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result_bundle), "--output-path", str(exported), "--filter", "*.png"])
         records = json.loads((exported / "manifest.json").read_text())

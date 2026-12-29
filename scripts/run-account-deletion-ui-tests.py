@@ -227,12 +227,23 @@ def create_points() -> list[dict]:
 
 def run_ui_test(evidence: Path, udid: str, test: str, size: str, log_name: str) -> None:
     selector = f"CutoutAppUITests/CutoutAppUITests/{test}"
-    command = ["cargo", "cutout", "ios", "ui-test", "--verbose", "--timeout", "1200",
-               "--appearance", "light", "--content-size", size, "--",
-               "-destination", f"platform=iOS Simulator,id={udid}",
-               "-jobs", "2", "-only-testing:" + selector]
+    command = [
+        "cargo", "cutout", "xcodebuild", "--",
+        "-project", str(ROOT / "swift/CutoutMobile/CutoutApp.xcodeproj"),
+        "-scheme", "CutoutApp",
+        "-destination", f"platform=iOS Simulator,id={udid}",
+        "-derivedDataPath", str(ROOT / "target/xcode-ui-tests"),
+        "-jobs", "2",
+        "-parallel-testing-enabled", "NO",
+        f"-only-testing:{selector}",
+        "test",
+    ]
     with (evidence / log_name).open("w") as log:
-        run(command, stdout=log, stderr=subprocess.STDOUT)
+        subprocess.run(["xcrun", "simctl", "boot", udid], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False)
+        run(["xcrun", "simctl", "bootstatus", udid, "-b"], stdout=log, stderr=subprocess.STDOUT)
+        run(["xcrun", "simctl", "ui", udid, "appearance", "light"], stdout=log, stderr=subprocess.STDOUT)
+        run(["xcrun", "simctl", "ui", udid, "content_size", size], stdout=log, stderr=subprocess.STDOUT)
+        run(command, stdout=log, stderr=subprocess.STDOUT, timeout=1200)
 
 
 def verify(database: Path, points: list[dict]) -> dict:
