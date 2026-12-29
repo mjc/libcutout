@@ -64,6 +64,7 @@ struct CommunityOwnerState {
     sync_in_flight: bool,
     sync_queued: bool,
     retry_queued: bool,
+    sync_run_state: MobileChargingSyncRunState,
     deletion_in_progress: bool,
     deletion_pending: bool,
     deleted: bool,
@@ -181,6 +182,10 @@ impl MobileChargingCommunityOwner {
         }
         state.sync_generation = state.sync_generation.wrapping_add(1);
         state.sync_in_flight = true;
+        state.sync_run_state = MobileChargingSyncRunState {
+            pending_count: state.sync_run_state.pending_count,
+            ..MobileChargingSyncRunState::default()
+        };
         let retry = explicit_retry || std::mem::take(&mut state.retry_queued);
         MobileChargingCommunitySyncPlan {
             run_now: true,
@@ -211,6 +216,70 @@ impl MobileChargingCommunityOwner {
             state.sync_queued = false;
             state.retry_queued = false;
         }
+    }
+
+    /// Returns the current progress snapshot for the sync run owner.
+    pub fn sync_snapshot(&self) -> MobileChargingSyncRunState {
+        self.lock().sync_run_state
+    }
+
+    /// Resets progress for a current sync run, optionally retaining queued work count.
+    pub fn reset_sync_snapshot(&self, generation: u64, preserve_pending: bool) -> bool {
+        let mut state = self.lock();
+        if state.sync_generation != generation || state.deletion_in_progress || state.deleted {
+            return false;
+        }
+        let pending_count = if preserve_pending {
+            state.sync_run_state.pending_count
+        } else {
+            0
+        };
+        state.sync_run_state = MobileChargingSyncRunState {
+            pending_count,
+            ..MobileChargingSyncRunState::default()
+        };
+        true
+    }
+
+    /// Applies a summary only while the supplied generation still owns this sync run.
+    pub fn observe_sync_summary(
+        &self,
+        generation: u64,
+        summary: MobileChargingSyncSummaryDto,
+    ) -> Option<MobileChargingSyncStep> {
+        let mut state = self.lock();
+        if state.sync_generation != generation || state.deletion_in_progress || state.deleted {
+            return None;
+        }
+        let step = mobile_charging_sync_observe_summary(state.sync_run_state, summary);
+        state.sync_run_state = step.state;
+        Some(step)
+    }
+
+    /// Applies an error only while the supplied generation still owns this sync run.
+    pub fn observe_sync_error(
+        &self,
+        generation: u64,
+        error: MobileChargingError,
+    ) -> Option<MobileChargingSyncStep> {
+        let mut state = self.lock();
+        if state.sync_generation != generation || state.deletion_in_progress || state.deleted {
+            return None;
+        }
+        let step = mobile_charging_sync_observe_error(state.sync_run_state, error);
+        state.sync_run_state = step.state;
+        Some(step)
+    }
+
+    /// Maps a sync failure only while the supplied generation still owns this run.
+    pub fn sync_result_for_error(
+        &self,
+        generation: u64,
+        error: MobileChargingError,
+    ) -> Option<MobileChargingSyncResult> {
+        let state = self.lock();
+        (state.sync_generation == generation && !state.deletion_in_progress && !state.deleted)
+            .then(|| result_for_error(error))
     }
 
     /// Reports whether work still belongs to the current account lifecycle.
@@ -245,6 +314,7 @@ impl MobileChargingCommunityOwner {
         state.sync_in_flight = false;
         state.sync_queued = false;
         state.retry_queued = false;
+        state.sync_run_state = MobileChargingSyncRunState::default();
         state.generation
     }
 
@@ -257,6 +327,7 @@ impl MobileChargingCommunityOwner {
         state.deletion_in_progress = false;
         if deleted {
             state.reports.clear();
+            state.sync_run_state = MobileChargingSyncRunState::default();
         }
         state.deleted = deleted;
         state.deletion_pending = !deleted;
@@ -588,6 +659,96 @@ mod tests {
                 .admit_credential(MobileChargingSyncCredentialState::Missing, true)
                 .admission,
             MobileChargingRegistrationAdmission::PublicRefresh
+        );
+    }
+
+    #[test]
+    fn community_owner_sync_snapshots_own_counters_and_retry_decisions() {
+        let owner = MobileChargingCommunityOwner::new();
+        let plan = owner.request_sync(false);
+        assert!(owner.reset_sync_snapshot(plan.generation, false));
+        let observed = owner
+            .observe_sync_summary(
+                plan.generation,
+                MobileChargingSyncSummaryDto {
+                    pending_count: 4,
+                    downloaded: 2,
+                    uploaded: 3,
+                    outcome: MobileChargingSyncOutcome::MoreWork,
+                },
+            )
+            .unwrap();
+        assert_eq!(observed.action, MobileChargingSyncAction::NextRound);
+        assert_eq!(owner.sync_snapshot(), observed.state);
+
+        let retry = owner
+            .observe_sync_error(plan.generation, MobileChargingError::Network)
+            .unwrap();
+        assert_eq!(
+            retry.action,
+            MobileChargingSyncAction::Retry { after_seconds: 1 }
+        );
+        assert_eq!(owner.sync_snapshot(), retry.state);
+        assert_eq!(retry.state.pending_count, 4);
+        assert_eq!(retry.state.downloaded, 2);
+        assert_eq!(retry.state.uploaded, 3);
+        assert_eq!(
+            owner.sync_result_for_error(plan.generation, MobileChargingError::Network),
+            Some(MobileChargingSyncResult::Offline)
+        );
+    }
+
+    #[test]
+    fn community_owner_ignores_late_sync_callbacks_after_cancel_or_deletion() {
+        let owner = MobileChargingCommunityOwner::new();
+        let cancelled = owner.request_sync(false);
+        let accepted = owner
+            .observe_sync_summary(
+                cancelled.generation,
+                MobileChargingSyncSummaryDto {
+                    pending_count: 7,
+                    downloaded: 1,
+                    uploaded: 0,
+                    outcome: MobileChargingSyncOutcome::MoreWork,
+                },
+            )
+            .unwrap();
+        owner.cancel_sync(true);
+        assert!(
+            owner
+                .observe_sync_summary(
+                    cancelled.generation,
+                    MobileChargingSyncSummaryDto {
+                        pending_count: 99,
+                        downloaded: 99,
+                        uploaded: 99,
+                        outcome: MobileChargingSyncOutcome::Finished {
+                            result: MobileChargingSyncResult::Synced,
+                        },
+                    },
+                )
+                .is_none()
+        );
+        assert_eq!(owner.sync_snapshot(), accepted.state);
+
+        let active = owner.request_sync(false);
+        assert_eq!(
+            owner.sync_snapshot().pending_count,
+            accepted.state.pending_count
+        );
+        let deletion = owner.begin_deletion();
+        assert!(
+            owner
+                .observe_sync_error(active.generation, MobileChargingError::Network)
+                .is_none()
+        );
+        assert_eq!(owner.sync_snapshot(), MobileChargingSyncRunState::default());
+        assert!(owner.finish_deletion(deletion, true));
+        assert_eq!(owner.sync_snapshot(), MobileChargingSyncRunState::default());
+        assert!(
+            owner
+                .sync_result_for_error(active.generation, MobileChargingError::Network)
+                .is_none()
         );
     }
 
