@@ -41,7 +41,6 @@ import uniffi.cutout_mobile_ffi.MobileCaptureGenerationDto
 import uniffi.cutout_mobile_ffi.MobileCaptureHistoryBadge
 import uniffi.cutout_mobile_ffi.MobileCaptureFinishAvailabilityDto
 import uniffi.cutout_mobile_ffi.MobileCaptureHistoryPresentationStateDto
-import uniffi.cutout_mobile_ffi.MobileCaptureLifecycleSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileCaptureObservationSourceDto
 import uniffi.cutout_mobile_ffi.MobileCaptureObservedValueDto
 import uniffi.cutout_mobile_ffi.MobileCaptureOriginDto
@@ -61,10 +60,8 @@ import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchReviewListener
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionBatchSourceKindDto
 import uniffi.cutout_mobile_ffi.MobileCaptureSubmissionException
 import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
-import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
-import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
-import uniffi.cutout_mobile_ffi.MobileRideLinkProgressDto
+import uniffi.cutout_mobile_ffi.mobileManualCaptureAdmission
 import uniffi.cutout_mobile_ffi.captureBatchAdmission
 import uniffi.cutout_mobile_ffi.captureHistorySendBadge
 import uniffi.cutout_mobile_ffi.captureHistoryPresentationState
@@ -268,6 +265,8 @@ class DiagnosticCapturePanel(
                 spectrumBuckets[spectrumBuckets.lastIndex] += (newNotifications - lastSpectrumNotifications).toLong()
             }
             lastSpectrumNotifications = newNotifications
+            val availabilityChanged = captureState.ready != next.ready ||
+                captureState.lifecycle.canStart != next.lifecycle.canStart
             captureState = next
             if (reportCaptureRequested && reportCaptureAwaitingHistory && !next.loading) {
                 val newlySaved = next.captures.firstOrNull { it.liveCaptureId !in reportCaptureBaselineIds }
@@ -282,11 +281,16 @@ class DiagnosticCapturePanel(
                     screenMode = ScreenMode.REPORT_FORM
                 }
             }
-            scheduleRender()
+            if (availabilityChanged) {
+                renderHandler.removeCallbacks(queuedRender)
+                render(fromObserver = true)
+            } else {
+                scheduleRender()
+            }
         }
     }
     private val bleObserver = bluetooth.addObserver { next ->
-        val relevantChange = next.link != bleState.link || next.session?.connection != bleState.session?.connection ||
+        val relevantChange = next.link != bleState.link ||
             next.devices.map { it.id to (it.advertisedName ?: it.name) } !=
             bleState.devices.map { it.id to (it.advertisedName ?: it.name) }
         if (!disposed) {
@@ -539,7 +543,7 @@ class DiagnosticCapturePanel(
         }
         reportCaptureTargetGeneration = null
         reportCaptureRequested = true
-        runWithBluetooth { chooseDevice(captureState.lifecycle) }
+        runWithBluetooth { chooseDevice() }
     }
 
     private fun renderReportCapture() {
@@ -919,8 +923,8 @@ class DiagnosticCapturePanel(
         } else {
             body.addView(
                 HorizonScreenChrome.buildActionButton(context, context.getString(R.string.capture_manual_new), primary = true, tag = "captures.manual.start", minHeightDp = 52) {
-                    runWithBluetooth { chooseDevice(lifecycle) }
-                }.apply { isEnabled = canStartManual(lifecycle) },
+                    runWithBluetooth { chooseDevice() }
+                }.apply { isEnabled = manualAdmission().allowed },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
             if (!lifecycle.canStart) {
@@ -1281,8 +1285,7 @@ class DiagnosticCapturePanel(
 
     internal fun startWorksheetCapture() {
         val device = draftDevice ?: return
-        val lifecycle = captureState.lifecycle
-        if (!canStartManual(lifecycle, device.id)) {
+        if (!manualAdmission(device.id).allowed) {
             worksheetError = context.getString(R.string.capture_start_failed)
             render()
             return
@@ -1627,9 +1630,10 @@ class DiagnosticCapturePanel(
         render()
     }
 
-    private fun chooseDevice(lifecycle: MobileCaptureLifecycleSnapshotDto) {
-        if (!canStartManual(lifecycle)) return
-        val connectedId = connectedCapturePlatformIdentifier()
+    private fun chooseDevice() {
+        val admission = manualAdmission()
+        if (!admission.allowed) return
+        val connectedId = admission.connectedIdentifier
         val connectedCandidate = connectedId?.let { id ->
             bleState.devices.firstOrNull { it.id == id } ?: NearbyPev(
                 id = id,
@@ -1669,25 +1673,13 @@ class DiagnosticCapturePanel(
         runWithBluetooth { bluetooth.scan() }
     }
 
-    private fun connectedCapturePlatformIdentifier(): String? =
-        bleState.session?.connection?.takeIf {
-            it.transport == MobileConnectionTransportStateDto.CONNECTED &&
-                it.readiness == MobileConnectionReadinessDto.VERIFIED
-        }?.token?.platformIdentifier
-
-    private fun canStartManual(
-        lifecycle: MobileCaptureLifecycleSnapshotDto,
-        platformId: String? = null,
-    ): Boolean {
-        if (!captureState.ready || !lifecycle.canStart) return false
-        val connectedId = connectedCapturePlatformIdentifier()
-        val connectionInProgress = bleState.rideLink().progress != MobileRideLinkProgressDto.IDLE
-        return when {
-            connectedId != null -> platformId == null || platformId == connectedId
-            !connectionInProgress -> true
-            else -> false
-        }
-    }
+    private fun manualAdmission(platformId: String? = null) = mobileManualCaptureAdmission(
+        ready = captureState.ready,
+        canStart = captureState.lifecycle.canStart,
+        stage = bleState.link?.stage,
+        attempt = bleState.session?.connection,
+        requestedIdentifier = platformId,
+    )
 }
 
 internal data class CaptureBatchCandidate(

@@ -9,6 +9,42 @@ use crate::{
     RideDatabaseHandle,
 };
 
+/// Admission and device scope for a manual diagnostic capture.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileManualCaptureAdmission {
+    pub allowed: bool,
+    pub connected_identifier: Option<String>,
+}
+
+/// An active session can only be captured on its own device. An idle transport
+/// can start a record-only capture for a device with an unknown protocol.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_manual_capture_admission(
+    ready: bool,
+    can_start: bool,
+    stage: Option<crate::MobileLinkStageDto>,
+    attempt: Option<crate::MobileConnectionAttemptSnapshotDto>,
+    requested_identifier: Option<String>,
+) -> MobileManualCaptureAdmission {
+    let connected_identifier = attempt
+        .as_ref()
+        .filter(|link| crate::horizon::verified_attempt(link))
+        .and_then(|link| link.token.as_ref())
+        .map(|token| token.platform_identifier.clone());
+    let link = crate::mobile_ride_link_projection(stage, attempt, None, false, false);
+    let in_scope = match connected_identifier.as_ref() {
+        Some(id) => requested_identifier
+            .as_ref()
+            .is_none_or(|requested| requested == id),
+        None => link.progress == crate::MobileRideLinkProgress::Idle && !link.transport_active,
+    };
+    MobileManualCaptureAdmission {
+        allowed: ready && can_start && in_scope,
+        connected_identifier,
+    }
+}
+
 /// Native observations for one capture startup; Rust owns normalization and admission.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct MobileCaptureStartRequestDto {
@@ -175,6 +211,58 @@ mod tests {
         path::{Path, PathBuf},
         thread,
     };
+
+    #[test]
+    fn manual_capture_requires_idle_transport_or_the_same_verified_attempt() {
+        use crate::MobileLinkStageDto as Stage;
+        let admit = |ready, can_start, stage, attempt, target: Option<&str>| {
+            mobile_manual_capture_admission(
+                ready,
+                can_start,
+                stage,
+                attempt,
+                target.map(str::to_owned),
+            )
+            .allowed
+        };
+        assert!(admit(true, true, None, None, Some("unknown")));
+        assert!(!admit(false, true, None, None, None));
+        assert!(!admit(true, false, None, None, None));
+        assert!(!admit(true, true, Some(Stage::Retrying), None, None));
+        let mut attempt = crate::MobileConnectionAttemptSnapshotDto {
+            generation: 2,
+            revision: 1,
+            token: Some(crate::MobileConnectionAttemptTokenDto {
+                generation: 2,
+                platform_identifier: "board".into(),
+            }),
+            readiness: crate::MobileConnectionReadinessDto::Verified,
+            transport: crate::MobileConnectionTransportStateDto::Connected,
+            deadline_ms: None,
+        };
+        assert!(admit(
+            true,
+            true,
+            Some(Stage::Live),
+            Some(attempt.clone()),
+            Some("board")
+        ));
+        assert!(!admit(
+            true,
+            true,
+            Some(Stage::Live),
+            Some(attempt.clone()),
+            Some("other")
+        ));
+        attempt.generation += 1;
+        assert!(!admit(
+            true,
+            true,
+            Some(Stage::Live),
+            Some(attempt),
+            Some("board")
+        ));
+    }
 
     #[test]
     fn display_policy_screenshot_evidence_uses_the_shared_resample() {
