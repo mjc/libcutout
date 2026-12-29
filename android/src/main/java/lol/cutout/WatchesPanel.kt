@@ -10,7 +10,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.net.Uri
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -28,7 +27,6 @@ import java.util.Locale
 /** Report reachable CutOut companions separately from phone pairing and vehicle telemetry. */
 internal class WatchesPanel(
     context: Context,
-    private val app: CutoutApplication,
     private val openAlarms: () -> Unit,
     private val checkWearOs: ((Result<Boolean>) -> Unit) -> Unit = { callback ->
         Wearable.getCapabilityClient(context)
@@ -40,9 +38,6 @@ internal class WatchesPanel(
                     callback(Result.success(result.result.nodes.isNotEmpty()))
                 }
             }
-    },
-    private val checkGarmin: ((Result<Boolean>) -> Unit) -> Unit = { callback ->
-        callback(Result.success(app.garminConnected))
     },
     private val hasNotificationPermission: () -> Boolean = {
         val granted = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -60,26 +55,6 @@ internal class WatchesPanel(
             Log.w(TAG, "Unable to open notification settings", error)
         } catch (error: SecurityException) {
             Log.w(TAG, "Security error opening notification settings", error)
-        }
-    },
-    private val openGarminConnect: () -> Unit = {
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(GARMIN_CONNECT_PACKAGE)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            if (launchIntent != null) {
-                context.startActivity(launchIntent)
-            } else {
-                context.startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://play.google.com/store/apps/details?id=$GARMIN_CONNECT_PACKAGE"),
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }
-        } catch (error: ActivityNotFoundException) {
-            Log.w(TAG, "Unable to open Garmin Connect", error)
-        } catch (error: SecurityException) {
-            Log.w(TAG, "Security error opening Garmin Connect", error)
         }
     },
     private val onRequestNotifications: (() -> Unit)? = null,
@@ -100,15 +75,10 @@ internal class WatchesPanel(
 
     private val ui = CutoutUi(context)
     private val wearRow: WatchCompanionRow
-    private val garminRow: WatchCompanionRow
     private var wearState = WatchState.NOT_CONNECTED
-    private var garminState = if (app.garminConnected) WatchState.CONNECTED else WatchState.NOT_CONNECTED
     private var wearChecking = false
-    private var garminChecking = false
     private var wearErrorMessage: String? = null
-    private var garminErrorMessage: String? = null
     private var wearGeneration = 0L
-    private var garminGeneration = 0L
 
     private val bezelPreview = WatchBezelPreview(context)
 
@@ -131,14 +101,6 @@ internal class WatchesPanel(
             onRetry = ::refreshWearOnly,
             onAction = onRequestNotifications ?: openNotificationSettings,
         )
-        garminRow = addCompanionRow(
-            prefix = "watches.garmin",
-            nameRes = R.string.watches_garmin,
-            actionLabelRes = R.string.watches_open_garmin_connect,
-            actionIcon = CutoutSymbol.WATCH,
-            onRetry = ::refreshGarminOnly,
-            onAction = openGarminConnect,
-        )
 
         body.addView(
             HorizonScreenChrome.buildFlatRow(
@@ -153,12 +115,6 @@ internal class WatchesPanel(
                 setPadding(0, ui.dp(12), 0, ui.dp(12))
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        body.addView(
-            HorizonScreenChrome.buildInfoBox(context, context.getString(R.string.watches_garmin_guidance)),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = ui.dp(16)
-            },
         )
         body.addView(
             HorizonScreenChrome.buildPrimaryButton(
@@ -237,15 +193,10 @@ internal class WatchesPanel(
 
     fun refresh() {
         refreshWear(++wearGeneration)
-        refreshGarmin(++garminGeneration)
     }
 
     private fun refreshWearOnly() {
         refreshWear(++wearGeneration)
-    }
-
-    private fun refreshGarminOnly() {
-        refreshGarmin(++garminGeneration)
     }
 
     private fun refreshWear(request: Long) {
@@ -273,24 +224,6 @@ internal class WatchesPanel(
         }
     }
 
-    private fun refreshGarmin(request: Long) {
-        garminChecking = true
-        garminErrorMessage = null
-        renderRows()
-        checkGarmin { result ->
-            if (request != garminGeneration) return@checkGarmin
-            garminChecking = false
-            result.onSuccess { connected ->
-                garminState = if (connected) WatchState.CONNECTED else WatchState.NOT_CONNECTED
-                garminErrorMessage = null
-            }.onFailure { error ->
-                Log.w(TAG, "Could not check the Garmin companion", error)
-                garminErrorMessage = context.getString(R.string.watches_check_failed)
-            }
-            renderRows()
-        }
-    }
-
     private fun renderRows() {
         renderRow(
             views = wearRow,
@@ -298,13 +231,6 @@ internal class WatchesPanel(
             checking = wearChecking,
             errorMessage = wearErrorMessage,
             showAction = !hasNotificationPermission(),
-        )
-        renderRow(
-            views = garminRow,
-            state = garminState,
-            checking = garminChecking,
-            errorMessage = garminErrorMessage,
-            showAction = garminState != WatchState.CONNECTED,
         )
     }
 
@@ -335,16 +261,13 @@ internal class WatchesPanel(
 
     override fun onDetachedFromWindow() {
         wearGeneration++
-        garminGeneration++
         wearChecking = false
-        garminChecking = false
         renderRows()
         super.onDetachedFromWindow()
     }
 
     private companion object {
         const val TAG = "CutoutWatchesPanel"
-        const val GARMIN_CONNECT_PACKAGE = "com.garmin.android.apps.connectmobile"
     }
 }
 

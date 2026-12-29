@@ -23,36 +23,27 @@ class LocalWatchesPanelTest {
     fun failedRefreshAndRetryKeepLastKnownCompanionAssociation() {
         val app = ApplicationProvider.getApplicationContext<CutoutApplication>()
         val wear = mutableListOf<(Result<Boolean>) -> Unit>()
-        val garmin = mutableListOf<(Result<Boolean>) -> Unit>()
-        val panel = WatchesPanel(app, app, openAlarms = {},
-            checkWearOs = { wear.add(it) }, checkGarmin = { garmin.add(it) },
+        val panel = WatchesPanel(app, openAlarms = {},
+            checkWearOs = { wear.add(it) },
             hasNotificationPermission = { true })
         panel.refresh()
         wear.removeAt(0)(Result.success(true))
-        garmin.removeAt(0)(Result.success(true))
         panel.refresh()
         wear.removeAt(0)(Result.failure(IllegalStateException("Check failed")))
-        garmin.removeAt(0)(Result.failure(IllegalStateException("Check failed")))
-        listOf("wear", "garmin").forEach { companion ->
-            assertEquals(app.getString(R.string.connected), panel.findViewWithTag<TextView>("watches.$companion.status").text)
-            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("watches.$companion.error").visibility)
-        }
+        assertEquals(app.getString(R.string.connected), panel.findViewWithTag<TextView>("watches.wear.status").text)
+        assertEquals(View.VISIBLE, panel.findViewWithTag<View>("watches.wear.error").visibility)
         panel.refresh()
-        listOf("wear", "garmin").forEach { companion ->
-            assertEquals(app.getString(R.string.connected), panel.findViewWithTag<TextView>("watches.$companion.status").text)
-            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("watches.$companion.checking").visibility)
-        }
+        assertEquals(app.getString(R.string.connected), panel.findViewWithTag<TextView>("watches.wear.status").text)
+        assertEquals(View.VISIBLE, panel.findViewWithTag<View>("watches.wear.checking").visibility)
         wear.removeAt(0)(Result.success(true))
-        garmin.removeAt(0)(Result.success(true))
         assertEquals(View.GONE, panel.findViewWithTag<View>("watches.wear.error").visibility)
-        assertEquals(View.GONE, panel.findViewWithTag<View>("watches.garmin.error").visibility)
     }
     @Test
     fun unavailableWearApiUsesLocalizedMessageAndClearsReachability() {
         val app = ApplicationProvider.getApplicationContext<CutoutApplication>()
         var response: Result<Boolean> = Result.success(true)
-        val panel = WatchesPanel(app, app, openAlarms = {},
-            checkWearOs = { it(response) }, checkGarmin = { it(Result.success(false)) },
+        val panel = WatchesPanel(app, openAlarms = {},
+            checkWearOs = { it(response) },
             hasNotificationPermission = { true })
         panel.refresh()
         for (failure in listOf(
@@ -70,17 +61,15 @@ class LocalWatchesPanelTest {
     }
 
     @Test
-    fun arbitrarySdkErrorsNeverReachEitherCompanionRow() {
+    fun arbitrarySdkErrorsNeverReachWearRow() {
         val app = ApplicationProvider.getApplicationContext<CutoutApplication>()
         val failure = Result.failure<Boolean>(IllegalStateException("ConnectionResult{internal SDK details}"))
-        val panel = WatchesPanel(app, app, openAlarms = {},
-            checkWearOs = { it(failure) }, checkGarmin = { it(failure) },
+        val panel = WatchesPanel(app, openAlarms = {},
+            checkWearOs = { it(failure) },
             hasNotificationPermission = { true })
         panel.refresh()
-        for (companion in listOf("wear", "garmin")) {
-            assertEquals(app.getString(R.string.watches_check_failed),
-                panel.findViewWithTag<TextView>("watches.$companion.error").text.toString())
-        }
+        assertEquals(app.getString(R.string.watches_check_failed),
+            panel.findViewWithTag<TextView>("watches.wear.error").text.toString())
     }
 
 }

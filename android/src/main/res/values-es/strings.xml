@@ -210,19 +210,15 @@
     <string name="demo_status_active">Demo en vivo</string>
     <string name="watches_title">Relojes</string>
     <string name="watches_wear">Wear OS</string>
-    <string name="watches_garmin">Garmin Connect IQ</string>
     <string name="watches_checking">Comprobando conexión…</string>
     <string name="watches_check_failed">No se pudo comprobar la conexión</string>
     <string name="watches_missing">No se encontró ningún dispositivo asociado conectado</string>
     <string name="watches_wear_help">Abre CutOut Ride en tu reloj y permite las notificaciones para recibir alertas en la muñeca. También puedes añadir el mosaico de recorrido o una complicación de velocidad.</string>
-    <string name="watches_garmin_help">Empareja tu reloj en Garmin Connect y abre CutOut en el reloj para ver los datos del recorrido y las alertas.</string>
     <string name="watches_refresh">Comprobar conexiones</string>
     <string name="watches_android_subtitle">Android</string>
     <string name="watches_checking_badge">Comprobando…</string>
     <string name="watches_not_connected">No conectado</string>
-    <string name="watches_garmin_guidance">Empareja en Garmin Connect y abre CutOut en tu reloj.</string>
     <string name="watches_allow_notifications">Ajustes de notificaciones</string>
-    <string name="watches_open_garmin_connect">Abrir Garmin Connect</string>
     <string name="watches_retry_check">Reintentar</string>
     <string name="watches_wear_unavailable">Wear OS no está disponible en este teléfono</string>
 </resources>

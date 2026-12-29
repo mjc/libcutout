@@ -1866,7 +1866,6 @@ class MainActivity : Activity() {
             }
             R.string.watches_title -> addPanel(id, WatchesPanel(
                 this,
-                app,
                 openAlarms = {
                     alarmReturnPage = R.string.watches_title
                     showPage(R.string.phone_alarm_title)
@@ -2244,7 +2243,7 @@ class MainActivity : Activity() {
                 tag = "more.watches",
                 titleRes = R.string.watches_title,
                 symbol = CutoutSymbol.WATCH,
-                keywords = listOf("watches", "watch", "wearable", "wear", "garmin"),
+                keywords = listOf("watches", "watch", "wearable", "wear"),
                 onClick = {
                     watchReturnPage = R.string.more
                     showPage(R.string.watches_title)

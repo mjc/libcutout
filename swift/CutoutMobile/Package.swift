@@ -48,20 +48,5 @@ let package = Package(
             exclude: ["Info.plist"],
             resources: [.process("Localizable.xcstrings")]
         ),
-        .executableTarget(
-            name: "CutoutMobileLiveValidator",
-            dependencies: ["CutoutMobile"],
-            path: "Tests/CutoutMobileLiveValidator"
-        ),
-        .testTarget(
-            name: "CutoutMobileLiveValidatorTests",
-            dependencies: ["CutoutMobileLiveValidator"],
-            path: "Tests/CutoutMobileLiveValidatorTests"
-        ),
-        .executableTarget(
-            name: "MelkLightingLiveValidator",
-            dependencies: ["CutoutMobile"],
-            path: "Tests/MelkLightingLiveValidator"
-        ),
     ]
 )

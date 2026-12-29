@@ -14,16 +14,15 @@ CUTOUT_ANDROID_DEVICE=ADDRESS:5555 CUTOUT_ANDROID_SERIAL=PHONE_SERIAL devenv tas
 `run:android-app` builds, verifies the selected physical device, installs without
 clearing data and launches the real activity. `test:android-device` uses the same
 build/install path, then runs the shared assertions and production adapter/UI
-tests. Each invocation records its receipt and logs under `target/test-logs`.
-The runner refuses ambiguous or unavailable targets instead of falling back.
+tests. The tasks refuse ambiguous or unavailable targets instead of falling back.
 
 Select the current transport with `devenv shell -- adb devices -l`. USB serials
 and authorized Wi-Fi endpoints are supported. To restore TCP debugging over USB,
 use `adb -s PHONE_SERIAL tcpip 5555`, then `adb connect ADDRESS:5555`, through the
 same devenv. Verify the network endpoint's hardware serial before installation.
 
-Keep one native build active. Reuse the existing Cargo/Gradle caches; the shared
-runner caps Cargo at one job and Gradle at two workers/1536 MiB.
+Keep one native build active. Reuse the existing Cargo/Gradle caches; the Gradle
+tasks cap Cargo at one job (three in CI) and Gradle at two workers/1536 MiB.
 
 The app opens on Devices. Ride becomes available with a Rust connection attempt;
 Settings renders the shared ordinary-configuration catalog. The panels follow

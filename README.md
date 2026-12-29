@@ -26,7 +26,6 @@ devenv tasks run project:quality-gate
 devenv tasks run test:swift-package
 devenv tasks run build:ios-app
 devenv tasks run validate:aero-live-connection
-devenv shell -- cutout-melk-live
 ```
 
 Swift package test output is always saved under `target/test-logs/` when run

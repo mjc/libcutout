@@ -29,8 +29,6 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
     // Rust allocates request IDs monotonically within one phone process.
     private val alarmSession = UUID.randomUUID().toString()
     private val messageClient = Wearable.getMessageClient(context)
-    private val garmin = GarminConnectIqBridge(context)
-    internal val garminConnected: Boolean get() = garmin.hasConnectedApp
     @Volatile private var sessionState: CutoutSessionStateHandle? = null
     @Volatile private var useMetricUnits: Boolean = false
     @Volatile private var closed = false
@@ -43,14 +41,12 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         app.bluetooth.addObserver { presentation -> publish(presentation) },
         app.phoneAlarms.addAlarmObserver { requestId, event ->
             publishAlarm(requestId, event)
-            garmin.publishAlarm(event)
         },
         app.phoneAlarms.addAlarmCancellationObserver(::cancelAlarm),
     )
 
     fun start() {
         if (closed) return
-        garmin.start()
         ensureSessionState()
         publish(app.bluetooth.latestPresentation, force = true)
     }
@@ -67,7 +63,6 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         if (closed) return
         closed = true
         observers.forEach(AutoCloseable::close)
-        garmin.close()
     }
 
     private fun resolveSessionState(): CutoutSessionStateHandle? {
@@ -113,7 +108,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         if (closed) return
         val elapsedMs = SystemClock.elapsedRealtime()
         refreshWearReachability(elapsedMs)
-        if (!wearReachable && !garmin.hasConnectedApp) return
+        if (!wearReachable) return
         if (!force && elapsedMs - lastRidePublishAtMs < RIDE_PUBLISH_INTERVAL_MS) return
         lastRidePublishAtMs = elapsedMs
         val metric = useMetricUnits
@@ -122,16 +117,13 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             resolveSessionState()?.deviceCockpitHeadroomSummary(frame.nowMs, frame.maxAgeMs, 0.toUShort())?.latestHeadroomPermille
         } else null
         if (closed) return
-        if (wearReachable) {
-            val data = buildRideData(frame, headroom, metric)
-            val request = PutDataMapRequest.create(RIDE_PATH).apply { dataMap.putAll(data) }
-                .asPutDataRequest().setUrgent()
-            dataClient.putDataItem(request)
-                .addOnFailureListener { error ->
-                    Log.w(TAG, "Could not publish ride telemetry to Wear OS", error)
-                }
-        }
-        garmin.publish(frame, headroom?.toInt(), metric)
+        val data = buildRideData(frame, headroom, metric)
+        val request = PutDataMapRequest.create(RIDE_PATH).apply { dataMap.putAll(data) }
+            .asPutDataRequest().setUrgent()
+        dataClient.putDataItem(request)
+            .addOnFailureListener { error ->
+                Log.w(TAG, "Could not publish ride telemetry to Wear OS", error)
+            }
     }
 
     private fun publishAlarm(requestId: ULong, event: MobilePhoneAlarmEventDto) {

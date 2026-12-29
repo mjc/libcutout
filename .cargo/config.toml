@@ -1,2 +1,0 @@
-[alias]
-cutout = "run --quiet -p cutout-dev --"

@@ -12,7 +12,6 @@ members = [
     "crates/cutout-btle",
     "crates/cutout-cli",
     "crates/cutout-uniffi-bindgen",
-    "crates/cutout-dev",
     "crates/cutout-soundcloud-auth-broker",
     "crates/cutout-server",
 ]

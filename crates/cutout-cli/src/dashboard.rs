@@ -5031,17 +5031,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run in the dashboard-input.py PTY subprocess"]
-    #[should_panic(expected = "dashboard PTY panic cleanup probe")]
-    fn dashboard_terminal_panic_restores_modes() {
-        let (_terminal, reader) = init_dashboard_terminal().expect("PTY terminal initializes");
-        reader
-            .read(|_| true)
-            .expect("PTY sends input after checking raw mode");
-        panic!("dashboard PTY panic cleanup probe");
-    }
-
-    #[test]
     fn dashboard_loop_observes_termination_signal_flag() {
         let termination_requested = AtomicBool::new(false);
 

@@ -63,7 +63,7 @@ unproven.
 
 Paths above are under `crates/cutout-protocols/src/` or
 `swift/CutoutMobile/Sources/CutoutMobile/`; harness findings refer to
-`swift/CutoutMobile/Tests/CutoutMobileLiveValidator/main.swift`.
+the removed macOS live BLE validator harness.
 
 ## Proposed ownership
 

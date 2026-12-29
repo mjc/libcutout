@@ -1,9 +1,8 @@
 package lol.cutout.local
 
-import androidx.test.core.app.ApplicationProvider
+import android.app.Application
 import java.io.File
 import java.nio.ByteBuffer
-import lol.cutout.CutoutApplication
 import lol.cutout.ffitest.MobileFfiTest
 import org.junit.Before
 import org.junit.Test
@@ -53,16 +52,15 @@ import uniffi.cutout_mobile_ffi.rideSpeedDisplayForUnits
  * and adds the 6 host-only FFI checks formerly run by standalone `kotlinc`.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = Application::class)
 class LocalMobileFfiSmokeTest : MobileFfiTest() {
     @Before
     override fun reportProcess() {
         // Release any shared database left open by an earlier Robolectric test in this JVM
         // so isolated temp-directory database tests never collide on AlreadyOpenForDifferentPath.
-        val appDb = ApplicationProvider.getApplicationContext<CutoutApplication>()
-            .getDatabasePath("ride.sqlite")
+        val appDb = LocalTestApplication.sharedDatabaseFile("ride.sqlite") ?: return
         if (appDb.exists()) {
-            openRideDatabase(appDb.absolutePath).use { it.shutdown() }
+            runCatching { openRideDatabase(appDb.absolutePath).use { it.shutdown() } }
         }
     }
 

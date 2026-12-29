@@ -2,13 +2,88 @@ package lol.cutout.smoke
 
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileCaptureNotificationEvidenceDto
+import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
+import uniffi.cutout_mobile_ffi.MobileGattRoleDto
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileNotificationIngestOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileSessionInputDto
 import uniffi.cutout_mobile_ffi.MobileSessionInputKindDto
 import uniffi.cutout_mobile_ffi.MobileSessionOutputKindDto
 import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
+import uniffi.cutout_mobile_ffi.MobileTransportWriteLimitDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
+
+private class ParsedEucReplay(
+    val inputs: List<MobileSessionInputDto>,
+    val gatt: List<MobileGattFingerprintDto>,
+)
+
+private val parsedEucReplay: ParsedEucReplay by lazy {
+    val stream = checkNotNull(
+        ParsedEucReplay::class.java.getResourceAsStream("/aero-veteran-live.jsonl"),
+    ) { "Missing /aero-veteran-live.jsonl test resource" }
+    val lines = stream.bufferedReader(Charsets.UTF_8).use { it.readLines() }.filter { it.isNotBlank() }
+    val header = JSONObject(lines.first()).getJSONObject("header")
+    val annotations = header.getJSONArray("annotations")
+    val isPublic = (0 until annotations.length()).any { annotations.getString(it) == "capture_privacy=public" }
+    check(isPublic) { "Only a public capture may be packaged in the test app" }
+
+    fun JSONArray.toByteArray(): ByteArray = ByteArray(length()) { getInt(it).toByte() }
+
+    val gatt = header.getJSONArray("gatt_fingerprints").let { fingerprints ->
+        List(fingerprints.length()) { index ->
+            val fp = fingerprints.getJSONObject(index)
+            val roleNames = fp.getJSONObject("roles").getJSONArray("roles")
+            val roles = List(roleNames.length()) { roleIndex ->
+                when (val role = roleNames.getString(roleIndex)) {
+                    "Read" -> MobileGattRoleDto.READ
+                    "Write" -> MobileGattRoleDto.WRITE
+                    "WriteWithoutResponse" -> MobileGattRoleDto.WRITE_WITHOUT_RESPONSE
+                    "Notify" -> MobileGattRoleDto.NOTIFY
+                    "Indicate" -> MobileGattRoleDto.INDICATE
+                    else -> error("Unsupported GATT role in replay fixture: $role")
+                }
+            }
+            MobileGattFingerprintDto(
+                fp.getJSONArray("service").toByteArray(),
+                fp.getJSONArray("characteristic").toByteArray(),
+                roles,
+                MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            )
+        }
+    }
+
+    val inputs = lines.drop(1).mapNotNull { line ->
+        val record = JSONObject(line).getJSONObject("record")
+        val kind = when (record.getString("direction")) {
+            "LinkUp" -> MobileSessionInputKindDto.LINK_UP
+            "Inbound" -> MobileSessionInputKindDto.NOTIFICATION
+            "LinkDown" -> MobileSessionInputKindDto.LINK_DOWN
+            else -> return@mapNotNull null
+        }
+        val writeLimit = if (record.isNull("link_max_write_len")) {
+            null
+        } else {
+            MobileTransportWriteLimitDto(record.getInt("link_max_write_len").toUShort())
+        }
+        MobileSessionInputDto(
+            kind,
+            MobileMonotonicMillisDto(record.getLong("monotonic_ms").toULong()),
+            writeLimit,
+            record.getJSONArray("characteristic").toByteArray(),
+            record.getJSONArray("bytes").toByteArray(),
+        )
+    }
+    ParsedEucReplay(inputs = inputs, gatt = gatt)
+}
+
+internal fun eucReplayInputs(): List<MobileSessionInputDto> = parsedEucReplay.inputs
+internal fun eucReplayGatt(): List<MobileGattFingerprintDto> = parsedEucReplay.gatt
 
 /** Executable Kotlin usage: one ordered worker owns a generic, Rust-selected PEV session. */
 fun checkEucCaptureReplay() {
