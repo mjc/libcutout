@@ -17,6 +17,8 @@ mod watch_delivery;
 pub use watch_delivery::*;
 mod preferences;
 pub use preferences::*;
+mod vehicle_context;
+pub use vehicle_context::*;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -1013,6 +1015,140 @@ mod tests {
             mobile_project_ride_temperature(input, false, 10_000).value_millicelsius,
             None
         );
+    }
+
+    #[test]
+    fn ride_temperature_thermal_warnings_do_not_cross_fallback_or_accept_ineligible_readings() {
+        use cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS;
+
+        let fresh_at = 10_000_u64;
+        let deadline = fresh_at + TELEMETRY_FRESHNESS_MILLISECONDS;
+        let mut motor_warning = temperature_input();
+        motor_warning.warning = Some(MobileVescRideWarningDto::MotorTemperature);
+        motor_warning.motor_temperature = None;
+        motor_warning.motor_temperature_observed_at_ms = None;
+        // Must not borrow controller or battery temperature when motor is missing.
+        assert_eq!(
+            mobile_project_ride_temperature(motor_warning, false, fresh_at),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Motor,
+                value_millicelsius: None,
+            }
+        );
+
+        let mut mosfet_warning = temperature_input();
+        mosfet_warning.warning = Some(MobileVescRideWarningDto::MosfetTemperature);
+        mosfet_warning.controller_temperature = Some(temperature_reading(
+            0,
+            MobileValueSourceDto::Reported,
+            MobileValueQualityDto::Known,
+        ));
+        assert_eq!(
+            mobile_project_ride_temperature(mosfet_warning, false, deadline),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Controller,
+                value_millicelsius: Some(0),
+            }
+        );
+        assert_eq!(
+            mobile_project_ride_temperature(mosfet_warning, false, deadline + 1),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Controller,
+                value_millicelsius: None,
+            }
+        );
+        assert_eq!(
+            mobile_project_ride_temperature(mosfet_warning, false, fresh_at - 1),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Controller,
+                value_millicelsius: None,
+            }
+        );
+        assert_eq!(
+            mobile_project_ride_temperature(mosfet_warning, true, fresh_at),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Controller,
+                value_millicelsius: None,
+            }
+        );
+
+        // Calculated, estimated, inferred, and untimestamped readings are ineligible for thermal warnings.
+        for (source, quality, observed_at) in [
+            (
+                MobileValueSourceDto::Calculated,
+                MobileValueQualityDto::Known,
+                Some(MobileMonotonicMillisDto {
+                    milliseconds: fresh_at,
+                }),
+            ),
+            (
+                MobileValueSourceDto::Estimated,
+                MobileValueQualityDto::Known,
+                Some(MobileMonotonicMillisDto {
+                    milliseconds: fresh_at,
+                }),
+            ),
+            (
+                MobileValueSourceDto::Reported,
+                MobileValueQualityDto::Inferred,
+                Some(MobileMonotonicMillisDto {
+                    milliseconds: fresh_at,
+                }),
+            ),
+            (
+                MobileValueSourceDto::Reported,
+                MobileValueQualityDto::Known,
+                None,
+            ),
+        ] {
+            let mut input = temperature_input();
+            input.warning = Some(MobileVescRideWarningDto::MotorTemperature);
+            input.motor_temperature = Some(temperature_reading(95_000, source, quality));
+            input.motor_temperature_observed_at_ms = observed_at;
+            assert_eq!(
+                mobile_project_ride_temperature(input, false, fresh_at),
+                MobileRideTemperatureProjectionDto {
+                    component: MobileRideTemperatureComponentDto::Motor,
+                    value_millicelsius: None,
+                }
+            );
+        }
+
+        // Legacy fallback never supplies a component-specific thermal warning even without typed telemetry.
+        let legacy_only = MobileRideTemperatureInputDto {
+            warning: Some(MobileVescRideWarningDto::MotorTemperature),
+            has_typed_telemetry: false,
+            legacy_controller_temperature_millicelsius: Some(80_000),
+            legacy_motor_temperature_millicelsius: Some(95_000),
+            legacy_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: fresh_at,
+            }),
+            ..MobileRideTemperatureInputDto::default()
+        };
+        assert_eq!(
+            mobile_project_ride_temperature(legacy_only, false, fresh_at),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Motor,
+                value_millicelsius: None,
+            }
+        );
+
+        // Non-component warnings remain Hottest (not Motor or Controller).
+        for warning in [
+            None,
+            Some(MobileVescRideWarningDto::None),
+            Some(MobileVescRideWarningDto::LowVoltage),
+            Some(MobileVescRideWarningDto::Current),
+            Some(MobileVescRideWarningDto::DutyPushback),
+            Some(MobileVescRideWarningDto::Error),
+        ] {
+            let mut input = temperature_input();
+            input.warning = warning;
+            assert_eq!(
+                mobile_project_ride_temperature(input, false, fresh_at).component,
+                MobileRideTemperatureComponentDto::Hottest
+            );
+        }
     }
 
     fn empty_snapshot() -> MobileTelemetrySnapshotDto {

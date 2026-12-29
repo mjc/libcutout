@@ -77,49 +77,55 @@ struct VescRideScreenPresentation {
         telemetry: TelemetrySnapshot?,
         now: MonotonicMilliseconds
     ) -> String? {
-        guard let telemetry else { return nil }
-
-        switch vehicleKind {
-        case .electricUnicycle:
-            return freshTemperatureContext(
+        let input = telemetry.map { telemetry in
+            let controller = temperatureReading(
                 value: telemetry.controllerTemperature,
                 source: telemetry.controllerTemperatureSource,
                 quality: telemetry.controllerTemperatureQuality,
-                observedAt: telemetry.controllerTemperatureObservedAt,
-                now: now,
-                key: "ride.horizon.context.controller_temperature"
+                observedAt: telemetry.controllerTemperatureObservedAt
             )
-        case .onewheel:
-            return nil
-        case .eskate, .scooter, .unknown:
-            return nil
-        case .ebike:
-            guard let level = telemetry.ebikeAssistLevel,
-                telemetry.ebikeAssistLevelSource == .reported,
-                telemetry.ebikeAssistLevelQuality == .known,
-                RideDisplayPolicy.telemetryIsFresh(
-                    observedAt: telemetry.ebikeAssistLevelObservedAt,
-                    now: now
-                )
-            else { return nil }
-            return localizedAppText("ride.horizon.context.assist_level", Int64(level))
-        case .emoto:
-            return freshTemperatureContext(
+            let motor = temperatureReading(
                 value: telemetry.motorTemperature,
                 source: telemetry.motorTemperatureSource,
                 quality: telemetry.motorTemperatureQuality,
-                observedAt: telemetry.motorTemperatureObservedAt,
-                now: now,
-                key: "ride.horizon.context.motor_temperature"
+                observedAt: telemetry.motorTemperatureObservedAt
             )
-                ?? freshTemperatureContext(
-                    value: telemetry.controllerTemperature,
-                    source: telemetry.controllerTemperatureSource,
-                    quality: telemetry.controllerTemperatureQuality,
-                    observedAt: telemetry.controllerTemperatureObservedAt,
-                    now: now,
-                    key: "ride.horizon.context.controller_temperature"
-                )
+            let assist = assistLevelReading(
+                value: telemetry.ebikeAssistLevel,
+                source: telemetry.ebikeAssistLevelSource,
+                quality: telemetry.ebikeAssistLevelQuality,
+                observedAt: telemetry.ebikeAssistLevelObservedAt
+            )
+            return MobileRideVehicleContextInputDto(
+                controllerTemperature: controller.0,
+                controllerTemperatureObservedAtMs: controller.1,
+                motorTemperature: motor.0,
+                motorTemperatureObservedAtMs: motor.1,
+                ebikeAssistLevel: assist.0,
+                ebikeAssistLevelObservedAtMs: assist.1
+            )
+        }
+        guard
+            let context = mobileProjectRideVehicleContext(
+                vehicleKind: vehicleKind,
+                input: input,
+                nowMs: now.rawValue
+            )
+        else { return nil }
+
+        switch context {
+        case .controllerTemperature(let valueMillicelsius):
+            return localizedAppText(
+                "ride.horizon.context.controller_temperature",
+                rideTemperatureDisplay(millicelsius: valueMillicelsius).text
+            )
+        case .motorTemperature(let valueMillicelsius):
+            return localizedAppText(
+                "ride.horizon.context.motor_temperature",
+                rideTemperatureDisplay(millicelsius: valueMillicelsius).text
+            )
+        case .assistLevel(let level):
+            return localizedAppText("ride.horizon.context.assist_level", Int64(level))
         }
     }
 
@@ -130,63 +136,92 @@ struct VescRideScreenPresentation {
         isStale: Bool,
         fallbackTitle: String? = nil
     ) -> String? {
-        let value: Temperature?
-        let source: ReadbackSource?
-        let quality: ReadbackQuality?
-        let observedAt: MonotonicMilliseconds?
+        guard let warning else { return fallbackTitle }
+        let controller = temperatureReading(
+            value: telemetry?.controllerTemperature,
+            source: telemetry?.controllerTemperatureSource,
+            quality: telemetry?.controllerTemperatureQuality,
+            observedAt: telemetry?.controllerTemperatureObservedAt
+        )
+        let motor = temperatureReading(
+            value: telemetry?.motorTemperature,
+            source: telemetry?.motorTemperatureSource,
+            quality: telemetry?.motorTemperatureQuality,
+            observedAt: telemetry?.motorTemperatureObservedAt
+        )
+        let projection = mobileProjectRideTemperature(
+            input: MobileRideTemperatureInputDto(
+                warning: warning,
+                hasTypedTelemetry: telemetry != nil,
+                controllerTemperature: controller.0,
+                controllerTemperatureObservedAtMs: controller.1,
+                motorTemperature: motor.0,
+                motorTemperatureObservedAtMs: motor.1,
+                batteryTemperature: nil,
+                batteryTemperatureObservedAtMs: nil,
+                legacyControllerTemperatureMillicelsius: nil,
+                legacyMotorTemperatureMillicelsius: nil,
+                legacyObservedAtMs: nil
+            ),
+            isStale: isStale,
+            nowMs: now.rawValue
+        )
         let titleKey: String
         let fallbackKey: String
-        guard let warning else { return fallbackTitle }
-        switch warning {
-        case .motorTemperature:
-            value = telemetry?.motorTemperature
-            source = telemetry?.motorTemperatureSource
-            quality = telemetry?.motorTemperatureQuality
-            observedAt = telemetry?.motorTemperatureObservedAt
+        switch projection.component {
+        case .motor:
             titleKey = "ride.horizon.warning.motor_temperature"
             fallbackKey = "vesc.warning.motor_temperature"
-        case .mosfetTemperature:
-            value = telemetry?.controllerTemperature
-            source = telemetry?.controllerTemperatureSource
-            quality = telemetry?.controllerTemperatureQuality
-            observedAt = telemetry?.controllerTemperatureObservedAt
+        case .controller:
             titleKey = "ride.horizon.warning.controller_temperature"
             fallbackKey = "vesc.warning.mosfet_temperature"
-        default:
+        case .hottest, .unavailable:
             return fallbackTitle
         }
-
-        guard !isStale,
-            let value,
-            source == .reported,
-            quality == .known,
-            RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
-        else {
+        guard let valueMillicelsius = projection.valueMillicelsius else {
             return fallbackTitle ?? localizedAppText(fallbackKey)
         }
         return localizedAppText(
             titleKey,
-            rideTemperatureDisplay(millicelsius: value.value).text,
+            rideTemperatureDisplay(millicelsius: valueMillicelsius).text,
             RideUnits.temperatureUnit
         )
     }
 
-    private static func freshTemperatureContext(
+    private static func temperatureReading(
         value: Temperature?,
         source: ReadbackSource?,
         quality: ReadbackQuality?,
-        observedAt: MonotonicMilliseconds?,
-        now: MonotonicMilliseconds,
-        key: String
-    ) -> String? {
-        guard let value,
-            source == .reported,
-            quality == .known,
-            RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
-        else {
-            return nil
-        }
-        return localizedAppText(key, rideTemperatureDisplay(millicelsius: value.value).text)
+        observedAt: MonotonicMilliseconds?
+    ) -> (TemperatureReading?, MobileMonotonicMillisDto?) {
+        guard let value, let source, let quality else { return (nil, nil) }
+        return (
+            TemperatureReading(
+                value: value,
+                source: source,
+                quality: quality,
+                verification: .unverified
+            ),
+            observedAt.map { MobileMonotonicMillisDto(milliseconds: $0.rawValue) }
+        )
+    }
+
+    private static func assistLevelReading(
+        value: UInt8?,
+        source: ReadbackSource?,
+        quality: ReadbackQuality?,
+        observedAt: MonotonicMilliseconds?
+    ) -> (EbikeAssistLevelReading?, MobileMonotonicMillisDto?) {
+        guard let value, let source, let quality else { return (nil, nil) }
+        return (
+            EbikeAssistLevelReading(
+                value: EbikeAssistLevel(value: value),
+                source: source,
+                quality: quality,
+                verification: .unverified
+            ),
+            observedAt.map { MobileMonotonicMillisDto(milliseconds: $0.rawValue) }
+        )
     }
 
     var title: String {

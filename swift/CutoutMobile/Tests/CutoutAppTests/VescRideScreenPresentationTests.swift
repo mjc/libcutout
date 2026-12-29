@@ -356,6 +356,44 @@ final class VescRideScreenPresentationTests: XCTestCase {
         )
     }
 
+    func testEmotoVehicleContextFallsBackFromIneligibleMotorToControllerAndKeepsZero() {
+        let now = MonotonicMilliseconds(10_000)
+        let staleMotorFreshController = TelemetrySnapshot(
+            controllerTemperature: Temperature(value: 0),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known,
+            motorTemperature: Temperature(value: 80_000),
+            motorTemperatureObservedAt: MonotonicMilliseconds(7_999),
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .known
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .emoto, telemetry: staleMotorFreshController, now: now),
+            localizedAppText(
+                "ride.horizon.context.controller_temperature",
+                RideUnits.temperatureText(millicelsius: 0, fractionDigits: 0)
+            )
+        )
+        XCTAssertNil(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .electricUnicycle,
+                telemetry: TelemetrySnapshot(
+                    motorTemperature: Temperature(value: 62_000),
+                    motorTemperatureObservedAt: now,
+                    motorTemperatureSource: .reported,
+                    motorTemperatureQuality: .known
+                ),
+                now: now
+            )
+        )
+        XCTAssertNil(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .emoto, telemetry: nil, now: now)
+        )
+    }
+
     func testHorizonVehicleContextRejectsEstimatedOrInferredReadings() {
         let now = MonotonicMilliseconds(10_000)
         let telemetry = TelemetrySnapshot(
@@ -380,6 +418,18 @@ final class VescRideScreenPresentationTests: XCTestCase {
                 vehicleKind: .electricUnicycle, telemetry: telemetry, now: now))
         XCTAssertNil(
             VescRideScreenPresentation.vehicleContext(vehicleKind: .emoto, telemetry: telemetry, now: now))
+
+        let zeroAssist = TelemetrySnapshot(
+            ebikeAssistLevel: 0,
+            ebikeAssistLevelObservedAt: now,
+            ebikeAssistLevelSource: .reported,
+            ebikeAssistLevelQuality: .known
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.vehicleContext(
+                vehicleKind: .ebike, telemetry: zeroAssist, now: now),
+            localizedAppText("ride.horizon.context.assist_level", Int64(0))
+        )
     }
 
     func testThermalWarningTitleUsesFreshReportedKnownSensorAndKeepsStaticFallback() {
@@ -461,6 +511,92 @@ final class VescRideScreenPresentationTests: XCTestCase {
                 fallbackTitle: motorFallback
             ),
             motorFallback
+        )
+        // A motor warning must not borrow a fresh controller temperature.
+        let controllerOnly = TelemetrySnapshot(
+            controllerTemperature: Temperature(value: 72_000),
+            controllerTemperatureObservedAt: now,
+            controllerTemperatureSource: .reported,
+            controllerTemperatureQuality: .known
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .motorTemperature,
+                telemetry: controllerOnly,
+                now: now,
+                isStale: false
+            ),
+            motorFallback
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .mosfetTemperature,
+                telemetry: nil,
+                now: now,
+                isStale: false
+            ),
+            controllerFallback
+        )
+        // Stale sensor timestamp falls back even when aggregate isStale is false.
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .motorTemperature,
+                telemetry: telemetry,
+                now: MonotonicMilliseconds(12_001),
+                isStale: false,
+                fallbackTitle: motorFallback
+            ),
+            motorFallback
+        )
+        // Non-component and nil warnings preserve fallbackTitle unchanged.
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .temperaturePushback,
+                telemetry: telemetry,
+                now: now,
+                isStale: false,
+                fallbackTitle: "Temperature pushback"
+            ),
+            "Temperature pushback"
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .lowVoltage,
+                telemetry: telemetry,
+                now: now,
+                isStale: false,
+                fallbackTitle: "Low voltage"
+            ),
+            "Low voltage"
+        )
+        XCTAssertNil(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: nil,
+                telemetry: telemetry,
+                now: now,
+                isStale: false
+            )
+        )
+        // Fresh zero reading qualifies for display.
+        let zeroMotor = TelemetrySnapshot(
+            motorTemperature: Temperature(value: 0),
+            motorTemperatureObservedAt: now,
+            motorTemperatureSource: .reported,
+            motorTemperatureQuality: .known
+        )
+        XCTAssertEqual(
+            VescRideScreenPresentation.thermalWarningTitle(
+                warning: .motorTemperature,
+                telemetry: zeroMotor,
+                now: now,
+                isStale: false,
+                fallbackTitle: motorFallback
+            ),
+            localizedAppText(
+                "ride.horizon.warning.motor_temperature",
+                RideUnits.temperatureText(millicelsius: 0, fractionDigits: 0),
+                RideUnits.temperatureUnit
+            )
         )
     }
 }
