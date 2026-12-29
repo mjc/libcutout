@@ -71,6 +71,13 @@ pub struct MobileLiveCaptureHistoryClient {
     state: Mutex<LiveCaptureHistoryState>,
 }
 
+impl std::fmt::Debug for MobileLiveCaptureHistoryClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MobileLiveCaptureHistoryClient")
+            .finish_non_exhaustive()
+    }
+}
+
 #[uniffi::export]
 impl MobileLiveCaptureHistoryClient {
     #[uniffi::constructor]
