@@ -67,6 +67,18 @@ ANDROID_DUPLICATE_CONNECT_RE = re.compile(
     r"garageSessionMaybeActive|lastGarageObserveAtMs|garageSyncInFlight|"
     r"pendingGarageCommands|GarageSyncCommand)\b"
 )
+NATIVE_STORAGE_STATE_RE = re.compile(
+    r"\b(?:var|let|val)\s+(rideDisplayPreferences(?:LoadTask|SaveTask|Generation|SaveGenerations|SavingIdentity)|"
+    r"horizonScenePreferencesSave(?:Generations|Task)|pendingHorizonScenes|committedHorizonScenes|"
+    r"committedRideDisplayPreferencesByIdentity|loadingPreferencesTarget|loadingPreferencesGeneration|"
+    r"loadedDisplayVehicle|failedDisplayVehicle|sceneIdentity|customPreferencesLoaded|"
+    r"batteryEstimator(?:SyncedToken|ActiveIdentity|SyncedPackRevision|SyncedVescConfigRevision|"
+    r"SyncGeneration|MutationGeneration|PreferenceRevision|SyncStarted|SyncCompleted|LastPersistMs)|"
+    r"syncedBatteryPackRevision|syncedVescConfigRevision)\b"
+)
+SPLIT_STORAGE_READ_RE = re.compile(
+    r"\.\s*(rideDisplayPreferences|horizonScenePreferences|selectedDevice)\s*\("
+)
 DIRECT_GARAGE_RE = re.compile(
     r"\b(garageSnapshotRecorder|admitGarageObservation|admitGarageDisconnect|MobileGarageSnapshotRecorder)\s*\("
 )
@@ -263,6 +275,17 @@ def is_forbidden_ios_link_property(name: str, type_annotation: str, initializer:
     return False
 
 
+def check_storage_boundary(path: str, text: str, platform: str) -> list[Violation]:
+    return [
+        Violation(
+            rule=f"{platform}-storage-owner", path=path, line=line_number(text, match.start()),
+            message=f"Use the shared Rust storage projection instead of {match.group(1)}",
+        )
+        for pattern in (NATIVE_STORAGE_STATE_RE, SPLIT_STORAGE_READ_RE)
+        for match in pattern.finditer(text)
+    ]
+
+
 def check_garage_boundary(path: str, text: str, platform: str) -> list[Violation]:
     return [
         Violation(
@@ -283,6 +306,7 @@ def check_ios_stored_link_state(root: Path) -> list[Violation]:
         owner = rel_path in IOS_LINK_STATE_FILES
         cleaned = strip_comments(path.read_text(encoding="utf-8"))
         violations.extend(check_garage_boundary(rel_path, cleaned, "ios"))
+        violations.extend(check_storage_boundary(rel_path, cleaned, "ios"))
         depth = 0
         in_protocol = False
         in_class = False
@@ -353,6 +377,7 @@ def check_android_duplicate_connect_state(root: Path) -> list[Violation]:
         rel_path = path.relative_to(root).as_posix()
         cleaned = strip_comments(path.read_text(encoding="utf-8"))
         violations.extend(check_garage_boundary(rel_path, cleaned, "android"))
+        violations.extend(check_storage_boundary(rel_path, cleaned, "android"))
         if path.name in ("PackPanel.kt", "SettingsPanel.kt"):
             for match in re.finditer(r"\bmobileRiderDashboardProjection\b", cleaned):
                 violations.append(Violation(
@@ -703,6 +728,21 @@ final class CutoutAppModel {
     cases.append(("ios-garage-recorder", "ios-garage-owner", {
         "swift/CutoutMobile/Apps/CutoutApp/NewOwner.swift": "func sync() { db.garageSnapshotRecorder() }"
     }))
+    for platform, file in (
+        ("ios", "swift/CutoutMobile/Apps/CutoutApp/Preferences.swift"),
+        ("android", "android/src/main/java/lol/cutout/Preferences.kt"),
+    ):
+        for snippet in (
+            "private var pendingHorizonScenes = []",
+            "private var loadingPreferencesGeneration = 0",
+            "private var batteryEstimatorPreferenceRevision = 0",
+            "private var batteryEstimatorSyncedToken = token",
+            "database.rideDisplayPreferences(id, kind)",
+            "database.horizonScenePreferences(id)",
+            "database.selectedDevice()",
+        ):
+            cases.append((f"{platform} {snippet}", f"{platform}-storage-owner", {file: snippet}))
+
     for screen in ("PackPanel", "SettingsPanel"):
         cases.append((screen, "android-pack-clock", {
             f"android/src/main/java/lol/cutout/{screen}.kt": "val raw = mobileRiderDashboardProjection(telemetry)"
