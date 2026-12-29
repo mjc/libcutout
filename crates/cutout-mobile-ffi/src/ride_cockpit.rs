@@ -3,6 +3,10 @@
 
 mod frame;
 pub use frame::*;
+mod live_activity;
+pub use live_activity::*;
+mod watch_delivery;
+pub use watch_delivery::*;
 mod preferences;
 pub use preferences::*;
 
