@@ -13,10 +13,10 @@ final class DevicePresentationModelTests: XCTestCase {
         let selection = ConnectionSelection(
             platformIdentifier: "abcdef12-2222-3333-4444-555555555555", title: "Space Cadet", route: nil,
             protocolFamily: .vesc)
-        XCTAssertTrue(
-            model.beginSavedVehicleConnection(
-                selection: selection, persistAcceptedSelection: false
-            ) { true })
+        let request = model.pair(
+            platformIdentifier: selection.platformIdentifier, saved: selection, persistAcceptedSelection: false
+        ) { _ in true }
+        guard case .accepted = request else { return XCTFail("Saved selection must be admitted") }
         let token = try XCTUnwrap(
             state.beginConnectionAttempt(
                 platformIdentifier: selection.platformIdentifier.uppercased(), nowMs: 1

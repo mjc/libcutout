@@ -2598,75 +2598,49 @@ final class CutoutAppModel {
     }
 
     func pair(platformIdentifier: String, isAutomatic: Bool = false) -> Bool {
-        guard core.rideSessionStateHandle.captureLifecycleSnapshot().canPair else { return false }
-        let outcome = device.pair(
-            platformIdentifier: platformIdentifier,
-            persistAcceptedSelection: !isAutomatic
-        ) { selectedRow in
-            startTransport(for: CaptureDeviceIdentity(row: selectedRow)) {
-                core.pair(platformIdentifier: platformIdentifier)
-            }
-        }
-        switch outcome {
-        case .ignored, .unavailable, .refused:
-            return false
-        case .accepted(let selectedRow):
-            return finishConnectionStart(
-                identity: liveActivityIdentity(for: selectedRow), glyph: liveActivityGlyph(for: selectedRow))
-        }
+        connect(identifier: platformIdentifier, persist: !isAutomatic)
     }
 
     @discardableResult
     func connectGarageVehicle(_ vehicle: MobileGarageVehicleDto) -> Bool {
-        if let row = devicePickerScanState?.rows.first(where: {
-            $0.id.caseInsensitiveCompare(vehicle.platformIdentifier) == .orderedSame
-        }),
-            row.canConnect
-        {
-            return pair(platformIdentifier: row.id)
-        }
+        connect(identifier: vehicle.platformIdentifier, saved: vehicle, persist: true)
+    }
+
+    private func connect(identifier: String, saved: MobileGarageVehicleDto? = nil, persist: Bool) -> Bool {
         guard core.rideSessionStateHandle.captureLifecycleSnapshot().canPair else { return false }
-        let trimmedName = vehicle.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedTitle = trimmedName.isEmpty ? vehicle.platformIdentifier : trimmedName
-        let vehicleKind = Self.vehicleKind(for: vehicle.vehicleKind)
-        let route =
-            DevicePickerConnectionRoute(vehicleKind: vehicleKind)
-            ?? (vehicleKind == .unknown ? .electricUnicycle : nil)
-        let selection = ConnectionSelection(
-            platformIdentifier: vehicle.platformIdentifier,
-            title: resolvedTitle,
-            route: route,
-            protocolFamily: nil
-        )
-        let captureIdentity = CaptureDeviceIdentity(
-            platformIdentifier: vehicle.platformIdentifier,
-            title: resolvedTitle
-        )
-        let accepted = device.beginSavedVehicleConnection(
-            selection: selection
-        ) {
-            startTransport(for: captureIdentity) {
-                core.connectSavedVehicle(
-                    platformIdentifier: vehicle.platformIdentifier,
-                    displayName: resolvedTitle
-                )
+        let selection = saved.map { vehicle in
+            let name = vehicle.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ConnectionSelection(
+                platformIdentifier: identifier, title: name.isEmpty ? identifier : name,
+                route: DevicePickerConnectionRoute(vehicleKind: Self.vehicleKind(for: vehicle.vehicleKind)),
+                protocolFamily: nil)
+        }
+        let outcome = device.pair(
+            platformIdentifier: identifier, saved: selection, persistAcceptedSelection: persist
+        ) { row in
+            let target = CaptureDeviceIdentity(
+                platformIdentifier: selection?.platformIdentifier ?? row?.id ?? identifier,
+                title: selection?.title ?? row?.title ?? identifier, advertisedName: row?.advertisedName)
+            liveActivityError = nil
+            return capture.requestStart(device: target, description: nil) {
+                if let selection {
+                    return core.connectSavedVehicle(platformIdentifier: identifier, displayName: selection.title)
+                }
+                return core.pair(platformIdentifier: target.platformIdentifier)
             }
         }
-        guard accepted else { return false }
-        return finishConnectionStart(
-            identity: opensBoardRideShell(route: route, protocolFamily: nil)
-                ? vescRideIdentity(using: resolvedTitle) : .device(resolvedTitle),
-            glyph: LiveActivityRideGlyph(vehicleKind: vehicleKind))
-    }
-
-    private func startTransport(for device: CaptureDeviceIdentity, operation: () -> Bool) -> Bool {
-        liveActivityError = nil
-        return capture.requestStart(device: device, description: nil, operation: operation)
-    }
-
-    private func finishConnectionStart(
-        identity: LiveActivityRideIdentity?, glyph: LiveActivityRideGlyph
-    ) -> Bool {
+        guard case .accepted(let row) = outcome else { return false }
+        let identity: LiveActivityRideIdentity?
+        let glyph: LiveActivityRideGlyph
+        if let selection, let saved {
+            identity =
+                opensBoardRideShell(route: selection.route, protocolFamily: row?.protocolFamily)
+                ? vescRideIdentity(using: selection.title) : .device(selection.title)
+            glyph = LiveActivityRideGlyph(vehicleKind: Self.vehicleKind(for: saved.vehicleKind))
+        } else {
+            identity = liveActivityIdentity(for: row)
+            glyph = liveActivityGlyph(for: row)
+        }
         exitDemoSession(restorePickerState: false)
         resetCockpitTracking()
         refreshRideDisplayPreferencesForActiveDevice()
@@ -2882,10 +2856,8 @@ final class CutoutAppModel {
     func retryLiveActivity() {
         guard liveActivityError != nil else { return }
         liveActivityError = nil
-        if core.rideSessionStateHandle.rideRestorationMarkerReadFailed() {
-            if core.rideSessionStateHandle.retryRideRestorationMarkerLoad() {
-                beginStartupMarkerLoad()
-            }
+        if core.rideSessionStateHandle.retryRideRestorationMarkerLoad() {
+            beginStartupMarkerLoad()
             return
         }
         lastLiveActivitySnapshot = nil
@@ -2934,7 +2906,6 @@ final class CutoutAppModel {
     }
 
     private func attemptStoredDeviceAutoPairing() {
-        guard core.rideSessionStateHandle.linkView().canAutoPair else { return }
         let available = (device.scanState?.rows ?? []).filter(\.canConnect).map(\.id)
         guard let platformIdentifier = core.rideSessionStateHandle.automaticLinkTarget(available: available) else {
             return

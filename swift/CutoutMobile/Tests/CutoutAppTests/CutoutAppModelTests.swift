@@ -5122,6 +5122,29 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
+    func testGarageAndNearbyShareOneAdmissionForTheSameBoard() {
+        let row = CutoutUITestSessionFixture.vesc.candidate.pickerRow
+        let vehicle = MobileGarageVehicleDto(
+            platformIdentifier: row.id, displayName: "Space Cadet", nickname: nil, vehicleKind: .onewheel,
+            lastConnectedAtMs: 1, lastBatteryPercent: 98, lastVoltageMv: 62_400,
+            lastOdometerMm: nil, batteryObservedAtMs: 1)
+        for garageFirst in [true, false] {
+            let driver = SessionDriverSpy(rows: [row])
+            let model = CutoutAppModel(core: driver, permitsStoredDeviceAutoPairing: false)
+            model.start()
+            if garageFirst {
+                XCTAssertTrue(model.connectGarageVehicle(vehicle))
+                XCTAssertFalse(model.pair(platformIdentifier: row.id))
+            } else {
+                XCTAssertTrue(model.pair(platformIdentifier: row.id))
+                XCTAssertFalse(model.connectGarageVehicle(vehicle))
+            }
+            XCTAssertEqual(driver.savedVehicleConnectRequests.count + driver.pairedPlatformIdentifiers.count, 1)
+            XCTAssertEqual(model.connectionState.selection?.platformIdentifier, row.id)
+        }
+    }
+
+    @MainActor
     func testConnectGarageVehicleKeepsConnectingStateWhenMissingFromScanUntilFailure() {
         let vehicle = MobileGarageVehicleDto(
             platformIdentifier: "garage-cold-launch",

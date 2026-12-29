@@ -7,7 +7,7 @@ import Observation
 enum DevicePairOutcome {
     case ignored
     case unavailable
-    case accepted(DevicePickerRow)
+    case accepted(DevicePickerRow?)
     case refused
 }
 
@@ -341,64 +341,33 @@ final class DevicePresentationModel {
 
     func pair(
         platformIdentifier: String,
+        saved: ConnectionSelection? = nil,
         persistAcceptedSelection: Bool = true,
-        performPair: (DevicePickerRow) -> Bool
+        performPair: (DevicePickerRow?) -> Bool
     ) -> DevicePairOutcome {
-        let rows = scanState?.rows ?? []
-        guard let selectedRow = rows.first(where: { $0.id.caseInsensitiveCompare(platformIdentifier) == .orderedSame })
-        else {
-            _ = session.applyLinkEvent(
-                event: .progress(connection: session.connectionAttemptSnapshot(), stage: .scanning))
+        let row = scanState?.rows.first { $0.id.caseInsensitiveCompare(platformIdentifier) == .orderedSame }
+        let selection: ConnectionSelection
+        if let saved {
+            selection = saved
+        } else if let row {
+            guard row.canConnect else { return .ignored }
+            selection = ConnectionSelection(
+                platformIdentifier: row.id, title: row.title,
+                route: row.connectionRoute, protocolFamily: row.protocolFamily)
+        } else {
             present(session.applyLinkEvent(event: .refused))
             return .unavailable
         }
-        guard selectedRow.canConnect else { return .ignored }
-
-        let selection = ConnectionSelection(
-            platformIdentifier: selectedRow.id,
-            title: selectedRow.title,
-            route: selectedRow.connectionRoute
-                ?? (selectedRow.protocolFamily == nil ? .electricUnicycle : nil),
-            protocolFamily: selectedRow.protocolFamily
-        )
-        let accepted = beginConnection(
-            selection: selection,
-            persistAcceptedSelection: persistAcceptedSelection, saved: false
-        ) { performPair(selectedRow) }
-        switch accepted {
-        case .ignored: return .ignored
-        case .refused: return .refused
-        case .accepted: return .accepted(selectedRow)
-        }
-    }
-
-    func beginSavedVehicleConnection(
-        selection: ConnectionSelection,
-        persistAcceptedSelection: Bool = true,
-        performConnect: () -> Bool
-    ) -> Bool {
-        beginConnection(
-            selection: selection,
-            persistAcceptedSelection: persistAcceptedSelection, saved: true, performConnect: performConnect
-        ) == .accepted
-    }
-
-    private enum Admission { case ignored, refused, accepted }
-
-    private func beginConnection(
-        selection: ConnectionSelection,
-        persistAcceptedSelection: Bool, saved: Bool, performConnect: () -> Bool
-    ) -> Admission {
         let view = session.observeLink(
             event: .select(identifier: selection.platformIdentifier),
             label: selection.linkLabel, diagnostic: nil)
         guard view.accepted else { return .ignored }
         present(view)
-        guard performConnect() else {
+        guard performPair(row) else {
             let failure = SessionConnectionFailure.connectFailed(
                 localizedAppText("picker.error.device_no_longer_available")
             )
-            if saved {
+            if saved != nil {
                 present(
                     session.observeLink(
                         event: .progress(
@@ -412,7 +381,7 @@ final class DevicePresentationModel {
         }
 
         guard persistAcceptedSelection else {
-            return .accepted
+            return .accepted(row)
         }
         retireSelectionRestoration()
         let displayName = Self.meaningfulDeviceName(
@@ -430,7 +399,7 @@ final class DevicePresentationModel {
         } else if let displayName, displayName != persistedVehicleName(for: selection.platformIdentifier) {
             rememberVehicleName(displayName, for: selection.platformIdentifier)
         }
-        return .accepted
+        return .accepted(row)
     }
 
     func forgetSavedDevice() {
