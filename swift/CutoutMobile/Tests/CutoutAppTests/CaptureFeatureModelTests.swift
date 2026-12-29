@@ -1,6 +1,7 @@
 import CutoutMobile
 import CutoutMobileFFI
 import Foundation
+import Synchronization
 import XCTest
 
 @testable import CutoutApp
@@ -334,11 +335,13 @@ final class CaptureFeatureModelTests: XCTestCase {
         let firstDevice = CaptureDeviceIdentity(row: row(id: "a", advertisement: "GotWay_A"))
         let secondDevice = CaptureDeviceIdentity(row: row(id: "b", advertisement: "GotWay_B"))
         var publications: [CaptureEvent] = []
-        func queueStart(device: CaptureDeviceIdentity, path: String) -> CaptureGeneration {
+        func queueStart(
+            device: CaptureDeviceIdentity, origin: MobileCaptureOriginDto, path: String
+        ) -> CaptureGeneration {
             var generation: MobileCaptureGenerationDto!
             XCTAssertTrue(
                 capture.requestStart(device: device, description: nil) {
-                    generation = capture.sessionState.beginCapture(origin: .manual)!
+                    generation = capture.sessionState.beginCapture(origin: origin)!
                     _ = capture.sessionState.captureWriterStarted(generation: generation)
                     publications += [
                         .lifecycle(capture.sessionState.captureLifecycleSnapshot()),
@@ -350,14 +353,119 @@ final class CaptureFeatureModelTests: XCTestCase {
                 })
             return CaptureGeneration(rawValue: generation.value)
         }
-        let first = queueStart(device: firstDevice, path: "/tmp/a")
+        let first = queueStart(device: firstDevice, origin: .manual, path: "/tmp/a")
         _ = capture.sessionState.retireCaptureWriter(generation: first.dto)
-        let second = queueStart(device: secondDevice, path: "/tmp/b")
+        let second = queueStart(device: secondDevice, origin: .automatic, path: "/tmp/b")
         publications.forEach(capture.apply)
         capture.deliverCaptureEvent(.finished(generation: first, fileURL: URL(fileURLWithPath: "/tmp/a")))
         XCTAssertEqual(capture.completed.first?.device, firstDevice)
+        XCTAssertEqual(capture.completed.first?.isUserInitiated, true)
         XCTAssertEqual(capture.device, secondDevice)
+        XCTAssertEqual(capture.isUserInitiated, false)
         XCTAssertEqual(capture.activeGeneration, second)
+    }
+
+    func testStaleLifecycleEventCannotRegressAuthoritativeRustState() {
+        let sessionState = CutoutSessionStateHandle()
+        let capture = CaptureFeatureModel(sessionState: sessionState)
+        let first = sessionState.beginCapture(origin: .manual)!
+        XCTAssertTrue(sessionState.captureWriterStarted(generation: first))
+        let staleSnapshot = sessionState.captureLifecycleSnapshot()
+        XCTAssertTrue(sessionState.retireCaptureWriter(generation: first))
+        let second = sessionState.beginCapture(origin: .automatic)!
+        XCTAssertTrue(sessionState.captureWriterStarted(generation: second))
+        let finishToken = sessionState.beginCaptureFinish(generation: first)
+        XCTAssertNil(finishToken)
+
+        let invalidated = Mutex(false)
+        withObservationTracking {
+            _ = capture.activeGeneration
+        } onChange: {
+            invalidated.withLock { $0 = true }
+        }
+        capture.apply(.lifecycle(staleSnapshot))
+
+        XCTAssertTrue(invalidated.withLock { $0 })
+        XCTAssertEqual(capture.activeGeneration, CaptureGeneration(rawValue: second.value))
+        XCTAssertFalse(capture.isManualCapture)
+        XCTAssertFalse(capture.isUserInitiated)
+        XCTAssertFalse(capture.lifecycle.canStart)
+    }
+
+    func testLifecycleAndFinishStateReadDirectlyFromRustWithoutEvents() async {
+        let sessionState = CutoutSessionStateHandle()
+        let finishEntered = expectation(description: "finish entered before Rust admission")
+        var releaseFinish: CheckedContinuation<Bool, Never>?
+        var finishCalls = 0
+        let capture = CaptureFeatureModel(
+            sessionState: sessionState,
+            finish: {
+                finishCalls += 1
+                finishEntered.fulfill()
+                return await withCheckedContinuation { releaseFinish = $0 }
+            })
+
+        let generation = sessionState.beginCapture(origin: .manual)!
+        XCTAssertEqual(capture.latestGeneration, CaptureGeneration(rawValue: generation.value))
+        XCTAssertNil(capture.activeGeneration)
+        XCTAssertTrue(capture.isUserInitiated)
+        XCTAssertFalse(capture.isManualCapture)
+        XCTAssertFalse(capture.canAnnotate)
+
+        XCTAssertTrue(sessionState.captureWriterStarted(generation: generation))
+        XCTAssertEqual(capture.activeGeneration, CaptureGeneration(rawValue: generation.value))
+        XCTAssertTrue(capture.isManualCapture)
+        XCTAssertTrue(capture.canAnnotate)
+        XCTAssertFalse(capture.isFinishing)
+
+        let first = Task { @MainActor in await capture.finish() }
+        await fulfillment(of: [finishEntered], timeout: 2)
+        let second = Task { @MainActor in await capture.finish() }
+        await Task.yield()
+        XCTAssertEqual(finishCalls, 1)
+        XCTAssertFalse(capture.isFinishing, "unadmitted finish must not claim Saving in Swift")
+        releaseFinish?.resume(returning: false)
+        let firstResult = await first.value
+        let secondResult = await second.value
+        XCTAssertFalse(firstResult)
+        XCTAssertFalse(secondResult)
+
+        let token = sessionState.beginCaptureFinish(generation: generation)!
+        XCTAssertTrue(capture.isFinishing)
+        XCTAssertFalse(capture.canAnnotate)
+        XCTAssertEqual(sessionState.finishCaptureFlush(token: token, outcome: .flushed), .writerOnly)
+        XCTAssertTrue(capture.isFinishing)
+        XCTAssertFalse(capture.canAnnotate)
+        XCTAssertTrue(capture.lifecycle.canStart)
+    }
+
+    func testRequestStartDoesNotOverwritePriorGenerationMetadataWhenNoNewAttemptIsCreated() {
+        let capture = CaptureFeatureModel()
+        let firstDevice = CaptureDeviceIdentity(row: row(id: "a", advertisement: "GotWay_A"))
+        var firstGeneration: MobileCaptureGenerationDto!
+        XCTAssertTrue(
+            capture.requestStart(device: firstDevice, description: "first") {
+                firstGeneration = capture.sessionState.beginCapture(origin: .manual)!
+                _ = capture.sessionState.captureWriterStarted(generation: firstGeneration)
+                return true
+            })
+        XCTAssertFalse(
+            capture.requestStart(device: nil, description: "rejected") {
+                capture.sessionState.beginCapture(origin: .manual) != nil
+            })
+        let ignored = capture.requestStart(
+            device: CaptureDeviceIdentity(row: row(id: "b", advertisement: "GotWay_B")),
+            description: "same-gen"
+        ) { true }
+        XCTAssertTrue(ignored)
+
+        capture.apply(
+            .started(
+                generation: CaptureGeneration(rawValue: firstGeneration.value),
+                fileURL: URL(fileURLWithPath: "/tmp/first.jsonl")))
+        XCTAssertEqual(capture.device, firstDevice)
+        XCTAssertEqual(capture.deviceKind, "first")
+        XCTAssertTrue(capture.isUserInitiated)
     }
 
     func testSameModelDevicesKeepAdvertisementAndPlatformIdentity() {

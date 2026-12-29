@@ -62,8 +62,7 @@ final class CaptureFeatureModel {
     let researchDraft = CaptureResearchDraft()
     private(set) var settingsObservations: [MobileCaptureSettingsObservationDto] = []
     private(set) var settingsError: String?
-    @ObservationIgnored private var finishTask: Task<Bool, Never>?
-    @ObservationIgnored private var finishRequestGeneration: CaptureGeneration?
+    @ObservationIgnored private var inFlightFinish: (generation: CaptureGeneration, task: Task<Bool, Never>)?
 
     init(
         sessionState: CutoutSessionStateHandle,
@@ -91,76 +90,103 @@ final class CaptureFeatureModel {
         self.saveSettingsObservation = saveSettingsObservation
         self.readSettingsObservations = readSettingsObservations
         self.readSettingsReadback = readSettingsReadback
-        lifecycle = sessionState.captureLifecycleSnapshot()
     }
 
-    private(set) var lifecycle = MobileCaptureLifecycleSnapshotDto(attempt: nil, canStart: true, canPair: true)
+    var lifecycle: MobileCaptureLifecycleSnapshotDto {
+        access(keyPath: \.lifecycle)
+        return sessionState.captureLifecycleSnapshot()
+    }
+
+    private func invalidateLifecycle() {
+        withMutation(keyPath: \.lifecycle) {}
+    }
+
     private var recordingStatus: CaptureStatus?
     private var presentedGeneration: CaptureGeneration?
     private(set) var progress: CaptureProgress?
     private(set) var activeLabels = Set<CaptureQuickLabel>()
     private(set) var annotationError: MobileCaptureAnnotationError?
-    private(set) var isFinishRequested = false
     private(set) var deviceKind: String?
     private(set) var device: CaptureDeviceIdentity?
-    private(set) var isUserInitiated = false
     private(set) var fileName: String?
     private(set) var notificationCount = 0
     private(set) var label: String?
     private(set) var completed: [CaptureArtifact] = []
 
-    var latestGeneration: CaptureGeneration? {
-        lifecycle.attempt.map { CaptureGeneration(rawValue: $0.generation.value) }
+    private static func latestGeneration(in snapshot: MobileCaptureLifecycleSnapshotDto) -> CaptureGeneration? {
+        snapshot.attempt.map { CaptureGeneration(rawValue: $0.generation.value) }
     }
-    var activeGeneration: CaptureGeneration? {
-        switch lifecycle.attempt?.stage {
-        case .recording, .saving, .saveFailed, .finalizing: latestGeneration
+
+    private static func activeGeneration(in snapshot: MobileCaptureLifecycleSnapshotDto) -> CaptureGeneration? {
+        switch snapshot.attempt?.stage {
+        case .recording, .saving, .saveFailed, .finalizing: latestGeneration(in: snapshot)
         case .starting, .saved, .failed, nil: nil
         }
     }
-    var isFinishing: Bool {
-        isFinishRequested || lifecycle.attempt?.stage == .saving || lifecycle.attempt?.stage == .finalizing
+
+    private static func isFinishing(in snapshot: MobileCaptureLifecycleSnapshotDto) -> Bool {
+        snapshot.attempt?.stage == .saving || snapshot.attempt?.stage == .finalizing
     }
-    var isManualCapture: Bool { lifecycle.attempt?.origin == .manual && activeGeneration != nil }
-    var status: CaptureStatus? {
+
+    private func status(in snapshot: MobileCaptureLifecycleSnapshotDto) -> CaptureStatus? {
+        let latest = Self.latestGeneration(in: snapshot)
         // A rejected startup belongs to the setup error, not to the previous artifact.
-        if lifecycle.attempt?.stage == .failed, latestGeneration != presentedGeneration,
+        if snapshot.attempt?.stage == .failed, latest != presentedGeneration,
             let recordingStatus
         {
             return recordingStatus
         }
-        switch lifecycle.attempt?.stage {
+        switch snapshot.attempt?.stage {
         case .failed, .saveFailed: return .failed
         case .saved: return fileName.map { .saved(fileName: $0) } ?? .stored
         case .starting, .recording, .saving, .finalizing, nil: return recordingStatus
         }
     }
 
+    var latestGeneration: CaptureGeneration? { Self.latestGeneration(in: lifecycle) }
+    var activeGeneration: CaptureGeneration? { Self.activeGeneration(in: lifecycle) }
+    var isFinishing: Bool { Self.isFinishing(in: lifecycle) }
+    var isManualCapture: Bool {
+        let snapshot = lifecycle
+        return snapshot.attempt?.origin == .manual && Self.activeGeneration(in: snapshot) != nil
+    }
+    var isUserInitiated: Bool { lifecycle.attempt?.origin == .manual }
+    var status: CaptureStatus? { status(in: lifecycle) }
+
     var recordingSummary: String {
-        if status == .failed { return localizedAppText("captures.save_failed") }
-        if isFinishing { return localizedAppText("captures.saving") }
+        let snapshot = lifecycle
+        if status(in: snapshot) == .failed { return localizedAppText("captures.save_failed") }
+        if Self.isFinishing(in: snapshot) { return localizedAppText("captures.saving") }
         return localizedAppText(notificationCount > 0 ? "captures.receiving" : "captures.waiting")
     }
 
-    var canAnnotate: Bool { activeGeneration != nil && !isFinishing }
+    var canAnnotate: Bool {
+        let snapshot = lifecycle
+        return Self.activeGeneration(in: snapshot) != nil && !Self.isFinishing(in: snapshot)
+    }
 
     private struct StartContext {
         let device: CaptureDeviceIdentity?
         let description: String?
+        var isUserInitiated = false
     }
-    private var pendingStart: StartContext?
+    @ObservationIgnored private var pendingStart: StartContext?
     @ObservationIgnored private var acceptedStarts: [CaptureGeneration: StartContext] = [:]
 
     /// Stages presentation metadata only. The session's Rust owner admits the operation.
     func requestStart(device: CaptureDeviceIdentity?, description: String?, operation: () -> Bool) -> Bool {
+        let previousGeneration = sessionState.captureLifecycleSnapshot().attempt?.generation.value
         pendingStart = StartContext(device: device, description: description)
         let accepted = operation()
-        if accepted, let context = pendingStart,
-            let attempt = sessionState.captureLifecycleSnapshot().attempt
+        if accepted, var context = pendingStart,
+            let attempt = sessionState.captureLifecycleSnapshot().attempt,
+            attempt.generation.value != previousGeneration
         {
+            context.isUserInitiated = attempt.origin == .manual
             acceptedStarts[CaptureGeneration(rawValue: attempt.generation.value)] = context
         }
         pendingStart = nil
+        invalidateLifecycle()
         return accepted
     }
 
@@ -177,7 +203,7 @@ final class CaptureFeatureModel {
     func updateDevice(_ row: DevicePickerRow) {
         guard device?.platformIdentifier == row.id else { return }
         device = CaptureDeviceIdentity(row: row)
-        if let activeGeneration { recordings[activeGeneration]?.device = device }
+        if let generation = activeGeneration { recordings[generation]?.device = device }
     }
 
     private func resetRecordingPresentation() {
@@ -193,7 +219,6 @@ final class CaptureFeatureModel {
         label = nil
         deviceKind = nil
         device = nil
-        isUserInitiated = false
     }
 
     func refreshSettingsObservations() {
@@ -214,7 +239,10 @@ final class CaptureFeatureModel {
     }
 
     func recordSettingsObservation(_ draft: MobileCaptureSettingsDraftDto) async throws {
-        guard canAnnotate, let generation = activeGeneration else { throw MobileCaptureResearchError.NotRecording }
+        let snapshot = lifecycle
+        guard let generation = Self.activeGeneration(in: snapshot), !Self.isFinishing(in: snapshot) else {
+            throw MobileCaptureResearchError.NotRecording
+        }
         let saved = try await saveSettingsObservation(generation, draft)
         guard activeGeneration == generation else { return }
         settingsObservations.append(saved)
@@ -234,7 +262,10 @@ final class CaptureFeatureModel {
     }
 
     private func changeLabel(_ action: MobileCaptureLabelActionDto) -> Bool {
-        guard canAnnotate, let generation = activeGeneration else { return false }
+        let snapshot = lifecycle
+        guard let generation = Self.activeGeneration(in: snapshot), !Self.isFinishing(in: snapshot) else {
+            return false
+        }
         do {
             let active = try changeCaptureLabel(generation, action)
             activeLabels = Set(CaptureQuickLabel.allCases.filter { active.contains($0.domainLabel) })
@@ -267,52 +298,58 @@ final class CaptureFeatureModel {
 
     func flush() async -> Bool {
         let flushed = await flushOperation()
-        apply(.lifecycle(sessionState.captureLifecycleSnapshot()))
+        invalidateLifecycle()
         return flushed
     }
 
     func finish() async -> Bool {
-        guard let generation = activeGeneration, isManualCapture else { return false }
-        if finishRequestGeneration == generation, let finishTask { return await finishTask.value }
+        let snapshot = lifecycle
+        guard let generation = Self.activeGeneration(in: snapshot),
+            snapshot.attempt?.origin == .manual
+        else { return false }
+        if let inFlightFinish, inFlightFinish.generation == generation {
+            return await inFlightFinish.task.value
+        }
 
-        finishRequestGeneration = generation
-        isFinishRequested = true
         let task = Task { @MainActor in await finishOperation() }
-        finishTask = task
+        inFlightFinish = (generation: generation, task: task)
         let succeeded = await task.value
-        let snapshot = sessionState.captureLifecycleSnapshot()
-        lifecycle = snapshot
+        let latest = sessionState.captureLifecycleSnapshot()
+        invalidateLifecycle()
 
-        guard finishRequestGeneration == generation else { return false }
-        finishTask = nil
-        finishRequestGeneration = nil
-        isFinishRequested = false
-        return succeeded && snapshot.attempt?.generation.value == generation.rawValue
+        guard inFlightFinish?.generation == generation else { return false }
+        inFlightFinish = nil
+        return succeeded && latest.attempt?.generation.value == generation.rawValue
     }
 
     func apply(_ event: CaptureEvent) {
         switch event {
-        case .lifecycle(let snapshot):
-            lifecycle = snapshot
+        case .lifecycle:
+            // Callbacks invalidate observers; delayed payloads never overwrite Rust state.
+            invalidateLifecycle()
         case .started(let generation, let fileURL):
-            guard generation == activeGeneration else { return }
-            if finishRequestGeneration != generation { isFinishRequested = false }
-            let context = acceptedStarts.removeValue(forKey: generation) ?? pendingStart
+            let snapshot = lifecycle
+            let context = acceptedStarts.removeValue(forKey: generation)
+            let isCurrent = generation == Self.activeGeneration(in: snapshot)
+            guard isCurrent || context != nil else { return }
+            let resolvedContext = isCurrent ? (context ?? pendingStart) : context
+            let startedAsManual =
+                isCurrent ? (snapshot.attempt?.origin == .manual) : (resolvedContext?.isUserInitiated ?? false)
+            recordings[generation] = Recording(
+                requestedFileURL: fileURL, startedAt: .now, device: resolvedContext?.device,
+                isUserInitiated: startedAsManual
+            )
+            guard isCurrent else { return }
             resetRecordingPresentation()
             presentedGeneration = generation
-            device = context?.device
-            deviceKind = context?.description
-            isUserInitiated = lifecycle.attempt?.origin == .manual
+            device = resolvedContext?.device
+            deviceKind = resolvedContext?.description
             pendingStart = nil
             fileName = fileURL.lastPathComponent
             notificationCount = 0
             progress = nil
             label = nil
             clearLabels()
-            recordings[generation] = Recording(
-                requestedFileURL: fileURL, startedAt: .now, device: device,
-                isUserInitiated: isUserInitiated
-            )
             recordingStatus = .recordingLocally(fileName: fileURL.lastPathComponent)
         case .notificationRecorded(let generation):
             guard generation == activeGeneration else { return }
@@ -368,6 +405,7 @@ final class CaptureFeatureModel {
         submissionSource: MobileCaptureSubmissionSourceDto? = nil,
         preserveRequestedFile: Bool = false
     ) {
+        acceptedStarts.removeValue(forKey: generation)
         if let recording = recordings.removeValue(forKey: generation) {
             completed.insert(
                 CaptureArtifact(
@@ -378,8 +416,7 @@ final class CaptureFeatureModel {
                     progress: recording.progress, outcome: outcome, submissionSource: submissionSource
                 ), at: 0)
         }
-        guard generation == latestGeneration else { return }
-        guard generation == presentedGeneration else { return }
+        guard generation == presentedGeneration, generation == latestGeneration else { return }
         if outcome == .failed {
             recordingStatus = .failed
         } else {
