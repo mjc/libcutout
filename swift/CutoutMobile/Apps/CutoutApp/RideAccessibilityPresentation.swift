@@ -1,4 +1,5 @@
 import CutoutMobile
+import CutoutMobileFFI
 
 extension EucRideWarningSeverity {
     var accessibilityAnnouncement: String? {

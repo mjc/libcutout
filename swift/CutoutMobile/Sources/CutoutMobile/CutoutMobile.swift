@@ -1638,7 +1638,7 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             speedQuality: dto.speed.map { ReadbackQuality($0.quality) },
             operatingState: dto.operatingState,
             vescOperatingMode: dto.vescOperatingMode.map(VescRideOperatingMode.init),
-            vescWarning: dto.vescWarning.map(VescRideWarning.init),
+            vescWarning: dto.vescWarning,
             rideWarningSeverity: dto.rideWarningSeverity,
             vescStopReason: dto.vescStopReason.map(VescRideStopReason.init),
             ebikeAssistLevel: dto.ebikeAssistLevel.flatMap { reading in
@@ -1971,66 +1971,11 @@ public enum VescRideOperatingMode: Equatable, Hashable, Sendable {
     }
 }
 
-public enum VescRideWarning: Equatable, Hashable, Sendable {
-    case none
-    case lowVoltage
-    case highVoltage
-    case mosfetTemperature
-    case motorTemperature
-    case current
-    case dutyPushback
-    case speedPushback
-    case temperaturePushback
-    case wheelslip
-    case sensors
-    case lowBattery
-    case error
-    case bmsConnection
-    case unknown
+public typealias VescRideWarning = CutoutMobileFFI.MobileVescRideWarningDto
 
+extension VescRideWarning {
     public var isThermal: Bool {
-        switch self {
-        case .mosfetTemperature, .motorTemperature, .temperaturePushback:
-            true
-        case .none, .lowVoltage, .highVoltage, .current, .dutyPushback, .speedPushback,
-            .wheelslip, .sensors, .lowBattery, .error, .bmsConnection, .unknown:
-            false
-        }
-    }
-
-    fileprivate init(_ dto: MobileVescRideWarningDto) {
-        switch dto {
-        case .none:
-            self = .none
-        case .lowVoltage:
-            self = .lowVoltage
-        case .highVoltage:
-            self = .highVoltage
-        case .mosfetTemperature:
-            self = .mosfetTemperature
-        case .motorTemperature:
-            self = .motorTemperature
-        case .current:
-            self = .current
-        case .dutyPushback:
-            self = .dutyPushback
-        case .speedPushback:
-            self = .speedPushback
-        case .temperaturePushback:
-            self = .temperaturePushback
-        case .wheelslip:
-            self = .wheelslip
-        case .sensors:
-            self = .sensors
-        case .lowBattery:
-            self = .lowBattery
-        case .error:
-            self = .error
-        case .bmsConnection:
-            self = .bmsConnection
-        case .unknown:
-            self = .unknown
-        }
+        mobileIsThermalRideWarning(warning: self)
     }
 }
 

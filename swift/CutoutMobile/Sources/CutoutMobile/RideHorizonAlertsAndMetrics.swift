@@ -352,26 +352,7 @@ public struct RideHorizonSummaryMetric: Equatable, Sendable {
     }
 
     public static func isThermalWarning(_ warning: VescRideWarning?) -> Bool {
-        guard let warning else { return false }
-        let dto: MobileVescRideWarningDto =
-            switch warning {
-            case .none: .none
-            case .lowVoltage: .lowVoltage
-            case .highVoltage: .highVoltage
-            case .mosfetTemperature: .mosfetTemperature
-            case .motorTemperature: .motorTemperature
-            case .current: .current
-            case .dutyPushback: .dutyPushback
-            case .speedPushback: .speedPushback
-            case .temperaturePushback: .temperaturePushback
-            case .wheelslip: .wheelslip
-            case .sensors: .sensors
-            case .lowBattery: .lowBattery
-            case .error: .error
-            case .bmsConnection: .bmsConnection
-            case .unknown: .unknown
-            }
-        return mobileIsThermalRideWarning(warning: dto)
+        warning?.isThermal == true
     }
 
     public static func rangeSlot(
