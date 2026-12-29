@@ -1060,6 +1060,29 @@ final class CaptureLibraryModelTests: XCTestCase {
         )
     }
 
+    func testDuplicateHistoryRowsAndExhaustedCursorUseTheSameOwner() async {
+        let cursor = MobileLiveCaptureHistoryCursorDto(startedAtMilliseconds: 100, liveCaptureId: "old")
+        let old = Self.capture("old")
+        let older = Self.capture("older")
+        let query = BlockedQuery(
+            pages: [
+                .success(MobileLiveCaptureHistoryPageDto(captures: [old, old], nextCursor: cursor)),
+                .success(MobileLiveCaptureHistoryPageDto(captures: [old, older, older], nextCursor: nil)),
+            ], blockedCall: -1)
+        let model = CaptureLibraryModel(query: { try await query.query($0) })
+        await model.loadMore()
+        await model.refresh()
+        XCTAssertEqual(model.captures.map(\.liveCaptureId), ["old"])
+        await model.loadMore()
+        await model.loadMore()
+        let cursors = await query.requestedCursors()
+        XCTAssertEqual(cursors, [nil, cursor])
+        XCTAssertEqual(model.captures.map(\.liveCaptureId), ["old", "older"])
+        XCTAssertFalse(model.isLoading)
+        XCTAssertFalse(model.hasMore)
+        XCTAssertNil(model.error)
+    }
+
     func testCompletionRefreshDuringBlockedQueryLoadsNewestFirstPageOnce() async {
         let old = Self.capture("old")
         let newest = Self.capture("new")

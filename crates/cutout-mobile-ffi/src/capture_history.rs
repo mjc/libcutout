@@ -20,8 +20,9 @@ pub struct MobileLiveCaptureHistoryRequestDto {
 }
 
 /// Rust decision for whether a bounded history query should be scheduled.
-#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+#[derive(Default, Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileLiveCaptureHistoryRequestDecisionDto {
+    pub defer_saved_lifecycle: bool,
     pub request: Option<MobileLiveCaptureHistoryRequestDto>,
     pub cursor: Option<MobileLiveCaptureHistoryCursorDto>,
 }
@@ -42,6 +43,26 @@ struct LiveCaptureHistoryState {
     captures: Vec<MobileLiveCaptureHistoryEntryDto>,
     next_cursor: Option<MobileLiveCaptureHistoryCursorDto>,
     pending_saved_lifecycle_publish: bool,
+    refresh_pending: bool,
+}
+
+impl LiveCaptureHistoryState {
+    fn start(
+        &mut self,
+        cursor: Option<MobileLiveCaptureHistoryCursorDto>,
+    ) -> MobileLiveCaptureHistoryRequestDecisionDto {
+        if cursor.is_some() && (self.in_flight.is_some() || cursor != self.next_cursor) {
+            return MobileLiveCaptureHistoryRequestDecisionDto::default();
+        }
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        self.in_flight = Some((generation, cursor.clone()));
+        MobileLiveCaptureHistoryRequestDecisionDto {
+            defer_saved_lifecycle: self.pending_saved_lifecycle_publish,
+            request: Some(MobileLiveCaptureHistoryRequestDto { generation }),
+            cursor,
+        }
+    }
 }
 
 /// Rust owner for history pagination, stale completion rejection and save publication ordering.
@@ -64,33 +85,65 @@ impl MobileLiveCaptureHistoryClient {
         &self,
         cursor: Option<MobileLiveCaptureHistoryCursorDto>,
     ) -> MobileLiveCaptureHistoryRequestDecisionDto {
-        let mut state = self.state.lock().expect("capture history state poisoned");
-        if cursor.is_some()
-            && state
-                .in_flight
-                .as_ref()
-                .is_some_and(|(_, active)| active == &cursor || active.is_none())
-        {
-            return MobileLiveCaptureHistoryRequestDecisionDto {
-                request: None,
-                cursor,
-            };
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.start(cursor)
+    }
+
+    /// A serial reader queues at most one refresh while a query is outstanding.
+    /// The continuation always comes from the last accepted page.
+    pub fn begin_page(&self, reset: bool) -> MobileLiveCaptureHistoryRequestDecisionDto {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.in_flight.is_some() {
+            state.refresh_pending |= reset;
+            return MobileLiveCaptureHistoryRequestDecisionDto::default();
         }
-        state.generation = state.generation.wrapping_add(1);
-        let generation = state.generation;
-        state.in_flight = Some((generation, cursor.clone()));
-        MobileLiveCaptureHistoryRequestDecisionDto {
-            request: Some(MobileLiveCaptureHistoryRequestDto { generation }),
-            cursor,
+        if reset {
+            return state.start(None);
+        }
+        let Some(cursor) = state.next_cursor.clone() else {
+            return MobileLiveCaptureHistoryRequestDecisionDto::default();
+        };
+        state.start(Some(cursor))
+    }
+
+    /// Drains a coalesced refresh only after the previous query has finished.
+    pub fn take_pending_refresh(&self) -> MobileLiveCaptureHistoryRequestDecisionDto {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.in_flight.is_none() && std::mem::take(&mut state.refresh_pending) {
+            state.start(None)
+        } else {
+            MobileLiveCaptureHistoryRequestDecisionDto::default()
         }
     }
 
-    /// Delays the SAVED lifecycle projection until a matching history completion publishes its row.
-    pub fn saved_capture_waiting_for_history(&self) {
-        self.state
+    pub fn is_loading(&self) -> bool {
+        let state = self
+            .state
             .lock()
-            .expect("capture history state poisoned")
-            .pending_saved_lifecycle_publish = true;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.in_flight.is_some() || state.refresh_pending
+    }
+
+    /// Replace any pre-save read under the same lock that defers the saved banner.
+    pub fn begin_after_capture(
+        &self,
+        stage: Option<crate::MobileCaptureStageDto>,
+    ) -> MobileLiveCaptureHistoryRequestDecisionDto {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.pending_saved_lifecycle_publish = stage == Some(crate::MobileCaptureStageDto::Saved);
+        state.start(None)
     }
 
     /// Accepts a successful page only when it still owns the current request.
@@ -100,30 +153,27 @@ impl MobileLiveCaptureHistoryClient {
         cursor: Option<MobileLiveCaptureHistoryCursorDto>,
         page: MobileLiveCaptureHistoryPageDto,
     ) -> Option<MobileLiveCaptureHistoryUpdateDto> {
-        let mut state = self.state.lock().expect("capture history state poisoned");
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.in_flight.as_ref() != Some(&(request.generation, cursor.clone())) {
             return None;
         }
         state.in_flight = None;
         if cursor.is_none() {
-            let mut seen = std::collections::HashSet::new();
-            state.captures = page
-                .captures
-                .into_iter()
-                .filter(|capture| seen.insert(capture.live_capture_id.clone()))
-                .collect();
-        } else {
-            let mut seen: std::collections::HashSet<_> = state
-                .captures
-                .iter()
-                .map(|capture| capture.live_capture_id.clone())
-                .collect();
-            state.captures.extend(
-                page.captures
-                    .into_iter()
-                    .filter(|capture| seen.insert(capture.live_capture_id.clone())),
-            );
+            state.captures.clear();
         }
+        let mut seen: std::collections::HashSet<_> = state
+            .captures
+            .iter()
+            .map(|capture| capture.live_capture_id.clone())
+            .collect();
+        state.captures.extend(
+            page.captures
+                .into_iter()
+                .filter(|capture| seen.insert(capture.live_capture_id.clone())),
+        );
         state.next_cursor = page.next_cursor;
         Some(MobileLiveCaptureHistoryUpdateDto {
             captures: state.captures.clone(),
@@ -140,7 +190,10 @@ impl MobileLiveCaptureHistoryClient {
         cursor: Option<MobileLiveCaptureHistoryCursorDto>,
         message: String,
     ) -> Option<MobileLiveCaptureHistoryUpdateDto> {
-        let mut state = self.state.lock().expect("capture history state poisoned");
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.in_flight.as_ref() != Some(&(request.generation, cursor)) {
             return None;
         }
@@ -195,8 +248,47 @@ mod live_history_owner_tests {
     }
 
     #[test]
+    fn serial_refresh_bursts_coalesce_across_read_failure_and_exhaustion() {
+        let owner = MobileLiveCaptureHistoryClient::new();
+        assert!(owner.begin_page(false).request.is_none());
+        let first = owner.begin_page(true);
+        for _ in 0..20 {
+            assert!(owner.begin_page(true).request.is_none());
+        }
+        assert!(owner.take_pending_refresh().request.is_none());
+        assert!(
+            owner
+                .complete_failure(first.request.unwrap(), None, "read error".into())
+                .is_some()
+        );
+        assert!(owner.is_loading());
+        let next = owner.take_pending_refresh();
+        assert!(owner.take_pending_refresh().request.is_none());
+        let update = owner
+            .complete_success(next.request.unwrap(), None, page(&["x", "x"], None))
+            .unwrap();
+        assert_eq!(update.captures.len(), 1);
+        assert!(!owner.is_loading());
+        assert!(owner.begin_page(false).request.is_none());
+    }
+
+    #[test]
     fn duplicate_continuation_is_suppressed_but_first_page_supersedes() {
         let owner = MobileLiveCaptureHistoryClient::new();
+        let initial = owner.begin_request(None);
+        owner
+            .complete_success(
+                initial.request.unwrap(),
+                None,
+                page(&["new"], Some(cursor("older"))),
+            )
+            .unwrap();
+        assert!(
+            owner
+                .begin_request(Some(cursor("obsolete")))
+                .request
+                .is_none()
+        );
         let first = owner.begin_request(Some(cursor("older")));
         assert!(first.request.is_some());
         assert!(owner.begin_request(Some(cursor("older"))).request.is_none());
@@ -228,8 +320,8 @@ mod live_history_owner_tests {
     #[test]
     fn page_merge_deduplicates_and_saved_lifecycle_waits_for_matching_completion() {
         let owner = MobileLiveCaptureHistoryClient::new();
-        let first = owner.begin_request(None);
-        owner.saved_capture_waiting_for_history();
+        let first = owner.begin_after_capture(Some(crate::MobileCaptureStageDto::Saved));
+        assert!(first.defer_saved_lifecycle);
         let initial = owner
             .complete_success(
                 first.request.unwrap(),
@@ -241,8 +333,7 @@ mod live_history_owner_tests {
         assert_eq!(initial.captures.len(), 2);
 
         let older = owner.begin_request(initial.next_cursor.clone());
-        owner.saved_capture_waiting_for_history();
-        let stale = owner.begin_request(None);
+        let stale = owner.begin_after_capture(Some(crate::MobileCaptureStageDto::Saved));
         assert!(
             owner
                 .complete_success(
@@ -266,8 +357,7 @@ mod live_history_owner_tests {
     #[test]
     fn failure_keeps_visible_error_and_releases_saved_lifecycle_once() {
         let owner = MobileLiveCaptureHistoryClient::new();
-        let request = owner.begin_request(None);
-        owner.saved_capture_waiting_for_history();
+        let request = owner.begin_after_capture(Some(crate::MobileCaptureStageDto::Saved));
         let failed = owner
             .complete_failure(
                 request.request.unwrap(),
@@ -626,6 +716,17 @@ pub struct MobileLiveCaptureExportDto {
 
 #[uniffi::export]
 impl RideDatabaseHandle {
+    /// Read one screen of capture metadata for the mobile library.
+    ///
+    /// # Errors
+    /// Returns cursor validation and storage errors from the same database read.
+    pub fn capture_library_page(
+        &self,
+        cursor: Option<MobileLiveCaptureHistoryCursorDto>,
+    ) -> Result<MobileLiveCaptureHistoryPageDto, MobileRideDatabaseError> {
+        self.list_live_capture_history(cursor, 50)
+    }
+
     /// Queries only bounded session metadata, without reading captured event payloads.
     ///
     /// # Errors

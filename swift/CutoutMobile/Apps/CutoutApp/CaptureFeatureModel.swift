@@ -441,7 +441,7 @@ final class CaptureLibraryModel {
         query: @escaping Query = { cursor in
             let database = try await RustPersistenceStore.open()
             return try await Task.detached(priority: .userInitiated) {
-                try database.listLiveCaptureHistory(cursor: cursor, limit: 50)
+                try database.captureLibraryPage(cursor: cursor)
             }.value
         }
     ) {
@@ -452,45 +452,45 @@ final class CaptureLibraryModel {
         captureHistoryPresentationState(interrupted: capture.interrupted, integrity: capture.integrity)
     }
 
-    private(set) var captures: [MobileLiveCaptureHistoryEntryDto] = []
-    private(set) var isLoading = false
-    private(set) var error: String?
-    private(set) var hasMore = false
-    @ObservationIgnored private var cursor: MobileLiveCaptureHistoryCursorDto?
-    @ObservationIgnored private var refreshPending = false
+    @ObservationIgnored private let owner = MobileLiveCaptureHistoryClient()
+    private var history: MobileLiveCaptureHistoryUpdateDto?
 
-    func refresh() async {
-        guard !isLoading else {
-            refreshPending = true
-            return
-        }
-        await load(reset: true)
+    var captures: [MobileLiveCaptureHistoryEntryDto] { history?.captures ?? [] }
+    var error: String? { history?.historyError }
+    var hasMore: Bool { history?.nextCursor != nil }
+    var isLoading: Bool {
+        access(keyPath: \.isLoading)
+        return owner.isLoading()
     }
 
-    func loadMore() async {
-        guard !isLoading, hasMore else { return }
-        await load(reset: false)
-    }
+    func refresh() async { await load(reset: true) }
+
+    func loadMore() async { await load(reset: false) }
 
     private func load(reset: Bool) async {
-        isLoading = true
-        defer { isLoading = false }
-        var reset = reset
-        repeat {
-            refreshPending = false
-            if reset { cursor = nil }
+        var decision = withMutation(keyPath: \.isLoading) {
+            owner.beginPage(reset: reset)
+        }
+        while let request = decision.request {
+            let result: Result<MobileLiveCaptureHistoryPageDto, Error>
             do {
-                let page = try await query(cursor)
-                captures = reset ? page.captures : captures + page.captures
-                cursor = page.nextCursor
-                hasMore = page.nextCursor != nil
-                error = nil
+                result = .success(try await query(decision.cursor))
             } catch {
-                self.error = error.localizedDescription
+                result = .failure(error)
             }
-            // One pending native refresh replaces any number of requests during this query.
-            reset = true
-        } while refreshPending
+            decision = withMutation(keyPath: \.isLoading) {
+                let update: MobileLiveCaptureHistoryUpdateDto?
+                switch result {
+                case .success(let page):
+                    update = owner.completeSuccess(request: request, cursor: decision.cursor, page: page)
+                case .failure(let failure):
+                    update = owner.completeFailure(
+                        request: request, cursor: decision.cursor, message: failure.localizedDescription)
+                }
+                if let update { history = update }
+                return owner.takePendingRefresh()
+            }
+        }
     }
 }
 

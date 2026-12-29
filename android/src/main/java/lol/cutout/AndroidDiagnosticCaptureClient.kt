@@ -38,6 +38,8 @@ import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryCursorDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryClient
+import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryRequestDecisionDto
+import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryUpdateDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobilePevcapCaptureBuilder
@@ -151,30 +153,33 @@ class AndroidDiagnosticCaptureClient internal constructor(
 
     fun refreshHistory(cursor: MobileLiveCaptureHistoryCursorDto? = null) {
         postOwner {
-            val decision = historyOwner.beginRequest(cursor)
-            val request = decision.request ?: return@postOwner
-            publish(presentation.copy(loading = true))
-            try {
-                enqueueIo {
-                    val result = runCatching { database().listLiveCaptureHistory(decision.cursor, 50u) }
-                    postOwner {
-                        result.fold(
-                            onSuccess = { page -> historyOwner.completeSuccess(request, decision.cursor, page)?.let(::publishHistoryUpdate) },
-                            onFailure = { error -> historyOwner.completeFailure(
-                                request, decision.cursor, error.message ?: error.toString(),
-                            )?.let(::publishHistoryUpdate) },
-                        )
-                    }
-                }
-            } catch (error: java.util.concurrent.RejectedExecutionException) {
-                historyOwner.completeFailure(
-                    request, decision.cursor, error.message ?: context.getString(R.string.capture_error),
-                )?.let(::publishHistoryUpdate)
-            }
+            if (!closeComplete) scheduleHistory(historyOwner.beginRequest(cursor))
         }
     }
 
-    private fun publishHistoryUpdate(update: uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryUpdateDto) {
+    private fun scheduleHistory(decision: MobileLiveCaptureHistoryRequestDecisionDto) {
+        val request = decision.request ?: return
+        publish(presentation.copy(loading = true))
+        try {
+            enqueueIo {
+                val result = runCatching { database().captureLibraryPage(decision.cursor) }
+                postOwner {
+                    result.fold(
+                        onSuccess = { page -> historyOwner.completeSuccess(request, decision.cursor, page)?.let(::publishHistoryUpdate) },
+                        onFailure = { error -> historyOwner.completeFailure(
+                            request, decision.cursor, error.message ?: error.toString(),
+                        )?.let(::publishHistoryUpdate) },
+                    )
+                }
+            }
+        } catch (error: java.util.concurrent.RejectedExecutionException) {
+            historyOwner.completeFailure(
+                request, decision.cursor, error.message ?: context.getString(R.string.capture_error),
+            )?.let(::publishHistoryUpdate)
+        }
+    }
+
+    private fun publishHistoryUpdate(update: MobileLiveCaptureHistoryUpdateDto) {
         publish(presentation.copy(
             lifecycle = if (update.publishSavedLifecycle) state().captureLifecycleSnapshot() else presentation.lifecycle,
             captures = update.captures,
@@ -608,33 +613,18 @@ class AndroidDiagnosticCaptureClient internal constructor(
         } else {
             presentation.sessionArtifacts + sessionArtifact
         }
-        if (nextLifecycle.attempt?.stage == MobileCaptureStageDto.SAVED) {
-            // Delay publishing SAVED until refreshHistory() completes so observers see the saved row.
-            // Clearing fileName immediately keeps activeCameraCaptureIdentity() null.
-            historyOwner.savedCaptureWaitingForHistory()
-            update(
-                lifecycle = presentation.lifecycle,
-                writerStatus = null,
-                fileName = null,
-                notificationCount = 0UL,
-                deviceName = null,
-                note = null,
-                error = error,
-                sessionArtifacts = nextArtifacts,
-            )
-        } else {
-            update(
-                lifecycle = nextLifecycle,
-                writerStatus = null,
-                fileName = null,
-                notificationCount = 0UL,
-                deviceName = null,
-                note = null,
-                error = error,
-                sessionArtifacts = nextArtifacts,
-            )
-        }
-        refreshHistory()
+        val decision = historyOwner.beginAfterCapture(nextLifecycle.attempt?.stage)
+        update(
+            lifecycle = if (decision.deferSavedLifecycle) presentation.lifecycle else nextLifecycle,
+            writerStatus = null,
+            fileName = null,
+            notificationCount = 0UL,
+            deviceName = null,
+            note = null,
+            error = error,
+            sessionArtifacts = nextArtifacts,
+        )
+        scheduleHistory(decision)
         active.finishWaiters.toList().forEach { it() }
         active.finishWaiters.clear()
     }
@@ -678,6 +668,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
                     io.shutdown()
                     closeBarrierQueued = false
                     closeComplete = true
+                    historyOwner.close()
                     val callbacks = closeWaiters.toList()
                     closeWaiters.clear()
                     callbacks.forEach { callback ->
