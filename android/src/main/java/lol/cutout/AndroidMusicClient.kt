@@ -47,8 +47,9 @@ import uniffi.cutout_mobile_ffi.MobileRideMapMusicWritePollDto
 import uniffi.cutout_mobile_ffi.MobileSoundCloudCommand
 import uniffi.cutout_mobile_ffi.MobileSoundCloudCommandAdmission
 import uniffi.cutout_mobile_ffi.androidMediaPlaybackState
+import uniffi.cutout_mobile_ffi.musicHistoryPolicyStorageKey
 import uniffi.cutout_mobile_ffi.musicObservationGapSnapshot
-import uniffi.cutout_mobile_ffi.musicProviderFromStorage
+import uniffi.cutout_mobile_ffi.musicPreferencesFromStorage
 import uniffi.cutout_mobile_ffi.musicProviderProfile
 import java.io.Closeable
 import java.io.ByteArrayOutputStream
@@ -135,8 +136,21 @@ class AndroidMusicClient(
     private var soundCloudSnapshot: (() -> MobileMusicSnapshotDto)? = null
     private var soundCloudError: (() -> String?)? = null
     private var monitorGeneration: MobileMusicMonitorId? = null
-    private var selectedProvider = musicProviderFromStorage(preferences.getString(PROVIDER_KEY, null))
-    private var defaultHistoryPolicy = historyPolicyFromStorage(preferences.getString(HISTORY_POLICY_KEY, null))
+    private val initialPreferences = musicPreferencesFromStorage(
+        preferences.getString(PROVIDER_KEY, null),
+        preferences.getString(HISTORY_POLICY_KEY, null),
+    ).also { decoded ->
+        val migratedProvider = decoded.migratedProviderKey
+        val migratedPolicy = decoded.migratedHistoryPolicyKey
+        if (migratedProvider != null || migratedPolicy != null) {
+            preferences.edit().apply {
+                if (migratedProvider != null) putString(PROVIDER_KEY, migratedProvider)
+                if (migratedPolicy != null) putString(HISTORY_POLICY_KEY, migratedPolicy)
+            }.apply()
+        }
+    }
+    private var selectedProvider = initialPreferences.provider
+    private var defaultHistoryPolicy = initialPreferences.historyPolicy
     private var spotifyHistoryReadbackRevision = 0L
     @Volatile var latestPresentation = AndroidMusicPresentation(
         selectedProvider = selectedProvider,
@@ -327,7 +341,7 @@ class AndroidMusicClient(
             }
             val previous = defaultHistoryPolicy
             defaultHistoryPolicy = policy
-            preferences.edit().putString(HISTORY_POLICY_KEY, historyPolicyStorageKey(policy)).apply()
+            preferences.edit().putString(HISTORY_POLICY_KEY, musicHistoryPolicyStorageKey(policy)).apply()
             rides.setFutureRideMusicHistoryPolicy(policy)
             rides.withCore({ core ->
                 val snapshot = core.currentSnapshot(SystemClock.elapsedRealtime().toULong())
@@ -350,7 +364,7 @@ class AndroidMusicClient(
                             completed(Result.success(Unit))
                         }.onFailure { error ->
                             defaultHistoryPolicy = previous
-                            preferences.edit().putString(HISTORY_POLICY_KEY, historyPolicyStorageKey(previous)).apply()
+                            preferences.edit().putString(HISTORY_POLICY_KEY, musicHistoryPolicyStorageKey(previous)).apply()
                             rides.setFutureRideMusicHistoryPolicy(previous)
                             publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
                             completed(Result.failure(error))
@@ -358,7 +372,7 @@ class AndroidMusicClient(
                     }
                 }.onFailure { error ->
                     defaultHistoryPolicy = previous
-                    preferences.edit().putString(HISTORY_POLICY_KEY, historyPolicyStorageKey(previous)).apply()
+                    preferences.edit().putString(HISTORY_POLICY_KEY, musicHistoryPolicyStorageKey(previous)).apply()
                     rides.setFutureRideMusicHistoryPolicy(previous)
                     publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
                     completed(Result.failure(error))
@@ -1195,18 +1209,6 @@ class AndroidMusicClient(
         monitorGeneration = null
         lifecycle.cancelMonitor()
     }
-}
-
-private fun historyPolicyFromStorage(value: String?): MobileMusicHistoryPolicyDto = when (value) {
-    "opaque_item" -> MobileMusicHistoryPolicyDto.OPAQUE_ITEM
-    "human_readable" -> MobileMusicHistoryPolicyDto.HUMAN_READABLE
-    else -> MobileMusicHistoryPolicyDto.DISABLED
-}
-
-private fun historyPolicyStorageKey(policy: MobileMusicHistoryPolicyDto): String = when (policy) {
-    MobileMusicHistoryPolicyDto.DISABLED -> "disabled"
-    MobileMusicHistoryPolicyDto.OPAQUE_ITEM -> "opaque_item"
-    MobileMusicHistoryPolicyDto.HUMAN_READABLE -> "human_readable"
 }
 
 /** Manifest registration is owned by the app integration; this service never reads notification text. */

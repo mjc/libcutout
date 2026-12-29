@@ -26,9 +26,10 @@ use cutout_music::{
 
 use crate::{
     CoreMusicCapabilities, CoreMusicCommand, CoreMusicItem, CoreMusicPlaybackState,
-    CoreMusicSnapshot, MobileMusicCapabilitiesDto, MobileMusicCommandDto, MobileMusicItemDto,
-    MobileMusicPlaybackStateDto, MobileMusicProviderDto, MobileMusicRideEventKindDto,
-    MobileMusicSnapshotDto, MobileRideMapCoreErrorDto,
+    CoreMusicSnapshot, MobileMusicCapabilitiesDto, MobileMusicCommandDto,
+    MobileMusicHistoryPolicyDto, MobileMusicItemDto, MobileMusicPlaybackStateDto,
+    MobileMusicProviderDto, MobileMusicRideEventKindDto, MobileMusicSnapshotDto,
+    MobileRideMapCoreErrorDto,
 };
 
 /// Platform interface selected by the Rust provider contract.
@@ -81,6 +82,64 @@ pub fn music_provider_profile(provider: MobileMusicProviderDto) -> MobileMusicPr
 #[allow(clippy::needless_pass_by_value)] // UniFFI owns strings at this boundary.
 pub fn music_provider_from_storage(value: Option<String>) -> MobileMusicProviderDto {
     application::provider_from_storage(value.as_deref()).into()
+}
+
+/// Stable storage key for a ride listening-history retention policy.
+#[uniffi::export]
+#[must_use]
+pub fn music_history_policy_storage_key(policy: MobileMusicHistoryPolicyDto) -> String {
+    match policy {
+        MobileMusicHistoryPolicyDto::Disabled => "disabled",
+        MobileMusicHistoryPolicyDto::OpaqueItem => "opaque_item",
+        MobileMusicHistoryPolicyDto::HumanReadable => "human_readable",
+    }
+    .to_owned()
+}
+
+/// Restores the durable ride listening-history policy, preserving the disabled default.
+///
+/// Unknown, empty, or malformed values never enable history tracking.
+#[uniffi::export]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // UniFFI owns strings at this boundary.
+pub fn music_history_policy_from_storage(value: Option<String>) -> MobileMusicHistoryPolicyDto {
+    match value.as_deref() {
+        Some("opaque_item") => MobileMusicHistoryPolicyDto::OpaqueItem,
+        Some("human_readable") => MobileMusicHistoryPolicyDto::HumanReadable,
+        _ => MobileMusicHistoryPolicyDto::Disabled,
+    }
+}
+
+/// Decoded music preferences and optional non-destructive migration keys.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicStoredPreferences {
+    /// Selected provider, defaulting to Apple Music when unset or unrecognized.
+    pub provider: MobileMusicProviderDto,
+    /// Future-ride listening-history retention policy, defaulting to Disabled.
+    pub history_policy: MobileMusicHistoryPolicyDto,
+    /// Replacement provider storage key to persist only when Rust requests a migration.
+    pub migrated_provider_key: Option<String>,
+    /// Replacement history-policy storage key to persist only when Rust requests a migration.
+    pub migrated_history_policy_key: Option<String>,
+}
+
+/// Decodes durable music provider and history-policy preferences with safe defaults.
+///
+/// Unset and unrecognized values fall back to Apple Music and Disabled without
+/// requesting a destructive overwrite of stored data.
+#[uniffi::export]
+#[must_use]
+#[allow(clippy::needless_pass_by_value)] // UniFFI owns strings at this boundary.
+pub fn music_preferences_from_storage(
+    provider: Option<String>,
+    history_policy: Option<String>,
+) -> MobileMusicStoredPreferences {
+    MobileMusicStoredPreferences {
+        provider: music_provider_from_storage(provider),
+        history_policy: music_history_policy_from_storage(history_policy),
+        migrated_provider_key: None,
+        migrated_history_policy_key: None,
+    }
 }
 
 /// Projects the supported local `SoundCloud` snapshot with no invented observations.
@@ -1955,5 +2014,66 @@ mod tests {
             MobileMusicPlaybackStateDto::Paused,
             true
         ));
+    }
+
+    #[test]
+    fn music_preference_storage_preserves_defaults_and_unknown_values() {
+        use crate::{MobileMusicHistoryPolicyDto, MobileMusicProviderDto};
+
+        let unset = super::music_preferences_from_storage(None, None);
+        assert_eq!(unset.provider, MobileMusicProviderDto::AppleMusic);
+        assert_eq!(unset.history_policy, MobileMusicHistoryPolicyDto::Disabled);
+        assert_eq!(unset.migrated_provider_key, None);
+        assert_eq!(unset.migrated_history_policy_key, None);
+
+        for provider in [
+            MobileMusicProviderDto::AppleMusic,
+            MobileMusicProviderDto::Spotify,
+            MobileMusicProviderDto::SoundCloud,
+        ] {
+            let key = super::music_provider_profile(provider).storage_key;
+            assert_eq!(super::music_provider_from_storage(Some(key)), provider);
+        }
+
+        for policy in [
+            MobileMusicHistoryPolicyDto::Disabled,
+            MobileMusicHistoryPolicyDto::OpaqueItem,
+            MobileMusicHistoryPolicyDto::HumanReadable,
+        ] {
+            let key = super::music_history_policy_storage_key(policy);
+            assert_eq!(
+                super::music_history_policy_from_storage(Some(key.clone())),
+                policy
+            );
+            let decoded =
+                super::music_preferences_from_storage(Some("spotify".to_owned()), Some(key));
+            assert_eq!(decoded.provider, MobileMusicProviderDto::Spotify);
+            assert_eq!(decoded.history_policy, policy);
+            assert_eq!(decoded.migrated_provider_key, None);
+            assert_eq!(decoded.migrated_history_policy_key, None);
+        }
+
+        for unknown in [
+            "",
+            " ",
+            "SPOTIFY",
+            "opaque-item",
+            "human-readable",
+            "HUMAN_READABLE",
+            "deleted",
+            "future_value",
+        ] {
+            let decoded = super::music_preferences_from_storage(
+                Some(unknown.to_owned()),
+                Some(unknown.to_owned()),
+            );
+            assert_eq!(decoded.provider, MobileMusicProviderDto::AppleMusic);
+            assert_eq!(
+                decoded.history_policy,
+                MobileMusicHistoryPolicyDto::Disabled
+            );
+            assert_eq!(decoded.migrated_provider_key, None);
+            assert_eq!(decoded.migrated_history_policy_key, None);
+        }
     }
 }

@@ -653,6 +653,34 @@ final class MusicIntegrationTests: XCTestCase {
         for policy in MobileMusicHistoryPolicyDto.allCases {
             store.set(policy)
             XCTAssertEqual(store.policy, policy)
+            let key = musicHistoryPolicyStorageKey(policy: policy)
+            XCTAssertEqual(musicHistoryPolicyFromStorage(value: key), policy)
+        }
+    }
+
+    func testMusicPreferencesPreserveUnknownStoredValuesWithoutEnablingHistory() throws {
+        let suiteName = "MusicPreferencesMigrationTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let providerKey = "io.cutout.music.provider.selected"
+        let historyKey = "io.cutout.music.history-policy.default"
+        let providerStore = MusicProviderSelectionStore(defaults: defaults)
+        let historyStore = MusicHistoryPolicyStore(defaults: defaults)
+
+        let unset = musicPreferencesFromStorage(provider: nil, historyPolicy: nil)
+        XCTAssertEqual(unset.provider, .appleMusic)
+        XCTAssertEqual(unset.historyPolicy, .disabled)
+        XCTAssertNil(unset.migratedProviderKey)
+        XCTAssertNil(unset.migratedHistoryPolicyKey)
+
+        for raw in ["", "opaque-item", "human-readable", "HUMAN_READABLE", "deleted", "future_value"] {
+            defaults.set(raw, forKey: providerKey)
+            defaults.set(raw, forKey: historyKey)
+            XCTAssertEqual(providerStore.provider, .appleMusic)
+            XCTAssertEqual(historyStore.policy, .disabled)
+            XCTAssertEqual(defaults.string(forKey: providerKey), raw)
+            XCTAssertEqual(defaults.string(forKey: historyKey), raw)
         }
     }
 

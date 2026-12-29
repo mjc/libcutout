@@ -1,5 +1,6 @@
 package lol.cutout.local
 
+import android.content.Context
 import android.view.View
 import lol.cutout.AndroidMusicClient
 import lol.cutout.AndroidMusicPresentation
@@ -8,6 +9,7 @@ import lol.cutout.MusicCompactPlayer
 import lol.cutout.ffitest.MusicCompactPlayerTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,11 +17,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.cutout_mobile_ffi.MobileMusicCapabilitiesDto
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
 import uniffi.cutout_mobile_ffi.MobileMusicItemDto
 import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderLifecycle
 import uniffi.cutout_mobile_ffi.MobileMusicSnapshotDto
+import uniffi.cutout_mobile_ffi.musicHistoryPolicyFromStorage
+import uniffi.cutout_mobile_ffi.musicHistoryPolicyStorageKey
+import uniffi.cutout_mobile_ffi.musicPreferencesFromStorage
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
@@ -55,6 +61,48 @@ class LocalMusicCompactPlayerTest : MusicCompactPlayerTest() {
             assertEquals(1, openedNowPlaying)
         } finally {
             client.close()
+        }
+    }
+
+    @Test
+    fun musicPreferencesDefaultAndPreserveUnknownStoredValuesWithoutEnablingHistory() {
+        val unset = musicPreferencesFromStorage(null, null)
+        assertEquals(MobileMusicProviderDto.APPLE_MUSIC, unset.provider)
+        assertEquals(MobileMusicHistoryPolicyDto.DISABLED, unset.historyPolicy)
+        assertNull(unset.migratedProviderKey)
+        assertNull(unset.migratedHistoryPolicyKey)
+
+        for (policy in MobileMusicHistoryPolicyDto.entries) {
+            val key = musicHistoryPolicyStorageKey(policy)
+            assertEquals(policy, musicHistoryPolicyFromStorage(key))
+        }
+
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<CutoutApplication>()
+        val preferences = context.getSharedPreferences("music_provider_preferences", Context.MODE_PRIVATE)
+        val previousProvider = preferences.getString("selected_provider", null)
+        val previousPolicy = preferences.getString("music_history_policy_default", null)
+        val lifecycle = MobileMusicProviderLifecycle()
+        try {
+            preferences.edit()
+                .putString("selected_provider", "future_provider")
+                .putString("music_history_policy_default", "opaque-item")
+                .commit()
+            val client = AndroidMusicClient(context, lifecycle, context.rides)
+            try {
+                assertEquals(MobileMusicProviderDto.APPLE_MUSIC, client.latestPresentation.selectedProvider)
+                assertEquals(MobileMusicHistoryPolicyDto.DISABLED, client.historyPolicyForNewRide())
+                assertEquals("future_provider", preferences.getString("selected_provider", null))
+                assertEquals("opaque-item", preferences.getString("music_history_policy_default", null))
+            } finally {
+                client.close()
+            }
+        } finally {
+            preferences.edit().apply {
+                if (previousProvider == null) remove("selected_provider")
+                else putString("selected_provider", previousProvider)
+                if (previousPolicy == null) remove("music_history_policy_default")
+                else putString("music_history_policy_default", previousPolicy)
+            }.commit()
         }
     }
 }

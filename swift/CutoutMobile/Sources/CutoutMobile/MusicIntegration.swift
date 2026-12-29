@@ -423,7 +423,14 @@ public struct MusicProviderSelectionStore {
     }
 
     public var provider: MobileMusicProviderDto {
-        musicProviderFromStorage(value: defaults.string(forKey: Self.key))
+        let decision = musicPreferencesFromStorage(
+            provider: defaults.string(forKey: Self.key),
+            historyPolicy: nil
+        )
+        if let migrated = decision.migratedProviderKey {
+            defaults.set(migrated, forKey: Self.key)
+        }
+        return decision.provider
     }
 
     public func set(_ provider: MobileMusicProviderDto) {
@@ -807,23 +814,18 @@ public struct MusicHistoryPolicyStore {
     }
 
     public var policy: MobileMusicHistoryPolicyDto {
-        switch defaults.string(forKey: Self.key) {
-        case "opaque_item": .opaqueItem
-        case "human_readable": .humanReadable
-        default: .disabled
+        let decision = musicPreferencesFromStorage(
+            provider: nil,
+            historyPolicy: defaults.string(forKey: Self.key)
+        )
+        if let migrated = decision.migratedHistoryPolicyKey {
+            defaults.set(migrated, forKey: Self.key)
         }
+        return decision.historyPolicy
     }
 
     public func set(_ policy: MobileMusicHistoryPolicyDto) {
-        defaults.set(Self.storageValue(for: policy), forKey: Self.key)
-    }
-
-    private static func storageValue(for policy: MobileMusicHistoryPolicyDto) -> String {
-        switch policy {
-        case .disabled: "disabled"
-        case .opaqueItem: "opaque_item"
-        case .humanReadable: "human_readable"
-        }
+        defaults.set(musicHistoryPolicyStorageKey(policy: policy), forKey: Self.key)
     }
 }
 
