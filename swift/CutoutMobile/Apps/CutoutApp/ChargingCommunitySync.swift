@@ -631,7 +631,7 @@ final class ChargingCommunitySync {
             return .notStarted
         }
         status = .syncing
-        await refreshPersistedLastUpdated()
+        await refreshPersistedLastUpdated(generation: generation)
         guard !Task.isCancelled else { return .notStarted }
         let credential: ChargingCommunityCredential
         do {
@@ -676,64 +676,61 @@ final class ChargingCommunitySync {
             return status(for: error, generation: generation)
         }
 
-        while !Task.isCancelled {
-            let step: MobileChargingSyncStep
-            do {
-                step = try await synchronizeWithPolicy(token: credential.token, generation: generation)
-            } catch {
-                return status(for: error, generation: generation)
+        do {
+            let result = try await driveSync(generation: generation) {
+                try await self.synchronize(credential.token)
             }
             guard owner.isSyncCurrent(generation: generation) else { return .notStarted }
-            if step.action == .nextRound { continue }
-            if case .finished(result: .authenticationRequired) = step.action {
+            if result == .authenticationRequired {
                 await refreshUnauthenticatedDirectory(generation: generation)
             }
-            if case .finished(result: .synced) = step.action {
-                lastUpdated = Date()
+            if result == .synced { lastUpdated = Date() }
+            if result == .synced || downloaded > 0 {
+                await refreshPersistedLastUpdated(generation: generation)
             }
-            if step.action == .finished(result: .synced) || step.state.downloaded > 0 {
-                await refreshPersistedLastUpdated()
-            }
-            return status(for: step.action)
+            return status(for: result)
+        } catch {
+            return status(for: error, generation: generation)
         }
-        return .notStarted
     }
 
     private func refreshUnauthenticatedDirectory(generation: UInt64) async {
         guard let refreshDirectory else { return }
-        while !Task.isCancelled {
-            do {
-                let summary = try await refreshDirectory()
-                try Task.checkCancellation()
-                guard let step = owner.observeSyncSummary(generation: generation, summary: summary) else {
-                    return
-                }
-                if summary.downloaded > 0 || step.action != .nextRound {
-                    await refreshPersistedLastUpdated()
-                }
-                if case .retry(afterSeconds: let delay) = step.action {
-                    do { try await sleep(.seconds(Int64(delay))) } catch { return }
-                    continue
-                }
-                guard step.action == .nextRound else { return }
-            } catch {
-                guard !(error is CancellationError) else { return }
-                let failure = (error as? MobileChargingError) ?? .StorageFailure
-                guard let step = owner.observeSyncError(generation: generation, error: failure) else {
-                    return
-                }
-                guard case .retry(afterSeconds: let delay) = step.action else { return }
-                do { try await sleep(.seconds(Int64(delay))) } catch { return }
-            }
-        }
+        _ = try? await driveSync(generation: generation, request: refreshDirectory)
+        await refreshPersistedLastUpdated(generation: generation)
     }
 
-    private func refreshPersistedLastUpdated() async {
-        guard let readLastUpdated else { return }
+    /// Both public and authenticated requests follow the same Rust continuation.
+    private func driveSync(generation: UInt64, request: RefreshDirectory) async throws -> MobileChargingSyncResult {
+        while owner.isSyncCurrent(generation: generation) {
+            try Task.checkCancellation()
+            let step: MobileChargingSyncStep?
+            do {
+                let summary = try await request()
+                try Task.checkCancellation()
+                step = owner.observeSyncSummary(generation: generation, summary: summary)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let failure = (error as? MobileChargingError) ?? .StorageFailure
+                step = owner.observeSyncError(generation: generation, error: failure)
+            }
+            guard let step else { throw CancellationError() }
+            switch step.action {
+            case .nextRound: continue
+            case .retry(let delay): try await sleep(.seconds(Int64(delay)))
+            case .finished(let result): return result
+            }
+        }
+        throw CancellationError()
+    }
+
+    private func refreshPersistedLastUpdated(generation: UInt64) async {
+        guard owner.isSyncCurrent(generation: generation), !Task.isCancelled, let readLastUpdated else { return }
         do {
             let timestamp = try await readLastUpdated()
             try Task.checkCancellation()
-            guard let timestamp else { return }
+            guard owner.isSyncCurrent(generation: generation), let timestamp else { return }
             lastUpdated = Date(timeIntervalSince1970: Double(timestamp) / 1_000)
         } catch {
             // Keep the last known cache date when the local database cannot be read.
@@ -748,33 +745,6 @@ final class ChargingCommunitySync {
         return credential
     }
 
-    private func synchronizeWithPolicy(token: String, generation: UInt64) async throws -> MobileChargingSyncStep {
-        while true {
-            try Task.checkCancellation()
-            do {
-                let summary = try await synchronize(token)
-                try Task.checkCancellation()
-                guard let step = owner.observeSyncSummary(generation: generation, summary: summary) else {
-                    throw MobileChargingError.Unavailable
-                }
-                if case .retry(afterSeconds: let delay) = step.action {
-                    try await sleep(.seconds(Int64(delay)))
-                    continue
-                }
-                return step
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                let failure = (error as? MobileChargingError) ?? .StorageFailure
-                guard let step = owner.observeSyncError(generation: generation, error: failure) else {
-                    throw MobileChargingError.Unavailable
-                }
-                guard case .retry(afterSeconds: let delay) = step.action else { return step }
-                try await sleep(.seconds(Int64(delay)))
-            }
-        }
-    }
-
     private func credentialState(
         _ record: ChargingCredentialRecord?
     ) -> MobileChargingSyncCredentialState {
@@ -784,13 +754,6 @@ final class ChargingCommunitySync {
         case .deletionPending: .deletionPending
         case .deleted: .deleted
         case nil: .missing
-        }
-    }
-
-    private func status(for action: MobileChargingSyncAction) -> ChargingCommunitySyncStatus {
-        switch action {
-        case .finished(let result): status(for: result)
-        case .nextRound, .retry(_): .pending
         }
     }
 
