@@ -4939,6 +4939,159 @@ impl RideDatabase {
         self.request(move |reply| Command::ImportLegacyShareRoutePrivacyRadiusM { radius_m, reply })
     }
 
+    /// Loads the raw persisted music provider storage key (`"apple_music"`, `"spotify"`,
+    /// `"soundcloud"`, or a preserved legacy value).
+    ///
+    /// Returns `None` when uninitialized or when the provider was explicitly cleared to `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the preference cannot be queried or the stored row is invalid.
+    pub fn music_selected_provider(&self) -> Result<Option<String>, StorageError> {
+        self.request(|reply| Command::MusicSelectedProvider { reply })
+    }
+
+    /// Persists the raw music provider storage key and marks the preference initialized.
+    ///
+    /// Saving `None` records an explicit cleared choice so subsequent legacy imports do not
+    /// overwrite it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::InvalidStoredValue`] if `provider` exceeds the storage byte bound,
+    /// or another [`StorageError`] when the worker cannot commit the preference.
+    pub fn save_music_selected_provider(
+        &self,
+        provider: Option<String>,
+    ) -> Result<Option<String>, StorageError> {
+        validate_music_provider_key(provider.as_deref())?;
+        self.request(move |reply| Command::SaveMusicSelectedProvider { provider, reply })
+    }
+
+    /// Performs a one-time legacy migration of the raw music provider storage key.
+    ///
+    /// Writes only when `music_selected_provider_initialized` is `0`; never overwrites an
+    /// already-initialized choice (including an explicitly saved `None`). Returns the
+    /// authoritative stored value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::InvalidStoredValue`] if `provider` exceeds the storage byte bound,
+    /// or another [`StorageError`] when the worker cannot query or commit the preference.
+    pub fn import_legacy_music_selected_provider(
+        &self,
+        provider: Option<String>,
+    ) -> Result<Option<String>, StorageError> {
+        validate_music_provider_key(provider.as_deref())?;
+        self.request(move |reply| Command::ImportLegacyMusicSelectedProvider { provider, reply })
+    }
+
+    /// Loads the durable music-monitoring preference, returning `None` when unset.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the preference cannot be queried or decoded.
+    pub fn music_monitoring_enabled(&self) -> Result<Option<bool>, StorageError> {
+        self.request(|reply| Command::MusicMonitoringEnabled { reply })
+    }
+
+    /// Persists whether music monitoring is enabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot commit the preference.
+    pub fn save_music_monitoring_enabled(&self, enabled: bool) -> Result<bool, StorageError> {
+        self.request(move |reply| Command::SaveMusicMonitoringEnabled { enabled, reply })
+    }
+
+    /// Performs a one-time legacy migration of the music-monitoring preference.
+    ///
+    /// Writes only when no value has been persisted yet; returns the authoritative stored value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot query or commit the preference.
+    pub fn import_legacy_music_monitoring_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<bool, StorageError> {
+        self.request(move |reply| Command::ImportLegacyMusicMonitoringEnabled { enabled, reply })
+    }
+
+    /// Loads the durable Spotify monitoring opt-out preference, returning `None` when unset.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the preference cannot be queried or decoded.
+    pub fn spotify_monitoring_opt_out(&self) -> Result<Option<bool>, StorageError> {
+        self.request(|reply| Command::SpotifyMonitoringOptOut { reply })
+    }
+
+    /// Persists whether Spotify monitoring is opted out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot commit the preference.
+    pub fn save_spotify_monitoring_opt_out(&self, opted_out: bool) -> Result<bool, StorageError> {
+        self.request(move |reply| Command::SaveSpotifyMonitoringOptOut { opted_out, reply })
+    }
+
+    /// Performs a one-time legacy migration of the Spotify monitoring opt-out preference.
+    ///
+    /// Writes only when no value has been persisted yet; returns the authoritative stored value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the worker cannot query or commit the preference.
+    pub fn import_legacy_spotify_monitoring_opt_out(
+        &self,
+        opted_out: bool,
+    ) -> Result<bool, StorageError> {
+        self.request(move |reply| Command::ImportLegacySpotifyMonitoringOptOut { opted_out, reply })
+    }
+
+    /// Loads the opaque RGB lighting accessory store bytes, returning `None` when no row exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the store cannot be queried.
+    pub fn rgb_lighting_accessory_store_bytes(&self) -> Result<Option<Vec<u8>>, StorageError> {
+        self.request(|reply| Command::RgbLightingAccessoryStoreBytes { reply })
+    }
+
+    /// Replaces the durable RGB lighting accessory store bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::InvalidStoredValue`] if `bytes` exceeds the storage byte bound, or
+    /// another [`StorageError`] when the worker cannot commit the store.
+    pub fn save_rgb_lighting_accessory_store_bytes(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<(), StorageError> {
+        validate_rgb_lighting_store_bytes(&bytes)?;
+        self.request(move |reply| Command::SaveRgbLightingAccessoryStoreBytes { bytes, reply })
+    }
+
+    /// Performs a one-time legacy migration of the RGB lighting accessory store bytes.
+    ///
+    /// Writes only when no row exists in `lighting_accessory_store` yet (even if an existing row
+    /// stores empty bytes). Returns the authoritative stored bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::InvalidStoredValue`] if `bytes` exceeds the storage byte bound, or
+    /// another [`StorageError`] when the worker cannot query or commit the store.
+    pub fn import_legacy_rgb_lighting_accessory_store_bytes(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        validate_rgb_lighting_store_bytes(&bytes)?;
+        self.request(
+            move |reply| Command::ImportLegacyRgbLightingAccessoryStoreBytes { bytes, reply },
+        )
+    }
+
     /// Stores opaque Rust-owned ride-session marker bytes.
     ///
     /// # Errors
@@ -6965,6 +7118,50 @@ enum Command {
     ImportLegacyShareRoutePrivacyRadiusM {
         radius_m: u32,
         reply: Reply<u32>,
+    },
+    MusicSelectedProvider {
+        reply: Reply<Option<String>>,
+    },
+    SaveMusicSelectedProvider {
+        provider: Option<String>,
+        reply: Reply<Option<String>>,
+    },
+    ImportLegacyMusicSelectedProvider {
+        provider: Option<String>,
+        reply: Reply<Option<String>>,
+    },
+    MusicMonitoringEnabled {
+        reply: Reply<Option<bool>>,
+    },
+    SaveMusicMonitoringEnabled {
+        enabled: bool,
+        reply: Reply<bool>,
+    },
+    ImportLegacyMusicMonitoringEnabled {
+        enabled: bool,
+        reply: Reply<bool>,
+    },
+    SpotifyMonitoringOptOut {
+        reply: Reply<Option<bool>>,
+    },
+    SaveSpotifyMonitoringOptOut {
+        opted_out: bool,
+        reply: Reply<bool>,
+    },
+    ImportLegacySpotifyMonitoringOptOut {
+        opted_out: bool,
+        reply: Reply<bool>,
+    },
+    RgbLightingAccessoryStoreBytes {
+        reply: Reply<Option<Vec<u8>>>,
+    },
+    SaveRgbLightingAccessoryStoreBytes {
+        bytes: Vec<u8>,
+        reply: Reply<()>,
+    },
+    ImportLegacyRgbLightingAccessoryStoreBytes {
+        bytes: Vec<u8>,
+        reply: Reply<Option<Vec<u8>>>,
     },
     SaveRideSessionMarker {
         marker: Vec<u8>,
@@ -10687,6 +10884,31 @@ fn normalize_share_route_privacy_radius_m(radius_m: u32) -> u32 {
     }
 }
 
+const MAX_MUSIC_PROVIDER_KEY_BYTES: usize = 256;
+const MAX_RGB_LIGHTING_ACCESSORY_STORE_BYTES: usize = 1024 * 1024;
+
+fn validate_music_provider_key(provider: Option<&str>) -> Result<(), StorageError> {
+    if let Some(raw) = provider
+        && raw.len() > MAX_MUSIC_PROVIDER_KEY_BYTES
+    {
+        return Err(StorageError::InvalidStoredValue {
+            field: "music selected provider",
+            value: format!("{} bytes", raw.len()),
+        });
+    }
+    Ok(())
+}
+
+fn validate_rgb_lighting_store_bytes(bytes: &[u8]) -> Result<(), StorageError> {
+    if bytes.len() > MAX_RGB_LIGHTING_ACCESSORY_STORE_BYTES {
+        return Err(StorageError::InvalidStoredValue {
+            field: "rgb lighting accessory store bytes",
+            value: format!("{} bytes", bytes.len()),
+        });
+    }
+    Ok(())
+}
+
 fn ensure_app_preferences_schema(connection: &Connection) -> Result<(), StorageError> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS app_preferences (
@@ -10701,10 +10923,53 @@ fn ensure_app_preferences_schema(connection: &Connection) -> Result<(), StorageE
             share_route_privacy_radius_m INTEGER CHECK (
                 share_route_privacy_radius_m IS NULL OR share_route_privacy_radius_m > 0
             ),
+            music_selected_provider TEXT CHECK (
+                music_selected_provider IS NULL
+                OR length(CAST(music_selected_provider AS BLOB)) <= 256
+            ),
+            music_selected_provider_initialized INTEGER NOT NULL DEFAULT 0 CHECK (
+                music_selected_provider_initialized IN (0, 1)
+            ),
+            music_monitoring_enabled INTEGER CHECK (music_monitoring_enabled IN (0, 1)),
+            spotify_monitoring_opt_out INTEGER CHECK (spotify_monitoring_opt_out IN (0, 1)),
             CHECK (
                 (default_music_history_policy IS NULL AND default_music_history_policy_revision = 0)
                 OR (default_music_history_policy IS NOT NULL AND default_music_history_policy_revision >= 1)
             )
+        );",
+    )?;
+    for (column, definition) in [
+        (
+            "music_selected_provider",
+            "TEXT CHECK (music_selected_provider IS NULL OR length(CAST(music_selected_provider AS BLOB)) <= 256)",
+        ),
+        (
+            "music_selected_provider_initialized",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (music_selected_provider_initialized IN (0, 1))",
+        ),
+        (
+            "music_monitoring_enabled",
+            "INTEGER CHECK (music_monitoring_enabled IN (0, 1))",
+        ),
+        (
+            "spotify_monitoring_opt_out",
+            "INTEGER CHECK (spotify_monitoring_opt_out IN (0, 1))",
+        ),
+    ] {
+        if !migrations::table_has_column(connection, "app_preferences", column)? {
+            connection.execute_batch(&format!(
+                "ALTER TABLE app_preferences ADD COLUMN {column} {definition};"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_lighting_accessory_store_schema(connection: &Connection) -> Result<(), StorageError> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS lighting_accessory_store (
+            id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+            store_bytes BLOB NOT NULL CHECK (length(store_bytes) <= 1048576)
         );",
     )?;
     Ok(())
@@ -10924,6 +11189,242 @@ fn import_legacy_share_route_privacy_radius_m(
         params![i64::from(normalized)],
     )?;
     let authoritative = share_route_privacy_radius_m_in_tx(&transaction)?;
+    transaction.commit()?;
+    Ok(authoritative)
+}
+
+fn decode_optional_bool(
+    field: &'static str,
+    raw: Option<i64>,
+) -> Result<Option<bool>, StorageError> {
+    match raw {
+        None => Ok(None),
+        Some(0) => Ok(Some(false)),
+        Some(1) => Ok(Some(true)),
+        Some(other) => Err(StorageError::InvalidStoredValue {
+            field,
+            value: other.to_string(),
+        }),
+    }
+}
+
+fn music_selected_provider_in_tx(connection: &Connection) -> Result<Option<String>, StorageError> {
+    let row = connection
+        .query_row(
+            "SELECT music_selected_provider, music_selected_provider_initialized
+             FROM app_preferences WHERE id = 1",
+            [],
+            |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()?;
+    match row {
+        None | Some((None, 0)) => Ok(None),
+        Some((stored, 1)) => Ok(stored),
+        Some((Some(stored), 0)) => Err(StorageError::InvalidStoredValue {
+            field: "music selected provider",
+            value: stored,
+        }),
+        Some((_, raw_flag)) => Err(StorageError::InvalidStoredValue {
+            field: "music selected provider initialized",
+            value: raw_flag.to_string(),
+        }),
+    }
+}
+
+fn music_selected_provider(connection: &Connection) -> Result<Option<String>, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    music_selected_provider_in_tx(connection)
+}
+
+fn save_music_selected_provider(
+    connection: &Connection,
+    provider: Option<String>,
+) -> Result<Option<String>, StorageError> {
+    validate_music_provider_key(provider.as_deref())?;
+    ensure_app_preferences_schema(connection)?;
+    connection.execute(
+        "INSERT INTO app_preferences (id, music_selected_provider, music_selected_provider_initialized)
+         VALUES (1, ?1, 1)
+         ON CONFLICT(id) DO UPDATE SET
+             music_selected_provider = excluded.music_selected_provider,
+             music_selected_provider_initialized = 1",
+        params![provider.as_deref()],
+    )?;
+    Ok(provider)
+}
+
+fn import_legacy_music_selected_provider(
+    connection: &Connection,
+    provider: Option<&str>,
+) -> Result<Option<String>, StorageError> {
+    validate_music_provider_key(provider)?;
+    ensure_app_preferences_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO app_preferences (id, music_selected_provider, music_selected_provider_initialized)
+         VALUES (1, ?1, 1)
+         ON CONFLICT(id) DO UPDATE SET
+             music_selected_provider = excluded.music_selected_provider,
+             music_selected_provider_initialized = 1
+         WHERE app_preferences.music_selected_provider_initialized = 0",
+        params![provider],
+    )?;
+    let authoritative = music_selected_provider_in_tx(&transaction)?;
+    transaction.commit()?;
+    Ok(authoritative)
+}
+
+fn music_monitoring_enabled_in_tx(connection: &Connection) -> Result<Option<bool>, StorageError> {
+    let raw = connection
+        .query_row(
+            "SELECT music_monitoring_enabled FROM app_preferences WHERE id = 1",
+            [],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten();
+    decode_optional_bool("music monitoring enabled", raw)
+}
+
+fn music_monitoring_enabled(connection: &Connection) -> Result<Option<bool>, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    music_monitoring_enabled_in_tx(connection)
+}
+
+fn save_music_monitoring_enabled(
+    connection: &Connection,
+    enabled: bool,
+) -> Result<bool, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    connection.execute(
+        "INSERT INTO app_preferences (id, music_monitoring_enabled)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             music_monitoring_enabled = excluded.music_monitoring_enabled",
+        params![i64::from(enabled)],
+    )?;
+    Ok(enabled)
+}
+
+fn import_legacy_music_monitoring_enabled(
+    connection: &Connection,
+    enabled: bool,
+) -> Result<bool, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO app_preferences (id, music_monitoring_enabled)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             music_monitoring_enabled = excluded.music_monitoring_enabled
+         WHERE app_preferences.music_monitoring_enabled IS NULL",
+        params![i64::from(enabled)],
+    )?;
+    let authoritative = music_monitoring_enabled_in_tx(&transaction)?.unwrap_or(enabled);
+    transaction.commit()?;
+    Ok(authoritative)
+}
+
+fn spotify_monitoring_opt_out_in_tx(connection: &Connection) -> Result<Option<bool>, StorageError> {
+    let raw = connection
+        .query_row(
+            "SELECT spotify_monitoring_opt_out FROM app_preferences WHERE id = 1",
+            [],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten();
+    decode_optional_bool("spotify monitoring opt out", raw)
+}
+
+fn spotify_monitoring_opt_out(connection: &Connection) -> Result<Option<bool>, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    spotify_monitoring_opt_out_in_tx(connection)
+}
+
+fn save_spotify_monitoring_opt_out(
+    connection: &Connection,
+    opted_out: bool,
+) -> Result<bool, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    connection.execute(
+        "INSERT INTO app_preferences (id, spotify_monitoring_opt_out)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             spotify_monitoring_opt_out = excluded.spotify_monitoring_opt_out",
+        params![i64::from(opted_out)],
+    )?;
+    Ok(opted_out)
+}
+
+fn import_legacy_spotify_monitoring_opt_out(
+    connection: &Connection,
+    opted_out: bool,
+) -> Result<bool, StorageError> {
+    ensure_app_preferences_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT INTO app_preferences (id, spotify_monitoring_opt_out)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             spotify_monitoring_opt_out = excluded.spotify_monitoring_opt_out
+         WHERE app_preferences.spotify_monitoring_opt_out IS NULL",
+        params![i64::from(opted_out)],
+    )?;
+    let authoritative = spotify_monitoring_opt_out_in_tx(&transaction)?.unwrap_or(opted_out);
+    transaction.commit()?;
+    Ok(authoritative)
+}
+
+fn rgb_lighting_accessory_store_bytes_in_tx(
+    connection: &Connection,
+) -> Result<Option<Vec<u8>>, StorageError> {
+    connection
+        .query_row(
+            "SELECT store_bytes FROM lighting_accessory_store WHERE id = 1",
+            [],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+        .optional()
+        .map_err(StorageError::from)
+}
+
+fn rgb_lighting_accessory_store_bytes(
+    connection: &Connection,
+) -> Result<Option<Vec<u8>>, StorageError> {
+    ensure_lighting_accessory_store_schema(connection)?;
+    rgb_lighting_accessory_store_bytes_in_tx(connection)
+}
+
+fn save_rgb_lighting_accessory_store_bytes(
+    connection: &Connection,
+    bytes: &[u8],
+) -> Result<(), StorageError> {
+    validate_rgb_lighting_store_bytes(bytes)?;
+    ensure_lighting_accessory_store_schema(connection)?;
+    connection.execute(
+        "INSERT INTO lighting_accessory_store (id, store_bytes)
+         VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET
+             store_bytes = excluded.store_bytes",
+        params![bytes],
+    )?;
+    Ok(())
+}
+
+fn import_legacy_rgb_lighting_accessory_store_bytes(
+    connection: &Connection,
+    bytes: &[u8],
+) -> Result<Option<Vec<u8>>, StorageError> {
+    validate_rgb_lighting_store_bytes(bytes)?;
+    ensure_lighting_accessory_store_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "INSERT OR IGNORE INTO lighting_accessory_store (id, store_bytes)
+         VALUES (1, ?1)",
+        params![bytes],
+    )?;
+    let authoritative = rgb_lighting_accessory_store_bytes_in_tx(&transaction)?;
     transaction.commit()?;
     Ok(authoritative)
 }
@@ -14695,10 +15196,15 @@ mod elapsed_time_persistence_tests {
 #[cfg(test)]
 mod app_preferences_tests {
     use super::{
-        DefaultMusicHistoryPolicySnapshot, RideDatabase, SHARE_ROUTE_RADII_M, StorageError,
+        DefaultMusicHistoryPolicySnapshot, MAX_MUSIC_PROVIDER_KEY_BYTES,
+        MAX_RGB_LIGHTING_ACCESSORY_STORE_BYTES, RideDatabase, SHARE_ROUTE_RADII_M, StorageError,
         default_music_history_policy, ensure_app_preferences_schema,
-        import_legacy_share_route_privacy_radius_m, save_default_music_history_policy,
-        save_share_route_privacy_radius_m, share_route_privacy_radius_m,
+        ensure_lighting_accessory_store_schema, import_legacy_music_selected_provider,
+        import_legacy_rgb_lighting_accessory_store_bytes,
+        import_legacy_share_route_privacy_radius_m, music_monitoring_enabled,
+        music_selected_provider, save_default_music_history_policy,
+        save_rgb_lighting_accessory_store_bytes, save_share_route_privacy_radius_m,
+        share_route_privacy_radius_m, spotify_monitoring_opt_out,
     };
     use cutout_music::MusicHistoryPolicy;
     use rusqlite::Connection;
@@ -14990,6 +15496,292 @@ mod app_preferences_tests {
                 revision: u64::try_from(i64::MAX).unwrap(),
                 initialized: true,
             }
+        );
+    }
+
+    #[test]
+    fn music_and_lighting_preferences_default_save_and_reopen() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("rides.sqlite");
+
+        {
+            let database = RideDatabase::open(&path).unwrap();
+            assert_eq!(database.music_selected_provider().unwrap(), None);
+            assert_eq!(database.music_monitoring_enabled().unwrap(), None);
+            assert_eq!(database.spotify_monitoring_opt_out().unwrap(), None);
+            assert_eq!(database.rgb_lighting_accessory_store_bytes().unwrap(), None);
+
+            assert_eq!(
+                database
+                    .save_music_selected_provider(Some("spotify".to_owned()))
+                    .unwrap(),
+                Some("spotify".to_owned())
+            );
+            assert!(database.save_music_monitoring_enabled(true).unwrap());
+            assert!(database.save_spotify_monitoring_opt_out(true).unwrap());
+            database
+                .save_rgb_lighting_accessory_store_bytes(vec![0x01, 0x02, 0x03, 0xff])
+                .unwrap();
+        }
+
+        let reopened = RideDatabase::open(&path).unwrap();
+        assert_eq!(
+            reopened.music_selected_provider().unwrap(),
+            Some("spotify".to_owned())
+        );
+        assert_eq!(reopened.music_monitoring_enabled().unwrap(), Some(true));
+        assert_eq!(reopened.spotify_monitoring_opt_out().unwrap(), Some(true));
+        assert_eq!(
+            reopened.rgb_lighting_accessory_store_bytes().unwrap(),
+            Some(vec![0x01, 0x02, 0x03, 0xff])
+        );
+
+        assert_eq!(reopened.save_music_selected_provider(None).unwrap(), None);
+        assert!(!reopened.save_music_monitoring_enabled(false).unwrap());
+        assert!(!reopened.save_spotify_monitoring_opt_out(false).unwrap());
+        reopened
+            .save_rgb_lighting_accessory_store_bytes(Vec::new())
+            .unwrap();
+        drop(reopened);
+
+        let reopened_again = RideDatabase::open(&path).unwrap();
+        assert_eq!(reopened_again.music_selected_provider().unwrap(), None);
+        assert_eq!(
+            reopened_again.music_monitoring_enabled().unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            reopened_again.spotify_monitoring_opt_out().unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            reopened_again.rgb_lighting_accessory_store_bytes().unwrap(),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn music_selected_provider_distinguishes_uninitialized_from_saved_none_and_preserves_raw_keys()
+    {
+        // Legacy unknown raw key imports once and never gets overwritten.
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("provider_raw.sqlite");
+        let database = RideDatabase::open(&path).unwrap();
+
+        // Create app_preferences row via another column first so provider remains uninitialized.
+        database.save_auto_connect_enabled(false).unwrap();
+        assert_eq!(
+            database
+                .import_legacy_music_selected_provider(Some("legacy_unknown".to_owned()))
+                .unwrap(),
+            Some("legacy_unknown".to_owned())
+        );
+        assert_eq!(
+            database
+                .import_legacy_music_selected_provider(Some("spotify".to_owned()))
+                .unwrap(),
+            Some("legacy_unknown".to_owned())
+        );
+        assert_eq!(
+            database
+                .import_legacy_music_selected_provider(None)
+                .unwrap(),
+            Some("legacy_unknown".to_owned())
+        );
+
+        // Saving None explicitly marks initialized and blocks subsequent legacy imports.
+        assert_eq!(database.save_music_selected_provider(None).unwrap(), None);
+        assert_eq!(
+            database
+                .import_legacy_music_selected_provider(Some("soundcloud".to_owned()))
+                .unwrap(),
+            None
+        );
+
+        // Oversized keys are rejected without modifying the stored choice.
+        let oversized = "x".repeat(MAX_MUSIC_PROVIDER_KEY_BYTES + 1);
+        assert!(matches!(
+            database.save_music_selected_provider(Some(oversized.clone())),
+            Err(StorageError::InvalidStoredValue {
+                field: "music selected provider",
+                ..
+            })
+        ));
+        assert!(matches!(
+            database.import_legacy_music_selected_provider(Some(oversized)),
+            Err(StorageError::InvalidStoredValue {
+                field: "music selected provider",
+                ..
+            })
+        ));
+
+        // Empty string raw key is preserved safely for downstream Rust decoding.
+        assert_eq!(
+            database
+                .save_music_selected_provider(Some(String::new()))
+                .unwrap(),
+            Some(String::new())
+        );
+        assert_eq!(
+            database.music_selected_provider().unwrap(),
+            Some(String::new())
+        );
+
+        // Importing None on a fresh database marks initialized so later imports do not overwrite.
+        let fresh_connection = Connection::open_in_memory().unwrap();
+        assert_eq!(
+            import_legacy_music_selected_provider(&fresh_connection, None).unwrap(),
+            None
+        );
+        assert_eq!(
+            import_legacy_music_selected_provider(&fresh_connection, Some("spotify")).unwrap(),
+            None
+        );
+        assert_eq!(music_selected_provider(&fresh_connection).unwrap(), None);
+    }
+
+    #[test]
+    fn music_monitoring_and_spotify_opt_out_import_once_without_overwriting() {
+        let directory = tempdir().unwrap();
+        let database = RideDatabase::open(&directory.path().join("monitoring.sqlite")).unwrap();
+
+        assert!(
+            !database
+                .import_legacy_music_monitoring_enabled(false)
+                .unwrap()
+        );
+        assert!(
+            !database
+                .import_legacy_music_monitoring_enabled(true)
+                .unwrap()
+        );
+        assert_eq!(database.music_monitoring_enabled().unwrap(), Some(false));
+        assert!(database.save_music_monitoring_enabled(true).unwrap());
+        assert!(
+            database
+                .import_legacy_music_monitoring_enabled(false)
+                .unwrap()
+        );
+
+        assert!(
+            !database
+                .import_legacy_spotify_monitoring_opt_out(false)
+                .unwrap()
+        );
+        assert!(
+            !database
+                .import_legacy_spotify_monitoring_opt_out(true)
+                .unwrap()
+        );
+        assert_eq!(database.spotify_monitoring_opt_out().unwrap(), Some(false));
+        assert!(database.save_spotify_monitoring_opt_out(true).unwrap());
+        assert!(
+            database
+                .import_legacy_spotify_monitoring_opt_out(false)
+                .unwrap()
+        );
+
+        let connection = Connection::open_in_memory().unwrap();
+        ensure_app_preferences_schema(&connection).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA ignore_check_constraints = ON;
+                 INSERT INTO app_preferences (id, music_selected_provider, music_selected_provider_initialized, music_monitoring_enabled, spotify_monitoring_opt_out)
+                 VALUES (1, 'spotify', 0, 2, 3);",
+            )
+            .unwrap();
+        assert!(matches!(
+            music_selected_provider(&connection),
+            Err(StorageError::InvalidStoredValue {
+                field: "music selected provider",
+                value,
+            }) if value == "spotify"
+        ));
+        assert!(matches!(
+            music_monitoring_enabled(&connection),
+            Err(StorageError::InvalidStoredValue {
+                field: "music monitoring enabled",
+                value,
+            }) if value == "2"
+        ));
+        assert!(matches!(
+            spotify_monitoring_opt_out(&connection),
+            Err(StorageError::InvalidStoredValue {
+                field: "spotify monitoring opt out",
+                value,
+            }) if value == "3"
+        ));
+    }
+
+    #[test]
+    fn rgb_lighting_accessory_store_imports_once_and_enforces_size_limit() {
+        let directory = tempdir().unwrap();
+        let database = RideDatabase::open(&directory.path().join("lighting.sqlite")).unwrap();
+
+        assert_eq!(
+            database
+                .import_legacy_rgb_lighting_accessory_store_bytes(b"first".to_vec())
+                .unwrap(),
+            Some(b"first".to_vec())
+        );
+        assert_eq!(
+            database
+                .import_legacy_rgb_lighting_accessory_store_bytes(b"second".to_vec())
+                .unwrap(),
+            Some(b"first".to_vec())
+        );
+        assert_eq!(
+            database.rgb_lighting_accessory_store_bytes().unwrap(),
+            Some(b"first".to_vec())
+        );
+
+        let oversized = vec![0xaa; MAX_RGB_LIGHTING_ACCESSORY_STORE_BYTES + 1];
+        assert!(matches!(
+            database.save_rgb_lighting_accessory_store_bytes(oversized.clone()),
+            Err(StorageError::InvalidStoredValue {
+                field: "rgb lighting accessory store bytes",
+                ..
+            })
+        ));
+        assert!(matches!(
+            database.import_legacy_rgb_lighting_accessory_store_bytes(oversized),
+            Err(StorageError::InvalidStoredValue {
+                field: "rgb lighting accessory store bytes",
+                ..
+            })
+        ));
+        assert_eq!(
+            database.rgb_lighting_accessory_store_bytes().unwrap(),
+            Some(b"first".to_vec())
+        );
+
+        // An existing empty-byte row still prevents legacy import from overwriting it.
+        let empty_connection = Connection::open_in_memory().unwrap();
+        save_rgb_lighting_accessory_store_bytes(&empty_connection, &[]).unwrap();
+        assert_eq!(
+            import_legacy_rgb_lighting_accessory_store_bytes(&empty_connection, b"legacy").unwrap(),
+            Some(Vec::new())
+        );
+
+        // SQLite table constraints enforce singleton id = 1 and byte limit.
+        let connection = Connection::open_in_memory().unwrap();
+        ensure_lighting_accessory_store_schema(&connection).unwrap();
+        ensure_lighting_accessory_store_schema(&connection).unwrap();
+        assert!(
+            connection
+                .execute(
+                    "INSERT INTO lighting_accessory_store (id, store_bytes) VALUES (2, X'01')",
+                    [],
+                )
+                .is_err()
+        );
+        assert!(
+            connection
+                .execute(
+                    "INSERT INTO lighting_accessory_store (id, store_bytes) VALUES (1, ?1)",
+                    [vec![0x01; MAX_RGB_LIGHTING_ACCESSORY_STORE_BYTES + 1]],
+                )
+                .is_err()
         );
     }
 }

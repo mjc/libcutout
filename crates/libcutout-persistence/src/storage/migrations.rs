@@ -1,7 +1,7 @@
 use super::{MapPointId, SpatialRowId, StorageError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 71;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 72;
 const ARCHIVE_REPAIR_SCHEMA_VERSION: i64 = 61;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
@@ -94,6 +94,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         68 => migrate_v68_to_current(connection)?,
         69 => migrate_v69_to_current(connection)?,
         70 => migrate_v70_to_current(connection)?,
+        71 => migrate_v71_to_current(connection)?,
         CURRENT_SCHEMA_VERSION => {}
         _ => return Err(StorageError::InvalidDatabaseIdentity),
     }
@@ -114,6 +115,7 @@ fn ensure_auxiliary_schemas(connection: &mut Connection) -> Result<(), StorageEr
     super::ride_measurements::ensure_schema(connection)?;
     super::battery_estimator::ensure_schema(connection)?;
     super::ensure_app_preferences_schema(connection)?;
+    super::ensure_lighting_accessory_store_schema(connection)?;
     super::ensure_voltage_sag_tombstones_schema(connection)?;
     Ok(())
 }
@@ -541,6 +543,7 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
     super::ride_measurements::ensure_schema(connection)?;
     super::battery_estimator::ensure_schema(connection)?;
     super::ensure_app_preferences_schema(connection)?;
+    super::ensure_lighting_accessory_store_schema(connection)?;
     super::ensure_voltage_sag_tombstones_schema(connection)?;
     Ok(())
 }
@@ -2026,7 +2029,7 @@ fn finish_migration(transaction: &rusqlite::Transaction<'_>) -> Result<(), Stora
     Ok(())
 }
 
-fn table_has_column(
+pub(super) fn table_has_column(
     connection: &Connection,
     table: &str,
     column: &str,
@@ -2105,6 +2108,19 @@ pub(super) fn verify_current_schema(connection: &Connection) -> Result<(), Stora
     verify_last_recorded_point_duration_schema(connection)?;
     verify_ride_segment_schema(connection)?;
     verify_spatial_identity_schema(connection)?;
+    for column in [
+        "music_selected_provider",
+        "music_selected_provider_initialized",
+        "music_monitoring_enabled",
+        "spotify_monitoring_opt_out",
+    ] {
+        if !table_has_column(connection, "app_preferences", column)? {
+            return Err(StorageError::InvalidDatabaseIdentity);
+        }
+    }
+    if !table_has_column(connection, "lighting_accessory_store", "store_bytes")? {
+        return Err(StorageError::InvalidDatabaseIdentity);
+    }
     super::ride_inactivity::verify_schema(connection)?;
     Ok(())
 }
@@ -2134,6 +2150,7 @@ fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
         "voltage_sag_models",
         "voltage_sag_tombstones",
         "app_preferences",
+        "lighting_accessory_store",
         "ride_session_marker",
         "pevcap_imports",
         "pevcap_import_work",
@@ -2583,7 +2600,17 @@ fn migrate_v69_to_current(connection: &mut Connection) -> Result<(), StorageErro
 fn migrate_v70_to_current(connection: &mut Connection) -> Result<(), StorageError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     super::ensure_app_preferences_schema(&transaction)?;
+    super::ensure_lighting_accessory_store_schema(&transaction)?;
     super::ensure_voltage_sag_tombstones_schema(&transaction)?;
+    transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_v71_to_current(connection: &mut Connection) -> Result<(), StorageError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::ensure_app_preferences_schema(&transaction)?;
+    super::ensure_lighting_accessory_store_schema(&transaction)?;
     transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
     transaction.commit()?;
     Ok(())
@@ -5778,5 +5805,173 @@ mod tests {
                 .unwrap(),
             1_700_000_000_999
         );
+    }
+
+    #[test]
+    fn schema_v71_upgrade_preserves_app_preferences_and_adds_wave5a_schema() {
+        #[derive(Debug, Eq, PartialEq)]
+        struct UpgradedPrefs {
+            policy: String,
+            revision: i64,
+            auto_connect: i64,
+            radius_m: i64,
+            provider: Option<String>,
+            provider_initialized: i64,
+            monitoring_enabled: Option<i64>,
+            spotify_opt_out: Option<i64>,
+        }
+        let mut connection = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&connection).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE lighting_accessory_store;
+                 DROP TABLE app_preferences;
+                 CREATE TABLE app_preferences (
+                     id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+                     default_music_history_policy TEXT CHECK (
+                         default_music_history_policy IN ('disabled', 'opaque_item', 'human_readable')
+                     ),
+                     default_music_history_policy_revision INTEGER NOT NULL DEFAULT 0 CHECK (
+                         default_music_history_policy_revision >= 0
+                     ),
+                     auto_connect_enabled INTEGER CHECK (auto_connect_enabled IN (0, 1)),
+                     share_route_privacy_radius_m INTEGER CHECK (
+                         share_route_privacy_radius_m IS NULL OR share_route_privacy_radius_m > 0
+                     ),
+                     CHECK (
+                         (default_music_history_policy IS NULL AND default_music_history_policy_revision = 0)
+                         OR (default_music_history_policy IS NOT NULL AND default_music_history_policy_revision >= 1)
+                     )
+                 );
+                 INSERT INTO app_preferences (
+                     id,
+                     default_music_history_policy,
+                     default_music_history_policy_revision,
+                     auto_connect_enabled,
+                     share_route_privacy_radius_m
+                 ) VALUES (1, 'human_readable', 4, 0, 100);
+                 PRAGMA user_version = 71;",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        assert_eq!(
+            connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        verify_required_tables(&connection).unwrap();
+        verify_current_schema(&connection).unwrap();
+
+        let prefs = connection
+            .query_row(
+                "SELECT default_music_history_policy,
+                            default_music_history_policy_revision,
+                            auto_connect_enabled,
+                            share_route_privacy_radius_m,
+                            music_selected_provider,
+                            music_selected_provider_initialized,
+                            music_monitoring_enabled,
+                            spotify_monitoring_opt_out
+                     FROM app_preferences WHERE id = 1",
+                [],
+                |row| {
+                    Ok(UpgradedPrefs {
+                        policy: row.get(0)?,
+                        revision: row.get(1)?,
+                        auto_connect: row.get(2)?,
+                        radius_m: row.get(3)?,
+                        provider: row.get(4)?,
+                        provider_initialized: row.get(5)?,
+                        monitoring_enabled: row.get(6)?,
+                        spotify_opt_out: row.get(7)?,
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            prefs,
+            UpgradedPrefs {
+                policy: "human_readable".to_owned(),
+                revision: 4,
+                auto_connect: 0,
+                radius_m: 100,
+                provider: None,
+                provider_initialized: 0,
+                monitoring_enabled: None,
+                spotify_opt_out: None,
+            }
+        );
+        let lighting_rows: i64 = connection
+            .query_row("SELECT COUNT(*) FROM lighting_accessory_store", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(lighting_rows, 0);
+
+        // Re-running migrate is idempotent and preserves rows.
+        migrate(&mut connection).unwrap();
+        verify_current_schema(&connection).unwrap();
+    }
+
+    #[test]
+    fn schema_v71_upgrade_handles_absent_app_preferences_and_existing_lighting_store() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&connection).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE app_preferences;
+                 INSERT INTO lighting_accessory_store (id, store_bytes)
+                 VALUES (1, X'0102AABB');
+                 PRAGMA user_version = 71;",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+        verify_required_tables(&connection).unwrap();
+        verify_current_schema(&connection).unwrap();
+
+        let stored: Vec<u8> = connection
+            .query_row(
+                "SELECT store_bytes FROM lighting_accessory_store WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, vec![0x01, 0x02, 0xAA, 0xBB]);
+    }
+
+    #[test]
+    fn verify_current_schema_rejects_missing_wave5a_columns_or_lighting_table() {
+        let missing_lighting = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&missing_lighting).unwrap();
+        missing_lighting
+            .execute_batch("DROP TABLE lighting_accessory_store;")
+            .unwrap();
+        assert!(matches!(
+            verify_current_schema(&missing_lighting),
+            Err(StorageError::InvalidDatabaseIdentity)
+        ));
+
+        let legacy_prefs = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&legacy_prefs).unwrap();
+        legacy_prefs
+            .execute_batch(
+                "DROP TABLE app_preferences;
+                 CREATE TABLE app_preferences (
+                     id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1),
+                     default_music_history_policy TEXT,
+                     default_music_history_policy_revision INTEGER NOT NULL DEFAULT 0,
+                     auto_connect_enabled INTEGER,
+                     share_route_privacy_radius_m INTEGER
+                 );",
+            )
+            .unwrap();
+        assert!(matches!(
+            verify_current_schema(&legacy_prefs),
+            Err(StorageError::InvalidDatabaseIdentity)
+        ));
     }
 }
