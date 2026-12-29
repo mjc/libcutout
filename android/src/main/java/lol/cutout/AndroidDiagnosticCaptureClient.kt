@@ -153,7 +153,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
 
     fun refreshHistory(cursor: MobileLiveCaptureHistoryCursorDto? = null) {
         postOwner {
-            if (!closeComplete) scheduleHistory(historyOwner.beginRequest(cursor))
+            if (!closing) scheduleHistory(historyOwner.beginRequest(cursor))
         }
     }
 
@@ -613,9 +613,9 @@ class AndroidDiagnosticCaptureClient internal constructor(
         } else {
             presentation.sessionArtifacts + sessionArtifact
         }
-        val historyRequest = historyOwner.beginAfterCapture(nextLifecycle.attempt?.stage)
+        val historyRequest = if (closing) null else historyOwner.beginAfterCapture(nextLifecycle.attempt?.stage)
         update(
-            lifecycle = if (historyRequest.deferSavedLifecycle) presentation.lifecycle else nextLifecycle,
+            lifecycle = if (historyRequest?.deferSavedLifecycle == true) presentation.lifecycle else nextLifecycle,
             writerStatus = null,
             fileName = null,
             notificationCount = 0UL,
@@ -624,7 +624,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
             error = error,
             sessionArtifacts = nextArtifacts,
         )
-        scheduleHistory(historyRequest)
+        historyRequest?.let(::scheduleHistory)
         active.finishWaiters.toList().forEach { it() }
         active.finishWaiters.clear()
     }

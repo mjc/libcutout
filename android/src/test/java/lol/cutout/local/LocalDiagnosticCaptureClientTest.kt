@@ -7,15 +7,19 @@ import android.os.Looper
 import lol.cutout.AndroidDiagnosticCaptureClient
 import lol.cutout.localCapturePayloadMayBeShared
 import lol.cutout.CutoutApplication
+import lol.cutout.DiagnosticCapturePresentation
 import lol.cutout.R
 import org.junit.Test
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -441,7 +445,79 @@ class LocalDiagnosticCaptureClientTest {
         }
     }
 
+    @Test
+    fun refreshHistoryQueuedDuringShutdownDoesNotReportHistoryError() {
+        val context = ApplicationProvider.getApplicationContext<Context>().applicationContext
+        val application = context as CutoutApplication
+        val database = await { done -> application.rides.withDatabase({ it }, done) }.getOrThrow()
+        val state = CutoutSessionStateHandle.withDatabase(database)
+        val client = AndroidDiagnosticCaptureClient(context, { state }, { database }, ::postOwner, { _ -> false })
+        val observed = CopyOnWriteArrayList<DiagnosticCapturePresentation>()
+        val observer = client.observe { observed += it }
+        try {
+            // Queue refreshHistory on the paused owner looper before close() sets closing=true.
+            // closeComplete stays false until the I/O barrier posts back to the owner.
+            client.refreshHistory()
+            await { done -> client.close { done(Result.success(Unit)) } }.getOrThrow()
+            drainOwner()
+            assertNull("refreshHistory queued during shutdown must not report historyError", client.current().historyError)
+            assertFalse("refreshHistory queued during shutdown must not stay loading", client.current().loading)
+            assertTrue(
+                "refreshHistory queued during shutdown must not emit historyError or loading",
+                observed.none { it.historyError != null || it.loading },
+            )
+        } finally {
+            observer.close()
+            try { await { done -> client.close { done(Result.success(Unit)) } } }
+            finally { state.close() }
+        }
+    }
+
+    @Test
+    fun writerCompletionDuringShutdownPublishesSavedLifecycleWithoutHistoryError() {
+        val context = ApplicationProvider.getApplicationContext<Context>().applicationContext
+        val application = context as CutoutApplication
+        val database = await { done -> application.rides.withDatabase({ it }, done) }.getOrThrow()
+        val state = CutoutSessionStateHandle.withDatabase(database)
+        val platformId = "capture-shutdown-${UUID.randomUUID()}"
+        val client = AndroidDiagnosticCaptureClient(context, { state }, { database }, ::postOwner, { _ -> false })
+        val observed = CopyOnWriteArrayList<DiagnosticCapturePresentation>()
+        val observer = client.observe { observed += it }
+        try {
+            state.setDeviceConnectionIntent(DeviceConnectionIntentDto.RECORD_ONLY)
+            val token = checkNotNull(state.beginConnectionAttempt(platformId, 1UL).token)
+            checkNotNull(client.start(
+                MobileCaptureOriginDto.MANUAL, platformId, emptyList(), "Test device", "shutdown test", token,
+                evidence = "unverified",
+                transportOwnership = MobileCaptureTransportOwnershipDto.CAPTURE_OWNED,
+            ))
+            client.linkUp(token, 20)
+
+            await { done -> client.close { done(Result.success(Unit)) } }.getOrThrow()
+            drainOwner()
+
+            assertEquals(MobileCaptureStageDto.SAVED, state.captureLifecycleSnapshot().attempt?.stage)
+            assertEquals(MobileCaptureStageDto.SAVED, client.current().lifecycle.attempt?.stage)
+            assertNull("Writer completion during shutdown must not report historyError", client.current().historyError)
+            assertFalse("Writer completion during shutdown must not stay loading", client.current().loading)
+            assertTrue(
+                "Writer completion during shutdown must not emit historyError or loading",
+                observed.none { it.historyError != null || it.loading },
+            )
+        } finally {
+            observer.close()
+            try { await { done -> client.close { done(Result.success(Unit)) } } }
+            finally { state.close() }
+        }
+    }
+
     private val historyLoaded = CountDownLatch(1)
+
+    private fun drainOwner() {
+        val drained = CountDownLatch(1)
+        owner.post { drained.countDown() }
+        check(awaitCallback(drained, 5, TimeUnit.SECONDS)) { "Owner observer queue did not drain" }
+    }
 
     private fun <T> await(start: ((Result<T>) -> Unit) -> Unit): Result<T> {
         val latch = CountDownLatch(1)
