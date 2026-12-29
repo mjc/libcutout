@@ -519,6 +519,7 @@ final class DevicePresentationModelTests: XCTestCase {
 final class FixtureLinkSource: DeviceLinkReading {
     let session = CutoutSessionStateHandle()
     var settings: DeviceSettings { session.settings() }
+    var faultHistoryReadback: FaultHistoryReadback? { nil }
     func currentBms() -> BmsSnapshot? { nil }
     var controller: (ConnectionAttemptToken, MobileVescMotorConfigurationDto)?
     func motorConfiguration(for token: ConnectionAttemptToken) -> MobileVescMotorConfigurationDto? {

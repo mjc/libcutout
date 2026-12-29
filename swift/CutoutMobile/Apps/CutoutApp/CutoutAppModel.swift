@@ -1012,11 +1012,10 @@ final class CutoutAppModel {
         rideEfficiencyTracker.reset()
         resetHorizonOperatingState()
         resetBatteryEstimatorState()
-        latestPlatformDisplayState = nil
         horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
         rideDisplayPreferences = defaultPreferences
 
-        device.faultHistoryReadback = nil
+        device.refreshFaultHistory()
         _ = driver.rideSessionStateHandle.observeLink(
             event: .identify(identifier: selection.platformIdentifier), label: selection.linkLabel, diagnostic: nil)
         device.refreshLink()
@@ -1034,7 +1033,6 @@ final class CutoutAppModel {
         guard let driver = demoDriver else { return }
         rideEfficiencyTracker.reset()
         resetHorizonOperatingState()
-        latestPlatformDisplayState = nil
         driver.stop()
         demoDriver = nil
         sessionProxy.current = core
@@ -1043,7 +1041,7 @@ final class CutoutAppModel {
             device.refreshLink()
             device.refreshSettings()
             device.refreshBms()
-            device.faultHistoryReadback = nil
+            device.refreshFaultHistory()
             device.displayState = RideDisplayState()
             phoneDrive.refresh()
             refreshRideDisplayPreferencesForActiveDevice(force: true)
@@ -1887,7 +1885,9 @@ final class CutoutAppModel {
     private let phoneAlarmDelivery: any PhoneRideAlarmDelivering
     private var liveActivityIdentity: LiveActivityRideIdentity?
     private var liveActivityGlyph = LiveActivityRideGlyph.electricUnicycle
-    @ObservationIgnored private var latestPlatformDisplayState: RideDisplayState?
+    private var platformDisplay: RideDisplayState {
+        activeCore.currentRideDisplay() ?? displayState
+    }
     private var lastLiveActivitySnapshot: LiveActivityRideSnapshot?
     private var lastLiveActivityUpdate: MonotonicMilliseconds?
     private var liveActivityRequestID: UInt64 = 0
@@ -2181,7 +2181,6 @@ final class CutoutAppModel {
             .init(
                 displayState: { [weak self] displayState in
                     guard let self, !self.isDemoActive else { return }
-                    self.latestPlatformDisplayState = displayState
                     if self.liveRide.isSceneActive { self.device.displayState = displayState }
                     self.observeCockpitTelemetry(from: displayState)
                     #if os(iOS)
@@ -2219,16 +2218,14 @@ final class CutoutAppModel {
                     else { return }
                     self.device.refreshSettings()
                 },
-                faultHistory: { [weak self] faultHistoryReadback in
+                faultHistory: { [weak self] _ in
                     guard let self, !self.isDemoActive else { return }
-                    self.device.faultHistoryReadback = faultHistoryReadback
+                    self.device.refreshFaultHistory()
                 },
                 bmsSnapshot: { [weak self] _ in
                     guard let self, !self.isDemoActive else { return }
                     self.device.refreshBms()
-                    if let displayState = self.latestPlatformDisplayState {
-                        self.refreshBatterySetupWhenEvidenceChanges(from: displayState)
-                    }
+                    self.refreshBatterySetupWhenEvidenceChanges(from: self.platformDisplay)
                 },
                 phoneLocation: { [weak self] snapshot, receivedAt in
                     self?.mapLocationSample = snapshot.latestSample
@@ -2837,18 +2834,12 @@ final class CutoutAppModel {
             rideMapCheckpointError = .storageError(error.localizedDescription)
             return false
         }
-        if phase == .live,
-            let displayStateForGarage = latestPlatformDisplayState
-                ?? (device.displayState.telemetry != nil ? device.displayState : nil)
-        {
-            maybePersistGarageSnapshot(from: displayStateForGarage)
-        }
+        if phase == .live { maybePersistGarageSnapshot(from: platformDisplay) }
         await garageTask?.value
         await flushGarageSnapshotOnDisconnect()
         persistBatteryEstimatorStateIfNeeded(force: true)
         guard core.disconnectAndScan(expectedGeneration: connectionGeneration) else { return false }
         resetBatteryEstimatorState()
-        latestPlatformDisplayState = nil
         exitDemoSession()
         resetHorizonOperatingState()
         resetCockpitTracking()
@@ -3013,7 +3004,7 @@ final class CutoutAppModel {
     ) {
         liveActivityRequestID += 1
         let requestID = liveActivityRequestID
-        let telemetryAtMs = snapshot == nil ? 0 : (latestPlatformDisplayState ?? displayState).lastUpdate?.rawValue ?? 0
+        let telemetryAtMs = snapshot == nil ? 0 : platformDisplay.lastUpdate?.rawValue ?? 0
         let presentationAtMs = core.now().rawValue
         let nativeEnqueuedAtMs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000)
         Task { [weak self, liveActivityCoordinator] in
@@ -3194,7 +3185,7 @@ final class CutoutAppModel {
         liveActivityRequestID += 1
         let requestID = liveActivityRequestID
         let platformIdentifier = connectionState.selection?.platformIdentifier
-        let monotonicTimeMs = (latestPlatformDisplayState ?? displayState).lastUpdate?.rawValue ?? 0
+        let monotonicTimeMs = platformDisplay.lastUpdate?.rawValue ?? 0
         let presentationAtMs = core.now().rawValue
         let nativeEnqueuedAtMs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000)
         Task { [weak self, liveActivityCoordinator] in
@@ -3225,7 +3216,7 @@ final class CutoutAppModel {
     }
 
     private var currentRecordingSnapshot: MobileRideMapSnapshotDto? {
-        let displayed = latestPlatformDisplayState ?? displayState
+        let displayed = platformDisplay
         let recording: MobileRideMapSnapshotDto?
         if let commandSnapshot = liveRide.snapshot, let displayedSnapshot = displayed.logicalRide,
             commandSnapshot.revision > displayedSnapshot.revision
@@ -3272,7 +3263,7 @@ final class CutoutAppModel {
         }
         switch phase {
         case .live where !isRecordOnlyCapture:
-            let displayed = isDemoActive ? displayState : (latestPlatformDisplayState ?? displayState)
+            let displayed = platformDisplay
             let sampleNow = isDemoActive ? (demoDriver?.now() ?? core.now()) : core.now()
             let isRefloat =
                 sessionIdentity?.vescApplication == .refloat
@@ -3335,7 +3326,7 @@ final class CutoutAppModel {
     }
 
     private func currentLiveActivitySnapshot() -> LiveActivityRideSnapshot? {
-        let displayed = latestPlatformDisplayState ?? displayState
+        let displayed = platformDisplay
         let statistics = currentRecordingSnapshot?.liveActivityStatistics
         return liveActivityIdentity.map {
             LiveActivityRideSnapshot(

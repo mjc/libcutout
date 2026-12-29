@@ -221,7 +221,13 @@ final class DevicePresentationModel {
         if view.accepted { refreshLink() }
     }
 
-    var faultHistoryReadback: FaultHistoryReadback?
+    var faultHistoryReadback: FaultHistoryReadback? {
+        access(keyPath: \.faultHistoryReadback)
+        return source?.faultHistoryReadback
+    }
+
+    func refreshFaultHistory() { withMutation(keyPath: \.faultHistoryReadback) {} }
+
     var bmsSnapshot: BmsSnapshot? {
         access(keyPath: \.bmsSnapshot)
         return source?.currentBms()

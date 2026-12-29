@@ -395,7 +395,17 @@ public final class CutoutSessionCore: NSObject {
     public var rideSessionStateHandle: CutoutSessionStateHandle { rustSessionState }
     public var connectionSnapshot: ConnectionSnapshot { rustSessionState.connectionAttemptSnapshot() }
     public var rideMapStateHandle: MobileRideMapState? { rideMapStateForInitialization }
-    public private(set) var displayState = RideDisplayState()
+    // Main can sample the transport's latest presentation for background OS effects.
+    // No synchronous hop onto the Bluetooth queue is required.
+    private let displayPublication = Mutex(RideDisplayState())
+    public private(set) var displayState: RideDisplayState {
+        get { displayPublication.withLock { $0 } }
+        set { displayPublication.withLock { $0 = newValue } }
+    }
+
+    public func currentRideDisplay() -> RideDisplayState? {
+        displayStateWithLogicalRide(displayState)
+    }
 
     /// Native scene availability for presentation scheduling; recording continues independently.
     public func setPresentationActive(_ active: Bool) {
@@ -467,7 +477,11 @@ public final class CutoutSessionCore: NSObject {
         get { scanPublication.withLock { $0 } }
         set { scanPublication.withLock { $0 = newValue } }
     }
-    public private(set) var faultHistoryReadback: FaultHistoryReadback?
+    private let faultPublication = Mutex<FaultHistoryReadback?>(nil)
+    public private(set) var faultHistoryReadback: FaultHistoryReadback? {
+        get { faultPublication.withLock { $0 } }
+        set { faultPublication.withLock { $0 = newValue } }
+    }
     public private(set) var bmsSnapshot: BmsSnapshot?
     @MainActor public private(set) var phoneLocationSnapshot = MobilePhoneLocationSnapshotDto(
         latestSample: nil, gpsSpeed: nil)

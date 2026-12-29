@@ -7,6 +7,7 @@ import Observation
 protocol DeviceLinkReading: AnyObject {
     var settings: DeviceSettings { get }
     func currentBms() -> BmsSnapshot?
+    var faultHistoryReadback: FaultHistoryReadback? { get }
     func motorConfiguration(for token: ConnectionAttemptToken) -> MobileVescMotorConfigurationDto?
     func currentLink() -> MobileLinkViewDto
     var scanState: DevicePickerScanState { get }
@@ -17,6 +18,7 @@ protocol DeviceLinkReading: AnyObject {
 protocol CutoutSessionDriving: DeviceLinkReading {
     var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)? { get set }
     var rideSessionStateHandle: CutoutSessionStateHandle { get }
+    func currentRideDisplay() -> RideDisplayState?
     func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto
     var usesRustSessionCockpitTracking: Bool { get }
     /// The Rust-backed map adapter is optional while persistence is unavailable.
@@ -124,6 +126,8 @@ extension ConnectionSelection {
 }
 
 extension CutoutSessionDriving {
+    func currentRideDisplay() -> RideDisplayState? { nil }
+    var faultHistoryReadback: FaultHistoryReadback? { nil }
     func currentBms() -> BmsSnapshot? {
         rideSessionStateHandle.bmsSnapshot().map(BmsSnapshot.init)
     }
@@ -354,6 +358,8 @@ final class SessionDriverProxy: CutoutSessionDriving {
     var rideSessionStateHandle: CutoutSessionStateHandle { current.rideSessionStateHandle }
     func currentLink() -> MobileLinkViewDto { current.currentLink() }
     func currentBms() -> BmsSnapshot? { current.currentBms() }
+    var faultHistoryReadback: FaultHistoryReadback? { current.faultHistoryReadback }
+    func currentRideDisplay() -> RideDisplayState? { current.currentRideDisplay() }
     var scanState: DevicePickerScanState { scanner.scanState }
     var usesRustSessionCockpitTracking: Bool { current.usesRustSessionCockpitTracking }
     var rideMapStateHandle: MobileRideMapState? { current.rideMapStateHandle }

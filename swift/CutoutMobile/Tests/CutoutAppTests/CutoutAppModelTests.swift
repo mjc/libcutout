@@ -4592,7 +4592,22 @@ private final class SessionDriverSpy: CutoutSessionDriving {
         }
         set { snapshotCallback = newValue }
     }
-    var onDisplayStateChange: ((RideDisplayState) -> Void)? { didSet { recordCallbackRegistration("displayState") } }
+    private var latestDisplay: RideDisplayState?
+    private var displayCallback: ((RideDisplayState) -> Void)?
+    func currentRideDisplay() -> RideDisplayState? { latestDisplay }
+    var onDisplayStateChange: ((RideDisplayState) -> Void)? {
+        get {
+            guard let callback = displayCallback else { return nil }
+            return { [weak self] value in
+                self?.latestDisplay = value
+                callback(value)
+            }
+        }
+        set {
+            displayCallback = newValue
+            recordCallbackRegistration("displayState")
+        }
+    }
     var onPhaseChange: ((SessionConnectionPresentation) -> Void)? { didSet { recordCallbackRegistration("phase") } }
     private var retryCallback: ((SessionConnectionRetry) -> Void)?
     var onReconnectScheduled: ((SessionConnectionRetry) -> Void)? {
