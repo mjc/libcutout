@@ -42,6 +42,7 @@ import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorObserver
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorPreferencesDto
+import uniffi.cutout_mobile_ffi.MobileEstimatorStorage
 import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileCaptureOriginDto
@@ -194,7 +195,7 @@ class AndroidBleClient(
     private var connection: Connection? = null
     // Post-drain transport handoff target while an existing GATT connection drains.
     private var cancelRetryTimer: (() -> Unit)? = null
-    private var batteryEstimatorPreferenceRevision = 0L
+    private val estimatorStorage = MobileEstimatorStorage()
     private var scanCallback: ScanCallback? = null
     private var stopScanTimer: (() -> Unit)? = null
     // Callback counters are per-scan and atomic; forwarding/candidate counts belong to the owner.
@@ -517,7 +518,7 @@ class AndroidBleClient(
 
     private fun startConnection(device: BluetoothDevice, token: MobileConnectionAttemptTokenDto, recordOnly: Boolean = false) {
         cancelBatteryEstimatorObservationsOnOwner()
-        batteryEstimatorPreferenceRevision += 1
+        estimatorStorage.reset()
         view = view.copy(telemetry = null, vescMotorConfiguration = null, batterySetup = null,
             batteryEstimatorPreferences = null, settings = null, bms = null,
             session = state.deviceSessionSnapshot(), problem = false, notificationCount = 0UL)
@@ -889,7 +890,12 @@ class AndroidBleClient(
             }
             val deviceIdentity = token.platformIdentifier
             val sessionState = state
-            val revision = ++batteryEstimatorPreferenceRevision
+            val revision = estimatorStorage.begin(
+                token, view.batterySetup?.packRevision, sessionSnapshot.vescMotorConfigurationRevision, true,
+            ) ?: run {
+                main.post { onDone(Result.failure(IllegalStateException("No verified vehicle connected"))) }
+                return@postOnOwner
+            }
             val stamped = preferences.copy(
                 updatedAtMs = System.currentTimeMillis().coerceAtLeast(0L).toULong(),
             )
@@ -899,11 +905,10 @@ class AndroidBleClient(
                 val result = storage.fold(onSuccess = { it }, onFailure = { Result.failure(it) })
                 owner.post {
                     if (closed) return@post
-                    if (state.connectionAttemptIsCurrent(token) && revision == batteryEstimatorPreferenceRevision) {
+                    if (state.connectionAttemptIsCurrent(token) && estimatorStorage.finish(revision, result.isSuccess)) {
                         result.fold(
                             onSuccess = {
                                 connection?.takeIf { it.token == token }?.let { conn ->
-                                    conn.batteryEstimatorSyncCompleted = true
                                     conn.schedulePeriodicBatteryEstimatorPersist()
                                 }
                                 view = view.copy(
@@ -934,17 +939,16 @@ class AndroidBleClient(
     ) {
         val sessionState = state
         val deviceIdentity = token.platformIdentifier
-        val revision = ++batteryEstimatorPreferenceRevision
+        val revision = estimatorStorage.begin(token, packRevision, vescConfigRevision, false) ?: return
         (context.applicationContext as CutoutApplication).rides.withDatabase({ _ ->
             runCatching { sessionState.syncDeviceBatteryEstimatorFromDatabase(deviceIdentity) }
         }) { storage ->
             val result = storage.fold(onSuccess = { it }, onFailure = { Result.failure(it) })
             owner.post {
-                if (closed || !state.connectionAttemptIsCurrent(token) || revision != batteryEstimatorPreferenceRevision) return@post
+                if (closed || !state.connectionAttemptIsCurrent(token) || !estimatorStorage.finish(revision, result.isSuccess)) return@post
                 result.fold(
                     onSuccess = {
                         connection?.takeIf { it.token == token }?.let { conn ->
-                            conn.markBatteryEstimatorSyncCompleted(packRevision, vescConfigRevision)
                             conn.schedulePeriodicBatteryEstimatorPersist()
                         }
                         view = view.copy(
@@ -995,10 +999,7 @@ class AndroidBleClient(
             val packRevision = view.batterySetup?.packRevision
             val vescConfigRevision = view.session?.vescMotorConfigurationRevision ?: 0UL
             conn.observedMotorConfigurationRevision = view.session?.vescMotorConfigurationRevision
-            if (verified && conn.needsBatteryEstimatorSync(packRevision, vescConfigRevision)) {
-                conn.markBatteryEstimatorSyncRequested(packRevision, vescConfigRevision)
-                syncBatteryEstimator(token, packRevision, vescConfigRevision)
-            }
+            if (verified) syncBatteryEstimator(token, packRevision, vescConfigRevision)
         }
         publish()
     }
@@ -1078,41 +1079,21 @@ class AndroidBleClient(
         var observedMotorConfigurationRevision: ULong? = null
         private var drivetrainRestoreStarted = false
         private var batteryRestoreStarted = false
-        private var batteryEstimatorSyncStarted = false
-        private var syncedBatteryPackRevision: ULong? = null
-        private var syncedVescConfigRevision: ULong? = null
         private var cancelBatteryEstimatorPersistTimer: (() -> Unit)? = null
-        var batteryEstimatorSyncCompleted = false
-
-        fun needsBatteryEstimatorSync(packRevision: ULong?, vescConfigRevision: ULong): Boolean =
-            !batteryEstimatorSyncStarted
-                || syncedBatteryPackRevision != packRevision
-                || syncedVescConfigRevision != vescConfigRevision
-
-        fun markBatteryEstimatorSyncRequested(packRevision: ULong?, vescConfigRevision: ULong) {
-            batteryEstimatorSyncStarted = true
-            syncedBatteryPackRevision = packRevision
-            syncedVescConfigRevision = vescConfigRevision
-        }
-
-        fun markBatteryEstimatorSyncCompleted(packRevision: ULong?, vescConfigRevision: ULong) {
-            batteryEstimatorSyncCompleted = true
-            syncedBatteryPackRevision = packRevision
-            syncedVescConfigRevision = vescConfigRevision
-        }
 
         fun schedulePeriodicBatteryEstimatorPersist() {
             cancelBatteryEstimatorPersistTimer?.invoke()
             cancelBatteryEstimatorPersistTimer = null
-            if (!current() || draining || !batteryEstimatorSyncCompleted) return
-            if (!state.deviceBatteryEstimatorPreferences().enabled) return
-            cancelBatteryEstimatorPersistTimer = timers.after(BATTERY_ESTIMATOR_PERSIST_INTERVAL_MS) {
+            if (!current() || draining) return
+            val interval = estimatorStorage.intervalMs(state.deviceBatteryEstimatorPreferences().enabled) ?: return
+            cancelBatteryEstimatorPersistTimer = timers.after(interval.toLong()) {
                 cancelBatteryEstimatorPersistTimer = null
-                if (!current() || draining || !batteryEstimatorSyncCompleted) return@after
+                if (!current() || draining) return@after
                 if (state.deviceSessionSnapshot().connection.readiness != MobileConnectionReadinessDto.VERIFIED) return@after
-                if (!state.deviceBatteryEstimatorPreferences().enabled) return@after
-                val deviceIdentity = token.platformIdentifier
                 val updatedAtMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
+                val deviceIdentity = estimatorStorage.admitSave(
+                    state.deviceBatteryEstimatorPreferences().enabled, updatedAtMs, false,
+                ) ?: return@after schedulePeriodicBatteryEstimatorPersist()
                 (context.applicationContext as CutoutApplication).rides.withDatabase({ _ ->
                     runCatching { state.persistDeviceBatteryEstimatorState(deviceIdentity, updatedAtMs) }
                 }) { storage ->
@@ -1193,10 +1174,7 @@ class AndroidBleClient(
                 }
                 val packRevision = batterySetup?.packRevision
                 val vescConfigRevision = snapshot.vescMotorConfigurationRevision
-                if (verified && needsBatteryEstimatorSync(packRevision, vescConfigRevision)) {
-                    markBatteryEstimatorSyncRequested(packRevision, vescConfigRevision)
-                    syncBatteryEstimator(token, packRevision, vescConfigRevision)
-                }
+                if (verified) syncBatteryEstimator(token, packRevision, vescConfigRevision)
                 publish()
             }
         }
@@ -1626,12 +1604,11 @@ class AndroidBleClient(
                     if (result.isFailure) {
                         Log.w("CutoutBle", "Ride drain failed before transport teardown", result.exceptionOrNull())
                     }
-                    val shouldPersistEstimator = batteryEstimatorSyncCompleted &&
-                        state.deviceSessionSnapshot().connection.readiness == MobileConnectionReadinessDto.VERIFIED &&
-                        state.deviceBatteryEstimatorPreferences().enabled
-                    if (shouldPersistEstimator) {
-                        val deviceIdentity = token.platformIdentifier
-                        val updatedAtMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
+                    val updatedAtMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
+                    val deviceIdentity = estimatorStorage.admitSave(
+                        state.deviceBatteryEstimatorPreferences().enabled, updatedAtMs, true,
+                    )
+                    if (deviceIdentity != null) {
                         (context.applicationContext as CutoutApplication).rides.withDatabase({ _ ->
                             runCatching { state.persistDeviceBatteryEstimatorState(deviceIdentity, updatedAtMs) }
                         }) { storage ->
@@ -1718,7 +1695,6 @@ class AndroidBleClient(
     }
 
     companion object {
-        private const val BATTERY_ESTIMATOR_PERSIST_INTERVAL_MS = 60_000L
         private val secureRandom = SecureRandom()
         private val VESC_NOTIFY: UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
     }
