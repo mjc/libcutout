@@ -654,15 +654,29 @@ final class RideCockpitTests: XCTestCase {
             now: now
         )
 
-        XCTAssertNil(input.batteryReported)
+        // Preserve both source clocks at the boundary. Rust decides which sample qualifies.
+        XCTAssertEqual(input.batteryReported?.percent, 81)
+        XCTAssertEqual(input.batteryReported?.observedAtMs, 7_999)
         XCTAssertEqual(input.batteryEstimated?.percent, 74)
         XCTAssertEqual(input.batteryEstimated?.observedAtMs, 9_900)
+        let selected = RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: telemetry, now: now)
+        XCTAssertEqual(selected?.percent, 74)
+        XCTAssertEqual(selected?.isEstimated, true)
+        XCTAssertEqual(selected?.observedAtMs, 9_900)
         XCTAssertTrue(
             RideCockpitTelemetryFormatter.rangeLearningEligible(
                 telemetry: telemetry,
                 isLive: true,
                 isStale: false,
                 now: now
+            )
+        )
+        XCTAssertFalse(
+            RideCockpitTelemetryFormatter.rangeLearningEligible(
+                telemetry: telemetry,
+                isLive: true,
+                isStale: false,
+                now: MonotonicMilliseconds(11_901)
             )
         )
     }
