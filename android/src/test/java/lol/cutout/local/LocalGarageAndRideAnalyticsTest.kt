@@ -906,7 +906,7 @@ class LocalGarageAndRideAnalyticsTest {
 
     @Test
     fun garageFlushAndReconnectWorkWithoutAnActivityOrPicker() {
-        val runtime = org.robolectric.RuntimeEnvironment.getApplication<LocalTestApplication>().rides
+        val runtime = (org.robolectric.RuntimeEnvironment.getApplication() as LocalTestApplication).rides
         val replay = productionReplayPresentation()
         val session = checkNotNull(replay.session)
         val id = UUID.randomUUID().toString()
