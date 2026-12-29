@@ -296,17 +296,7 @@ extension RideOperatingState {
     @MainActor
     final class WatchPublisher: NSObject, WCSessionDelegate {
         private let snapshot: () -> WatchSnapshot?
-        private var lastSent = Date.distantPast
-        private var lastContext = Date.distantPast
-        private var lastState: WatchSnapshot.State?
-        private var lastRideMode: WatchSnapshot.RideMode?
-        private var lastOperatingState: WatchSnapshot.OperatingState?
-        private var lastRecording: Bool?
-        private var lastIsParked: Bool?
-        private var lastIsBalancing: Bool?
-        private var lastWarningTitle: String?
-        private var lastWarningCritical: Bool?
-        private var lastShowsWarningRing: Bool?
+        private let delivery = MobileWatchDeliveryHandle()
         private let log = Logger(subsystem: "lol.cutout.app", category: "Watch")
 
         init(snapshot: @escaping () -> WatchSnapshot?) {
@@ -321,55 +311,54 @@ extension RideOperatingState {
             guard WCSession.isSupported() else { return }
             let session = WCSession.default
             guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
-            let now = Date()
-            let contextDue = now.timeIntervalSince(lastContext) >= 15
-            let sendDue = session.isReachable && now.timeIntervalSince(lastSent) >= 0.5
-            // Build the frame only when a delivery can happen; changes coalesce into the next one.
-            guard force || notice != nil || contextDue || sendDue else { return }
-            guard var frame = snapshot() else { return }
-            let changed =
-                lastState != frame.state
-                || lastRideMode != frame.rideMode
-                || lastOperatingState != frame.operatingState
-                || lastRecording != frame.recording
-                || lastIsParked != frame.isParked
-                || lastIsBalancing != frame.isBalancing
-                || lastWarningTitle != frame.warningTitle
-                || lastWarningCritical != frame.warningCritical
-                || lastShowsWarningRing != frame.showsWarningRing
-            guard force || notice != nil || changed || contextDue || sendDue else { return }
-            do {
-                let shouldUpdateContext = notice == nil && (contextDue || changed || force)
-                var sent = false
-                if shouldUpdateContext {
-                    let encoded = try JSONEncoder().encode(frame)
-                    try session.updateApplicationContext([WatchSnapshot.key: encoded])
-                    lastContext = now
-                    lastState = frame.state
-                    lastRideMode = frame.rideMode
-                    lastOperatingState = frame.operatingState
-                    lastRecording = frame.recording
-                    lastIsParked = frame.isParked
-                    lastIsBalancing = frame.isBalancing
-                    lastWarningTitle = frame.warningTitle
-                    lastWarningCritical = frame.warningCritical
-                    lastShowsWarningRing = frame.showsWarningRing
-                    if session.isReachable {
-                        Self.sendFrameData(encoded, session: session, log: log)
-                        sent = true
-                    }
-                } else if session.isReachable {
-                    frame.notice = notice
-                    let encoded = try JSONEncoder().encode(frame)
-                    Self.sendFrameData(encoded, session: session, log: log)
-                    sent = true
+            let now = Self.monotonicMilliseconds
+            guard
+                delivery.shouldBuildFrame(
+                    nowMs: now,
+                    reachable: session.isReachable,
+                    force: force,
+                    hasNotice: notice != nil)
+            else { return }
+            guard var frame = snapshot(), let frameData = try? JSONEncoder().encode(frame) else { return }
+            let transition = MobileWatchTransitionStateDto(
+                state: frame.state.rawValue,
+                rideMode: frame.rideMode.rawValue,
+                operatingState: frame.operatingState?.rawValue,
+                recording: frame.recording,
+                isParked: frame.isParked,
+                isBalancing: frame.isBalancing,
+                warningTitle: frame.warningTitle,
+                warningCritical: frame.warningCritical,
+                showsWarningRing: frame.showsWarningRing)
+            let decision = delivery.decide(
+                nowMs: now,
+                transition: transition,
+                reachable: session.isReachable,
+                force: force,
+                hasNotice: notice != nil)
+
+            if decision.updateApplicationContext {
+                do {
+                    try session.updateApplicationContext([WatchSnapshot.key: frameData])
+                    delivery.recordApplicationContextResult(nowMs: now, transition: transition, succeeded: true)
+                } catch {
+                    delivery.recordApplicationContextResult(nowMs: now, transition: transition, succeeded: false)
+                    log.error("Watch context update failed: \(error.localizedDescription)")
+                    return
                 }
-                if shouldUpdateContext || sent {
-                    lastSent = now
-                }
-            } catch {
-                log.error("Watch update failed: \(error.localizedDescription)")
             }
+
+            guard decision.sendMessage else { return }
+            if decision.includeNotice {
+                frame.notice = notice
+            }
+            guard let messageData = try? JSONEncoder().encode(frame) else { return }
+            Self.sendFrameData(messageData, session: session, log: log)
+            delivery.recordMessageDispatched(nowMs: now)
+        }
+
+        private static var monotonicMilliseconds: UInt64 {
+            DispatchTime.now().uptimeNanoseconds / 1_000_000
         }
 
         private nonisolated static func sendFrameData(_ data: Data, session: WCSession, log: Logger) {
@@ -409,7 +398,7 @@ extension RideOperatingState {
             Task { @MainActor in
                 if let frame = self.snapshot(), let encoded = try? JSONEncoder().encode(frame) {
                     reply.handler(encoded)
-                    self.lastSent = Date()
+                    self.delivery.recordMessageDispatched(nowMs: Self.monotonicMilliseconds)
                 } else {
                     reply.handler(Data())
                 }
