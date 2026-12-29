@@ -20,6 +20,13 @@ pub(super) const SCHEMA: &str = "
         device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
         season TEXT NOT NULL CHECK (season IN ('spring', 'summer', 'autumn', 'winter')),
         sky_time TEXT NOT NULL CHECK (sky_time IN ('dawn', 'sunrise', 'morning', 'noon', 'afternoon', 'sunset', 'dusk', 'night'))
+    );
+    CREATE TABLE IF NOT EXISTS charging_stop_prompt_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ride_id TEXT NOT NULL CHECK (length(ride_id) = 36),
+        latitude_fixed INTEGER NOT NULL CHECK (latitude_fixed BETWEEN -900000000 AND 900000000),
+        longitude_fixed INTEGER NOT NULL CHECK (longitude_fixed BETWEEN -1800000000 AND 1800000000),
+        UNIQUE (ride_id, latitude_fixed, longitude_fixed)
     );";
 
 pub(super) fn upgrade_schema_in_transaction(connection: &Connection) -> Result<(), StorageError> {
@@ -157,6 +164,16 @@ pub(super) fn verify_schema(connection: &Connection) -> Result<(), StorageError>
 }
 
 pub(super) enum Command {
+    LoadChargingStopHistory {
+        ride_id: String,
+        reply: Reply<Vec<(i32, i32)>>,
+    },
+    SaveChargingStopLocation {
+        ride_id: String,
+        latitude_fixed: i32,
+        longitude_fixed: i32,
+        reply: Reply<()>,
+    },
     LoadSettings {
         target: RideDisplayTarget,
         vehicle_kind: VehicleKind,
@@ -186,6 +203,22 @@ pub(super) enum Command {
 
 pub(super) fn dispatch(connection: &mut Connection, command: Command) {
     match command {
+        Command::LoadChargingStopHistory { ride_id, reply } => {
+            let _ = reply.send(load_charging_stop_history(connection, &ride_id));
+        }
+        Command::SaveChargingStopLocation {
+            ride_id,
+            latitude_fixed,
+            longitude_fixed,
+            reply,
+        } => {
+            let _ = reply.send(save_charging_stop_location(
+                connection,
+                &ride_id,
+                latitude_fixed,
+                longitude_fixed,
+            ));
+        }
         Command::LoadSettings {
             target,
             vehicle_kind,
@@ -224,6 +257,44 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
             let _ = reply.send(save_scene_for_device(connection, &target, preferences));
         }
     }
+}
+
+fn load_charging_stop_history(
+    connection: &Connection,
+    ride_id: &str,
+) -> Result<Vec<(i32, i32)>, StorageError> {
+    let mut statement = connection.prepare(
+        "SELECT latitude_fixed, longitude_fixed
+         FROM charging_stop_prompt_history WHERE ride_id = ?1
+         ORDER BY id DESC LIMIT 1024",
+    )?;
+    let rows = statement.query_map([ride_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StorageError::from)
+}
+
+fn save_charging_stop_location(
+    connection: &mut Connection,
+    ride_id: &str,
+    latitude_fixed: i32,
+    longitude_fixed: i32,
+) -> Result<(), StorageError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction.execute(
+        "INSERT OR IGNORE INTO charging_stop_prompt_history
+         (ride_id, latitude_fixed, longitude_fixed) VALUES (?1, ?2, ?3)",
+        rusqlite::params![ride_id, latitude_fixed, longitude_fixed],
+    )?;
+    transaction.execute(
+        "DELETE FROM charging_stop_prompt_history
+         WHERE ride_id = ?1 AND id NOT IN (
+             SELECT id FROM charging_stop_prompt_history
+             WHERE ride_id = ?1 ORDER BY id DESC LIMIT 1024
+         )",
+        [ride_id],
+    )?;
+    transaction.commit()?;
+    Ok(())
 }
 
 fn load_settings(

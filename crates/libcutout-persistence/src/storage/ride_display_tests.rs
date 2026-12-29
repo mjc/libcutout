@@ -6,6 +6,42 @@ use cutout_core::{
 use tempfile::tempdir;
 
 #[test]
+fn charging_stop_prompt_history_round_trips_per_ride_after_database_reopen() {
+    let _guard = super::test_guard();
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("charging-stop-history.sqlite");
+    let first_ride = "00000000-0000-0000-0000-000000000001";
+    let second_ride = "00000000-0000-0000-0000-000000000002";
+    {
+        let db = RideDatabase::open(&db_path).unwrap();
+        assert!(
+            db.charging_stop_prompt_history(first_ride)
+                .unwrap()
+                .is_empty()
+        );
+        db.save_charging_stop_prompt_location(first_ride, 400_000_000, -1_050_000_000)
+            .unwrap();
+        db.save_charging_stop_prompt_location(first_ride, 401_000_000, -1_051_000_000)
+            .unwrap();
+        db.save_charging_stop_prompt_location(first_ride, 400_000_000, -1_050_000_000)
+            .unwrap();
+        db.save_charging_stop_prompt_location(second_ride, 400_000_000, -1_050_000_000)
+            .unwrap();
+        db.shutdown().unwrap();
+    }
+    let reopened = RideDatabase::open(&db_path).unwrap();
+    assert_eq!(
+        reopened.charging_stop_prompt_history(first_ride).unwrap(),
+        vec![(401_000_000, -1_051_000_000), (400_000_000, -1_050_000_000)]
+    );
+    assert_eq!(
+        reopened.charging_stop_prompt_history(second_ride).unwrap(),
+        vec![(400_000_000, -1_050_000_000)]
+    );
+    reopened.shutdown().unwrap();
+}
+
+#[test]
 fn ride_display_preferences_round_trip_per_device_and_reopen() {
     let _guard = super::test_guard();
     let dir = tempdir().unwrap();

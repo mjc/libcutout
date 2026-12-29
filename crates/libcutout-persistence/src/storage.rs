@@ -3080,6 +3080,42 @@ impl PendingVerifiedConnectionAdmission {
 }
 
 impl RideDatabase {
+    /// Loads the bounded set of locations already presented for one ride.
+    ///
+    /// # Errors
+    /// Returns a storage error when SQLite cannot read or decode the history.
+    pub fn charging_stop_prompt_history(
+        &self,
+        ride_id: &str,
+    ) -> Result<Vec<(i32, i32)>, StorageError> {
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::LoadChargingStopHistory {
+                ride_id: ride_id.to_owned(),
+                reply,
+            })
+        })
+    }
+
+    /// Records one location only after its prompt was presented to the rider.
+    ///
+    /// # Errors
+    /// Returns a storage error when SQLite cannot commit the location.
+    pub fn save_charging_stop_prompt_location(
+        &self,
+        ride_id: &str,
+        latitude_fixed: i32,
+        longitude_fixed: i32,
+    ) -> Result<(), StorageError> {
+        self.request(|reply| {
+            Command::RideDisplay(ride_display::Command::SaveChargingStopLocation {
+                ride_id: ride_id.to_owned(),
+                latitude_fixed,
+                longitude_fixed,
+                reply,
+            })
+        })
+    }
+
     /// Opens or reuses the one canonical database service for this process.
     ///
     /// # Errors

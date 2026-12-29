@@ -251,7 +251,7 @@ struct ContentView: View {
                 await Task.yield()
                 let canPresent = chargingPromptBaseEligible && !Self.nativePresentationUnavailable
                 guard
-                    model.chargingStops.didPresent(
+                    await model.chargingStops.didPresent(
                         candidate,
                         generation: generation,
                         canPresent: canPresent

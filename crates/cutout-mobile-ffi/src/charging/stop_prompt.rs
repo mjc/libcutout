@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::{
     CutoutSessionStateHandle, MobileMapCoordinateDto, MobilePhoneLocationSampleDto,
-    MobileRideMapCore, MobileRideMapCoreInner, ride_maps,
+    MobileRideMapCore, MobileRideMapCoreInner, RideDatabaseHandle, ride_maps,
 };
 
 /// One unsaved location suggested while the wheel or phone is charging during an open ride.
@@ -88,18 +88,22 @@ impl From<ride_maps::ChargingStopPrompt> for MobileChargingStopPromptDto {
 #[derive(Debug, uniffi::Object)]
 pub struct MobileChargingStopPrompts {
     state: Mutex<cutout_application::charging::stop_prompt::ChargingStopPromptService>,
+    database: Option<Arc<RideDatabaseHandle>>,
+    operation: Mutex<()>,
 }
 
-#[uniffi::export]
+#[uniffi::export(async_runtime = "tokio")]
 impl MobileChargingStopPrompts {
     /// Creates a Rust-owned suppression-history service.
     #[uniffi::constructor]
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(database: Option<Arc<RideDatabaseHandle>>) -> Self {
         Self {
             state: Mutex::new(
                 cutout_application::charging::stop_prompt::ChargingStopPromptService::default(),
             ),
+            database,
+            operation: Mutex::new(()),
         }
     }
 
@@ -110,7 +114,7 @@ impl MobileChargingStopPrompts {
         clippy::needless_pass_by_value,
         reason = "UniFFI owns prompt records at the presentation boundary"
     )]
-    pub fn presented(&self, prompt: MobileChargingStopPromptDto) -> bool {
+    pub async fn presented(self: Arc<Self>, prompt: MobileChargingStopPromptDto) -> bool {
         let Ok(coordinate) = ride_maps::Coordinate::from_degrees(
             prompt.coordinate.latitude_degrees,
             prompt.coordinate.longitude_degrees,
@@ -124,8 +128,36 @@ impl MobileChargingStopPrompts {
             },
             coordinate,
         };
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.presented(prompt)
+        let ride_id = prompt.ride_id.to_string();
+        let latitude_fixed = prompt.coordinate.latitude().as_i32();
+        let longitude_fixed = prompt.coordinate.longitude().as_i32();
+        let database = self
+            .database
+            .as_ref()
+            .map(|database| database.inner.clone());
+        let this = Arc::clone(&self);
+        tokio::task::spawn_blocking(move || {
+            let _operation = this
+                .operation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let accepted = this
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .presented(prompt);
+            if !accepted {
+                return false;
+            }
+            let Some(database) = database else {
+                return true;
+            };
+            database
+                .save_charging_stop_prompt_location(&ride_id, latitude_fixed, longitude_fixed)
+                .is_ok()
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Accepting or dismissing never clears this ride's prompted areas.
@@ -146,13 +178,48 @@ impl MobileChargingStopPrompts {
         session: Arc<CutoutSessionStateHandle>,
         context: MobileChargingStopContextDto,
     ) -> MobileChargingStopDecisionDto {
+        let database = self
+            .database
+            .as_ref()
+            .map(|database| database.inner.clone());
         tokio::task::spawn_blocking(move || {
-            let observation = charging_observation(&ride, &session, context);
-            self.state
+            let _operation = self
+                .operation
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .observe(observation, context.can_present)
-                .into()
+                .unwrap_or_else(PoisonError::into_inner);
+            let observation = charging_observation(&ride, &session, context);
+            let Some(observation) = observation else {
+                return self
+                    .state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .observe(None, context.can_present)
+                    .into();
+            };
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !state
+                .history()
+                .is_some_and(|(ride_id, _)| ride_id == observation.ride_id)
+            {
+                let stored = database
+                    .as_ref()
+                    .and_then(|database| {
+                        database
+                            .charging_stop_prompt_history(&observation.ride_id.to_string())
+                            .ok()
+                    })
+                    .unwrap_or_default();
+                let locations = stored
+                    .into_iter()
+                    .filter_map(|(lat, lon)| ride_maps::Coordinate::from_fixed_parts(lat, lon).ok())
+                    .collect();
+                *state =
+                    cutout_application::charging::stop_prompt::ChargingStopPromptService::restored(
+                        observation.ride_id,
+                        locations,
+                    );
+            }
+            state.observe(Some(observation), context.can_present).into()
         })
         .await
         .unwrap_or(MobileChargingStopDecisionDto::NoAssociatedRide)
@@ -353,40 +420,34 @@ mod tests {
         );
     }
 
-    #[test]
-    fn charging_stop_history_survives_dismissal() {
-        let ride_id = Uuid::from_u128(1);
-        let observation = ride_maps::ChargingStopObservation {
-            ride_id,
-            lifecycle: ride_maps::RideLifecycleState::Active,
-            evidence: ride_maps::ChargingStopEvidence::Wheel {
-                operating_state: RideOperatingState::Charging,
-                telemetry_at: Some(ride_maps::MonotonicMilliseconds::new(10_000)),
-            },
-            now: ride_maps::MonotonicMilliseconds::new(10_000),
-            location: ride_maps::ChargingLocationFix::new(0.0, 0.0, 1_000.0, 5.0),
+    #[tokio::test]
+    async fn charging_stop_history_survives_repeat_observation_without_database() {
+        let ride = MobileRideMapCore::new();
+        ride.ensure_recording_for_vehicle_with_connection_generation(
+            "wheel",
+            1_000,
+            Some(3),
+            Some(crate::MobileRideMapAutomaticRecordingPolicyDto::StartAndResume),
+        )
+        .unwrap();
+        let session = CutoutSessionStateHandle::new();
+        let context = MobileChargingStopContextDto {
+            location: Some(location()),
+            now_ms: 10_000,
             now_unix_seconds: 1_000.0,
+            can_present: true,
+            phone_connected_to_power: true,
         };
-        let policy = MobileChargingStopPrompts::new();
-        let decision = policy
-            .state
-            .lock()
-            .unwrap()
-            .observe(Some(observation), true);
-        let ride_maps::ChargingStopDecision::Offer(prompt) = decision else {
-            panic!("expected prompt")
+        let policy = Arc::new(MobileChargingStopPrompts::new(None));
+        let decision = Arc::clone(&policy)
+            .observe(Arc::clone(&ride), Arc::clone(&session), context)
+            .await;
+        let MobileChargingStopDecisionDto::Offer { prompt } = decision else {
+            panic!("expected first prompt")
         };
-        assert!(policy.presented(prompt.into()));
+        assert!(Arc::clone(&policy).presented(prompt.clone()).await);
         policy.dismiss();
-        assert_eq!(
-            policy
-                .state
-                .lock()
-                .unwrap()
-                .observe(Some(observation), true),
-            ride_maps::ChargingStopDecision::Suppressed(
-                ride_maps::ChargingStopSuppression::NearbyPrompt
-            )
-        );
+        let decision = policy.observe(ride, session, context).await;
+        assert_eq!(decision, MobileChargingStopDecisionDto::NearbyPrompt);
     }
 }
