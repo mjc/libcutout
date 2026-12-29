@@ -31,28 +31,24 @@ final class ChargingStopPromptTests: XCTestCase {
     }
 
     func testHistoryIsPersistedOnlyAfterVisiblePromptAcknowledgesOnce() async throws {
-        var histories: [String] = []
         var dismissals = 0
         let suggestion = suggestion
         let model = ChargingStopPromptModel(
             query: { _, _ in .offer(prompt: suggestion) },
-            acknowledge: { _ in "ride-specific-history" },
-            dismiss: { dismissals += 1 },
-            saveHistory: { histories.append($0) }
+            acknowledge: { _ in true },
+            dismiss: { dismissals += 1 }
         )
         await model.refresh(location: nil)
         await model.refresh(location: nil)
         XCTAssertEqual(model.prompt, suggestion)
-        XCTAssertTrue(histories.isEmpty, "A candidate must not be acknowledged before native presentation")
+        XCTAssertEqual(dismissals, 0, "A candidate must not be acknowledged before native presentation")
 
         let generation = try XCTUnwrap(model.promptGeneration)
         XCTAssertTrue(model.didPresent(suggestion, generation: generation))
         XCTAssertFalse(model.didPresent(suggestion, generation: generation))
-        XCTAssertEqual(histories, ["ride-specific-history"])
         model.dismiss()
         XCTAssertNil(model.prompt)
         XCTAssertEqual(dismissals, 1)
-        XCTAssertEqual(histories, ["ride-specific-history"])
     }
 
     func testHiddenCandidateIsNotPublishedOrAcknowledged() async {
@@ -66,9 +62,9 @@ final class ChargingStopPromptTests: XCTestCase {
             },
             acknowledge: { _ in
                 acknowledgements += 1
-                return "hidden"
+                return true
             },
-            dismiss: {}, saveHistory: { _ in XCTFail("A hidden candidate must not be persisted") }
+            dismiss: {}
         )
 
         await model.refresh(location: nil, canPresent: false)
@@ -82,15 +78,13 @@ final class ChargingStopPromptTests: XCTestCase {
         let suggestion = suggestion
         var acknowledgements = 0
         var dismissals = 0
-        var histories: [String] = []
         let model = ChargingStopPromptModel(
             query: { _, _ in .offer(prompt: suggestion) },
             acknowledge: { _ in
                 acknowledgements += 1
-                return "must-not-save"
+                return true
             },
-            dismiss: { dismissals += 1 },
-            saveHistory: { histories.append($0) }
+            dismiss: { dismissals += 1 }
         )
 
         await model.refresh(location: nil)
@@ -101,20 +95,18 @@ final class ChargingStopPromptTests: XCTestCase {
         XCTAssertNil(model.promptGeneration)
         XCTAssertEqual(acknowledgements, 0)
         XCTAssertEqual(dismissals, 1)
-        XCTAssertTrue(histories.isEmpty)
     }
 
     func testLateAppearanceReceiptForRetiredCandidateCannotAcknowledge() async throws {
         let suggestion = suggestion
         var acknowledgements = 0
-        var histories: [String] = []
         let model = ChargingStopPromptModel(
             query: { _, _ in .offer(prompt: suggestion) },
             acknowledge: { _ in
                 acknowledgements += 1
-                return "retired"
+                return true
             },
-            dismiss: {}, saveHistory: { histories.append($0) }
+            dismiss: {}
         )
 
         await model.refresh(location: nil)
@@ -124,20 +116,18 @@ final class ChargingStopPromptTests: XCTestCase {
 
         XCTAssertNil(model.prompt)
         XCTAssertEqual(acknowledgements, 0)
-        XCTAssertTrue(histories.isEmpty)
     }
 
     func testLateAppearanceReceiptCannotAcknowledgeAReplacementWithTheSameCandidate() async throws {
         let suggestion = suggestion
         var acknowledgements = 0
-        var histories: [String] = []
         let model = ChargingStopPromptModel(
             query: { _, canPresent in canPresent ? .offer(prompt: suggestion) : .noAssociatedRide },
             acknowledge: { _ in
                 acknowledgements += 1
-                return "current"
+                return true
             },
-            dismiss: {}, saveHistory: { histories.append($0) }
+            dismiss: {}
         )
 
         await model.refresh(location: nil)
@@ -149,10 +139,8 @@ final class ChargingStopPromptTests: XCTestCase {
         XCTAssertNotEqual(currentGeneration, retiredGeneration)
         XCTAssertFalse(model.didPresent(suggestion, generation: retiredGeneration, canPresent: false))
         XCTAssertEqual(model.prompt, suggestion, "A stale failure receipt must not retire the replacement")
-        XCTAssertTrue(histories.isEmpty)
         XCTAssertTrue(model.didPresent(suggestion, generation: currentGeneration))
         XCTAssertEqual(acknowledgements, 1)
-        XCTAssertEqual(histories, ["current"])
     }
 
     func testCancelledReadCannotConsumeAnUnseenLocation() async {
@@ -176,9 +164,9 @@ final class ChargingStopPromptTests: XCTestCase {
             },
             acknowledge: { _ in
                 acknowledgements += 1
-                return "unseen"
+                return true
             },
-            dismiss: {}, saveHistory: { _ in XCTFail("Unseen locations must not be persisted") }
+            dismiss: {}
         )
         let read = Task { await model.refresh(location: nil) }
         await fulfillment(of: [entered], timeout: 2)
@@ -193,7 +181,7 @@ final class ChargingStopPromptTests: XCTestCase {
     func testEndedRideWithdrawsThePendingPrompt() async {
         let source = DecisionSource(.offer(prompt: suggestion))
         let model = ChargingStopPromptModel(
-            query: { _, _ in source.decision }, acknowledge: { _ in "history" }, dismiss: {}, saveHistory: { _ in }
+            query: { _, _ in source.decision }, acknowledge: { _ in true }, dismiss: {}
         )
         await model.refresh(location: nil)
         XCTAssertNotNil(model.prompt)

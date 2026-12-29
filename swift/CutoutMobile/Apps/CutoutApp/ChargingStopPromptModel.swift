@@ -7,7 +7,7 @@ import Observation
     import UIKit
 #endif
 
-/// Native scheduling, local preferences and presentation for the Rust-owned prompt policy.
+/// Native presentation state for the Rust-owned prompt policy and history.
 @MainActor
 @Observable
 final class ChargingStopPromptModel {
@@ -20,9 +20,8 @@ final class ChargingStopPromptModel {
     private(set) var isNativePresentationAvailable = false
     private var acknowledgedGeneration: UInt64?
     private let query: @MainActor (MobilePhoneLocationSampleDto?, Bool) async -> MobileChargingStopDecisionDto
-    private let acknowledge: @MainActor (MobileChargingStopPromptDto) -> String?
+    private let acknowledge: @MainActor (MobileChargingStopPromptDto) -> Bool
     private let dismissPolicy: @MainActor () -> Void
-    private let saveHistory: @MainActor (String) -> Void
     private var generation: UInt64 = 0
 
     var prompt: MobileChargingStopPromptDto? { promptPresentation?.candidate }
@@ -30,11 +29,9 @@ final class ChargingStopPromptModel {
 
     convenience init(
         state: MobileRideMapState?, session: CutoutSessionStateHandle,
-        now: @escaping @MainActor () -> UInt64,
-        defaults: UserDefaults = .standard
+        now: @escaping @MainActor () -> UInt64
     ) {
-        let key = "charging-stop-prompt-history"
-        let policy = MobileChargingStopPrompts(historyJson: defaults.string(forKey: key))
+        let policy = MobileChargingStopPrompts()
         self.init(
             query: { location, canPresent in
                 guard let state else { return .noAssociatedRide }
@@ -48,8 +45,7 @@ final class ChargingStopPromptModel {
                 )
             },
             acknowledge: { policy.presented(prompt: $0) },
-            dismiss: { policy.dismiss() },
-            saveHistory: { defaults.set($0, forKey: key) }
+            dismiss: { policy.dismiss() }
         )
     }
 
@@ -67,14 +63,12 @@ final class ChargingStopPromptModel {
 
     init(
         query: @escaping @MainActor (MobilePhoneLocationSampleDto?, Bool) async -> MobileChargingStopDecisionDto,
-        acknowledge: @escaping @MainActor (MobileChargingStopPromptDto) -> String?,
-        dismiss: @escaping @MainActor () -> Void,
-        saveHistory: @escaping @MainActor (String) -> Void
+        acknowledge: @escaping @MainActor (MobileChargingStopPromptDto) -> Bool,
+        dismiss: @escaping @MainActor () -> Void
     ) {
         self.query = query
         self.acknowledge = acknowledge
         self.dismissPolicy = dismiss
-        self.saveHistory = saveHistory
     }
 
     func refresh(location: MobilePhoneLocationSampleDto?, canPresent: Bool = true) async {
@@ -116,12 +110,11 @@ final class ChargingStopPromptModel {
             return false
         }
 
-        guard let history = acknowledge(candidate) else {
+        guard acknowledge(candidate) else {
             retirePrompt()
             return false
         }
         acknowledgedGeneration = generation
-        saveHistory(history)
         return true
     }
 

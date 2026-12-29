@@ -1,6 +1,5 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -85,36 +84,6 @@ impl From<ride_maps::ChargingStopPrompt> for MobileChargingStopPromptDto {
     }
 }
 
-const MAX_HISTORY_JSON_BYTES: usize = 64 * 1024;
-const MAX_LOCATIONS: usize = 1024;
-
-#[derive(Deserialize, Serialize)]
-struct PromptHistory {
-    ride_id: Uuid,
-    locations: Vec<(i32, i32)>,
-}
-
-impl PromptHistory {
-    fn restore(
-        self,
-    ) -> Option<cutout_application::charging::stop_prompt::ChargingStopPromptService> {
-        if self.locations.len() > MAX_LOCATIONS {
-            return None;
-        }
-        let locations = self
-            .locations
-            .into_iter()
-            .map(|(lat, lon)| ride_maps::Coordinate::from_fixed_parts(lat, lon).ok())
-            .collect::<Option<Vec<_>>>()?;
-        Some(
-            cutout_application::charging::stop_prompt::ChargingStopPromptService::restored(
-                self.ride_id,
-                locations,
-            ),
-        )
-    }
-}
-
 /// Rust-owned per-ride, per-location charging-stop admission and suppression history.
 #[derive(Debug, uniffi::Object)]
 pub struct MobileChargingStopPrompts {
@@ -123,59 +92,40 @@ pub struct MobileChargingStopPrompts {
 
 #[uniffi::export]
 impl MobileChargingStopPrompts {
-    /// Restores local suppression history. A different ride automatically starts fresh.
+    /// Creates a Rust-owned suppression-history service.
     #[uniffi::constructor]
     #[must_use]
-    #[allow(
-        clippy::needless_pass_by_value,
-        reason = "UniFFI owns the optional native preference string"
-    )]
-    pub fn new(history_json: Option<String>) -> Self {
-        let state = history_json
-            .as_deref()
-            .filter(|json| json.len() <= MAX_HISTORY_JSON_BYTES)
-            .and_then(|json| serde_json::from_str::<PromptHistory>(json).ok())
-            .and_then(PromptHistory::restore)
-            .unwrap_or_default();
+    pub fn new() -> Self {
         Self {
-            state: Mutex::new(state),
+            state: Mutex::new(
+                cutout_application::charging::stop_prompt::ChargingStopPromptService::default(),
+            ),
         }
     }
 
-    /// Acknowledges actual native presentation and returns local-only suppression history.
+    /// Acknowledges actual native presentation in the Rust-owned history.
     /// Invalid or retired prompt identities cannot consume a location.
     #[must_use]
     #[allow(
         clippy::needless_pass_by_value,
         reason = "UniFFI owns prompt records at the presentation boundary"
     )]
-    pub fn presented(&self, prompt: MobileChargingStopPromptDto) -> Option<String> {
+    pub fn presented(&self, prompt: MobileChargingStopPromptDto) -> bool {
+        let Ok(coordinate) = ride_maps::Coordinate::from_degrees(
+            prompt.coordinate.latitude_degrees,
+            prompt.coordinate.longitude_degrees,
+        ) else {
+            return false;
+        };
         let prompt = ride_maps::ChargingStopPrompt {
-            ride_id: Uuid::parse_str(&prompt.ride_id).ok()?,
-            coordinate: ride_maps::Coordinate::from_degrees(
-                prompt.coordinate.latitude_degrees,
-                prompt.coordinate.longitude_degrees,
-            )
-            .ok()?,
+            ride_id: match Uuid::parse_str(&prompt.ride_id) {
+                Ok(ride_id) => ride_id,
+                Err(_) => return false,
+            },
+            coordinate,
         };
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if !state.presented(prompt) {
-            return None;
-        }
-        let (ride_id, locations) = state.history()?;
-        serde_json::to_string(&PromptHistory {
-            ride_id,
-            locations: locations
-                .iter()
-                .map(|coordinate| {
-                    (
-                        coordinate.latitude().as_i32(),
-                        coordinate.longitude().as_i32(),
-                    )
-                })
-                .collect(),
-        })
-        .ok()
+        state.presented(prompt)
     }
 
     /// Accepting or dismissing never clears this ride's prompted areas.
@@ -404,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn charging_stop_history_round_trips_per_ride_and_rejects_invalid_coordinates() {
+    fn charging_stop_history_survives_dismissal() {
         let ride_id = Uuid::from_u128(1);
         let observation = ride_maps::ChargingStopObservation {
             ride_id,
@@ -417,7 +367,7 @@ mod tests {
             location: ride_maps::ChargingLocationFix::new(0.0, 0.0, 1_000.0, 5.0),
             now_unix_seconds: 1_000.0,
         };
-        let policy = MobileChargingStopPrompts::new(None);
+        let policy = MobileChargingStopPrompts::new();
         let decision = policy
             .state
             .lock()
@@ -426,11 +376,10 @@ mod tests {
         let ride_maps::ChargingStopDecision::Offer(prompt) = decision else {
             panic!("expected prompt")
         };
-        let history = policy.presented(prompt.into()).unwrap();
+        assert!(policy.presented(prompt.into()));
         policy.dismiss();
-        let restored = MobileChargingStopPrompts::new(Some(history));
         assert_eq!(
-            restored
+            policy
                 .state
                 .lock()
                 .unwrap()
@@ -438,49 +387,6 @@ mod tests {
             ride_maps::ChargingStopDecision::Suppressed(
                 ride_maps::ChargingStopSuppression::NearbyPrompt
             )
-        );
-        let corrupt = PromptHistory {
-            ride_id,
-            locations: vec![(900_000_001, 0)],
-        };
-        assert!(corrupt.restore().is_none());
-        assert!(
-            MobileChargingStopPrompts::new(Some("invalid".into()))
-                .state
-                .lock()
-                .unwrap()
-                .history()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn charging_stop_history_rejects_oversized_json_and_too_many_locations() {
-        let ride_id = Uuid::from_u128(2);
-        let too_many = PromptHistory {
-            ride_id,
-            locations: vec![(0, 0); MAX_LOCATIONS + 1],
-        };
-        let too_many_json = serde_json::to_string(&too_many).unwrap();
-        assert!(too_many_json.len() <= MAX_HISTORY_JSON_BYTES);
-        assert!(too_many.restore().is_none());
-        assert!(
-            MobileChargingStopPrompts::new(Some(too_many_json))
-                .state
-                .lock()
-                .unwrap()
-                .history()
-                .is_none()
-        );
-
-        let oversized_json = " ".repeat(MAX_HISTORY_JSON_BYTES + 1);
-        assert!(
-            MobileChargingStopPrompts::new(Some(oversized_json))
-                .state
-                .lock()
-                .unwrap()
-                .history()
-                .is_none()
         );
     }
 }
