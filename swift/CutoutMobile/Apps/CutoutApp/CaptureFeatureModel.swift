@@ -302,12 +302,12 @@ final class CaptureFeatureModel {
 
     func finish() async -> Bool {
         let snapshot = lifecycle
-        guard let generation = snapshot.activeGeneration.map({ CaptureGeneration(rawValue: $0.value) }),
-            snapshot.finishAvailability != .unavailable
-        else { return false }
+        guard let active = snapshot.activeGeneration else { return false }
+        let generation = CaptureGeneration(rawValue: active.value)
         if let inFlightFinish, inFlightFinish.generation == generation {
             return await inFlightFinish.task.value
         }
+        guard snapshot.finishAvailability != .unavailable else { return false }
 
         let task = Task { @MainActor in await finishOperation() }
         inFlightFinish = (generation: generation, task: task)
