@@ -4,18 +4,6 @@ import Foundation
 import OSLog
 import Observation
 
-private enum RideSessionRestorationState {
-    case complete
-    case awaitingBluetooth
-    case awaitingSnapshot(platformIdentifier: String)
-    case recovering
-    case markerReadFailed
-}
-
-private struct PendingBluetoothRestoration {
-    let platformIdentifier: String?
-}
-
 struct MusicHistoryQueryResult: Equatable, Sendable {
     let events: [MobileMusicRideEventDto]
     let state: MobileMusicHistoryStateDto?
@@ -213,7 +201,7 @@ final class CutoutAppModel {
                 + "phase=\(phase);session=\(session.phase);activity=\(session.activity);"
                 + "activityAcknowledged=\(activityID?.isEmpty == false);"
                 + "activityEnded=\(session.activity == .ended);"
-                + "restoration=\(rideSessionRestorationState);error=\(String(describing: liveActivityError))"
+                + "restorationMarkerReadFailed=\(core.rideSessionStateHandle.rideRestorationMarkerReadFailed());error=\(String(describing: liveActivityError))"
         }
     #endif
 
@@ -1947,10 +1935,7 @@ final class CutoutAppModel {
     private var liveActivityRequestID: UInt64 = 0
     private var hasStarted = false
     private let selectedDeviceStore: DevicePickerSelectionStore
-    private var rideSessionRestorationState = RideSessionRestorationState.complete
-    private var restorationMarkerAtLaunch: Data?
     @ObservationIgnored private var restorationMarkerLoadTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingBluetoothRestoration: PendingBluetoothRestoration?
     private var rideMapRestoreTask: Task<Void, Never>?
     private var musicHistoryRestoreTask: Task<Void, Never>?
     private var musicHistoryRestoreGeneration: UInt64 = 0
@@ -2419,12 +2404,13 @@ final class CutoutAppModel {
         hasStarted = true
         liveRide.setSceneActive(sceneIsActive)
         core.setPresentationActive(sceneIsActive)
-        _ = core.rideSessionStateHandle.applyLinkEvent(event: .restorationStarted)
-        rideSessionRestorationState = .awaitingBluetooth
+        let markerLoadPending = rideSessionMarkerStore.requiresDatabaseLoad
+        core.rideSessionStateHandle.startRideRestoration(
+            markerLoadPending: markerLoadPending,
+            marker: markerLoadPending ? nil : rideSessionMarkerStore.marker.map { [UInt8]($0) }
+        )
         if rideSessionMarkerStore.requiresDatabaseLoad {
             beginStartupMarkerLoad()
-        } else {
-            restorationMarkerAtLaunch = rideSessionMarkerStore.marker
         }
         core.start()
         music.start(sceneIsActive: sceneIsActive)
@@ -2441,17 +2427,14 @@ final class CutoutAppModel {
                 let marker = try await store.load()
                 guard let self, !Task.isCancelled else { return }
                 restorationMarkerLoadTask = nil
-                guard case .awaitingBluetooth = rideSessionRestorationState else { return }
-                restorationMarkerAtLaunch = marker
-                if let pending = pendingBluetoothRestoration {
-                    pendingBluetoothRestoration = nil
-                    handleBluetoothRestorationResolved(pending.platformIdentifier)
-                }
+                let effect = core.rideSessionStateHandle.completeRideRestorationMarkerLoad(
+                    marker: marker.map { [UInt8]($0) }
+                )
+                applyRideRestorationEffect(effect)
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 restorationMarkerLoadTask = nil
-                guard case .awaitingBluetooth = rideSessionRestorationState else { return }
-                rideSessionRestorationState = .markerReadFailed
+                _ = core.rideSessionStateHandle.failRideRestorationMarkerLoad()
                 liveActivityError = .requestFailed
             }
         }
@@ -2461,9 +2444,7 @@ final class CutoutAppModel {
     private func retireStartupRestoration() {
         restorationMarkerLoadTask?.cancel()
         restorationMarkerLoadTask = nil
-        pendingBluetoothRestoration = nil
-        restorationMarkerAtLaunch = nil
-        rideSessionRestorationState = .complete
+        core.rideSessionStateHandle.retireRideRestoration()
     }
 
     func loadRideAutostartSetting() async {
@@ -2951,9 +2932,10 @@ final class CutoutAppModel {
     func retryLiveActivity() {
         guard liveActivityError != nil else { return }
         liveActivityError = nil
-        if case .markerReadFailed = rideSessionRestorationState {
-            rideSessionRestorationState = .awaitingBluetooth
-            beginStartupMarkerLoad()
+        if core.rideSessionStateHandle.rideRestorationMarkerReadFailed() {
+            if core.rideSessionStateHandle.retryRideRestorationMarkerLoad() {
+                beginStartupMarkerLoad()
+            }
             return
         }
         lastLiveActivitySnapshot = nil
@@ -3025,78 +3007,56 @@ final class CutoutAppModel {
     }
 
     private func handleBluetoothRestorationResolved(_ platformIdentifier: String?) {
-        if case .markerReadFailed = rideSessionRestorationState {
-            pendingBluetoothRestoration = PendingBluetoothRestoration(platformIdentifier: platformIdentifier)
+        applyRideRestorationEffect(
+            core.rideSessionStateHandle.resolveRideRestorationBluetooth(
+                platformIdentifier: platformIdentifier
+            )
+        )
+    }
+
+    private func applyRideRestorationEffect(
+        _ effect: MobileRideRestorationEffectDto,
+        snapshot: LiveActivityRideSnapshot? = nil
+    ) {
+        switch effect {
+        case .ignore, .awaitMarker:
             return
-        }
-        guard case .awaitingBluetooth = rideSessionRestorationState else { return }
-        if restorationMarkerLoadTask != nil {
-            pendingBluetoothRestoration = PendingBluetoothRestoration(platformIdentifier: platformIdentifier)
-            return
-        }
-        let marker = restorationMarkerAtLaunch
-        guard platformIdentifier != nil || marker != nil else {
-            _ = core.rideSessionStateHandle.applyLinkEvent(event: .restorationFinished)
-            rideSessionRestorationState = .complete
+        case .restoreDevice(let platformIdentifier):
+            device.restoreTarget(platformIdentifier)
+            device.restoreVehicleName(for: platformIdentifier)
+            if phase != .starting { syncLiveActivity() }
+        case .awaitSnapshot(let platformIdentifier):
+            device.restoreTarget(platformIdentifier)
+            device.restoreVehicleName(for: platformIdentifier)
+            syncLiveActivity()
+        case .recoverRide(let restoredPlatformIdentifier, let persistedMarker):
+            if let restoredPlatformIdentifier {
+                device.restoreTarget(restoredPlatformIdentifier)
+                device.restoreVehicleName(for: restoredPlatformIdentifier)
+            }
+            beginRideSessionRecovery(
+                restoredPlatformIdentifier: restoredPlatformIdentifier,
+                snapshot: snapshot,
+                persistedMarker: persistedMarker.map { Data($0) }
+            )
+        case .finished:
             if let scanState = devicePickerScanState {
                 handleScanStateChange(scanState)
             }
-            // Connection callbacks may have completed while the marker read was pending.
-            if phase != .starting {
-                syncLiveActivity()
-            }
-            return
+            if phase != .starting { syncLiveActivity() }
         }
-        if let platformIdentifier {
-            device.restoreTarget(platformIdentifier)
-            device.restoreVehicleName(for: platformIdentifier)
-        }
-        if platformIdentifier != nil, marker == nil {
-            rideSessionRestorationState = .complete
-            if phase != .starting {
-                syncLiveActivity()
-            }
-            return
-        }
-        if let platformIdentifier, let marker {
-            let markerMatches: Bool
-            do {
-                markerMatches = try core.rideSessionStateHandle
-                    .rideSessionMarkerMatchesPlatformIdentifier(
-                        marker: marker,
-                        platformIdentifier: platformIdentifier
-                    )
-            } catch {
-                liveActivityError = .requestFailed
-                markerMatches = false
-            }
-            if !markerMatches {
-                beginRideSessionRecovery(
-                    restoredPlatformIdentifier: platformIdentifier,
-                    snapshot: nil
-                )
-                return
-            }
-        }
-        guard let platformIdentifier else {
-            beginRideSessionRecovery(restoredPlatformIdentifier: nil, snapshot: nil)
-            return
-        }
-        rideSessionRestorationState = .awaitingSnapshot(platformIdentifier: platformIdentifier)
-        syncLiveActivity()
     }
 
     private func beginRideSessionRecovery(
         restoredPlatformIdentifier: String?,
-        snapshot: LiveActivityRideSnapshot?
+        snapshot: LiveActivityRideSnapshot?,
+        persistedMarker: Data?
     ) {
-        rideSessionRestorationState = .recovering
         liveActivityRequestID += 1
         let requestID = liveActivityRequestID
         let telemetryAtMs = snapshot == nil ? 0 : (latestPlatformDisplayState ?? displayState).lastUpdate?.rawValue ?? 0
         let presentationAtMs = core.now().rawValue
         let nativeEnqueuedAtMs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000)
-        let persistedMarker = restorationMarkerAtLaunch
         Task { [weak self, liveActivityCoordinator] in
             let recoveryResult = await liveActivityCoordinator.recoverPersistedRide(
                 requestID: requestID,
@@ -3109,9 +3069,9 @@ final class CutoutAppModel {
             )
             let error = await liveActivityCoordinator.lastError
             guard let self, liveActivityRequestID == requestID,
-                case .recovering = rideSessionRestorationState
+                core.rideSessionStateHandle.rideRestorationWaitForRecovery(hasSnapshot: false)
             else { return }
-            rideSessionRestorationState = .complete
+            core.rideSessionStateHandle.finishRideRestorationRecovery()
             liveActivityError = error
             switch recoveryResult {
             case .adopted:
@@ -3127,7 +3087,6 @@ final class CutoutAppModel {
                 if restoredPlatformIdentifier == nil,
                     let scanState = devicePickerScanState
                 {
-                    _ = core.rideSessionStateHandle.applyLinkEvent(event: .restorationFinished)
                     handleScanStateChange(scanState)
                 }
             }
@@ -3138,20 +3097,16 @@ final class CutoutAppModel {
     private func waitForRideSessionRecoveryIfNeeded(
         snapshot: LiveActivityRideSnapshot?
     ) -> Bool {
-        switch rideSessionRestorationState {
-        case .complete:
-            return false
-        case .awaitingBluetooth, .recovering, .markerReadFailed:
-            return true
-        case .awaitingSnapshot(let platformIdentifier):
-            if let snapshot {
-                beginRideSessionRecovery(
-                    restoredPlatformIdentifier: platformIdentifier,
-                    snapshot: snapshot
-                )
-            }
-            return true
+        let waiting = core.rideSessionStateHandle.rideRestorationWaitForRecovery(
+            hasSnapshot: snapshot != nil
+        )
+        if let snapshot {
+            applyRideRestorationEffect(
+                core.rideSessionStateHandle.rideRestorationSnapshotAvailable(),
+                snapshot: snapshot
+            )
         }
+        return waiting
     }
 
     private static func makeSessionDriver(
