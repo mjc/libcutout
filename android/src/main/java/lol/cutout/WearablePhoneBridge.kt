@@ -119,7 +119,7 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         val metric = useMetricUnits
         val frame = presentation.wristFrame(elapsedMs.toULong(), System.currentTimeMillis())
         val headroom = if (frame.pwmPermille != null) {
-            resolveSessionState()?.deviceCockpitHeadroomSummary(frame.nowMs, 2_000UL, 0.toUShort())?.latestHeadroomPermille
+            resolveSessionState()?.deviceCockpitHeadroomSummary(frame.nowMs, frame.maxAgeMs, 0.toUShort())?.latestHeadroomPermille
         } else null
         if (closed) return
         if (wearReachable) {
@@ -201,6 +201,8 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
                 putLong("updatedAtElapsedMs", frame.nowMs.toLong())
                 putLong("publishedAtEpochMs", frame.nowEpochMs)
                 putLong("validUntilEpochMs", frame.validUntilEpochMs)
+                putLong("maxAgeMs", frame.maxAgeMs.coerceAtMost(Long.MAX_VALUE.toULong()).toLong())
+                putLong("maxClockSkewMs", frame.maxClockSkewMs.coerceAtMost(Long.MAX_VALUE.toULong()).toLong())
                 putBoolean("hasSpeed", frame.speedMmPerS != null)
                 frame.speedMmPerS?.let { speed ->
                     val display = rideSpeedDisplayForUnits(speed.toLong(), useMetricUnits)

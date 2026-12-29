@@ -724,6 +724,10 @@ pub struct MobileHorizonWristInputDto {
     pub now_epoch_ms: i64,
 }
 
+/// Maximum forward skew between phone and watch wall clocks when converting a
+/// Rust-issued publication deadline to watch monotonic time.
+const HORIZON_WRIST_MAX_CLOCK_SKEW_MS: u64 = 10_000;
+
 /// Both wrist transports encode this single publication and share its deadline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileHorizonWristFrameDto {
@@ -746,6 +750,11 @@ pub struct MobileHorizonWristFrameDto {
     pub now_epoch_ms: i64,
     pub observed_epoch_ms: i64,
     pub valid_until_epoch_ms: i64,
+    /// Maximum allowed observation age for this frame, derived from Rust session staleness policy.
+    pub max_age_ms: u64,
+    /// Maximum allowed forward clock skew when converting `now_epoch_ms`/`valid_until_epoch_ms`
+    /// onto a companion watch's monotonic clock.
+    pub max_clock_skew_ms: u64,
 }
 
 #[must_use]
@@ -799,6 +808,8 @@ pub fn mobile_resolve_horizon_wrist_frame(
         valid_until_epoch_ms: input
             .now_epoch_ms
             .saturating_add_unsigned(timing.remaining_ms),
+        max_age_ms: cutout_core::RIDE_SESSION_STALE_AFTER.as_milliseconds(),
+        max_clock_skew_ms: HORIZON_WRIST_MAX_CLOCK_SKEW_MS,
     }
 }
 
@@ -1651,6 +1662,15 @@ mod tests {
         assert!(!frame.current_fresh);
         assert_eq!(frame.observed_epoch_ms, 49_200);
         assert_eq!(frame.valid_until_epoch_ms, 51_200);
+        assert_eq!(
+            frame.max_age_ms,
+            cutout_core::RIDE_SESSION_STALE_AFTER.as_milliseconds()
+        );
+        assert_eq!(frame.max_clock_skew_ms, HORIZON_WRIST_MAX_CLOCK_SKEW_MS);
+        assert!(
+            u64::try_from(frame.valid_until_epoch_ms - frame.now_epoch_ms)
+                .is_ok_and(|remaining| remaining <= frame.max_age_ms)
+        );
         input.connection.as_mut().unwrap().generation += 1;
         let stale = mobile_resolve_horizon_wrist_frame(input);
         assert!(!stale.connected);
@@ -1658,6 +1678,8 @@ mod tests {
         assert_eq!(stale.battery, None);
         assert_eq!(stale.trip_distance_mm, None);
         assert_eq!(stale.valid_until_epoch_ms, stale.now_epoch_ms);
+        assert_eq!(stale.max_age_ms, frame.max_age_ms);
+        assert_eq!(stale.max_clock_skew_ms, frame.max_clock_skew_ms);
     }
 
     #[test]
