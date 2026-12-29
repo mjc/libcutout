@@ -447,19 +447,18 @@ class ChargingSpotEditorPanel(
             showIssue("${context.getString(R.string.charging_latitude)} / ${context.getString(R.string.charging_longitude)}")
             return
         }
-        val priceDto = if (cost == MobileChargingCostDto.PAID) {
-            when (val parsed = mobileChargingParsePriceDraft(
-                cost, price.text.toString(), currency.text.toString(), priceBasis,
-            )) {
-                MobileChargingPriceDraftDto.Absent -> null
-                is MobileChargingPriceDraftDto.Valid -> parsed.price
-                MobileChargingPriceDraftDto.Invalid -> {
-                    showIssue(context.getString(R.string.charging_validation))
-                    return
-                }
+        val priceDto = when (val parsed = mobileChargingParsePriceDraft(
+            cost,
+            if (cost == MobileChargingCostDto.FREE) "" else price.text.toString(),
+            if (cost == MobileChargingCostDto.FREE) "" else currency.text.toString(),
+            if (cost == MobileChargingCostDto.FREE) null else priceBasis,
+        )) {
+            MobileChargingPriceDraftDto.Absent -> null
+            is MobileChargingPriceDraftDto.Valid -> parsed.price
+            MobileChargingPriceDraftDto.Invalid -> {
+                showIssue(context.getString(R.string.charging_validation))
+                return
             }
-        } else {
-            null
         }
         val included = mutableListOf<MobileChargingSupplyDto>()
         for (row in supplyRows) {

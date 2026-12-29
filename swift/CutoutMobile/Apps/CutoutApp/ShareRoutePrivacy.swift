@@ -4,6 +4,8 @@ import SwiftUI
 
 struct ShareRoutePrivacySettingsView: View {
     @State private var endpointRadiusM = Int(ShareRoutePrivacySettings.defaultRadius)
+    @State private var hasUserEdited = false
+    @State private var isHydratingInitialRadius = false
 
     var body: some View {
         ScrollView {
@@ -13,7 +15,21 @@ struct ShareRoutePrivacySettingsView: View {
                 HorizonFlatRow(title: localizedAppText("setup.share_privacy.radius")) {
                     EmptyView()
                 } trailing: {
-                    Picker(localizedAppText("setup.share_privacy.radius"), selection: $endpointRadiusM) {
+                    Picker(
+                        localizedAppText("setup.share_privacy.radius"),
+                        selection: Binding(
+                            get: { endpointRadiusM },
+                            set: { radius in
+                                guard radius != endpointRadiusM else { return }
+                                hasUserEdited = true
+                                endpointRadiusM = radius
+                                guard !isHydratingInitialRadius else { return }
+                                Task {
+                                    try? await ShareRoutePrivacySettings.saveDurableRadius(UInt32(clamping: radius))
+                                }
+                            }
+                        )
+                    ) {
                         ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
                             Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(Int(radius))
                         }
@@ -36,13 +52,12 @@ struct ShareRoutePrivacySettingsView: View {
         .horizonScreenCanvas()
         .navigationTitle(localizedAppText("setup.share_privacy"))
         .task {
-            endpointRadiusM = Int(
+            let radius = Int(
                 (try? await ShareRoutePrivacySettings.loadDurableRadius()) ?? ShareRoutePrivacySettings.defaultRadius)
-        }
-        .onChange(of: endpointRadiusM) { _, value in
-            Task {
-                try? await ShareRoutePrivacySettings.saveDurableRadius(UInt32(clamping: value))
-            }
+            guard !hasUserEdited else { return }
+            isHydratingInitialRadius = true
+            endpointRadiusM = radius
+            isHydratingInitialRadius = false
         }
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

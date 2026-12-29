@@ -303,6 +303,8 @@ struct RideVideoExportSheet: View {
     let routeIsSimplified: Bool
     @State private var options = RideVideoExportOptions()
     @State private var routeRadiusM = ShareRoutePrivacySettings.defaultRadius
+    @State private var hasUserEditedRouteRadius = false
+    @State private var isHydratingRouteRadius = false
     @State private var exportTask: Task<Void, Never>?
     @State private var outputURL: URL?
     @State private var failure: String?
@@ -444,7 +446,19 @@ struct RideVideoExportSheet: View {
                             HorizonFlatRow(title: localizedAppText("ride_map.share_radius")) {
                                 EmptyView()
                             } trailing: {
-                                Picker(localizedAppText("ride_map.share_radius"), selection: $routeRadiusM) {
+                                Picker(
+                                    localizedAppText("ride_map.share_radius"),
+                                    selection: Binding(
+                                        get: { routeRadiusM },
+                                        set: { radius in
+                                            guard radius != routeRadiusM else { return }
+                                            if !isHydratingRouteRadius {
+                                                hasUserEditedRouteRadius = true
+                                            }
+                                            routeRadiusM = radius
+                                        }
+                                    )
+                                ) {
                                     ForEach(ShareRoutePrivacySettings.radii, id: \.self) { radius in
                                         Text(ShareRoutePrivacySettings.formattedRadius(radius)).tag(radius)
                                     }
@@ -564,8 +578,12 @@ struct RideVideoExportSheet: View {
             previewTask?.cancel()
         }
         .task {
-            routeRadiusM =
+            let radius =
                 (try? await ShareRoutePrivacySettings.loadDurableRadius()) ?? ShareRoutePrivacySettings.defaultRadius
+            guard !hasUserEditedRouteRadius else { return }
+            isHydratingRouteRadius = true
+            routeRadiusM = radius
+            isHydratingRouteRadius = false
         }
         .fileImporter(isPresented: $showingClipPicker, allowedContentTypes: [.movie], allowsMultipleSelection: false) {
             result in

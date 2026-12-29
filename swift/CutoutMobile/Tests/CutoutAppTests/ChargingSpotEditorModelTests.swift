@@ -945,17 +945,22 @@ final class ChargingSpotEditorModelTests: XCTestCase {
     }
 
     func testPriceDraftAcceptsThreeLetterCurrencyWithoutAnIsoList() {
-        let price = ChargingPriceDraft.makePrice(
-            amount: "12.34", currency: "abc", basis: .perHour, locale: Locale(identifier: "en_US")
+        XCTAssertEqual(
+            mobileChargingParsePriceDraft(cost: .paid, amount: "12.34", currency: "abc", basis: .perHour),
+            .valid(
+                price: MobileChargingPriceDto(
+                    amountMinor: 1_234, currency: "ABC", minorUnitExponent: 2, basis: .perHour
+                ))
         )
-        XCTAssertEqual(price?.currency, "ABC")
-        XCTAssertEqual(price?.amountMinor, 1_234)
-        XCTAssertEqual(price?.minorUnitExponent, 2)
-        XCTAssertNil(
-            ChargingPriceDraft.makePrice(amount: "", currency: "USD", basis: nil, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(
+            mobileChargingParsePriceDraft(cost: .paid, amount: "", currency: "USD", basis: nil), .absent
         )
-        XCTAssertNil(ChargingPriceDraft.makePrice(amount: "1", currency: "US", basis: .perHour))
-        XCTAssertNil(ChargingPriceDraft.makePrice(amount: "1", currency: "US1", basis: .perHour))
+        XCTAssertEqual(
+            mobileChargingParsePriceDraft(cost: .paid, amount: "1", currency: "US", basis: .perHour), .invalid
+        )
+        XCTAssertEqual(
+            mobileChargingParsePriceDraft(cost: .paid, amount: "1", currency: "US1", basis: .perHour), .invalid
+        )
     }
 
     func testBlankUsdAmountIsNotAnIncompletePrice() {

@@ -156,6 +156,8 @@ internal class RideRoutePrivacyPanel(
     private val ui = CutoutUi(context)
     private val preferences = RideRoutePrivacyPreferences(context, runtime)
     private val choices = RadioGroup(context).apply { orientation = RadioGroup.VERTICAL }
+    private var hasUserEdited = false
+    private var isHydratingInitialRadius = false
 
     init {
         tag = "route_privacy.screen"
@@ -173,6 +175,8 @@ internal class RideRoutePrivacyPanel(
             }, RadioGroup.LayoutParams(-1, -2))
         }
         choices.setOnCheckedChangeListener { group, checkedId ->
+            if (isHydratingInitialRadius) return@setOnCheckedChangeListener
+            hasUserEdited = true
             (0 until group.childCount).asSequence().map(group::getChildAt)
                 .filterIsInstance<RadioButton>().firstOrNull { it.id == checkedId }?.let { selected ->
                     preferences.save(selected.tag.toString().substringAfterLast('.').toInt())
@@ -180,9 +184,12 @@ internal class RideRoutePrivacyPanel(
         }
         preferences.load { result ->
             result.onSuccess { radius ->
+                if (hasUserEdited) return@onSuccess
+                isHydratingInitialRadius = true
                 (0 until choices.childCount).asSequence().map(choices::getChildAt)
                     .filterIsInstance<RadioButton>().firstOrNull { it.tag == "route_privacy.radius.$radius" }
                     ?.isChecked = true
+                isHydratingInitialRadius = false
             }
         }
         choices.tag = "route_privacy.radius_choices"
