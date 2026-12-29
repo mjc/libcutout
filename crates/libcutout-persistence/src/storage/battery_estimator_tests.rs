@@ -64,7 +64,7 @@ fn fresh_schema_v70_and_v69_upgrade_create_verified_tables_and_preserve_data() {
     let fresh_version: i64 = fresh_conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(fresh_version, 70);
+    assert_eq!(fresh_version, CURRENT_SCHEMA_VERSION);
     battery_estimator::verify_schema(&fresh_conn).unwrap();
 
     // Model an existing schema v69 database with ride_display_preferences rows and no v70 tables.
@@ -110,7 +110,7 @@ fn fresh_schema_v70_and_v69_upgrade_create_verified_tables_and_preserve_data() {
     let migrated_version: i64 = migrated_conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(migrated_version, 70);
+    assert_eq!(migrated_version, CURRENT_SCHEMA_VERSION);
     battery_estimator::verify_schema(&migrated_conn).unwrap();
 }
 

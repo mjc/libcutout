@@ -1,7 +1,7 @@
 use super::{MapPointId, SpatialRowId, StorageError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 70;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 71;
 const ARCHIVE_REPAIR_SCHEMA_VERSION: i64 = 61;
 const APPLICATION_ID: i64 = 0x4355_544f;
 
@@ -93,6 +93,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         67 => migrate_v67_to_current(connection)?,
         68 => migrate_v68_to_current(connection)?,
         69 => migrate_v69_to_current(connection)?,
+        70 => migrate_v70_to_current(connection)?,
         CURRENT_SCHEMA_VERSION => {}
         _ => return Err(StorageError::InvalidDatabaseIdentity),
     }
@@ -107,6 +108,8 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     super::ride_photos::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
     super::battery_estimator::ensure_schema(connection)?;
+    super::ensure_app_preferences_schema(connection)?;
+    super::ensure_voltage_sag_tombstones_schema(connection)?;
     Ok(())
 }
 
@@ -532,6 +535,8 @@ pub(crate) fn create_current_schema(connection: &Connection) -> Result<(), Stora
     super::ride_photos::ensure_schema(connection)?;
     super::ride_measurements::ensure_schema(connection)?;
     super::battery_estimator::ensure_schema(connection)?;
+    super::ensure_app_preferences_schema(connection)?;
+    super::ensure_voltage_sag_tombstones_schema(connection)?;
     Ok(())
 }
 
@@ -2122,6 +2127,8 @@ fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
         "capture_evidence",
         "selected_device",
         "voltage_sag_models",
+        "voltage_sag_tombstones",
+        "app_preferences",
         "ride_session_marker",
         "pevcap_imports",
         "pevcap_import_work",
@@ -2563,6 +2570,15 @@ fn migrate_v69_to_current(connection: &mut Connection) -> Result<(), StorageErro
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     super::battery_estimator::ensure_schema(&transaction)?;
     super::battery_estimator::verify_schema(&transaction)?;
+    transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_v70_to_current(connection: &mut Connection) -> Result<(), StorageError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::ensure_app_preferences_schema(&transaction)?;
+    super::ensure_voltage_sag_tombstones_schema(&transaction)?;
     transaction.execute_batch(&schema_pragmas(CURRENT_SCHEMA_VERSION))?;
     transaction.commit()?;
     Ok(())
@@ -5578,6 +5594,184 @@ mod tests {
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
             43
+        );
+    }
+
+    #[test]
+    fn fresh_schema_includes_app_preferences_and_voltage_sag_tombstones() {
+        let connection = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&connection).unwrap();
+
+        assert_eq!(
+            connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        assert!(table_exists(&connection, "app_preferences").unwrap());
+        assert!(table_exists(&connection, "voltage_sag_tombstones").unwrap());
+        verify_required_tables(&connection).unwrap();
+        verify_current_schema(&connection).unwrap();
+
+        connection
+            .execute_batch("DROP TABLE app_preferences;")
+            .unwrap();
+        assert!(matches!(
+            verify_required_tables(&connection),
+            Err(StorageError::InvalidDatabaseIdentity)
+        ));
+
+        super::super::ensure_app_preferences_schema(&connection).unwrap();
+        connection
+            .execute_batch("DROP TABLE voltage_sag_tombstones;")
+            .unwrap();
+        assert!(matches!(
+            verify_required_tables(&connection),
+            Err(StorageError::InvalidDatabaseIdentity)
+        ));
+    }
+
+    #[test]
+    fn schema_v70_upgrade_without_lazy_tables_creates_both_and_passes_verification() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&connection).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE app_preferences;
+                 DROP TABLE voltage_sag_tombstones;
+                 PRAGMA user_version = 70;",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        assert_eq!(
+            connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        assert!(table_exists(&connection, "app_preferences").unwrap());
+        assert!(table_exists(&connection, "voltage_sag_tombstones").unwrap());
+        verify_required_tables(&connection).unwrap();
+        verify_current_schema(&connection).unwrap();
+    }
+
+    #[test]
+    fn schema_v70_upgrade_preserves_lazily_created_app_preferences_and_voltage_sag_tombstones() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&connection).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO app_preferences (
+                     id,
+                     default_music_history_policy,
+                     default_music_history_policy_revision,
+                     auto_connect_enabled,
+                     share_route_privacy_radius_m
+                 ) VALUES (1, 'opaque_item', 3, 0, 500);
+                 INSERT INTO voltage_sag_tombstones (device_identity, deleted_at_ms)
+                 VALUES ('wheel-a', 1700000000123), ('wheel-b', 1700000000456);
+                 PRAGMA user_version = 70;",
+            )
+            .unwrap();
+
+        migrate(&mut connection).unwrap();
+
+        assert_eq!(
+            connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        verify_required_tables(&connection).unwrap();
+        verify_current_schema(&connection).unwrap();
+
+        let prefs: (String, i64, i64, i64) = connection
+            .query_row(
+                "SELECT default_music_history_policy,
+                        default_music_history_policy_revision,
+                        auto_connect_enabled,
+                        share_route_privacy_radius_m
+                 FROM app_preferences WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(prefs, ("opaque_item".to_owned(), 3, 0, 500));
+
+        let mut stmt = connection
+            .prepare(
+                "SELECT device_identity, deleted_at_ms
+                 FROM voltage_sag_tombstones
+                 ORDER BY device_identity",
+            )
+            .unwrap();
+        let tombstones: Vec<(String, i64)> = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            tombstones,
+            vec![
+                ("wheel-a".to_owned(), 1_700_000_000_123),
+                ("wheel-b".to_owned(), 1_700_000_000_456),
+            ]
+        );
+    }
+
+    #[test]
+    fn schema_v70_upgrade_handles_single_lazy_table_and_preserves_its_rows() {
+        // Only app_preferences existed lazily.
+        let mut prefs_only = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&prefs_only).unwrap();
+        prefs_only
+            .execute_batch(
+                "INSERT INTO app_preferences (id, auto_connect_enabled, share_route_privacy_radius_m)
+                 VALUES (1, 0, 1000);
+                 DROP TABLE voltage_sag_tombstones;
+                 PRAGMA user_version = 70;",
+            )
+            .unwrap();
+        migrate(&mut prefs_only).unwrap();
+        verify_required_tables(&prefs_only).unwrap();
+        verify_current_schema(&prefs_only).unwrap();
+        assert_eq!(
+            prefs_only
+                .query_row(
+                    "SELECT auto_connect_enabled, share_route_privacy_radius_m
+                     FROM app_preferences WHERE id = 1",
+                    [],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .unwrap(),
+            (0, 1000)
+        );
+
+        // Only voltage_sag_tombstones existed lazily.
+        let mut tombstones_only = Connection::open_in_memory().unwrap();
+        initialize_current_schema(&tombstones_only).unwrap();
+        tombstones_only
+            .execute_batch(
+                "DROP TABLE app_preferences;
+                 INSERT INTO voltage_sag_tombstones (device_identity, deleted_at_ms)
+                 VALUES ('wheel-only', 1700000000999);
+                 PRAGMA user_version = 70;",
+            )
+            .unwrap();
+        migrate(&mut tombstones_only).unwrap();
+        verify_required_tables(&tombstones_only).unwrap();
+        verify_current_schema(&tombstones_only).unwrap();
+        assert_eq!(
+            tombstones_only
+                .query_row(
+                    "SELECT deleted_at_ms FROM voltage_sag_tombstones WHERE device_identity = 'wheel-only'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1_700_000_000_999
         );
     }
 }
