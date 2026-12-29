@@ -81,8 +81,11 @@ class CutoutApp extends Application.AppBase {
         var publishedAtSecondsValue = data.get("publishedAtEpochSeconds");
         var validUntilMsValue = data.get("validUntilEpochMs");
         var nowEpochSeconds = Time.now().value().toLong();
-        var hasDeadline = publishedAtMsValue instanceof Lang.Number &&
-            publishedAtSecondsValue instanceof Lang.Number && validUntilMsValue instanceof Lang.Number;
+        // Android sends epoch milliseconds as 64-bit integers. A Number alone
+        // cannot hold them. Connect IQ can decode the seconds field at either width.
+        var hasDeadline = publishedAtMsValue instanceof Lang.Long &&
+            validUntilMsValue instanceof Lang.Long &&
+            (publishedAtSecondsValue instanceof Lang.Long || publishedAtSecondsValue instanceof Lang.Number);
         var publishedAtMs = hasDeadline ? publishedAtMsValue.toLong() : 0;
         var publishedAtSeconds = hasDeadline ? publishedAtSecondsValue.toLong() : 0;
         var validUntilMs = hasDeadline ? validUntilMsValue.toLong() : 0;
@@ -91,8 +94,6 @@ class CutoutApp extends Application.AppBase {
         // existing +/-2 second skew window and require the millisecond timestamp
         // to agree with its companion seconds value.
         var timestampsValid = hasDeadline && publishedAtMs > 0 && validUntilMs > publishedAtMs &&
-            publishedAtMsValue == publishedAtMs && publishedAtSecondsValue == publishedAtSeconds &&
-            validUntilMsValue == validUntilMs &&
             publishedAtMs / 1000 == publishedAtSeconds &&
             validUntilMs - publishedAtMs <= 2000 && ageSeconds >= -2 && ageSeconds <= 2;
         // Treat the current second as its latest possible millisecond so clock
