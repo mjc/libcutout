@@ -1,6 +1,8 @@
 //! `UniFFI` bindings for configurable Ride cockpit preferences, rolling headroom trace,
 //! and live session peaks.
 
+mod frame;
+pub use frame::*;
 mod preferences;
 pub use preferences::*;
 
@@ -64,6 +66,21 @@ pub struct MobileRideTemperatureProjectionDto {
     pub value_millicelsius: Option<i32>,
 }
 
+fn qualified_temperature(
+    reading: Option<TemperatureReading>,
+    observed_at: Option<MobileMonotonicMillisDto>,
+    now_ms: u64,
+) -> Option<i32> {
+    let reading = reading?;
+    (reading.source == MobileValueSourceDto::Reported
+        && reading.quality == MobileValueQualityDto::Known
+        && crate::ride_activity_work::telemetry_sample_is_fresh(
+            Some(observed_at?.milliseconds),
+            now_ms,
+        ))
+    .then_some(reading.value.value)
+}
+
 /// Selects the temperature value and component label shared by the iOS and Android Ride screens.
 ///
 /// Component warnings take priority and select only their named component. Generic temperature
@@ -91,18 +108,7 @@ pub fn mobile_project_ride_temperature(
         };
     }
 
-    let reported_known_fresh =
-        |reading: Option<TemperatureReading>, observed_at: Option<MobileMonotonicMillisDto>| {
-            let reading = reading?;
-            let observed_at = observed_at?;
-            (reading.source == MobileValueSourceDto::Reported
-                && reading.quality == MobileValueQualityDto::Known
-                && crate::ride_activity_work::telemetry_sample_is_fresh(
-                    Some(observed_at.milliseconds),
-                    now_ms,
-                ))
-            .then_some(reading.value.value)
-        };
+    let reported_known_fresh = |reading, at| qualified_temperature(reading, at, now_ms);
 
     let typed_value_millicelsius = match component {
         Controller => reported_known_fresh(
@@ -1017,6 +1023,60 @@ mod tests {
             battery_level_estimated: None,
             battery_level_estimated_observed_at_ms: None,
         }
+    }
+
+    #[test]
+    fn ride_frame_uses_independent_inclusive_deadlines_and_preserves_zero() {
+        let at = |milliseconds| Some(MobileMonotonicMillisDto { milliseconds });
+        let mut s = empty_snapshot();
+        s.at_ms = at(5_000);
+        s.speed = Some(SpeedReading {
+            value: Speed { value: 0 },
+            source: MobileValueSourceDto::Reported,
+            quality: MobileValueQualityDto::Known,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        });
+        s.speed_observed_at_ms = at(3_000);
+        s.battery_level_reported_observed_at_ms = at(3_100);
+        s.battery_level_estimated_observed_at_ms = at(3_200);
+        s.footpad_adc1_observed_at_ms = at(3_300);
+        s.footpad_adc2_observed_at_ms = at(3_400);
+        s.footpad_contact_observed_at_ms = at(3_500);
+        s.power_observed_at_ms = at(4_000);
+        s.voltage_observed_at_ms = at(u64::MAX);
+        let frame = |now| mobile_ride_frame(Some(s.clone()), now, true, None, false);
+        assert_eq!(frame(5_000).speed_mm_per_s, Some(0));
+        assert_eq!(frame(5_001).speed_mm_per_s, None);
+        for now in [5_000, 5_100, 5_200, 5_300, 5_400, 5_500, 7_000, 9_000] {
+            assert_eq!(frame(now).refresh_at_ms, Some(now + 1));
+        }
+        assert!(frame(7_001).stale);
+        assert_eq!(frame(9_001).refresh_at_ms, None);
+        assert_eq!(frame(u64::MAX).refresh_at_ms, None);
+    }
+
+    #[test]
+    fn ride_frame_warning_admission_preserves_protocol_and_demo_boundaries() {
+        use crate::MobileVescRideStopReasonDto as Stop;
+        let mut s = empty_snapshot();
+        s.at_ms = Some(MobileMonotonicMillisDto { milliseconds: 101 });
+        s.vesc_warning = Some(MobileVescRideWarningDto::None);
+        s.vesc_stop_reason = Some(Stop::SwitchHalf);
+        s.operating_state = RideOperatingState::Parked;
+        assert!(!mobile_ride_frame(Some(s.clone()), 101, true, None, false).warning_active);
+        s.vesc_warning = Some(MobileVescRideWarningDto::Sensors);
+        let frame = mobile_ride_frame(Some(s.clone()), 101, true, None, false);
+        let warning = frame
+            .warning
+            .expect("warning supersedes the retained dismount");
+        assert_eq!(warning.title_key, "vesc.warning.sensors");
+        assert!(warning.shows_footpad);
+        assert!(!mobile_ride_frame(Some(s.clone()), 101, false, None, false).warning_active);
+        let demo = mobile_ride_frame(Some(s), 101, true, Some(true), true);
+        assert!(demo.stale && demo.warning_active);
+        assert!(demo.warning.is_none() && !demo.demo_warning && demo.refresh_at_ms.is_none());
+        let waiting = mobile_ride_frame(None, 101, true, None, true);
+        assert!(!waiting.live && !waiting.stale && !waiting.warning_active);
     }
 
     #[test]

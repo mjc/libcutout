@@ -1,0 +1,225 @@
+//! One clock sample drives the live Ride readings and the next native timer.
+
+use super::{
+    MobileRideTemperatureInputDto, MobileRideTemperatureProjectionDto,
+    mobile_project_ride_temperature, mobile_ride_shows_footpad_stop,
+};
+use crate::{
+    MobileMonotonicMillisDto, MobileTelemetrySnapshotDto, MobileValueQualityDto,
+    MobileValueSourceDto, MobileVescRideStopReasonDto, MobileVescRideWarningDto,
+    RideOperatingState, ride_activity_work::telemetry_sample_is_fresh,
+};
+use cutout_core::CONNECTED_WHEEL_MOTION_FRESHNESS_MS;
+use cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS;
+
+/// Localized warning selection shared by Ride and the VESC detail screen.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRideWarningCardDto {
+    /// Key for the native translation table.
+    pub title_key: String,
+    /// Default description if contact details aren't available.
+    pub detail_key: String,
+    /// Use current footpad details when present.
+    pub shows_footpad: bool,
+}
+
+/// A warning takes precedence over a retained stop. A parked dismount is diagnostic only.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_warning_card(
+    warning: MobileVescRideWarningDto,
+    stop: MobileVescRideStopReasonDto,
+    operating_state: RideOperatingState,
+    speed_mm_per_s: Option<i32>,
+) -> Option<MobileRideWarningCardDto> {
+    use MobileVescRideStopReasonDto as S;
+    use MobileVescRideWarningDto as W;
+    let title = match warning {
+        W::Unknown => return None,
+        W::LowVoltage => "vesc.warning.low_voltage",
+        W::HighVoltage => "vesc.warning.high_voltage",
+        W::MosfetTemperature => "vesc.warning.mosfet_temperature",
+        W::MotorTemperature => "vesc.warning.motor_temperature",
+        W::Current => "vesc.warning.current",
+        W::SpeedPushback | W::DutyPushback => "vesc.warning.duty_pushback",
+        W::TemperaturePushback => "vesc.warning.temperature_pushback",
+        W::Wheelslip => "vesc.warning.wheelslip",
+        W::Sensors => "vesc.warning.sensors",
+        W::LowBattery => "vesc.warning.low_battery",
+        W::Error | W::BmsConnection => "vesc.warning.error",
+        W::None => match stop {
+            S::None => return None,
+            S::SwitchHalf | S::SwitchFull
+                if !mobile_ride_shows_footpad_stop(operating_state, speed_mm_per_s) =>
+            {
+                return None;
+            }
+            S::SwitchHalf => "vesc.stop.switch_half",
+            S::SwitchFull => "vesc.stop.switch_full",
+            S::Pitch => "vesc.stop.pitch",
+            S::Roll => "vesc.stop.roll",
+            S::Reverse => "vesc.stop.reverse",
+            S::QuickStop => "vesc.stop.quick_stop",
+        },
+    };
+    Some(MobileRideWarningCardDto {
+        title_key: title.to_owned(),
+        detail_key: if warning == W::None {
+            "vesc.stop.detail"
+        } else {
+            "vesc.warning.live_telemetry"
+        }
+        .to_owned(),
+        shows_footpad: matches!(warning, W::DutyPushback | W::Sensors),
+    })
+}
+
+/// Current readings and the first instant a displayed value must be recomputed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRideFrameDto {
+    /// Aggregate telemetry admission, independent of individual channel clocks.
+    pub live: bool,
+    /// A previously present sample has expired, or a demo has dropped out.
+    pub stale: bool,
+    /// Monotonic deadline for a single native wakeup.
+    pub refresh_at_ms: Option<u64>,
+    /// Window for the session headroom tracker.
+    pub stale_after_ms: u64,
+    /// Signed measured speed. Zero is distinct from an absent measurement.
+    pub speed_mm_per_s: Option<i32>,
+    /// Qualified controller reading for the vehicle context line.
+    pub controller_millicelsius: Option<i32>,
+    /// Qualified motor reading for the vehicle context line.
+    pub motor_millicelsius: Option<i32>,
+    /// Vehicle-reported assist level.
+    pub assist_level: Option<u8>,
+    /// Reading promoted to the temperature summary.
+    pub temperature: MobileRideTemperatureProjectionDto,
+    /// Live VESC warning on the current protocol.
+    pub warning: Option<MobileRideWarningCardDto>,
+    /// The demo has a live alert of its own.
+    pub demo_warning: bool,
+    /// Combined warning indicator for the Ride status.
+    pub warning_active: bool,
+}
+
+fn next_expiry(s: &MobileTelemetrySnapshotDto, now: u64) -> Option<u64> {
+    // The sample is still fresh at exactly max_age. Neither an expired timestamp
+    // nor an observation from the future should re-arm the callback.
+    let deadline = |at: Option<MobileMonotonicMillisDto>, age| {
+        let at = at?.milliseconds;
+        let expires = at.checked_add(age)?.checked_add(1)?;
+        (at <= now && now < expires).then_some(expires)
+    };
+    let normal = [
+        s.at_ms,
+        s.speed_observed_at_ms,
+        s.controller_temperature_observed_at_ms,
+        s.motor_temperature_observed_at_ms,
+        s.battery_temperature_observed_at_ms,
+        s.ebike_assist_level_observed_at_ms,
+        s.battery_level_reported_observed_at_ms,
+        s.battery_level_estimated_observed_at_ms,
+        s.pwm_observed_at_ms,
+        s.footpad_contact_observed_at_ms,
+        s.footpad_adc1_observed_at_ms,
+        s.footpad_adc2_observed_at_ms,
+    ];
+    let power = [
+        s.power_observed_at_ms,
+        s.battery_current_observed_at_ms,
+        s.voltage_observed_at_ms,
+    ];
+    normal
+        .into_iter()
+        .filter_map(|at| deadline(at, TELEMETRY_FRESHNESS_MILLISECONDS))
+        .chain(
+            power
+                .into_iter()
+                .filter_map(|at| deadline(at, CONNECTED_WHEEL_MOTION_FRESHNESS_MS)),
+        )
+        .min()
+}
+
+/// Resolve once per frame. Demo time is supplied by the replay, never by a wall timer.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI owns optional snapshots"
+)]
+pub fn mobile_ride_frame(
+    snapshot: Option<MobileTelemetrySnapshotDto>,
+    now_ms: u64,
+    is_vesc: bool,
+    demo_dropout: Option<bool>,
+    demo_warning_active: bool,
+) -> MobileRideFrameDto {
+    let s = snapshot.as_ref();
+    let fresh = |at: Option<MobileMonotonicMillisDto>| {
+        telemetry_sample_is_fresh(at.map(|v| v.milliseconds), now_ms)
+    };
+    let live = demo_dropout.map_or_else(|| fresh(s.and_then(|v| v.at_ms)), |dropout| !dropout);
+    let stale = !live && (s.is_some() || demo_dropout == Some(true));
+    let current = s.filter(|_| live);
+    let speed_mm_per_s = current
+        .filter(|v| fresh(v.speed_observed_at_ms))
+        .and_then(|v| v.speed)
+        .map(|v| v.value.value);
+    let warning = current.filter(|_| is_vesc).and_then(|v| {
+        mobile_ride_warning_card(
+            v.vesc_warning?,
+            v.vesc_stop_reason
+                .unwrap_or(MobileVescRideStopReasonDto::None),
+            v.operating_state,
+            speed_mm_per_s,
+        )
+    });
+    let demo_warning = live && demo_dropout.is_some() && demo_warning_active;
+    let temperature_input = MobileRideTemperatureInputDto {
+        warning: current.and_then(|v| v.vesc_warning),
+        has_typed_telemetry: s.is_some(),
+        controller_temperature: current.and_then(|v| v.controller_temperature),
+        controller_temperature_observed_at_ms: current
+            .and_then(|v| v.controller_temperature_observed_at_ms),
+        motor_temperature: current.and_then(|v| v.motor_temperature),
+        motor_temperature_observed_at_ms: current.and_then(|v| v.motor_temperature_observed_at_ms),
+        battery_temperature: current.and_then(|v| v.battery_temperature),
+        battery_temperature_observed_at_ms: current
+            .and_then(|v| v.battery_temperature_observed_at_ms),
+        legacy_controller_temperature_millicelsius: None,
+        legacy_motor_temperature_millicelsius: None,
+        legacy_observed_at_ms: None,
+    };
+    MobileRideFrameDto {
+        live,
+        stale,
+        refresh_at_ms: s
+            .filter(|_| demo_dropout.is_none())
+            .and_then(|v| next_expiry(v, now_ms)),
+        stale_after_ms: TELEMETRY_FRESHNESS_MILLISECONDS,
+        speed_mm_per_s,
+        controller_millicelsius: super::qualified_temperature(
+            temperature_input.controller_temperature,
+            temperature_input.controller_temperature_observed_at_ms,
+            now_ms,
+        ),
+        motor_millicelsius: super::qualified_temperature(
+            temperature_input.motor_temperature,
+            temperature_input.motor_temperature_observed_at_ms,
+            now_ms,
+        ),
+        assist_level: current
+            .filter(|v| fresh(v.ebike_assist_level_observed_at_ms))
+            .and_then(|v| v.ebike_assist_level)
+            .filter(|v| {
+                v.source == MobileValueSourceDto::Reported
+                    && v.quality == MobileValueQualityDto::Known
+            })
+            .map(|v| v.value.value),
+        temperature: mobile_project_ride_temperature(temperature_input, !live, now_ms),
+        warning_active: warning.is_some() || stale || demo_warning,
+        warning,
+        demo_warning,
+    }
+}
