@@ -2588,9 +2588,13 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
                 staleAfter: RideTelemetryFreshnessPolicy.staleAfter
             ).freshness ?? .unavailable
         let speedFreshness: EucRideUpdateFreshness =
-            if baseFreshness == .fresh, let speedAt = snapshot?.speedObservedAt {
-                RideDisplayPolicy.telemetryIsFresh(observedAt: speedAt, now: now)
-                    ? .fresh : .stale
+            if baseFreshness == .fresh {
+                if let speedAt = snapshot?.speedObservedAt {
+                    RideDisplayPolicy.telemetryIsFresh(observedAt: speedAt, now: now)
+                        ? .fresh : .stale
+                } else {
+                    .unavailable
+                }
             } else {
                 baseFreshness
             }

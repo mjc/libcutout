@@ -321,12 +321,10 @@ struct VescRideScreenView: View {
             useMetricUnits: preferences.useMetricUnits,
             clearsVisualValue: isTelemetryStale
         )
-        let freshSnapshotSpeedMmPerS: UInt32? = {
-            guard case .available(_, _, .fresh, _) = speedReadout,
-                let boardSpeed = liveSnapshot?.boardSpeed
-            else { return nil }
-            return boardSpeed.value.magnitude
-        }()
+        let freshSnapshotSpeedMmPerS = VescRideScreenPresentation.freshBoardSpeedMillimetresPerSecond(
+            readout: speedReadout,
+            snapshot: liveSnapshot
+        )
         let summary = RideCockpitTelemetryFormatter.horizonSummaryMetrics(
             telemetry: telemetry,
             vescSnapshot: liveSnapshot,
@@ -379,7 +377,7 @@ struct VescRideScreenView: View {
             else { return nil }
             return telemetry?.powerPresentation.power?.value
         }()
-        let cockpitSpeedMmPerS: UInt32? = telemetry?.speed.map { $0.value.magnitude } ?? freshSnapshotSpeedMmPerS
+        let cockpitSpeedMmPerS = freshSnapshotSpeedMmPerS
         let rangeEligible = RideCockpitTelemetryFormatter.rangeLearningEligible(
             telemetry: telemetry,
             isLive: phase == .live,

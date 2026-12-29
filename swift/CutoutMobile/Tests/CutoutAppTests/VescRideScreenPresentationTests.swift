@@ -5,6 +5,64 @@ import XCTest
 @testable import CutoutMobile
 
 final class VescRideScreenPresentationTests: XCTestCase {
+    func testVescHeroRequiresSpeedObservationTimeAndPreservesFreshZero() {
+        let now = MonotonicMilliseconds(10_000)
+        let missingSpeedTime = VescRideSnapshot(
+            title: "Refloat", vehicleKind: .onewheel, application: .refloat,
+            controllerState: .disarmed, boardSpeed: Speed(value: 0), lastUpdate: now)
+        guard
+            case .unavailable(freshness: .unavailable, severity: _) = RideHeroReadout.vesc(
+                snapshot: missingSpeedTime, now: now
+            )
+        else {
+            return XCTFail("A fresh aggregate must not make an untimestamped speed available")
+        }
+
+        let freshZero = VescRideSnapshot(
+            title: "Refloat", vehicleKind: .onewheel, application: .refloat,
+            controllerState: .disarmed, boardSpeed: Speed(value: 0),
+            speedObservedAt: now, lastUpdate: now)
+        guard
+            case .available(let value, _, .fresh, _) = RideHeroReadout.vesc(
+                snapshot: freshZero, now: now
+            )
+        else {
+            return XCTFail("A fresh zero speed must remain available")
+        }
+        XCTAssertEqual(value, "0")
+    }
+
+    func testCockpitProjectionUsesOnlyFreshSnapshotSpeedAndKeepsFreshZero() {
+        let freshZero = VescRideSnapshot(
+            title: "Refloat", vehicleKind: .onewheel, application: .refloat,
+            controllerState: .disarmed, boardSpeed: Speed(value: 0),
+            speedObservedAt: MonotonicMilliseconds(100), lastUpdate: MonotonicMilliseconds(100))
+        XCTAssertEqual(
+            VescRideScreenPresentation.freshBoardSpeedMillimetresPerSecond(
+                readout: .available(value: "0", unit: "mph", freshness: .fresh, severity: .nominal),
+                snapshot: freshZero
+            ),
+            0,
+            "A fresh stationary reading is a real zero, not unavailable"
+        )
+
+        XCTAssertNil(
+            VescRideScreenPresentation.freshBoardSpeedMillimetresPerSecond(
+                readout: .unavailable(freshness: .unavailable, severity: .unavailable),
+                snapshot: freshZero
+            ),
+            "A snapshot speed cannot bypass the readout freshness decision"
+        )
+
+        XCTAssertNil(
+            VescRideScreenPresentation.freshBoardSpeedMillimetresPerSecond(
+                readout: .available(value: "0", unit: "mph", freshness: .stale, severity: .nominal),
+                snapshot: freshZero
+            ),
+            "A stale sample cannot establish stopped state"
+        )
+    }
+
     func testWarningSpeechFollowsPriorityAndLossThroughRecovery() {
         let now = MonotonicMilliseconds(1_000)
         let fault = VescRideSnapshot(

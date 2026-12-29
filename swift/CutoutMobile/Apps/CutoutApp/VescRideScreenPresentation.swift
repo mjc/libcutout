@@ -59,6 +59,19 @@ struct VescRideScreenPresentation {
             && hasDrivetrainEditor
     }
 
+    /// Only feed a fresh board observation into Horizon's state projection.
+    /// A retained aggregate telemetry value must not turn a connecting state
+    /// into an apparent stopped sample.
+    static func freshBoardSpeedMillimetresPerSecond(
+        readout: RideHeroReadout,
+        snapshot: VescRideSnapshot?
+    ) -> UInt32? {
+        guard case .available(_, _, .fresh, _) = readout,
+            let boardSpeed = snapshot?.boardSpeed
+        else { return nil }
+        return boardSpeed.value.magnitude
+    }
+
     static func vehicleContext(
         vehicleKind: VehicleKind,
         telemetry: TelemetrySnapshot?,
