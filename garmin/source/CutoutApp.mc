@@ -77,13 +77,39 @@ class CutoutApp extends Application.AppBase {
         }
         Application.Storage.setValue("rideSession", rideSession);
         Application.Storage.setValue("connected", data.get("connected"));
-        var publishedAtSeconds = data.get("publishedAtEpochSeconds");
+        var publishedAtMsValue = data.get("publishedAtEpochMs");
+        var publishedAtSecondsValue = data.get("publishedAtEpochSeconds");
+        var validUntilMsValue = data.get("validUntilEpochMs");
         var nowEpochSeconds = Time.now().value().toLong();
-        var ageSeconds = publishedAtSeconds == null ? null : nowEpochSeconds - publishedAtSeconds.toLong();
-        // Both timestamps have one-second precision. Allow bounded clock skew and
-        // whole-second boundary rounding while keeping a short monotonic TTL.
-        var fresh = data.get("connected") == true && data.get("fresh") == true && ageSeconds != null && ageSeconds >= -2 && ageSeconds <= 2;
-        var remainingMs = fresh ? 1000 : 0;
+        var hasDeadline = publishedAtMsValue instanceof Lang.Number &&
+            publishedAtSecondsValue instanceof Lang.Number && validUntilMsValue instanceof Lang.Number;
+        var publishedAtMs = hasDeadline ? publishedAtMsValue.toLong() : 0;
+        var publishedAtSeconds = hasDeadline ? publishedAtSecondsValue.toLong() : 0;
+        var validUntilMs = hasDeadline ? validUntilMsValue.toLong() : 0;
+        var ageSeconds = hasDeadline ? nowEpochSeconds - publishedAtSeconds : 0;
+        // Epoch seconds are the watch clock's available precision. Keep the
+        // existing +/-2 second skew window and require the millisecond timestamp
+        // to agree with its companion seconds value.
+        var timestampsValid = hasDeadline && publishedAtMs > 0 && validUntilMs > publishedAtMs &&
+            publishedAtMsValue == publishedAtMs && publishedAtSecondsValue == publishedAtSeconds &&
+            validUntilMsValue == validUntilMs &&
+            publishedAtMs / 1000 == publishedAtSeconds &&
+            validUntilMs - publishedAtMs <= 2000 && ageSeconds >= -2 && ageSeconds <= 2;
+        // Treat the current second as its latest possible millisecond so clock
+        // truncation cannot extend a Rust deadline past its actual expiry.
+        var nowEpochMsUpperBound = (nowEpochSeconds + 1) * 1000 - 1;
+        var remainingMs = timestampsValid && validUntilMs > nowEpochMsUpperBound ?
+            validUntilMs - nowEpochMsUpperBound : 0;
+        if (remainingMs > 1000) {
+            remainingMs = 1000;
+        }
+        // Messages without a complete Rust validity window are explicitly stale;
+        // no legacy one-second renewal is allowed.
+        var fresh = data.get("connected") == true && data.get("fresh") == true &&
+            timestampsValid && remainingMs > 0;
+        if (!fresh) {
+            remainingMs = 0;
+        }
         var rawSpeedUnit = data.get("speedUnit");
         var speedUnit = "mph";
         if (rawSpeedUnit instanceof Lang.String && rawSpeedUnit.length() > 0) {
