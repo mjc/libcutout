@@ -305,7 +305,6 @@ class MainActivity : Activity() {
                 client.browseNearby()
             },
             presentationProvider = ::activePresentation,
-            garageActionStateProvider = client::garageActionState,
         )
         picker.onScanFromFindAnother = {
             scanStoppedByUser = false

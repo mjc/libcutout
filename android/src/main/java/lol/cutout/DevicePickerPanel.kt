@@ -40,6 +40,8 @@ import uniffi.cutout_mobile_ffi.DiscoveryCandidateSection
 import uniffi.cutout_mobile_ffi.DiscoveryCandidateSupport
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileGarageActionStateDto
+import uniffi.cutout_mobile_ffi.mobileGarageActionEnabled
+import uniffi.cutout_mobile_ffi.mobileGarageActionState
 import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
@@ -81,7 +83,6 @@ class DevicePickerPanel(
     private val onStopScan: () -> Unit = {},
     private val onToggleRecordOnConnect: (Boolean) -> Unit = {},
     private val presentationProvider: (() -> BlePresentation)? = null,
-    private val garageActionStateProvider: (String) -> MobileGarageActionStateDto = { MobileGarageActionStateDto.CONNECT },
 ) : ScrollView(context), HorizonTopInsetTarget {
     private val appContext = context
     private val ui = CutoutUi(appContext)
@@ -417,7 +418,6 @@ class DevicePickerPanel(
     private var renderedOrder: List<String> = emptyList()
     private var renderedRecovery: List<Boolean>? = null
 
-    private enum class GarageActionState { CONNECT, CONNECTING, RETRY }
 
     private data class DemoProfileButtonSpec(
         val profile: MobileDemoVehicleProfileDto,
@@ -1033,11 +1033,11 @@ class DevicePickerPanel(
             setLineSpacing(ui.dp(3).toFloat(), 1f)
         }
 
-    private fun bindGarageStatusBadge(badge: TextView, state: GarageActionState) {
+    private fun bindGarageStatusBadge(badge: TextView, state: MobileGarageActionStateDto) {
         when (state) {
-            GarageActionState.CONNECT -> badge.visibility = View.GONE
-            GarageActionState.CONNECTING -> {
-                badge.text = appContext.getString(R.string.garage_connecting)
+            MobileGarageActionStateDto.CONNECT -> badge.visibility = View.GONE
+            MobileGarageActionStateDto.CONNECTING, MobileGarageActionStateDto.CONNECTED, MobileGarageActionStateDto.SAVED -> {
+                badge.text = garageLabel(state)
                 HorizonScreenChrome.applyChipStyle(
                     badge,
                     fillColor = HorizonChromeColors.SECONDARY_BUTTON_FILL,
@@ -1048,7 +1048,7 @@ class DevicePickerPanel(
                 )
                 badge.visibility = View.VISIBLE
             }
-            GarageActionState.RETRY -> {
+            MobileGarageActionStateDto.RETRY -> {
                 badge.text = appContext.getString(R.string.garage_retry)
                 HorizonScreenChrome.applyChipStyle(
                     badge,
@@ -1297,8 +1297,8 @@ class DevicePickerPanel(
         }
         lastVehiclePresence.setTextColor(if (isNearby) HorizonChromeColors.MINT else HorizonChromeColors.MUTED_INK)
 
-        when (garageActionState(heroId)) {
-            GarageActionState.CONNECT -> {
+        when (val heroAction = garageActionState(heroId)) {
+            MobileGarageActionStateDto.CONNECT -> {
                 lastVehicleConnect.isEnabled = true
                 lastVehicleConnect.text = appContext.getString(R.string.picker_connect)
                 lastVehicleConnect.setTextColor(HorizonChromeColors.BANNER_INK)
@@ -1309,16 +1309,16 @@ class DevicePickerPanel(
                 }
                 lastVehicleRetryNote.visibility = View.GONE
             }
-            GarageActionState.CONNECTING -> {
+            MobileGarageActionStateDto.CONNECTING, MobileGarageActionStateDto.CONNECTED, MobileGarageActionStateDto.SAVED -> {
                 lastVehicleConnect.isEnabled = false
-                lastVehicleConnect.text = appContext.getString(R.string.garage_connecting)
+                lastVehicleConnect.text = garageLabel(heroAction)
                 lastVehicleConnect.setTextColor(HorizonChromeColors.MUTED_INK)
                 lastVehicleConnect.background = HorizonScreenChrome.clickableBackground(appContext, HorizonChromeColors.SECONDARY_BUTTON_FILL, 14f)
-                lastVehicleConnect.contentDescription = appContext.getString(R.string.garage_connecting)
+                lastVehicleConnect.contentDescription = lastVehicleConnect.text
                 lastVehicleConnect.setOnClickListener(null)
                 lastVehicleRetryNote.visibility = View.GONE
             }
-            GarageActionState.RETRY -> {
+            MobileGarageActionStateDto.RETRY -> {
                 lastVehicleConnect.isEnabled = true
                 lastVehicleConnect.text = appContext.getString(R.string.garage_retry)
                 lastVehicleConnect.setTextColor(HorizonChromeColors.BANNER_INK)
@@ -1383,15 +1383,20 @@ class DevicePickerPanel(
         renderedGarageOrder = order
     }
 
-    private fun garageActionState(platformId: String): GarageActionState {
-        return when (garageActionStateProvider(platformId)) {
-            MobileGarageActionStateDto.CONNECT -> GarageActionState.CONNECT
-            MobileGarageActionStateDto.CONNECTING -> GarageActionState.CONNECTING
-            MobileGarageActionStateDto.CONNECTED -> GarageActionState.CONNECTED
-            MobileGarageActionStateDto.SAVED -> GarageActionState.SAVED
-            MobileGarageActionStateDto.RETRY -> GarageActionState.RETRY
-        }
+    private fun garageActionState(platformId: String): MobileGarageActionStateDto {
+        val link = currentPresentation().link
+        return mobileGarageActionState(link?.stage, link?.platformIdentifier, platformId)
     }
+
+    private fun garageLabel(state: MobileGarageActionStateDto): String = appContext.getString(
+        when (state) {
+            MobileGarageActionStateDto.CONNECT -> R.string.picker_connect
+            MobileGarageActionStateDto.CONNECTING -> R.string.garage_connecting
+            MobileGarageActionStateDto.CONNECTED -> R.string.connected
+            MobileGarageActionStateDto.SAVED -> R.string.garage_saved
+            MobileGarageActionStateDto.RETRY -> R.string.garage_retry
+        },
+    )
 
     private fun reorderRowsIfNeeded(order: List<String>) {
         if (order == renderedOrder) return
@@ -1617,7 +1622,7 @@ class DevicePickerPanel(
             glyph.accentColor = VEHICLE_ROW_ACCENTS[index % VEHICLE_ROW_ACCENTS.size]
             chevron.visibility = if (canAct) View.VISIBLE else View.INVISIBLE
 
-            val actionState = if (canAct) garageActionState(device.id) else GarageActionState.CONNECT
+            val actionState = if (canAct) garageActionState(device.id) else MobileGarageActionStateDto.CONNECT
             when {
                 !canAct -> {
                     statusBadge.visibility = View.GONE
@@ -1626,7 +1631,7 @@ class DevicePickerPanel(
                     contentDescription = candidate.displayName
                     setOnClickListener(null)
                 }
-                actionState == GarageActionState.CONNECT -> {
+                actionState == MobileGarageActionStateDto.CONNECT -> {
                     statusBadge.visibility = View.GONE
                     isClickable = true
                     isFocusable = true
@@ -1635,14 +1640,14 @@ class DevicePickerPanel(
                         onConnect(device.id)
                     }
                 }
-                actionState == GarageActionState.CONNECTING -> {
+                !mobileGarageActionEnabled(actionState) -> {
                     bindGarageStatusBadge(statusBadge, actionState)
                     isClickable = false
                     isFocusable = false
-                    contentDescription = appContext.getString(R.string.garage_connecting)
+                    contentDescription = garageLabel(actionState)
                     setOnClickListener(null)
                 }
-                actionState == GarageActionState.RETRY -> {
+                actionState == MobileGarageActionStateDto.RETRY -> {
                     bindGarageStatusBadge(statusBadge, actionState)
                     isClickable = true
                     isFocusable = true
@@ -1774,7 +1779,6 @@ class DevicePickerPanel(
             accessibilityDelegate = HorizonScreenChrome.buttonRoleDelegate
         }
         private var currentVehicle: MobileGarageVehicleDto? = null
-        private var currentActionState: GarageActionState = GarageActionState.CONNECT
 
         init {
             orientation = HORIZONTAL
@@ -1835,17 +1839,15 @@ class DevicePickerPanel(
             )
 
             rowContent.setOnClickListener {
-                if (currentActionState == GarageActionState.CONNECTING) return@setOnClickListener
-                onConnect(platformId)
+                if (mobileGarageActionEnabled(garageActionState(platformId))) onConnect(platformId)
             }
             menuButton.setOnClickListener {
                 currentVehicle?.let(::showRenameDialog)
             }
         }
 
-        fun update(vehicle: MobileGarageVehicleDto, index: Int, actionState: GarageActionState, nowMs: Long) {
+        fun update(vehicle: MobileGarageVehicleDto, index: Int, actionState: MobileGarageActionStateDto, nowMs: Long) {
             currentVehicle = vehicle
-            currentActionState = actionState
             glyph.kind = horizonVehicleKind(vehicle.vehicleKind)
             glyph.accentColor = VEHICLE_ROW_ACCENTS[index % VEHICLE_ROW_ACCENTS.size]
 
@@ -1886,7 +1888,7 @@ class DevicePickerPanel(
             }
 
             menuButton.contentDescription = appContext.getString(R.string.garage_vehicle_actions, primaryLabel)
-            rowContent.isClickable = true
+            rowContent.isClickable = mobileGarageActionEnabled(actionState)
 
             val summarySuffix = buildList {
                 if (modelView.visibility == View.VISIBLE) add(modelView.text.toString())
@@ -1895,16 +1897,16 @@ class DevicePickerPanel(
             }.filter(String::isNotBlank).joinToString(", ")
 
             when (actionState) {
-                GarageActionState.CONNECT -> {
+                MobileGarageActionStateDto.CONNECT -> {
                     statusBadge.visibility = View.GONE
                     val base = appContext.getString(R.string.picker_connect_device, primaryLabel)
                     rowContent.contentDescription = if (summarySuffix.isEmpty()) base else "$base, $summarySuffix"
                 }
-                GarageActionState.CONNECTING -> {
+                MobileGarageActionStateDto.CONNECTING, MobileGarageActionStateDto.CONNECTED, MobileGarageActionStateDto.SAVED -> {
                     bindGarageStatusBadge(statusBadge, actionState)
-                    rowContent.contentDescription = appContext.getString(R.string.garage_connecting)
+                    rowContent.contentDescription = garageLabel(actionState)
                 }
-                GarageActionState.RETRY -> {
+                MobileGarageActionStateDto.RETRY -> {
                     bindGarageStatusBadge(statusBadge, actionState)
                     val base = "${appContext.getString(R.string.garage_retry)} $primaryLabel"
                     rowContent.contentDescription = if (summarySuffix.isEmpty()) base else "$base, $summarySuffix"
@@ -1915,7 +1917,7 @@ class DevicePickerPanel(
         private fun showRenameDialog(vehicle: MobileGarageVehicleDto) {
             val primaryLabel = vehicle.nickname?.trim()?.takeIf { it.isNotEmpty() } ?: vehicle.displayName
             val initialNickname = vehicle.nickname?.trim()?.takeIf { it.isNotEmpty() }
-            val isConnectable = garageActionState(vehicle.platformIdentifier) != GarageActionState.CONNECTING
+            val isConnectable = mobileGarageActionEnabled(garageActionState(vehicle.platformIdentifier))
             val input = HorizonScreenChrome.buildInputField(
                 appContext,
                 appContext.getString(R.string.garage_nickname_hint),

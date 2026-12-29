@@ -19,6 +19,7 @@ import uniffi.cutout_mobile_ffi.MobileRideHistoryOwner
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPersonalRecordsDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupDto
+import uniffi.cutout_mobile_ffi.mobileHistoryRouteOmissions
 import uniffi.cutout_mobile_ffi.mobileHistoryThumbnailPoints
 import uniffi.cutout_mobile_ffi.MobileRideHistoryVehicleOptionDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryWeeklyBucketDto
@@ -443,11 +444,16 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                     state = state.copy(loading = afterSnap.loading || afterSnap.detailRouteLoading)
                 } else {
                     val key = rideIdKey(bundle.ride.id)
+                    val route = bundle.route
+                    val omissions = mobileHistoryRouteOmissions(
+                        route.points.size.toULong(), route.candidatePointCount,
+                        route.displayedSegmentCount, route.candidateSegmentCount,
+                    )
                     val outcome = owner.commitSelection(
                         ticket = ticket,
                         resolvedRideId = key,
-                        pointsOmittedByBudget = bundle.route.pointsOmittedByBudget,
-                        segmentsOmittedByBudget = bundle.route.segmentsOmittedByBudget,
+                        pointsOmittedByBudget = omissions.points,
+                        segmentsOmittedByBudget = omissions.segments,
                         explicitFit = false,
                         isCancelled = false,
                     )

@@ -59,7 +59,6 @@ import uniffi.cutout_mobile_ffi.MobileDetectionEventDto
 import uniffi.cutout_mobile_ffi.MobileLinkEventDto
 import uniffi.cutout_mobile_ffi.MobileLinkViewDto
 import uniffi.cutout_mobile_ffi.MobileLinkStageDto
-import uniffi.cutout_mobile_ffi.MobileGarageActionStateDto
 import uniffi.cutout_mobile_ffi.MobileDeviceActionIdDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
@@ -152,9 +151,6 @@ class AndroidBleClient(
         state.applyLinkEvent(MobileLinkEventDto.RestorationStarted)
     }
 
-    /** Reads the Rust-owned garage action projection without touching vehicle storage. */
-    fun garageActionState(platformIdentifier: String): MobileGarageActionStateDto =
-        state.garageActionState(platformIdentifier)
     private data class BatteryEstimatorObservation(
         val token: MobileConnectionAttemptTokenDto,
         val callback: (MobileBatteryEstimatorProjectionSnapshotDto) -> Unit,

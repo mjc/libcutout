@@ -161,7 +161,6 @@ class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
                 onOpenSettings = {},
                 onConnect = { connectedIds += it },
                 nowWallClockMs = { 1_800_000_000_000L },
-                garageActionStateProvider = state::garageActionState,
             )
             activity.setContentView(panel)
 

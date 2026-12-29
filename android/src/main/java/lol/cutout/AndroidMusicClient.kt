@@ -51,6 +51,7 @@ import uniffi.cutout_mobile_ffi.musicHistoryPolicyStorageKey
 import uniffi.cutout_mobile_ffi.musicObservationGapSnapshot
 import uniffi.cutout_mobile_ffi.musicPreferencesFromStorage
 import uniffi.cutout_mobile_ffi.musicProviderProfile
+import uniffi.cutout_mobile_ffi.musicSpotifyMonitoringOptOutFromStorage
 import java.io.Closeable
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
