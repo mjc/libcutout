@@ -211,7 +211,7 @@ class LocalRideCockpitTest {
     }
 
     @Test
-    fun thermalWarningsTemporarilyReplaceRangeWithComponentOrHottestFreshReading() {
+    fun thermalWarningsUseOnlyNamedSensorsAndNormalSummaryShowsHottestFreshReading() {
         val context = configuredContext(RuntimeEnvironment.getApplication(), dark = true)
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {
@@ -270,7 +270,7 @@ class LocalRideCockpitTest {
                 Triple(
                     MobileVescRideWarningDto.TEMPERATURE_PUSHBACK,
                     context.getString(R.string.temperature),
-                    "43",
+                    unavailable,
                 ),
             )
             for ((warning, expectedLabel, expectedValue) in expectedWarningReadings) {
@@ -279,6 +279,7 @@ class LocalRideCockpitTest {
                 assertEquals(expectedValue, tagged<TextView>(ride, tag).text.toString())
                 assertFalse(ride.currentDetailsSnapshot().any { it.label == rangeLabel })
             }
+            assertTrue(hasText(tagged<View>(ride, "ride.cockpit.warning"), ui.label("vesc.warning.temperature_pushback")))
             render(MobileVescRideWarningDto.MOTOR_TEMPERATURE, motorTemperatureFresh = true)
             assertEquals(
                 ui.label("vesc.metric.motor_temperature"),
@@ -289,6 +290,11 @@ class LocalRideCockpitTest {
             render(MobileVescRideWarningDto.NONE)
             assertEquals(rangeLabel, tagged<TextView>(ride, "$tag.label").text.toString())
             assertTrue(ride.currentDetailsSnapshot().any { it.label == rangeLabel })
+
+            ride.applyDisplayPreferences(ride.currentDisplayPreferences().copy(showEstimatedRange = false))
+            render(MobileVescRideWarningDto.NONE)
+            assertEquals(context.getString(R.string.temperature), tagged<TextView>(ride, "$tag.label").text.toString())
+            assertEquals("43", tagged<TextView>(ride, tag).text.toString())
         } finally {
             controller.pause().stop().destroy()
         }
