@@ -32,6 +32,216 @@ use crate::{
     MobileRideMapCoreErrorDto,
 };
 
+/// Durable future-ride listening-history preference with Rust-owned ordering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicHistoryPolicySnapshot {
+    pub policy: MobileMusicHistoryPolicyDto,
+    pub revision: u64,
+    pub initialized: bool,
+}
+
+/// Identity and optimistic projection for one requested preference update.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicHistoryPolicyRequest {
+    pub request_id: u64,
+    pub revision: u64,
+    pub policy: MobileMusicHistoryPolicyDto,
+}
+
+/// Result of reconciling one durable preference write.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileMusicHistoryPolicyCommitStatus {
+    Committed,
+    Superseded,
+    Failed { message: String },
+}
+
+/// Current authoritative state after an update was committed, superseded or failed.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicHistoryPolicyCommitResult {
+    pub request_id: u64,
+    pub requested_revision: u64,
+    pub requested_policy: MobileMusicHistoryPolicyDto,
+    pub status: MobileMusicHistoryPolicyCommitStatus,
+    pub current: MobileMusicHistoryPolicySnapshot,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PendingMusicHistoryPolicy {
+    request: MobileMusicHistoryPolicyRequest,
+}
+
+#[derive(Debug)]
+struct MusicHistoryPolicyOwnerState {
+    current: MobileMusicHistoryPolicySnapshot,
+    next_request_id: u64,
+    next_revision: u64,
+    pending: Option<PendingMusicHistoryPolicy>,
+}
+
+/// Serializes default-policy writes and prevents stale failures from rolling back newer edits.
+#[derive(Debug, uniffi::Object)]
+pub struct MobileMusicHistoryPolicyOwner {
+    database: Arc<crate::RideDatabaseHandle>,
+    state: Mutex<MusicHistoryPolicyOwnerState>,
+    write_lock: Mutex<()>,
+}
+
+impl MobileMusicHistoryPolicyOwner {
+    fn read_or_import(
+        database: &crate::RideDatabaseHandle,
+        legacy_policy: Option<String>,
+    ) -> Result<MobileMusicHistoryPolicySnapshot, crate::MobileRideDatabaseError> {
+        let current = database
+            .inner
+            .default_music_history_policy()
+            .map_err(crate::map_ride_database_error)?;
+        let current = if !current.initialized {
+            if let Some(legacy) = legacy_policy {
+                let policy = music_history_policy_from_storage(Some(legacy));
+                database
+                    .inner
+                    .import_legacy_default_music_history_policy(policy.into())
+                    .map_err(crate::map_ride_database_error)?
+            } else {
+                current
+            }
+        } else {
+            current
+        };
+        Ok(MobileMusicHistoryPolicySnapshot {
+            policy: current.policy.into(),
+            revision: current.revision,
+            initialized: current.initialized,
+        })
+    }
+}
+
+#[uniffi::export]
+impl MobileMusicHistoryPolicyOwner {
+    /// Loads the persisted choice and imports a legacy platform value only for a fresh database.
+    #[uniffi::constructor]
+    pub fn new(
+        database: Arc<crate::RideDatabaseHandle>,
+        legacy_policy: Option<String>,
+    ) -> Result<Arc<Self>, crate::MobileRideDatabaseError> {
+        let current = Self::read_or_import(&database, legacy_policy)?;
+        let next_revision = current.revision.saturating_add(1);
+        Ok(Arc::new(Self {
+            database,
+            state: Mutex::new(MusicHistoryPolicyOwnerState {
+                current,
+                next_request_id: 1,
+                next_revision,
+                pending: None,
+            }),
+            write_lock: Mutex::new(()),
+        }))
+    }
+
+    pub fn snapshot(&self) -> MobileMusicHistoryPolicySnapshot {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .current
+    }
+
+    /// Reserves a revision before asynchronous persistence begins.
+    pub fn begin_update(
+        &self,
+        policy: MobileMusicHistoryPolicyDto,
+    ) -> MobileMusicHistoryPolicyRequest {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let request = MobileMusicHistoryPolicyRequest {
+            request_id: state.next_request_id,
+            revision: state.next_revision,
+            policy,
+        };
+        state.next_request_id = state.next_request_id.saturating_add(1);
+        state.next_revision = state.next_revision.saturating_add(1);
+        state.pending = Some(PendingMusicHistoryPolicy { request });
+        request
+    }
+
+    /// Persists a reserved update, ignoring work superseded before it reached SQLite.
+    pub fn commit_update(&self, request_id: u64) -> MobileMusicHistoryPolicyCommitResult {
+        let _write = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let request = {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.pending.map(|pending| pending.request)
+        };
+        let Some(request) = request.filter(|request| request.request_id == request_id) else {
+            return self.result(
+                request_id,
+                0,
+                MobileMusicHistoryPolicyDto::Disabled,
+                MobileMusicHistoryPolicyCommitStatus::Superseded,
+            );
+        };
+        let write = self
+            .database
+            .inner
+            .save_default_music_history_policy(request.policy.into());
+        let status = match write {
+            Ok(saved) => {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.current = MobileMusicHistoryPolicySnapshot {
+                    policy: saved.policy.into(),
+                    revision: saved.revision,
+                    initialized: saved.initialized,
+                };
+                if state
+                    .pending
+                    .is_some_and(|pending| pending.request.request_id == request_id)
+                {
+                    state.pending = None;
+                    MobileMusicHistoryPolicyCommitStatus::Committed
+                } else {
+                    MobileMusicHistoryPolicyCommitStatus::Superseded
+                }
+            }
+            Err(error) => self.reconcile_failure(request_id, error.to_string()),
+        };
+        self.result(request_id, request.revision, request.policy, status)
+    }
+
+    fn reconcile_failure(
+        &self,
+        request_id: u64,
+        message: String,
+    ) -> MobileMusicHistoryPolicyCommitStatus {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state
+            .pending
+            .is_some_and(|pending| pending.request.request_id == request_id)
+        {
+            state.pending = None;
+            MobileMusicHistoryPolicyCommitStatus::Failed { message }
+        } else {
+            MobileMusicHistoryPolicyCommitStatus::Superseded
+        }
+    }
+
+    fn result(
+        &self,
+        request_id: u64,
+        revision: u64,
+        policy: MobileMusicHistoryPolicyDto,
+        status: MobileMusicHistoryPolicyCommitStatus,
+    ) -> MobileMusicHistoryPolicyCommitResult {
+        MobileMusicHistoryPolicyCommitResult {
+            request_id,
+            requested_revision: revision,
+            requested_policy: policy,
+            status,
+            current: self.snapshot(),
+        }
+    }
+}
+
 /// Platform interface selected by the Rust provider contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileMusicProviderInterface {
@@ -2099,6 +2309,59 @@ mod tests {
             assert_eq!(decoded.migrated_provider_key, None);
             assert_eq!(decoded.migrated_history_policy_key, None);
         }
+    }
+
+    #[test]
+    fn history_policy_owner_imports_once_and_keeps_newer_request_after_stale_completion() {
+        use crate::{
+            MobileMusicHistoryPolicyCommitStatus, MobileMusicHistoryPolicyDto as Policy,
+            MobileMusicHistoryPolicyOwner, open_ride_database,
+        };
+        let path = std::env::temp_dir().join(format!(
+            "cutout-music-policy-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let owner =
+            MobileMusicHistoryPolicyOwner::new(database.clone(), Some("opaque_item".into()))
+                .unwrap();
+        assert_eq!(owner.snapshot().policy, Policy::OpaqueItem);
+        assert!(owner.snapshot().initialized);
+
+        let legacy_retry =
+            MobileMusicHistoryPolicyOwner::new(database.clone(), Some("human_readable".into()))
+                .unwrap();
+        assert_eq!(legacy_retry.snapshot().policy, Policy::OpaqueItem);
+
+        let older = owner.begin_update(Policy::Disabled);
+        let newer = owner.begin_update(Policy::HumanReadable);
+        assert!(newer.revision > older.revision);
+        let failed_old =
+            owner.reconcile_failure(older.request_id, "forced old-write failure".into());
+        assert_eq!(failed_old, MobileMusicHistoryPolicyCommitStatus::Superseded);
+        assert_eq!(owner.state.lock().unwrap().pending.unwrap().request, newer);
+        let stale = owner.commit_update(older.request_id);
+        assert_eq!(
+            stale.status,
+            MobileMusicHistoryPolicyCommitStatus::Superseded
+        );
+        assert_eq!(stale.current.policy, Policy::OpaqueItem);
+
+        let committed = owner.commit_update(newer.request_id);
+        assert_eq!(
+            committed.status,
+            MobileMusicHistoryPolicyCommitStatus::Committed
+        );
+        assert_eq!(committed.current.policy, Policy::HumanReadable);
+        drop(legacy_retry);
+        drop(owner);
+        drop(database);
+
+        let reopened = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+        let persisted = MobileMusicHistoryPolicyOwner::new(reopened, None).unwrap();
+        assert_eq!(persisted.snapshot().policy, Policy::HumanReadable);
+        assert!(persisted.snapshot().revision > 0);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

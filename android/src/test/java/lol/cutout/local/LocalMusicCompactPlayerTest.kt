@@ -1,6 +1,7 @@
 package lol.cutout.local
 
 import android.content.Context
+import java.io.File
 import android.view.View
 import lol.cutout.AndroidMusicClient
 import lol.cutout.AndroidMusicPresentation
@@ -18,6 +19,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.cutout_mobile_ffi.MobileMusicCapabilitiesDto
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyCommitStatus
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyOwner
 import uniffi.cutout_mobile_ffi.MobileMusicItemDto
 import uniffi.cutout_mobile_ffi.MobileMusicPlaybackStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
@@ -26,11 +29,41 @@ import uniffi.cutout_mobile_ffi.MobileMusicSnapshotDto
 import uniffi.cutout_mobile_ffi.musicHistoryPolicyFromStorage
 import uniffi.cutout_mobile_ffi.musicHistoryPolicyStorageKey
 import uniffi.cutout_mobile_ffi.musicPreferencesFromStorage
+import uniffi.cutout_mobile_ffi.openRideDatabase
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi", application = LocalTestApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalMusicCompactPlayerTest : MusicCompactPlayerTest() {
+    @Test
+    fun rustHistoryPolicyOwnerSupersedesOldRequestAndSurvivesReopen() {
+        val file = File.createTempFile("music-history-policy-", ".sqlite")
+        try {
+            openRideDatabase(file.absolutePath).use { database ->
+                val owner = MobileMusicHistoryPolicyOwner(database, "opaque_item")
+                assertEquals(MobileMusicHistoryPolicyDto.OPAQUE_ITEM, owner.snapshot().policy)
+                val older = owner.beginUpdate(MobileMusicHistoryPolicyDto.DISABLED)
+                val newer = owner.beginUpdate(MobileMusicHistoryPolicyDto.HUMAN_READABLE)
+                assertTrue(newer.revision > older.revision)
+                assertEquals(MobileMusicHistoryPolicyCommitStatus.Superseded, owner.commitUpdate(older.requestId).status)
+                assertEquals(MobileMusicHistoryPolicyCommitStatus.Committed, owner.commitUpdate(newer.requestId).status)
+                assertEquals(MobileMusicHistoryPolicyDto.HUMAN_READABLE, owner.snapshot().policy)
+            }
+            openRideDatabase(file.absolutePath).use { database ->
+                val reopened = MobileMusicHistoryPolicyOwner(database, "opaque_item")
+                assertEquals(MobileMusicHistoryPolicyDto.HUMAN_READABLE, reopened.snapshot().policy)
+                val next = reopened.beginUpdate(MobileMusicHistoryPolicyDto.OPAQUE_ITEM)
+                assertEquals(MobileMusicHistoryPolicyCommitStatus.Committed, reopened.commitUpdate(next.requestId).status)
+            }
+            openRideDatabase(file.absolutePath).use { database ->
+                assertEquals(MobileMusicHistoryPolicyDto.OPAQUE_ITEM,
+                    MobileMusicHistoryPolicyOwner(database, null).snapshot().policy)
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test
     fun compactPlayerExposesOneTapPlayPauseAndExpandToNowPlaying() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<CutoutApplication>()

@@ -807,25 +807,45 @@ public struct MusicPlayerVisibilityStore {
 /// preference used when no ride is open yet.
 public struct MusicHistoryPolicyStore {
     private static let key = "io.cutout.music.history-policy.default"
-    private let defaults: UserDefaults
+    private let owner: MobileMusicHistoryPolicyOwner?
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    /// Creates a Rust-backed preference owner and imports the old app key only for a new DB.
+    public init(database: RideDatabaseHandle, defaults: UserDefaults = .standard) {
+        let legacy = defaults.string(forKey: Self.key)
+        owner = try? MobileMusicHistoryPolicyOwner(database: database, legacyPolicy: legacy)
+        if owner != nil, legacy != nil {
+            defaults.removeObject(forKey: Self.key)
+        }
+    }
+
+    /// Unavailable storage fails closed to the Rust contract's disabled default.
+    public init() {
+        owner = nil
+    }
+
+    /// Compatibility initializer for call sites that have not yet received the database handle.
+    /// UserDefaults is intentionally not read or written here.
+    public init(defaults: UserDefaults) {
+        _ = defaults
+        owner = nil
     }
 
     public var policy: MobileMusicHistoryPolicyDto {
-        let decision = musicPreferencesFromStorage(
-            provider: nil,
-            historyPolicy: defaults.string(forKey: Self.key)
-        )
-        if let migrated = decision.migratedHistoryPolicyKey {
-            defaults.set(migrated, forKey: Self.key)
-        }
-        return decision.historyPolicy
+        owner?.snapshot().policy ?? .disabled
     }
 
-    public func set(_ policy: MobileMusicHistoryPolicyDto) {
-        defaults.set(musicHistoryPolicyStorageKey(policy: policy), forKey: Self.key)
+    @discardableResult
+    public func set(_ policy: MobileMusicHistoryPolicyDto) -> MobileMusicHistoryPolicyCommitResult? {
+        guard let request = beginUpdate(policy) else { return nil }
+        return commitUpdate(request)
+    }
+
+    public func beginUpdate(_ policy: MobileMusicHistoryPolicyDto) -> MobileMusicHistoryPolicyRequest? {
+        owner?.beginUpdate(policy: policy)
+    }
+
+    public func commitUpdate(_ request: MobileMusicHistoryPolicyRequest) -> MobileMusicHistoryPolicyCommitResult? {
+        owner?.commitUpdate(requestId: request.requestId)
     }
 }
 
@@ -1262,6 +1282,7 @@ public struct MusicObservationCompletion {
 public final class MusicIntegrationCoordinator {
     public private(set) var nowPlaying: MusicNowPlaying?
     private let rideMapState: MobileRideMapState?
+    private let historyPolicyStore: MusicHistoryPolicyStore?
     private let lifecycle: MobileMusicProviderLifecycle
     private let observationBindingError: Error?
 
@@ -1273,9 +1294,11 @@ public final class MusicIntegrationCoordinator {
     public init(
         rideMapState: MobileRideMapState?,
         lifecycle: MobileMusicProviderLifecycle,
+        historyPolicyStore: MusicHistoryPolicyStore? = nil,
         correlationRideIDReader: (@MainActor () async -> String?)? = nil
     ) {
         self.rideMapState = rideMapState
+        self.historyPolicyStore = historyPolicyStore
         self.lifecycle = lifecycle
         self.correlationRideIDReader = correlationRideIDReader
         do {
@@ -1513,23 +1536,46 @@ public final class MusicIntegrationCoordinator {
     }
 
     public func setHistoryPolicy(_ policy: MobileMusicHistoryPolicyDto) throws {
+        let request = historyPolicyStore?.beginUpdate(policy)
         guard let rideMapState else {
             // A future-ride preference is still valid without a current ride store.
+            try persistFutureHistoryPolicy(policy, request: request)
             adoptHistoryPolicy(policy)
             return
         }
         try rideMapState.setMusicHistoryPolicy(policy)
+        try persistFutureHistoryPolicy(policy, request: request)
         adoptHistoryPolicy(policy)
     }
 
     public func setHistoryPolicyAsync(_ policy: MobileMusicHistoryPolicyDto) async throws {
+        let request = historyPolicyStore?.beginUpdate(policy)
         guard let rideMapState else {
             // A future-ride preference is still valid without a current ride store.
+            try persistFutureHistoryPolicy(policy, request: request)
             adoptHistoryPolicy(policy)
             return
         }
         try await rideMapState.setMusicHistoryPolicyAsync(policy)
+        try persistFutureHistoryPolicy(policy, request: request)
         adoptHistoryPolicy(policy)
+    }
+
+    private func persistFutureHistoryPolicy(
+        _ policy: MobileMusicHistoryPolicyDto,
+        request: MobileMusicHistoryPolicyRequest?
+    ) throws {
+        guard let request, let result = historyPolicyStore?.commitUpdate(request) else { return }
+        switch result.status {
+        case .committed:
+            return
+        case .superseded:
+            guard result.current.policy == policy else {
+                throw MobileRideMapError.storageError("A newer listening-history preference replaced this change")
+            }
+        case .failed(let message):
+            throw MobileRideMapError.storageError(message)
+        }
     }
 
     /// Drops provider-local observations before a deliberate provider switch.

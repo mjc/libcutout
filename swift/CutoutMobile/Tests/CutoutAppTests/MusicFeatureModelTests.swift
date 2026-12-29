@@ -212,7 +212,7 @@ final class MusicFeatureModelTests: XCTestCase {
         let state = MobileRideMapState()
         let started = try await state.startGpsOnlyCommand(atMs: 1_000, musicHistoryPolicy: .opaqueItem)
         let rideID = try XCTUnwrap(started.rideID)
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         store.set(.opaqueItem)
         let model = makeModel(state: state, defaults: suite.defaults, historyPolicyStore: store)
         let adoptionError = await model.adoptHistoryForNewRideAsync()
@@ -558,7 +558,7 @@ final class MusicFeatureModelTests: XCTestCase {
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
         let state = MobileRideMapState()
         _ = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .opaqueItem)
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         let readHeld = expectation(description: "older policy mutation awaiting authoritative readback")
         var reads = 0
         var releaseRead: CheckedContinuation<Void, Never>?
@@ -610,7 +610,7 @@ final class MusicFeatureModelTests: XCTestCase {
         for policy in [MobileMusicHistoryPolicyDto.opaqueItem, .humanReadable] {
             let suite = try makeDefaults()
             defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-            let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+            let store = try makePolicyStore(defaults: suite.defaults)
             let initial = makeModel(
                 state: MobileRideMapState(),
                 defaults: suite.defaults,
@@ -638,7 +638,7 @@ final class MusicFeatureModelTests: XCTestCase {
             for ridePolicy in [MobileMusicHistoryPolicyDto.disabled, .opaqueItem, .humanReadable] {
                 let suite = try makeDefaults()
                 defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-                let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+                let store = try makePolicyStore(defaults: suite.defaults)
                 store.set(savedPolicy)
                 let state = MobileRideMapState()
                 _ = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: ridePolicy)
@@ -658,7 +658,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testClosingRideDisablesEffectivePolicyWithoutChangingPreference() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         store.set(.opaqueItem)
         let state = MobileRideMapState()
         _ = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .humanReadable)
@@ -682,7 +682,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testHistoryWriteFailurePreservesDistinctPreferenceAndEffectivePolicy() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         store.set(.opaqueItem)
         let state = MobileRideMapState(storageUnavailable: "history write unavailable")
         let model = makeModel(state: state, defaults: suite.defaults, historyPolicyStore: store)
@@ -701,7 +701,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testStaleHistoryReadbackCannotUndoPolicyChange() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         store.set(.disabled)
         let state = MobileRideMapState()
         _ = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .humanReadable)
@@ -728,7 +728,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testDeletingOlderHistoryPreservesPendingCurrentRideReadback() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         store.set(.opaqueItem)
         let state = MobileRideMapState()
         let olderRide = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .humanReadable)
@@ -756,7 +756,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testOlderRideAdoptionPreservesReplacementRideReadback() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         store.set(.humanReadable)
         let state = MobileRideMapState()
         let originalRide = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .humanReadable)
@@ -810,7 +810,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testOlderRidePolicyCompletionPreservesReplacementRideReadbackAndTimeline() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         store.set(.disabled)
         let state = MobileRideMapState()
         let originalRide = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .disabled)
@@ -873,7 +873,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testStaleHistoryReadbackCannotRestoreDeletedCurrentHistory() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let store = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let store = try makePolicyStore(defaults: suite.defaults)
         store.set(.humanReadable)
         let state = MobileRideMapState()
         _ = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .humanReadable)
@@ -903,7 +903,7 @@ final class MusicFeatureModelTests: XCTestCase {
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
         let store = MusicProviderSelectionStore(defaults: suite.defaults)
         store.set(.soundCloud)
-        let historyStore = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let historyStore = try makePolicyStore(defaults: suite.defaults)
         historyStore.set(.humanReadable)
         var commands = [MobileMusicCommandDto]()
         let model = makeModel(
@@ -937,7 +937,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testNewRideHistoryAdoptionReadsRustPolicyWithoutWritingSavedDefault() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let policyStore = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let policyStore = try makePolicyStore(defaults: suite.defaults)
         policyStore.set(.humanReadable)
         let state = MobileRideMapState()
         _ = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .opaqueItem)
@@ -966,7 +966,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testNewRideHistoryAdoptionPreservesDeletedHistory() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let policyStore = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let policyStore = try makePolicyStore(defaults: suite.defaults)
         policyStore.set(.humanReadable)
         let state = MobileRideMapState()
         _ = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .humanReadable)
@@ -1154,7 +1154,7 @@ final class MusicFeatureModelTests: XCTestCase {
         _ = try state.startGpsOnly(atMs: 100)
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let policyStore = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let policyStore = try makePolicyStore(defaults: suite.defaults)
         let selectedRideID = state.currentSnapshot()?.rideID
         var order = [String]()
         let model = makeModel(
@@ -1219,7 +1219,7 @@ final class MusicFeatureModelTests: XCTestCase {
     func testHistoryPolicyLoadsFromItsStoreAndRedactsTheRustTimeline() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }
-        let policyStore = MusicHistoryPolicyStore(defaults: suite.defaults)
+        let policyStore = try makePolicyStore(defaults: suite.defaults)
         policyStore.set(.opaqueItem)
         let state = MobileRideMapState()
         _ = try await state.startGpsOnlyCommand(atMs: 100, musicHistoryPolicy: .opaqueItem)
@@ -1362,7 +1362,7 @@ final class MusicFeatureModelTests: XCTestCase {
             let monitor = TestAppleMusicMonitor()
             var model: CutoutAppModel? = CutoutAppModel(
                 core: MusicMonitorSessionDriver(),
-                musicHistoryPolicyStore: MusicHistoryPolicyStore(defaults: suite.defaults),
+                musicHistoryPolicyStore: try makePolicyStore(defaults: suite.defaults),
                 musicProviderSelectionStore: MusicProviderSelectionStore(defaults: suite.defaults),
                 musicMonitoringPreferenceStore: monitoring,
                 appleMusicMonitor: monitor
@@ -1386,7 +1386,7 @@ final class MusicFeatureModelTests: XCTestCase {
             let monitor = TestAppleMusicMonitor()
             let model = CutoutAppModel(
                 core: MusicMonitorSessionDriver(),
-                musicHistoryPolicyStore: MusicHistoryPolicyStore(defaults: suite.defaults),
+                musicHistoryPolicyStore: try makePolicyStore(defaults: suite.defaults),
                 musicProviderSelectionStore: MusicProviderSelectionStore(defaults: suite.defaults),
                 musicMonitoringPreferenceStore: monitoring,
                 appleMusicMonitor: monitor
@@ -1707,9 +1707,11 @@ final class MusicFeatureModelTests: XCTestCase {
         historySnapshotReader: MusicHistorySnapshotReader? = nil,
         correlationRideIDReader: (@MainActor () async -> String?)? = nil
     ) -> MusicFeatureModel {
+        let resolvedHistoryPolicyStore =
+            historyPolicyStore ?? (try? makePolicyStore(defaults: defaults)) ?? MusicHistoryPolicyStore()
         return MusicFeatureModel(
             providerSelectionStore: providerSelectionStore ?? MusicProviderSelectionStore(defaults: defaults),
-            historyPolicyStore: historyPolicyStore ?? MusicHistoryPolicyStore(defaults: defaults),
+            historyPolicyStore: resolvedHistoryPolicyStore,
             monitoringPreferenceStore: monitoringPreferenceStore ?? MusicMonitoringPreferenceStore(defaults: defaults),
             rideMapState: state,
             monotonicNow: { 1_000 },
@@ -1743,6 +1745,16 @@ final class MusicFeatureModelTests: XCTestCase {
     private func makeDefaults() throws -> (name: String, defaults: UserDefaults) {
         let name = "MusicFeatureModelTests-\(UUID().uuidString)"
         return (name, try XCTUnwrap(UserDefaults(suiteName: name)))
+    }
+
+    private func makePolicyStore(defaults: UserDefaults) throws -> MusicHistoryPolicyStore {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MusicFeatureModelTests-\(UUID().uuidString).sqlite")
+        let database = try openRideDatabase(path: url.path)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: url)
+        }
+        return MusicHistoryPolicyStore(database: database, defaults: defaults)
     }
 
     private func observation(

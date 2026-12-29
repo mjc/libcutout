@@ -921,6 +921,16 @@ public final class MobileRideMapState: @unchecked Sendable {
     private let activeCommandTaskLock = NSLock()
     private var activeCommandTaskCancellations = [UUID: @Sendable () -> Void]()
 
+    /// Exposes the Rust database backing this ride-map owner for sibling preference stores.
+    public var rideDatabaseHandle: RideDatabaseHandle? { database }
+
+    /// Reads the persisted default music-history policy for newly admitted rides.
+    public func persistedMusicHistoryPolicy() -> MobileMusicHistoryPolicyDto {
+        guard let database else { return .disabled }
+        return (try? MobileMusicHistoryPolicyOwner(database: database, legacyPolicy: nil).snapshot().policy)
+            ?? .disabled
+    }
+
     /// Evaluates charging-stop suggestions against this canonical recording and device owner.
     public func chargingStopPrompt(
         policy: MobileChargingStopPrompts,

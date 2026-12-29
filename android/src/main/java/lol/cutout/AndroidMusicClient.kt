@@ -47,7 +47,8 @@ import uniffi.cutout_mobile_ffi.MobileRideMapMusicWritePollDto
 import uniffi.cutout_mobile_ffi.MobileSoundCloudCommand
 import uniffi.cutout_mobile_ffi.MobileSoundCloudCommandAdmission
 import uniffi.cutout_mobile_ffi.androidMediaPlaybackState
-import uniffi.cutout_mobile_ffi.musicHistoryPolicyStorageKey
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyOwner
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyCommitStatus
 import uniffi.cutout_mobile_ffi.musicObservationGapSnapshot
 import uniffi.cutout_mobile_ffi.musicPreferencesFromStorage
 import uniffi.cutout_mobile_ffi.musicProviderProfile
@@ -138,24 +139,15 @@ class AndroidMusicClient(
     private var soundCloudError: (() -> String?)? = null
     private var monitorGeneration: MobileMusicMonitorId? = null
     private val initialPreferences = musicPreferencesFromStorage(
-        preferences.getString(PROVIDER_KEY, null),
-        preferences.getString(HISTORY_POLICY_KEY, null),
-    ).also { decoded ->
-        val migratedProvider = decoded.migratedProviderKey
-        val migratedPolicy = decoded.migratedHistoryPolicyKey
-        if (migratedProvider != null || migratedPolicy != null) {
-            preferences.edit().apply {
-                if (migratedProvider != null) putString(PROVIDER_KEY, migratedProvider)
-                if (migratedPolicy != null) putString(HISTORY_POLICY_KEY, migratedPolicy)
-            }.apply()
-        }
-    }
+        preferences.getString(PROVIDER_KEY, null), null,
+    )
     private var selectedProvider = initialPreferences.provider
-    private var defaultHistoryPolicy = initialPreferences.historyPolicy
+    @Volatile private var historyPolicyOwner: MobileMusicHistoryPolicyOwner? = null
+    @Volatile private var latestHistoryPolicyRequestId = 0L
     private var spotifyHistoryReadbackRevision = 0L
     @Volatile var latestPresentation = AndroidMusicPresentation(
         selectedProvider = selectedProvider,
-        historyPolicy = defaultHistoryPolicy,
+        historyPolicy = MobileMusicHistoryPolicyDto.DISABLED,
     )
         private set
     @Volatile private var closed = false
@@ -163,7 +155,18 @@ class AndroidMusicClient(
     @Volatile private var observationLifecycleReady = false
 
     init {
-        rides.setFutureRideMusicHistoryPolicy(defaultHistoryPolicy)
+        rides.withDatabase({ database ->
+            MobileMusicHistoryPolicyOwner(database, preferences.getString(HISTORY_POLICY_KEY, null))
+        }) { result ->
+            result.onSuccess { owner ->
+                historyPolicyOwner = owner
+                preferences.edit().remove(HISTORY_POLICY_KEY).apply()
+                rides.setMusicHistoryPolicyOwner(owner)
+                publish(latestPresentation.copy(historyPolicy = owner.snapshot().policy))
+            }.onFailure { error ->
+                publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
+            }
+        }
     }
 
     fun observe(observer: (AndroidMusicPresentation) -> Unit): Closeable {
@@ -301,7 +304,8 @@ class AndroidMusicClient(
     }
 
     /** The persisted Swift-equivalent preference used for rides created in the future. */
-    fun historyPolicyForNewRide(): MobileMusicHistoryPolicyDto = defaultHistoryPolicy
+    fun historyPolicyForNewRide(): MobileMusicHistoryPolicyDto =
+        historyPolicyOwner?.snapshot()?.policy ?: MobileMusicHistoryPolicyDto.DISABLED
 
     /** Call only after RideMapRuntime.bindMusicObservationLifecycle has completed successfully. */
     fun markObservationLifecycleReady() {
@@ -319,7 +323,7 @@ class AndroidMusicClient(
             val snapshot = core.currentSnapshot(SystemClock.elapsedRealtime().toULong())
             val active = snapshot?.state == MobileRideLifecycleStateDto.ACTIVE ||
                 snapshot?.state == MobileRideLifecycleStateDto.PAUSED
-            val policy = if (active) core.currentMusicHistoryPolicy() else defaultHistoryPolicy
+            val policy = if (active) core.currentMusicHistoryPolicy() else historyPolicyForNewRide()
             val command = if (active) core.beginCurrentMusicHistory() else null
             policy to command
         }) { result ->
@@ -340,42 +344,71 @@ class AndroidMusicClient(
                 completed(Result.failure(IllegalStateException("Music client is closed")))
                 return@post
             }
-            val previous = defaultHistoryPolicy
-            defaultHistoryPolicy = policy
-            preferences.edit().putString(HISTORY_POLICY_KEY, musicHistoryPolicyStorageKey(policy)).apply()
-            rides.setFutureRideMusicHistoryPolicy(policy)
-            rides.withCore({ core ->
-                val snapshot = core.currentSnapshot(SystemClock.elapsedRealtime().toULong())
-                if (snapshot == null || snapshot.state != MobileRideLifecycleStateDto.ACTIVE &&
-                    snapshot.state != MobileRideLifecycleStateDto.PAUSED
-                ) {
-                    // A future-ride preference has no active Rust ride to mutate.
-                    null
-                } else {
-                    core.beginSetMusicHistoryPolicy(policy)
-                }
-            }) { result ->
-                result.onSuccess { command ->
-                    if (command == null) {
-                        publish(latestPresentation.copy(historyPolicy = policy, historyError = null))
+            val owner = historyPolicyOwner
+            if (owner == null) {
+                completed(Result.failure(IllegalStateException("Music history preference is not ready")))
+                return@post
+            }
+            val request = owner.beginUpdate(policy)
+            latestHistoryPolicyRequestId = request.requestId
+            publish(latestPresentation.copy(historyPolicy = policy, historyError = null))
+            rides.withDatabase({ owner.commitUpdate(request.requestId) }) { result ->
+                result.onSuccess { reconciliation ->
+                    if (request.requestId != latestHistoryPolicyRequestId) {
                         completed(Result.success(Unit))
-                    } else pollWrite(command) { write ->
-                        write.onSuccess {
-                            refreshHistory()
+                        return@onSuccess
+                    }
+                    val current = reconciliation.current.policy
+                    when (val status = reconciliation.status) {
+                        MobileMusicHistoryPolicyCommitStatus.Committed -> {
+                            rides.setMusicHistoryPolicyOwner(owner)
+                            rides.withCore({ core ->
+                                val snapshot = core.currentSnapshot(SystemClock.elapsedRealtime().toULong())
+                                if (snapshot == null || snapshot.state != MobileRideLifecycleStateDto.ACTIVE &&
+                                    snapshot.state != MobileRideLifecycleStateDto.PAUSED
+                                ) null else core.beginSetMusicHistoryPolicy(policy)
+                            }) { activeResult ->
+                                activeResult.onSuccess { command ->
+                                    if (command == null) {
+                                        if (request.requestId == latestHistoryPolicyRequestId) {
+                                            publish(latestPresentation.copy(historyPolicy = current, historyError = null))
+                                        }
+                                        completed(Result.success(Unit))
+                                    } else pollWrite(command) { write ->
+                                        write.onSuccess {
+                                            if (request.requestId == latestHistoryPolicyRequestId) {
+                                                publish(latestPresentation.copy(historyPolicy = current, historyError = null))
+                                                refreshHistory()
+                                            }
+                                            completed(Result.success(Unit))
+                                        }.onFailure { error ->
+                                            if (request.requestId == latestHistoryPolicyRequestId) {
+                                                publish(latestPresentation.copy(historyPolicy = current, historyError = error.message ?: error.toString()))
+                                            }
+                                            completed(Result.failure(error))
+                                        }
+                                    }
+                                }.onFailure { error ->
+                                    if (request.requestId == latestHistoryPolicyRequestId) {
+                                        publish(latestPresentation.copy(historyPolicy = current, historyError = error.message ?: error.toString()))
+                                    }
+                                    completed(Result.failure(error))
+                                }
+                            }
+                        }
+                        MobileMusicHistoryPolicyCommitStatus.Superseded -> {
+                            publish(latestPresentation.copy(historyPolicy = current))
                             completed(Result.success(Unit))
-                        }.onFailure { error ->
-                            defaultHistoryPolicy = previous
-                            preferences.edit().putString(HISTORY_POLICY_KEY, musicHistoryPolicyStorageKey(previous)).apply()
-                            rides.setFutureRideMusicHistoryPolicy(previous)
-                            publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
-                            completed(Result.failure(error))
+                        }
+                        is MobileMusicHistoryPolicyCommitStatus.Failed -> {
+                            publish(latestPresentation.copy(historyPolicy = current, historyError = status.message))
+                            completed(Result.failure(IllegalStateException(status.message)))
                         }
                     }
                 }.onFailure { error ->
-                    defaultHistoryPolicy = previous
-                    preferences.edit().putString(HISTORY_POLICY_KEY, musicHistoryPolicyStorageKey(previous)).apply()
-                    rides.setFutureRideMusicHistoryPolicy(previous)
-                    publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
+                    if (request.requestId == latestHistoryPolicyRequestId) {
+                        publish(latestPresentation.copy(historyPolicy = owner.snapshot().policy, historyError = error.message ?: error.toString()))
+                    }
                     completed(Result.failure(error))
                 }
             }

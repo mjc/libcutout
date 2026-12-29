@@ -178,7 +178,7 @@ actor CutoutSessionRideMapRecorder: CutoutSessionRideMapRecording {
                         connectionState: connectionState,
                         token: token,
                         atMs: receivedAt.rawValue,
-                        musicHistoryPolicy: MusicHistoryPolicyStore().policy
+                        musicHistoryPolicy: state.persistedMusicHistoryPolicy()
                     )
                     let admissionSnapshot = try state.waitVerifiedConnectionAdmission(admission)
                     if let admissionSnapshot, admissionSnapshot.rideID != previousRideID {

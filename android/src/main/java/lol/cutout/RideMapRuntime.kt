@@ -15,6 +15,7 @@ import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
+import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyOwner
 import uniffi.cutout_mobile_ffi.MobileMusicProviderLifecycle
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
 import uniffi.cutout_mobile_ffi.MobileRideHistorySelection
@@ -87,7 +88,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
     @Volatile private var presentation = RideMapPresentation()
     @Volatile private var closed = false
     @Volatile private var stopAdmissionFence: RideMapStopAdmissionFence? = null
-    @Volatile private var futureMusicHistoryPolicy = MobileMusicHistoryPolicyDto.DISABLED
+    @Volatile private var musicHistoryPolicyOwner: MobileMusicHistoryPolicyOwner? = null
 
     init {
         enqueue(
@@ -215,10 +216,13 @@ class RideMapRuntime internal constructor(context: Context, private val database
         stopAdmissionFence = fence
     }
 
-    /** Supplies Rust's default for future BLE-created rides without constructing a music adapter. */
-    fun setFutureRideMusicHistoryPolicy(policy: MobileMusicHistoryPolicyDto) {
-        futureMusicHistoryPolicy = policy
+    /** Uses the same database-backed owner for every future ride creation path. */
+    fun setMusicHistoryPolicyOwner(owner: MobileMusicHistoryPolicyOwner) {
+        musicHistoryPolicyOwner = owner
     }
+
+    private fun futureRideMusicHistoryPolicy(): MobileMusicHistoryPolicyDto =
+        musicHistoryPolicyOwner?.snapshot()?.policy ?: MobileMusicHistoryPolicyDto.DISABLED
 
     /** Binds observation admission to this runtime's exact Rust Core before client callbacks start. */
     fun bindMusicObservationLifecycle(
@@ -229,14 +233,14 @@ class RideMapRuntime internal constructor(context: Context, private val database
     }
 
     fun startGpsRide(
-        policy: MobileMusicHistoryPolicyDto = MobileMusicHistoryPolicyDto.DISABLED,
+        policy: MobileMusicHistoryPolicyDto? = null,
         completed: (Result<MobileRideMapCoreSnapshotDto>) -> Unit,
     ) {
         mutate({ result ->
             if (result.isSuccess) stopAdmissionFence?.onRideRecordingActive()
             completed(result)
         }) { rideCore ->
-            val command = rideCore.beginStartGpsOnlyCommand(elapsedRealtimeMillis(), policy)
+            val command = rideCore.beginStartGpsOnlyCommand(elapsedRealtimeMillis(), policy ?: futureRideMusicHistoryPolicy())
             try {
                 while (true) {
                     if (closed) throw IllegalStateException("Ride map runtime is closed")
@@ -351,7 +355,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
             if (connection.readiness != MobileConnectionReadinessDto.VERIFIED) return@enqueue null
             val rideCore = checkNotNull(core) { "Ride map is not ready" }
             val admission = sessionState.beginRideRecordingForVerifiedConnection(
-                rideCore, token, elapsedRealtimeMillis(), musicHistoryPolicy ?: futureMusicHistoryPolicy,
+                rideCore, token, elapsedRealtimeMillis(), musicHistoryPolicy ?: futureRideMusicHistoryPolicy(),
             )
             try {
                 val snapshot = admission.wait()
@@ -390,7 +394,7 @@ class RideMapRuntime internal constructor(context: Context, private val database
                 rideCore,
                 token,
                 receivedAtMs,
-                musicHistoryPolicy ?: futureMusicHistoryPolicy,
+                musicHistoryPolicy ?: futureRideMusicHistoryPolicy(),
             )
             try {
                 val admitted = admission.wait()
