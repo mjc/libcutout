@@ -48,9 +48,6 @@ import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
-import uniffi.cutout_mobile_ffi.MobileGarageRecordOutcomeDto
-import uniffi.cutout_mobile_ffi.MobileGarageSnapshotObservationDto
-import uniffi.cutout_mobile_ffi.MobileGarageSnapshotRecorder
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRideModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonSeasonDto
@@ -70,7 +67,6 @@ import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.mobileHorizonRideMode
 import uniffi.cutout_mobile_ffi.musicPlaybackTitleKey
-import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import uniffi.cutout_mobile_ffi.userSelectableVehicleKinds
 import java.io.File
 import java.text.DateFormat
@@ -176,11 +172,6 @@ class MainActivity : Activity() {
     private var failedDisplayVehicle: ActiveDisplayVehicle? = null
     private var restoreMusicRow: View? = null
     private var restoreMusicDivider: View? = null
-    private var garageSnapshotRecorder: MobileGarageSnapshotRecorder? = null
-    private var garageSessionMaybeActive = false
-    private var lastGarageObserveAtMs = 0UL
-    private var garageSyncInFlight = false
-    private val pendingGarageCommands = ArrayDeque<GarageSyncCommand>()
     private lateinit var demoController: DemoModeController
     private var latestDemoState: DemoDashboardState? = null
     private var pendingRestoredRideDisplayEdit: RestoredRideDisplayEdit? = null
@@ -433,6 +424,7 @@ class MainActivity : Activity() {
         }
         setContentView(rootWrapper)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
+        observations += app.rides.observeGarageChanges(::loadGarageVehicles)
         observations += app.rides.observe { value ->
             app.latestRide = value
             ride.renderRecording(value.snapshot)
@@ -587,14 +579,6 @@ class MainActivity : Activity() {
         captures?.dispose()
         communityAccountPanel?.dispose()
         soundCloud?.dispose()
-        pendingGarageCommands.clear()
-        val recorder = garageSnapshotRecorder
-        garageSnapshotRecorder = null
-        if (recorder != null) {
-            app.rides.withDatabase({ recorder.close() }) { result ->
-                result.onFailure { Log.w(TAG, "Failed to close garage snapshot recorder", it) }
-            }
-        }
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
         super.onDestroy()
     }
@@ -1253,7 +1237,6 @@ class MainActivity : Activity() {
                 }
             }
             ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
-            persistGarageSnapshotIfNeeded(value)
             // Hidden panels are rendered when their page is shown, not at telemetry rate.
             if (page == R.string.configuration) {
                 settings.render(value.settings)
@@ -1549,82 +1532,6 @@ class MainActivity : Activity() {
                     }
                 },
             )
-        }
-    }
-
-    private fun persistGarageSnapshotIfNeeded(value: BlePresentation) {
-        val nowWallMs = System.currentTimeMillis().coerceAtLeast(0L).toULong()
-        val nowMonotonicMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
-        // Telemetry arrives at 10 Hz; the garage recorder only needs the latest observation.
-        if (garageSessionMaybeActive &&
-            nowMonotonicMs - lastGarageObserveAtMs < GARAGE_OBSERVE_INTERVAL_MS
-        ) {
-            return
-        }
-        val knownDisplayName = value.session?.connection?.token?.platformIdentifier?.let { id ->
-            picker.garageVehicle(id)?.displayName
-        }
-        val observation = garageObservationForPresentation(
-            value = value,
-            knownDisplayName = knownDisplayName,
-            nowWallMs = nowWallMs,
-            nowMonotonicMs = nowMonotonicMs,
-        )
-        if (observation == null) {
-            if (!garageSessionMaybeActive) return
-            garageSessionMaybeActive = false
-            lastGarageObserveAtMs = 0UL
-            enqueueGarageSync(GarageSyncCommand.Disconnect(nowWallMs, nowMonotonicMs))
-            return
-        }
-        lastGarageObserveAtMs = nowMonotonicMs
-        garageSessionMaybeActive = true
-        enqueueGarageSync(GarageSyncCommand.Observe(observation))
-    }
-
-    private fun enqueueGarageSync(command: GarageSyncCommand) {
-        if (command is GarageSyncCommand.Observe && pendingGarageCommands.size >= 2) {
-            val last = pendingGarageCommands.lastOrNull()
-            if (last is GarageSyncCommand.Observe &&
-                last.observation.platformIdentifier == command.observation.platformIdentifier
-            ) {
-                pendingGarageCommands.removeLast()
-            }
-        }
-        pendingGarageCommands.addLast(command)
-        if (!garageSyncInFlight) {
-            drainGarageSyncQueue()
-        }
-    }
-
-    private fun drainGarageSyncQueue() {
-        val next = pendingGarageCommands.removeFirstOrNull() ?: run {
-            garageSyncInFlight = false
-            return
-        }
-        garageSyncInFlight = true
-        app.rides.withDatabase({ db ->
-            val recorder = garageSnapshotRecorder
-                ?: db.garageSnapshotRecorder().also { garageSnapshotRecorder = it }
-            val outcome = when (next) {
-                is GarageSyncCommand.Observe -> recorder.recordObservation(next.observation)
-                is GarageSyncCommand.Disconnect -> recorder.disconnect(next.wallNowMs, next.monotonicNowMs)
-            }
-            when (outcome) {
-                MobileGarageRecordOutcomeDto.Unchanged -> null
-                is MobileGarageRecordOutcomeDto.Recorded,
-                is MobileGarageRecordOutcomeDto.Switched,
-                -> db.listGarageVehicles()
-            }
-        }) { result ->
-            result.onSuccess { vehicles -> vehicles?.let(::applyGarageVehicles) }
-                .onFailure { error -> Log.w(TAG, "Failed to sync garage snapshot", error) }
-            if (!isFinishing && !isDestroyed) {
-                drainGarageSyncQueue()
-            } else {
-                pendingGarageCommands.clear()
-                garageSyncInFlight = false
-            }
         }
     }
 
@@ -3016,7 +2923,6 @@ class MainActivity : Activity() {
         private const val RIDE_MEDIA_PICKER_REQUEST = 7402
         private const val BLUETOOTH_ENABLE_REQUEST = 7403
         private const val TAG = "CutoutMainActivity"
-        private const val GARAGE_OBSERVE_INTERVAL_MS = 1_000UL
         private const val BLUETOOTH_ASKED_KEY = "bluetooth.asked"
         private const val LOCATION_ASKED_KEY = "location.asked"
         private const val BACKGROUND_LOCATION_ASKED_KEY = "location.background.asked"
@@ -3061,58 +2967,6 @@ class MainActivity : Activity() {
     ) : LinearLayout(context), HorizonTopInsetTarget {
         override fun setTopInset(px: Int) = onTopInset(px)
     }
-
-    private sealed interface GarageSyncCommand {
-        data class Observe(val observation: MobileGarageSnapshotObservationDto) : GarageSyncCommand
-        data class Disconnect(val wallNowMs: ULong, val monotonicNowMs: ULong) : GarageSyncCommand
-    }
-}
-
-internal fun garageObservationForPresentation(
-    value: BlePresentation,
-    knownDisplayName: String?,
-    nowWallMs: ULong,
-    nowMonotonicMs: ULong,
-): MobileGarageSnapshotObservationDto? {
-    val session = value.session ?: return null
-    val connection = session.connection
-    val token = connection.token ?: return null
-    if (connection.readiness != MobileConnectionReadinessDto.VERIFIED) return null
-    val id = token.platformIdentifier
-    val displayName = session.identity?.model?.takeIf(String::isNotBlank)
-        ?: value.devices.firstOrNull { it.id == id }?.name?.takeIf(String::isNotBlank)
-        ?: knownDisplayName
-        ?: ""
-    val vehicleKind = session.identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
-    val telemetry = value.telemetry
-    val telemetryAtMs = telemetry?.atMs?.milliseconds
-    val telemetryIsFresh = telemetry != null && telemetrySampleIsFresh(telemetryAtMs, nowMonotonicMs)
-    val batteryPercent = (telemetry?.batteryLevelReported?.value?.value
-        ?: telemetry?.batteryLevelEstimated?.value?.value)
-        ?.toInt()
-        ?.coerceIn(0, 100)
-        ?.toUByte()
-    val voltageMv = telemetry?.voltage?.value?.value?.takeIf { it >= 0 }?.toUInt()
-    val voltageObservedAtMs = telemetry?.voltageObservedAtMs?.milliseconds
-    val batteryFresh = batteryPercent != null && telemetryIsFresh
-    val voltageFresh = voltageMv != null &&
-        telemetrySampleIsFresh(voltageObservedAtMs ?: telemetryAtMs, nowMonotonicMs)
-
-    return MobileGarageSnapshotObservationDto(
-        platformIdentifier = id,
-        displayName = displayName,
-        vehicleKind = vehicleKind,
-        connected = true,
-        wallNowMs = nowWallMs,
-        monotonicNowMs = nowMonotonicMs,
-        batteryPercent = batteryPercent,
-        voltageMv = voltageMv,
-        odometerMm = telemetry?.distance?.value?.value,
-        batteryFresh = batteryFresh,
-        voltageFresh = voltageFresh,
-        telemetryObservedAtMs = telemetryAtMs,
-        voltageObservedAtMs = voltageObservedAtMs,
-    )
 }
 
 internal data class ActiveDisplayVehicle(

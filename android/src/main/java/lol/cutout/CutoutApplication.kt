@@ -52,6 +52,7 @@ open class CutoutApplication : Application() {
     private val bluetoothOwner = lazy {
         AndroidBleClient(this) { presentation, state ->
             phoneAlarms.onSessionObservation(presentation, state)
+            rides.recordGarageSnapshot(presentation, state)
         }
     }
     val bluetooth: AndroidBleClient get() = bluetoothOwner.value

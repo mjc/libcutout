@@ -4,9 +4,15 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileGarageRecordOutcomeDto
+import uniffi.cutout_mobile_ffi.MobileGarageSnapshotObservationDto
+import uniffi.cutout_mobile_ffi.MobileGarageSnapshotRecorder
+import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
+import uniffi.cutout_mobile_ffi.telemetrySampleIsFresh
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderLifecycle
 import uniffi.cutout_mobile_ffi.MobilePhoneLocationSampleDto
@@ -62,6 +68,9 @@ class RideMapRuntime internal constructor(context: Context, private val database
         ThreadPoolExecutor.AbortPolicy(),
     )
     private val observers = linkedSetOf<(RideMapPresentation) -> Unit>()
+    private val garageObservers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+    // Accessed only on the database worker, which also closes the handle.
+    private var garageRecorder: MobileGarageSnapshotRecorder? = null
     private val lock = Any()
     private val requiredWorkLock = Any()
     private val selectionLock = Any()
@@ -153,6 +162,47 @@ class RideMapRuntime internal constructor(context: Context, private val database
             observer(snapshot)
         }
         return Closeable { synchronized(lock) { observers -= observer } }
+    }
+
+    internal fun observeGarageChanges(observer: () -> Unit): AutoCloseable {
+        garageObservers.add(observer)
+        return Closeable { garageObservers.remove(observer) }
+    }
+
+    /** Called on the BLE owner. The one database worker orders writes and disconnects. */
+    internal fun recordGarageSnapshot(
+        value: BlePresentation,
+        state: CutoutSessionStateHandle,
+        wallMs: ULong = System.currentTimeMillis().coerceAtLeast(0L).toULong(),
+        elapsedMs: ULong = elapsedRealtimeMillis(),
+    ) {
+        val observation = if (state.isRecordOnlyConnection()) null else
+            garageObservationForPresentation(value, wallMs, elapsedMs)
+        if (observation == null) {
+            if (!state.admitGarageDisconnect()) return
+        } else if (!state.admitGarageObservation(observation)) {
+            return
+        }
+        withDatabase({ db ->
+            val recorder = garageRecorder ?: db.garageSnapshotRecorder().also { garageRecorder = it }
+            if (observation == null) {
+                recorder.disconnect(wallMs, elapsedMs)
+            } else {
+                val named = if (observation.displayName.isBlank()) {
+                    val name = db.listGarageVehicles().firstOrNull {
+                        it.platformIdentifier == observation.platformIdentifier
+                    }?.displayName
+                    observation.copy(displayName = name.orEmpty())
+                } else observation
+                recorder.recordObservation(named)
+            }
+        }) { result ->
+            result.onSuccess { outcome ->
+                if (!closed && outcome != MobileGarageRecordOutcomeDto.Unchanged) {
+                    garageObservers.forEach { it() }
+                }
+            }.onFailure { Log.w("CutoutGarage", "Failed to sync vehicle snapshot", it) }
+        }
     }
 
     fun <T> withDatabase(work: (RideDatabaseHandle) -> T, completed: (Result<T>) -> Unit) {
@@ -535,6 +585,9 @@ class RideMapRuntime internal constructor(context: Context, private val database
     }
 
     private fun closeNativeHandles() {
+        garageObservers.clear()
+        garageRecorder?.close()
+        garageRecorder = null
         synchronized(selectionLock) {
             historySelection?.clearSelection()
             historySelection?.close()
@@ -617,4 +670,44 @@ class RideMapRuntime internal constructor(context: Context, private val database
         private const val POLL_INTERVAL_MS = 25L
         private const val ORDINARY_QUEUE_CAPACITY = 64
     }
+}
+
+internal fun garageObservationForPresentation(
+    value: BlePresentation,
+    nowWallMs: ULong,
+    nowMonotonicMs: ULong,
+): MobileGarageSnapshotObservationDto? {
+    val session = value.session ?: return null
+    val connection = session.connection
+    val token = connection.token ?: return null
+    if (connection.readiness != MobileConnectionReadinessDto.VERIFIED) return null
+    val id = token.platformIdentifier
+    val displayName = session.identity?.model?.takeIf(String::isNotBlank)
+        ?: value.devices.firstOrNull { it.id == id }?.name?.takeIf(String::isNotBlank)
+        ?: ""
+    val vehicleKind = session.identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
+    val telemetry = value.telemetry
+    val telemetryAtMs = telemetry?.atMs?.milliseconds
+    val battery = telemetry?.horizonBattery(nowMonotonicMs)
+    val voltageMv = telemetry?.voltage?.value?.value?.takeIf { it >= 0 }?.toUInt()
+    val voltageObservedAtMs = telemetry?.voltageObservedAtMs?.milliseconds
+    val voltageFresh = voltageMv != null &&
+        telemetrySampleIsFresh(voltageObservedAtMs ?: telemetryAtMs, nowMonotonicMs)
+
+    return MobileGarageSnapshotObservationDto(
+        platformIdentifier = id,
+        displayName = displayName,
+        vehicleKind = vehicleKind,
+        connected = true,
+        wallNowMs = nowWallMs,
+        monotonicNowMs = nowMonotonicMs,
+        batteryPercent = battery?.percent,
+        voltageMv = voltageMv,
+        odometerMm = telemetry?.distance?.value?.value,
+        batteryFresh = battery != null,
+        voltageFresh = voltageFresh,
+        telemetryObservedAtMs = telemetryAtMs,
+        voltageObservedAtMs = voltageObservedAtMs,
+        batteryObservedAtMs = battery?.observedAtMs,
+    )
 }

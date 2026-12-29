@@ -57,6 +57,7 @@ import uniffi.cutout_mobile_ffi.BatteryLevelReading
 import uniffi.cutout_mobile_ffi.DiscoveryServiceUuid
 import uniffi.cutout_mobile_ffi.MobileChargingSpotDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileGarageRecordOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleDto
 import uniffi.cutout_mobile_ffi.MobileGarageVehicleUpsertDto
@@ -904,6 +905,47 @@ class LocalGarageAndRideAnalyticsTest {
     }
 
     @Test
+    fun garageFlushAndReconnectWorkWithoutAnActivityOrPicker() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dbName = "garage-owner-${UUID.randomUUID()}.sqlite"
+        val runtime = RideMapRuntime(context, dbName)
+        val replay = productionReplayPresentation()
+        val session = checkNotNull(replay.session)
+        val id = checkNotNull(session.connection.token).platformIdentifier
+        val board = replay.copy(
+            session = session.copy(connection = session.connection.copy(readiness = MobileConnectionReadinessDto.VERIFIED)),
+            telemetry = checkNotNull(replay.telemetry).copy(
+                atMs = MobileMonotonicMillisDto(1_000uL),
+                batteryLevelReported = BatteryLevelReading(
+                    BatteryLevel(0u), MobileValueSourceDto.REPORTED, MobileValueQualityDto.KNOWN,
+                    MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(1_000uL),
+                voltage = null,
+            ),
+        )
+        fun stored() = await<List<MobileGarageVehicleDto>> { done ->
+            runtime.withDatabase({ it.listGarageVehicles() }, done)
+        }.single { it.platformIdentifier == id }
+        try {
+            CutoutSessionStateHandle().use { state ->
+                runtime.recordGarageSnapshot(board, state, 10_000uL, 1_000uL)
+                runtime.recordGarageSnapshot(BlePresentation(), state, 10_010uL, 1_010uL)
+                runtime.recordGarageSnapshot(BlePresentation(), state, 10_020uL, 1_020uL)
+                val disconnected = stored()
+                assertEquals(0.toUByte(), disconnected.lastBatteryPercent)
+                assertEquals(10_000uL, disconnected.batteryObservedAtMs)
+                assertEquals(10_010uL, disconnected.lastConnectedAtMs)
+                runtime.recordGarageSnapshot(board, state, 10_030uL, 1_030uL)
+                assertEquals(10_030uL, stored().lastConnectedAtMs)
+            }
+        } finally {
+            runtime.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
     fun garageReadingAgeHandlesZeroAndNullWithoutFallbackOrRenderTimeRestamping() {
         val host = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = host.get()
@@ -961,7 +1003,7 @@ class LocalGarageAndRideAnalyticsTest {
             assertFalse("Must not fall back to lastConnectedAtMs", nullAgeText.contains(activity.getString(R.string.garage_saved_just_now)))
             assertTrue("Expected 'Saved earlier' for 0uL timestamp, got '$zeroAgeText'", zeroAgeText.contains(savedEarlier))
 
-            // Verify MainActivity garage snapshot tracking does not restamp on re-render or disconnect,
+            // Verify Rust garage snapshot tracking does not restamp on re-render or disconnect,
             // and stamps batteryObservedAtMs for voltage-only vehicles when fresh voltage arrives.
             val replay = productionReplayPresentation()
             val replaySession = checkNotNull(replay.session)
@@ -989,8 +1031,8 @@ class LocalGarageAndRideAnalyticsTest {
                 ),
             )
 
-            val obs1 = checkNotNull(garageObservationForPresentation(voltageOnlySample, null, 10_000uL, 1_500uL))
-            val obs2 = checkNotNull(garageObservationForPresentation(voltageOnlySample, null, 45_000uL, 2_000uL))
+            val obs1 = checkNotNull(garageObservationForPresentation(voltageOnlySample, 10_000uL, 1_500uL))
+            val obs2 = checkNotNull(garageObservationForPresentation(voltageOnlySample, 45_000uL, 2_000uL))
             val (outcomes, savedVehicles) = await<Pair<List<MobileGarageRecordOutcomeDto>, List<MobileGarageVehicleDto>>> { done ->
                 runtime.withDatabase({ db ->
                     runCatching { db.removeGarageVehicle(vescId) }
@@ -1032,6 +1074,7 @@ class LocalGarageAndRideAnalyticsTest {
                 telemetry = checkNotNull(replay.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(2_000uL),
                     voltageObservedAtMs = MobileMonotonicMillisDto(2_000uL),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(1_900uL),
                     batteryLevelReported = BatteryLevelReading(
                         BatteryLevel(80u),
                         MobileValueSourceDto.REPORTED,
@@ -1046,6 +1089,17 @@ class LocalGarageAndRideAnalyticsTest {
                     ),
                 ),
             )
+            val battery = checkNotNull(garageObservationForPresentation(bothInitial, 100_000uL, 2_200uL))
+            assertEquals(1_900uL, battery.batteryObservedAtMs)
+            val expired = bothInitial.copy(
+                telemetry = checkNotNull(bothInitial.telemetry).copy(
+                    atMs = MobileMonotonicMillisDto(4_000uL),
+                    batteryLevelEstimated = null,
+                ),
+            )
+            val stale = checkNotNull(garageObservationForPresentation(expired, 102_000uL, 4_000uL))
+            assertNull(stale.batteryPercent)
+            assertFalse(stale.batteryFresh)
             val coalescedVoltageAndSpeed = bothInitial.copy(
                 telemetry = checkNotNull(bothInitial.telemetry).copy(
                     atMs = MobileMonotonicMillisDto(2_800uL),
@@ -1066,9 +1120,9 @@ class LocalGarageAndRideAnalyticsTest {
             val coalesceOutcomes = await<List<MobileGarageRecordOutcomeDto>> { done ->
                 runtime.withDatabase({ db ->
                     val recorder = db.garageSnapshotRecorder()
-                    val c1 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(bothInitial, null, 100_000uL, 2_200uL)))
-                    val c2 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(coalescedVoltageAndSpeed, null, 110_000uL, 2_900uL)))
-                    val c3 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(speedOnlyAfterVoltage, null, 120_000uL, 3_100uL)))
+                    val c1 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(bothInitial, 100_000uL, 2_200uL)))
+                    val c2 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(coalescedVoltageAndSpeed, 110_000uL, 2_900uL)))
+                    val c3 = recorder.recordObservation(checkNotNull(garageObservationForPresentation(speedOnlyAfterVoltage, 120_000uL, 3_100uL)))
                     val c4 = recorder.disconnect(125_000uL, 4_000uL)
                     listOf(c1, c2, c3, c4)
                 }, done)

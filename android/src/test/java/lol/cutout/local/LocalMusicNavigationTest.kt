@@ -517,7 +517,7 @@ class LocalMusicNavigationTest {
         )
         val vehicleId = checkNotNull(session.connection.token?.platformIdentifier)
         awaitDatabase(context) { db ->
-            val observation = checkNotNull(garageObservationForPresentation(verified, null, 10_000uL, 1_000uL))
+            val observation = checkNotNull(garageObservationForPresentation(verified, 10_000uL, 1_000uL))
             val recorder = db.garageSnapshotRecorder()
             try {
                 recorder.recordObservation(observation)
