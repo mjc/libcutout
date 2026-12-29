@@ -496,7 +496,14 @@ class AndroidMusicClient(
             publish(newPresentation(null, false, appContext.getString(R.string.music_access_required)))
             return
         }
-        if (selectedProvider == MobileMusicProviderDto.SPOTIFY && preferences.getBoolean(SPOTIFY_MONITORING_OPT_OUT_KEY, false)) {
+        val storedSpotifyOptOut = if (preferences.contains(SPOTIFY_MONITORING_OPT_OUT_KEY)) {
+            preferences.getBoolean(SPOTIFY_MONITORING_OPT_OUT_KEY, false)
+        } else {
+            null
+        }
+        if (selectedProvider == MobileMusicProviderDto.SPOTIFY &&
+            musicSpotifyMonitoringOptOutFromStorage(value = storedSpotifyOptOut)
+        ) {
             stopMonitoring()
             detachSession()
             publish(newPresentation(null, true))

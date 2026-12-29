@@ -450,7 +450,7 @@ public struct MusicMonitoringPreferenceStore {
     }
 
     public var isEnabled: Bool {
-        defaults.bool(forKey: Self.key)
+        musicMonitoringEnabledFromStorage(value: defaults.object(forKey: Self.key) as? Bool)
     }
 
     public func setEnabled(_ enabled: Bool) {
@@ -793,7 +793,7 @@ public struct MusicPlayerVisibilityStore {
     }
 
     public var isHidden: Bool {
-        defaults.bool(forKey: Self.key)
+        musicCompactPlayerHiddenFromStorage(value: defaults.object(forKey: Self.key) as? Bool)
     }
 
     public func setHidden(_ hidden: Bool) {

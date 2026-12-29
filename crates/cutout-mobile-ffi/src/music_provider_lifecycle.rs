@@ -142,6 +142,30 @@ pub fn music_preferences_from_storage(
     }
 }
 
+/// Restores the durable provider-monitoring choice, defaulting to disabled.
+///
+/// The platform owns reading and writing its preference store; Rust owns the
+/// meaning of an absent value across native implementations.
+#[uniffi::export]
+#[must_use]
+pub fn music_monitoring_enabled_from_storage(value: Option<bool>) -> bool {
+    value.unwrap_or(false)
+}
+
+/// Restores the durable compact-player visibility choice, defaulting to visible.
+#[uniffi::export]
+#[must_use]
+pub fn music_compact_player_hidden_from_storage(value: Option<bool>) -> bool {
+    value.unwrap_or(false)
+}
+
+/// Restores Android's durable Spotify monitoring opt-out, defaulting to opted in.
+#[uniffi::export]
+#[must_use]
+pub fn music_spotify_monitoring_opt_out_from_storage(value: Option<bool>) -> bool {
+    value.unwrap_or(false)
+}
+
 /// Projects the supported local `SoundCloud` snapshot with no invented observations.
 #[uniffi::export]
 #[must_use]
@@ -2075,5 +2099,28 @@ mod tests {
             assert_eq!(decoded.migrated_provider_key, None);
             assert_eq!(decoded.migrated_history_policy_key, None);
         }
+    }
+
+    #[test]
+    fn monitoring_and_compact_player_preferences_have_shared_safe_defaults() {
+        assert!(!super::music_monitoring_enabled_from_storage(None));
+        assert!(super::music_monitoring_enabled_from_storage(Some(true)));
+        assert!(!super::music_monitoring_enabled_from_storage(Some(false)));
+
+        assert!(!super::music_compact_player_hidden_from_storage(None));
+        assert!(super::music_compact_player_hidden_from_storage(Some(true)));
+        assert!(!super::music_compact_player_hidden_from_storage(Some(
+            false
+        )));
+
+        // Android's legacy boolean stores opt-out; absent keeps prior behavior
+        // and allows Spotify monitoring.
+        assert!(!super::music_spotify_monitoring_opt_out_from_storage(None));
+        assert!(super::music_spotify_monitoring_opt_out_from_storage(Some(
+            true
+        )));
+        assert!(!super::music_spotify_monitoring_opt_out_from_storage(Some(
+            false
+        )));
     }
 }
