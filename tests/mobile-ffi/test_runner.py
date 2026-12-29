@@ -64,6 +64,22 @@ class HostCompilationTests(unittest.TestCase):
         self.compile_host()
         self.compile_host(reuse=True)
 
+    def test_kotlinc_heap_flag_defaults_to_four_gigabytes_and_can_be_overridden(self):
+        self.compile_host()
+        args = self.build.command.call_args.args[0]
+        self.assertEqual(args[:2], ["kotlinc", "-J-Xmx4g"])
+
+        with patch.dict(self.build.env, {"CUTOUT_KOTLINC_HEAP": "2g"}):
+            self.compile_host()
+            args = self.build.command.call_args.args[0]
+            self.assertEqual(args[:2], ["kotlinc", "-J-Xmx2g"])
+
+    def test_invalid_kotlinc_heap_override_is_rejected(self):
+        with patch.dict(self.build.env, {"CUTOUT_KOTLINC_HEAP": "2g -version"}):
+            with self.assertRaisesRegex(ValueError, "CUTOUT_KOTLINC_HEAP"):
+                self.build.compile_host([self.source], [self.dependency], self.jar)
+        self.build.command.assert_not_called()
+
     def test_overrides_and_unpinned_compilers_always_rebuild(self):
         for key, value in (("JAVA_OPTS", "-Xmx1G"), ("BASH_ENV", "/tmp/compiler-env")):
             with self.subTest(key=key):
@@ -87,8 +103,8 @@ class HostCompilationTests(unittest.TestCase):
     def test_source_edit_during_compilation_cannot_publish_a_reusable_jar(self):
         def compile_while_editing(args, name):
             self.source.write_text("edited")
-            self.assertEqual(Path(args[1]).read_text(), "original")
-            self.jar.write_bytes(Path(args[1]).read_bytes())
+            self.assertEqual(Path(args[2]).read_text(), "original")
+            self.jar.write_bytes(Path(args[2]).read_bytes())
             self.source.write_text("original")
 
         self.build.command.side_effect = compile_while_editing

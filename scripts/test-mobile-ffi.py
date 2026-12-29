@@ -239,6 +239,10 @@ class Run:
 
     def compile_host(self, sources: list[Path], dependencies: list[Path], jar: Path) -> None:
         classpath = os.pathsep.join(map(str, dependencies))
+        heap = self.env.get("CUTOUT_KOTLINC_HEAP", "4g")
+        if not re.fullmatch(r"[1-9][0-9]*[kKmMgG]?", heap):
+            raise ValueError("CUTOUT_KOTLINC_HEAP must be a positive JVM heap size such as 2g")
+        heap_arg = f"-J-Xmx{heap}"
         compiler_path = shutil.which("kotlinc", path=self.env["PATH"])
         compiler = str(Path(compiler_path).resolve()) if compiler_path else None
         java_home = str(Path(self.env.get("JAVA_HOME", "")).resolve())
@@ -251,7 +255,7 @@ class Run:
 
         def fingerprint(source_paths: list[Path]) -> str:
             inputs = [compiler, java_home, self.env.get("CLASSPATH"),
-                      ["kotlinc", "-cp", classpath, "-include-runtime"],
+                      ["kotlinc", heap_arg, "-cp", classpath, "-include-runtime"],
                       [path.name for path in sources], [digest(path) for path in source_paths + dependencies]]
             return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
@@ -274,7 +278,7 @@ class Run:
                 copied = copied_dir / source.name
                 shutil.copyfile(source, copied)
                 source_paths.append(copied)
-            args = ["kotlinc", *map(str, source_paths), "-cp", classpath,
+            args = ["kotlinc", heap_arg, *map(str, source_paths), "-cp", classpath,
                     "-include-runtime", "-d", str(jar)]
             key = fingerprint(source_paths) if pinned else None
             self.command(args, "compile-host")
