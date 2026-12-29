@@ -936,6 +936,8 @@ pub struct MobileHorizonOperatingProjectionDto {
     pub charge_spark_active: bool,
     pub is_moving: bool,
     pub pad_glow_engaged: bool,
+    /// Absolute monotonic deadline, present only while the recovery banner is visible.
+    pub restored_until_ms: Option<u64>,
 }
 
 impl From<HorizonOperatingProjection> for MobileHorizonOperatingProjectionDto {
@@ -951,6 +953,7 @@ impl From<HorizonOperatingProjection> for MobileHorizonOperatingProjectionDto {
             charge_spark_active: v.charge_spark_active,
             is_moving: v.is_moving,
             pad_glow_engaged: v.pad_glow_engaged,
+            restored_until_ms: None,
         }
     }
 }
@@ -3057,17 +3060,34 @@ mod tests {
         assert!(tracker.observe(lost, token(1), 100).projection.is_missing);
         let restored = tracker.observe(live, token(1), 200);
         assert!(restored.projection.is_restored_transition);
-        assert_eq!(restored.restored_until_ms, Some(2700));
+        assert_eq!(restored.projection.restored_until_ms, Some(2700));
         assert_eq!(tracker.observe(live, token(1), 700), restored);
+        let expiry = MobileHorizonOperatingTrackerHandle::new();
+        expiry.observe(lost, token(1), 100);
+        expiry.observe(live, token(1), 200);
+        assert_eq!(
+            expiry
+                .observe(live, token(1), 2699)
+                .projection
+                .restored_until_ms,
+            Some(2700)
+        );
+        let expired = expiry.observe(live, token(1), 2700);
+        assert_eq!(expired.projection.restored_until_ms, None);
+        assert!(!expired.projection.is_restored_transition);
+        assert_eq!(expiry.snapshot(), Some(expired));
         let moving = MobileHorizonOperatingInputDto {
             speed_mm_per_s: Some(7000),
             ..live
         };
         let next = tracker.observe(moving, token(1), 1200);
         assert!(!next.projection.is_restored_transition);
-        assert_eq!(next.restored_until_ms, Some(2700));
+        assert_eq!(next.projection.restored_until_ms, Some(2700));
         assert_eq!(
-            tracker.observe(lost, token(1), 1300).restored_until_ms,
+            tracker
+                .observe(lost, token(1), 1300)
+                .projection
+                .restored_until_ms,
             None
         );
         assert!(

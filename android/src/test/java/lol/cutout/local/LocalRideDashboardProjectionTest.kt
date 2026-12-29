@@ -59,9 +59,8 @@ import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadContactSummaryDto
-import uniffi.cutout_mobile_ffi.MobileHorizonOperatingInputDto
+import uniffi.cutout_mobile_ffi.MobileHorizonOperatingTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingLabelDto
-import uniffi.cutout_mobile_ffi.MobileHorizonOperatingProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowFreshnessDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
@@ -383,6 +382,9 @@ class LocalHorizonClassificationAndInvalidationTest {
     private fun <T> privateField(target: Any, name: String): T =
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
 
+    private fun operatingFrame(ride: RideDashboardView) =
+        checkNotNull(privateField<MobileHorizonOperatingTrackerHandle>(ride, "operatingTracker").snapshot())
+
     private fun findTag(root: View, tag: String): View? {
         if (root.tag == tag) return root
         if (root is ViewGroup) {
@@ -555,8 +557,8 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertFalse(layout?.showsHeadroom == true)
         assertFalse(layout?.showsPowerFlow == true)
         assertTrue(layout?.showsTrip == true)
-        val opInput = privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")
-        assertEquals(MobileVehicleKindDto.UNKNOWN, opInput?.vehicleKind)
+        val opInput = operatingFrame(ride).input
+        assertEquals(MobileVehicleKindDto.UNKNOWN, opInput.vehicleKind)
         val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
         val ridge = privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge")
         assertEquals(MobileHorizonFootpadRidgeModeDto.HIDDEN, ridge?.mode)
@@ -580,7 +582,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         val layout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
         assertFalse(layout?.speedAvailable == true)
         assertEquals("—", (findTag(ride, "ride.hero.speed") as? TextView)?.text?.toString())
-        assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.speedMmPerS)
+        assertNull(operatingFrame(ride).input.speedMmPerS)
     }
 
     private fun refloatPresentation(): BlePresentation {
@@ -634,7 +636,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertFalse(ride.currentDetailsSnapshot().any { it.label == label })
         assertNull(privateField<View?>(ride, "horizonBackdropAccessibilityHost")?.contentDescription)
         assertFalse(privateField<MobileHorizonRideLayoutProjectionDto>(ride, "horizonRideLayoutProjection").showsFootpad)
-        assertFalse(privateField<MobileHorizonOperatingInputDto>(ride, "lastOperatingInput").footpadActive)
+        assertFalse(operatingFrame(ride).input.footpadActive)
     }
 
     @Test
@@ -732,9 +734,9 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertTrue(layout?.allowsHeadroomWarnings == true)
         assertFalse(layout?.showsPowerFlow == true)
         assertTrue(layout?.showsFootpad == true)
-        val opInput = privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")
-        assertEquals(MobileVehicleKindDto.ONEWHEEL, opInput?.vehicleKind)
-        assertEquals(true, opInput?.isRefloatPackage)
+        val opInput = operatingFrame(ride).input
+        assertEquals(MobileVehicleKindDto.ONEWHEEL, opInput.vehicleKind)
+        assertEquals(true, opInput.isRefloatPackage)
         assertNotNull(privateField<View?>(ride, "horizonHeadroomView"))
         val backdrop = checkNotNull(privateField<HorizonBackdropDrawable?>(ride, "horizonBackdropDrawable"))
         val ridge = privateField<MobileHorizonFootpadRidgeDto?>(backdrop, "footpadRidge")
@@ -911,7 +913,7 @@ class LocalHorizonClassificationAndInvalidationTest {
                 "layout=$layoutProjection; latest=$latestTelemetry",
             contactAndLeftExpired.rightGlowPermille > 0.toUShort(),
         )
-        assertFalse(checkNotNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")).footpadActive)
+        assertFalse(operatingFrame(ride).input.footpadActive)
 
         ShadowSystemClock.advanceBy(Duration.ofMillis(499))
         val thirdAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L).toULong()
@@ -1039,7 +1041,7 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertFalse(layout?.powerAvailable == true)
         val powerValue = checkNotNull(privateField<TextView?>(ride, "horizonPowerValueView"))
         assertTrue(powerValue.text.toString() != activity.getString(R.string.unavailable))
-        assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
+        assertNull(operatingFrame(ride).input.powerMilliwatts)
     }
 
     @Test
@@ -1071,10 +1073,10 @@ class LocalHorizonClassificationAndInvalidationTest {
 
             val layout = privateField<MobileHorizonRideLayoutProjectionDto?>(ride, "horizonRideLayoutProjection")
             assertFalse(layout?.powerAvailable == true)
-            assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
-            val operating = privateField<MobileHorizonOperatingProjectionDto?>(ride, "lastOperatingProjection")
+            assertNull(operatingFrame(ride).input.powerMilliwatts)
+            val operating = operatingFrame(ride).projection
             assertNotNull(operating)
-            assertFalse(operating?.label == MobileHorizonOperatingLabelDto.REGEN)
+            assertFalse(operating.label == MobileHorizonOperatingLabelDto.REGEN)
             val flow = checkNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
             assertFalse(flow.contentDescription?.toString()?.contains("Regen") == true)
             assertEquals("Power, —, Flow unavailable", flow.contentDescription?.toString())
@@ -1131,9 +1133,9 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertEquals(MobileHorizonPowerFlowFreshnessDto.FRESH, flow.powerFreshness)
         assertEquals(MobileHorizonPowerFlowFreshnessDto.STALE, flow.currentFreshness)
         assertEquals(MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION, flow.state)
-        assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
+        assertNull(operatingFrame(ride).input.powerMilliwatts)
         assertFalse(
-            privateField<MobileHorizonOperatingProjectionDto?>(ride, "lastOperatingProjection")?.label ==
+            operatingFrame(ride).projection.label ==
                 MobileHorizonOperatingLabelDto.REGEN,
         )
     }
@@ -1201,14 +1203,14 @@ class LocalHorizonClassificationAndInvalidationTest {
                 flow.currentFreshness,
             )
 
-            val operatingInput = privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")
-            val operating = privateField<MobileHorizonOperatingProjectionDto?>(ride, "lastOperatingProjection")
+            val operatingInput = operatingFrame(ride).input
+            val operating = operatingFrame(ride).projection
             if (expectedState == MobileHorizonPowerFlowStateDto.REGEN) {
-                assertEquals(-640_000L, operatingInput?.powerMilliwatts)
-                assertEquals(MobileHorizonOperatingLabelDto.REGEN, operating?.label)
+                assertEquals(-640_000L, operatingInput.powerMilliwatts)
+                assertEquals(MobileHorizonOperatingLabelDto.REGEN, operating.label)
             } else {
-                assertNull(operatingInput?.powerMilliwatts)
-                assertFalse(operating?.label == MobileHorizonOperatingLabelDto.REGEN)
+                assertNull(operatingInput.powerMilliwatts)
+                assertFalse(operating.label == MobileHorizonOperatingLabelDto.REGEN)
             }
         }
     }
@@ -1842,8 +1844,8 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertNotNull(privateField<View?>(ride, "horizonPowerFlowView"))
         assertNull(privateField<View?>(ride, "horizonHeadroomView"))
         assertEquals(2_000UL, privateField<ULong?>(ride, "lastKnownHorizonTripMm"))
-        assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.powerMilliwatts)
-        assertTrue(privateField<MobileHorizonOperatingProjectionDto?>(ride, "lastOperatingProjection")?.usesChargeHero == true)
+        assertNull(operatingFrame(ride).input.powerMilliwatts)
+        assertTrue(operatingFrame(ride).projection.usesChargeHero == true)
         assertEquals(
             "Charging, −350 W, External power",
             privateField<View?>(ride, "horizonPowerFlowView")?.contentDescription?.toString(),

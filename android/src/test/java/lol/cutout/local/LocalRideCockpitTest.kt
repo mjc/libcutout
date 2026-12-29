@@ -1646,7 +1646,6 @@ class LocalRideCockpitTest {
             val resolvedHandle = org.robolectric.util.ReflectionHelpers.getField<CutoutSessionStateHandle?>(ride, "sessionState")
             assertTrue(
                 "Expected live 80% headroom from session-backed trace, got=$headroomTexts " +
-                    "opProj=${org.robolectric.util.ReflectionHelpers.getField<Any?>(ride, "lastOperatingProjection")} " +
                     "handleTrace=${resolvedHandle?.deviceCockpitHeadroomTrace(SystemClock.elapsedRealtime().toULong(), 2_000UL, 200u)} " +
                     "atMs=${latestTelemetry?.atMs?.milliseconds} tRender=$tAfterRender tToggle=$tAfterToggle now=${SystemClock.elapsedRealtime()}",
                 hasText(headroomCard, "80%"),

@@ -56,7 +56,6 @@ pub fn mobile_ride_operating_input(
 pub struct MobileRideOperatingFrameDto {
     pub input: MobileHorizonOperatingInputDto,
     pub projection: MobileHorizonOperatingProjectionDto,
-    pub restored_until_ms: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -79,9 +78,17 @@ impl OperatingSession {
                 ..Self::default()
             };
         }
-        if let Some(previous) = &self.frame
+        if let Some(previous) = &mut self.frame
             && previous.input == input
         {
+            if previous
+                .projection
+                .restored_until_ms
+                .is_some_and(|end| end <= now_ms)
+            {
+                previous.projection.restored_until_ms = None;
+                previous.projection.is_restored_transition = false;
+            }
             return previous.clone();
         }
         let projection = self.tracker.update(core_operating_input(input));
@@ -96,13 +103,15 @@ impl OperatingSession {
                     last.input.vehicle_kind == input.vehicle_kind
                         && last.input.is_refloat_package == input.is_refloat_package
                 })
-                .and_then(|last| last.restored_until_ms)
+                .and_then(|last| last.projection.restored_until_ms)
                 .filter(|until| *until > now_ms)
         };
         let frame = MobileRideOperatingFrameDto {
             input,
-            projection: projection.into(),
-            restored_until_ms,
+            projection: MobileHorizonOperatingProjectionDto {
+                restored_until_ms,
+                ..projection.into()
+            },
         };
         self.frame = Some(frame.clone());
         frame

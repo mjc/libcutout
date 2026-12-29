@@ -49,9 +49,7 @@ import uniffi.cutout_mobile_ffi.MobileHorizonFootpadContactSummaryDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
 import uniffi.cutout_mobile_ffi.MobileHorizonMarginInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonMarginSeverityDto
-import uniffi.cutout_mobile_ffi.MobileHorizonOperatingInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingLabelDto
-import uniffi.cutout_mobile_ffi.MobileHorizonOperatingProjectionDto
 import uniffi.cutout_mobile_ffi.MobileHorizonOperatingTrackerHandle
 import uniffi.cutout_mobile_ffi.MobileHorizonWarningSeverityDto
 import uniffi.cutout_mobile_ffi.MobileHorizonRangeLearningInputDto
@@ -76,7 +74,6 @@ import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRideCockpitTracker
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowFreshnessDto
-import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayStore
@@ -86,12 +83,10 @@ import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
 import uniffi.cutout_mobile_ffi.MobileRideTemperatureComponentDto
 import uniffi.cutout_mobile_ffi.MobileRiderAccelerationGuidanceDto
 import uniffi.cutout_mobile_ffi.MobileRiderDashboardMetricDescriptorDto
-import uniffi.cutout_mobile_ffi.MobileRiderDashboardProjectionDto
 import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
 import uniffi.cutout_mobile_ffi.MobileRiderSafetyMetricDescriptorDto
 import uniffi.cutout_mobile_ffi.MobileRiderThermalReadbackDto
 import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
-import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayKindDto as DisplayKind
@@ -112,6 +107,7 @@ import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidgeTimed
 import uniffi.cutout_mobile_ffi.mobileRideFrame
+import uniffi.cutout_mobile_ffi.mobileRideOperatingInput
 import uniffi.cutout_mobile_ffi.MobileRideFrameDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
 import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
@@ -221,8 +217,6 @@ class RideDashboardView(
     private var horizonBackdropDrawable: HorizonBackdropDrawable? = null
     private var horizonAnimator: ValueAnimator? = null
     // One snapshot feeds several sub-views per frame; project it once.
-    private var dashboardProjectionInput: MobileTelemetrySnapshotDto? = null
-    private var dashboardProjectionValue: MobileRiderDashboardProjectionDto? = null
     private var horizonAnimationStale = true
     private var horizonWashDrawable: HorizonWarningWashDrawable? = null
     private var horizonEdgeView: HorizonWarningEdgeView? = null
@@ -254,12 +248,7 @@ class RideDashboardView(
     private var horizonChargingArcView: HorizonChargingArcView? = null
     private var horizonStandardSummaryRow: View? = null
     private var operatingTracker: MobileHorizonOperatingTrackerHandle? = null
-    private var lastOperatingToken: MobileConnectionAttemptTokenDto? = null
-    private var lastOperatingInput: MobileHorizonOperatingInputDto? = null
-    private var lastOperatingProjection: MobileHorizonOperatingProjectionDto? = null
-    private var restoredBannerVisible = false
     private val restoredBannerHideRunnable = Runnable {
-        restoredBannerVisible = false
         latestPresentation?.let { render(it, latestChargeEstimate) }
     }
     private var phoneSpeedReadback: MobilePhoneLocationReadbackDto? = null
@@ -311,10 +300,6 @@ class RideDashboardView(
         efficiencyTracker = null
         operatingTracker?.close()
         operatingTracker = null
-        lastOperatingToken = null
-        lastOperatingInput = null
-        lastOperatingProjection = null
-        restoredBannerVisible = false
         removeCallbacks(restoredBannerHideRunnable)
     }
 
@@ -523,14 +508,7 @@ class RideDashboardView(
                 cancelStalenessRefresh()
                 activeTracker?.reset()
                 efficiencyTracker?.reset()
-                if (lastOperatingToken != token) {
-                    operatingTracker?.reset()
-                    lastOperatingInput = null
-                    lastOperatingProjection = null
-                    restoredBannerVisible = false
-                    removeCallbacks(restoredBannerHideRunnable)
-                    lastOperatingToken = token
-                }
+                removeCallbacks(restoredBannerHideRunnable)
                 trackedAttemptToken = token
                 lastObservedSnapshot = null
                 lastObservedAtMs = null
@@ -547,12 +525,8 @@ class RideDashboardView(
         ) {
             tracker?.reset()
             efficiencyTracker?.reset()
-            operatingTracker?.reset()
             lastObservedSnapshot = null
             lastObservedAtMs = null
-            lastOperatingInput = null
-            lastOperatingProjection = null
-            restoredBannerVisible = false
             removeCallbacks(restoredBannerHideRunnable)
         }
         trackedResolvedVehicleKind = incomingVehicleKind.takeIf { trackedAttemptToken == token && token != null }
@@ -575,9 +549,6 @@ class RideDashboardView(
             else context.getString(R.string.find_pev)
         val readiness = connection?.readiness
         val snapshot = value.telemetry.takeIf { verified }
-        val projection = dashboardProjection(snapshot)
-        val metrics = projection?.dashboardMetrics.orEmpty()
-        val powerMetric = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>().firstOrNull()
         classificationRequirement = identity?.classificationRequirement
         applicationDiscoveryFailed = when (identity?.vescApplicationQuery) {
             is MobileVescApplicationQueryStateDto.KnownUnsent,
@@ -605,6 +576,9 @@ class RideDashboardView(
             demoDropout = activeDemo?.inDropout,
             demoWarningActive = activeDemo?.frame?.warningActive == true,
         )
+        val projection = frame.dashboard
+        val metrics = projection?.dashboardMetrics.orEmpty()
+        val powerMetric = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>().firstOrNull()
         val isStaleTelemetry = frame.stale
         val liveTelemetryFresh = frame.live
         val charging = snapshot?.operatingState == RideOperatingState.CHARGING ||
@@ -654,7 +628,7 @@ class RideDashboardView(
 
         val flowSnapshot = snapshot
         val footpadSnapshot = flowSnapshot.takeIf { activeDemo?.inDropout != true }
-        val powerInput = horizonPowerInput(flowSnapshot, nowMs)
+        val powerInput = frame.powerInput
         val efficiencyTrackerForFrame = if (activeDemo != null) demoEfficiencyTracker else efficiencyTracker
         val canObserve = activeDemo != null ||
             (active && token != null && verified && !detachedAfterAttach)
@@ -1095,7 +1069,8 @@ class RideDashboardView(
         horizonInstrumentPanel?.updateTripText(tripText)
         if (current != null) {
             horizonInstrumentPanel?.tileDeckView?.let { deck ->
-                val thermal = dashboardProjection(snapshot)?.dashboardMetrics
+                val metrics = snapshot?.let { mobileRiderDashboardProjection(it).dashboardMetrics }
+                val thermal = metrics
                     ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>()?.firstOrNull()?.readback
                 val bms = current.bms.takeIf { verified && liveFresh }
                 deck.update(
@@ -1103,7 +1078,7 @@ class RideDashboardView(
                     tiles = displayPreferences.tiles,
                     standardVesc = displayKind == DisplayKind.STANDARD_VESC,
                     boardDistances = showsBoardDistances(),
-                ) { tile -> formatTileValue(tile, snapshot, bms, thermal) }
+                ) { tile -> formatTileValue(tile, snapshot, bms, thermal, metrics) }
             }
         }
     }
@@ -1147,7 +1122,8 @@ class RideDashboardView(
             return
         }
         val snapshot = rawSnapshot.takeIf { liveFresh }
-        val thermal = dashboardProjection(snapshot)?.dashboardMetrics
+        val metrics = snapshot?.let { mobileRiderDashboardProjection(it).dashboardMetrics }
+        val thermal = metrics
             ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>()?.firstOrNull()?.readback
         val bms = current.bms.takeIf { verified && liveFresh }
         horizonInstrumentPanel?.tileDeckView?.update(
@@ -1155,7 +1131,7 @@ class RideDashboardView(
             tiles = displayPreferences.tiles,
             standardVesc = displayKind == DisplayKind.STANDARD_VESC,
             boardDistances = showsBoardDistances(),
-        ) { tile -> formatTileValue(tile, snapshot, bms, thermal) }
+        ) { tile -> formatTileValue(tile, snapshot, bms, thermal, metrics) }
     }
 
     override fun onAttachedToWindow() {
@@ -2072,40 +2048,6 @@ class RideDashboardView(
         reading?.value?.value?.let { RideMetricFormatting.rideDistance(context, it, displayPreferences.useMetricUnits) }
             ?: context.getString(R.string.unavailable)
 
-    private fun horizonPowerInput(
-        snapshot: MobileTelemetrySnapshotDto?,
-        nowMs: ULong,
-    ): MobileHorizonPowerFlowInputDto {
-        val reportedPowerFallback = snapshot?.let { telemetry ->
-            telemetry.power?.takeIf {
-                telemetry.powerDomain == uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto.BATTERY_PACK &&
-                    it.source == MobileValueSourceDto.REPORTED
-            }
-        }
-        val projectedPowerMetric = dashboardProjection(snapshot)?.dashboardMetrics
-            ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()
-            ?.firstOrNull()
-        return MobileHorizonPowerFlowInputDto(
-            powerMilliwatts = projectedPowerMetric?.power?.value ?: snapshot?.power?.value?.value,
-            powerSource = projectedPowerMetric?.source,
-            powerDomain = snapshot?.powerDomain
-                ?: uniffi.cutout_mobile_ffi.MobilePowerMeasurementDomainDto.UNKNOWN,
-            powerObservedAtMs = snapshot?.powerObservedAtMs?.milliseconds,
-            reportedPowerFallbackMilliwatts = reportedPowerFallback?.value?.value,
-            reportedPowerFallbackObservedAtMs = reportedPowerFallback?.let {
-                snapshot.powerObservedAtMs?.milliseconds
-            },
-            batteryCurrent = snapshot?.batteryCurrent?.value,
-            batteryCurrentObservedAtMs = snapshot?.batteryCurrentObservedAtMs?.milliseconds,
-            voltageObservedAtMs = snapshot?.voltageObservedAtMs?.milliseconds,
-            operatingState = snapshot?.operatingState ?: RideOperatingState.UNKNOWN,
-            speedMmPerS = snapshot?.speed?.value?.value?.toLong()
-                ?.let { kotlin.math.abs(it).coerceAtMost(UInt.MAX_VALUE.toLong()).toUInt() },
-            speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds,
-            nowMs = nowMs,
-        )
-    }
-
     private fun updateSurface(
         palette: RideCockpitPalette,
         snapshot: MobileTelemetrySnapshotDto?,
@@ -2156,50 +2098,22 @@ class RideDashboardView(
         val isBalanceMode = horizonRideLayoutProjection?.allowsHeadroomWarnings == true
         val condition = latestPresentation.rideLink(demoState?.inDropout, !telemetryFresh, latestPresentation?.telemetry).condition
         val batteryPercent = batterySample?.percent?.toInt()
-        val operatingPowerMw = if (powerFlow.powerFreshness != MobileHorizonPowerFlowFreshnessDto.FRESH) {
-            null
-        } else {
-            when (powerFlow.state) {
-                MobileHorizonPowerFlowStateDto.DRAW,
-                MobileHorizonPowerFlowStateDto.COASTING,
-                MobileHorizonPowerFlowStateDto.REGEN,
-                MobileHorizonPowerFlowStateDto.IDLE,
-                MobileHorizonPowerFlowStateDto.STOPPED_ZERO,
-                -> powerFlow.powerMilliwatts
-                MobileHorizonPowerFlowStateDto.CHARGING,
-                MobileHorizonPowerFlowStateDto.UNKNOWN_DIRECTION,
-                MobileHorizonPowerFlowStateDto.UNAVAILABLE,
-                -> null
-            }
-        }
-        val opInput = MobileHorizonOperatingInputDto(
-            condition = condition,
-            vehicleKind = resolvedVehicleKind,
-            operatingState = snapshot?.operatingState,
-            chargeMode = snapshot?.chargeMode?.value,
-            speedMmPerS = frame.speedMmPerS?.toLong()
-                ?.let { kotlin.math.abs(it).toUInt() },
-            powerMilliwatts = operatingPowerMw,
-            batteryPercent = batterySample?.percent,
-            isRefloatPackage = displayKind == DisplayKind.BALANCE_VESC,
-            footpadActive = ridgeProjection.leftContact || ridgeProjection.rightContact,
-        )
         val tracker = operatingTracker ?: MobileHorizonOperatingTrackerHandle().also { operatingTracker = it }
-        val opProjection = if (lastOperatingInput == opInput && lastOperatingProjection != null) {
-            lastOperatingProjection!!
-        } else {
-            val next = tracker.update(opInput)
-            lastOperatingInput = opInput
-            lastOperatingProjection = next
-            if (next.isRestoredTransition) {
-                restoredBannerVisible = true
-                removeCallbacks(restoredBannerHideRunnable)
-                postDelayed(restoredBannerHideRunnable, 2500L)
-            } else if (next.isMissing) {
-                restoredBannerVisible = false
-                removeCallbacks(restoredBannerHideRunnable)
-            }
-            next
+        val nowMs = frame.powerInput.nowMs
+        val operating = tracker.observe(
+            input = mobileRideOperatingInput(
+                condition, resolvedVehicleKind, displayKind, frame.powerInput,
+                snapshot?.chargeMode?.value, batterySample?.percent, ridgeProjection,
+            ),
+            attempt = latestPresentation?.session?.connection?.token,
+            nowMs = nowMs,
+        )
+        val opProjection = operating.projection
+        val restoreUntil = opProjection.restoredUntilMs
+        val restoredBannerVisible = restoreUntil != null
+        removeCallbacks(restoredBannerHideRunnable)
+        if (restoreUntil != null) {
+            postDelayed(restoredBannerHideRunnable, (restoreUntil - nowMs).toLong())
         }
 
         val effectiveMissing = opProjection.isMissing || !telemetryFresh
@@ -2343,7 +2257,7 @@ class RideDashboardView(
                 tiles = displayPreferences.tiles,
                 standardVesc = displayKind == DisplayKind.STANDARD_VESC,
                 boardDistances = showsBoardDistances(),
-                tileValueProvider = { tile -> formatTileValue(tile, snapshot, bms, thermalReadback) },
+                tileValueProvider = { tile -> formatTileValue(tile, snapshot, bms, thermalReadback, frame.dashboard?.dashboardMetrics) },
             ),
         )
 
@@ -2395,17 +2309,6 @@ class RideDashboardView(
             ?: return context.getString(R.string.unavailable)
         lastKnownHorizonTripMm = distance
         return RideMetricFormatting.rideDistance(context, distance, displayPreferences.useMetricUnits)
-    }
-
-    private fun dashboardProjection(
-        snapshot: MobileTelemetrySnapshotDto?,
-    ): MobileRiderDashboardProjectionDto? {
-        if (snapshot == null) return null
-        if (snapshot == dashboardProjectionInput) return dashboardProjectionValue
-        return mobileRiderDashboardProjection(snapshot).also {
-            dashboardProjectionInput = snapshot
-            dashboardProjectionValue = it
-        }
     }
 
     private fun syncHorizonAnimator() {
@@ -2483,6 +2386,7 @@ class RideDashboardView(
         snapshot: MobileTelemetrySnapshotDto?,
         bms: MobileBmsSnapshotDto?,
         thermal: MobileRiderThermalReadbackDto?,
+        metrics: List<MobileRiderDashboardMetricDescriptorDto>?,
     ): String {
         val unavailable = context.getString(R.string.unavailable)
         if (snapshot == null && tile != MobileRideTelemetryTileKindDto.GPS_SPEED && tile != MobileRideTelemetryTileKindDto.CELL_SPREAD) {
@@ -2500,7 +2404,7 @@ class RideDashboardView(
                     rideCurrentDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
                 } ?: unavailable
             MobileRideTelemetryTileKindDto.POWER -> {
-                val power = dashboardProjection(snapshot)?.dashboardMetrics
+                val power = metrics
                     ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>()?.firstOrNull()?.power
                     ?: snapshot?.power?.value
                 power?.let { RideMetricFormatting.power(context, it.value) } ?: unavailable
