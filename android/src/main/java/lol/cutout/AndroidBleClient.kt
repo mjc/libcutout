@@ -864,7 +864,7 @@ class AndroidBleClient(
         it.saveConnectionVescDrivetrain(token, draft, System.currentTimeMillis().coerceAtLeast(0L).toULong())
     }, completed)
 
-    fun restoreBatterySetup(token: MobileConnectionAttemptTokenDto,
+    private fun restoreBatterySetup(token: MobileConnectionAttemptTokenDto,
         completed: (Result<MobileBatterySetupDto>) -> Unit = {}) = withSessionStorage(token, {
         it.restoreConnectionBatterySetup(token)
     }, completed)
@@ -992,12 +992,13 @@ class AndroidBleClient(
         val sessionSnapshot = state.deviceSessionSnapshot()
         val telemetry = state.connectionTelemetrySnapshot(token)
         val verified = sessionSnapshot.connection.readiness == MobileConnectionReadinessDto.VERIFIED
+        val pack = state.planBatterySetup(token, false)
         view = view.copy(
             session = sessionSnapshot,
             telemetry = telemetry,
             settings = state.settings(),
             vescMotorConfiguration = state.connectionVescMotorConfiguration(token),
-            batterySetup = state.connectionBatterySetup(token),
+            batterySetup = pack.setup,
             batteryEstimatorPreferences = if (verified) {
                 state.deviceBatteryEstimatorPreferences()
             } else null,
@@ -1006,7 +1007,7 @@ class AndroidBleClient(
             val packRevision = view.batterySetup?.packRevision
             val vescConfigRevision = view.session?.vescMotorConfigurationRevision ?: 0UL
             conn.observedMotorConfigurationRevision = view.session?.vescMotorConfigurationRevision
-            if (verified) syncBatteryEstimator(token, packRevision, vescConfigRevision)
+            if (pack.restored) syncBatteryEstimator(token, packRevision, vescConfigRevision)
         }
         publish()
     }
@@ -1085,7 +1086,6 @@ class AndroidBleClient(
         var captureLinkUp = false
         var observedMotorConfigurationRevision: ULong? = null
         private var drivetrainRestoreStarted = false
-        private var batteryRestoreStarted = false
         private var cancelBatteryEstimatorPersistTimer: (() -> Unit)? = null
 
         fun schedulePeriodicBatteryEstimatorPersist() {
@@ -1152,7 +1152,7 @@ class AndroidBleClient(
                     observedMotorConfigurationRevision = snapshot.vescMotorConfigurationRevision
                     state.connectionVescMotorConfiguration(token)
                 } else view.vescMotorConfiguration
-                val batterySetup = state.connectionBatterySetup(token)
+                val pack = state.planBatterySetup(token, true)
                 val verified = snapshot.connection.readiness == MobileConnectionReadinessDto.VERIFIED
                 if (!verified) cancelBatteryEstimatorObservationsOnOwner(token)
                 view = view.copy(
@@ -1160,7 +1160,7 @@ class AndroidBleClient(
                     telemetry = telemetry,
                     settings = settings,
                     vescMotorConfiguration = motorConfiguration,
-                    batterySetup = batterySetup,
+                    batterySetup = pack.setup,
                     batteryEstimatorPreferences = if (verified) {
                         state.deviceBatteryEstimatorPreferences()
                     } else null,
@@ -1173,15 +1173,14 @@ class AndroidBleClient(
                         if (result.isFailure) Log.w("CutoutBle", "Saved drivetrain could not be loaded", result.exceptionOrNull())
                     }
                 }
-                if (!batteryRestoreStarted && verified) {
-                    batteryRestoreStarted = true
+                pack.restoreId?.let { id ->
+                    val sessionState = state
                     restoreBatterySetup(token) { result ->
+                        sessionState.finishBatteryRestore(token, id)
                         if (result.isFailure) Log.w("CutoutBle", "Saved battery capacity could not be loaded", result.exceptionOrNull())
                     }
                 }
-                val packRevision = batterySetup?.packRevision
-                val vescConfigRevision = snapshot.vescMotorConfigurationRevision
-                if (verified) syncBatteryEstimator(token, packRevision, vescConfigRevision)
+                if (pack.restored) syncBatteryEstimator(token, pack.setup?.packRevision, snapshot.vescMotorConfigurationRevision)
                 publish()
             }
         }

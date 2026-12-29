@@ -13,6 +13,8 @@ use libcutout_persistence::GarageBatteryPackSnapshot;
 pub(super) struct InstalledBattery {
     now_ms: u64,
     motor: Option<(u64, i64)>,
+    restore_sequence: u64,
+    pending_restore: Option<u64>,
     saved: Option<GarageBatteryPackSnapshot>,
     review: BatteryPackReviewLatch,
     evaluation: Option<BatteryPackEvaluation>,
@@ -273,6 +275,34 @@ impl ApplicationDeviceSession {
             }
             Some(BatteryPackEvaluation::NeedsReview(_)) => None,
             Some(BatteryPackEvaluation::NoSelection) | None => self.protocol.ride_pack_energy(),
+        }
+    }
+
+    /// A successful empty read is also a completed restore (revision zero).
+    pub fn battery_setup_restored(&self, token: &ConnectionAttemptToken) -> bool {
+        self.battery.saved.is_some() && self.session_state().connection.is_verified(token)
+    }
+
+    /// Reserve one storage effect for this attempt. A local edit also satisfies the read.
+    pub fn begin_battery_restore(&mut self, token: &ConnectionAttemptToken) -> Option<u64> {
+        if self.battery.saved.is_some()
+            || self.battery.pending_restore.is_some()
+            || !self.session_state().connection.is_verified(token)
+            || self.snapshot().identity.is_none()
+        {
+            return None;
+        }
+        self.battery.restore_sequence = self.battery.restore_sequence.wrapping_add(1);
+        self.battery.pending_restore = Some(self.battery.restore_sequence);
+        self.battery.pending_restore
+    }
+
+    /// Release even if the platform worker failed before it could call SQLite.
+    pub fn finish_battery_restore(&mut self, token: &ConnectionAttemptToken, id: u64) {
+        if self.session_state().connection.is_current(token)
+            && self.battery.pending_restore == Some(id)
+        {
+            self.battery.pending_restore = None;
         }
     }
 

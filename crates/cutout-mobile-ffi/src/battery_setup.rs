@@ -134,8 +134,39 @@ impl From<BatterySetup> for MobileBatterySetupDto {
     }
 }
 
+/// One read of live pack evidence and storage readiness under the session lock.
+#[derive(Debug, uniffi::Record)]
+pub struct MobileBatterySetupPlanDto {
+    pub setup: Option<MobileBatterySetupDto>,
+    pub restored: bool,
+    pub restore_id: Option<u64>,
+}
+
 #[uniffi::export]
 impl CutoutSessionStateHandle {
+    /// Session events may schedule storage. Readbacks and completions only render.
+    #[must_use]
+    pub fn plan_battery_setup(
+        &self,
+        token: MobileConnectionAttemptTokenDto,
+        request_restore: bool,
+    ) -> MobileBatterySetupPlanDto {
+        let token = token.into();
+        let mut session = self.lock_inner();
+        MobileBatterySetupPlanDto {
+            setup: session.battery_setup(&token).map(Into::into),
+            restored: session.battery_setup_restored(&token),
+            restore_id: request_restore
+                .then(|| session.begin_battery_restore(&token))
+                .flatten(),
+        }
+    }
+
+    /// Permit a new request after an unsuccessful storage effect.
+    pub fn finish_battery_restore(&self, token: MobileConnectionAttemptTokenDto, id: u64) {
+        self.lock_inner().finish_battery_restore(&token.into(), id);
+    }
+
     /// Refresh a verified attempt from local storage off the UI thread.
     /// # Errors
     /// Reports a stale connection, unavailable storage or rejected configuration.

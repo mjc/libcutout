@@ -74,7 +74,8 @@ NATIVE_STORAGE_STATE_RE = re.compile(
     r"loadedDisplayVehicle|failedDisplayVehicle|sceneIdentity|customPreferencesLoaded|"
     r"batteryEstimator(?:SyncedToken|ActiveIdentity|SyncedPackRevision|SyncedVescConfigRevision|"
     r"SyncGeneration|MutationGeneration|PreferenceRevision|SyncStarted|SyncCompleted|LastPersistMs)|"
-    r"syncedBatteryPackRevision|syncedVescConfigRevision)\b"
+    r"batterySetup(?:ConnectionToken|RestoreToken|RestoreGeneration|PackRevision|PollKey)|"
+    r"batteryRestoreStarted|syncedBatteryPackRevision|syncedVescConfigRevision)\b"
 )
 SPLIT_STORAGE_READ_RE = re.compile(
     r"\.\s*(rideDisplayPreferences|horizonScenePreferences|selectedDevice)\s*\("
@@ -739,6 +740,9 @@ final class CutoutAppModel {
             "private var loadingPreferencesGeneration = 0",
             "private var batteryEstimatorPreferenceRevision = 0",
             "private var batteryEstimatorSyncedToken = token",
+            "private var batterySetupRestoreToken = token",
+            "private var batterySetupPollKey = key",
+            "private var batteryRestoreStarted = false",
             "database.rideDisplayPreferences(id, kind)",
             "database.horizonScenePreferences(id)",
             "database.selectedDevice()",

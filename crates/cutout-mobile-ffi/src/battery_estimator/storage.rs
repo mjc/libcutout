@@ -90,6 +90,15 @@ impl MobileEstimatorStorage {
         true
     }
 
+    /// Flush a previous estimator before switching attempts or losing verification.
+    #[must_use]
+    pub fn needs_reset(&self, verified_token: Option<MobileConnectionAttemptTokenDto>) -> bool {
+        self.state()
+            .source
+            .as_ref()
+            .is_some_and(|s| Some(&s.token) != verified_token.as_ref())
+    }
+
     /// Identity that owns the in-memory state, even while a replacement connects.
     #[must_use]
     pub fn identity(&self) -> Option<String> {
@@ -140,6 +149,8 @@ mod tests {
         };
         let begin = |edit| owner.begin(token.clone(), Some(2), 7, edit);
         let first = begin(false).unwrap();
+        assert!(!owner.needs_reset(Some(token.clone())));
+        assert!(owner.needs_reset(None));
         assert_eq!(begin(false), None);
         assert!(owner.finish(first, false));
         let retry = begin(false).unwrap();

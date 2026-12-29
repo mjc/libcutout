@@ -2639,6 +2639,66 @@ mod tests {
     }
 
     #[test]
+    fn battery_restore_tracks_the_attempt_and_releases_failed_reads() {
+        let handle = CutoutSessionStateHandle::new_demo_in_memory();
+        let pending = handle
+            .begin_connection_attempt("board".to_owned(), 0)
+            .token
+            .unwrap();
+        assert!(
+            handle
+                .plan_battery_setup(pending, true)
+                .restore_id
+                .is_none()
+        );
+        let first = connect_battery(&handle, "board");
+        let observe = || handle.plan_battery_setup(first.clone(), true);
+        assert!(
+            handle
+                .plan_battery_setup(first.clone(), false)
+                .restore_id
+                .is_none()
+        );
+        let read = observe();
+        assert!(!read.restored);
+        let failed = read.restore_id.unwrap();
+        assert!(observe().restore_id.is_none());
+        handle.finish_battery_restore(first.clone(), failed);
+        let retry = observe().restore_id.unwrap();
+        handle.finish_battery_restore(first.clone(), failed);
+        assert!(observe().restore_id.is_none());
+        let next = connect_battery(&handle, "board");
+        let read = handle
+            .plan_battery_setup(next.clone(), true)
+            .restore_id
+            .unwrap();
+        handle.finish_battery_restore(first.clone(), retry);
+        handle.finish_battery_restore(first.clone(), read);
+        assert!(observe().setup.is_none());
+        assert!(
+            handle
+                .plan_battery_setup(next.clone(), true)
+                .restore_id
+                .is_none()
+        );
+        handle
+            .restore_connection_battery_setup(next.clone())
+            .unwrap();
+        handle.finish_battery_restore(next.clone(), read);
+        let loaded = handle.plan_battery_setup(next.clone(), true);
+        assert!(loaded.restored);
+        assert_eq!(loaded.setup.unwrap().pack_revision, 0);
+        assert!(loaded.restore_id.is_none());
+        handle
+            .save_connection_battery_setup(next.clone(), battery_draft(0))
+            .unwrap();
+        let edited = handle.plan_battery_setup(next, true);
+        assert!(edited.restored);
+        assert_eq!(edited.setup.unwrap().saved_wh, Some(777));
+        assert!(edited.restore_id.is_none());
+    }
+
+    #[test]
     fn battery_setup_reconnect_replacement_and_same_model_isolation() {
         use crate::MobileBatterySetupError as Error;
         let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
