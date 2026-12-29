@@ -613,9 +613,9 @@ class AndroidDiagnosticCaptureClient internal constructor(
         } else {
             presentation.sessionArtifacts + sessionArtifact
         }
-        val decision = historyOwner.beginAfterCapture(nextLifecycle.attempt?.stage)
+        val historyRequest = historyOwner.beginAfterCapture(nextLifecycle.attempt?.stage)
         update(
-            lifecycle = if (decision.deferSavedLifecycle) presentation.lifecycle else nextLifecycle,
+            lifecycle = if (historyRequest.deferSavedLifecycle) presentation.lifecycle else nextLifecycle,
             writerStatus = null,
             fileName = null,
             notificationCount = 0UL,
@@ -624,7 +624,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
             error = error,
             sessionArtifacts = nextArtifacts,
         )
-        scheduleHistory(decision)
+        scheduleHistory(historyRequest)
         active.finishWaiters.toList().forEach { it() }
         active.finishWaiters.clear()
     }
