@@ -17,7 +17,7 @@ use cutout_core::{
     RideEfficiencyTracker, RideOperatingState as CoreRideOperatingState, RideWarning,
     RiderPowerValue, VehicleKind, horizon_ride_mode, is_range_learning_eligible,
     is_thermal_ride_warning, project_horizon_footpad_ridge_input, project_horizon_power_flow,
-    resolve_horizon_connection_condition, resolve_horizon_margin_severity,
+    resolve_horizon_battery, resolve_horizon_connection_condition, resolve_horizon_margin_severity,
     resolve_horizon_range_slot_decision, resolve_horizon_ride_layout, resolve_horizon_vehicle_kind,
     resolve_horizon_wrist_margin,
 };
@@ -666,6 +666,31 @@ impl From<MobileHorizonBatteryReadingDto> for HorizonBatteryReading {
             observed_at_ms: v.observed_at_ms,
         }
     }
+}
+
+/// The percentage, provenance and source clock selected by the Ride session policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonBatterySampleDto {
+    pub percent: u8,
+    pub is_estimated: bool,
+    pub observed_at_ms: u64,
+}
+
+/// Resolve both sources together so freshness and provenance cannot diverge.
+#[must_use]
+#[uniffi::export]
+pub fn mobile_resolve_horizon_battery(
+    reported: Option<MobileHorizonBatteryReadingDto>,
+    estimated: Option<MobileHorizonBatteryReadingDto>,
+    now_ms: u64,
+) -> Option<MobileHorizonBatterySampleDto> {
+    resolve_horizon_battery(reported.map(Into::into), estimated.map(Into::into), now_ms).map(
+        |sample| MobileHorizonBatterySampleDto {
+            percent: sample.percent,
+            is_estimated: sample.is_estimated,
+            observed_at_ms: sample.observed_at_ms,
+        },
+    )
 }
 
 /// Inputs required to determine whether estimated range learning and calculation are eligible.

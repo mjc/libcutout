@@ -1227,13 +1227,36 @@ pub struct HorizonBatteryReading {
     pub observed_at_ms: Option<u64>,
 }
 
-/// Returns battery evidence usable for range learning at `now_ms`.
-fn fresh_range_battery_reading(
-    reading: HorizonBatteryReading,
+/// A usable percentage and the clock of the source it came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HorizonBatterySample {
+    /// Percentage in the inclusive range 0..=100.
+    pub percent: u8,
+    /// False for a controller-reported percentage.
+    pub is_estimated: bool,
+    /// Monotonic time of this reading, independent of packet arrival.
+    pub observed_at_ms: u64,
+}
+
+/// Prefer reported evidence over an estimate only while that source is usable.
+#[must_use]
+pub fn resolve_horizon_battery(
+    reported: Option<HorizonBatteryReading>,
+    estimated: Option<HorizonBatteryReading>,
     now_ms: u64,
-) -> Option<HorizonBatteryReading> {
-    (reading.percent <= 100 && ride_observation_is_fresh(reading.observed_at_ms, now_ms))
-        .then_some(reading)
+) -> Option<HorizonBatterySample> {
+    [(reported, false), (estimated, true)]
+        .into_iter()
+        .find_map(|(reading, is_estimated)| {
+            let reading = reading?;
+            let observed_at_ms = reading.observed_at_ms?;
+            (reading.percent <= 100 && ride_observation_is_fresh(Some(observed_at_ms), now_ms))
+                .then_some(HorizonBatterySample {
+                    percent: reading.percent,
+                    is_estimated,
+                    observed_at_ms,
+                })
+        })
 }
 
 /// Inputs required to determine whether estimated range learning and calculation are eligible.
@@ -1271,15 +1294,12 @@ pub fn is_range_learning_eligible(input: HorizonRangeLearningInput) -> bool {
     if input.pack_capacity_wh.is_none_or(|wh| wh == 0) {
         return false;
     }
-    input
-        .battery_reported
-        .and_then(|reading| fresh_range_battery_reading(reading, input.now_ms))
-        .or_else(|| {
-            input
-                .battery_estimated
-                .and_then(|reading| fresh_range_battery_reading(reading, input.now_ms))
-        })
-        .is_some()
+    resolve_horizon_battery(
+        input.battery_reported,
+        input.battery_estimated,
+        input.now_ms,
+    )
+    .is_some()
 }
 
 /// Decision for Horizon's estimated-range / thermal-fallback metric slot.
@@ -2202,6 +2222,42 @@ mod tests {
             speed_mm_per_s: Some(5_000),
             speed_observed_at_ms: Some(9_000),
             now_ms: 10_000,
+        }
+    }
+
+    #[test]
+    fn battery_selection_preserves_zero_and_the_selected_sources_clock() {
+        let reading = |percent, observed_at_ms| {
+            Some(HorizonBatteryReading {
+                percent,
+                observed_at_ms,
+            })
+        };
+        let estimate = reading(63, Some(4_900));
+        assert_eq!(
+            resolve_horizon_battery(reading(0, Some(3_000)), estimate, 5_000),
+            Some(HorizonBatterySample {
+                percent: 0,
+                observed_at_ms: 3_000,
+                is_estimated: false
+            })
+        );
+        for unusable in [
+            None,
+            reading(82, None),
+            reading(82, Some(2_999)),
+            reading(82, Some(5_001)),
+            reading(101, Some(5_000)),
+        ] {
+            assert_eq!(
+                resolve_horizon_battery(unusable, estimate, 5_000),
+                Some(HorizonBatterySample {
+                    percent: 63,
+                    observed_at_ms: 4_900,
+                    is_estimated: true
+                })
+            );
+            assert_eq!(resolve_horizon_battery(unusable, unusable, 5_000), None);
         }
     }
 
