@@ -1087,9 +1087,9 @@ final class CutoutAppModel {
         freshReadingsAt: MonotonicMilliseconds? = nil
     ) -> MobileHorizonOperatingProjectionDto {
         let condition = mobileRideLinkProjection(
-            stage: linkStage, attempt: nil,
+            linkStage: linkStage, attempt: nil,
             demoLost: isDemoActive || isDemoTelemetryLost ? isDemoTelemetryLost : nil,
-            hasReadings: telemetry?.hasVisibleRideValues == true, stale: isStale
+            hasReadings: telemetry?.hasVisibleRideValues == true, telemetryStale: isStale
         ).condition
         let sampleNow = freshReadingsAt ?? telemetry?.at ?? core.now()
         let input = mobileRideOperatingInput(
@@ -1477,8 +1477,8 @@ final class CutoutAppModel {
             rideSessionMarkerStore: RideSessionMarkerStore(),
             liveActivityManager: makeLiveActivityManager(),
             musicHistoryPolicyStore: MusicHistoryPolicyStore(database: database),
-            musicProviderSelectionStore: MusicProviderSelectionStore(),
-            musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore(),
+            musicProviderSelectionStore: MusicProviderSelectionStore(database: database),
+            musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore(database: database),
             phoneAlarmDelivery: makePhoneRideAlarmDelivery(),
             rideHistoryQueryProvider: historyQueryProvider,
             websiteScreenshotRideFeed: websiteScreenshotRideFeed,
@@ -1502,8 +1502,12 @@ final class CutoutAppModel {
             liveActivityManager: Self.makeLiveActivityManager(),
             musicHistoryPolicyStore: RustPersistenceStore.shared.map { MusicHistoryPolicyStore(database: $0) }
                 ?? MusicHistoryPolicyStore(),
-            musicProviderSelectionStore: MusicProviderSelectionStore(),
-            musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore(),
+            musicProviderSelectionStore: RustPersistenceStore.shared.map {
+                MusicProviderSelectionStore(database: $0)
+            } ?? MusicProviderSelectionStore(),
+            musicMonitoringPreferenceStore: RustPersistenceStore.shared.map {
+                MusicMonitoringPreferenceStore(database: $0)
+            } ?? MusicMonitoringPreferenceStore(),
             phoneAlarmDelivery: makePhoneRideAlarmDelivery(),
             rideHistoryQueryProvider: nil,
             usesDefaultPersistenceStore: true
@@ -1516,19 +1520,28 @@ final class CutoutAppModel {
         rideSessionMarkerStore: RideSessionMarkerStore = RideSessionMarkerStore(),
         liveActivityManager: any LiveActivityRideLifecycleManaging = LiveActivityRideActivityKitManager(),
         musicHistoryPolicyStore: MusicHistoryPolicyStore? = nil,
-        musicProviderSelectionStore: MusicProviderSelectionStore = MusicProviderSelectionStore(),
-        musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore = MusicMonitoringPreferenceStore(),
+        musicProviderSelectionStore: MusicProviderSelectionStore? = nil,
+        musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore? = nil,
         appleMusicMonitor: (any AppleMusicMonitorDriving)? = nil,
         phoneAlarmDelivery: any PhoneRideAlarmDelivering = makePhoneRideAlarmDelivery(),
         rideHistoryQueryProvider: RideHistoryQueryProvider? = nil,
         rideHistoryDateProvider: @escaping RideHistoryDateProvider = { Date() },
         garageDatabase: RideDatabaseHandle? = nil
     ) {
+        let resolvedMusicDatabase =
+            garageDatabase ?? core.rideMapStateHandle?.rideDatabaseHandle ?? RustPersistenceStore.shared
         let resolvedMusicHistoryPolicyStore =
             musicHistoryPolicyStore
-            ?? (garageDatabase ?? core.rideMapStateHandle?.rideDatabaseHandle ?? RustPersistenceStore.shared)
-            .map { MusicHistoryPolicyStore(database: $0) }
+            ?? resolvedMusicDatabase.map { MusicHistoryPolicyStore(database: $0) }
             ?? MusicHistoryPolicyStore()
+        let resolvedMusicProviderSelectionStore =
+            musicProviderSelectionStore
+            ?? resolvedMusicDatabase.map { MusicProviderSelectionStore(database: $0) }
+            ?? MusicProviderSelectionStore()
+        let resolvedMusicMonitoringPreferenceStore =
+            musicMonitoringPreferenceStore
+            ?? resolvedMusicDatabase.map { MusicMonitoringPreferenceStore(database: $0) }
+            ?? MusicMonitoringPreferenceStore()
         self.init(
             core: core,
             permitsStoredDeviceAutoPairing: true,
@@ -1536,8 +1549,8 @@ final class CutoutAppModel {
             rideSessionMarkerStore: rideSessionMarkerStore,
             liveActivityManager: liveActivityManager,
             musicHistoryPolicyStore: resolvedMusicHistoryPolicyStore,
-            musicProviderSelectionStore: musicProviderSelectionStore,
-            musicMonitoringPreferenceStore: musicMonitoringPreferenceStore,
+            musicProviderSelectionStore: resolvedMusicProviderSelectionStore,
+            musicMonitoringPreferenceStore: resolvedMusicMonitoringPreferenceStore,
             appleMusicMonitor: appleMusicMonitor,
             phoneAlarmDelivery: phoneAlarmDelivery,
             rideHistoryQueryProvider: rideHistoryQueryProvider,

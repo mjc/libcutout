@@ -13,51 +13,42 @@ import OSLog
 #endif
 
 enum SpotifyAuthorizationFailure {
-    enum Classification: Sendable, Equatable {
-        case rejectedGrant
-        case recoverable
-    }
-
-    static func classify(_ error: Error) -> Classification {
+    static func classify(_ error: Error) -> MobileSpotifyAuthFailureClassification {
+        var entries: [MobileSpotifyErrorChainEntry] = []
         var current: NSError? = error as NSError
         var visited = Set<ObjectIdentifier>()
         for _ in 0..<8 {
             guard let value = current, visited.insert(ObjectIdentifier(value)).inserted else { break }
-            if requiresNewAuthorization(domain: value.domain, code: value.code, description: value.localizedDescription)
-            {
-                return .rejectedGrant
-            }
+            entries.append(
+                MobileSpotifyErrorChainEntry(
+                    domain: value.domain,
+                    code: Int64(value.code),
+                    description: value.localizedDescription
+                )
+            )
             current = value.userInfo[NSUnderlyingErrorKey] as? NSError
         }
-        return .recoverable
+        return spotifyClassifyAuthFailureChain(entries: entries)
+    }
+
+    static func classify(domain: String, code: Int, description: String) -> MobileSpotifyAuthFailureClassification {
+        spotifyClassifyAuthFailure(domain: domain, code: Int64(code), description: description)
     }
 
     static func requiresNewAuthorization(domain: String, code: Int, description: String) -> Bool {
-        let text = "\(domain) \(description)".lowercased()
-        // A generic 401 can be a misconfigured refresh endpoint or an expired
-        // access token. Neither proves that the saved refresh grant was revoked.
-        return text.contains("invalid_grant") || (text.contains("refresh token") && text.contains("revoked"))
+        classify(domain: domain, code: code, description: description) == .rejectedGrant
     }
 
-    static func preservesSavedSession(isRenewal: Bool, hasSavedSession: Bool, rejectedGrant: Bool) -> Bool {
-        // Failure of a new permission request says nothing about the old grant.
-        isRenewal ? !rejectedGrant : hasSavedSession
-    }
-}
-
-struct SpotifyRenewalRetryPolicy {
-    private(set) var automaticRenewalAllowed = true
-
-    mutating func beginMonitoring() {
-        automaticRenewalAllowed = true
-    }
-
-    mutating func renewalFailed() {
-        automaticRenewalAllowed = false
-    }
-
-    mutating func renewalSucceeded() {
-        automaticRenewalAllowed = true
+    static func preservesSavedSession(
+        isRenewal: Bool,
+        hasSavedSession: Bool,
+        classification: MobileSpotifyAuthFailureClassification
+    ) -> Bool {
+        spotifyPreservesSavedSession(
+            isRenewal: isRenewal,
+            hasSavedSession: hasSavedSession,
+            classification: classification
+        )
     }
 }
 
@@ -222,22 +213,19 @@ struct SpotifyRenewalRetryPolicy {
         private var artworkRetryID: MobileMusicArtworkRetryId?
         private var playerStateRequestID: MobileMusicPlayerStateRequestId?
         private var onChange: (@MainActor () -> Void)?
-        private var lifecycleState: MobileMusicPlaybackStateDto = .disconnected
+        private let renewalOwner = MobileSpotifyRenewalOwner()
         private var appRemoteGeneration: MobileMusicProviderSessionId?
         private lazy var transport = MusicProviderTransportExecutor(
             lifecycle: lifecycle,
             effects: effects,
             nowMs: { [weak self] in self?.connectionNowMs ?? 0 }
         )
-        private var authorizationNeedsUserAction = false
-        private var renewalRetryPolicy = SpotifyRenewalRetryPolicy()
         private static let playbackScopes: SPTScope = [.userReadPlaybackState, .userModifyPlaybackState]
         private let playbackAPI = SpotifyPlaybackAPI()
         private var webPlayback: SpotifyPlayback?
         private var webPollTask: Task<Void, Never>?
         private var webCommandTask: Task<Void, Never>?
         private var webArtworkTask: Task<Void, Never>?
-        private var webRenewalAttempted = false
         private var usesWebPlayback: Bool { session?.scope.contains(Self.playbackScopes) == true }
         private var selectedPlaybackTransport: MobileMusicPlaybackTransport {
             musicPlaybackTransport(
@@ -403,15 +391,14 @@ struct SpotifyRenewalRetryPolicy {
         ) -> Bool {
             stopMonitoring()
             self.onChange = onChange
-            authorizationNeedsUserAction = false
-            renewalRetryPolicy.beginMonitoring()
+            renewalOwner.beginMonitoring()
             #if DEBUG
                 print(
                     "spotify_monitor_start allow_authorization=\(allowAuthorization) has_token=\(accessToken != nil) has_session=\(session != nil) has_refresh_token=\(session.map { !$0.refreshToken.isEmpty } ?? false) session_expired=\(session?.isExpired ?? false)"
                 )
             #endif
             guard let configuration else {
-                lifecycleState = .unavailable
+                renewalOwner.recordUnavailable()
                 emitChange()
                 return false
             }
@@ -419,24 +406,24 @@ struct SpotifyRenewalRetryPolicy {
             // authorization callback is still in flight. Keep that transaction
             // alive and let the single monitor loop observe its completion.
             guard let providerGeneration = lifecycle.beginProviderSession() else {
-                lifecycleState = .unavailable
+                renewalOwner.recordUnavailable()
                 emitChange()
                 return false
             }
             appRemoteGeneration = providerGeneration
             if authorizationGeneration != nil, sessionManager != nil {
-                lifecycleState = .buffering
+                renewalOwner.recordBuffering()
                 emitChange()
                 return true
             }
             if appRemoteHandoffPending {
-                lifecycleState = .buffering
+                renewalOwner.recordBuffering()
                 emitChange()
                 return true
             }
             if let token = appRemoteHandoffToken {
                 appRemoteHandoffToken = nil
-                lifecycleState = .buffering
+                renewalOwner.recordBuffering()
                 emitChange()
                 connect(with: token)
                 return true
@@ -458,7 +445,7 @@ struct SpotifyRenewalRetryPolicy {
                     beginRenewal(configuration: configuration, session: session)
                 } else {
                     accessToken = session.accessToken
-                    lifecycleState = .buffering
+                    renewalOwner.recordBuffering()
                     emitChange()
                     connect(with: session.accessToken)
                 }
@@ -469,7 +456,7 @@ struct SpotifyRenewalRetryPolicy {
             } else {
                 // No credentials means no connection attempt, not transient buffering.
                 guard accessToken != nil || allowAuthorization else {
-                    lifecycleState = .unauthorized
+                    renewalOwner.recordUnauthorized()
                     emitChange()
                     return false
                 }
@@ -478,10 +465,10 @@ struct SpotifyRenewalRetryPolicy {
         }
 
         private func beginAuthorization(configuration: SPTConfiguration) -> Bool {
-            lifecycleState = .buffering
+            renewalOwner.recordBuffering()
             emitChange()
             guard let (manager, effect) = makeSessionManager(configuration: configuration, kind: .authorizing) else {
-                lifecycleState = .unavailable
+                renewalOwner.recordUnavailable()
                 emitChange()
                 return false
             }
@@ -501,15 +488,14 @@ struct SpotifyRenewalRetryPolicy {
                     kind: .renewing
                 )
             else {
-                renewalRetryPolicy.renewalFailed()
-                lifecycleState = .unavailable
+                renewalOwner.recordRenewalStartFailed()
                 emitChange()
                 return
             }
             sessionManager.session = session
             accessToken = nil
             authorizationGeneration = effect.id
-            lifecycleState = .buffering
+            renewalOwner.recordBuffering()
             emitChange()
             sessionManager.renewSession()
             beginAuthorizationTimeout(effect, kind: .renewing)
@@ -542,18 +528,12 @@ struct SpotifyRenewalRetryPolicy {
                 guard let self else { return }
                 let transaction = self.finishAuthorizationTransaction(generation: effect.id)
                 guard transaction != .stale else { return }
-                if transaction == .renewing {
-                    // A timed-out renewal does not prove the saved session was revoked.
-                    self.renewalRetryPolicy.renewalFailed()
-                    self.authorizationNeedsUserAction = false
-                    self.lifecycleState = .stale
-                } else {
-                    self.authorizationNeedsUserAction = true
+                let outcome = self.renewalOwner.recordAuthorizationTimeout(isRenewal: transaction == .renewing)
+                if !outcome.preserveSavedSession {
                     self.session = nil
                     self.accessToken = nil
                     Self.storeSession(nil)
                     Self.storeAccessToken(nil)
-                    self.lifecycleState = .unauthorized
                 }
                 self.emitChange()
             }
@@ -568,7 +548,6 @@ struct SpotifyRenewalRetryPolicy {
             webArtworkTask?.cancel()
             webArtworkTask = nil
             webPlayback = webPlayback?.withoutActiveDevice
-            webRenewalAttempted = false
             appRemote?.playerAPI?.delegate = nil
             appRemote?.delegate = nil
             appRemote?.disconnect()
@@ -584,7 +563,7 @@ struct SpotifyRenewalRetryPolicy {
             invalidateArtworkRequest()
             // Stopping observation must not cancel an authorization handoff. A
             // foreground/background transition can happen while Spotify is open.
-            lifecycleState = .disconnected
+            renewalOwner.stopMonitoring()
         }
 
         public func applySuspension(_ suspension: MobileMusicProviderSuspension) {
@@ -603,7 +582,7 @@ struct SpotifyRenewalRetryPolicy {
             else { return }
             if let session {
                 if session.isExpired {
-                    guard renewalRetryPolicy.automaticRenewalAllowed else { return }
+                    guard renewalOwner.automaticRenewalAllowed() else { return }
                     beginRenewal(configuration: configuration, session: session)
                 } else {
                     accessToken = session.accessToken
@@ -615,16 +594,13 @@ struct SpotifyRenewalRetryPolicy {
         }
 
         public var monitoringWorkState: MobileMusicProviderWorkState {
-            if onChange == nil { return .unavailable }
-            if authorizationNeedsUserAction { return .requiresUserAction }
-            if authorizationGeneration != nil { return .authorizationPending }
-            if selectedPlaybackTransport == .webApi, accessToken != nil, lifecycleState != .unavailable {
-                return .remotePolling
-            }
-            if appRemote?.isConnected == true { return .active }
-            if lifecycleState == .unavailable { return .unavailable }
-            if accessToken != nil { return .credentialsAvailable }
-            return .unavailable
+            renewalOwner.monitoringWorkState(
+                hasListener: onChange != nil,
+                authorizationPending: authorizationGeneration != nil,
+                isWebApiTransport: selectedPlaybackTransport == .webApi,
+                hasAccessToken: accessToken != nil,
+                appRemoteConnected: appRemote?.isConnected == true
+            )
         }
 
         private func makeAppRemote(
@@ -666,7 +642,7 @@ struct SpotifyRenewalRetryPolicy {
             case .exhausted:
                 // Local wakeup failures must not stop authorized Web playback.
                 guard selectedPlaybackTransport != .webApi else { return }
-                lifecycleState = .unavailable
+                renewalOwner.recordUnavailable()
                 emitChange()
                 return
             }
@@ -691,8 +667,7 @@ struct SpotifyRenewalRetryPolicy {
             }
             guard appRemote?.isConnected == true else { return }
             let nowMs = connectionNowMs
-            if lifecycle.isPlayerStateStale(nowMs: nowMs), lifecycleState != .stale {
-                lifecycleState = .stale
+            if lifecycle.isPlayerStateStale(nowMs: nowMs), renewalOwner.recordStaleIfNeeded() {
                 emitChange()
             }
             guard let playerAPI = appRemote?.playerAPI,
@@ -735,7 +710,7 @@ struct SpotifyRenewalRetryPolicy {
                         #if DEBUG
                             print("spotify_player_state_failed domain=\(errorDomain) code=\(errorCode)")
                         #endif
-                        self.lifecycleState = .stale
+                        _ = self.renewalOwner.recordStaleIfNeeded()
                         self.emitChange()
                     }
                 }
@@ -773,10 +748,9 @@ struct SpotifyRenewalRetryPolicy {
                         self.lifecycle.resetArtwork()
                         self.artwork = self.artworkCache.cachedArtwork(for: self.webPlayback?.item?.uri)
                     }
-                    self.webRenewalAttempted = false
                     self.lifecycle.markPlayerStateObserved(nowMs: self.connectionNowMs)
-                    self.lifecycleState = playback.map { $0.isPlaying ? .playing : .paused } ?? .stopped
-                    self.confirmPlayHandoff(state: self.lifecycleState)
+                    let state = self.renewalOwner.recordWebPlaybackSuccess(isPlaying: playback?.isPlaying)
+                    self.confirmPlayHandoff(state: state)
                     #if DEBUG
                         print(
                             "spotify_web_playback_received playing=\(playback?.isPlaying ?? false) has_item=\(playback?.item != nil)"
@@ -839,19 +813,22 @@ struct SpotifyRenewalRetryPolicy {
         }
 
         private func handleWebFailure(_ error: Error) {
+            let kind: MobileSpotifyWebFailureKind
             switch error {
             case SpotifyPlaybackAPI.Failure.unauthorized:
-                if !webRenewalAttempted, let configuration, let session {
-                    webRenewalAttempted = true
-                    beginRenewal(configuration: configuration, session: session)
-                    return
-                }
-                // A failed access token does not revoke the persisted refresh grant.
-                lifecycleState = .unavailable
+                kind = .unauthorized
             case SpotifyPlaybackAPI.Failure.forbidden:
-                lifecycleState = .unavailable
+                kind = .forbidden
             default:
-                lifecycleState = .stale
+                kind = .other
+            }
+            let decision = renewalOwner.recordWebFailure(
+                kind: kind,
+                canAttemptRenewal: configuration != nil && session != nil
+            )
+            if decision == .renew, let configuration, let session {
+                beginRenewal(configuration: configuration, session: session)
+                return
             }
             #if DEBUG
                 let code = (error as? SpotifyPlaybackAPI.Failure).map { String(describing: $0) } ?? "network"
@@ -861,7 +838,7 @@ struct SpotifyRenewalRetryPolicy {
         }
 
         private func performWebCommand(_ command: MobileMusicCommandDto) async -> MusicCommandOutcome {
-            guard lifecycleState == .playing || lifecycleState == .paused,
+            guard renewalOwner.isPlaybackActive(),
                 let deviceID = webPlayback?.device?.id, let accessToken,
                 let generation = appRemoteGeneration,
                 lifecycle.classifyProviderSession(id: generation) == .current
@@ -948,7 +925,7 @@ struct SpotifyRenewalRetryPolicy {
             generation: MobileMusicAuthorizationId,
             domain: String,
             code: Int,
-            classification: SpotifyAuthorizationFailure.Classification
+            classification: MobileSpotifyAuthFailureClassification
         ) {
             Task { @MainActor [weak self] in
                 self?.authorizationDidFail(
@@ -973,14 +950,13 @@ struct SpotifyRenewalRetryPolicy {
                 )
             #endif
             self.session = session
-            renewalRetryPolicy.renewalSucceeded()
+            renewalOwner.recordSessionAccepted()
             Self.storeSession(session)
             self.accessToken = session.accessToken
             // Keep the short-lived App Remote credential as a fallback as well as
             // the refreshable SDK session. This preserves an already-authorized
             // account even if a future SDK/session archive cannot be restored.
             Self.storeAccessToken(session.accessToken)
-            authorizationNeedsUserAction = false
             guard onChange != nil else { return }
             connect(with: session.accessToken)
         }
@@ -989,32 +965,26 @@ struct SpotifyRenewalRetryPolicy {
             generation: MobileMusicAuthorizationId,
             domain: String,
             code: Int,
-            classification: SpotifyAuthorizationFailure.Classification
+            classification: MobileSpotifyAuthFailureClassification
         ) {
             let transaction = finishAuthorizationTransaction(generation: generation)
             guard transaction != .stale else { return }
-            let permanent = classification == .rejectedGrant
-            if SpotifyAuthorizationFailure.preservesSavedSession(
-                isRenewal: transaction == .renewing, hasSavedSession: session != nil, rejectedGrant: permanent
-            ) {
-                // Keep the grant. Retry only after monitoring restarts or the user
-                // explicitly reconnects; the monitor loop must not renew each tick.
-                renewalRetryPolicy.renewalFailed()
-                authorizationNeedsUserAction = false
-                lifecycleState = .stale
-            } else {
-                authorizationNeedsUserAction = true
+            let outcome = renewalOwner.recordAuthorizationFailure(
+                isRenewal: transaction == .renewing,
+                hasSavedSession: session != nil,
+                classification: classification
+            )
+            if !outcome.preserveSavedSession {
                 webPlayback = nil
                 artwork = nil
                 session = nil
                 accessToken = nil
                 Self.storeSession(nil)
                 Self.storeAccessToken(nil)
-                lifecycleState = .unauthorized
             }
             #if DEBUG
                 print(
-                    "spotify_authorization_failed transaction=\(transaction) domain=\(domain) code=\(code) permanent=\(permanent)"
+                    "spotify_authorization_failed transaction=\(transaction) domain=\(domain) code=\(code) classification=\(outcome.classification) preserved=\(outcome.preserveSavedSession)"
                 )
             #endif
             emitChange()
@@ -1123,11 +1093,12 @@ struct SpotifyRenewalRetryPolicy {
                 return .accepted
             }
             let changeHandler = onChange ?? self.onChange
+            let currentState = renewalOwner.playbackState()
             let webCanResume =
                 selectedPlaybackTransport == .webApi
-                && (lifecycleState == .playing || lifecycleState == .paused)
+                && renewalOwner.isPlaybackActive()
                 && webPlayback?.snapshot(
-                    state: lifecycleState,
+                    state: currentState,
                     observedAtMs: connectionNowMs,
                     canReconnect: false
                 ).capabilities.play == true
@@ -1153,7 +1124,7 @@ struct SpotifyRenewalRetryPolicy {
                     lifecycle.classifyProviderSession(id: providerGeneration) == .current,
                     authorizationGeneration == nil,
                     session != nil,
-                    !authorizationNeedsUserAction,
+                    !renewalOwner.authorizationNeedsUserAction(),
                     appRemote?.isConnected != true,
                     let changeHandler
                 {
@@ -1165,7 +1136,7 @@ struct SpotifyRenewalRetryPolicy {
                 }
                 return outcome
             }
-            guard lifecycleState == .playing || lifecycleState == .paused || command == .play,
+            guard renewalOwner.isPlaybackActive() || command == .play,
                 let playerAPI = appRemote?.playerAPI,
                 let bridge = appRemoteBridge,
                 let connectionID = establishedConnectionID,
@@ -1194,19 +1165,20 @@ struct SpotifyRenewalRetryPolicy {
 
         public func observation(observedAtMs: UInt64) -> MusicProviderObservation {
             let canReconnect = session != nil && configuration != nil
+            let currentState = renewalOwner.playbackState()
             if selectedPlaybackTransport == .webApi, let webPlayback {
                 let snapshot = webPlayback.snapshot(
-                    state: lifecycleState,
+                    state: currentState,
                     observedAtMs: observedAtMs,
                     canReconnect: canReconnect
                 )
                 return MusicProviderObservation(snapshot: snapshot, artwork: artwork)
             }
-            let controlsAvailable = lifecycleState == .playing || lifecycleState == .paused
+            let controlsAvailable = renewalOwner.isPlaybackActive()
             let snapshot = MobileMusicSnapshotDto(
                 provider: .spotify,
                 sessionId: selectedPlaybackTransport == .webApi ? "spotify-web-api" : "spotify-app-remote",
-                state: lifecycleState,
+                state: currentState,
                 item: playerState.map {
                     MobileMusicItemDto(
                         identifier: $0.track.uri,
@@ -1219,9 +1191,9 @@ struct SpotifyRenewalRetryPolicy {
                 observedAtMs: observedAtMs,
                 capabilities: MobileMusicCapabilitiesDto(
                     previous: controlsAvailable && playerState?.playbackRestrictions.canSkipPrevious == true,
-                    play: lifecycleState == .paused
-                        || spotifyReconnectGrantsPlay(state: lifecycleState, canReconnect: canReconnect),
-                    pause: lifecycleState == .playing,
+                    play: currentState == .paused
+                        || spotifyReconnectGrantsPlay(state: currentState, canReconnect: canReconnect),
+                    pause: currentState == .playing,
                     next: controlsAvailable && playerState?.playbackRestrictions.canSkipNext == true,
                     openProvider: true
                 )
@@ -1257,7 +1229,12 @@ struct SpotifyRenewalRetryPolicy {
                 guard let self, self.appRemoteHandoffID == handoffID,
                     self.lifecycle.expirePlayHandoff(id: handoffID, nowMs: effect.deadlineMs) != nil
                 else { return }
-                self.finishAppRemoteHandoff(id: handoffID, state: self.lifecycleState, disconnect: false, failed: true)
+                self.finishAppRemoteHandoff(
+                    id: handoffID,
+                    state: self.renewalOwner.playbackState(),
+                    disconnect: false,
+                    failed: true
+                )
             }
 
             onStarted?()
@@ -1287,7 +1264,7 @@ struct SpotifyRenewalRetryPolicy {
             appRemoteHandoffResumeFailure = nil
             appRemoteHandoffID = nil
             appRemoteHandoffToken = nil
-            lifecycleState = state
+            renewalOwner.recordPlaybackState(playbackState: state)
             emitChange()
             if failed { resumeFailure?() }
         }
@@ -1349,7 +1326,7 @@ struct SpotifyRenewalRetryPolicy {
                 guard expired.callback == .accepted else { return }
                 transport.apply(expired.transport)
                 detachAppRemote(providerGeneration: providerGeneration, attemptID: attemptID)
-                lifecycleState = .disconnected
+                renewalOwner.recordDisconnect()
                 emitChange()
                 return
             }
@@ -1360,7 +1337,7 @@ struct SpotifyRenewalRetryPolicy {
             // A connected session that never returns player state must not remain
             // in buffering forever. Verified callbacks refresh this same window.
             lifecycle.markPlayerStateObserved(nowMs: connectionNowMs)
-            lifecycleState = .buffering
+            renewalOwner.recordBuffering()
             appRemote.playerAPI?.delegate = appRemoteBridge
             appRemote.playerAPI?.subscribe(toPlayerState: { [weak self] result, error in
                 let state = result as? SPTAppRemotePlayerState
@@ -1371,7 +1348,7 @@ struct SpotifyRenewalRetryPolicy {
                         self.lifecycle.classifyConnection(id: attemptID, nowMs: self.connectionNowMs) == .accepted
                     else { return }
                     if hasError {
-                        self.lifecycleState = .stale
+                        _ = self.renewalOwner.recordStaleIfNeeded()
                         self.emitChange()
                     } else if let state {
                         self.handlePlayerStateDidChange(
@@ -1405,7 +1382,7 @@ struct SpotifyRenewalRetryPolicy {
             detachAppRemote(providerGeneration: providerGeneration, attemptID: attemptID)
             // App Remote reports transport and wakeup failures here too. A generic
             // connection failure is not evidence that the credential was rejected.
-            lifecycleState = .disconnected
+            renewalOwner.recordDisconnect()
             #if DEBUG
                 if let errorDomain, let errorCode {
                     let cause =
@@ -1429,7 +1406,7 @@ struct SpotifyRenewalRetryPolicy {
             guard connection.callback == .accepted else { return }
             transport.apply(connection.transport)
             detachAppRemote(providerGeneration: providerGeneration, attemptID: attemptID)
-            lifecycleState = .disconnected
+            renewalOwner.recordDisconnect()
             #if DEBUG
                 if let errorDomain, let errorCode {
                     print("spotify_disconnected domain=\(errorDomain) code=\(errorCode)")
@@ -1480,8 +1457,8 @@ struct SpotifyRenewalRetryPolicy {
             #endif
             self.lifecycle.markPlayerStateObserved(nowMs: connectionNowMs)
             self.playerState = playerState
-            lifecycleState = playerState.isPaused ? .paused : .playing
-            confirmPlayHandoff(state: lifecycleState)
+            let state = renewalOwner.recordAppRemotePlayerState(isPaused: playerState.isPaused)
+            confirmPlayHandoff(state: state)
             if trackChanged {
                 artwork = artworkCache.cachedArtwork(for: playerState.track.uri)
                 invalidateArtworkRequest()
@@ -1618,7 +1595,7 @@ struct SpotifyRenewalRetryPolicy {
             artworkCache = MusicArtworkCache()
             accessToken = nil
             session = nil
-            authorizationNeedsUserAction = true
+            renewalOwner.clearAuthorization()
             let tokenDeleted = Self.deleteKeychainData(service: Self.accessTokenKey)
             let sessionDeleted = Self.deleteKeychainData(service: Self.sessionKey)
             return tokenDeleted && sessionDeleted
@@ -1631,8 +1608,9 @@ struct SpotifyRenewalRetryPolicy {
         private func emitChange() {
             #if DEBUG
                 let snapshot = observation(observedAtMs: 0).snapshot
+                let state = renewalOwner.playbackState()
                 let diagnostic =
-                    "spotify_observation state=\(lifecycleState) has_item=\(snapshot.item != nil) monitoring=\(onChange != nil)"
+                    "spotify_observation state=\(state) has_item=\(snapshot.item != nil) monitoring=\(onChange != nil)"
                 if lastObservationDiagnostic != diagnostic {
                     lastObservationDiagnostic = diagnostic
                     print(diagnostic)

@@ -51,7 +51,6 @@ import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyOwner
 import uniffi.cutout_mobile_ffi.MobileMusicHistoryPolicyCommitStatus
 import uniffi.cutout_mobile_ffi.musicObservationGapSnapshot
 import uniffi.cutout_mobile_ffi.musicPreferencesFromStorage
-import uniffi.cutout_mobile_ffi.musicProviderProfile
 import uniffi.cutout_mobile_ffi.musicSpotifyMonitoringOptOutFromStorage
 import java.io.Closeable
 import java.io.ByteArrayOutputStream
@@ -138,10 +137,18 @@ class AndroidMusicClient(
     private var soundCloudSnapshot: (() -> MobileMusicSnapshotDto)? = null
     private var soundCloudError: (() -> String?)? = null
     private var monitorGeneration: MobileMusicMonitorId? = null
-    private val initialPreferences = musicPreferencesFromStorage(
-        preferences.getString(PROVIDER_KEY, null), null,
-    )
+    private val initialLegacyProvider = preferences.getString(PROVIDER_KEY, null)
+    private val initialLegacySpotifyOptOut = if (preferences.contains(SPOTIFY_MONITORING_OPT_OUT_KEY)) {
+        preferences.getBoolean(SPOTIFY_MONITORING_OPT_OUT_KEY, false)
+    } else {
+        null
+    }
+    private val initialPreferences = musicPreferencesFromStorage(initialLegacyProvider, null)
     private var selectedProvider = initialPreferences.provider
+    private var selectedProviderRevision = 0L
+    private var spotifyMonitoringOptOut = musicSpotifyMonitoringOptOutFromStorage(initialLegacySpotifyOptOut)
+    private var spotifyOptOutRevision = 0L
+    private var spotifyOptOutLoaded = false
     @Volatile private var historyPolicyOwner: MobileMusicHistoryPolicyOwner? = null
     @Volatile private var latestHistoryPolicyRequestId = 0uL
     private var spotifyHistoryReadbackRevision = 0L
@@ -155,14 +162,34 @@ class AndroidMusicClient(
     @Volatile private var observationLifecycleReady = false
 
     init {
+        val legacyHistoryPolicy = preferences.getString(HISTORY_POLICY_KEY, null)
+        val initProviderRevision = selectedProviderRevision
+        val initOptOutRevision = spotifyOptOutRevision
         rides.withDatabase({ database ->
-            MobileMusicHistoryPolicyOwner(database, preferences.getString(HISTORY_POLICY_KEY, null))
+            val owner = MobileMusicHistoryPolicyOwner(database, legacyHistoryPolicy)
+            val providerPref = database.resolveMusicSelectedProvider(initialLegacyProvider)
+            val optOutPref = database.resolveSpotifyMonitoringOptOut(initialLegacySpotifyOptOut)
+            Triple(owner, providerPref, optOutPref)
         }) { result ->
-            result.onSuccess { owner ->
+            result.onSuccess { (owner, providerPref, optOutPref) ->
                 historyPolicyOwner = owner
-                preferences.edit().remove(HISTORY_POLICY_KEY).apply()
+                val editor = preferences.edit().remove(HISTORY_POLICY_KEY)
+                if (providerPref.clearLegacyKey) editor.remove(PROVIDER_KEY)
+                if (optOutPref.clearLegacyKey) editor.remove(SPOTIFY_MONITORING_OPT_OUT_KEY)
+                editor.apply()
                 rides.setMusicHistoryPolicyOwner(owner)
-                publish(latestPresentation.copy(historyPolicy = owner.snapshot().policy))
+                if (selectedProviderRevision == initProviderRevision) {
+                    selectedProvider = providerPref.provider
+                }
+                if (spotifyOptOutRevision == initOptOutRevision) {
+                    spotifyMonitoringOptOut = optOutPref.optedOut
+                }
+                spotifyOptOutLoaded = true
+                publish(latestPresentation.copy(
+                    selectedProvider = selectedProvider,
+                    historyPolicy = owner.snapshot().policy,
+                ))
+                if (!closed && observationLifecycleReady) refreshSessions()
             }.onFailure { error ->
                 publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
             }
@@ -193,7 +220,16 @@ class AndroidMusicClient(
         if (selectedProvider == provider) return
         val previousProvider = selectedProvider
         selectedProvider = provider
-        preferences.edit().putString(PROVIDER_KEY, musicProviderProfile(provider).storageKey).apply()
+        val revision = ++selectedProviderRevision
+        rides.withDatabase({ database ->
+            database.saveMusicSelectedProvider(provider)
+        }) { result ->
+            result.onFailure { error ->
+                if (revision == selectedProviderRevision) {
+                    publish(latestPresentation.copy(historyError = error.message ?: error.toString()))
+                }
+            }
+        }
         if (previousProvider == MobileMusicProviderDto.SOUND_CLOUD && provider != MobileMusicProviderDto.SOUND_CLOUD) {
             soundCloudStop?.invoke()
         }
@@ -211,7 +247,17 @@ class AndroidMusicClient(
     fun connectOrRetrySelectedProvider() {
         main.post {
             if (selectedProvider == MobileMusicProviderDto.SPOTIFY) {
-                preferences.edit().putBoolean(SPOTIFY_MONITORING_OPT_OUT_KEY, false).apply()
+                spotifyMonitoringOptOut = false
+                val revision = ++spotifyOptOutRevision
+                rides.withDatabase({ database ->
+                    database.saveSpotifyMonitoringOptOut(false)
+                }) { result ->
+                    result.onFailure { error ->
+                        if (revision == spotifyOptOutRevision) {
+                            publish(latestPresentation.copy(spotifyDisconnectError = error.message ?: error.toString()))
+                        }
+                    }
+                }
                 resumeObservations()
             }
             publish(latestPresentation.copy(error = null, spotifyDisconnectError = null))
@@ -250,8 +296,10 @@ class AndroidMusicClient(
      * through the shared Rust database owner. A failed deletion remains visible and retryable. */
     fun disconnectSpotify(completed: (Result<Unit>) -> Unit = {}) {
         main.post {
-            if (selectedProvider == MobileMusicProviderDto.SPOTIFY) {
-                preferences.edit().putBoolean(SPOTIFY_MONITORING_OPT_OUT_KEY, true).apply()
+            val optingOut = selectedProvider == MobileMusicProviderDto.SPOTIFY
+            if (optingOut) {
+                spotifyMonitoringOptOut = true
+                ++spotifyOptOutRevision
                 spotifyHistoryReadbackRevision++
                 stopMonitoring()
                 retireProvider()
@@ -264,14 +312,29 @@ class AndroidMusicClient(
                 ))
                 acceptingObservations = false
             }
-            drainObservations { drained ->
-                if (drained.isFailure) {
-                    finishSpotifyDisconnect(drained, completed)
-                    return@drainObservations
+            val deleteHistory: () -> Unit = {
+                drainObservations { drained ->
+                    if (drained.isFailure) {
+                        finishSpotifyDisconnect(drained, completed)
+                        return@drainObservations
+                    }
+                    rides.withCore({ core -> core.deleteSpotifyMusicHistory() }) { result ->
+                        finishSpotifyDisconnect(result, completed)
+                    }
                 }
-                rides.withCore({ core -> core.deleteSpotifyMusicHistory() }) { result ->
-                    finishSpotifyDisconnect(result, completed)
+            }
+            if (optingOut) {
+                rides.withDatabase({ database ->
+                    database.saveSpotifyMonitoringOptOut(true)
+                }) { optOutResult ->
+                    if (optOutResult.isFailure) {
+                        finishSpotifyDisconnect(optOutResult.map { }, completed)
+                    } else {
+                        deleteHistory()
+                    }
                 }
+            } else {
+                deleteHistory()
             }
         }
     }
@@ -530,18 +593,14 @@ class AndroidMusicClient(
             publish(newPresentation(null, false, appContext.getString(R.string.music_access_required)))
             return
         }
-        val storedSpotifyOptOut = if (preferences.contains(SPOTIFY_MONITORING_OPT_OUT_KEY)) {
-            preferences.getBoolean(SPOTIFY_MONITORING_OPT_OUT_KEY, false)
-        } else {
-            null
-        }
-        if (selectedProvider == MobileMusicProviderDto.SPOTIFY &&
-            musicSpotifyMonitoringOptOutFromStorage(value = storedSpotifyOptOut)
-        ) {
-            stopMonitoring()
-            detachSession()
-            publish(newPresentation(null, true))
-            return
+        if (selectedProvider == MobileMusicProviderDto.SPOTIFY) {
+            if (!spotifyOptOutLoaded && spotifyOptOutRevision == 0L) return
+            if (spotifyMonitoringOptOut) {
+                stopMonitoring()
+                detachSession()
+                publish(newPresentation(null, true))
+                return
+            }
         }
         if (monitorGeneration == null) startMonitoring()
         try {

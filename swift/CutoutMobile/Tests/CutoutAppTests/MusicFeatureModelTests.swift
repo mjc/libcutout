@@ -7,6 +7,34 @@ import XCTest
 
 @MainActor
 final class MusicFeatureModelTests: XCTestCase {
+    func testMusicFeatureModelPersistsProviderAndMonitoringInRustDatabase() throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let previousProvider = try database.musicSelectedProvider()
+        let previousMonitoring = try database.musicMonitoringEnabled()
+        defer {
+            _ = try? database.saveMusicSelectedProvider(provider: previousProvider)
+            _ = try? database.saveMusicMonitoringEnabled(enabled: previousMonitoring)
+        }
+        let suite = try makeDefaults()
+        defer { suite.defaults.removePersistentDomain(forName: suite.name) }
+        let selection = MusicProviderSelectionStore(database: database, defaults: suite.defaults)
+        let monitoring = MusicMonitoringPreferenceStore(database: database, defaults: suite.defaults)
+        selection.set(.appleMusic)
+        monitoring.setEnabled(false)
+        let model = makeModel(
+            defaults: suite.defaults,
+            providerSelectionStore: selection,
+            monitoringPreferenceStore: monitoring
+        )
+
+        XCTAssertEqual(model.selectedProvider, .appleMusic)
+        XCTAssertFalse(monitoring.isEnabled)
+        selection.set(.spotify)
+        monitoring.setEnabled(true)
+        XCTAssertEqual(try database.musicSelectedProvider(), .spotify)
+        XCTAssertTrue(try database.musicMonitoringEnabled())
+    }
+
     func testSpotifyDisconnectRemovesOnlySpotifyHistoryAndPersistsMonitoringOptOut() async throws {
         let suite = try makeDefaults()
         defer { suite.defaults.removePersistentDomain(forName: suite.name) }

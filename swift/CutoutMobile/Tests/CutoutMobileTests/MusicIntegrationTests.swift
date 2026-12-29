@@ -271,41 +271,66 @@ final class MusicIntegrationTests: XCTestCase {
             userInfo: [NSLocalizedDescriptionKey: "Renew session failed", NSUnderlyingErrorKey: networkError]
         )
         XCTAssertEqual(SpotifyAuthorizationFailure.classify(wrappedNetwork), .recoverable)
+
+        let cancelledError = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorCancelled,
+            userInfo: [NSLocalizedDescriptionKey: "cancelled"]
+        )
+        let wrappedCancel = NSError(
+            domain: "SPTSessionManagerErrorDomain",
+            code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "Renew session failed", NSUnderlyingErrorKey: cancelledError]
+        )
+        XCTAssertEqual(SpotifyAuthorizationFailure.classify(wrappedCancel), .cancelled)
     }
 
     func testSpotifyPermissionUpgradeFailureKeepsTheExistingGrant() {
         XCTAssertTrue(
             SpotifyAuthorizationFailure.preservesSavedSession(
-                isRenewal: false, hasSavedSession: true, rejectedGrant: true))
+                isRenewal: false, hasSavedSession: true, classification: .rejectedGrant))
         XCTAssertTrue(
             SpotifyAuthorizationFailure.preservesSavedSession(
-                isRenewal: false, hasSavedSession: true, rejectedGrant: false))
-        XCTAssertFalse(
-            SpotifyAuthorizationFailure.preservesSavedSession(
-                isRenewal: false, hasSavedSession: false, rejectedGrant: false))
-        XCTAssertFalse(
-            SpotifyAuthorizationFailure.preservesSavedSession(
-                isRenewal: true, hasSavedSession: true, rejectedGrant: true))
+                isRenewal: false, hasSavedSession: true, classification: .recoverable))
         XCTAssertTrue(
             SpotifyAuthorizationFailure.preservesSavedSession(
-                isRenewal: true, hasSavedSession: true, rejectedGrant: false))
+                isRenewal: false, hasSavedSession: true, classification: .cancelled))
+        XCTAssertFalse(
+            SpotifyAuthorizationFailure.preservesSavedSession(
+                isRenewal: false, hasSavedSession: false, classification: .recoverable))
+        XCTAssertFalse(
+            SpotifyAuthorizationFailure.preservesSavedSession(
+                isRenewal: true, hasSavedSession: true, classification: .rejectedGrant))
+        XCTAssertTrue(
+            SpotifyAuthorizationFailure.preservesSavedSession(
+                isRenewal: true, hasSavedSession: true, classification: .recoverable))
+        XCTAssertTrue(
+            SpotifyAuthorizationFailure.preservesSavedSession(
+                isRenewal: true, hasSavedSession: true, classification: .cancelled))
     }
 
     func testSpotifyRenewalFailureWaitsForMonitoringRestartBeforeRetry() {
-        var retryPolicy = SpotifyRenewalRetryPolicy()
-        XCTAssertTrue(retryPolicy.automaticRenewalAllowed)
+        let renewalOwner = MobileSpotifyRenewalOwner()
+        XCTAssertTrue(renewalOwner.automaticRenewalAllowed())
 
-        retryPolicy.renewalFailed()
+        renewalOwner.recordRenewalFailed()
         for _ in 0..<5 {
-            XCTAssertFalse(retryPolicy.automaticRenewalAllowed)
+            XCTAssertFalse(renewalOwner.automaticRenewalAllowed())
         }
 
-        retryPolicy.beginMonitoring()
-        XCTAssertTrue(retryPolicy.automaticRenewalAllowed)
+        renewalOwner.beginMonitoring()
+        XCTAssertTrue(renewalOwner.automaticRenewalAllowed())
 
-        retryPolicy.renewalFailed()
-        retryPolicy.renewalSucceeded()
-        XCTAssertTrue(retryPolicy.automaticRenewalAllowed)
+        renewalOwner.recordRenewalFailed()
+        renewalOwner.recordSessionAccepted()
+        XCTAssertTrue(renewalOwner.automaticRenewalAllowed())
+
+        let webFirst = renewalOwner.recordWebFailure(kind: .unauthorized, canAttemptRenewal: true)
+        XCTAssertEqual(webFirst, .renew)
+        XCTAssertTrue(renewalOwner.webRenewalAttempted())
+        let webSecond = renewalOwner.recordWebFailure(kind: .unauthorized, canAttemptRenewal: true)
+        XCTAssertEqual(webSecond, .unavailable)
+        XCTAssertEqual(renewalOwner.playbackState(), .unavailable)
     }
 
     func testSpotifySettingsOfferReauthorizationOnlyForUnauthorizedSession() {
@@ -738,6 +763,82 @@ final class MusicIntegrationTests: XCTestCase {
         XCTAssertTrue(store.isEnabled)
         store.setEnabled(false)
         XCTAssertFalse(store.isEnabled)
+    }
+
+    func testMusicProviderSelectionStoreUsesRustDatabaseAndImportsLegacyKeyOnce() throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let previous = try database.musicSelectedProvider()
+        defer { _ = try? database.saveMusicSelectedProvider(provider: previous) }
+
+        let suiteName = "MusicProviderSelectionLegacy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let key = "io.cutout.music.provider.selected"
+        let seed = MusicProviderSelectionStore(database: database, defaults: defaults)
+        seed.set(.appleMusic)
+        defaults.set("spotify", forKey: key)
+
+        let store = MusicProviderSelectionStore(database: database, defaults: defaults)
+        XCTAssertNil(defaults.string(forKey: key))
+        XCTAssertEqual(store.provider, .appleMusic)
+
+        store.set(.soundCloud)
+        defaults.set("spotify", forKey: key)
+        let reopened = MusicProviderSelectionStore(database: database, defaults: defaults)
+        XCTAssertNil(defaults.string(forKey: key))
+        XCTAssertEqual(reopened.provider, .soundCloud)
+    }
+
+    func testMusicMonitoringPreferenceStoreUsesRustDatabaseAndImportsLegacyKeyOnce() throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let previous = try database.musicMonitoringEnabled()
+        defer { _ = try? database.saveMusicMonitoringEnabled(enabled: previous) }
+
+        let suiteName = "MusicMonitoringLegacy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let key = "io.cutout.music.monitoring.enabled"
+
+        let store = MusicMonitoringPreferenceStore(database: database, defaults: defaults)
+        store.setEnabled(true)
+        defaults.set(false, forKey: key)
+        let reopened = MusicMonitoringPreferenceStore(database: database, defaults: defaults)
+        XCTAssertNil(defaults.object(forKey: key))
+        XCTAssertTrue(reopened.isEnabled)
+        reopened.setEnabled(false)
+        XCTAssertFalse(MusicMonitoringPreferenceStore(database: database).isEnabled)
+    }
+
+    @MainActor
+    func testCoordinatorProjectsSequenceAndFailureStateFromRustOwner() throws {
+        let state = MobileRideMapState()
+        _ = try state.startGpsOnly(atMs: 2_000)
+        defer {
+            _ = try? state.stop(atMs: 2_100)
+            _ = try? state.discard()
+        }
+        try state.setMusicHistoryPolicy(.humanReadable)
+        let coordinator = MusicIntegrationCoordinator(
+            rideMapState: state,
+            lifecycle: MobileMusicProviderLifecycle()
+        )
+        coordinator.restoreHistoryPolicy(.humanReadable)
+        let first = MobileMusicSnapshotDto(
+            provider: .appleMusic,
+            sessionId: "rust-owner-test",
+            state: .playing,
+            item: MobileMusicItemDto(identifier: "track-a", title: "A", artist: "Artist"),
+            positionMilliseconds: nil,
+            durationMilliseconds: nil,
+            observedAtMs: 2_000,
+            capabilities: .init(previous: true, play: false, pause: true, next: true, openProvider: true)
+        )
+        _ = try coordinator.ingest(snapshot: first, wallClockAtMs: 1_700_000_002_000, clockUncertaintyMs: 5)
+        XCTAssertNotNil(coordinator.lastRecordedSequence)
+        coordinator.resetProviderCorrelation()
+        XCTAssertNil(coordinator.lastRecordedSequence)
+        coordinator.clearPresentationHistoryFailures()
+        XCTAssertNil(coordinator.previousRideHistoryFailure)
     }
 
     @MainActor

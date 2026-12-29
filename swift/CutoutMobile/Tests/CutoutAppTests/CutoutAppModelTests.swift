@@ -206,9 +206,10 @@ final class CutoutAppModelTests: XCTestCase {
         super.setUp()
         clear(RideSessionMarkerStore())
         clear(DevicePickerSelectionStore())
-        MusicProviderSelectionStore().set(.appleMusic)
         MusicPlayerVisibilityStore().setHidden(false)
         if let database = MobileRideMapState.debugDatabase {
+            MusicProviderSelectionStore(database: database).set(.appleMusic)
+            MusicMonitoringPreferenceStore(database: database).setEnabled(false)
             MusicHistoryPolicyStore(database: database).set(.disabled)
         }
     }
@@ -216,9 +217,10 @@ final class CutoutAppModelTests: XCTestCase {
     override func tearDown() {
         clear(RideSessionMarkerStore())
         clear(DevicePickerSelectionStore())
-        MusicProviderSelectionStore().set(.appleMusic)
         MusicPlayerVisibilityStore().setHidden(false)
         if let database = MobileRideMapState.debugDatabase {
+            MusicProviderSelectionStore(database: database).set(.appleMusic)
+            MusicMonitoringPreferenceStore(database: database).setEnabled(false)
             MusicHistoryPolicyStore(database: database).set(.disabled)
         }
         super.tearDown()
@@ -269,8 +271,9 @@ final class CutoutAppModelTests: XCTestCase {
 
     #if !os(iOS)
         @MainActor
-        func testMusicMonitoringStartsWhenHistoryIsDisabled() {
-            let monitoringPreference = MusicMonitoringPreferenceStore()
+        func testMusicMonitoringStartsWhenHistoryIsDisabled() throws {
+            let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+            let monitoringPreference = MusicMonitoringPreferenceStore(database: database)
             let previousPreference = monitoringPreference.isEnabled
             monitoringPreference.setEnabled(true)
             defer { monitoringPreference.setEnabled(previousPreference) }
@@ -287,8 +290,9 @@ final class CutoutAppModelTests: XCTestCase {
         }
 
         @MainActor
-        func testMusicMonitoringWaitsForActiveSceneAfterStartup() {
-            let monitoringPreference = MusicMonitoringPreferenceStore()
+        func testMusicMonitoringWaitsForActiveSceneAfterStartup() throws {
+            let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+            let monitoringPreference = MusicMonitoringPreferenceStore(database: database)
             let previousPreference = monitoringPreference.isEnabled
             monitoringPreference.setEnabled(true)
             defer { monitoringPreference.setEnabled(previousPreference) }

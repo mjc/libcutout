@@ -2521,7 +2521,7 @@ internal fun BlePresentation?.rideLink(
     telemetry: MobileTelemetrySnapshotDto? = null,
 ) =
     mobileRideLinkProjection(
-        stage = this?.link?.stage,
+        linkStage = this?.link?.stage,
         attempt = this?.session?.connection,
         demoLost = demoLost,
         hasReadings = telemetry?.let { sample ->
@@ -2544,5 +2544,5 @@ internal fun BlePresentation?.rideLink(
                 ),
             )
         } ?: false,
-        stale = stale,
+        telemetryStale = stale,
     )

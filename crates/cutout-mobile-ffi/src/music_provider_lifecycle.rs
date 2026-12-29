@@ -29,7 +29,7 @@ use crate::{
     CoreMusicSnapshot, MobileMusicCapabilitiesDto, MobileMusicCommandDto,
     MobileMusicHistoryPolicyDto, MobileMusicItemDto, MobileMusicPlaybackStateDto,
     MobileMusicProviderDto, MobileMusicRideEventKindDto, MobileMusicSnapshotDto,
-    MobileRideMapCoreErrorDto,
+    MobileRideMapCoreErrorDto, RideDatabaseHandle,
 };
 
 /// Durable future-ride listening-history preference with Rust-owned ordering.
@@ -82,14 +82,14 @@ struct MusicHistoryPolicyOwnerState {
 /// Serializes default-policy writes and prevents stale failures from rolling back newer edits.
 #[derive(Debug, uniffi::Object)]
 pub struct MobileMusicHistoryPolicyOwner {
-    database: Arc<crate::RideDatabaseHandle>,
+    database: Arc<RideDatabaseHandle>,
     state: Mutex<MusicHistoryPolicyOwnerState>,
     write_lock: Mutex<()>,
 }
 
 impl MobileMusicHistoryPolicyOwner {
     fn read_or_import(
-        database: &crate::RideDatabaseHandle,
+        database: &RideDatabaseHandle,
         legacy_policy: Option<String>,
     ) -> Result<MobileMusicHistoryPolicySnapshot, crate::MobileRideDatabaseError> {
         let current = database
@@ -123,7 +123,7 @@ impl MobileMusicHistoryPolicyOwner {
     /// Returns a [`crate::MobileRideDatabaseError`] if reading or importing the persisted policy fails.
     #[uniffi::constructor]
     pub fn new(
-        database: Arc<crate::RideDatabaseHandle>,
+        database: Arc<RideDatabaseHandle>,
         legacy_policy: Option<String>,
     ) -> Result<Arc<Self>, crate::MobileRideDatabaseError> {
         let current = Self::read_or_import(&database, legacy_policy)?;
@@ -239,6 +239,389 @@ impl MobileMusicHistoryPolicyOwner {
             requested_policy: policy,
             status,
             current: self.snapshot(),
+        }
+    }
+}
+
+/// Authoritative music-provider selection and legacy-migration receipt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicProviderPreferenceDto {
+    /// Decoded provider selection, defaulting to Apple Music when unset or unrecognized.
+    pub provider: MobileMusicProviderDto,
+    /// True when a supplied legacy value was accepted by Rust and may be cleared from platform storage.
+    pub clear_legacy_key: bool,
+}
+
+/// Authoritative music-monitoring preference and legacy-migration receipt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicMonitoringPreferenceDto {
+    /// Authoritative stored monitoring preference (`false` when unset).
+    pub enabled: bool,
+    /// True when a supplied legacy value was accepted by Rust and may be cleared from platform storage.
+    pub clear_legacy_key: bool,
+}
+
+/// Authoritative Spotify monitoring opt-out preference and legacy-migration receipt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicSpotifyOptOutPreferenceDto {
+    /// Authoritative stored Spotify opt-out preference (`false` when unset).
+    pub opted_out: bool,
+    /// True when a supplied legacy value was accepted by Rust and may be cleared from platform storage.
+    pub clear_legacy_key: bool,
+}
+
+#[uniffi::export]
+impl RideDatabaseHandle {
+    /// Loads the durable music-provider selection decoded via the shared Rust contract.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if reading SQLite preferences fails.
+    pub fn music_selected_provider(
+        &self,
+    ) -> Result<MobileMusicProviderDto, crate::MobileRideDatabaseError> {
+        let raw = self
+            .inner
+            .music_selected_provider()
+            .map_err(crate::map_ride_database_error)?;
+        Ok(music_preferences_from_storage(raw, None).provider)
+    }
+
+    /// Persists the selected music provider in SQLite and returns the authoritative decoded value.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if persisting the preference fails.
+    pub fn save_music_selected_provider(
+        &self,
+        provider: MobileMusicProviderDto,
+    ) -> Result<MobileMusicProviderDto, crate::MobileRideDatabaseError> {
+        let key = music_provider_profile(provider).storage_key;
+        let saved = self
+            .inner
+            .save_music_selected_provider(Some(key))
+            .map_err(crate::map_ride_database_error)?;
+        Ok(music_provider_from_storage(saved))
+    }
+
+    /// Resolves the authoritative music-provider selection, importing a legacy raw key only once.
+    ///
+    /// Raw unknown keys within the SQLite byte bound are preserved non-destructively while still
+    /// decoding safely to Apple Music. Existing initialized SQLite choices always win over
+    /// `legacy_provider`. When `clear_legacy_key` is `true`, the platform may remove its old key.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if reading or importing the preference fails.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns strings at this boundary"
+    )]
+    pub fn resolve_music_selected_provider(
+        &self,
+        legacy_provider: Option<String>,
+    ) -> Result<MobileMusicProviderPreferenceDto, crate::MobileRideDatabaseError> {
+        if let Some(raw_legacy) = legacy_provider {
+            let stored = self
+                .inner
+                .import_legacy_music_selected_provider(Some(raw_legacy))
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileMusicProviderPreferenceDto {
+                provider: music_preferences_from_storage(stored, None).provider,
+                clear_legacy_key: true,
+            })
+        } else {
+            let stored = self
+                .inner
+                .music_selected_provider()
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileMusicProviderPreferenceDto {
+                provider: music_preferences_from_storage(stored, None).provider,
+                clear_legacy_key: false,
+            })
+        }
+    }
+
+    /// Loads the durable music-monitoring preference, defaulting to `false` when unset.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if reading SQLite preferences fails.
+    pub fn music_monitoring_enabled(&self) -> Result<bool, crate::MobileRideDatabaseError> {
+        let raw = self
+            .inner
+            .music_monitoring_enabled()
+            .map_err(crate::map_ride_database_error)?;
+        Ok(music_monitoring_enabled_from_storage(raw))
+    }
+
+    /// Persists whether music monitoring is enabled in SQLite.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if persisting the preference fails.
+    pub fn save_music_monitoring_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<bool, crate::MobileRideDatabaseError> {
+        self.inner
+            .save_music_monitoring_enabled(enabled)
+            .map_err(crate::map_ride_database_error)
+    }
+
+    /// Resolves the authoritative music-monitoring preference, importing a legacy value only once.
+    ///
+    /// Existing SQLite values always win over `legacy_enabled`. When `clear_legacy_key` is `true`,
+    /// the platform may remove its old key.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if reading or importing the preference fails.
+    pub fn resolve_music_monitoring_enabled(
+        &self,
+        legacy_enabled: Option<bool>,
+    ) -> Result<MobileMusicMonitoringPreferenceDto, crate::MobileRideDatabaseError> {
+        if let Some(raw_legacy) = legacy_enabled {
+            let stored = self
+                .inner
+                .import_legacy_music_monitoring_enabled(raw_legacy)
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileMusicMonitoringPreferenceDto {
+                enabled: stored,
+                clear_legacy_key: true,
+            })
+        } else {
+            let raw = self
+                .inner
+                .music_monitoring_enabled()
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileMusicMonitoringPreferenceDto {
+                enabled: music_monitoring_enabled_from_storage(raw),
+                clear_legacy_key: false,
+            })
+        }
+    }
+
+    /// Loads the durable Spotify monitoring opt-out preference, defaulting to `false` when unset.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if reading SQLite preferences fails.
+    pub fn spotify_monitoring_opt_out(&self) -> Result<bool, crate::MobileRideDatabaseError> {
+        let raw = self
+            .inner
+            .spotify_monitoring_opt_out()
+            .map_err(crate::map_ride_database_error)?;
+        Ok(music_spotify_monitoring_opt_out_from_storage(raw))
+    }
+
+    /// Persists whether Spotify monitoring is opted out in SQLite.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if persisting the preference fails.
+    pub fn save_spotify_monitoring_opt_out(
+        &self,
+        opted_out: bool,
+    ) -> Result<bool, crate::MobileRideDatabaseError> {
+        self.inner
+            .save_spotify_monitoring_opt_out(opted_out)
+            .map_err(crate::map_ride_database_error)
+    }
+
+    /// Resolves the authoritative Spotify monitoring opt-out, importing a legacy value only once.
+    ///
+    /// Existing SQLite values always win over `legacy_opted_out`. When `clear_legacy_key` is
+    /// `true`, the platform may remove its old key.
+    ///
+    /// # Errors
+    /// Returns a [`crate::MobileRideDatabaseError`] if reading or importing the preference fails.
+    pub fn resolve_spotify_monitoring_opt_out(
+        &self,
+        legacy_opted_out: Option<bool>,
+    ) -> Result<MobileMusicSpotifyOptOutPreferenceDto, crate::MobileRideDatabaseError> {
+        if let Some(raw_legacy) = legacy_opted_out {
+            let stored = self
+                .inner
+                .import_legacy_spotify_monitoring_opt_out(raw_legacy)
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileMusicSpotifyOptOutPreferenceDto {
+                opted_out: stored,
+                clear_legacy_key: true,
+            })
+        } else {
+            let raw = self
+                .inner
+                .spotify_monitoring_opt_out()
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileMusicSpotifyOptOutPreferenceDto {
+                opted_out: music_spotify_monitoring_opt_out_from_storage(raw),
+                clear_legacy_key: false,
+            })
+        }
+    }
+}
+
+/// Snapshot of Rust-owned music coordinator correlation, policy, sequence, and failure state.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicCoordinatorStateSnapshot {
+    pub correlation_ride_id: Option<String>,
+    pub history_policy: MobileMusicHistoryPolicyDto,
+    pub last_recorded_sequence: Option<u64>,
+    pub previous_ride_history_failure: Option<crate::MobileMusicHistoryTerminalFailure>,
+}
+
+/// Outcome of adopting a music-history policy on the Rust coordinator state owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileMusicPolicyTransition {
+    pub previous_policy: MobileMusicHistoryPolicyDto,
+    pub current_policy: MobileMusicHistoryPolicyDto,
+    pub reset_observation_baselines: bool,
+}
+
+#[derive(Debug)]
+struct MusicCoordinatorState {
+    correlation_ride_id: Option<String>,
+    history_policy: MobileMusicHistoryPolicyDto,
+    last_recorded_sequence: Option<u64>,
+    previous_ride_history_failure: Option<crate::MobileMusicHistoryTerminalFailure>,
+}
+
+impl Default for MusicCoordinatorState {
+    fn default() -> Self {
+        Self {
+            correlation_ride_id: None,
+            history_policy: MobileMusicHistoryPolicyDto::Disabled,
+            last_recorded_sequence: None,
+            previous_ride_history_failure: None,
+        }
+    }
+}
+
+/// Thread-safe Rust owner for coordinator correlation identity, active policy, last sequence,
+/// and retained terminal-failure diagnostics.
+#[derive(Debug, Default, uniffi::Object)]
+pub struct MobileMusicCoordinatorStateOwner {
+    state: Mutex<MusicCoordinatorState>,
+}
+
+#[uniffi::export]
+impl MobileMusicCoordinatorStateOwner {
+    /// Creates an idle coordinator state owner with history disabled.
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Returns the current projected coordinator state.
+    #[must_use]
+    pub fn snapshot(&self) -> MobileMusicCoordinatorStateSnapshot {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        MobileMusicCoordinatorStateSnapshot {
+            correlation_ride_id: state.correlation_ride_id.clone(),
+            history_policy: state.history_policy,
+            last_recorded_sequence: state.last_recorded_sequence,
+            previous_ride_history_failure: state.previous_ride_history_failure.clone(),
+        }
+    }
+
+    /// Clears retained terminal-failure diagnostics after explicit history deletion.
+    pub fn clear_presentation_history_failures(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.previous_ride_history_failure = None;
+    }
+
+    /// Retains the latest closed/replaced ride terminal-failure proof.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns records at this boundary"
+    )]
+    pub fn record_previous_ride_history_failure(
+        &self,
+        failure: crate::MobileMusicHistoryTerminalFailure,
+    ) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.previous_ride_history_failure = Some(failure);
+    }
+
+    /// Records the latest committed listening-history sequence number.
+    pub fn record_sequence(&self, sequence: u64) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.last_recorded_sequence = Some(sequence);
+    }
+
+    /// Drops correlation identity and recorded sequence, then resets lifecycle correlation.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns Arc arguments at this boundary"
+    )]
+    pub fn reset_provider_correlation(&self, lifecycle: Arc<MobileMusicProviderLifecycle>) {
+        {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.correlation_ride_id = None;
+            state.last_recorded_sequence = None;
+        }
+        lifecycle.reset_observation_correlation();
+    }
+
+    /// Updates correlation ride identity and resets lifecycle correlation when the ride changed.
+    ///
+    /// Returns `true` when correlation was reset for a new or cleared ride identity.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns arguments at this boundary"
+    )]
+    pub fn reconcile_correlation_ride(
+        &self,
+        ride_id: Option<String>,
+        lifecycle: Arc<MobileMusicProviderLifecycle>,
+    ) -> bool {
+        let changed = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.correlation_ride_id == ride_id {
+                false
+            } else {
+                state.correlation_ride_id = ride_id;
+                state.last_recorded_sequence = None;
+                true
+            }
+        };
+        if changed {
+            lifecycle.reset_observation_correlation();
+        }
+        changed
+    }
+
+    /// Adopts a history policy and resets lifecycle observation baselines when Rust requires it.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns Arc arguments at this boundary"
+    )]
+    pub fn adopt_history_policy(
+        &self,
+        policy: MobileMusicHistoryPolicyDto,
+        lifecycle: Arc<MobileMusicProviderLifecycle>,
+    ) -> MobileMusicPolicyTransition {
+        let previous_policy = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let prior = state.history_policy;
+            state.history_policy = policy;
+            prior
+        };
+        let reset_observation_baselines = match (previous_policy, policy) {
+            (
+                MobileMusicHistoryPolicyDto::Disabled,
+                MobileMusicHistoryPolicyDto::OpaqueItem
+                | MobileMusicHistoryPolicyDto::HumanReadable,
+            )
+            | (_, MobileMusicHistoryPolicyDto::Disabled) => true,
+            (
+                MobileMusicHistoryPolicyDto::OpaqueItem
+                | MobileMusicHistoryPolicyDto::HumanReadable,
+                MobileMusicHistoryPolicyDto::OpaqueItem
+                | MobileMusicHistoryPolicyDto::HumanReadable,
+            ) => false,
+        };
+        if reset_observation_baselines {
+            lifecycle.reset_observation_baselines();
+        }
+        MobileMusicPolicyTransition {
+            previous_policy,
+            current_policy: policy,
+            reset_observation_baselines,
         }
     }
 }
@@ -2386,5 +2769,243 @@ mod tests {
         assert!(!super::music_spotify_monitoring_opt_out_from_storage(Some(
             false
         )));
+    }
+
+    #[test]
+    fn database_owns_selected_provider_with_one_time_legacy_import_and_unknown_preservation() {
+        use crate::{
+            MobileMusicProviderDto, MobileMusicProviderPreferenceDto, open_ride_database,
+            tests::RIDE_DATABASE_TEST_LOCK,
+        };
+        let _guard = RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = std::env::temp_dir().join(format!(
+            "cutout-music-provider-pref-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        {
+            let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+            assert_eq!(
+                database.music_selected_provider().unwrap(),
+                MobileMusicProviderDto::AppleMusic
+            );
+            assert_eq!(
+                database.resolve_music_selected_provider(None).unwrap(),
+                MobileMusicProviderPreferenceDto {
+                    provider: MobileMusicProviderDto::AppleMusic,
+                    clear_legacy_key: false,
+                }
+            );
+            assert_eq!(
+                database
+                    .resolve_music_selected_provider(Some("future_provider".to_owned()))
+                    .unwrap(),
+                MobileMusicProviderPreferenceDto {
+                    provider: MobileMusicProviderDto::AppleMusic,
+                    clear_legacy_key: true,
+                }
+            );
+            // Already initialized raw unknown key blocks a second legacy import.
+            assert_eq!(
+                database
+                    .resolve_music_selected_provider(Some("spotify".to_owned()))
+                    .unwrap(),
+                MobileMusicProviderPreferenceDto {
+                    provider: MobileMusicProviderDto::AppleMusic,
+                    clear_legacy_key: true,
+                }
+            );
+            assert_eq!(
+                database.inner.music_selected_provider().unwrap().as_deref(),
+                Some("future_provider")
+            );
+            assert_eq!(
+                database
+                    .save_music_selected_provider(MobileMusicProviderDto::SoundCloud)
+                    .unwrap(),
+                MobileMusicProviderDto::SoundCloud
+            );
+            assert_eq!(
+                database
+                    .resolve_music_selected_provider(Some("spotify".to_owned()))
+                    .unwrap(),
+                MobileMusicProviderPreferenceDto {
+                    provider: MobileMusicProviderDto::SoundCloud,
+                    clear_legacy_key: true,
+                }
+            );
+            // Oversized legacy key fails without signaling cleanup.
+            let oversized = "x".repeat(300);
+            assert!(
+                database
+                    .resolve_music_selected_provider(Some(oversized))
+                    .is_err()
+            );
+            database.shutdown().unwrap();
+        }
+        {
+            let reopened = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+            assert_eq!(
+                reopened.music_selected_provider().unwrap(),
+                MobileMusicProviderDto::SoundCloud
+            );
+            reopened.shutdown().unwrap();
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn database_owns_monitoring_enabled_and_spotify_opt_out_with_one_time_import() {
+        use crate::{
+            MobileMusicMonitoringPreferenceDto, MobileMusicSpotifyOptOutPreferenceDto,
+            open_ride_database, tests::RIDE_DATABASE_TEST_LOCK,
+        };
+        let _guard = RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = std::env::temp_dir().join(format!(
+            "cutout-music-monitoring-pref-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        {
+            let database = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+            assert!(!database.music_monitoring_enabled().unwrap());
+            assert_eq!(
+                database.resolve_music_monitoring_enabled(None).unwrap(),
+                MobileMusicMonitoringPreferenceDto {
+                    enabled: false,
+                    clear_legacy_key: false,
+                }
+            );
+            assert_eq!(
+                database
+                    .resolve_music_monitoring_enabled(Some(true))
+                    .unwrap(),
+                MobileMusicMonitoringPreferenceDto {
+                    enabled: true,
+                    clear_legacy_key: true,
+                }
+            );
+            assert_eq!(
+                database
+                    .resolve_music_monitoring_enabled(Some(false))
+                    .unwrap(),
+                MobileMusicMonitoringPreferenceDto {
+                    enabled: true,
+                    clear_legacy_key: true,
+                }
+            );
+            assert!(!database.save_music_monitoring_enabled(false).unwrap());
+
+            assert!(!database.spotify_monitoring_opt_out().unwrap());
+            assert_eq!(
+                database.resolve_spotify_monitoring_opt_out(None).unwrap(),
+                MobileMusicSpotifyOptOutPreferenceDto {
+                    opted_out: false,
+                    clear_legacy_key: false,
+                }
+            );
+            assert_eq!(
+                database
+                    .resolve_spotify_monitoring_opt_out(Some(true))
+                    .unwrap(),
+                MobileMusicSpotifyOptOutPreferenceDto {
+                    opted_out: true,
+                    clear_legacy_key: true,
+                }
+            );
+            assert_eq!(
+                database
+                    .resolve_spotify_monitoring_opt_out(Some(false))
+                    .unwrap(),
+                MobileMusicSpotifyOptOutPreferenceDto {
+                    opted_out: true,
+                    clear_legacy_key: true,
+                }
+            );
+            assert!(!database.save_spotify_monitoring_opt_out(false).unwrap());
+            database.shutdown().unwrap();
+        }
+        {
+            let reopened = open_ride_database(path.to_string_lossy().into_owned()).unwrap();
+            assert!(!reopened.music_monitoring_enabled().unwrap());
+            assert!(!reopened.spotify_monitoring_opt_out().unwrap());
+            reopened.shutdown().unwrap();
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn coordinator_state_owner_tracks_ride_sequence_policy_and_terminal_failures() {
+        use super::{MobileMusicCoordinatorStateOwner, MobileMusicPolicyTransition};
+        use crate::{MobileMusicHistoryPolicyDto as Policy, MobileMusicHistoryTerminalFailure};
+
+        let lifecycle = MobileMusicProviderLifecycle::new();
+        let owner = MobileMusicCoordinatorStateOwner::new();
+        let initial = owner.snapshot();
+        assert_eq!(initial.correlation_ride_id, None);
+        assert_eq!(initial.history_policy, Policy::Disabled);
+        assert_eq!(initial.last_recorded_sequence, None);
+        assert_eq!(initial.previous_ride_history_failure, None);
+
+        assert!(!owner.reconcile_correlation_ride(None, lifecycle.clone()));
+        assert!(owner.reconcile_correlation_ride(Some("ride-1".to_owned()), lifecycle.clone()));
+        owner.record_sequence(7);
+        assert_eq!(owner.snapshot().last_recorded_sequence, Some(7));
+        assert!(!owner.reconcile_correlation_ride(Some("ride-1".to_owned()), lifecycle.clone()));
+        assert_eq!(owner.snapshot().last_recorded_sequence, Some(7));
+
+        assert!(owner.reconcile_correlation_ride(Some("ride-2".to_owned()), lifecycle.clone()));
+        assert_eq!(
+            owner.snapshot().correlation_ride_id.as_deref(),
+            Some("ride-2")
+        );
+        assert_eq!(owner.snapshot().last_recorded_sequence, None);
+
+        owner.record_sequence(12);
+        owner.reset_provider_correlation(lifecycle.clone());
+        assert_eq!(owner.snapshot().correlation_ride_id, None);
+        assert_eq!(owner.snapshot().last_recorded_sequence, None);
+
+        let enable = owner.adopt_history_policy(Policy::OpaqueItem, lifecycle.clone());
+        assert_eq!(
+            enable,
+            MobileMusicPolicyTransition {
+                previous_policy: Policy::Disabled,
+                current_policy: Policy::OpaqueItem,
+                reset_observation_baselines: true,
+            }
+        );
+        let widen = owner.adopt_history_policy(Policy::HumanReadable, lifecycle.clone());
+        assert_eq!(
+            widen,
+            MobileMusicPolicyTransition {
+                previous_policy: Policy::OpaqueItem,
+                current_policy: Policy::HumanReadable,
+                reset_observation_baselines: false,
+            }
+        );
+        let disable = owner.adopt_history_policy(Policy::Disabled, lifecycle);
+        assert_eq!(
+            disable,
+            MobileMusicPolicyTransition {
+                previous_policy: Policy::HumanReadable,
+                current_policy: Policy::Disabled,
+                reset_observation_baselines: true,
+            }
+        );
+
+        let failure = MobileMusicHistoryTerminalFailure {
+            ride_id: "ride-2".to_owned(),
+            transitions: Vec::new(),
+        };
+        owner.record_previous_ride_history_failure(failure.clone());
+        assert_eq!(
+            owner.snapshot().previous_ride_history_failure,
+            Some(failure)
+        );
+        owner.clear_presentation_history_failures();
+        assert_eq!(owner.snapshot().previous_ride_history_failure, None);
     }
 }

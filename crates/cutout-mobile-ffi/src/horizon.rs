@@ -1234,23 +1234,22 @@ pub(crate) fn verified_attempt(link: &crate::MobileConnectionAttemptSnapshotDto)
 #[must_use]
 #[allow(
     clippy::needless_pass_by_value,
-    clippy::similar_names,
-    reason = "UniFFI exports own option records and parameter names are part of the Swift/Kotlin ABI"
+    reason = "UniFFI exports own option records"
 )]
 pub fn mobile_ride_link_projection(
-    stage: Option<crate::MobileLinkStageDto>,
+    link_stage: Option<crate::MobileLinkStageDto>,
     attempt: Option<crate::MobileConnectionAttemptSnapshotDto>,
     demo_lost: Option<bool>,
     has_readings: bool,
-    stale: bool,
+    telemetry_stale: bool,
 ) -> MobileRideLinkProjection {
     use crate::MobileLinkStageDto as Stage;
     use MobileHorizonConnectionStateDto as HorizonState;
     use MobileRideLinkProgress as Progress;
     let verified = attempt
         .as_ref()
-        .map_or(stage == Some(Stage::Live), verified_attempt);
-    let progress = match stage {
+        .map_or(link_stage == Some(Stage::Live), verified_attempt);
+    let progress = match link_stage {
         Some(Stage::Connecting | Stage::Retrying) => Progress::Connecting,
         Some(Stage::Discovering) => Progress::Discovering,
         Some(Stage::Identified | Stage::Subscribing | Stage::Live) => Progress::Identifying,
@@ -1268,11 +1267,13 @@ pub fn mobile_ride_link_projection(
         HorizonState::Demo { is_lost }
     } else if verified {
         if has_readings {
-            HorizonState::VerifiedTelemetry { is_stale: stale }
+            HorizonState::VerifiedTelemetry {
+                is_stale: telemetry_stale,
+            }
         } else {
             HorizonState::WaitingForData
         }
-    } else if stage == Some(Stage::Retrying) {
+    } else if link_stage == Some(Stage::Retrying) {
         HorizonState::Reconnecting
     } else if progress == Progress::Idle {
         HorizonState::Disconnected

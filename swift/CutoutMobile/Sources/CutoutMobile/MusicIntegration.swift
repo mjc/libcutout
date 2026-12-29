@@ -416,13 +416,46 @@ extension MobileMusicHistoryPolicyDto {
 /// Persists the provider selected for the compact music player.
 public struct MusicProviderSelectionStore {
     private static let key = "io.cutout.music.provider.selected"
-    private let defaults: UserDefaults
+    private let database: RideDatabaseHandle?
+    private let defaults: UserDefaults?
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    /// Creates a Rust-backed provider preference store and imports a legacy key once.
+    public init(database: RideDatabaseHandle, defaults: UserDefaults = .standard) {
+        self.database = database
+        self.defaults = nil
+        if let legacy = defaults.string(forKey: Self.key),
+            let resolved = try? database.resolveMusicSelectedProvider(legacyProvider: legacy),
+            resolved.clearLegacyKey
+        {
+            defaults.removeObject(forKey: Self.key)
+        }
+    }
+
+    /// Uses `RustPersistenceStore.shared` when available, otherwise fails closed to Apple Music.
+    public init() {
+        if let shared = RustPersistenceStore.shared {
+            self.init(database: shared, defaults: .standard)
+        } else {
+            database = nil
+            defaults = nil
+        }
+    }
+
+    /// Routes `.standard` through SQLite when available; keeps non-standard suites isolated for tests.
+    public init(defaults: UserDefaults) {
+        if defaults === UserDefaults.standard, let shared = RustPersistenceStore.shared {
+            self.init(database: shared, defaults: defaults)
+        } else {
+            database = nil
+            self.defaults = defaults
+        }
     }
 
     public var provider: MobileMusicProviderDto {
+        if let database {
+            return (try? database.musicSelectedProvider()) ?? .appleMusic
+        }
+        guard let defaults else { return .appleMusic }
         let decision = musicPreferencesFromStorage(
             provider: defaults.string(forKey: Self.key),
             historyPolicy: nil
@@ -434,7 +467,11 @@ public struct MusicProviderSelectionStore {
     }
 
     public func set(_ provider: MobileMusicProviderDto) {
-        defaults.set(provider.profile.storageKey, forKey: Self.key)
+        if let database {
+            _ = try? database.saveMusicSelectedProvider(provider: provider)
+            return
+        }
+        defaults?.set(provider.profile.storageKey, forKey: Self.key)
     }
 }
 
@@ -443,18 +480,55 @@ public struct MusicProviderSelectionStore {
 /// only the durable setup intent used to restore monitoring on the next launch.
 public struct MusicMonitoringPreferenceStore {
     private static let key = "io.cutout.music.monitoring.enabled"
-    private let defaults: UserDefaults
+    private let database: RideDatabaseHandle?
+    private let defaults: UserDefaults?
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+    /// Creates a Rust-backed monitoring preference store and imports a legacy value once.
+    public init(database: RideDatabaseHandle, defaults: UserDefaults = .standard) {
+        self.database = database
+        self.defaults = nil
+        if let legacy = defaults.object(forKey: Self.key) as? Bool,
+            let resolved = try? database.resolveMusicMonitoringEnabled(legacyEnabled: legacy),
+            resolved.clearLegacyKey
+        {
+            defaults.removeObject(forKey: Self.key)
+        }
+    }
+
+    /// Uses `RustPersistenceStore.shared` when available, otherwise fails closed to disabled.
+    public init() {
+        if let shared = RustPersistenceStore.shared {
+            self.init(database: shared, defaults: .standard)
+        } else {
+            database = nil
+            defaults = nil
+        }
+    }
+
+    /// Routes `.standard` through SQLite when available; keeps non-standard suites isolated for tests.
+    public init(defaults: UserDefaults) {
+        if defaults === UserDefaults.standard, let shared = RustPersistenceStore.shared {
+            self.init(database: shared, defaults: defaults)
+        } else {
+            database = nil
+            self.defaults = defaults
+        }
     }
 
     public var isEnabled: Bool {
-        musicMonitoringEnabledFromStorage(value: defaults.object(forKey: Self.key) as? Bool)
+        if let database {
+            return (try? database.musicMonitoringEnabled()) ?? false
+        }
+        guard let defaults else { return false }
+        return musicMonitoringEnabledFromStorage(value: defaults.object(forKey: Self.key) as? Bool)
     }
 
     public func setEnabled(_ enabled: Bool) {
-        defaults.set(enabled, forKey: Self.key)
+        if let database {
+            _ = try? database.saveMusicMonitoringEnabled(enabled: enabled)
+            return
+        }
+        defaults?.set(enabled, forKey: Self.key)
     }
 }
 
@@ -1287,10 +1361,16 @@ public final class MusicIntegrationCoordinator {
     private let observationBindingError: Error?
 
     private let correlationRideIDReader: (@MainActor () async -> String?)?
-    private var lastCorrelationRideID: String?
-    private var historyPolicy = MobileMusicHistoryPolicyDto.disabled
-    public private(set) var lastRecordedSequence: UInt64?
-    public private(set) var previousRideHistoryFailure: MobileMusicHistoryTerminalFailure?
+    private let coordinatorState = MobileMusicCoordinatorStateOwner()
+
+    public var lastRecordedSequence: UInt64? {
+        coordinatorState.snapshot().lastRecordedSequence
+    }
+
+    public var previousRideHistoryFailure: MobileMusicHistoryTerminalFailure? {
+        coordinatorState.snapshot().previousRideHistoryFailure
+    }
+
     public init(
         rideMapState: MobileRideMapState?,
         lifecycle: MobileMusicProviderLifecycle,
@@ -1311,7 +1391,7 @@ public final class MusicIntegrationCoordinator {
 
     /// Removes retained diagnostic metadata after explicit successful history deletion.
     public func clearPresentationHistoryFailures() {
-        previousRideHistoryFailure = nil
+        coordinatorState.clearPresentationHistoryFailures()
     }
 
     public func update(snapshot: MobileMusicSnapshotDto, artwork: MusicArtwork? = nil) {
@@ -1381,7 +1461,7 @@ public final class MusicIntegrationCoordinator {
         if let rideMapState {
             let failure = try await rideMapState.retireClosedMusicHistoryAsync(lifecycle: lifecycle, lease: lease)
             guard !Task.isCancelled, submission.isCurrent() else { return completion() }
-            if let failure { previousRideHistoryFailure = failure }
+            if let failure { coordinatorState.recordPreviousRideHistoryFailure(failure: failure) }
         }
         let rideID: String?
         if let correlationRideIDReader {
@@ -1429,7 +1509,7 @@ public final class MusicIntegrationCoordinator {
             case .full, .outOfOrder, .rideNotOpen:
                 break
             }
-            if let sequence = result.sequence { lastRecordedSequence = sequence }
+            if let sequence = result.sequence { coordinatorState.recordSequence(sequence: sequence) }
             return completion(result.outcome, transition, result.sequence, result.effectivePolicy)
         } catch {
             throw MusicIntegrationIngestError.history(error)
@@ -1521,11 +1601,11 @@ public final class MusicIntegrationCoordinator {
                 wallClockAtMs: transition.wallClockAtMs,
                 clockUncertaintyMs: transition.clockUncertaintyMs
             )
-            if let sequence = result.sequence { lastRecordedSequence = sequence }
+            if let sequence = result.sequence { coordinatorState.recordSequence(sequence: sequence) }
             _ = lifecycle.acknowledgeHistoryTransition(id: transition.id)
             return result.outcome
         } catch MobileRideMapError.noActiveRide {
-            if historyPolicy == .disabled {
+            if coordinatorState.snapshot().historyPolicy == .disabled {
                 _ = lifecycle.acknowledgeHistoryTransition(id: transition.id)
                 return .disabled
             }
@@ -1581,10 +1661,8 @@ public final class MusicIntegrationCoordinator {
     /// Drops provider-local observations before a deliberate provider switch.
     /// Selection itself must not synthesize a stop, disconnect, or item change.
     public func resetProviderCorrelation() {
-        lifecycle.resetObservationCorrelation()
-        lastCorrelationRideID = nil
+        coordinatorState.resetProviderCorrelation(lifecycle: lifecycle)
         nowPlaying = nil
-        lastRecordedSequence = nil
     }
 
     /// Adopts a policy restored by Rust without issuing a second persistence write.
@@ -1593,9 +1671,7 @@ public final class MusicIntegrationCoordinator {
     }
 
     private func adoptHistoryPolicy(_ policy: MobileMusicHistoryPolicyDto) {
-        let previousPolicy = historyPolicy
-        historyPolicy = policy
-        rebasePersistedState(from: previousPolicy, to: policy)
+        _ = coordinatorState.adoptHistoryPolicy(policy: policy, lifecycle: lifecycle)
     }
 
     public func record(
@@ -1643,33 +1719,7 @@ public final class MusicIntegrationCoordinator {
 
     private func resetCorrelationIfRideChanged() {
         let rideID = rideMapState?.currentSnapshot()?.rideID
-        guard rideID != lastCorrelationRideID else { return }
-        lastCorrelationRideID = rideID
-        lifecycle.resetObservationCorrelation()
-        lastRecordedSequence = nil
-    }
-
-    private func rebasePersistedState(
-        from previousPolicy: MobileMusicHistoryPolicyDto,
-        to policy: MobileMusicHistoryPolicyDto
-    ) {
-        switch (previousPolicy, policy) {
-        case (.disabled, .opaqueItem), (.disabled, .humanReadable):
-            // Enabling history should capture the current item on the next
-            // accepted observation, even if it was already playing.
-            lifecycle.resetObservationBaselines()
-        case (_, .disabled):
-            // Keep the current player as the baseline while history is off so
-            // a later re-enable can deliberately start a new association.
-            lifecycle.resetObservationBaselines()
-        case (.opaqueItem, .opaqueItem),
-            (.opaqueItem, .humanReadable),
-            (.humanReadable, .opaqueItem),
-            (.humanReadable, .humanReadable):
-            // Redaction and display-policy changes are not music transitions.
-            // Preserve the baseline so the next poll cannot duplicate one.
-            break
-        }
+        _ = coordinatorState.reconcileCorrelationRide(rideId: rideID, lifecycle: lifecycle)
     }
 
 }
