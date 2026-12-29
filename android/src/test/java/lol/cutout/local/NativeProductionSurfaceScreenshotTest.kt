@@ -114,6 +114,7 @@ class NativeProductionSurfaceScreenshotTest {
             )
             val onewheelSession = baseSession.copy(
                 connection = baseSession.connection.copy(
+                    generation = onewheelToken.generation,
                     token = onewheelToken,
                     readiness = uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto.VERIFIED,
                 ),
@@ -182,13 +183,13 @@ class NativeProductionSurfaceScreenshotTest {
                 ),
             )
             repeat(36) {
-                activity.render(baseReplay.copy(link = fixtureLink(onewheelSession), telemetry = stampTelemetry(cruise, nowTs())))
+                activity.render(baseReplay.copy(link = fixtureLink(onewheelSession, baseReplay.link), telemetry = stampTelemetry(cruise, nowTs())))
                 org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1))
             }
-            activity.render(baseReplay.copy(link = fixtureLink(onewheelSession), telemetry = stampTelemetry(riding, nowTs())))
+            activity.render(baseReplay.copy(link = fixtureLink(onewheelSession, baseReplay.link), telemetry = stampTelemetry(riding, nowTs())))
             val root = activity.window.decorView
             fun metric(name: String) = checkNotNull(root.findViewWithTag<android.widget.TextView>("ride.horizon.metric.$name")).text.toString()
-            check(metric("efficiency") == "18.4")
+            check(metric("efficiency") == "18.4") { "Expected 18.4, rendered ${metric("efficiency")}" }
             check(metric("range") == "14" && metric("range.unit") == "mi")
             NativeSurfaceCapture.save(activity.window.decorView, "app-ride-onewheel", widthDp = 390, heightDp = 814)
             val face = descendants(root).filterIsInstance<RideDashboardView>().single { it.isShown }
@@ -207,7 +208,7 @@ class NativeProductionSurfaceScreenshotTest {
             val chargeTs = nowTs()
             activity.render(
                 baseReplay.copy(
-                    link = fixtureLink(onewheelSession),
+                    link = fixtureLink(onewheelSession, baseReplay.link),
                     telemetry = stampTelemetry(
                         baseTelemetry.copy(
                             speed = uniffi.cutout_mobile_ffi.SpeedReading(
@@ -276,6 +277,7 @@ class NativeProductionSurfaceScreenshotTest {
             val telemetry = checkNotNull(replay.telemetry)
             val eucSession = session.copy(
                 connection = session.connection.copy(
+                    generation = 3UL,
                     token = uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto(
                         platformIdentifier = "ui-replay",
                         generation = 3UL,
@@ -286,7 +288,7 @@ class NativeProductionSurfaceScreenshotTest {
             val pushTs = nowTs()
             activity.render(
                 replay.copy(
-                    link = fixtureLink(eucSession),
+                    link = fixtureLink(eucSession, replay.link),
                     telemetry = stampTelemetry(
                         telemetry.copy(
                             pwm = uniffi.cutout_mobile_ffi.DutyCycle(740),
@@ -300,7 +302,7 @@ class NativeProductionSurfaceScreenshotTest {
             val alarmTs = nowTs()
             activity.render(
                 replay.copy(
-                    link = fixtureLink(eucSession),
+                    link = fixtureLink(eucSession, replay.link),
                     telemetry = stampTelemetry(
                         telemetry.copy(
                             pwm = uniffi.cutout_mobile_ffi.DutyCycle(890),
@@ -318,7 +320,7 @@ class NativeProductionSurfaceScreenshotTest {
             )
             activity.render(
                 replay.copy(
-                    link = fixtureLink(eucSession),
+                    link = fixtureLink(eucSession, replay.link),
                     telemetry = stampTelemetry(
                         telemetry.copy(
                             pwm = uniffi.cutout_mobile_ffi.DutyCycle(890),
