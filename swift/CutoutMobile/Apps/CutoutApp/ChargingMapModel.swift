@@ -37,16 +37,13 @@ func withChargingDatabase<Result: Sendable>(
     } catch let error as CancellationError {
         throw error
     } catch {
-        throw MobileChargingError.Unavailable
+        throw mobileChargingFallbackError(stage: .open)
     }
 }
 
 @MainActor
 @Observable
 final class ChargingMapModel {
-    private static let pageSize: UInt32 = 100
-    private static let resultLimit = 500
-
     private let queryPage: ChargingMapPageQuery
     private let readSpot: ChargingMapSpotQuery
     private let nearbySpots: ChargingMapNearbyQuery
@@ -55,50 +52,39 @@ final class ChargingMapModel {
     private let queryBlockedOperations: ChargingBlockedOperationsQuery
     private let resolveOperation: ChargingOperationResolution
     private let communitySync: ChargingCommunitySync?
-    private let reconciliation = MobileChargingReconciliation()
-    private let discovery: MobileChargingDiscovery
-    private var bounds: MobileGeoBoundsDto?
-    private var cursor: MobileMapPointCursorDto?
-    private var generation: UInt64 = 0
-    private var selectionSequence: UInt64 = 0
+    private let owner: MobileChargingMapOwner
     private var loadingTask: Task<Void, Never>?
     private var discoveryTask: Task<Void, Never>?
     private var communitySyncTask: Task<Void, Never>?
-    private var communitySyncGeneration: UInt64 = 0
-    private var communitySyncNeedsAnotherRun = false
-    private var communitySyncRetryRequested = false
-    private var discoveryGeneration: UInt64 = 0
+    private var snapshot: MobileChargingMapSnapshotDto
 
-    private(set) var spots = [MobileChargingSpotDto]()
-    private(set) var selectedSpot: MobileChargingSpotDto?
-    private(set) var filter: MobileChargingFilterDto
-    private(set) var queryID = 0
-    private(set) var isLoading = false
-    private(set) var hasMore = false
-    private(set) var limitReached = false
-    private(set) var error: MobileChargingError?
-    private(set) var pendingVoteIDs = Set<String>()
-    private(set) var pendingWithdrawalIDs = Set<String>()
-    private(set) var voteError: MobileChargingError?
-    private(set) var userLocation: MobileMapCoordinateDto?
-    private(set) var discoveryTarget: MobileMapCoordinateDto?
-    private(set) var blockedChargingOperations = [MobileChargingSyncConflictDto]()
-    private(set) var blockedOperationsError: MobileChargingError?
+    var spots: [MobileChargingSpotDto] { snapshot.spots }
+    var selectedSpot: MobileChargingSpotDto? { snapshot.selected }
+    var filter: MobileChargingFilterDto { snapshot.filter }
+    var queryID: Int { Int(truncatingIfNeeded: snapshot.queryId) }
+    var isLoading: Bool { snapshot.isLoading }
+    var hasMore: Bool { snapshot.hasMore }
+    var limitReached: Bool { snapshot.limitReached }
+    var error: MobileChargingError? { snapshot.error.map(Self.chargingError) }
+    var pendingVoteIDs: Set<String> { Set(snapshot.pendingVoteIds) }
+    var pendingWithdrawalIDs: Set<String> { Set(snapshot.pendingWithdrawalIds) }
+    var voteError: MobileChargingError? { snapshot.voteError.map(Self.chargingError) }
+    var userLocation: MobileMapCoordinateDto? { snapshot.userLocation }
+    var discoveryTarget: MobileMapCoordinateDto? { snapshot.discoveryTarget }
+    var blockedChargingOperations: [MobileChargingSyncConflictDto] { snapshot.blockedOperations }
+    var blockedOperationsError: MobileChargingError? {
+        snapshot.blockedOperationsError.map(Self.chargingError)
+    }
 
     var communitySyncStatus: ChargingCommunitySyncStatus {
-        let status = communitySync?.status ?? .notStarted
-        switch status {
-        case .syncing, .offline, .authenticationRequired, .throttled, .storageUnavailable,
-            .registrationUncertain, .deletionPending, .deleted:
-            return status
-        case .notStarted, .synced, .pending, .conflict, .rejected:
-            guard blockedOperationsError == nil, !blockedChargingOperations.isEmpty else {
-                return status
-            }
-            return blockedChargingOperations.contains(where: { $0.reason == .conflict })
-                ? .conflict
-                : .rejected
-        }
+        let reported = communitySync?.status ?? .notStarted
+        return Self.communitySyncStatus(
+            from: mobileChargingEffectiveSyncStatus(
+                reported: Self.displaySyncStatus(reported),
+                blockedOperationsError: snapshot.blockedOperationsError,
+                blockedReasons: snapshot.blockedOperations.map(\.reason)
+            )
+        )
     }
     var communitySyncPendingCount: UInt32 { communitySync?.pendingCount ?? 0 }
     var communitySyncDownloaded: UInt32 { communitySync?.downloaded ?? 0 }
@@ -112,15 +98,18 @@ final class ChargingMapModel {
         readSpot: @escaping ChargingMapSpotQuery,
         nearbySpots: @escaping ChargingMapNearbyQuery = { _, _, _, _ in [] },
         writeVote: @escaping ChargingMapVoteWrite,
-        writeWithdrawal: @escaping ChargingMapWithdrawal = { _, _ in throw MobileChargingError.Unavailable },
+        writeWithdrawal: @escaping ChargingMapWithdrawal = { _, _ in
+            throw mobileChargingFallbackError(stage: .open)
+        },
         queryBlockedOperations: @escaping ChargingBlockedOperationsQuery = { [] },
         resolveOperation: @escaping ChargingOperationResolution = { _, _, _ in
-            throw MobileChargingError.Unavailable
+            throw mobileChargingFallbackError(stage: .open)
         },
         communitySync: ChargingCommunitySync? = nil
     ) {
-        self.filter = filter
-        self.discovery = MobileChargingDiscovery(filter: filter)
+        let owner = MobileChargingMapOwner(filter: filter)
+        self.owner = owner
+        self.snapshot = owner.snapshot()
         self.queryPage = queryPage
         self.readSpot = readSpot
         self.nearbySpots = nearbySpots
@@ -189,12 +178,10 @@ final class ChargingMapModel {
     }
 
     func communityAccountDeletionCompleted() {
-        communitySyncGeneration &+= 1
+        owner.cancelCommunitySync(clearQueued: true)
         communitySync?.cancel()
         communitySyncTask?.cancel()
         communitySyncTask = nil
-        communitySyncNeedsAnotherRun = false
-        communitySyncRetryRequested = false
         Task { [weak self] in
             guard let self else { return }
             await refreshLocalCacheAfterSync()
@@ -211,21 +198,29 @@ final class ChargingMapModel {
     }
 
     func applicationDidEnterBackground() {
-        communitySyncGeneration &+= 1
+        owner.cancelCommunitySync(clearQueued: false)
         communitySync?.cancel()
         communitySyncTask?.cancel()
         communitySyncTask = nil
     }
 
     func loadBlockedOperations() async {
+        guard let generation = owner.beginBlockedOperationsLoad() else { return }
+        syncSnapshot()
         do {
-            blockedChargingOperations = try await queryBlockedOperations()
-            blockedOperationsError = nil
+            let operations = try await queryBlockedOperations()
+            _ = owner.completeBlockedOperationsLoad(generation: generation, operations: operations)
         } catch let error as MobileChargingError {
-            blockedOperationsError = error
+            _ = owner.failBlockedOperationsLoad(
+                generation: generation, error: mobileChargingErrorKind(error: error)
+            )
         } catch {
-            blockedOperationsError = .StorageFailure
+            _ = owner.failBlockedOperationsLoad(
+                generation: generation,
+                error: mobileChargingErrorKind(error: mobileChargingFallbackError(stage: .operation))
+            )
         }
+        syncSnapshot()
     }
 
     func resolveChargingOperation(
@@ -239,31 +234,25 @@ final class ChargingMapModel {
     }
 
     private func refreshAfterResolution(id: String) async {
-        if bounds != nil {
+        if snapshot.bounds != nil {
             await fetchPage(append: false)
         } else {
-            advanceQuery()
+            loadingTask?.cancel()
+            loadingTask = nil
+            owner.advanceQuery()
+            syncSnapshot()
         }
-        let requestGeneration = generation
-        let requestTicket = reconciliation.beginObservation()
-
-        let requestSelection = selectionSequence
+        guard let request = owner.beginSpotRead(id: id) else { return }
         do {
-            let updated = try await readSpot(id)
-            guard generation == requestGeneration else { return }
-            guard let updated else {
-                spots.removeAll { $0.id == id }
-                if selectedSpot?.id == id { deselect() }
-                return
-            }
-            guard
-                let updated = reconciliation.reconcileResolution(
-                    requestTicket: requestTicket, spot: updated
-                )
-            else { return }
-            updatePageMembership(with: updated)
-            if selectionSequence == requestSelection, selectedSpot?.id == id {
-                selectedSpot = updated
+            let updated = try await readSpot(request.id)
+            if owner.completeResolutionRead(
+                queryGeneration: request.queryGeneration,
+                selectionGeneration: request.selectionGeneration,
+                requestTicket: request.requestTicket,
+                id: request.id,
+                spot: updated
+            ) {
+                syncSnapshot()
             }
         } catch {
             // Keep the durable decision even when its local presentation read fails.
@@ -272,123 +261,96 @@ final class ChargingMapModel {
 
     private func requestCommunitySync(explicitRetry: Bool) {
         guard let communitySync else { return }
-        if communitySyncTask != nil {
-            communitySyncNeedsAnotherRun = true
-            communitySyncRetryRequested = communitySyncRetryRequested || explicitRetry
-            return
-        }
-        communitySyncGeneration &+= 1
-        let requestGeneration = communitySyncGeneration
+        let plan = owner.requestCommunitySync(explicitRetry: explicitRetry)
+        guard plan.runNow else { return }
+        let requestGeneration = plan.generation
+        var retry = plan.explicitRetry
         communitySyncTask = Task { [weak self] in
             guard let self else { return }
-            var retry = explicitRetry || communitySyncRetryRequested
-            communitySyncRetryRequested = false
-            repeat {
+            while true {
                 let result = await communitySync.run(explicitRetry: retry)
-                guard communitySyncGeneration == requestGeneration, !Task.isCancelled else { return }
-                if result == .synced || result == .pending || result == .conflict
-                    || result == .rejected || result == .deletionPending || result == .deleted
-                    || communitySyncDownloaded > 0
-                {
+                guard !Task.isCancelled else { return }
+                let step = owner.finishCommunitySyncRound(
+                    generation: requestGeneration,
+                    result: Self.displaySyncStatus(result),
+                    downloadedCount: communitySyncDownloaded
+                )
+                guard step.shouldLoadBlocked || step.shouldRefreshCache else { return }
+                if step.shouldRefreshCache {
                     await refreshLocalCacheAfterSync()
-                    guard communitySyncGeneration == requestGeneration, !Task.isCancelled else {
-                        return
-                    }
+                    guard !Task.isCancelled else { return }
                 }
-                await loadBlockedOperations()
-                guard communitySyncGeneration == requestGeneration, !Task.isCancelled else {
-                    return
+                if step.shouldLoadBlocked {
+                    await loadBlockedOperations()
+                    guard !Task.isCancelled else { return }
                 }
-                retry = communitySyncRetryRequested
-                communitySyncRetryRequested = false
-                let shouldRunAgain = communitySyncNeedsAnotherRun
-                communitySyncNeedsAnotherRun = false
-                if !shouldRunAgain { break }
-            } while true
-            if communitySyncGeneration == requestGeneration {
-                communitySyncTask = nil
+                guard let nextRetry = owner.nextCommunitySyncRound(generation: requestGeneration) else {
+                    break
+                }
+                retry = nextRetry
             }
+            communitySyncTask = nil
         }
     }
 
     private func refreshLocalCacheAfterSync() async {
-        if bounds != nil { await fetchPage(append: false) }
+        if snapshot.bounds != nil { await fetchPage(append: false) }
         await refreshSelectedSpotAfterSync()
         rearmEmptyInitialDiscoveryAfterCacheUpdate()
     }
 
     private func refreshSelectedSpotAfterSync() async {
-        guard let selected = selectedSpot else { return }
-        let id = selected.id
-        let requestGeneration = generation
-        let requestTicket = reconciliation.beginObservation()
-        let requestSelection = selectionSequence
+        guard let request = owner.beginSyncSelectedRead() else { return }
         do {
-            let updated = try await readSpot(id)
-            guard generation == requestGeneration,
-                selectionSequence == requestSelection,
-                selectedSpot?.id == id,
-                !Task.isCancelled
-            else { return }
-            guard let updated,
-                let updated = reconciliation.reconcileReadback(
-                    requestTicket: requestTicket, spot: updated
-                )
-            else {
-                deselect()
-                return
+            let updated = try await readSpot(request.id)
+            guard !Task.isCancelled else { return }
+            if owner.completeSyncSelectedRead(
+                queryGeneration: request.queryGeneration,
+                selectionGeneration: request.selectionGeneration,
+                requestTicket: request.requestTicket,
+                id: request.id,
+                spot: updated
+            ) {
+                syncSnapshot()
             }
-            selectedSpot = updated
-            updatePageMembership(with: updated)
         } catch {
             // Keep the current detail visible when the local read cannot complete.
         }
     }
 
     private func rearmEmptyInitialDiscoveryAfterCacheUpdate() {
-        guard
-            let request = discovery.communityCacheUpdated(
-                downloadedCount: communitySyncDownloaded, hasLocalResults: !spots.isEmpty
-            )
+        guard let ticket = owner.rearmEmptyInitialDiscovery(downloadedCount: communitySyncDownloaded)
         else { return }
-        beginInitialDiscovery(request)
+        beginInitialDiscovery(ticket)
     }
 
     func setViewport(_ bounds: MobileGeoBoundsDto) {
-        guard self.bounds != bounds else { return }
-        self.bounds = bounds
-        advanceQuery()
+        guard owner.setViewport(bounds: bounds) else { return }
+        loadingTask?.cancel()
+        loadingTask = nil
+        syncSnapshot()
     }
 
     func setFilter(_ filter: MobileChargingFilterDto) {
-        guard self.filter != filter else { return }
-        self.filter = filter
-        discovery.setFilter(filter: filter)
-        discoveryTarget = nil
-        discoveryGeneration &+= 1
+        guard owner.setFilter(filter: filter) else { return }
+        loadingTask?.cancel()
+        loadingTask = nil
         discoveryTask?.cancel()
         discoveryTask = nil
-        spots = []
-        selectedSpot = nil
-        cursor = nil
-        hasMore = false
-        limitReached = false
-        advanceQuery()
+        syncSnapshot()
     }
 
     func setUserLocation(_ coordinate: MobileMapCoordinateDto) {
-        userLocation = coordinate
-        if let request = discovery.locationAvailable(location: coordinate) {
-            beginInitialDiscovery(request)
-        }
+        let ticket = owner.setUserLocation(location: coordinate)
+        syncSnapshot()
+        if let ticket { beginInitialDiscovery(ticket) }
     }
 
     func cancelAutomaticDiscovery() {
-        discovery.userOverride()
-        discoveryTarget = nil
-        discoveryGeneration &+= 1
+        owner.cancelAutomaticDiscovery()
         discoveryTask?.cancel()
         discoveryTask = nil
+        syncSnapshot()
     }
 
     func load() async {
@@ -396,14 +358,13 @@ final class ChargingMapModel {
     }
 
     func loadMore() async {
-        guard hasMore, !isLoading, !limitReached else { return }
         await fetchPage(append: true)
     }
 
     /// Refreshes a spot after its durable save receipt has already been received.
     /// This method performs reads only; it never retries the save operation.
     func refreshSavedSpot(id: String) async {
-        if bounds != nil {
+        if snapshot.bounds != nil {
             while true {
                 let viewportQueryID = queryID
                 await load()
@@ -413,161 +374,173 @@ final class ChargingMapModel {
             }
         }
 
-        let requestGeneration = generation
-        let requestTicket = reconciliation.beginObservation()
+        guard let request = owner.beginSpotRead(id: id) else { return }
         do {
-            guard let updated = try await readSpot(id) else {
-                guard generation == requestGeneration else { return }
-                error = .NotFound
-                return
-            }
-            guard generation == requestGeneration else { return }
+            let updated = try await readSpot(request.id)
             guard !Task.isCancelled else { return }
-
-            guard
-                let updated = reconciliation.reconcileReadback(
-                    requestTicket: requestTicket, spot: updated
-                )
-            else { return }
-            updatePageMembership(with: updated)
-            selectedSpot = updated
-            error = nil
+            _ = owner.completeSavedSpotRead(
+                queryGeneration: request.queryGeneration,
+                requestTicket: request.requestTicket,
+                id: request.id,
+                spot: updated
+            )
+            syncSnapshot()
         } catch let error as MobileChargingError {
-            guard generation == requestGeneration,
-                !Task.isCancelled
-            else { return }
-            self.error = error
+            guard !Task.isCancelled else { return }
+            _ = owner.failSavedSpotRead(
+                queryGeneration: request.queryGeneration,
+                error: mobileChargingErrorKind(error: error)
+            )
+            syncSnapshot()
         } catch is CancellationError {
             return
         } catch {
-            guard generation == requestGeneration,
-                !Task.isCancelled
-            else { return }
-            self.error = .StorageFailure
+            guard !Task.isCancelled else { return }
+            _ = owner.failSavedSpotRead(
+                queryGeneration: request.queryGeneration,
+                error: mobileChargingErrorKind(error: mobileChargingFallbackError(stage: .operation))
+            )
+            syncSnapshot()
         }
     }
 
     func consumeDiscoveryTarget() -> MobileMapCoordinateDto? {
-        let target = discoveryTarget
-        discoveryTarget = nil
+        let target = owner.consumeDiscoveryTarget()
+        syncSnapshot()
         return target
     }
 
     func withdraw(_ spot: MobileChargingSpotDto) async -> Bool {
-        guard spot.owned, !pendingWithdrawalIDs.contains(spot.id), !pendingVoteIDs.contains(spot.id),
-            !reconciliation.isWithdrawn(id: spot.id)
-        else { return false }
-        pendingWithdrawalIDs.insert(spot.id)
-        error = nil
-        defer { pendingWithdrawalIDs.remove(spot.id) }
+        guard case .start(let request) = owner.beginWithdrawal(spot: spot) else {
+            syncSnapshot()
+            return false
+        }
+        syncSnapshot()
         do {
-            try await writeWithdrawal(spot.id, spot.localRevision)
-            reconciliation.recordWithdrawal(id: spot.id, revision: spot.localRevision)
-            spots.removeAll { $0.id == spot.id }
-            if selectedSpot?.id == spot.id { deselect() }
-            communitySyncRequested()
-            return true
+            try await writeWithdrawal(request.id, request.expectedRevision)
+            let accepted = owner.completeWithdrawal(
+                id: request.id, revision: request.expectedRevision, error: nil
+            )
+            syncSnapshot()
+            if accepted { communitySyncRequested() }
+            return accepted
         } catch let error as MobileChargingError {
-            self.error = error
+            _ = owner.completeWithdrawal(
+                id: request.id,
+                revision: request.expectedRevision,
+                error: mobileChargingErrorKind(error: error)
+            )
+            syncSnapshot()
         } catch {
-            self.error = .StorageFailure
+            _ = owner.completeWithdrawal(
+                id: request.id,
+                revision: request.expectedRevision,
+                error: mobileChargingErrorKind(error: mobileChargingFallbackError(stage: .operation))
+            )
+            syncSnapshot()
         }
         return false
     }
 
     func select(_ spot: MobileChargingSpotDto) {
-        selectionSequence &+= 1
-        selectedSpot = spot
-        voteError = nil
+        _ = owner.selectSpot(spot: spot)
+        syncSnapshot()
     }
 
     func select(id: String?) {
-        guard let id else {
-            deselect()
-            return
-        }
-        if let spot = spots.first(where: { $0.id == id }) { select(spot) }
+        _ = owner.selectCachedId(id: id)
+        syncSnapshot()
     }
 
     func deselect() {
-        selectionSequence &+= 1
-        selectedSpot = nil
-        voteError = nil
+        owner.deselect()
+        syncSnapshot()
     }
 
     func vote(_ selection: MobileChargingVoteDto, forSpotID: String? = nil) async {
-        guard let selected = selectedSpot, !pendingVoteIDs.contains(selected.id),
-            !pendingWithdrawalIDs.contains(selected.id),
-            !reconciliation.isWithdrawn(id: selected.id)
+        guard
+            case .start(let request) = owner.beginSelectedVote(
+                selection: selection, forSpotId: forSpotID
+            )
         else { return }
-        guard forSpotID == nil || forSpotID == selected.id else { return }
-        let id = selected.id
-        let chosen = mobileChargingVoteSelection(current: selected.vote, selected: selection)
-        pendingVoteIDs.insert(id)
-        voteError = nil
+        syncSnapshot()
         let task = Task { [readSpot, writeVote] in
             do {
-                try await writeVote(id, selected.localRevision, chosen)
+                try await writeVote(request.id, request.expectedRevision, request.vote)
                 self.communitySyncRequested()
-                let requestTicket = self.reconciliation.beginObservation()
-                let updated = try await readSpot(id)
-                self.finishVote(
-                    id: id, updated: updated, error: nil, requestTicket: requestTicket
+                let requestTicket = self.owner.beginObservation()
+                let updated = try await readSpot(request.id)
+                _ = self.owner.completeVote(
+                    id: request.id,
+                    requestTicket: requestTicket,
+                    updated: updated,
+                    error: nil
                 )
             } catch let error as MobileChargingError {
-                self.finishVote(id: id, updated: nil, error: error, requestTicket: nil)
+                _ = self.owner.completeVote(
+                    id: request.id,
+                    requestTicket: nil,
+                    updated: nil,
+                    error: mobileChargingErrorKind(error: error)
+                )
             } catch is CancellationError {
-                self.finishVote(id: id, updated: nil, error: nil, requestTicket: nil)
+                _ = self.owner.completeVote(
+                    id: request.id,
+                    requestTicket: nil,
+                    updated: nil,
+                    error: nil
+                )
             } catch {
-                self.finishVote(
-                    id: id, updated: nil, error: .StorageFailure, requestTicket: nil
+                _ = self.owner.completeVote(
+                    id: request.id,
+                    requestTicket: nil,
+                    updated: nil,
+                    error: mobileChargingErrorKind(error: mobileChargingFallbackError(stage: .operation))
                 )
             }
+            self.syncSnapshot()
         }
         await task.value
     }
 
-    private func advanceQuery() {
-        queryID &+= 1
-        generation &+= 1
-        loadingTask?.cancel()
-        loadingTask = nil
-        cursor = nil
-        hasMore = false
-        limitReached = false
-        error = nil
-        isLoading = false
-    }
-
     private func fetchPage(append: Bool) async {
-        guard let bounds else { return }
-        if !append {
-            generation &+= 1
-            loadingTask?.cancel()
-            cursor = nil
-        }
-        let requestGeneration = generation
-        let requestCursor = append ? cursor : nil
-        let requestFilter = filter
-        let requestBounds = bounds
-        let requestTicket = reconciliation.beginObservation()
+        if !append { loadingTask?.cancel() }
+        guard let request = owner.beginPageLoad(append: append) else { return }
+        syncSnapshot()
         let task = Task { [queryPage] in
             do {
-                let page = try await queryPage(requestBounds, requestFilter, requestCursor, Self.pageSize)
-                self.apply(
-                    page, append: append, generation: requestGeneration,
-                    requestTicket: requestTicket
+                let page = try await queryPage(
+                    request.bounds, request.filter, request.cursor, request.limit
                 )
+                if Task.isCancelled {
+                    self.cancelled(generation: request.generation)
+                    return
+                }
+                let result = self.owner.completePageLoad(
+                    generation: request.generation,
+                    requestTicket: request.requestTicket,
+                    append: request.append,
+                    page: page
+                )
+                guard result.applied else { return }
+                self.loadingTask = nil
+                self.syncSnapshot()
+                if let discovery = result.discovery {
+                    self.beginInitialDiscovery(discovery)
+                }
             } catch let error as MobileChargingError {
-                self.fail(error, append: append, generation: requestGeneration)
+                self.fail(error, append: request.append, generation: request.generation)
             } catch is CancellationError {
-                self.cancelled(generation: requestGeneration)
+                self.cancelled(generation: request.generation)
             } catch {
-                self.fail(.StorageFailure, append: append, generation: requestGeneration)
+                self.fail(
+                    mobileChargingFallbackError(stage: .operation),
+                    append: request.append,
+                    generation: request.generation
+                )
             }
         }
         loadingTask = task
-        isLoading = true
         await withTaskCancellationHandler {
             await task.value
         } onCancel: {
@@ -575,127 +548,139 @@ final class ChargingMapModel {
         }
     }
 
-    private func apply(
-        _ page: MobileChargingPageDto,
-        append: Bool,
-        generation: UInt64,
-        requestTicket: UInt64
-    ) {
-        guard self.generation == generation else { return }
-        if Task.isCancelled {
-            cancelled(generation: generation)
-            return
-        }
-        let merged = Array(
-            reconciliation.reconcilePage(
-                requestTicket: requestTicket, append: append, currentPage: spots,
-                selectedSpotId: selectedSpot?.id,
-                incoming: page.spots
-            ).prefix(Self.resultLimit))
-        spots = merged
-        cursor = page.nextCursor
-        hasMore = page.nextCursor != nil && spots.count < Self.resultLimit
-        limitReached = page.nextCursor != nil && spots.count >= Self.resultLimit
-        if let id = selectedSpot?.id {
-            selectedSpot = spots.first(where: { $0.id == id }) ?? selectedSpot
-        }
-        error = nil
-        isLoading = false
-        loadingTask = nil
-        if !append, let request = discovery.viewportLoaded(hasLocalResults: !merged.isEmpty) {
-            beginInitialDiscovery(request)
-        }
-    }
-
-    private func beginInitialDiscovery(_ request: MobileChargingDiscoveryRequestDto) {
-        discoveryGeneration &+= 1
-        let requestGeneration = discoveryGeneration
+    private func beginInitialDiscovery(_ ticket: MobileChargingDiscoveryTicketDto) {
+        let request = ticket.request
         let task = Task { [nearbySpots] in
             do {
                 let matches = try await nearbySpots(
                     request.bounds, request.origin, request.filter, request.limit
                 )
-                self.finishInitialDiscovery(matches.first, generation: requestGeneration)
+                if Task.isCancelled {
+                    self.cancelInitialDiscovery(generation: ticket.generation)
+                    return
+                }
+                if self.owner.completeDiscovery(
+                    generation: ticket.generation, nearest: matches.first?.input?.coordinate
+                ) {
+                    self.discoveryTask = nil
+                    self.syncSnapshot()
+                }
             } catch let error as MobileChargingError {
-                self.failInitialDiscovery(error, generation: requestGeneration)
+                self.failInitialDiscovery(error, generation: ticket.generation)
             } catch is CancellationError {
-                self.cancelInitialDiscovery(generation: requestGeneration)
+                self.cancelInitialDiscovery(generation: ticket.generation)
             } catch {
-                self.failInitialDiscovery(.StorageFailure, generation: requestGeneration)
+                self.failInitialDiscovery(
+                    mobileChargingFallbackError(stage: .operation), generation: ticket.generation
+                )
             }
         }
         discoveryTask = task
     }
 
-    private func finishInitialDiscovery(_ nearest: MobileChargingSpotDto?, generation: UInt64) {
-        guard discoveryGeneration == generation else { return }
-        if Task.isCancelled {
-            cancelInitialDiscovery(generation: generation)
-            return
-        }
-        let coordinate = nearest?.input?.coordinate
-        let target = discovery.searchCompleted(nearest: coordinate)
-        discoveryTask = nil
-        discoveryTarget = target
-    }
-
     private func failInitialDiscovery(_ error: MobileChargingError, generation: UInt64) {
-        guard discoveryGeneration == generation else { return }
         if Task.isCancelled {
             cancelInitialDiscovery(generation: generation)
             return
         }
-        discovery.searchFailed()
-        discoveryTask = nil
-        self.error = error
+        if owner.failDiscovery(
+            generation: generation, error: mobileChargingErrorKind(error: error)
+        ) {
+            discoveryTask = nil
+            syncSnapshot()
+        }
     }
 
     private func cancelInitialDiscovery(generation: UInt64) {
-        guard discoveryGeneration == generation else { return }
-        discovery.searchCancelled()
-        discoveryTask = nil
-        discoveryTarget = nil
+        if owner.cancelDiscovery(generation: generation) {
+            discoveryTask = nil
+            syncSnapshot()
+        }
     }
 
     private func fail(_ error: MobileChargingError, append: Bool, generation: UInt64) {
-        guard self.generation == generation else { return }
         if Task.isCancelled {
             cancelled(generation: generation)
             return
         }
-        self.error = error
-        isLoading = false
-        loadingTask = nil
-        if !append { hasMore = false }
+        if owner.failPageLoad(
+            generation: generation, append: append, error: mobileChargingErrorKind(error: error)
+        ) {
+            loadingTask = nil
+            syncSnapshot()
+        }
     }
 
     private func cancelled(generation: UInt64) {
-        guard self.generation == generation else { return }
-        isLoading = false
-        loadingTask = nil
+        if owner.cancelPageLoad(generation: generation) {
+            loadingTask = nil
+            syncSnapshot()
+        }
     }
 
-    private func finishVote(
-        id: String, updated: MobileChargingSpotDto?, error: MobileChargingError?,
-        requestTicket: UInt64?
-    ) {
-        pendingVoteIDs.remove(id)
-        if let error, selectedSpot?.id == id { voteError = error }
-        guard let updated, let requestTicket, updated.id == id,
-            let updated = reconciliation.reconcileReadback(
-                requestTicket: requestTicket, spot: updated
-            )
-        else { return }
-        updatePageMembership(with: updated)
-        if selectedSpot?.id == id { selectedSpot = updated }
+    private func syncSnapshot() {
+        snapshot = owner.snapshot()
     }
 
-    private func updatePageMembership(with spot: MobileChargingSpotDto) {
-        switch spot.status {
-        case .hidden, .withdrawn, .removed:
-            spots.removeAll { $0.id == spot.id }
-        case .queued, .published:
-            if let index = spots.firstIndex(where: { $0.id == spot.id }) { spots[index] = spot }
+    private static func chargingError(_ kind: MobileChargingErrorKindDto) -> MobileChargingError {
+        switch kind {
+        case .invalidPin: .InvalidPin
+        case .accessNoteBlank: .AccessNoteBlank
+        case .accessNoteTooLong: .AccessNoteTooLong
+        case .accessNoteControlCharacter: .AccessNoteControlCharacter
+        case .invalidMetadata: .InvalidMetadata
+        case .invalidIdentifier: .InvalidIdentifier
+        case .invalidLimit: .InvalidLimit
+        case .conflict: .Conflict
+        case .notOwned: .NotOwned
+        case .notFound: .NotFound
+        case .outboxFull: .OutboxFull
+        case .unavailable: .Unavailable
+        case .storageFailure: .StorageFailure
+        case .unauthorized: .Unauthorized
+        case .rejected: .Rejected
+        case .throttled: .Throttled
+        case .network: .Network
+        }
+    }
+
+    private static func displaySyncStatus(
+        _ status: ChargingCommunitySyncStatus
+    ) -> MobileChargingCommunitySyncStatusDto {
+        switch status {
+        case .notStarted: .notStarted
+        case .syncing: .syncing
+        case .synced: .synced
+        case .pending: .pending
+        case .conflict: .conflict
+        case .rejected: .rejected
+        case .offline: .offline
+        case .authenticationRequired: .authenticationRequired
+        case .throttled: .throttled
+        case .storageUnavailable: .storageUnavailable
+        case .registrationUncertain: .registrationUncertain
+        case .deletionPending: .deletionPending
+        case .deleted: .deleted
+        }
+    }
+
+    private static func communitySyncStatus(
+        from status: MobileChargingCommunitySyncStatusDto
+    ) -> ChargingCommunitySyncStatus {
+        switch status {
+        case .notStarted: .notStarted
+        case .syncing: .syncing
+        case .synced: .synced
+        case .pending: .pending
+        case .conflict: .conflict
+        case .rejected: .rejected
+        case .offline: .offline
+        case .authenticationRequired: .authenticationRequired
+        case .throttled: .throttled
+        case .storageUnavailable: .storageUnavailable
+        case .registrationUncertain: .registrationUncertain
+        case .deletionPending: .deletionPending
+        case .deleted: .deleted
         }
     }
 }

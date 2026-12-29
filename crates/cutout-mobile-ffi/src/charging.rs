@@ -7,6 +7,7 @@ mod conversion;
 mod discovery;
 mod dto;
 mod location;
+mod map_state;
 mod power_draft;
 mod reconciliation;
 mod reports;
@@ -23,6 +24,7 @@ pub use conversion::{
 pub use discovery::{MobileChargingDiscovery, MobileChargingDiscoveryRequestDto};
 pub use dto::*;
 pub use location::*;
+pub use map_state::*;
 pub use power_draft::*;
 pub use reconciliation::MobileChargingReconciliation;
 pub use reports::{MobileChargingContentReport, MobileChargingReportReceiptDto};
