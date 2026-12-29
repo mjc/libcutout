@@ -206,6 +206,10 @@ pub struct MobileHorizonFootpadRidgeDto {
     pub right_contact: bool,
     pub left_glow_permille: u16,
     pub right_glow_permille: u16,
+    #[uniffi(default = false)]
+    pub left_channel_available: bool,
+    #[uniffi(default = false)]
+    pub right_channel_available: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -1535,6 +1539,8 @@ fn horizon_footpad_ridge_to_mobile(
         right_contact: v.right_contact,
         left_glow_permille: v.left_glow_permille,
         right_glow_permille: v.right_glow_permille,
+        left_channel_available: v.left_channel_available,
+        right_channel_available: v.right_channel_available,
     }
 }
 
@@ -2321,6 +2327,7 @@ mod tests {
             "future ADC1 is not fresh"
         );
         assert_eq!(future_adc1.right_glow_permille, 1_000);
+        assert!(!future_adc1.left_channel_available && future_adc1.right_channel_available);
         assert!(future_adc1.left_contact, "contact stays independent");
     }
 
@@ -2348,6 +2355,7 @@ mod tests {
             MobileHorizonFootpadContactSummaryDto::RightOnly
         );
         assert!(!clamped.left_contact && clamped.right_contact);
+        assert!(clamped.left_channel_available && clamped.right_channel_available);
         assert_eq!(
             (clamped.left_glow_permille, clamped.right_glow_permille),
             (0, 1_000)

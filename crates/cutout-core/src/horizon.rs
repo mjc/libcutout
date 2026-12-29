@@ -252,6 +252,10 @@ pub struct HorizonFootpadRidgeProjection {
     pub left_glow_permille: u16,
     /// Right pressure signal on the sample ADC scale (`0..=1000`).
     pub right_glow_permille: u16,
+    /// Fresh, calibrated ADC1, including a measured zero.
+    pub left_channel_available: bool,
+    /// Fresh, calibrated ADC2, including a measured zero.
+    pub right_channel_available: bool,
 }
 
 /// Rolling efficiency readiness.
@@ -1874,6 +1878,8 @@ pub fn project_horizon_footpad_ridge_input(
         right_contact: false,
         left_glow_permille: 0,
         right_glow_permille: 0,
+        left_channel_available: false,
+        right_channel_available: false,
     };
     if input.vehicle_kind != VehicleKind::Onewheel {
         return empty(HorizonFootpadRidgeMode::Hidden);
@@ -1932,6 +1938,8 @@ pub fn project_horizon_footpad_ridge_input(
         right_contact,
         left_glow_permille: left_glow_permille.unwrap_or(0),
         right_glow_permille: right_glow_permille.unwrap_or(0),
+        left_channel_available: left_glow_permille.is_some(),
+        right_channel_available: right_glow_permille.is_some(),
     }
 }
 

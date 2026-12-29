@@ -171,16 +171,6 @@ enum HorizonFootpadRidgeGeometry {
         }
     }
 
-    static func hasQualifiedChannel(
-        value: Int32?,
-        scaleMaxMilliunits: UInt16?,
-        observedAt: MonotonicMilliseconds?,
-        now: MonotonicMilliseconds
-    ) -> Bool {
-        guard value != nil, let scaleMaxMilliunits, scaleMaxMilliunits > 0 else { return false }
-        return RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
-    }
-
     static func mapFootpadDto(_ footpad: FootpadTelemetry?) -> MobileFootpadTelemetryV2Dto? {
         footpad.map { pad in
             let contact = pad.contactState.map { state -> MobileFootpadContactState in
@@ -252,19 +242,6 @@ struct HorizonFootpadRidgeOverlay: View {
         if state.mode == .hidden {
             EmptyView()
         } else {
-            let footpad = effectiveTelemetry?.footpad
-            let leftChannelAvailable = HorizonFootpadRidgeGeometry.hasQualifiedChannel(
-                value: footpad?.adc1Milliunits,
-                scaleMaxMilliunits: footpad?.adc1ScaleMaxMilliunits,
-                observedAt: effectiveTelemetry?.footpadAdc1ObservedAt,
-                now: projectionNow
-            )
-            let rightChannelAvailable = HorizonFootpadRidgeGeometry.hasQualifiedChannel(
-                value: footpad?.adc2Milliunits,
-                scaleMaxMilliunits: footpad?.adc2ScaleMaxMilliunits,
-                observedAt: effectiveTelemetry?.footpadAdc2ObservedAt,
-                now: projectionNow
-            )
             // Keep internal palette full-saturation; outer horizonSignalSaturation applies the single .16 filter.
             let palette = RideHorizonSceneColors.resolve(scene, isStale: false)
             let highContrast = colorSchemeContrast == .increased
@@ -459,8 +436,8 @@ struct HorizonFootpadRidgeOverlay: View {
             .accessibilityValue(
                 RideHorizonFootpadAccessibility.value(
                     contactSummary: state.contactSummary,
-                    leftChannelAvailable: leftChannelAvailable,
-                    rightChannelAvailable: rightChannelAvailable
+                    leftChannelAvailable: state.leftChannelAvailable,
+                    rightChannelAvailable: state.rightChannelAvailable
                 )
             )
             .accessibilityIdentifier("ride.horizon.footpad-ridges")

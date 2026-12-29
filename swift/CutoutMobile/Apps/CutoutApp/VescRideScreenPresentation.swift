@@ -214,39 +214,17 @@ struct VescRideScreenPresentation {
     }
 
     var warningCard: PevWarningCard? {
-        guard let snapshot else { return nil }
-        switch snapshot.warning {
-        case .lowVoltage:
-            return warningCard("vesc.warning.low_voltage")
-        case .highVoltage:
-            return warningCard("vesc.warning.high_voltage")
-        case .mosfetTemperature:
-            return warningCard("vesc.warning.mosfet_temperature")
-        case .motorTemperature:
-            return warningCard("vesc.warning.motor_temperature")
-        case .current:
-            return warningCard("vesc.warning.current")
-        case .dutyPushback:
-            return warningCard("vesc.warning.duty_pushback", showsFootpad: true)
-        case .speedPushback:
-            return warningCard("vesc.warning.duty_pushback")
-        case .temperaturePushback:
-            return warningCard("vesc.warning.temperature_pushback")
-        case .wheelslip:
-            return warningCard("vesc.warning.wheelslip")
-        case .sensors:
-            return warningCard("vesc.warning.sensors", showsFootpad: true)
-        case .lowBattery:
-            return warningCard("vesc.warning.low_battery")
-        case .error:
-            return warningCard("vesc.warning.error")
-        case .bmsConnection:
-            return warningCard("vesc.warning.error")
-        case .none:
-            return stopWarningCard
-        case .unknown:
-            return nil
-        }
+        guard let snapshot,
+            let card = mobileRideWarningCard(
+                warning: snapshot.warning, stop: snapshot.stopReason,
+                operatingState: snapshot.operatingState, speedMmPerS: snapshot.boardSpeed?.value
+            )
+        else { return nil }
+        let detail = localizedAppText(card.detailKey)
+        return PevWarningCard(
+            title: localizedAppText(card.titleKey),
+            detail: card.showsFootpad ? (footpadText ?? detail) : detail
+        )
     }
 
     var dashboardSupport: VescRideDashboardSupport {
@@ -386,46 +364,6 @@ struct VescRideScreenPresentation {
             )
         }
         return tiles
-    }
-
-    private var stopWarningCard: PevWarningCard? {
-        guard let snapshot else { return nil }
-        let stopReason = snapshot.stopReason
-        let titleKey: String
-        switch stopReason {
-        case .none: return nil
-        case .pitch: titleKey = "vesc.stop.pitch"
-        case .roll: titleKey = "vesc.stop.roll"
-        case .switchHalf:
-            guard
-                mobileRideShowsFootpadStop(
-                    operatingState: snapshot.operatingState, speedMmPerS: snapshot.boardSpeed?.value
-                )
-            else { return nil }
-            titleKey = "vesc.stop.switch_half"
-        case .switchFull:
-            guard
-                mobileRideShowsFootpadStop(
-                    operatingState: snapshot.operatingState, speedMmPerS: snapshot.boardSpeed?.value
-                )
-            else { return nil }
-            titleKey = "vesc.stop.switch_full"
-        case .reverse: titleKey = "vesc.stop.reverse"
-        case .quickStop: titleKey = "vesc.stop.quick_stop"
-        }
-        return PevWarningCard(
-            title: localizedAppText(titleKey),
-            detail: localizedAppText("vesc.stop.detail")
-        )
-    }
-
-    private func warningCard(_ titleKey: String, showsFootpad: Bool = false) -> PevWarningCard {
-        PevWarningCard(
-            title: localizedAppText(titleKey),
-            detail: showsFootpad
-                ? footpadText ?? localizedAppText("vesc.warning.live_telemetry")
-                : localizedAppText("vesc.warning.live_telemetry")
-        )
     }
 
     private var footpadText: String? {

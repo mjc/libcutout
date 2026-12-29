@@ -160,39 +160,26 @@ final class RideHorizonParityTests: XCTestCase {
     }
 
     func testFootpadChannelQualificationAllowsValidZeroAndRejectsStaleOrUntrustedScale() {
-        let now = MonotonicMilliseconds(5_000)
-        XCTAssertTrue(
-            HorizonFootpadRidgeGeometry.hasQualifiedChannel(
-                value: 0,
-                scaleMaxMilliunits: 3_300,
-                observedAt: MonotonicMilliseconds(4_500),
-                now: now
-            )
-        )
-        XCTAssertFalse(
-            HorizonFootpadRidgeGeometry.hasQualifiedChannel(
-                value: 2_000,
-                scaleMaxMilliunits: nil,
-                observedAt: MonotonicMilliseconds(4_500),
-                now: now
-            )
-        )
-        XCTAssertFalse(
-            HorizonFootpadRidgeGeometry.hasQualifiedChannel(
-                value: 2_000,
-                scaleMaxMilliunits: 0,
-                observedAt: MonotonicMilliseconds(4_500),
-                now: now
-            )
-        )
-        XCTAssertFalse(
-            HorizonFootpadRidgeGeometry.hasQualifiedChannel(
-                value: 2_000,
-                scaleMaxMilliunits: 3_300,
-                observedAt: MonotonicMilliseconds(100),
-                now: now
-            )
-        )
+        func project(scale: UInt16?, observedAt: UInt64) -> MobileHorizonFootpadRidgeDto {
+            mobileProjectHorizonFootpadRidgeTimed(
+                input: MobileHorizonFootpadRidgeInputDto(
+                    vehicleKind: .onewheel,
+                    footpad: MobileFootpadTelemetryV2Dto(
+                        state: 0, contactState: nil,
+                        adc1: MobileFootpadAdcReadingDto(milliunits: 0, scaleMaxMilliunits: scale),
+                        adc2: MobileFootpadAdcReadingDto(milliunits: 2000, scaleMaxMilliunits: 3300)
+                    ),
+                    contactObservedAtMs: nil, adc1ObservedAtMs: observedAt, adc2ObservedAtMs: 5000, nowMs: 5000
+                ))
+        }
+        let zero = project(scale: 3300, observedAt: 4500)
+        XCTAssertTrue(zero.leftChannelAvailable)
+        XCTAssertEqual(zero.leftGlowPermille, 0)
+        XCTAssertFalse(project(scale: nil, observedAt: 4500).leftChannelAvailable)
+        XCTAssertFalse(project(scale: 0, observedAt: 4500).leftChannelAvailable)
+        let expired = project(scale: 3300, observedAt: 100)
+        XCTAssertFalse(expired.leftChannelAvailable)
+        XCTAssertTrue(expired.rightChannelAvailable)
     }
 
     func testVisualAlertTokensAndBadgeForegroundMatchReference() {
