@@ -160,13 +160,12 @@ final class LiveRideModel {
     }
 
     func applySnapshot(_ next: MobileRideMapSnapshotDto) {
-        guard accepts(next) else { return }
+        let policy = snapshotPolicy(next, update: .snapshot)
+        guard policy.accepted else { return }
         initialSnapshotPhase = .settled
         snapshotGeneration &+= 1
         let previousRideID = snapshot?.rideID
-        let routeProgressChanged =
-            previousRideID != next.rideID
-            || snapshot?.summary.pointCount != next.summary.pointCount
+        let routeProgressChanged = policy.routeProgressChanged
         if let previousRideID, previousRideID != next.rideID {
             invalidateProjection(clearPoints: true)
             error = nil
@@ -180,12 +179,11 @@ final class LiveRideModel {
     }
 
     func applyDecision(snapshot next: MobileRideMapSnapshotDto, decision: MobileRideMapDecisionDto) {
-        guard accepts(next) else { return }
+        let policy = snapshotPolicy(next, update: .snapshot)
+        guard policy.accepted else { return }
         initialSnapshotPhase = .settled
         snapshotGeneration &+= 1
-        let routeProgressChanged =
-            snapshot?.rideID != next.rideID
-            || snapshot?.summary.pointCount != next.summary.pointCount
+        let routeProgressChanged = policy.routeProgressChanged
         error = nil
         if routeProgressChanged {
             applySnapshot(next)
@@ -299,10 +297,11 @@ final class LiveRideModel {
                 }.value
                 guard !Task.isCancelled, let self else { return }
                 guard self.allowsSnapshotRefresh, pending.generation == self.snapshotGeneration,
-                    let next, next.state == .active || (next.state == .paused && self.isMapVisible)
+                    let next
                 else { continue }
-                if self.snapshot?.rideID != next.rideID || self.snapshot?.summary.pointCount != next.summary.pointCount
-                {
+                let policy = self.snapshotPolicy(next, update: .durationRefresh)
+                guard policy.accepted else { continue }
+                if policy.routeProgressChanged {
                     self.applySnapshot(next)
                 } else {
                     self.snapshot = next
@@ -349,10 +348,36 @@ final class LiveRideModel {
         }
     }
 
-    private func accepts(_ next: MobileRideMapSnapshotDto) -> Bool {
-        guard let current = snapshot else { return true }
-        guard next.revision >= current.revision else { return false }
-        return next.revision != current.revision || next.rideID == current.rideID
+    private func snapshotPolicy(
+        _ next: MobileRideMapSnapshotDto,
+        update: MobileLiveRideSnapshotUpdateDto
+    ) -> MobileLiveRideSnapshotPolicyDto {
+        mobileLiveRideSnapshotPolicy(
+            currentRideId: snapshot?.rideID,
+            currentRevision: snapshot?.revision,
+            currentPointCount: snapshot?.summary.pointCount,
+            currentState: snapshot.map { Self.lifecycleState($0.state) },
+            nextRideId: next.rideID,
+            nextRevision: next.revision,
+            nextPointCount: next.summary.pointCount,
+            nextState: Self.lifecycleState(next.state),
+            update: update,
+            sceneActive: isSceneActive,
+            mapVisible: isMapVisible
+        )
+    }
+
+    private nonisolated static func lifecycleState(_ state: MobileRideMapStateDto) -> MobileRideLifecycleStateDto {
+        switch state {
+        case .draft: .draft
+        case .active: .active
+        case .paused: .paused
+        case .stopped: .stopped
+        case .interrupted: .interrupted
+        case .discarded: .discarded
+        case .saved: .saved
+        case .imported: .imported
+        }
     }
 
     private func requestProjection() {
