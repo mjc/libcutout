@@ -684,13 +684,88 @@ pub fn mobile_resolve_horizon_battery(
     estimated: Option<MobileHorizonBatteryReadingDto>,
     now_ms: u64,
 ) -> Option<MobileHorizonBatterySampleDto> {
-    resolve_horizon_battery(reported.map(Into::into), estimated.map(Into::into), now_ms).map(
-        |sample| MobileHorizonBatterySampleDto {
+    resolve_horizon_battery(reported.map(Into::into), estimated.map(Into::into), now_ms)
+        .map(Into::into)
+}
+
+impl From<cutout_core::HorizonBatterySample> for MobileHorizonBatterySampleDto {
+    fn from(sample: cutout_core::HorizonBatterySample) -> Self {
+        Self {
             percent: sample.percent,
             is_estimated: sample.is_estimated,
             observed_at_ms: sample.observed_at_ms,
-        },
-    )
+        }
+    }
+}
+
+/// A compact transport input. Avoid copying an entire telemetry snapshot for each watch.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct MobileHorizonWristInputDto {
+    pub connection: Option<crate::MobileConnectionAttemptSnapshotDto>,
+    pub speed_mm_per_s: Option<i32>,
+    pub speed_at_ms: Option<u64>,
+    pub pwm_permille: Option<i16>,
+    pub pwm_at_ms: Option<u64>,
+    pub trip_distance_mm: Option<u64>,
+    pub reported: Option<MobileHorizonBatteryReadingDto>,
+    pub estimated: Option<MobileHorizonBatteryReadingDto>,
+    pub now_ms: u64,
+    pub now_epoch_ms: i64,
+}
+
+/// Both wrist transports encode this single publication and share its deadline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHorizonWristFrameDto {
+    pub generation: Option<u64>,
+    pub connected: bool,
+    pub speed_mm_per_s: Option<i32>,
+    pub pwm_permille: Option<i16>,
+    pub trip_distance_mm: Option<u64>,
+    pub battery: Option<MobileHorizonBatterySampleDto>,
+    pub now_ms: u64,
+    pub now_epoch_ms: i64,
+    pub observed_epoch_ms: i64,
+    pub valid_until_epoch_ms: i64,
+}
+
+#[must_use]
+#[uniffi::export]
+pub fn mobile_resolve_horizon_wrist_frame(
+    input: MobileHorizonWristInputDto,
+) -> MobileHorizonWristFrameDto {
+    let connected = input.connection.as_ref().is_some_and(|link| {
+        link.readiness == crate::MobileConnectionReadinessDto::Verified
+            && link.transport == crate::MobileConnectionTransportStateDto::Connected
+            && link
+                .token
+                .as_ref()
+                .is_some_and(|token| token.generation == link.generation)
+    });
+    let timing = cutout_core::resolve_horizon_wrist_timing(
+        connected,
+        input.speed_mm_per_s.and(input.speed_at_ms),
+        input.pwm_permille.and(input.pwm_at_ms),
+        input.reported.map(Into::into),
+        input.estimated.map(Into::into),
+        input.now_ms,
+    );
+    MobileHorizonWristFrameDto {
+        generation: input
+            .connection
+            .and_then(|link| link.token)
+            .map(|token| token.generation),
+        connected,
+        speed_mm_per_s: input.speed_mm_per_s.filter(|_| timing.speed_fresh),
+        pwm_permille: input.pwm_permille.filter(|_| timing.pwm_fresh),
+        trip_distance_mm: input.trip_distance_mm.filter(|_| connected),
+        battery: timing.battery.map(Into::into),
+        now_ms: input.now_ms,
+        now_epoch_ms: input.now_epoch_ms,
+        observed_epoch_ms: input.now_epoch_ms.saturating_sub_unsigned(timing.age_ms),
+        valid_until_epoch_ms: input
+            .now_epoch_ms
+            .saturating_add_unsigned(timing.remaining_ms),
+    }
 }
 
 /// Inputs required to determine whether estimated range learning and calculation are eligible.
@@ -1305,6 +1380,47 @@ impl RideDatabaseHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrist_frame_rejects_replaced_tokens_and_uses_one_clock_for_both_transports() {
+        let mut input = MobileHorizonWristInputDto {
+            connection: Some(crate::MobileConnectionAttemptSnapshotDto {
+                generation: 3,
+                revision: 7,
+                token: Some(crate::MobileConnectionAttemptTokenDto {
+                    generation: 3,
+                    platform_identifier: "board".to_owned(),
+                }),
+                readiness: crate::MobileConnectionReadinessDto::Verified,
+                transport: crate::MobileConnectionTransportStateDto::Connected,
+                deadline_ms: None,
+            }),
+            speed_mm_per_s: Some(0),
+            speed_at_ms: Some(4_950),
+            pwm_permille: None,
+            pwm_at_ms: Some(3_010),
+            trip_distance_mm: Some(10_000),
+            reported: None,
+            estimated: Some(MobileHorizonBatteryReadingDto {
+                percent: 72,
+                observed_at_ms: Some(4_200),
+            }),
+            now_ms: 5_000,
+            now_epoch_ms: 50_000,
+        };
+        let frame = mobile_resolve_horizon_wrist_frame(input.clone());
+        assert_eq!(frame.speed_mm_per_s, Some(0));
+        assert_eq!(frame.battery.unwrap().percent, 72);
+        assert_eq!(frame.observed_epoch_ms, 49_200);
+        assert_eq!(frame.valid_until_epoch_ms, 51_200);
+        input.connection.as_mut().unwrap().generation += 1;
+        let stale = mobile_resolve_horizon_wrist_frame(input);
+        assert!(!stale.connected);
+        assert_eq!(stale.speed_mm_per_s, None);
+        assert_eq!(stale.battery, None);
+        assert_eq!(stale.trip_distance_mm, None);
+        assert_eq!(stale.valid_until_epoch_ms, stale.now_epoch_ms);
+    }
 
     #[test]
     fn ride_mode_selects_balance_and_drive_for_vehicle_catalog() {

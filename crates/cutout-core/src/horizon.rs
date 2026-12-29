@@ -1259,6 +1259,58 @@ pub fn resolve_horizon_battery(
         })
 }
 
+/// Timing for a frame delivered to a watch. The frame expires with its oldest included field.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HorizonWristTiming {
+    /// Include the speed reading.
+    pub speed_fresh: bool,
+    /// Include duty and its associated headroom.
+    pub pwm_fresh: bool,
+    /// Selected reading with its original source time.
+    pub battery: Option<HorizonBatterySample>,
+    /// Elapsed time since the oldest field, for transports which forward a publication time.
+    pub age_ms: u64,
+    /// Time left until an already-delivered frame must be marked stale.
+    pub remaining_ms: u64,
+}
+
+/// Supply field clocks only when the corresponding values exist. A packet or
+/// redraw time is never evidence that a watch reading is still valid.
+#[must_use]
+pub fn resolve_horizon_wrist_timing(
+    connected: bool,
+    speed_at: Option<u64>,
+    pwm_at: Option<u64>,
+    reported: Option<HorizonBatteryReading>,
+    estimated: Option<HorizonBatteryReading>,
+    now_ms: u64,
+) -> HorizonWristTiming {
+    if !connected {
+        return HorizonWristTiming::default();
+    }
+    let fresh = |at| ride_observation_is_fresh(Some(at), now_ms);
+    let speed = speed_at.filter(|&at| fresh(at));
+    let pwm = pwm_at.filter(|&at| fresh(at));
+    let battery = resolve_horizon_battery(reported, estimated, now_ms);
+    let Some(oldest) = [speed, pwm, battery.map(|reading| reading.observed_at_ms)]
+        .into_iter()
+        .flatten()
+        .min()
+    else {
+        return HorizonWristTiming::default();
+    };
+    let age_ms = now_ms - oldest;
+    HorizonWristTiming {
+        speed_fresh: speed.is_some(),
+        pwm_fresh: pwm.is_some(),
+        battery,
+        age_ms,
+        remaining_ms: RIDE_SESSION_STALE_AFTER
+            .as_milliseconds()
+            .saturating_sub(age_ms),
+    }
+}
+
 /// Inputs required to determine whether estimated range learning and calculation are eligible.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HorizonRangeLearningInput {
@@ -2223,6 +2275,33 @@ mod tests {
             speed_observed_at_ms: Some(9_000),
             now_ms: 10_000,
         }
+    }
+
+    #[test]
+    fn watch_deadline_uses_only_included_field_clocks() {
+        let estimate = Some(HorizonBatteryReading {
+            percent: 56,
+            observed_at_ms: Some(4_000),
+        });
+        let project = |connected, pwm| {
+            resolve_horizon_wrist_timing(connected, Some(4_900), pwm, None, estimate, 5_000)
+        };
+        assert_eq!(project(false, Some(4_500)), HorizonWristTiming::default());
+        for unusable in [None, Some(2_999), Some(5_001)] {
+            let frame = project(true, unusable);
+            assert!(frame.speed_fresh);
+            assert!(!frame.pwm_fresh);
+            assert!(frame.battery.unwrap().is_estimated);
+            assert_eq!((frame.age_ms, frame.remaining_ms), (1_000, 1_000));
+        }
+        let oldest = project(true, Some(3_100));
+        assert!(oldest.pwm_fresh);
+        assert_eq!((oldest.age_ms, oldest.remaining_ms), (1_900, 100));
+        assert_eq!(project(true, Some(3_000)).remaining_ms, 0);
+        assert_eq!(
+            resolve_horizon_wrist_timing(true, None, None, None, None, 5_000),
+            HorizonWristTiming::default()
+        );
     }
 
     #[test]
