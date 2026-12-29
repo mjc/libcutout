@@ -1486,17 +1486,26 @@ mod tests {
         );
     }
 
-    #[test]
-    fn command_demand_interrupts_vacuum_and_later_retry_completes() {
-        let directory = tempfile::tempdir().unwrap();
-        let database_path = directory.path().join("interrupted-vacuum.sqlite");
-        let mut connection = pending_database(&database_path);
-        let demand = Arc::new(AtomicU64::new(0));
-        let cancel = Arc::clone(&demand);
-        let interruptions = Arc::new(AtomicU64::new(0));
-        let observed_interruptions = Arc::clone(&interruptions);
-        let gated = Arc::new(AtomicBool::new(false));
-        let gate_once = Arc::clone(&gated);
+    fn wait_for_interrupt_after(interruptions: &AtomicU64, baseline: u64, context: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while interruptions.load(Ordering::Acquire) <= baseline {
+            assert!(std::time::Instant::now() < deadline, "{context}");
+            std::thread::yield_now();
+        }
+    }
+
+    fn clear_authorizer(connection: &mut Connection) {
+        connection
+            .authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
+            .unwrap();
+    }
+
+    fn install_attach_gate(
+        connection: &mut Connection,
+        interruptions: &Arc<AtomicU64>,
+    ) -> (std::sync::mpsc::Receiver<u64>, std::sync::mpsc::Sender<()>) {
+        let observed_interruptions = Arc::clone(interruptions);
+        let gate_once = Arc::new(AtomicBool::new(false));
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         connection
@@ -1512,29 +1521,31 @@ mod tests {
                 Authorization::Allow
             }))
             .unwrap();
-        // Model a producer which has published intent and is paused just before enqueue.
-        // The worker may take this value as its baseline, so a successful enqueue must publish
-        // demand again after sending.
-        demand.fetch_add(1, Ordering::AcqRel);
-        let observed_demand = demand.load(Ordering::Acquire);
-        let worker_demand = Arc::clone(&demand);
-        let worker_interruptions = Arc::clone(&interruptions);
-        let worker_database_path = database_path.clone();
-        let worker = std::thread::spawn(move || {
+        (entered_rx, release_tx)
+    }
+
+    fn spawn_compaction_with_attach_gate(
+        mut connection: Connection,
+        database_path: PathBuf,
+        demand: Arc<AtomicU64>,
+        observed_demand: u64,
+        interruptions: Arc<AtomicU64>,
+        on_vacuum_start: impl FnOnce() + Send + 'static,
+    ) -> std::thread::JoinHandle<(Connection, CompactionState)> {
+        std::thread::spawn(move || {
             let result = compact_with_available_space_and_observer(
                 &mut connection,
-                &worker_database_path,
-                &worker_demand,
+                &database_path,
+                &demand,
                 observed_demand,
                 u64::MAX,
-                move || {
-                    // This is the post-enqueue publication, after the worker captured the
-                    // pre-enqueue baseline but before VACUUM's VM begins.
-                    cancel.fetch_add(1, Ordering::AcqRel);
-                },
-                Some(&worker_interruptions),
-            )
-            .unwrap();
+                on_vacuum_start,
+                Some(&interruptions),
+            );
+            // Drop the authorizer closure (and entered_tx) before unwrapping or returning so
+            // the main thread observes Disconnected immediately if VACUUM aborted before ATTACH.
+            clear_authorizer(&mut connection);
+            let result = result.unwrap();
             // The watcher is joined before regular database work resumes.
             assert_eq!(
                 connection
@@ -1543,29 +1554,33 @@ mod tests {
                     .unwrap(),
                 16 * 1024 * 1024
             );
-            connection
-                .execute("INSERT INTO filler VALUES (zeroblob(1))", [])
-                .unwrap();
             (connection, result)
-        });
-        let pre_gate_interrupts = entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while interruptions.load(Ordering::Acquire) <= pre_gate_interrupts {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "watcher did not interrupt inside VACUUM's ATTACH gate"
-            );
-            std::thread::yield_now();
-        }
-        release_tx.send(()).unwrap();
-        let (mut connection, result) = worker.join().unwrap();
+        })
+    }
+
+    fn assert_deferred_then_retry_completes(
+        connection: &mut Connection,
+        database_path: &Path,
+        demand: &Arc<AtomicU64>,
+        result: CompactionState,
+    ) {
         assert_eq!(result, CompactionState::Deferred);
-        assert!(compaction_is_pending(&connection));
+        assert!(compaction_is_pending(connection));
+        assert_eq!(
+            connection
+                .query_row("SELECT length(payload) FROM filler", [], |row| row
+                    .get::<_, u64>(0))
+                .unwrap(),
+            16 * 1024 * 1024
+        );
+        connection
+            .execute("INSERT INTO filler VALUES (zeroblob(1))", [])
+            .unwrap();
         assert_eq!(
             compact_with_available_space(
-                &mut connection,
-                &database_path,
-                &demand,
+                connection,
+                database_path,
+                demand,
                 demand.load(Ordering::Acquire),
                 u64::MAX,
                 || {},
@@ -1573,7 +1588,92 @@ mod tests {
             .unwrap(),
             CompactionState::Complete
         );
-        assert!(!compaction_is_pending(&connection));
+        assert!(!compaction_is_pending(connection));
+    }
+
+    #[test]
+    fn command_demand_interrupts_vacuum_and_later_retry_completes() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("interrupted-vacuum.sqlite");
+        let mut connection = pending_database(&database_path);
+        let demand = Arc::new(AtomicU64::new(0));
+        let cancel = Arc::clone(&demand);
+        let interruptions = Arc::new(AtomicU64::new(0));
+        let (entered_rx, release_tx) = install_attach_gate(&mut connection, &interruptions);
+        // Model a producer which has published intent and is paused just before enqueue.
+        // The worker may take this value as its baseline, so a successful enqueue must publish
+        // demand again after sending.
+        demand.fetch_add(1, Ordering::AcqRel);
+        let observed_demand = demand.load(Ordering::Acquire);
+        let worker = spawn_compaction_with_attach_gate(
+            connection,
+            database_path.clone(),
+            Arc::clone(&demand),
+            observed_demand,
+            Arc::clone(&interruptions),
+            move || {
+                // This is the post-enqueue publication, after the worker captured the
+                // pre-enqueue baseline but before VACUUM's VM begins.
+                cancel.fetch_add(1, Ordering::AcqRel);
+            },
+        );
+        let interrupted_before_attach = match entered_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(pre_gate_interrupts) => {
+                wait_for_interrupt_after(
+                    &interruptions,
+                    pre_gate_interrupts,
+                    "watcher did not interrupt inside VACUUM's ATTACH gate",
+                );
+                release_tx.send(()).unwrap();
+                false
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => true,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!(
+                    "VACUUM neither entered its ATTACH gate nor aborted after authorizer teardown"
+                );
+            }
+        };
+        let (mut connection, result) = worker.join().unwrap();
+        if interrupted_before_attach {
+            assert!(
+                interruptions.load(Ordering::Acquire) > 0,
+                "VACUUM aborted before ATTACH without an observed watcher interrupt"
+            );
+        }
+        assert_deferred_then_retry_completes(&mut connection, &database_path, &demand, result);
+    }
+
+    #[test]
+    fn command_demand_during_vacuum_attach_gate_interrupts_and_retries() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory
+            .path()
+            .join("attach-gate-interrupted-vacuum.sqlite");
+        let mut connection = pending_database(&database_path);
+        let demand = Arc::new(AtomicU64::new(0));
+        let interruptions = Arc::new(AtomicU64::new(0));
+        let (entered_rx, release_tx) = install_attach_gate(&mut connection, &interruptions);
+        let worker = spawn_compaction_with_attach_gate(
+            connection,
+            database_path.clone(),
+            Arc::clone(&demand),
+            0,
+            Arc::clone(&interruptions),
+            || {},
+        );
+        let pre_gate_interrupts = entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("VACUUM must pause inside its ATTACH gate while demand is unchanged");
+        demand.fetch_add(1, Ordering::AcqRel);
+        wait_for_interrupt_after(
+            &interruptions,
+            pre_gate_interrupts,
+            "watcher did not interrupt while VACUUM was paused in its ATTACH gate",
+        );
+        release_tx.send(()).unwrap();
+        let (mut connection, result) = worker.join().unwrap();
+        assert_deferred_then_retry_completes(&mut connection, &database_path, &demand, result);
     }
 
     #[test]
@@ -1623,8 +1723,11 @@ mod tests {
                 0,
                 u64::MAX,
                 || panic!("VACUUM must wait for a successful WAL checkpoint"),
-            )
-            .unwrap();
+            );
+            // Drop the authorizer closure (and checkpoint_entered_tx) before unwrapping or
+            // returning so the main thread observes Disconnected if compaction exits early.
+            clear_authorizer(&mut connection);
+            let result = result.unwrap();
             let timeout_after: i64 = connection
                 .pragma_query_value(None, "busy_timeout", |row| row.get(0))
                 .unwrap();
@@ -1635,7 +1738,9 @@ mod tests {
                 .unwrap();
             (connection, result, timeout_after, readable_rows)
         });
-        checkpoint_entered_rx.recv().unwrap();
+        checkpoint_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("wal_checkpoint must enter the authorizer gate");
         demand.fetch_add(1, Ordering::AcqRel);
         checkpoint_release_tx.send(()).unwrap();
         let (mut connection, compacted, restored_busy_timeout, readable_rows) =
