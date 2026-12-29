@@ -187,6 +187,60 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
         let reloadedEnabled = DevicePickerSelectionStore(defaults: defaults)
         XCTAssertTrue(reloadedEnabled.autoConnectEnabled)
     }
+
+    func testDatabaseAutoConnectDefaultsTruePersistsAcrossReopenAndMigratesLegacyOnce() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cutout-auto-connect-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let suiteName = "DevicePickerSelectionStoreTests.autoConnectDB.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let legacyKey = "io.cutout.devicePicker.autoConnectEnabled"
+
+        let initialDatabase = try openRideDatabase(path: url.path)
+        let initialStore = DevicePickerSelectionStore(database: initialDatabase, defaults: defaults)
+        XCTAssertTrue(mobileDefaultAutoConnectEnabled())
+        let loadedDefault = await initialStore.loadAutoConnectEnabled()
+        XCTAssertTrue(loadedDefault)
+
+        // Legacy false migrates into an unset database and clears the legacy key.
+        defaults.set(false, forKey: legacyKey)
+        XCTAssertFalse(initialStore.autoConnectEnabled)
+        XCTAssertNil(defaults.object(forKey: legacyKey))
+
+        // Reopen database and verify false persisted; a later legacy true must not overwrite it.
+        let reopenedDatabase = try openRideDatabase(path: url.path)
+        defaults.set(true, forKey: legacyKey)
+        let reopenedStore = DevicePickerSelectionStore(database: reopenedDatabase, defaults: defaults)
+        XCTAssertFalse(reopenedStore.autoConnectEnabled)
+        XCTAssertNil(defaults.object(forKey: legacyKey))
+        XCTAssertFalse(try reopenedDatabase.autoConnectEnabled())
+
+        // Saving true updates SQLite and survives another reopen.
+        reopenedStore.setAutoConnectEnabled(true)
+        let finalDatabase = try openRideDatabase(path: url.path)
+        let finalStore = DevicePickerSelectionStore(database: finalDatabase, defaults: defaults)
+        XCTAssertTrue(finalStore.autoConnectEnabled)
+        XCTAssertTrue(try finalDatabase.autoConnectEnabled())
+    }
+
+    func testDatabaseAutoConnectFailureReturnsRustDefaultAndPreservesLegacyKey() throws {
+        let database = StubSelectionDatabase()
+        database.isClosed = true
+        let suiteName = "DevicePickerSelectionStoreTests.autoConnectFail.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let legacyKey = "io.cutout.devicePicker.autoConnectEnabled"
+        defaults.set(false, forKey: legacyKey)
+
+        let store = DevicePickerSelectionStore(database: database, defaults: defaults)
+        XCTAssertEqual(store.autoConnectEnabled, mobileDefaultAutoConnectEnabled())
+        XCTAssertEqual(defaults.object(forKey: legacyKey) as? Bool, false)
+
+        store.setAutoConnectEnabled(true)
+        XCTAssertEqual(defaults.object(forKey: legacyKey) as? Bool, false)
+    }
 }
 
 private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
@@ -195,6 +249,7 @@ private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
     var isClosed = false
     private var selected: String?
     private var names: [String: String] = [:]
+    private var autoConnect: Bool?
 
     func userVehicleKind(platformIdentifier _: String) throws -> MobileVehicleKindDto? {
         if isClosed { throw StubError.closed }
@@ -230,5 +285,28 @@ private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
             platformIdentifier: selected,
             displayName: (requestedPlatformIdentifier ?? selected).flatMap { names[$0] },
             migratedSelection: false, migratedName: false)
+    }
+
+    func resolveAutoConnectEnabled(legacyEnabled: Bool?) throws -> MobileAutoConnectPreferenceDto {
+        if isClosed { throw StubError.closed }
+        if let legacyEnabled {
+            if autoConnect == nil {
+                autoConnect = legacyEnabled
+            }
+            return MobileAutoConnectPreferenceDto(
+                enabled: autoConnect ?? mobileDefaultAutoConnectEnabled(),
+                migratedLegacy: true
+            )
+        }
+        return MobileAutoConnectPreferenceDto(
+            enabled: autoConnect ?? mobileDefaultAutoConnectEnabled(),
+            migratedLegacy: false
+        )
+    }
+
+    func saveAutoConnectEnabled(enabled: Bool) throws -> Bool {
+        if isClosed { throw StubError.closed }
+        autoConnect = enabled
+        return enabled
     }
 }

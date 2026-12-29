@@ -62,6 +62,7 @@ class LocalRideHistoryControllerTest : RideHistoryControllerTest() {
         val panel = RideHistoryPanel(
             activity,
             controller,
+            runtime,
             mapSurface,
             onExport = {},
             onOpenLiveMap = { openLiveMapCalls++ },

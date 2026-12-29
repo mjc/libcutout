@@ -865,6 +865,7 @@ class RideMapPanel(
     private val historyPage = RideHistoryPanel(
         context,
         history,
+        runtime,
         mapView,
         onOpenLiveMap = { setMode(Mode.LIVE) },
         onExport = onExport,

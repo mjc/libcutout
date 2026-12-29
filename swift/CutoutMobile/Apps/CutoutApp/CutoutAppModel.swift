@@ -86,6 +86,9 @@ final class CutoutAppModel {
     @ObservationIgnored private var batteryEstimatorObservationGeneration: UInt64 = 0
 
     @ObservationIgnored private var displayWorker: Task<Void, Never>?
+    @ObservationIgnored private var autoConnectPreferenceRevision: UInt64 = 0
+    @ObservationIgnored private var autoConnectPersistenceTask: Task<Void, Never>?
+    @ObservationIgnored private var needsAutoConnectPreferenceLoad = false
 
     private let garageOwner: MobileGarageOwner
     private var garageView: MobileGarageViewDto
@@ -208,12 +211,29 @@ final class CutoutAppModel {
     }
 
     func setAutoConnectEnabled(_ enabled: Bool) {
-        selectedDeviceStore.setAutoConnectEnabled(enabled)
-        core.rideSessionStateHandle.setLinkAutoConnect(enabled: enabled)
+        autoConnectPreferenceRevision &+= 1
+        let store = selectedDeviceStore
+        if store.requiresDatabaseLoad {
+            let previous = autoConnectPersistenceTask
+            autoConnectPersistenceTask = Task.detached(priority: .utility) {
+                await previous?.value
+                store.setAutoConnectEnabled(enabled)
+            }
+        } else {
+            store.setAutoConnectEnabled(enabled)
+        }
+        let effect = core.rideSessionStateHandle.applyAutoConnectPreference(enabled: enabled)
         device.refreshLink()
+        if effect == .attemptRestore {
+            attemptStoredDeviceAutoPairing()
+        }
     }
 
-    func startScanningForNearbyVehicles() { core.beginNearbyScan() }
+    func startScanningForNearbyVehicles() {
+        _ = core.rideSessionStateHandle.beginNearbyDeviceBrowse()
+        device.refreshLink()
+        core.beginNearbyScan()
+    }
 
     var phoneAlarmAuthorizationText: String {
         switch phoneAlarmAuthorization {
@@ -1405,6 +1425,7 @@ final class CutoutAppModel {
         }
         let selectedDeviceStore = DevicePickerSelectionStore()
         let restoredDeviceSelection = await selectedDeviceStore.load()
+        let restoredAutoConnectEnabled = await selectedDeviceStore.loadAutoConnectEnabled()
         let garageOwner = MobileGarageOwner()
         if let refresh = garageOwner.submit(command: .refresh) {
             _ = await Task.detached(priority: .userInitiated) {
@@ -1437,9 +1458,10 @@ final class CutoutAppModel {
             permitsStoredDeviceAutoPairing: permitsStoredDeviceAutoPairing,
             selectedDeviceStore: selectedDeviceStore,
             restoredDeviceSelection: restoredDeviceSelection,
+            restoredAutoConnectEnabled: restoredAutoConnectEnabled,
             rideSessionMarkerStore: RideSessionMarkerStore(),
             liveActivityManager: makeLiveActivityManager(),
-            musicHistoryPolicyStore: MusicHistoryPolicyStore(),
+            musicHistoryPolicyStore: MusicHistoryPolicyStore(database: database),
             musicProviderSelectionStore: MusicProviderSelectionStore(),
             musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore(),
             phoneAlarmDelivery: makePhoneRideAlarmDelivery(),
@@ -1463,7 +1485,8 @@ final class CutoutAppModel {
             selectedDeviceStore: DevicePickerSelectionStore(),
             rideSessionMarkerStore: RideSessionMarkerStore(),
             liveActivityManager: Self.makeLiveActivityManager(),
-            musicHistoryPolicyStore: MusicHistoryPolicyStore(),
+            musicHistoryPolicyStore: RustPersistenceStore.shared.map { MusicHistoryPolicyStore(database: $0) }
+                ?? MusicHistoryPolicyStore(),
             musicProviderSelectionStore: MusicProviderSelectionStore(),
             musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore(),
             phoneAlarmDelivery: makePhoneRideAlarmDelivery(),
@@ -1477,7 +1500,7 @@ final class CutoutAppModel {
         selectedDeviceStore: DevicePickerSelectionStore = DevicePickerSelectionStore(),
         rideSessionMarkerStore: RideSessionMarkerStore = RideSessionMarkerStore(),
         liveActivityManager: any LiveActivityRideLifecycleManaging = LiveActivityRideActivityKitManager(),
-        musicHistoryPolicyStore: MusicHistoryPolicyStore = MusicHistoryPolicyStore(),
+        musicHistoryPolicyStore: MusicHistoryPolicyStore? = nil,
         musicProviderSelectionStore: MusicProviderSelectionStore = MusicProviderSelectionStore(),
         musicMonitoringPreferenceStore: MusicMonitoringPreferenceStore = MusicMonitoringPreferenceStore(),
         appleMusicMonitor: (any AppleMusicMonitorDriving)? = nil,
@@ -1486,13 +1509,18 @@ final class CutoutAppModel {
         rideHistoryDateProvider: @escaping RideHistoryDateProvider = { Date() },
         garageDatabase: RideDatabaseHandle? = nil
     ) {
+        let resolvedMusicHistoryPolicyStore =
+            musicHistoryPolicyStore
+            ?? (garageDatabase ?? core.rideMapStateHandle?.rideDatabaseHandle ?? RustPersistenceStore.shared)
+            .map { MusicHistoryPolicyStore(database: $0) }
+            ?? MusicHistoryPolicyStore()
         self.init(
             core: core,
             permitsStoredDeviceAutoPairing: true,
             selectedDeviceStore: selectedDeviceStore,
             rideSessionMarkerStore: rideSessionMarkerStore,
             liveActivityManager: liveActivityManager,
-            musicHistoryPolicyStore: musicHistoryPolicyStore,
+            musicHistoryPolicyStore: resolvedMusicHistoryPolicyStore,
             musicProviderSelectionStore: musicProviderSelectionStore,
             musicMonitoringPreferenceStore: musicMonitoringPreferenceStore,
             appleMusicMonitor: appleMusicMonitor,
@@ -1509,6 +1537,7 @@ final class CutoutAppModel {
         permitsStoredDeviceAutoPairing: Bool,
         selectedDeviceStore: DevicePickerSelectionStore,
         restoredDeviceSelection: DevicePickerSelectionSnapshot? = nil,
+        restoredAutoConnectEnabled: Bool? = nil,
         rideSessionMarkerStore: RideSessionMarkerStore,
         liveActivityManager: any LiveActivityRideLifecycleManaging,
         musicHistoryPolicyStore: MusicHistoryPolicyStore,
@@ -1551,8 +1580,15 @@ final class CutoutAppModel {
         displayView = displayStore.snapshot()
         self.rideHistory = rideHistory
         self.selectedDeviceStore = selectedDeviceStore
+        let initialAutoConnect =
+            restoredAutoConnectEnabled
+            ?? (selectedDeviceStore.requiresDatabaseLoad
+                ? mobileDefaultAutoConnectEnabled()
+                : selectedDeviceStore.autoConnectEnabled)
+        self.needsAutoConnectPreferenceLoad =
+            restoredAutoConnectEnabled == nil && selectedDeviceStore.requiresDatabaseLoad
         core.rideSessionStateHandle.configureLink(
-            autoConnect: selectedDeviceStore.autoConnectEnabled, permitsRestoration: permitsStoredDeviceAutoPairing)
+            autoConnect: initialAutoConnect, permitsRestoration: permitsStoredDeviceAutoPairing)
         self.core = core
         self.websiteScreenshotRideFeed = websiteScreenshotRideFeed
         self.garageDatabaseOverride = garageDatabase
@@ -1810,6 +1846,22 @@ final class CutoutAppModel {
         )
         if rideSessionMarkerStore.requiresDatabaseLoad {
             beginStartupMarkerLoad()
+        }
+        if needsAutoConnectPreferenceLoad {
+            needsAutoConnectPreferenceLoad = false
+            let loadRevision = autoConnectPreferenceRevision
+            let store = selectedDeviceStore
+            Task { [weak self, store] in
+                let enabled = await store.loadAutoConnectEnabled()
+                guard let self, !Task.isCancelled, self.autoConnectPreferenceRevision == loadRevision else {
+                    return
+                }
+                let effect = self.core.rideSessionStateHandle.applyAutoConnectPreference(enabled: enabled)
+                self.device.refreshLink()
+                if effect == .attemptRestore {
+                    self.attemptStoredDeviceAutoPairing()
+                }
+            }
         }
         core.start()
         music.start(sceneIsActive: sceneIsActive)

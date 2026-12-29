@@ -1234,6 +1234,7 @@ class MainActivity : Activity() {
             navigation[R.string.configuration]?.visibility = View.VISIBLE
         }
         syncDisplayUnits()
+        value.link?.autoConnect?.let(picker::setAutoConnect)
         picker.render(value, client.hasPermissions(), client.isEnabled(), scanned)
         moreHeader?.updateSubtitle(moreHeaderSubtitle(active))
         updateNavigation()
@@ -1938,7 +1939,7 @@ class MainActivity : Activity() {
             R.string.more_privacy_support -> addPanel(id, PrivacySupportPanel(this, ::navigateBack) { url ->
                 launchExternalIntent(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "external link", "Could not open link.")
             })
-            R.string.ride_share_privacy -> addPanel(id, RideRoutePrivacyPanel(this, ::navigateBack))
+            R.string.ride_share_privacy -> addPanel(id, RideRoutePrivacyPanel(this, app.rides, ::navigateBack))
             R.string.music -> {
                 val panel = MusicPanel(
                     this,

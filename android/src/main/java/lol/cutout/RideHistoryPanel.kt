@@ -63,6 +63,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RideHistoryPanel(
     context: Context,
     private val controller: RideHistoryController,
+    private val runtime: RideMapRuntime,
     private val mapView: RideMapSurface,
     private val onOpenLiveMap: () -> Unit = {},
     private val onExport: (String) -> Unit,
@@ -1022,7 +1023,7 @@ class RideHistoryPanel(
             isEnabled = route?.hasCompleteRouteScope() == true
             tag = "ride_video_include_route"
         }
-        val routePreferences = RideRoutePrivacyPreferences(context)
+        val routePreferences = RideRoutePrivacyPreferences(context, runtime)
         val routePoints = route?.shareRoutePoints().orEmpty()
         val radiusPicker = Spinner(context).apply {
             tag = "ride_video_route_radius"
@@ -1031,8 +1032,15 @@ class RideHistoryPanel(
                 android.R.layout.simple_spinner_dropdown_item,
                 routePreferences.radiiMeters.map { context.getString(R.string.ride_share_privacy_radius, it) },
             )
-            setSelection(routePreferences.radiiMeters.indexOf(routePreferences.defaultRadiusMeters).coerceAtLeast(0))
+            setSelection(routePreferences.radiiMeters.indexOf(routePreferences.radiiMeters.first()).coerceAtLeast(0))
             visibility = View.GONE
+        }
+        var routePreferenceLoaded = false
+        routePreferences.load { result ->
+            routePreferenceLoaded = true
+            result.onSuccess { radius ->
+                radiusPicker.setSelection(routePreferences.radiiMeters.indexOf(radius).coerceAtLeast(0))
+            }
         }
         val routePreview = RideRoutePreviewView(context).apply { tag = "ride_video_route_preview"; visibility = View.GONE }
         val routePreviewStatus = ui.text("", 13f, false, HorizonChromeColors.MUTED_INK).apply {
@@ -1056,7 +1064,7 @@ class RideHistoryPanel(
                 return
             }
             val radius = routePreferences.radiiMeters.getOrNull(radiusPicker.selectedItemPosition)
-                ?: routePreferences.defaultRadiusMeters
+                ?: routePreferences.radiiMeters.first()
             trimmedRoute = try {
                 trimShareRoute(routePoints, radius)
             } catch (error: Exception) {
@@ -1075,7 +1083,10 @@ class RideHistoryPanel(
         }
         includeRoute.setOnCheckedChangeListener { _, _ -> updateRoutePreview() }
         radiusPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = updateRoutePreview()
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                updateRoutePreview()
+                if (routePreferenceLoaded) routePreferences.save(routePreferences.radiiMeters[position])
+            }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = updateRoutePreview()
         }
         val options = ui.column().apply {
@@ -1371,7 +1382,7 @@ class RideHistoryPanel(
         }
         body.addView(includeRouteSwitch, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(12) })
 
-        val routePrivacy = RideRoutePrivacyPreferences(context)
+        val routePrivacy = RideRoutePrivacyPreferences(context, runtime)
         val routePoints = route?.shareRoutePoints().orEmpty()
         val radiusPicker = Spinner(context).apply {
             tag = "ride_detail_share_radius"
@@ -1381,8 +1392,15 @@ class RideHistoryPanel(
                 android.R.layout.simple_spinner_dropdown_item,
                 radii.map { context.getString(R.string.ride_share_privacy_radius, it) },
             )
-            setSelection(radii.indexOf(routePrivacy.defaultRadiusMeters).coerceAtLeast(0))
+            setSelection(radii.indexOf(radii.first()).coerceAtLeast(0))
             visibility = View.GONE
+        }
+        var routePreferenceLoaded = false
+        routePrivacy.load { result ->
+            routePreferenceLoaded = true
+            result.onSuccess { radius ->
+                radiusPicker.setSelection(routePrivacy.radiiMeters.indexOf(radius).coerceAtLeast(0))
+            }
         }
         body.addView(radiusPicker, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(52)).apply { topMargin = ui.dp(8) })
 
@@ -1415,7 +1433,7 @@ class RideHistoryPanel(
                 return
             }
             val radius = routePrivacy.radiiMeters.getOrNull(radiusPicker.selectedItemPosition)
-                ?: routePrivacy.defaultRadiusMeters
+                ?: routePrivacy.radiiMeters.first()
             trimmedRoute = try {
                 trimShareRoute(routePoints, radius)
             } catch (error: Exception) {
@@ -1435,7 +1453,10 @@ class RideHistoryPanel(
         }
         includeRouteSwitch.setOnCheckedChangeListener { _, _ -> updateRoutePreview() }
         radiusPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = updateRoutePreview()
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                updateRoutePreview()
+                if (routePreferenceLoaded) routePrivacy.save(routePrivacy.radiiMeters[position])
+            }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = updateRoutePreview()
         }
 

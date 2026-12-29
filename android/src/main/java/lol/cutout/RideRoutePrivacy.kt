@@ -14,23 +14,33 @@ import uniffi.cutout_mobile_ffi.MobileShareRouteCoverageDto
 import uniffi.cutout_mobile_ffi.MobileShareRoutePointDto
 import uniffi.cutout_mobile_ffi.MobileSharedRideRouteDto
 import uniffi.cutout_mobile_ffi.mobileShareRouteCoversRide
-import uniffi.cutout_mobile_ffi.mobileShareRoutePreference
-import uniffi.cutout_mobile_ffi.mobileShareRouteRadiusIsSupported
 import uniffi.cutout_mobile_ffi.mobileShareRouteRadiiM
 import uniffi.cutout_mobile_ffi.mobileSharedRideRoute
 
-internal class RideRoutePrivacyPreferences(context: Context) {
+internal class RideRoutePrivacyPreferences(context: Context, private val runtime: RideMapRuntime) {
     private val preferences = context.getSharedPreferences("cutout.privacy", Context.MODE_PRIVATE)
     private val supportedRadii = mobileShareRouteRadiiM().map(UInt::toInt)
 
     val radiiMeters: List<Int> get() = supportedRadii
 
-    var defaultRadiusMeters: Int
-        get() = mobileShareRoutePreference(preferences.getInt(KEY_RADIUS_METERS, 0).toUInt()).toInt()
-        set(value) {
-            require(mobileShareRouteRadiusIsSupported(value.toUInt()))
-            preferences.edit().putInt(KEY_RADIUS_METERS, value).apply()
-        }
+    fun load(completed: (Result<Int>) -> Unit) {
+        runtime.withDatabase({ database ->
+            val legacyRadius = if (preferences.contains(KEY_RADIUS_METERS)) {
+                preferences.getInt(KEY_RADIUS_METERS, 0).coerceAtLeast(0).toUInt()
+            } else {
+                null
+            }
+            val radius = legacyRadius?.let(database::importLegacyShareRoutePrivacyRadiusM)
+                ?: database.shareRoutePrivacyRadiusM()
+            if (legacyRadius != null) preferences.edit().remove(KEY_RADIUS_METERS).apply()
+            radius.toInt()
+        }, completed)
+    }
+
+    fun save(radiusMeters: Int, completed: (Result<Int>) -> Unit = {}) {
+        require(radiusMeters in supportedRadii)
+        runtime.withDatabase({ database -> database.saveShareRoutePrivacyRadiusM(radiusMeters.toUInt()).toInt() }, completed)
+    }
 
     companion object {
         private const val KEY_RADIUS_METERS = "ride_share_trim_radius_m"
@@ -136,6 +146,7 @@ internal class RideRoutePreviewView @JvmOverloads constructor(
 
 internal class RideRoutePrivacyPanel(
     context: Context,
+    runtime: RideMapRuntime,
     onBack: () -> Unit,
 ) : HorizonPageView(
     context,
@@ -143,7 +154,7 @@ internal class RideRoutePrivacyPanel(
     onBack = onBack,
 ) {
     private val ui = CutoutUi(context)
-    private val preferences = RideRoutePrivacyPreferences(context)
+    private val preferences = RideRoutePrivacyPreferences(context, runtime)
     private val choices = RadioGroup(context).apply { orientation = RadioGroup.VERTICAL }
 
     init {
@@ -158,14 +169,21 @@ internal class RideRoutePrivacyPanel(
                 setTextColor(HorizonChromeColors.INK)
                 buttonTintList = ColorStateList.valueOf(HorizonChromeColors.PEACH)
                 minimumHeight = ui.dp(52)
-                isChecked = radius == preferences.defaultRadiusMeters
+                isChecked = radius == preferences.radiiMeters.first()
             }, RadioGroup.LayoutParams(-1, -2))
         }
         choices.setOnCheckedChangeListener { group, checkedId ->
             (0 until group.childCount).asSequence().map(group::getChildAt)
                 .filterIsInstance<RadioButton>().firstOrNull { it.id == checkedId }?.let { selected ->
-                    preferences.defaultRadiusMeters = selected.tag.toString().substringAfterLast('.').toInt()
+                    preferences.save(selected.tag.toString().substringAfterLast('.').toInt())
                 }
+        }
+        preferences.load { result ->
+            result.onSuccess { radius ->
+                (0 until choices.childCount).asSequence().map(choices::getChildAt)
+                    .filterIsInstance<RadioButton>().firstOrNull { it.tag == "route_privacy.radius.$radius" }
+                    ?.isChecked = true
+            }
         }
         choices.tag = "route_privacy.radius_choices"
         body.addView(choices, spaced())

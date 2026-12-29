@@ -143,7 +143,7 @@ class LocalPhase2AnalyticsAndDemoTest {
         var wallClockMs = System.currentTimeMillis()
         val controller = RideHistoryController(runtime) { wallClockMs }
         val mapSurface = RecordingRideMapSurface(activity)
-        val panel = RideHistoryPanel(activity, controller, mapSurface) {}
+        val panel = RideHistoryPanel(activity, controller, runtime, mapSurface) {}
         activity.setContentView(panel)
 
         try {
@@ -363,7 +363,7 @@ class LocalPhase2AnalyticsAndDemoTest {
         val runtime = RideMapRuntime(activity)
         val controller = RideHistoryController(runtime)
         val mapSurface = RecordingRideMapSurface(activity)
-        val panel = RideHistoryPanel(activity, controller, mapSurface) {}
+        val panel = RideHistoryPanel(activity, controller, runtime, mapSurface) {}
 
         try {
             // 1. RouteThumbnailView: speed tiers + gap break across segmentId 0 -> 1.

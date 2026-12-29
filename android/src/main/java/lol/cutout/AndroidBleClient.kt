@@ -38,6 +38,7 @@ import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.DeviceConnectionIntentDto
 import uniffi.cutout_mobile_ffi.DiscoveryCandidate
 import uniffi.cutout_mobile_ffi.MobileApplicationQueryWriteDto
+import uniffi.cutout_mobile_ffi.MobileAutoConnectRestorationEffectDto
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorObserver
 import uniffi.cutout_mobile_ffi.MobileBatteryEstimatorProjectionSnapshotDto
@@ -85,6 +86,8 @@ import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
 import uniffi.cutout_mobile_ffi.MobileVescMotorConfigurationDto
 import uniffi.cutout_mobile_ffi.MobileWriteModeDto
+import uniffi.cutout_mobile_ffi.RideDatabaseHandle
+import uniffi.cutout_mobile_ffi.mobileDefaultAutoConnectEnabled
 import uniffi.cutout_mobile_ffi.mobileDiscoveryReadPermitted
 import uniffi.cutout_mobile_ffi.mobileDiscoverySubscriptionChannels
 import uniffi.cutout_mobile_ffi.mobileSubscriptionRequiresNotify
@@ -126,27 +129,59 @@ class AndroidBleClient(
     private val main = Handler(Looper.getMainLooper())
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val preferences by lazy { context.getSharedPreferences("cutout.presentation", Context.MODE_PRIVATE) }
-    val autoConnectEnabled: Boolean get() = preferences.getBoolean("auto_connect_enabled", true)
+    @Volatile private var cachedAutoConnectEnabled: Boolean? = null
+    val autoConnectEnabled: Boolean get() = cachedAutoConnectEnabled ?: mobileDefaultAutoConnectEnabled()
     private val stateOwner = lazy {
-        (context.applicationContext as CutoutApplication).sessionStateForNativeOwner().also {
-            it.configureLink(autoConnectEnabled, true)
-            it.applyLinkEvent(MobileLinkEventDto.RestorationFinished)
+        val app = context.applicationContext as CutoutApplication
+        val initialAutoConnect = resolveAutoConnectPreferenceOnOwner(app.rides.databaseForNativeOwner())
+        cachedAutoConnectEnabled = initialAutoConnect
+        app.sessionStateForNativeOwner().also {
+            it.configureLink(initialAutoConnect, true)
+            it.completeStartupAutoConnectRestoration()
         }
     }
 
+    private fun resolveAutoConnectPreferenceOnOwner(database: RideDatabaseHandle): Boolean {
+        val legacyEnabled = if (preferences.contains(LEGACY_AUTO_CONNECT_KEY)) {
+            preferences.getBoolean(LEGACY_AUTO_CONNECT_KEY, mobileDefaultAutoConnectEnabled())
+        } else {
+            null
+        }
+        return runCatching {
+            val resolved = database.resolveAutoConnectEnabled(legacyEnabled)
+            if (resolved.migratedLegacy) {
+                preferences.edit().remove(LEGACY_AUTO_CONNECT_KEY).apply()
+            }
+            resolved.enabled
+        }.onFailure { error ->
+            Log.w("CutoutBle", "Auto-connect preference could not be loaded", error)
+        }.getOrElse { mobileDefaultAutoConnectEnabled() }
+    }
+
     fun setAutoConnect(enabled: Boolean) {
-        preferences.edit().putBoolean("auto_connect_enabled", enabled).apply()
         postOnOwner {
-            state.setLinkAutoConnect(enabled)
-            if (enabled) {
-                state.applyLinkEvent(MobileLinkEventDto.RestorationFinished)
+            val saved = runCatching {
+                val database = (context.applicationContext as CutoutApplication).rides.databaseForNativeOwner()
+                database.saveAutoConnectEnabled(enabled)
+            }.onSuccess {
+                if (preferences.contains(LEGACY_AUTO_CONNECT_KEY)) {
+                    preferences.edit().remove(LEGACY_AUTO_CONNECT_KEY).apply()
+                }
+            }.onFailure { error ->
+                Log.w("CutoutBle", "Auto-connect preference could not be saved", error)
+                publish()
+            }.getOrNull() ?: return@postOnOwner
+            cachedAutoConnectEnabled = saved
+            val effect = state.applyAutoConnectPreference(saved)
+            if (effect == MobileAutoConnectRestorationEffectDto.ATTEMPT_RESTORE) {
                 tryRestoreSelectedDeviceOnOwner()
             }
+            publish()
         }
     }
 
     fun browseNearby() = postOnOwner {
-        state.applyLinkEvent(MobileLinkEventDto.RestorationStarted)
+        state.beginNearbyDeviceBrowse()
     }
 
     private data class BatteryEstimatorObservation(
@@ -1694,6 +1729,7 @@ class AndroidBleClient(
     }
 
     companion object {
+        private const val LEGACY_AUTO_CONNECT_KEY = "auto_connect_enabled"
         private val secureRandom = SecureRandom()
         private val VESC_NOTIFY: UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
     }

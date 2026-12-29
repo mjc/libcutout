@@ -32,6 +32,8 @@ protocol DevicePickerSelectionDatabase {
         requestedPlatformIdentifier: String?,
         legacyPlatformIdentifier: String?, legacyDisplayName: String?, updatedAtMilliseconds: UInt64
     ) throws -> MobileRememberedDeviceDto
+    func resolveAutoConnectEnabled(legacyEnabled: Bool?) throws -> MobileAutoConnectPreferenceDto
+    func saveAutoConnectEnabled(enabled: Bool) throws -> Bool
 }
 
 extension RideDatabaseHandle: DevicePickerSelectionDatabase {}
@@ -71,17 +73,57 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
     public var requiresDatabaseLoad: Bool { database != nil }
 
     /// Whether the app should automatically connect to the saved vehicle when discovered.
-    /// Defaults to `true` until explicitly disabled.
+    /// Rust owns the durable preference and default (`true` until explicitly disabled).
     public var autoConnectEnabled: Bool {
+        if let database {
+            return resolveAutoConnectEnabled(from: database)
+        }
         guard defaults.object(forKey: Self.autoConnectEnabledKey) != nil else {
-            return true
+            return mobileDefaultAutoConnectEnabled()
         }
         return defaults.bool(forKey: Self.autoConnectEnabledKey)
     }
 
+    /// Loads the authoritative auto-connect preference away from Main for database-backed stores.
+    public func loadAutoConnectEnabled() async -> Bool {
+        await Task.detached(priority: .utility) { [self] in
+            autoConnectEnabled
+        }.value
+    }
+
     /// Persists whether the app should automatically connect to the saved vehicle when discovered.
     public func setAutoConnectEnabled(_ enabled: Bool) {
+        if let database {
+            do {
+                _ = try database.saveAutoConnectEnabled(enabled: enabled)
+                defaults.removeObject(forKey: Self.autoConnectEnabledKey)
+            } catch {
+                Self.logger.error(
+                    "Failed to save auto-connect preference: \(String(describing: error), privacy: .public)"
+                )
+            }
+            return
+        }
         defaults.set(enabled, forKey: Self.autoConnectEnabledKey)
+    }
+
+    private func resolveAutoConnectEnabled(from database: any DevicePickerSelectionDatabase) -> Bool {
+        let legacyEnabled =
+            defaults.object(forKey: Self.autoConnectEnabledKey) != nil
+            ? defaults.bool(forKey: Self.autoConnectEnabledKey)
+            : nil
+        do {
+            let resolved = try database.resolveAutoConnectEnabled(legacyEnabled: legacyEnabled)
+            if resolved.migratedLegacy {
+                defaults.removeObject(forKey: Self.autoConnectEnabledKey)
+            }
+            return resolved.enabled
+        } catch {
+            Self.logger.error(
+                "Failed to resolve auto-connect preference: \(String(describing: error), privacy: .public)"
+            )
+            return mobileDefaultAutoConnectEnabled()
+        }
     }
 
     /// Injected preference-only stores can seed presentation without a database round trip.

@@ -3,8 +3,7 @@ import CutoutMobileFFI
 import SwiftUI
 
 struct ShareRoutePrivacySettingsView: View {
-    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var endpointRadiusM = Int(
-        ShareRoutePrivacySettings.defaultRadius)
+    @State private var endpointRadiusM = Int(ShareRoutePrivacySettings.defaultRadius)
 
     var body: some View {
         ScrollView {
@@ -36,10 +35,14 @@ struct ShareRoutePrivacySettingsView: View {
         .tint(RideHorizonTheme.peach)
         .horizonScreenCanvas()
         .navigationTitle(localizedAppText("setup.share_privacy"))
-        .onAppear {
+        .task {
             endpointRadiusM = Int(
-                ShareRoutePrivacySettings.validRadius(UInt32(clamping: endpointRadiusM))
-            )
+                (try? await ShareRoutePrivacySettings.loadDurableRadius()) ?? ShareRoutePrivacySettings.defaultRadius)
+        }
+        .onChange(of: endpointRadiusM) { _, value in
+            Task {
+                try? await ShareRoutePrivacySettings.saveDurableRadius(UInt32(clamping: value))
+            }
         }
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -53,6 +56,25 @@ enum ShareRoutePrivacySettings {
     static var defaultRadius: UInt32 { mobileShareRoutePreference(radiusM: nil) }
     static func validRadius(_ radiusM: UInt32) -> UInt32 {
         mobileShareRoutePreference(radiusM: radiusM)
+    }
+
+    @MainActor
+    static func loadDurableRadius() async throws -> UInt32 {
+        let database = try await RustPersistenceStore.open()
+        let defaults = UserDefaults.standard
+        if let legacyRadius = defaults.object(forKey: radiusKey) as? Int {
+            let authoritative = try database.importLegacyShareRoutePrivacyRadiusM(
+                radiusM: UInt32(clamping: legacyRadius))
+            defaults.removeObject(forKey: radiusKey)
+            return authoritative
+        }
+        return try database.shareRoutePrivacyRadiusM()
+    }
+
+    @MainActor
+    static func saveDurableRadius(_ radiusM: UInt32) async throws {
+        let database = try await RustPersistenceStore.open()
+        _ = try database.saveShareRoutePrivacyRadiusM(radiusM: radiusM)
     }
 
     static func coversRide(

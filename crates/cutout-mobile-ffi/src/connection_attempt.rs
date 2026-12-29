@@ -1,9 +1,11 @@
 //! Immutable connection admission through the existing session-state mutex.
 
+mod auto_connect;
 mod detection;
 mod link_view;
 mod remembered;
 mod restoration;
+pub use auto_connect::*;
 pub use detection::*;
 pub use link_view::*;
 pub use restoration::*;

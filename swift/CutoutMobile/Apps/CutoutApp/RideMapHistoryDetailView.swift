@@ -44,8 +44,7 @@ struct RideMapHistoryMusicDetail {
 
 struct RideMapHistoryDetailView: View {
     @Environment(\.musicCompactPlayerFrame) private var musicCompactPlayerFrame
-    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var shareRadiusM = Int(
-        ShareRoutePrivacySettings.defaultRadius)
+    @State private var shareRadiusM = Int(ShareRoutePrivacySettings.defaultRadius)
 
     let initialHistoryID: String?
     let rides: [MobileRideMapHistorySummaryDto]
@@ -418,9 +417,7 @@ struct RideMapHistoryDetailView: View {
                                     loadRoutePreview: loadRoutePreview,
                                     shareText: Self.shareText(for: ride, climb: climbText),
                                     endpointMetadata: endpointMetadata,
-                                    shareRadiusM: ShareRoutePrivacySettings.validRadius(
-                                        UInt32(clamping: shareRadiusM)
-                                    ),
+                                    shareRadiusM: ShareRoutePrivacySettings.validRadius(UInt32(clamping: shareRadiusM)),
                                     mapPosition: $mapPosition,
                                     isApplyingCamera: $isApplyingCamera,
                                     detailTimeline: detailTimeline,
@@ -467,6 +464,8 @@ struct RideMapHistoryDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: selectionTaskID) {
+            shareRadiusM = Int(
+                (try? await ShareRoutePrivacySettings.loadDurableRadius()) ?? ShareRoutePrivacySettings.defaultRadius)
             startedSelectionTaskID = selectionTaskID
             cursorElapsedMs = detailTimeline?.points.first?.elapsedMs ?? 0
             resetTimelineProjection()

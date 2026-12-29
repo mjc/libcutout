@@ -170,7 +170,9 @@ final class CutoutAppModelTests: XCTestCase {
         clear(DevicePickerSelectionStore())
         MusicProviderSelectionStore().set(.appleMusic)
         MusicPlayerVisibilityStore().setHidden(false)
-        MusicHistoryPolicyStore().set(.disabled)
+        if let database = MobileRideMapState.debugDatabase {
+            MusicHistoryPolicyStore(database: database).set(.disabled)
+        }
     }
 
     override func tearDown() {
@@ -178,7 +180,9 @@ final class CutoutAppModelTests: XCTestCase {
         clear(DevicePickerSelectionStore())
         MusicProviderSelectionStore().set(.appleMusic)
         MusicPlayerVisibilityStore().setHidden(false)
-        MusicHistoryPolicyStore().set(.disabled)
+        if let database = MobileRideMapState.debugDatabase {
+            MusicHistoryPolicyStore(database: database).set(.disabled)
+        }
         super.tearDown()
     }
 
@@ -273,7 +277,11 @@ final class CutoutAppModelTests: XCTestCase {
             let suiteName = "CutoutAppMusicHistoryNewRide-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
             defer { defaults.removePersistentDomain(forName: suiteName) }
-            let policyStore = MusicHistoryPolicyStore(defaults: defaults)
+            let databaseURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("CutoutAppMusicHistoryNewRide-\(UUID().uuidString).sqlite")
+            defer { try? FileManager.default.removeItem(at: databaseURL) }
+            let database = try openRideDatabase(path: databaseURL.path)
+            let policyStore = MusicHistoryPolicyStore(database: database, defaults: defaults)
             let driver = SessionDriverSpy(rows: [])
             let model = CutoutAppModel(
                 core: driver,
@@ -297,7 +305,11 @@ final class CutoutAppModelTests: XCTestCase {
         let suiteName = "CutoutAppMusicHistoryAtomicStart-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let policyStore = MusicHistoryPolicyStore(defaults: defaults)
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CutoutAppMusicHistoryAtomicStart-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let database = try openRideDatabase(path: databaseURL.path)
+        let policyStore = MusicHistoryPolicyStore(database: database, defaults: defaults)
         policyStore.set(.humanReadable)
         let driver = SessionDriverSpy(rows: [])
         driver.duringGpsOnlyCompletion = { policyStore.set(.disabled) }
@@ -1592,6 +1604,87 @@ final class CutoutAppModelTests: XCTestCase {
 
             XCTAssertEqual(driver.pairedPlatformIdentifiers, testCase.expectedPairs)
         }
+    }
+
+    @MainActor
+    func testToggleAutoConnectOffAndOnRearmsRestorationThroughRust() {
+        let suiteName = "CutoutAppModelTests.autoConnectToggle.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = DevicePickerSelectionStore(defaults: defaults)
+        store.save(platformIdentifier: "euc-toggle")
+        store.setAutoConnectEnabled(false)
+        let row = DevicePickerRow(
+            id: "euc-toggle",
+            title: "EUC",
+            subtitle: "Supported device",
+            detail: "Device auto",
+            state: DevicePickerRowState(action: .use),
+            symbolName: "circle.hexagongrid.circle",
+            connectionRoute: .electricUnicycle,
+            protocolFamily: nil
+        )
+        let driver = SessionDriverSpy(rows: [row], notifyBluetoothRestorationOnStart: false)
+        let model = CutoutAppModel(
+            core: driver,
+            selectedDeviceStore: store,
+            rideSessionMarkerStore: RideSessionMarkerStore(defaults: defaults)
+        )
+        model.start()
+        driver.onBluetoothRestorationResolved?(nil)
+        XCTAssertTrue(driver.pairedPlatformIdentifiers.isEmpty)
+        XCTAssertFalse(model.autoConnectEnabled)
+
+        model.setAutoConnectEnabled(true)
+        XCTAssertTrue(model.autoConnectEnabled)
+        XCTAssertEqual(driver.pairedPlatformIdentifiers, ["euc-toggle"])
+
+        // Toggling off while connected does not disconnect or reset link state.
+        driver.emitPhase(.subscribing)
+        driver.emitPhase(.live)
+        let liveBefore = model.connectionState
+        model.setAutoConnectEnabled(false)
+        XCTAssertFalse(model.autoConnectEnabled)
+        XCTAssertEqual(driver.disconnectCount, 0)
+        XCTAssertEqual(model.connectionState, liveBefore)
+    }
+
+    @MainActor
+    func testBrowsingNearbyWhileIdleSuppressesAutoPairingWithoutChangingStage() {
+        let suiteName = "CutoutAppModelTests.browseIdle.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = DevicePickerSelectionStore(defaults: defaults)
+        store.save(platformIdentifier: "euc-saved")
+        let row = DevicePickerRow(
+            id: "euc-saved",
+            title: "EUC",
+            subtitle: "Supported device",
+            detail: "Device auto",
+            state: DevicePickerRowState(action: .use),
+            symbolName: "circle.hexagongrid.circle",
+            connectionRoute: .electricUnicycle,
+            protocolFamily: nil
+        )
+        let driver = SessionDriverSpy(rows: [], notifyBluetoothRestorationOnStart: false)
+        let model = CutoutAppModel(
+            core: driver,
+            selectedDeviceStore: store,
+            rideSessionMarkerStore: RideSessionMarkerStore(defaults: defaults)
+        )
+        model.start()
+        driver.onBluetoothRestorationResolved?(nil)
+        XCTAssertTrue(driver.rideSessionStateHandle.linkView().canAutoPair)
+        let stageBefore = driver.rideSessionStateHandle.linkView().stage
+
+        model.startScanningForNearbyVehicles()
+        XCTAssertEqual(driver.nearbyScanCount, 1)
+        XCTAssertEqual(driver.disconnectCount, 0)
+        XCTAssertFalse(driver.rideSessionStateHandle.linkView().canAutoPair)
+        XCTAssertEqual(driver.rideSessionStateHandle.linkView().stage, stageBefore)
+        XCTAssertNil(driver.rideSessionStateHandle.automaticLinkTarget(available: [row.id]))
     }
 
     @MainActor
@@ -4417,7 +4510,11 @@ final class CutoutAppModelTests: XCTestCase {
         let suiteName = "CutoutAppModelTests.automaticMusicHistory.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let preference = MusicHistoryPolicyStore(defaults: defaults)
+        let databaseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CutoutAppModelTests.automaticMusicHistory.\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let database = try openRideDatabase(path: databaseURL.path)
+        let preference = MusicHistoryPolicyStore(database: database, defaults: defaults)
         preference.set(.humanReadable)
         let driver = SessionDriverSpy(rows: [])
         let model = CutoutAppModel(core: driver, musicHistoryPolicyStore: preference)
@@ -4444,7 +4541,7 @@ final class CutoutAppModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let selectedDeviceStore = DevicePickerSelectionStore(database: database, defaults: defaults)
-        MusicHistoryPolicyStore().set(.humanReadable)
+        MusicHistoryPolicyStore(database: database).set(.humanReadable)
         selectedDeviceStore.save(platformIdentifier: fixture.candidate.platformIdentifier)
         let core = CutoutSessionCore(
             testScript: fixture.testScript,

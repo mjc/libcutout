@@ -301,8 +301,6 @@ struct RideVideoExportSheet: View {
     let routePoints: [MobileRideMapRouteDisplayPoint]
     let routeIsComplete: Bool
     let routeIsSimplified: Bool
-    @AppStorage(ShareRoutePrivacySettings.radiusKey) private var configuredRadiusM = Int(
-        ShareRoutePrivacySettings.defaultRadius)
     @State private var options = RideVideoExportOptions()
     @State private var routeRadiusM = ShareRoutePrivacySettings.defaultRadius
     @State private var exportTask: Task<Void, Never>?
@@ -565,8 +563,9 @@ struct RideVideoExportSheet: View {
             cancelExport()
             previewTask?.cancel()
         }
-        .onAppear {
-            routeRadiusM = ShareRoutePrivacySettings.validRadius(UInt32(clamping: configuredRadiusM))
+        .task {
+            routeRadiusM =
+                (try? await ShareRoutePrivacySettings.loadDurableRadius()) ?? ShareRoutePrivacySettings.defaultRadius
         }
         .fileImporter(isPresented: $showingClipPicker, allowedContentTypes: [.movie], allowsMultipleSelection: false) {
             result in

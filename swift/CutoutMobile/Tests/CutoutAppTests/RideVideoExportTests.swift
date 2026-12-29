@@ -8,6 +8,28 @@ import XCTest
 
 @MainActor
 final class RideVideoExportTests: XCTestCase {
+    func testDurableRoutePrivacyRadiusValidatesPersistsAndDoesNotOverwrite() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ShareRoutePrivacy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent("rides.sqlite").path
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let database = try openRideDatabase(path: path)
+        XCTAssertEqual(try database.shareRoutePrivacyRadiusM(), 200)
+        for radius in [UInt32(100), 200, 500, 1_000] {
+            XCTAssertEqual(try database.saveShareRoutePrivacyRadiusM(radiusM: radius), radius)
+            XCTAssertEqual(try database.shareRoutePrivacyRadiusM(), radius)
+        }
+        XCTAssertThrowsError(try database.saveShareRoutePrivacyRadiusM(radiusM: 201))
+        XCTAssertEqual(try database.importLegacyShareRoutePrivacyRadiusM(radiusM: 100), 1_000)
+        try database.shutdown()
+
+        let reopened = try openRideDatabase(path: path)
+        defer { try? reopened.shutdown() }
+        XCTAssertEqual(try reopened.shareRoutePrivacyRadiusM(), 1_000)
+    }
+
     func testRouteSharingRejectsCroppedMapsAndHonorsRadiusChanges() {
         let points = (0..<4).map { index in
             MobileRideMapRouteDisplayPoint(

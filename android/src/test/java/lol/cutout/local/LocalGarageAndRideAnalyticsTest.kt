@@ -265,7 +265,7 @@ class LocalGarageAndRideAnalyticsTest {
         var currentNowMs = System.currentTimeMillis()
         val controller = RideHistoryController(runtime) { currentNowMs }
         val mapSurface = RecordingRideMapSurface(activity)
-        val panel = RideHistoryPanel(activity, controller, mapSurface) {}
+        val panel = RideHistoryPanel(activity, controller, runtime, mapSurface) {}
         controller.onChanged = { panel.render() }
         activity.setContentView(panel)
         try {
@@ -491,7 +491,7 @@ class LocalGarageAndRideAnalyticsTest {
         val runtime = RideMapRuntime(hostActivity)
         val controller = RideHistoryController(runtime)
         val mapSurface = RecordingRideMapSurface(hostActivity)
-        val panel = RideHistoryPanel(hostActivity, controller, mapSurface) {}
+        val panel = RideHistoryPanel(hostActivity, controller, runtime, mapSurface) {}
         hostActivity.setContentView(panel)
         try {
             assertTrue(await<Boolean> { done -> runtime.withCore({ it.isReady() }, done) })
@@ -761,7 +761,7 @@ class LocalGarageAndRideAnalyticsTest {
 
             val controller = RideHistoryController(runtime) { legacyStartWallMs + 100_000L }
             val mapSurface = RecordingRideMapSurface(activity)
-            val panel = RideHistoryPanel(activity, controller, mapSurface) {}
+            val panel = RideHistoryPanel(activity, controller, runtime, mapSurface) {}
             activity.setContentView(panel)
             try {
                 val listLoaded = CountDownLatch(1)
@@ -856,7 +856,7 @@ class LocalGarageAndRideAnalyticsTest {
             var currentNowMs = baseWallMs + addedRides * 20_000L + 10_000L
             val controller = RideHistoryController(runtime) { currentNowMs }
             val mapSurface = RecordingRideMapSurface(activity)
-            val panel = RideHistoryPanel(activity, controller, mapSurface) {}
+            val panel = RideHistoryPanel(activity, controller, runtime, mapSurface) {}
             activity.setContentView(panel)
             try {
                 val baselineLatch = CountDownLatch(1)
