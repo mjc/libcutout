@@ -92,6 +92,19 @@ impl CutoutSessionState {
         )
     }
 
+    /// Captures may verify a decoder for file metadata without selecting Ride.
+    #[must_use]
+    pub fn link_view(&self) -> crate::LinkView {
+        let mut view = self.connection.link_view().clone();
+        if self.device_connection_intent == DeviceConnectionIntent::RecordOnly {
+            view.auto_pair_allowed = false;
+            if view.stage == crate::LinkStage::Live {
+                view.stage = crate::LinkStage::Capturing;
+            }
+        }
+        view
+    }
+
     /// Project the outcome of advancing a previously pending attempt. The caller
     /// holds the session exclusively from admission through this observation.
     #[must_use]

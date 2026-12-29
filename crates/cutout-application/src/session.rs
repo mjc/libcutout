@@ -300,19 +300,12 @@ impl ApplicationDeviceSession {
         if !state.connection.is_pending(token) {
             return Action::Ignored;
         }
-        if state.device_connection_intent == cutout_core::DeviceConnectionIntent::RecordOnly {
-            self.protocol
-                .session_state_mut()
-                .connection
-                .finish_detection(token, false);
-        } else {
-            match event {
-                Event::Deadline => self.expire_attempt(token, at),
-                Event::Evidence => self.resolve(token, false, at),
-                Event::ProbeFinished => {
-                    let complete = !self.detector_resolution().awaits_passive_evidence();
-                    self.resolve(token, complete, at);
-                }
+        match event {
+            Event::Deadline => self.expire_attempt(token, at),
+            Event::Evidence => self.resolve(token, false, at),
+            Event::ProbeFinished => {
+                let complete = !self.detector_resolution().awaits_passive_evidence();
+                self.resolve(token, complete, at);
             }
         }
         self.session_state().detection_action(token)

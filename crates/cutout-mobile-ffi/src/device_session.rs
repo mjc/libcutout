@@ -3230,7 +3230,7 @@ mod tests {
     }
 
     #[test]
-    fn detection_event_explicit_capture_cannot_promote_a_valid_reply() {
+    fn detection_event_capture_verifies_the_decoder_without_opening_ride() {
         let handle = CutoutSessionStateHandle::new();
         handle.set_device_connection_intent(crate::DeviceConnectionIntentDto::RecordOnly);
         let token = handle
@@ -3241,8 +3241,14 @@ mod tests {
         handle.observe_connection_notification(token.clone(), VESC_REPLY.to_vec());
         let outcome =
             handle.advance_connection_detection(token, MobileDetectionEventDto::Evidence, 1);
-        assert_eq!(outcome.action, MobileDetectionActionDto::RecordOnly);
-        assert!(outcome.session.identity.is_none());
+        assert_eq!(outcome.action, MobileDetectionActionDto::Verified);
+        assert_eq!(
+            outcome.session.identity.unwrap().protocol,
+            MobileProtocolFamilyDto::Vesc
+        );
+        let view = handle.link_view();
+        assert_eq!(view.stage, crate::MobileLinkStageDto::Capturing);
+        assert!(!view.can_auto_pair);
     }
 
     #[test]

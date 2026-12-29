@@ -118,11 +118,11 @@ pub struct MobileLinkViewDto {
 
 impl MobileLinkViewDto {
     fn read(inner: &crate::MobileSessionState, effect: LinkEffect) -> Self {
-        let view = inner.session_state().connection.link_view();
+        let view = inner.session_state().link_view();
         Self {
             stage: view.stage.into(),
-            platform_identifier: view.platform_identifier.clone(),
             can_auto_pair: view.can_auto_pair(),
+            platform_identifier: view.platform_identifier,
             session: inner.snapshot().into(),
             accepted: effect != LinkEffect::Ignored,
             disconnect_unidentified: effect == LinkEffect::DisconnectUnidentified,
