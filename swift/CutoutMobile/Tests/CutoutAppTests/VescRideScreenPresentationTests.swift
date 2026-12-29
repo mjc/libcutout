@@ -29,7 +29,7 @@ final class VescRideScreenPresentationTests: XCTestCase {
         else {
             return XCTFail("A fresh zero speed must remain available")
         }
-        XCTAssertEqual(value, "0")
+        XCTAssertEqual(value, "0.0")
     }
 
     func testCockpitProjectionUsesOnlyFreshSnapshotSpeedAndKeepsFreshZero() {

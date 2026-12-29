@@ -1855,6 +1855,11 @@ public final class CutoutSessionCore: NSObject {
                     platformIdentifier: platformIdentifier, nowMs: clock.now().rawValue
                 ).token
             else { return false }
+            _ = rustSessionState.observeLink(
+                event: .identify(identifier: platformIdentifier),
+                label: MobileLinkLabelDto(
+                    title: testScript.candidate.displayName, route: nil, family: detectedProtocol?.dto),
+                diagnostic: nil)
             restoreUserVehicleKind(for: token)
             if let vescBoardProfile {
                 _ = rustSessionState.configureConnectionVescProfile(token: token, profile: vescBoardProfile)
@@ -2373,9 +2378,8 @@ public final class CutoutSessionCore: NSObject {
     private func setPhase(_ phase: SessionConnectionPhase) {
         let previous = rustSessionState.linkView()
         let previousPhase = SessionConnectionPhase.fromLink(previous)
-        if phase == .live, previous.stage == .live,
-            lastDeliveredPhaseRevision == previous.session.connection.revision
-        {
+        if phase == .live, previousPhase == .live {
+            publishObservedPhase(previous)
             return
         }
         let requested = SessionConnectionPresentation(
@@ -2445,9 +2449,9 @@ public final class CutoutSessionCore: NSObject {
         guard snapshot != publishedDeviceSessionSnapshot else { return }
         publishedDeviceSessionSnapshot = snapshot
         // Verification is a Rust transition. Deliver it even when no telemetry follows.
-        if snapshot.connection.readiness == .verified {
+        if snapshot.connection.readiness == .verified || snapshot.connection.readiness == .recordOnly {
             let link = rustSessionState.linkView()
-            if link.session.connection == snapshot.connection {
+            if link.session.connection == snapshot.connection, SessionConnectionPhase.fromLink(link) == .live {
                 publishObservedPhase(link)
             }
         }

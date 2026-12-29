@@ -4721,7 +4721,13 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     func beginNearbyScan() { nearbyScanCount += 1 }
 
     func emitPhase(_ phase: SessionConnectionPhase) {
-        fixtureRetry = nil
+        if let retry = fixtureRetry {
+            guard phase != .live else { return }
+            if phase == .subscribing, rideSessionStateHandle.linkView().stage == .failed {
+                _ = rideSessionStateHandle.applyLinkEvent(event: .select(identifier: retry.platformIdentifier))
+            }
+            fixtureRetry = nil
+        }
         let event = SessionConnectionPresentation(
             phase: phase, isRecordOnly: isRecordOnlyConnection, connection: connectionSnapshot)
         let view = projectProgress(event)
@@ -6349,6 +6355,8 @@ extension CutoutAppModelTests {
         model.demoInjectDropout()
         XCTAssertEqual(model.watchFrame().state, .delayed)
 
+        // The real sample ages while the demo clock advances independently.
+        driver.nowValue = 20_000
         // Exiting Demo must not resurrect the stale real BLE display cache.
         model.exitDemoSession()
         XCTAssertNotEqual(model.watchFrame().state, .live)

@@ -1471,7 +1471,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(capture.finishCount, 0)
     }
 
-    func testLinkUpCaptureFailureDoesNotFailTheConnection() {
+    func testLinkUpCaptureFailureDoesNotFailTheConnection() throws {
         let capture = CaptureRecorderSpy()
         capture.recordLinkUpResult = .failed
         let core = CutoutSessionCore(
@@ -1485,6 +1485,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         )
         XCTAssertTrue(core.recordOnly(platformIdentifier: scriptedVescCandidate.platformIdentifier))
 
+        try establishLink(core, identifier: scriptedVescCandidate.platformIdentifier)
         core.applyLinkUpStep(CoreBluetoothSessionStep(operations: [], snapshot: nil))
 
         XCTAssertEqual(core.phase, .subscribing)
@@ -1492,7 +1493,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(capture.finishCount, 1)
     }
 
-    func testLinkUpCaptureFailureIsAppliedAfterDisplayReductionAndPhaseChange() {
+    func testLinkUpCaptureFailureIsAppliedAfterDisplayReductionAndPhaseChange() throws {
         var events = [String]()
         let capture = CaptureRecorderSpy()
         capture.recordLinkUpResult = .failed
@@ -1525,6 +1526,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             phaseWhenCaptureFailed = core.phase
         }
 
+        try establishLink(core, identifier: scriptedVescCandidate.platformIdentifier)
         core.applyLinkUpStep(
             CoreBluetoothSessionStep(
                 operations: [],
@@ -1538,7 +1540,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(capture.finishCount, 1)
     }
 
-    func testLinkUpSnapshotIsReducedWhenCaptureRecordingFails() {
+    func testLinkUpSnapshotIsReducedWhenCaptureRecordingFails() throws {
         let capture = CaptureRecorderSpy()
         capture.recordLinkUpResult = .failed
         let receivedAt = MonotonicMilliseconds(42)
@@ -1554,6 +1556,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertTrue(core.recordOnly(platformIdentifier: scriptedVescCandidate.platformIdentifier))
         let snapshot = TelemetrySnapshot(at: receivedAt, speed: speedValue(1_234))
 
+        try establishLink(core, identifier: scriptedVescCandidate.platformIdentifier)
         core.applyLinkUpStep(CoreBluetoothSessionStep(operations: [], snapshot: snapshot))
 
         XCTAssertEqual(core.displayState.speed.millimetersPerSecond, 1_234)
@@ -2435,8 +2438,9 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(connection.token?.platformIdentifier, platformIdentifier)
     }
 
-    func testRecoverableGattFailureDoesNotPublishTerminalRideFailure() {
+    func testRecoverableGattFailureDoesNotPublishTerminalRideFailure() throws {
         let core = CutoutSessionCore()
+        try verifyVesc(core)
         core.applyNotificationStep(
             CoreBluetoothSessionStep(operations: [], snapshot: nil),
             receivedAt: MonotonicMilliseconds(100)
@@ -2449,11 +2453,13 @@ final class CutoutSessionCoreTests: XCTestCase {
         }
 
         XCTAssertEqual(disconnects, 1)
+        XCTAssertEqual(core.phase, .live, "the verified link survives until transport termination")
+        core.handleTransportTermination(platformIdentifier: "board", error: nil, reconnect: {})
         XCTAssertEqual(core.phase, .discoveringServices)
         XCTAssertFalse(core.isRecordOnlyConnection)
     }
 
-    func testUnresolvedRestoredConnectionRetriesInsteadOfEnteringCaptureOnly() {
+    func testUnresolvedRestoredConnectionRetriesInsteadOfEnteringCaptureOnly() throws {
         let defaults = UserDefaults(suiteName: #function)!
         defer { defaults.removePersistentDomain(forName: #function) }
         let selectionStore = DevicePickerSelectionStore(defaults: defaults)
@@ -2468,6 +2474,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             "wheel-a"
         )
 
+        try establishLink(core, identifier: "wheel-a")
         core.recordUnresolvedProtocolDetection(.timedOut, on: nil)
 
         XCTAssertEqual(core.phase, .discoveringServices)
@@ -3101,6 +3108,12 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertTrue(connectionState.verifiedConnectionAttemptIsCurrent(token: replacementAttempt))
     }
 
+    private func establishLink(_ core: CutoutSessionCore, identifier: String = "board") throws {
+        let state = core.rideSessionStateHandle
+        let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: identifier, nowMs: 0).token)
+        _ = state.connectionLinkEstablished(token: token)
+    }
+
     private func verifyVesc(_ core: CutoutSessionCore, identifier: String = "board") throws {
         let state = core.rideSessionStateHandle
         let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: identifier, nowMs: 0).token)
@@ -3199,7 +3212,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(core.displayState.lastUpdate, MonotonicMilliseconds(42))
     }
 
-    func testCaptureWriterFailureIsAppliedAfterNotificationDisplayReduction() {
+    func testCaptureWriterFailureIsAppliedAfterNotificationDisplayReduction() throws {
         var events = [String]()
         let capture = CaptureRecorderSpy()
         capture.onPublishFailure = { events.append("capture-failure") }
@@ -3227,6 +3240,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         )
         XCTAssertTrue(core.recordOnly(platformIdentifier: scriptedVescCandidate.platformIdentifier))
 
+        try verifyVesc(core, identifier: scriptedVescCandidate.platformIdentifier)
         core.applyNotificationStep(
             CoreBluetoothSessionStep(operations: [], snapshot: TelemetrySnapshot(speed: speedValue(1_234))),
             receivedAt: MonotonicMilliseconds(42)
@@ -3239,7 +3253,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(capture.finishCount, 1)
     }
 
-    func testLinkUpRunsSharedEffectsBeforeOneNonNotificationDisplayReduction() {
+    func testLinkUpRunsSharedEffectsBeforeOneNonNotificationDisplayReduction() throws {
         var events = [String]()
         let effects = CutoutSessionNotificationEffects(
             applyActions: { _ in
@@ -3267,6 +3281,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         )
         let snapshot = TelemetrySnapshot(at: receivedAt, speed: speedValue(2_468))
 
+        try establishLink(core, identifier: scriptedVescCandidate.platformIdentifier)
         core.applyLinkUpStep(CoreBluetoothSessionStep(operations: [], snapshot: snapshot))
 
         XCTAssertEqual(events, ["actions", "map", "bms", "display"])
@@ -4315,7 +4330,7 @@ final class CutoutSessionCoreTests: XCTestCase {
         }
     }
 
-    func testNotificationWithoutSnapshotAdvancesLastUpdate() {
+    func testNotificationWithoutSnapshotAdvancesLastUpdate() throws {
         let core = CutoutSessionCore()
         let speedSnapshot = TelemetrySnapshot(
             speed: speedValue(1_234),
@@ -4323,6 +4338,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             batteryLevelEstimated: batteryLevelValue(77)
         )
 
+        try verifyVesc(core)
         core.applyNotificationStep(
             CoreBluetoothSessionStep(operations: [], snapshot: speedSnapshot),
             receivedAt: MonotonicMilliseconds(42)
@@ -5173,18 +5189,20 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertTrue(core.records.contains("begode_probe_write=imu"))
     }
 
-    func testBegodeProbeWriteDoesNotUseSkippedWriteGuard() {
+    func testBegodeProbeWriteDoesNotUseSkippedWriteGuard() throws {
         let core = CutoutSessionCore()
 
+        try verifyVesc(core)
         _ = core.writeWithoutResponse(channel: .bluetooth16(0xffe1), bytes: Data("N".utf8))
 
         XCTAssertEqual(core.phase, .failed(.missingWriteChannel))
         XCTAssertTrue(core.records.contains("begode_probe_write=model"))
     }
 
-    func testVescTelemetryRequestDoesNotUseSkippedWriteGuard() {
+    func testVescTelemetryRequestDoesNotUseSkippedWriteGuard() throws {
         let core = CutoutSessionCore()
 
+        try verifyVesc(core)
         _ = core.writeWithoutResponse(
             channel: .vescNordicUartWrite,
             bytes: Data([0x02, 0x01, 0x04, 0x40, 0x84, 0x03])
@@ -5193,9 +5211,10 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(core.phase, .failed(.missingWriteChannel))
     }
 
-    func testVescRealtimeTelemetryRequestDoesNotUseReadOnlyWriteGuard() {
+    func testVescRealtimeTelemetryRequestDoesNotUseReadOnlyWriteGuard() throws {
         let core = CutoutSessionCore()
 
+        try verifyVesc(core)
         _ = core.writeWithoutResponse(
             channel: .vescNordicUartWrite,
             bytes: Data([0x02, 0x01, 0x0e, 0xe1, 0xce, 0x03])
@@ -5247,18 +5266,20 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(sink.writes, [Data("N".utf8), Data("V".utf8), Data("M".utf8)])
     }
 
-    func testUnrelatedWriteReachesNormalTransportValidation() {
+    func testUnrelatedWriteReachesNormalTransportValidation() throws {
         let core = CutoutSessionCore()
 
+        try verifyVesc(core)
         _ = core.writeWithoutResponse(channel: .bluetooth16(0xffe1), bytes: Data([0x01]))
 
         XCTAssertEqual(core.phase, .failed(.missingWriteChannel))
         XCTAssertFalse(core.records.contains("begode_probe_write=model"))
     }
 
-    func testMultiBytePayloadStartingWithProbeByteReachesNormalTransportValidation() {
+    func testMultiBytePayloadStartingWithProbeByteReachesNormalTransportValidation() throws {
         let core = CutoutSessionCore()
 
+        try verifyVesc(core)
         _ = core.writeWithoutResponse(channel: .bluetooth16(0xffe1), bytes: Data("NAME".utf8))
 
         XCTAssertEqual(core.phase, .failed(.missingWriteChannel))
@@ -6321,7 +6342,7 @@ final class CutoutSessionCoreTests: XCTestCase {
             evidence: "test script",
             detail: "settings crash fixture",
             support: .supported(connectionRoute: .electricUnicycle, electricUnicycleModel: .aero),
-            symbolName: "circle.hexagongrid.circle"
+            symbolName: "circle.hexagongrid.circle", protocolFamily: .veteranLeaperkimNosfet
         )
     }
     @MainActor
