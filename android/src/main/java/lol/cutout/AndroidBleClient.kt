@@ -1479,9 +1479,7 @@ class AndroidBleClient(
                 MobileDetectionActionDto.VERIFIED -> Unit
                 MobileDetectionActionDto.RETRY -> retryIdentification()
                 MobileDetectionActionDto.RECORD_ONLY -> {
-                    if (snapshot.connection.transport == MobileConnectionTransportStateDto.CONNECTED) {
-                        Unit
-                    } else {
+                    if (snapshot.connection.transport != MobileConnectionTransportStateDto.CONNECTED) {
                         val replacement = state.finishTransportDrain()
                         retire(invalidate = false)
                         connection = null

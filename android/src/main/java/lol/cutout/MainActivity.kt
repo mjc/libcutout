@@ -1205,9 +1205,13 @@ class MainActivity : Activity() {
                     lastRoutedRideGeneration = generation
                     if (page == R.string.devices) showPage(R.string.ride)
                 }
-            } else if (route.returnToPicker && page in SESSION_PAGES) {
-                devicesReturnPage = null
-                showPage(R.string.devices)
+            } else if (route.returnToPicker) {
+                // A direct launch into Tune has no Ride navigation to unwind.
+                if (page == R.string.ride || (lastRoutedRideGeneration != null && page in SESSION_PAGES)) {
+                    devicesReturnPage = null
+                    showPage(R.string.devices)
+                }
+                lastRoutedRideGeneration = null
             }
             navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
             navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
