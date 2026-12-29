@@ -151,7 +151,10 @@ final class CaptureFeatureModel {
         return snapshot.attempt?.origin == .manual && Self.activeGeneration(in: snapshot) != nil
     }
     var isUserInitiated: Bool { lifecycle.attempt?.origin == .manual }
-    var status: CaptureStatus? { status(in: lifecycle) }
+    var status: CaptureStatus? {
+        access(keyPath: \.status)
+        return status(in: sessionState.captureLifecycleSnapshot())
+    }
 
     var recordingSummary: String {
         let snapshot = lifecycle
@@ -325,8 +328,11 @@ final class CaptureFeatureModel {
     func apply(_ event: CaptureEvent) {
         switch event {
         case .lifecycle:
-            // Callbacks invalidate observers; delayed payloads never overwrite Rust state.
+            // Progress changes writer counters without changing the recording summary.
             invalidateLifecycle()
+            if sessionState.captureLifecycleSnapshot().attempt?.stage != .recording {
+                withMutation(keyPath: \.status) {}
+            }
         case .started(let generation, let fileURL):
             let snapshot = lifecycle
             let context = acceptedStarts.removeValue(forKey: generation)
@@ -395,7 +401,8 @@ final class CaptureFeatureModel {
     }
 
     private func updateRecordingStatus() {
-        recordingStatus = .recording(label: label, notificationCount: notificationCount, fileName: fileName)
+        let next = CaptureStatus.recording(label: label, notificationCount: notificationCount, fileName: fileName)
+        if recordingStatus != next { recordingStatus = next }
     }
 
     private func complete(
