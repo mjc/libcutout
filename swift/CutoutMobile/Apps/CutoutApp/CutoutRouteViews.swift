@@ -291,6 +291,7 @@ struct EucRideRouteView: View {
             let projection = resolvedProjection(for: currentState, at: now)
             let session = model.device.deviceSessionSnapshot
             let identity = session?.identity
+            let vehicle = identity?.rideVehicle
             let telemetryFresh =
                 !model.isDemoTelemetryLost
                 && currentState?.phase == .live
@@ -300,8 +301,8 @@ struct EucRideRouteView: View {
             let rideLayoutProjection = mobileResolveHorizonRideLayout(
                 input: MobileHorizonRideLayoutInputDto(
                     connectionGeneration: session?.connection.token?.generation ?? 0,
-                    vehicleKind: identity?.vehicleKind ?? .unknown,
-                    isRefloatPackage: identity?.vescApplication == .refloat || identity?.vescApplication == .float,
+                    vehicleKind: vehicle?.vehicleKind ?? .unknown,
+                    isRefloatPackage: vehicle?.displayKind == .balanceVesc,
                     speedAvailable: HorizonRideRouteProjection.eucSpeedAvailable(
                         state: currentState,
                         aggregateIsFresh: telemetryFresh,
@@ -351,7 +352,7 @@ struct EucRideRouteView: View {
                         model: model,
                         state: currentState,
                         vehicleKind: rideLayoutProjection.resolvedVehicleKind,
-                        isRefloatPackage: identity?.vescApplication == .refloat || identity?.vescApplication == .float,
+                        isRefloatPackage: vehicle?.displayKind == .balanceVesc,
                         isStale: !telemetryFresh,
                         now: now
                     ),
@@ -527,10 +528,9 @@ enum HorizonRideRouteProjection {
                 let aggregateObservedAt,
                 let speedObservedAt
             else { return nil }
-            let isRefloat =
-                (snapshot?.application ?? identity?.vescApplication) == .refloat
-                || (snapshot?.application ?? identity?.vescApplication) == .float
-            let value = isRefloat ? Int32(clamping: speed.value.magnitude) : speed.value
+            let value = mobileRideDisplaySpeed(
+                rawMmPerS: speed.value,
+                displayKind: (snapshot?.rideVehicle ?? identity?.rideVehicle)?.displayKind ?? .unknown)
             return makePreviewSpeedReading(
                 millimetersPerSecond: value,
                 aggregateObservedAt: aggregateObservedAt,
@@ -1226,6 +1226,7 @@ struct VescRideRouteView: View {
                     let now = model.currentMonotonicTime
                     let snapshot = rideSnapshot(at: now)
                     let identity = sessionSnapshot?.identity
+                    let vehicle = identity?.rideVehicle
                     let telemetry = model.displayState.telemetry
                     let telemetryFresh =
                         !model.isDemoTelemetryLost
@@ -1237,9 +1238,8 @@ struct VescRideRouteView: View {
                     let rideLayoutProjection = mobileResolveHorizonRideLayout(
                         input: MobileHorizonRideLayoutInputDto(
                             connectionGeneration: connectionGeneration ?? 0,
-                            vehicleKind: identity?.vehicleKind ?? .unknown,
-                            isRefloatPackage: identity?.vescApplication == .refloat
-                                || identity?.vescApplication == .float,
+                            vehicleKind: vehicle?.vehicleKind ?? .unknown,
+                            isRefloatPackage: vehicle?.displayKind == .balanceVesc,
                             speedAvailable: HorizonRideRouteProjection.vescSpeedAvailable(
                                 snapshot: snapshot,
                                 telemetry: telemetry,
@@ -1295,8 +1295,7 @@ struct VescRideRouteView: View {
                                     vehicleKind: resolvedVehicleKind,
                                     telemetry: telemetry,
                                     batteryPercent: battery,
-                                    isRefloatPackage: snapshot?.application == .refloat
-                                        || snapshot?.application == .float,
+                                    isRefloatPackage: vehicle?.displayKind == .balanceVesc,
                                     isStale: stale,
                                     linkStage: model.device.link.stage,
                                     freshReadingsAt: now

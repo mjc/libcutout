@@ -2008,8 +2008,20 @@ public enum VescRideDashboardSupport: Equatable, Hashable, Sendable {
     case none
 }
 
+extension MobileDeviceIdentityDto {
+    public var rideVehicle: MobileRideVehicleDto {
+        mobileRideVehicle(vehicleKind: vehicleKind, protocolFamily: self.protocol, vescApplication: vescApplication)
+    }
+}
+
 public struct VescRideSnapshot: Equatable, Hashable, Sendable {
     public static let defaultTitle = "VESC"
+
+    public var rideVehicle: MobileRideVehicleDto {
+        mobileRideVehicle(
+            vehicleKind: vehicleKind, protocolFamily: isVescProtocol ? .vesc : nil,
+            vescApplication: application)
+    }
 
     public let title: String
     public let vehicleKind: VehicleKind
@@ -2136,8 +2148,7 @@ public struct VescRideSnapshot: Equatable, Hashable, Sendable {
             (recording?.summary.pointCount ?? 0) > 0
             ? statistics.map { Distance(value: $0.distanceMillimetres) } : nil
         let isNonVescBoard = identity?.protocol == .backfire || identity?.protocol == .catalog
-        let isBalancePackage =
-            identity?.vescApplication == .refloat || identity?.vescApplication == .float
+        let isBalancePackage = identity?.rideVehicle.displayKind == .balanceVesc
         let boardDistances = isNonVescBoard || isBalancePackage
         let application: VescApplication =
             isNonVescBoard ? .absent : (identity?.vescApplication ?? .pending)
@@ -2499,10 +2510,8 @@ public enum RideHeroReadout: Equatable, Hashable, Sendable {
         guard let boardSpeed = snapshot?.boardSpeed, speedFreshness != .unavailable else {
             return .unavailable(freshness: speedFreshness, severity: severity)
         }
-        let displayedSpeed =
-            (snapshot?.application == .refloat || snapshot?.application == .float)
-            ? Int32(clamping: boardSpeed.value.magnitude)
-            : boardSpeed.value
+        let displayedSpeed = mobileRideDisplaySpeed(
+            rawMmPerS: boardSpeed.value, displayKind: snapshot?.rideVehicle.displayKind ?? .unknown)
         return .available(
             value: RideUnits.speedText(
                 millimetersPerSecond: Int64(displayedSpeed),

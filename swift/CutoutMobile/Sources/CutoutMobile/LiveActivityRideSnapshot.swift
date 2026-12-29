@@ -416,8 +416,10 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         self.glyph = glyph
         self.connectionState = connectionState
         self.sessionStatus = Self.statusValue(rideState: rideState, connectionState: connectionState)
+        let displayKind = deviceIdentity?.rideVehicle.displayKind
         self.speed = Self.speedValue(
-            rideState: rideState, connectionState: connectionState, useMetricUnits: useMetricUnits)
+            rideState: rideState, connectionState: connectionState, displayKind: displayKind ?? .unknown,
+            useMetricUnits: useMetricUnits)
         self.battery = Self.batteryValue(telemetry: rideState.telemetry, connectionState: connectionState)
         self.packVoltage = Self.voltageValue(telemetry: rideState.telemetry, connectionState: connectionState)
         self.pwm = Self.pwmValue(rideState: rideState, connectionState: connectionState)
@@ -425,18 +427,11 @@ public struct LiveActivityRideSnapshot: Codable, Equatable, Hashable, Sendable {
         self.duration = Self.durationValue(rideDuration)
         self.distance = Self.distanceValue(rideDistance: rideDistance, useMetricUnits: useMetricUnits)
         let instrumentKind: LiveActivityBalanceInstrumentKind
-        if let deviceIdentity {
-            switch deviceIdentity.protocol {
-            case .vesc:
-                instrumentKind =
-                    (deviceIdentity.vescApplication == .refloat
-                        || deviceIdentity.vescApplication == .float) ? .refloat : .unavailable
-            case .veteranLeaperkimNosfet, .begodeGotway:
-                instrumentKind = .electricUnicycle
-            case .backfire:
-                instrumentKind = .unavailable
-            case .catalog:
-                instrumentKind = deviceIdentity.vehicleKind == .electricUnicycle ? .electricUnicycle : .unavailable
+        if let displayKind {
+            switch displayKind {
+            case .balanceVesc: instrumentKind = .refloat
+            case .euc: instrumentKind = .electricUnicycle
+            case .standardVesc, .unknown: instrumentKind = .unavailable
             }
         } else {
             // A typed EUC model remains valid evidence before the session identity arrives.
@@ -652,12 +647,14 @@ extension LiveActivityRideSnapshot {
     static func speedValue(
         rideState: EucRideScreenState,
         connectionState: LiveActivityRideConnectionState,
+        displayKind: MobileRideDisplayKindDto,
         useMetricUnits: Bool
     ) -> LiveActivityRideValue {
         let unit = RideUnits.speedUnit(useMetricUnits: useMetricUnits)
         return rideState.displayState.speed.millimetersPerSecond
-            .map { speed in
-                value(
+            .map { rawSpeed in
+                let speed = mobileRideDisplaySpeed(rawMmPerS: rawSpeed, displayKind: displayKind)
+                return value(
                     label: localizedLiveActivityText("live_activity.label.speed"),
                     value: RideUnits.speedText(millimetersPerSecond: Int64(speed), useMetricUnits: useMetricUnits),
                     unit: unit,

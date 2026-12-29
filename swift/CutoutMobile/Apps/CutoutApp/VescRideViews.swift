@@ -205,23 +205,11 @@ struct VescRideScreenView: View {
     @State private var drivetrainEditor: VescDrivetrainEditor?
 
     private var effectiveVehicleKind: MobileVehicleKindDto {
-        if let rideLayoutProjection {
-            return rideLayoutProjection.resolvedVehicleKind
-        }
-        return mobileResolveHorizonVehicleKind(
-            vehicleKind: liveSnapshot?.vehicleKind ?? .unknown,
-            isRefloatPackage: liveSnapshot?.application == .refloat || liveSnapshot?.application == .float,
-            hasFootpad: liveSnapshot?.footpad != nil
-        )
+        rideLayoutProjection?.resolvedVehicleKind ?? liveSnapshot?.rideVehicle.vehicleKind ?? .unknown
     }
 
     private var supportsFootpad: Bool {
-        if let rideLayoutProjection { return rideLayoutProjection.showsFootpad }
-        guard let liveSnapshot else { return false }
-        return mobileRideSupportsFootpad(
-            vehicleKind: liveSnapshot.vehicleKind,
-            isRefloatPackage: liveSnapshot.application == .refloat || liveSnapshot.application == .float
-        )
+        rideLayoutProjection?.showsFootpad ?? liveSnapshot?.rideVehicle.showsFootpad ?? false
     }
 
     private var effectivePreferences: MobileRideDisplayPreferencesDto {

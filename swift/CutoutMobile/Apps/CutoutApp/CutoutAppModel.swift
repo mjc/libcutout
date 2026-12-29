@@ -1044,11 +1044,6 @@ final class CutoutAppModel {
             demoLost: isDemoActive || isDemoTelemetryLost ? isDemoTelemetryLost : nil,
             hasReadings: telemetry?.hasVisibleRideValues == true, stale: isStale
         ).condition
-        let resolvedKind = mobileResolveHorizonVehicleKind(
-            vehicleKind: vehicleKind,
-            isRefloatPackage: isRefloatPackage,
-            hasFootpad: false
-        )
         let isMetricFresh: (MonotonicMilliseconds?) -> Bool = { stamp in
             guard let freshReadingsAt, let fallback = telemetry?.at ?? freshReadingsAt as MonotonicMilliseconds? else {
                 return true
@@ -1056,7 +1051,7 @@ final class CutoutAppModel {
             return RideDisplayPolicy.telemetryIsFresh(observedAt: stamp ?? fallback, now: freshReadingsAt)
         }
         let sampleNow = freshReadingsAt ?? telemetry?.at ?? core.now()
-        let ridge = horizonFootpadProjection(telemetry: telemetry, vehicleKind: resolvedKind, now: sampleNow)
+        let ridge = horizonFootpadProjection(telemetry: telemetry, vehicleKind: vehicleKind, now: sampleNow)
         let speedMmPerS =
             isMetricFresh(telemetry?.speedObservedAt)
             ? telemetry?.speed.map { RideCockpitTelemetryFormatter.unsignedSpeedMagnitude(from: $0.value) }
@@ -1067,7 +1062,7 @@ final class CutoutAppModel {
         )
         let input = makeHorizonOperatingInput(
             condition: condition,
-            vehicleKind: resolvedKind,
+            vehicleKind: vehicleKind,
             operatingState: telemetry?.operatingState,
             chargeMode: telemetry?.chargeMode,
             speedMmPerS: speedMmPerS,
@@ -1278,13 +1273,7 @@ final class CutoutAppModel {
     private static func verifiedSessionVehicleKind(
         sessionSnapshot: MobileDeviceSessionSnapshotDto?
     ) -> MobileVehicleKindDto {
-        guard let identity = sessionSnapshot?.identity else { return .unknown }
-        return mobileResolveHorizonVehicleKind(
-            vehicleKind: identity.vehicleKind,
-            isRefloatPackage: identity.protocol == .vesc
-                && (identity.vescApplication == .refloat || identity.vescApplication == .float),
-            hasFootpad: false
-        )
+        sessionSnapshot?.identity?.rideVehicle.vehicleKind ?? .unknown
     }
 
     private static func preferenceLookupVehicleKind(
@@ -2716,12 +2705,10 @@ final class CutoutAppModel {
         let useMetric = rideDisplayPreferences.useMetricUnits
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
         let sessionIdentity = device.deviceSessionSnapshot?.identity
-        frame.setRideMode(
-            vehicleKind: currentCockpitVehicleKind,
-            isRefloatPackage: sessionIdentity?.protocol == .vesc
-                && (sessionIdentity?.vescApplication == .refloat
-                    || sessionIdentity?.vescApplication == .float)
-        )
+        let vehicle = sessionIdentity?.rideVehicle
+        let vehicleKind = vehicle?.vehicleKind ?? .unknown
+        let isRefloat = vehicle?.displayKind == .balanceVesc
+        frame.setRideMode(vehicleKind: vehicleKind)
         frame.authorized = phoneAlarmAuthorization.capability.canSchedule
         frame.alarmsEnabled = phoneAlarmSettings?.enabled == true
         frame.alarmLimitText = phoneAlarmSettings.map {
@@ -2737,14 +2724,6 @@ final class CutoutAppModel {
         case .live where !isRecordOnlyCapture:
             let displayed = platformDisplay
             let sampleNow = isDemoActive ? (demoDriver?.now() ?? core.now()) : core.now()
-            let isRefloat =
-                sessionIdentity?.vescApplication == .refloat
-                || sessionIdentity?.vescApplication == .float
-            let vehicleKind = mobileResolveHorizonVehicleKind(
-                vehicleKind: currentCockpitVehicleKind,
-                isRefloatPackage: isRefloat,
-                hasFootpad: displayed.telemetry?.footpad != nil
-            )
             let operatingProjection: MobileHorizonOperatingProjectionDto?
             if let telemetry = displayed.telemetry {
                 let rideScreen = EucRideScreenState(phase: phase, displayState: displayed)
@@ -2780,7 +2759,7 @@ final class CutoutAppModel {
                 alarmThresholdPermille: rideDisplayPreferences.alarmHeadroomPermille,
                 legacyAlarmLimitPercent: phoneAlarmSettings?.pwmDutyPercent,
                 operatingProjection: operatingProjection,
-                isRefloatPackage: isRefloat,
+                displayKind: vehicle?.displayKind ?? .unknown,
                 isDemoTelemetryLost: isDemoTelemetryLost,
                 connection: isDemoActive ? nil : core.connectionSnapshot
             )

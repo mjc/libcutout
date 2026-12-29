@@ -169,10 +169,7 @@ func vescDebugRows(_ snapshot: VescRideSnapshot?, phase: SessionConnectionPhase,
             id: "motor-current", label: localizedAppText("vesc.debug.row.motor_current"),
             metricValue: vescDebugMetricValue(snapshot.motorCurrentMetricValue, format: "vesc.debug.value.current")),
     ]
-    if mobileRideSupportsFootpad(
-        vehicleKind: snapshot.vehicleKind,
-        isRefloatPackage: snapshot.application == .refloat || snapshot.application == .float
-    ) {
+    if snapshot.rideVehicle.showsFootpad {
         rows.append(
             RideKeyValueRow(
                 id: "footpad", label: localizedAppText("vesc.debug.row.footpad"),

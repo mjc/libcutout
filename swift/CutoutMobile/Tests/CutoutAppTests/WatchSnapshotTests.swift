@@ -523,14 +523,14 @@ final class WatchSnapshotTests: XCTestCase {
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(30), state: .idle)
         frame.setTelemetry(
             .init(telemetry: telemetry), now: .init(10_000),
-            board: true, vehicleKind: .onewheel, isRefloatPackage: true)
+            board: true, vehicleKind: .onewheel, displayKind: .balanceVesc)
         XCTAssertNotNil(frame.footpad)
         XCTAssertEqual(frame.activeWarning?.title, "Footpad off")
         let earlierExpiry = frame.expires
 
         frame.setTelemetry(
             .init(telemetry: telemetry), now: .init(10_000),
-            board: true, vehicleKind: .eskate, isRefloatPackage: true)
+            board: true, vehicleKind: .eskate, displayKind: .balanceVesc)
         XCTAssertNil(frame.footpad)
         XCTAssertNil(frame.activeWarning)
         XCTAssertGreaterThan(frame.expires, earlierExpiry)
@@ -571,7 +571,7 @@ final class WatchSnapshotTests: XCTestCase {
             board: true,
             vehicleKind: .onewheel,
             operatingProjection: operatingProjection,
-            isRefloatPackage: true)
+            displayKind: .balanceVesc)
 
         let remainingMilliseconds = RideTelemetryFreshnessPolicy.staleAfter.rawValue - 1_500
         XCTAssertEqual(
@@ -832,7 +832,7 @@ final class WatchSnapshotTests: XCTestCase {
             board: true,
             vehicleKind: .onewheel,
             operatingProjection: readyProj,
-            isRefloatPackage: true
+            displayKind: .balanceVesc
         )
         XCTAssertEqual(readyFrame.state, .live)
         XCTAssertFalse(readyFrame.isParked)
@@ -853,7 +853,7 @@ final class WatchSnapshotTests: XCTestCase {
             board: true,
             vehicleKind: .onewheel,
             operatingProjection: balanceProj,
-            isRefloatPackage: true
+            displayKind: .balanceVesc
         )
         XCTAssertTrue(balanceFrame.isBalancing)
         XCTAssertFalse(balanceFrame.isParked)
@@ -874,7 +874,7 @@ final class WatchSnapshotTests: XCTestCase {
             board: true,
             vehicleKind: .onewheel,
             operatingProjection: movingProj,
-            isRefloatPackage: true
+            displayKind: .balanceVesc
         )
         XCTAssertFalse(movingFrame.isBalancing)
         XCTAssertFalse(movingFrame.isParked)
@@ -896,7 +896,7 @@ final class WatchSnapshotTests: XCTestCase {
             board: true,
             vehicleKind: .onewheel,
             operatingProjection: parkedProj,
-            isRefloatPackage: true
+            displayKind: .balanceVesc
         )
         XCTAssertTrue(parkedFrame.isParked)
         XCTAssertFalse(parkedFrame.isBalancing)
@@ -914,7 +914,7 @@ final class WatchSnapshotTests: XCTestCase {
             now: .init(5000),
             board: true,
             vehicleKind: .onewheel,
-            isRefloatPackage: true
+            displayKind: .balanceVesc
         )
         XCTAssertEqual(movingStopFrame.activeWarning?.title, "Footpad off")
 

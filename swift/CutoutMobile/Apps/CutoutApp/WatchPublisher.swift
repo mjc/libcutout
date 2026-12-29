@@ -3,13 +3,8 @@ import CutoutMobileFFI
 import Foundation
 
 extension WatchSnapshot {
-    mutating func setRideMode(vehicleKind: MobileVehicleKindDto, isRefloatPackage: Bool = false) {
-        let resolvedKind = mobileResolveHorizonVehicleKind(
-            vehicleKind: vehicleKind,
-            isRefloatPackage: isRefloatPackage,
-            hasFootpad: false
-        )
-        switch mobileHorizonRideMode(vehicleKind: resolvedKind) {
+    mutating func setRideMode(vehicleKind: MobileVehicleKindDto) {
+        switch mobileHorizonRideMode(vehicleKind: vehicleKind) {
         case .unavailable: rideMode = .unavailable
         case .balance: rideMode = .balance
         case .drive: rideMode = .drive
@@ -50,7 +45,7 @@ extension WatchSnapshot {
         alarmThresholdPermille: UInt16? = nil,
         legacyAlarmLimitPercent: UInt8? = nil,
         operatingProjection: MobileHorizonOperatingProjectionDto? = nil,
-        isRefloatPackage: Bool = false,
+        displayKind: MobileRideDisplayKindDto = .unknown,
         isDemoTelemetryLost: Bool = false,
         connection: ConnectionSnapshot? = nil
     ) {
@@ -94,12 +89,7 @@ extension WatchSnapshot {
         case .unavailable:
             powerObservedAt = nil
         }
-        let resolvedKind = mobileResolveHorizonVehicleKind(
-            vehicleKind: vehicleKind,
-            isRefloatPackage: isRefloatPackage,
-            hasFootpad: false
-        )
-        let ridge = horizonFootpadProjection(telemetry: t, vehicleKind: resolvedKind, now: now)
+        let ridge = horizonFootpadProjection(telemetry: t, vehicleKind: vehicleKind, now: now)
         let pad = ridge.mode == .hidden ? nil : t.footpad
         let wristFrame = mobileResolveHorizonWristFrame(
             input: MobileHorizonWristInputDto(
@@ -134,7 +124,8 @@ extension WatchSnapshot {
         let freshSpeedRaw = wristFrame.speedMmPerS.map { Speed(value: $0) }
         if let raw = freshSpeedRaw {
             let displaySpeed = rideSpeedDisplayForUnits(
-                millimetresPerSecond: Int64(raw.value), useMetricUnits: useMetricUnits)
+                millimetresPerSecond: Int64(mobileRideDisplaySpeed(rawMmPerS: raw.value, displayKind: displayKind)),
+                useMetricUnits: useMetricUnits)
             var scale = 1.0
             for _ in 0..<displaySpeed.fractionDigits { scale *= 10 }
             speed = scale > 0 ? Double(displaySpeed.scaled) / scale : 0
@@ -175,19 +166,19 @@ extension WatchSnapshot {
             projection = mobileProjectHorizonOperatingState(
                 input: makeHorizonOperatingInput(
                     condition: .live,
-                    vehicleKind: resolvedKind,
+                    vehicleKind: vehicleKind,
                     operatingState: t.operatingState,
                     chargeMode: t.chargeMode,
                     speedMmPerS: speedMmPerS,
                     powerMilliwatts: freshPowerMilliwatts,
                     batteryPercent: battery.map { UInt8(clamping: max(0, min(100, $0))) },
-                    isRefloatPackage: isRefloatPackage,
+                    isRefloatPackage: displayKind == .balanceVesc,
                     footpadActive: ridge.leftContact || ridge.rightContact
                 )
             )
         }
         state = projection.usesChargeHero ? .charging : .live
-        setRideMode(vehicleKind: resolvedKind, isRefloatPackage: isRefloatPackage)
+        setRideMode(vehicleKind: vehicleKind)
         operatingState = Self.mapProjectionLabel(projection.label)
         isParkedState = (state == .live && projection.label == .parked)
         isMovingState = state == .charging ? projection.chargeSparkActive : projection.isMoving
@@ -242,14 +233,14 @@ extension WatchSnapshot {
         if state == .live {
             footpad = Self.projectFootpad(ridge)
             isBalancing = projection.label == .balancing
-            let warning = Self.resolveWarning(
-                showsFootpad: ridge.mode != .hidden,
-                telemetry: t,
-                operatingState: ride.operatingState,
-                freshSpeedMmPerS: freshSpeedRaw?.value,
-                headroomPermille: headroomPermille,
-                marginName: marginName,
-                wristProjection: wristProjection
+            let warning = mobileRideWristWarning(
+                vehicleKind: vehicleKind,
+                warning: t.vescWarning ?? .none,
+                stop: t.vescStopReason ?? .none,
+                operatingState: ride.operatingState.coreDto,
+                speedMmPerS: freshSpeedRaw?.value,
+                margin: wristProjection.severity,
+                board: board
             )
             warningTitle = warning?.title
             warningCritical = warning?.critical ?? false
@@ -284,62 +275,6 @@ extension WatchSnapshot {
             rightIntensity: ridge.rightChannelAvailable ? Double(ridge.rightGlowPermille) / 1000 : nil)
     }
 
-    private static func resolveWarning(
-        showsFootpad: Bool,
-        telemetry t: TelemetrySnapshot,
-        operatingState: RideOperatingState,
-        freshSpeedMmPerS: Int32?,
-        headroomPermille: UInt16?,
-        marginName: String,
-        wristProjection: MobileHorizonWristMarginProjectionDto
-    ) -> (title: String, critical: Bool)? {
-        if let warning = t.vescWarning {
-            switch warning {
-            case .mosfetTemperature: return ("Controller hot", true)
-            case .motorTemperature: return ("Motor hot", true)
-            case .temperaturePushback: return ("Controller warm", false)
-            case .dutyPushback: return ("Duty pushback", false)
-            case .speedPushback: return ("Speed pushback", false)
-            case .lowVoltage: return ("Low voltage", true)
-            case .highVoltage: return ("High voltage", true)
-            case .current: return ("High current", false)
-            case .wheelslip: return ("Wheelslip", true)
-            case .sensors: return ("Sensor fault", true)
-            case .lowBattery: return ("Low battery", false)
-            case .error: return ("Board error", true)
-            case .bmsConnection: return ("BMS offline", true)
-            case .none, .unknown: break
-            }
-        }
-        if let stopReason = t.vescStopReason {
-            switch stopReason {
-            case .none: break
-            case .pitch:
-                if operatingState != .parked { return ("Pitch stop", true) }
-            case .roll:
-                if operatingState != .parked { return ("Roll stop", true) }
-            case .switchHalf, .switchFull:
-                if showsFootpad
-                    && mobileRideShowsFootpadStop(
-                        operatingState: operatingState.coreDto,
-                        speedMmPerS: freshSpeedMmPerS
-                    )
-                {
-                    return ("Footpad off", false)
-                }
-            case .reverse:
-                if operatingState != .parked { return ("Reverse stop", false) }
-            case .quickStop:
-                if operatingState != .parked { return ("Quick stop", false) }
-            }
-        }
-        guard headroomPermille != nil else { return nil }
-        switch wristProjection.severity {
-        case .alarm: return ("\(marginName) low", true)
-        case .caution: return ("\(marginName) caution", false)
-        case .healthy, .stale, .unavailable: return nil
-        }
-    }
 }
 
 extension RideOperatingState {
