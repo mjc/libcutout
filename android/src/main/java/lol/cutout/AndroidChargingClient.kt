@@ -63,6 +63,17 @@ class AndroidChargingClient(
     private val scope = CoroutineScope(SupervisorJob() + chargingDispatcher)
     private val operationOrder = Mutex()
     private val communityOwner = MobileChargingCommunityOwner()
+    @Volatile internal var loadCredential: () -> ChargingCredentialRecord? = credentials::load
+    @Volatile internal var beginRegistrationClaim: () -> Boolean = credentials::beginRegistration
+    @Volatile internal var saveRegisteredIdentity: (String, String) -> Unit = credentials::saveIdentity
+    @Volatile internal var markDeletionPending: () -> Unit = credentials::markDeletionPending
+    @Volatile internal var registerIdentity: suspend () -> MobileChargingIdentityDto = { mobileRegisterChargingIdentity() }
+    @Volatile internal var synchronizeDirectory: suspend (RideDatabaseHandle, String) -> MobileChargingSyncSummaryDto =
+        { database, token -> database.synchronizeChargingSpots(token) }
+    @Volatile internal var refreshPublicDirectory: suspend (RideDatabaseHandle) -> MobileChargingSyncSummaryDto =
+        { database -> database.refreshChargingDirectory() }
+    @Volatile internal var readDirectoryTimestamp: suspend (RideDatabaseHandle) -> ULong? =
+        { database -> database.chargingDirectoryLastUpdatedMs() }
     // Capture batches can wait on large HTTP transfers. Keep that work off the shared
     // charging/database worker while bounding both concurrency and queued batches.
     private val captureBatchWorker = ThreadPoolExecutor(
@@ -183,7 +194,7 @@ class AndroidChargingClient(
             MobileChargingSyncCredentialState.MISSING, false,
         ).generation
         val stored = try {
-            credentials.load()
+            loadCredential()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -207,7 +218,7 @@ class AndroidChargingClient(
         val credential = when (admission) {
             MobileChargingRegistrationAdmission.BEGIN_REGISTRATION -> {
                 val began = try {
-                    credentials.beginRegistration()
+                    beginRegistrationClaim()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -274,7 +285,7 @@ class AndroidChargingClient(
             error("Charging identity operation was superseded")
         }
 
-        val step = driveSyncEffect(syncGeneration) { database.synchronizeChargingSpots(credential.token) }
+        val step = driveSyncEffect(syncGeneration) { synchronizeDirectory(database, credential.token) }
         check(communityOwner.isCurrent(ticket.generation)) { "Charging identity operation was superseded" }
         val result = (step.action as? MobileChargingSyncAction.Finished)?.result
         if (result == MobileChargingSyncResult.AUTHENTICATION_REQUIRED) {
@@ -287,7 +298,7 @@ class AndroidChargingClient(
     private suspend fun refreshUnauthenticatedDirectory(
         generation: ULong,
         database: RideDatabaseHandle,
-    ): MobileChargingSyncStep = driveSyncEffect(generation) { database.refreshChargingDirectory() }
+    ): MobileChargingSyncStep = driveSyncEffect(generation) { refreshPublicDirectory(database) }
 
     private suspend fun driveSyncEffect(
         generation: ULong,
@@ -338,7 +349,7 @@ class AndroidChargingClient(
     }
 
     private fun reloadCredentialState(): Pair<ChargingCredentialRecord?, MobileChargingSyncCredentialState> = try {
-        val record = credentials.load()
+        val record = loadCredential()
         record to credentialState(record)
     } catch (error: CancellationException) {
         throw error
@@ -411,7 +422,7 @@ class AndroidChargingClient(
     }
 
     private suspend fun directoryTimestamp(database: RideDatabaseHandle): ULong? = try {
-        database.chargingDirectoryLastUpdatedMs()
+        readDirectoryTimestamp(database)
     } catch (error: CancellationException) {
         throw error
     } catch (_: Exception) {
@@ -424,7 +435,7 @@ class AndroidChargingClient(
     /** Reads the encrypted credential owner without triggering registration or network work. */
     fun refreshAccountCredentialState(completed: (Result<MobileChargingSyncCredentialState>) -> Unit) {
         launchCharging({
-            val current = credentialState(credentials.load())
+            val current = credentialState(loadCredential())
             publish(status.copy(credentialState = current))
             current
         }, completed)
@@ -460,9 +471,9 @@ class AndroidChargingClient(
         withDatabase({ database ->
             var deletionMarked = false
             try {
-                when (val record = credentials.load()) {
+                when (val record = loadCredential()) {
                     is ChargingCredentialRecord.Ready -> {
-                        credentials.markDeletionPending()
+                        markDeletionPending()
                         deletionMarked = true
                         publish(status.copy(credentialState = MobileChargingSyncCredentialState.DELETION_PENDING))
                     }
@@ -472,7 +483,7 @@ class AndroidChargingClient(
                     null,
                     -> error("No active charging identity is available")
                 }
-                val pending = credentials.load() as ChargingCredentialRecord.DeletionPending
+                val pending = loadCredential() as ChargingCredentialRecord.DeletionPending
                 val receipt = database.deleteCommunityAccount(pending.token)
                 credentials.finishDeletion()
                 check(communityOwner.finishDeletion(generation, true)) { "Account deletion was superseded" }
@@ -499,7 +510,7 @@ class AndroidChargingClient(
     internal suspend fun captureCredential(): MobileChargingIdentityDto = credentialForExplicitAction()
 
     internal fun existingCaptureCredential(): MobileChargingIdentityDto? {
-        val stored = credentials.load()
+        val stored = loadCredential()
         if (communityOwner.admitCredential(credentialState(stored), false).admission
             != MobileChargingRegistrationAdmission.SYNCHRONIZE
         ) {
@@ -510,7 +521,7 @@ class AndroidChargingClient(
     }
 
     private suspend fun credentialForExplicitAction(): MobileChargingIdentityDto {
-        val stored = credentials.load()
+        val stored = loadCredential()
         val ticket = communityOwner.admitCredential(credentialState(stored), false)
         val identity = when (ticket.admission) {
             MobileChargingRegistrationAdmission.SYNCHRONIZE -> {
@@ -518,9 +529,9 @@ class AndroidChargingClient(
                 MobileChargingIdentityDto(ready.identityId, ready.token)
             }
             MobileChargingRegistrationAdmission.BEGIN_REGISTRATION -> {
-                if (credentials.beginRegistration()) registerAndPersist(ticket.generation)
+                if (beginRegistrationClaim()) registerAndPersist(ticket.generation)
                 else {
-                    val raced = credentials.load() as? ChargingCredentialRecord.Ready
+                    val raced = loadCredential() as? ChargingCredentialRecord.Ready
                         ?: error("Charging identity registration needs an explicit retry")
                     MobileChargingIdentityDto(raced.identityId, raced.token)
                 }
@@ -534,9 +545,9 @@ class AndroidChargingClient(
     }
 
     private suspend fun registerAndPersist(generation: ULong): MobileChargingIdentityDto {
-        val identity = mobileRegisterChargingIdentity()
+        val identity = registerIdentity()
         check(communityOwner.isCurrent(generation)) { "Charging identity registration was superseded" }
-        credentials.saveIdentity(identity.identityId, identity.token)
+        saveRegisteredIdentity(identity.identityId, identity.token)
         return identity
     }
 
