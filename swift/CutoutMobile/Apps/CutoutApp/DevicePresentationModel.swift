@@ -174,30 +174,12 @@ final class DevicePresentationModel {
             return .failed(localizedAppText("picker.error.device_no_longer_available"), rows: scan?.rows ?? [])
         }
         if view.stage == .failed {
-            return .failed(Self.phase(view).displayText, rows: scan?.rows ?? [])
+            return .failed(SessionConnectionPhase.fromLink(view).displayText, rows: scan?.rows ?? [])
         }
         return scan
     }
 
-    var phase: SessionConnectionPhase { Self.phase(link) }
-
-    private static func phase(_ view: MobileLinkViewDto) -> SessionConnectionPhase {
-        switch view.stage {
-        case .starting, .identified: return .starting
-        case .scanning: return .scanning
-        case .permissionDenied: return .bluetoothPermissionDenied
-        case .unavailable:
-            if case .unavailable(let raw) = view.diagnostic { return .bluetoothUnavailable(rawState: Int(raw)) }
-            return .bluetoothUnavailable(rawState: 0)
-        case .connecting:
-            if case .connecting(let model) = view.diagnostic { return .connecting(model: ElectricUnicycleModel(model)) }
-            return .discoveringServices
-        case .discovering, .retrying: return .discoveringServices
-        case .subscribing: return .subscribing
-        case .live, .capturing: return .live
-        case .failed: return .failed(view.diagnostic?.failure ?? .identificationFailed(.timedOut))
-        }
-    }
+    var phase: SessionConnectionPhase { SessionConnectionPhase.fromLink(link) }
 
     var connectionState: ConnectionState {
         let view = link
@@ -230,8 +212,9 @@ final class DevicePresentationModel {
                         deadline: MonotonicMilliseconds(retry.deadlineMs),
                         failure: view.diagnostic?.failure ?? .identificationFailed(.timedOut)))
             }
-            return .connecting(selection, phase: Self.phase(view))
-        case .connecting, .discovering, .subscribing: return .connecting(selection, phase: Self.phase(view))
+            return .connecting(selection, phase: SessionConnectionPhase.fromLink(view))
+        case .connecting, .discovering, .subscribing:
+            return .connecting(selection, phase: SessionConnectionPhase.fromLink(view))
         case .identified: return .identified(selection)
         case .starting, .scanning, .permissionDenied, .unavailable, .capturing: return .picker
         }
@@ -366,7 +349,6 @@ final class DevicePresentationModel {
 
     func pair(
         platformIdentifier: String,
-        mayRetryCurrentSelection: Bool,
         persistAcceptedSelection: Bool = true,
         performPair: (DevicePickerRow) -> Bool
     ) -> DevicePairOutcome {
@@ -388,7 +370,7 @@ final class DevicePresentationModel {
             protocolFamily: selectedRow.protocolFamily
         )
         let accepted = beginConnection(
-            selection: selection, mayRetryCurrentSelection: mayRetryCurrentSelection,
+            selection: selection,
             persistAcceptedSelection: persistAcceptedSelection, saved: false
         ) { performPair(selectedRow) }
         switch accepted {
@@ -400,12 +382,11 @@ final class DevicePresentationModel {
 
     func beginSavedVehicleConnection(
         selection: ConnectionSelection,
-        mayRetryCurrentSelection: Bool,
         persistAcceptedSelection: Bool = true,
         performConnect: () -> Bool
     ) -> Bool {
         beginConnection(
-            selection: selection, mayRetryCurrentSelection: mayRetryCurrentSelection,
+            selection: selection,
             persistAcceptedSelection: persistAcceptedSelection, saved: true, performConnect: performConnect
         ) == .accepted
     }
@@ -413,11 +394,11 @@ final class DevicePresentationModel {
     private enum Admission { case ignored, refused, accepted }
 
     private func beginConnection(
-        selection: ConnectionSelection, mayRetryCurrentSelection: Bool,
+        selection: ConnectionSelection,
         persistAcceptedSelection: Bool, saved: Bool, performConnect: () -> Bool
     ) -> Admission {
         let view = session.observeLink(
-            event: .select(identifier: selection.platformIdentifier, allowRepeat: mayRetryCurrentSelection),
+            event: .select(identifier: selection.platformIdentifier),
             label: selection.linkLabel, diagnostic: nil)
         guard view.accepted else { return .ignored }
         present(view)

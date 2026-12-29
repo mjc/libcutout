@@ -1,7 +1,9 @@
 //! Immutable connection admission through the existing session-state mutex.
 
 mod link_view;
+mod restoration;
 pub use link_view::*;
+pub use restoration::*;
 
 use cutout_application::ride_recording::build_verified_measurement_input;
 use cutout_core::{

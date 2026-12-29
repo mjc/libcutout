@@ -1,7 +1,9 @@
 //! Attempt identity and terminal detection state shared by mobile transports.
 
 mod presentation;
+mod restoration;
 pub use presentation::*;
+pub use restoration::*;
 
 use crate::MonotonicTimestamp;
 use std::marker::PhantomData;
@@ -208,7 +210,11 @@ pub struct ConnectionAttemptSnapshot {
 pub struct ConnectionAttemptLifecycle {
     /// Purpose of the selected connection across attempts.
     pub intent: crate::DeviceConnectionIntent,
+    /// Startup restoration shares the session lifetime across peripheral attempts.
+    pub restoration: RideRestoration,
     view: LinkView,
+    selection_revision: u64,
+    waiting_for_saved: bool,
     preferences: LinkPreferences,
     snapshot: ConnectionAttemptSnapshot,
     retry_scope: ConnectionRetryScope,
@@ -247,6 +253,7 @@ impl ConnectionAttemptLifecycle {
     ) -> ConnectionAttemptToken {
         self.snapshot.generation = self.snapshot.generation.wrapping_add(1);
         let token = ConnectionAttemptToken::new(self.snapshot.generation, platform_identifier);
+        self.invalidate_saved_wait();
         if !self.view.matches(token.platform_identifier()) {
             self.view.label = None;
         }
@@ -358,6 +365,9 @@ impl ConnectionAttemptLifecycle {
         self.pending_retry = None;
         self.retry_attempt = 0;
         self.failed_attempt = None;
+        if self.view.stage == LinkStage::Retrying {
+            self.view.stage = LinkStage::Failed;
+        }
         true
     }
 
@@ -442,6 +452,7 @@ impl ConnectionAttemptLifecycle {
 
     /// Invalidates the current attempt before native cancellation or replacement.
     pub fn disconnect(&mut self) {
+        self.invalidate_saved_wait();
         self.view = LinkView {
             stage: LinkStage::Scanning,
             ..LinkView::default()

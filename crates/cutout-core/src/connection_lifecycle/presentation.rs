@@ -146,9 +146,11 @@ pub enum LinkEvent {
     Select {
         /// Platform identifier of the requested peripheral.
         identifier: String,
-        /// Explicit recovery of a previously rejected request.
-        allow_repeat: bool,
     },
+    /// A saved device requires discovery before a transport exists.
+    QueueSaved(String),
+    /// Retire a matching discovery timer, never a newer selection.
+    CancelSaved(u64),
     /// A supported candidate was observed or a selection was restored.
     Identify(String),
     /// Recovery timer scheduled for this target.
@@ -188,6 +190,26 @@ pub enum LinkEffect {
 }
 
 impl ConnectionAttemptLifecycle {
+    /// Identifies a pending discovery even across repeated requests for the same address.
+    #[must_use]
+    pub const fn selection_revision(&self) -> u64 {
+        self.selection_revision
+    }
+
+    /// The active target doubles as the discovery request, avoiding another copy.
+    #[must_use]
+    pub fn pending_saved_identifier(&self) -> Option<&str> {
+        self.view
+            .platform_identifier
+            .as_deref()
+            .filter(|_| self.waiting_for_saved)
+    }
+
+    pub(super) fn invalidate_saved_wait(&mut self) {
+        self.selection_revision = self.selection_revision.wrapping_add(1);
+        self.waiting_for_saved = false;
+    }
+
     /// The current presentation, read together with the session snapshot.
     #[must_use]
     pub const fn link_view(&self) -> &LinkView {
@@ -254,17 +276,36 @@ impl ConnectionAttemptLifecycle {
         use LinkEffect::{Applied, Ignored};
         use LinkStage as S;
         match event {
-            LinkEvent::Select {
-                identifier,
-                allow_repeat,
-            } => {
+            LinkEvent::QueueSaved(identifier) => {
                 if identifier.is_empty()
-                    || (!allow_repeat
-                        && self.view.matches(&identifier)
-                        && !matches!(self.view.stage, S::Identified | S::Failed))
+                    || (self.view.platform_identifier.is_some() && !self.view.matches(&identifier))
+                    || self.snapshot.token.is_some()
+                    || self.waiting_for_saved
                 {
                     return Ignored;
                 }
+                self.invalidate_saved_wait();
+                self.waiting_for_saved = true;
+                self.view.platform_identifier = Some(identifier);
+                self.view.stage = S::Discovering;
+                self.view.auto_pair_allowed = false;
+            }
+            LinkEvent::CancelSaved(revision) => {
+                if !self.waiting_for_saved || revision != self.selection_revision {
+                    return Ignored;
+                }
+                self.invalidate_saved_wait();
+            }
+            LinkEvent::Select { identifier } => {
+                let retryable = match self.view.stage {
+                    S::Identified | S::Failed => true,
+                    S::Capturing => self.intent != crate::DeviceConnectionIntent::RecordOnly,
+                    _ => false,
+                };
+                if identifier.is_empty() || (self.view.matches(&identifier) && !retryable) {
+                    return Ignored;
+                }
+                self.invalidate_saved_wait();
                 self.view.unavailable_selection = false;
                 self.view.label = None;
                 self.view.diagnostic = None;
@@ -292,6 +333,7 @@ impl ConnectionAttemptLifecycle {
                 self.view.stage = S::Retrying;
             }
             LinkEvent::Clear => {
+                self.invalidate_saved_wait();
                 self.view = LinkView {
                     stage: S::Scanning,
                     ..LinkView::default()
@@ -299,6 +341,10 @@ impl ConnectionAttemptLifecycle {
             }
             LinkEvent::RestorationStarted => self.view.auto_pair_allowed = false,
             LinkEvent::Refused => {
+                self.invalidate_saved_wait();
+                if self.view.platform_identifier.is_none() {
+                    self.view.stage = S::Scanning;
+                }
                 self.view.auto_pair_allowed = false;
                 self.view.unavailable_selection = true;
             }
@@ -337,6 +383,7 @@ impl ConnectionAttemptLifecycle {
                 return Ignored;
             }
             S::Unavailable | S::PermissionDenied => {
+                self.invalidate_saved_wait();
                 self.view.platform_identifier = None;
                 self.view.label = None;
             }
@@ -434,11 +481,73 @@ mod tests {
     }
 
     #[test]
+    fn delayed_discovery_timer_cannot_retire_a_replacement_or_live_link() {
+        let mut owner = ConnectionAttemptLifecycle::default();
+        let queue = || LinkEvent::QueueSaved("board".into());
+        assert_eq!(owner.apply_link_event(queue()), LinkEffect::Applied);
+        let old = owner.selection_revision();
+        owner.disconnect();
+        assert_eq!(owner.apply_link_event(queue()), LinkEffect::Applied);
+        let current = owner.selection_revision();
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::CancelSaved(old)),
+            LinkEffect::Ignored
+        );
+        assert_eq!(owner.pending_saved_identifier(), Some("board"));
+        let token = owner.begin("BOARD".into(), MonotonicTimestamp::new(0));
+        assert_eq!(owner.pending_saved_identifier(), None);
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::CancelSaved(current)),
+            LinkEffect::Ignored
+        );
+        assert!(owner.connected(&token));
+        assert!(owner.finish_detection(&token, true));
+        assert_eq!(owner.apply_link_event(queue()), LinkEffect::Ignored);
+        assert_eq!(owner.link_view().stage, LinkStage::Live);
+    }
+
+    #[test]
+    fn established_board_recovers_without_screen_callbacks() {
+        let mut owner = ConnectionAttemptLifecycle::default();
+        let first = owner.begin("board".into(), MonotonicTimestamp::new(1));
+        assert!(owner.connected(&first));
+        assert!(owner.finish_detection(&first, true));
+        let stale = progress(&owner, LinkStage::Failed);
+        assert!(owner.transport_failed(&first));
+        let crate::ConnectionRetryDecision::Scheduled(timer) =
+            owner.request_retry(&first, MonotonicTimestamp::new(100), 500)
+        else {
+            panic!("verified connection must recover")
+        };
+        assert_eq!(owner.link_view().stage, LinkStage::Retrying);
+        let second = owner.admit_retry(timer.token(), timer.deadline()).unwrap();
+        assert!(owner.connected(&second));
+        assert!(owner.finish_detection(&second, true));
+        assert_eq!(owner.apply_link_event(stale), LinkEffect::Ignored);
+        assert!(!owner.transport_failed(&first));
+        assert!(owner.is_verified(&second));
+        assert_eq!(owner.link_view().stage, LinkStage::Live);
+    }
+
+    #[test]
+    fn native_errors_cannot_restart_a_verified_board() {
+        let mut owner = ConnectionAttemptLifecycle::default();
+        let t = owner.begin("board".into(), MonotonicTimestamp::new(1));
+        assert!(owner.connected(&t));
+        assert!(owner.finish_detection(&t, true));
+        let duplicate = LinkEvent::Select {
+            identifier: "BOARD".into(),
+        };
+        assert_eq!(owner.apply_link_event(duplicate), LinkEffect::Ignored);
+        assert_eq!(owner.link_view().stage, LinkStage::Live);
+        assert!(owner.is_verified(&t));
+    }
+
+    #[test]
     fn duplicate_selection_and_late_live_cannot_start_a_new_connection() {
         let mut owner = ConnectionAttemptLifecycle::default();
         let select = |id: &str| LinkEvent::Select {
             identifier: id.into(),
-            allow_repeat: false,
         };
         assert_eq!(owner.apply_link_event(select("ABC")), LinkEffect::Applied);
         assert_eq!(owner.apply_link_event(select("abc")), LinkEffect::Ignored);

@@ -89,6 +89,11 @@ impl ApplicationDeviceSession {
         self.protocol.session_state()
     }
 
+    /// Coordinate startup effects on the same session as connection admission.
+    pub fn restoration_mut(&mut self) -> &mut cutout_core::RideRestoration {
+        &mut self.protocol.session_state_mut().connection.restoration
+    }
+
     /// Connection preferences persist independently of the peripheral generation.
     pub fn link_preferences_mut(&mut self) -> &mut cutout_core::LinkPreferences {
         self.protocol

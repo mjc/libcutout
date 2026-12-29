@@ -3504,6 +3504,8 @@ final class CutoutAppModelTests: XCTestCase {
 
         XCTAssertEqual(model.liveActivityError, .authorizationDenied)
 
+        XCTAssertFalse(model.pair(platformIdentifier: row.id))
+        XCTAssertEqual(driver.pairedPlatformIdentifiers, [row.id])
         await manager.setError(nil)
         model.retryLiveActivity()
 

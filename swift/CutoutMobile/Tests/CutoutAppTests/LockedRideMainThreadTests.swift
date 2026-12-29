@@ -439,7 +439,7 @@ final class LockedRideMainThreadTests: XCTestCase {
             allowsRidePresentation: true)
         try await Task.sleep(for: .milliseconds(50))
         let outcome = model.pair(
-            platformIdentifier: identity, mayRetryCurrentSelection: true, persistAcceptedSelection: false
+            platformIdentifier: identity, persistAcceptedSelection: false
         ) { _ in true }
         guard case .accepted = outcome else { return XCTFail("Expected accepted automatic pair") }
         XCTAssertFalse(fixture.unlocked.withLock { $0 }, "Passive autopair must not join the name persistence receipt")

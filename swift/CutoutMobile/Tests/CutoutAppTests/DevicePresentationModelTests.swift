@@ -15,7 +15,7 @@ final class DevicePresentationModelTests: XCTestCase {
             protocolFamily: .vesc)
         XCTAssertTrue(
             model.beginSavedVehicleConnection(
-                selection: selection, mayRetryCurrentSelection: false, persistAcceptedSelection: false
+                selection: selection, persistAcceptedSelection: false
             ) { true })
         let token = try XCTUnwrap(
             state.beginConnectionAttempt(
@@ -207,7 +207,7 @@ final class DevicePresentationModelTests: XCTestCase {
             model.fixture.scanState = DevicePickerScanState(status: .scanning, rows: [row])
 
             let outcome = model.pair(
-                platformIdentifier: identifier, mayRetryCurrentSelection: false,
+                platformIdentifier: identifier,
                 persistAcceptedSelection: false
             ) { _ in
                 XCTAssertNil(model.protocolIdentityCandidate)
@@ -232,7 +232,7 @@ final class DevicePresentationModelTests: XCTestCase {
         model.fixture.scanState = DevicePickerScanState(status: .scanning, rows: [row])
 
         let outcome = model.pair(
-            platformIdentifier: row.id, mayRetryCurrentSelection: false,
+            platformIdentifier: row.id,
             persistAcceptedSelection: false
         ) { _ in
             XCTAssertNil(model.protocolIdentityCandidate)
@@ -355,8 +355,7 @@ final class DevicePresentationModelTests: XCTestCase {
         model.fixture.scanState = DevicePickerScanState(status: .scanning, rows: [row])
 
         let refused = model.pair(
-            platformIdentifier: row.id,
-            mayRetryCurrentSelection: false
+            platformIdentifier: row.id
         ) { _ in false }
         guard case .refused = refused else {
             return XCTFail("expected a refused pair action")
@@ -365,8 +364,7 @@ final class DevicePresentationModelTests: XCTestCase {
         XCTAssertEqual(model.connectionState, .picker)
 
         let accepted = model.pair(
-            platformIdentifier: row.id,
-            mayRetryCurrentSelection: false
+            platformIdentifier: row.id
         ) { $0 == row }
         guard case .accepted(let acceptedRow) = accepted else {
             return XCTFail("expected the selected row to be accepted")

@@ -64,7 +64,12 @@ impl From<MobileLinkStageDto> for LinkStage {
 pub enum MobileLinkEventDto {
     Select {
         identifier: String,
-        allow_repeat: bool,
+    },
+    QueueSaved {
+        identifier: String,
+    },
+    CancelSaved {
+        revision: u64,
     },
     Identify {
         identifier: String,
@@ -86,13 +91,9 @@ pub enum MobileLinkEventDto {
 impl From<MobileLinkEventDto> for LinkEvent {
     fn from(event: MobileLinkEventDto) -> Self {
         match event {
-            MobileLinkEventDto::Select {
-                identifier,
-                allow_repeat,
-            } => Self::Select {
-                identifier,
-                allow_repeat,
-            },
+            MobileLinkEventDto::Select { identifier } => Self::Select { identifier },
+            MobileLinkEventDto::QueueSaved { identifier } => Self::QueueSaved(identifier),
+            MobileLinkEventDto::CancelSaved { revision } => Self::CancelSaved(revision),
             MobileLinkEventDto::Identify { identifier } => Self::Identify(identifier),
             MobileLinkEventDto::Retry { identifier } => Self::Retry(identifier),
             MobileLinkEventDto::Clear => Self::Clear,
@@ -278,6 +279,8 @@ pub struct MobileLinkViewDto {
     pub stage: MobileLinkStageDto,
     pub platform_identifier: Option<String>,
     pub can_auto_pair: bool,
+    pub selection_revision: u64,
+    pub pending_saved_identifier: Option<String>,
     pub label: Option<MobileLinkLabelDto>,
     pub diagnostic: Option<MobileLinkDiagnosticDto>,
     pub retry: Option<MobileConnectionRetryDto>,
@@ -294,6 +297,12 @@ impl MobileLinkViewDto {
         let view = inner.session_state().link_view();
         Self {
             stage: view.stage.into(),
+            selection_revision: inner.session_state().connection.selection_revision(),
+            pending_saved_identifier: inner
+                .session_state()
+                .connection
+                .pending_saved_identifier()
+                .map(str::to_owned),
             can_auto_pair: view.can_auto_pair(),
             platform_identifier: view.platform_identifier,
             unavailable_selection: view.unavailable_selection,

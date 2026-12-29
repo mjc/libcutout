@@ -121,78 +121,13 @@ extension ConnectionSelection {
     }
 }
 
-extension SessionConnectionPhase {
-    var linkDiagnostic: MobileLinkDiagnosticDto? {
-        switch self {
-        case .bluetoothUnavailable(let raw): .unavailable(raw: Int32(clamping: raw))
-        case .connecting(let model): .connecting(model: model.dto)
-        case .failed(let failure): failure.linkDiagnostic
-        default: nil
-        }
-    }
-}
-
-extension SessionConnectionFailure {
-    var linkDiagnostic: MobileLinkDiagnosticDto {
-        switch self {
-        case .missingNotifyChannel: .missingNotifyChannel
-        case .missingWriteChannel: .missingWriteChannel
-        case .sessionFailed(let message): .sessionFailed(message: message)
-        case .connectFailed(let message): .connectFailed(message: message)
-        case .serviceDiscoveryFailed(let message): .serviceDiscoveryFailed(message: message)
-        case .characteristicDiscoveryFailed(let message): .characteristicDiscoveryFailed(message: message)
-        case .notificationFailed(let message): .notificationFailed(message: message)
-        case .notificationIngestFailed(let message): .notificationIngestFailed(message: message)
-        case .identificationFailed(.timedOut): .timedOut
-        case .identificationFailed(.malformedResponse): .malformedResponse
-        case .identificationFailed(.conflictingEvidence): .conflictingEvidence
-        case .identificationFailed(.unsupported): .unsupported
-        }
-    }
-}
-
-extension MobileLinkDiagnosticDto {
-    var failure: SessionConnectionFailure? {
-        switch self {
-        case .missingNotifyChannel: .missingNotifyChannel
-        case .missingWriteChannel: .missingWriteChannel
-        case .sessionFailed(let message): .sessionFailed(message)
-        case .connectFailed(let message): .connectFailed(message)
-        case .serviceDiscoveryFailed(let message): .serviceDiscoveryFailed(message)
-        case .characteristicDiscoveryFailed(let message): .characteristicDiscoveryFailed(message)
-        case .notificationFailed(let message): .notificationFailed(message)
-        case .notificationIngestFailed(let message): .notificationIngestFailed(message)
-        case .timedOut: .identificationFailed(.timedOut)
-        case .malformedResponse: .identificationFailed(.malformedResponse)
-        case .conflictingEvidence: .identificationFailed(.conflictingEvidence)
-        case .unsupported: .identificationFailed(.unsupported)
-        case .connecting, .unavailable: nil
-        }
-    }
-}
-
-extension SessionConnectionPresentation {
-    var linkEvent: MobileLinkEventDto {
-        let stage: MobileLinkStageDto =
-            switch phase {
-            case .starting: .starting
-            case .scanning: .scanning
-            case .bluetoothPermissionDenied: .permissionDenied
-            case .bluetoothUnavailable: .unavailable
-            case .connecting: .connecting
-            case .discoveringServices: .discovering
-            case .subscribing: .subscribing
-            case .live: isRecordOnly ? .capturing : .live
-            case .failed: .failed
-            }
-        return .progress(connection: connection, stage: stage)
-    }
-
-}
-
 extension CutoutSessionDriving {
     func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
-        rideSessionStateHandle.observeLink(event: event.linkEvent, label: nil, diagnostic: event.phase.linkDiagnostic)
+        // Transport already submitted the observation before dispatching to Main.
+        // A queued callback can only invalidate a view of its own attempt.
+        var view = currentLink()
+        view.accepted = event.connection == view.session.connection
+        return view
     }
 
     func currentLink() -> MobileLinkViewDto { rideSessionStateHandle.linkView() }
