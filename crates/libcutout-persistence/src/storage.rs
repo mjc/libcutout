@@ -80,7 +80,8 @@ pub(crate) use normalization::test_compaction_completed_for;
 mod phone_control;
 mod ride_analytics;
 pub use ride_analytics::{
-    ProjectedRideDetailTimeline, RideHistoryAnalyticsSnapshot, RideRouteThumbnail,
+    ProjectedRideDetailTimeline, RideHistoryAnalyticsSnapshot, RideHistorySnapshot,
+    RideRouteThumbnail,
 };
 mod battery_estimator;
 pub use battery_estimator::{

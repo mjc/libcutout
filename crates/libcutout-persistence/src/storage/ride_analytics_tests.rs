@@ -82,6 +82,27 @@ fn ride_history_rollup_aggregates_filtered_windows_atomically() {
     assert_eq!(all_time.total_duration_ms, 6_000);
     assert!(all_time.total_distance_mm > seven_days.total_distance_mm);
 
+    // A one-row page must still yield both vehicles and exact totals for each period.
+    let snapshot = db
+        .ride_history_snapshot(
+            None,
+            crate::QueryLimit::new(1).unwrap(),
+            now,
+            RideHistoryQuery::default(),
+        )
+        .unwrap();
+    assert_eq!(snapshot.page.rides().len(), 1);
+    assert!(snapshot.page.next_cursor().is_some());
+    assert_eq!(snapshot.vehicles.len(), 2);
+    assert_eq!(snapshot.last_7_days, seven_days);
+    assert_eq!(snapshot.last_30_days.ride_count, 2);
+    assert_eq!(snapshot.all_time, all_time);
+    assert_eq!(
+        snapshot.analytics,
+        db.ride_history_analytics(now, RideHistoryQuery::default())
+            .unwrap()
+    );
+
     // An imported ride with completed_duration_ms and no route points must contribute its duration.
     let imported_ride = db
         .create_started_ride_with_monotonic_start(RideSource::Live, now - day, None, None)

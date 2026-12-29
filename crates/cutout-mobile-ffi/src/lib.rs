@@ -8498,6 +8498,37 @@ fn mobile_query_limit(value: u32) -> Result<persistence::QueryLimit, MobileRideD
     persistence::QueryLimit::new(value).map_err(map_ride_database_error)
 }
 
+fn history_cursor(
+    cursor: Option<MobileRideCursorDto>,
+) -> Result<Option<persistence::RideCursor>, MobileRideDatabaseError> {
+    cursor
+        .map(|cursor| {
+            parse_mobile_ride_id(&cursor.ride_id).map(|ride_id| {
+                persistence::RideCursor::new(cursor.created_at_milliseconds, ride_id)
+            })
+        })
+        .transpose()
+}
+
+fn history_page_dto(page: persistence::RidePage) -> MobileRidePageDto {
+    MobileRidePageDto {
+        rides: page.rides().iter().map(mobile_ride_record_dto).collect(),
+        next_cursor: page.next_cursor().map(|cursor| MobileRideCursorDto {
+            created_at_milliseconds: cursor.created_at_milliseconds(),
+            ride_id: mobile_ride_id(cursor.ride_id()),
+        }),
+    }
+}
+
+fn history_vehicle_dto(
+    option: persistence::RideHistoryVehicleOption,
+) -> MobileRideHistoryVehicleOptionDto {
+    MobileRideHistoryVehicleOptionDto {
+        platform_identifier: option.platform_identifier().to_owned(),
+        display_name: option.display_name().map(str::to_owned),
+    }
+}
+
 fn mobile_history_query(filter: &MobileRideHistoryFilterDto) -> persistence::RideHistoryQuery {
     persistence::RideHistoryQuery::new(
         filter.created_after_milliseconds,
@@ -8918,23 +8949,11 @@ impl RideDatabaseHandle {
         filter: MobileRideHistoryFilterDto,
         limit: u32,
     ) -> Result<MobileRidePageDto, MobileRideDatabaseError> {
-        let cursor = cursor
-            .map(|cursor| {
-                parse_mobile_ride_id(&cursor.ride_id).map(|ride_id| {
-                    persistence::RideCursor::new(cursor.created_at_milliseconds, ride_id)
-                })
-            })
-            .transpose()?;
+        let cursor = history_cursor(cursor)?;
         let limit = mobile_query_limit(limit)?;
         self.inner
             .list_rides_filtered(cursor, limit, mobile_history_query(&filter))
-            .map(|page| MobileRidePageDto {
-                rides: page.rides().iter().map(mobile_ride_record_dto).collect(),
-                next_cursor: page.next_cursor().map(|cursor| MobileRideCursorDto {
-                    created_at_milliseconds: cursor.created_at_milliseconds(),
-                    ride_id: mobile_ride_id(cursor.ride_id()),
-                }),
-            })
+            .map(history_page_dto)
             .map_err(map_ride_database_error)
     }
 
@@ -8952,15 +8971,7 @@ impl RideDatabaseHandle {
     ) -> Result<Vec<MobileRideHistoryVehicleOptionDto>, MobileRideDatabaseError> {
         self.inner
             .list_ride_history_vehicle_options()
-            .map(|options| {
-                options
-                    .into_iter()
-                    .map(|option| MobileRideHistoryVehicleOptionDto {
-                        platform_identifier: option.platform_identifier().to_owned(),
-                        display_name: option.display_name().map(str::to_owned),
-                    })
-                    .collect()
-            })
+            .map(|options| options.into_iter().map(history_vehicle_dto).collect())
             .map_err(map_ride_database_error)
     }
 

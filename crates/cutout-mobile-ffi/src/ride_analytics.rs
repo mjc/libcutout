@@ -676,6 +676,19 @@ impl MobileRideHistorySelection {
     }
 }
 
+impl From<libcutout_persistence::RideHistoryAnalyticsSnapshot> for MobileRideHistoryAnalyticsDto {
+    fn from(snapshot: libcutout_persistence::RideHistoryAnalyticsSnapshot) -> Self {
+        Self {
+            weekly_buckets: snapshot
+                .weekly_buckets
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            personal_records: snapshot.personal_records.into(),
+        }
+    }
+}
+
 #[uniffi::export]
 impl RideDatabaseHandle {
     /// Creates a Rust-owned ride-history detail selection coordinator bound to this database.
@@ -701,31 +714,26 @@ impl RideDatabaseHandle {
         now_wall_clock_ms: u64,
         filter: MobileRideHistoryFilterDto,
     ) -> Result<MobileRideHistorySnapshotDto, MobileRideDatabaseError> {
-        let page = self.list_rides_filtered(cursor, filter.clone(), limit)?;
-        let vehicles = self.list_ride_history_vehicle_options()?;
-        let last_7_days = self.ride_history_rollup(
-            MobileRideHistoryPeriodDto::Last7Days,
-            now_wall_clock_ms,
-            filter.clone(),
-        )?;
-        let last_30_days = self.ride_history_rollup(
-            MobileRideHistoryPeriodDto::Last30Days,
-            now_wall_clock_ms,
-            filter.clone(),
-        )?;
-        let all_time = self.ride_history_rollup(
-            MobileRideHistoryPeriodDto::AllTime,
-            now_wall_clock_ms,
-            filter.clone(),
-        )?;
-        let analytics = self.ride_history_analytics(now_wall_clock_ms, filter)?;
+        let snapshot = self
+            .inner
+            .ride_history_snapshot(
+                crate::history_cursor(cursor)?,
+                crate::mobile_query_limit(limit)?,
+                now_wall_clock_ms,
+                mobile_history_query(&filter),
+            )
+            .map_err(map_ride_database_error)?;
         Ok(MobileRideHistorySnapshotDto {
-            page,
-            vehicles,
-            last_7_days,
-            last_30_days,
-            all_time,
-            analytics,
+            page: crate::history_page_dto(snapshot.page),
+            vehicles: snapshot
+                .vehicles
+                .into_iter()
+                .map(crate::history_vehicle_dto)
+                .collect(),
+            last_7_days: snapshot.last_7_days.into(),
+            last_30_days: snapshot.last_30_days.into(),
+            all_time: snapshot.all_time.into(),
+            analytics: snapshot.analytics.into(),
         })
     }
 
@@ -776,14 +784,7 @@ impl RideDatabaseHandle {
             .inner
             .ride_history_analytics(now_wall_clock_ms, query)
             .map_err(map_ride_database_error)?;
-        Ok(MobileRideHistoryAnalyticsDto {
-            weekly_buckets: snapshot
-                .weekly_buckets
-                .into_iter()
-                .map(Into::into)
-                .collect(),
-            personal_records: snapshot.personal_records.into(),
-        })
+        Ok(snapshot.into())
     }
 
     /// Reads the ride header and stored route points for `ride_id` inside one atomic `SQLite`

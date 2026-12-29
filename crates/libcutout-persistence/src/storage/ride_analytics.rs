@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 
 use super::{
-    RIDE_DURATION_MS_SQL, Reply, RideDatabase, RideHistoryQuery, RideId, StorageError,
-    history_filter_predicates,
+    QueryLimit, RIDE_DURATION_MS_SQL, Reply, RideCursor, RideDatabase, RideHistoryQuery,
+    RideHistoryVehicleOption, RideId, RidePage, StorageError, history_filter_predicates,
+    list_ride_history_vehicle_options, list_rides,
 };
 use cutout_core::{
     RIDE_DETAIL_GAP_THRESHOLD_MS, RideDetailAggregateSample, RideDetailSampleInput,
@@ -62,7 +63,31 @@ pub struct RideRouteThumbnail {
     pub points: Vec<RouteThumbnailPoint>,
 }
 
+/// Consistent list, filters and analysis for one refresh.
+#[derive(Debug)]
+pub struct RideHistorySnapshot {
+    /// Bounded page honoring the active filters.
+    pub page: RidePage,
+    /// All available history filters, including vehicles outside the page.
+    pub vehicles: Vec<RideHistoryVehicleOption>,
+    /// Trailing seven days, independent of the selected week.
+    pub last_7_days: RideHistoryPeriodRollup,
+    /// Trailing thirty days, independent of the selected week.
+    pub last_30_days: RideHistoryPeriodRollup,
+    /// Full history for the selected vehicle and search.
+    pub all_time: RideHistoryPeriodRollup,
+    /// Chart and personal records.
+    pub analytics: RideHistoryAnalyticsSnapshot,
+}
+
 pub(super) enum Command {
+    Snapshot {
+        cursor: Option<RideCursor>,
+        limit: QueryLimit,
+        now: u64,
+        query: RideHistoryQuery,
+        reply: Reply<RideHistorySnapshot>,
+    },
     HistoryRollup {
         period: RideHistoryPeriod,
         now_wall_clock_ms: u64,
@@ -91,6 +116,28 @@ pub(super) enum Command {
 }
 
 impl RideDatabase {
+    /// Read the list and its analysis in one database transaction.
+    ///
+    /// # Errors
+    /// Returns a storage error if any part of the snapshot cannot be read.
+    pub fn ride_history_snapshot(
+        &self,
+        cursor: Option<RideCursor>,
+        limit: QueryLimit,
+        now: u64,
+        query: RideHistoryQuery,
+    ) -> Result<RideHistorySnapshot, StorageError> {
+        self.request(|reply| {
+            super::Command::RideAnalytics(Command::Snapshot {
+                cursor,
+                limit,
+                now,
+                query,
+                reply,
+            })
+        })
+    }
+
     /// Computes an exact ride history rollup across all matching stored rides in a single
     /// atomic `SQLite` read transaction, independent of UI list pagination.
     ///
@@ -195,6 +242,15 @@ impl RideDatabase {
 
 pub(super) fn dispatch(connection: &mut Connection, command: Command) {
     match command {
+        Command::Snapshot {
+            cursor,
+            limit,
+            now,
+            query,
+            reply,
+        } => {
+            let _ = reply.send(history_snapshot(connection, cursor, limit, now, &query));
+        }
         Command::HistoryRollup {
             period,
             now_wall_clock_ms,
@@ -245,18 +301,57 @@ pub(super) fn dispatch(connection: &mut Connection, command: Command) {
     }
 }
 
+fn history_snapshot(
+    connection: &mut Connection,
+    cursor: Option<RideCursor>,
+    limit: QueryLimit,
+    now: u64,
+    query: &RideHistoryQuery,
+) -> Result<RideHistorySnapshot, StorageError> {
+    let tx = connection.transaction()?;
+    let page = list_rides(&tx, cursor, limit, query)?;
+    let vehicles = list_ride_history_vehicle_options(&tx)?;
+    let items = rollup_items(&tx, RideHistoryPeriod::AllTime, now, query.clone())?;
+    let analytics = read_analytics(&tx, now, query)?;
+    tx.commit()?;
+    let rollup = |period| compute_ride_history_rollup(period, now, &items);
+    Ok(RideHistorySnapshot {
+        page,
+        vehicles,
+        analytics,
+        last_7_days: rollup(RideHistoryPeriod::Last7Days),
+        last_30_days: rollup(RideHistoryPeriod::Last30Days),
+        all_time: rollup(RideHistoryPeriod::AllTime),
+    })
+}
+
 fn ride_history_rollup(
     connection: &mut Connection,
     period: RideHistoryPeriod,
     now_wall_clock_ms: u64,
-    mut query: RideHistoryQuery,
+    query: RideHistoryQuery,
 ) -> Result<RideHistoryPeriodRollup, StorageError> {
+    let tx = connection.transaction()?;
+    let items = rollup_items(&tx, period, now_wall_clock_ms, query)?;
+    tx.commit()?;
+    Ok(compute_ride_history_rollup(
+        period,
+        now_wall_clock_ms,
+        &items,
+    ))
+}
+
+fn rollup_items(
+    tx: &Connection,
+    period: RideHistoryPeriod,
+    now_wall_clock_ms: u64,
+    mut query: RideHistoryQuery,
+) -> Result<Vec<RideHistoryRollupItem>, StorageError> {
     query.created_after_ms = period
         .cutoff_ms(now_wall_clock_ms)
         .map(WallClockUnixMilliseconds::new);
     query.created_before_exclusive_ms = None;
 
-    let tx = connection.transaction()?;
     let (filters_sql, parameters) = history_filter_predicates(&query, 1);
     let sql = format!(
         "SELECT rides.created_at_ms,
@@ -284,15 +379,7 @@ fn ride_history_rollup(
             max_speed_mm_per_s: None,
         });
     }
-    drop(rows);
-    drop(statement);
-    tx.commit()?;
-
-    Ok(compute_ride_history_rollup(
-        period,
-        now_wall_clock_ms,
-        &items,
-    ))
+    Ok(items)
 }
 
 fn ride_history_analytics(
@@ -301,7 +388,16 @@ fn ride_history_analytics(
     query: &RideHistoryQuery,
 ) -> Result<RideHistoryAnalyticsSnapshot, StorageError> {
     let tx = connection.transaction()?;
+    let result = read_analytics(&tx, now_wall_clock_ms, query)?;
+    tx.commit()?;
+    Ok(result)
+}
 
+fn read_analytics(
+    tx: &Connection,
+    now_wall_clock_ms: u64,
+    query: &RideHistoryQuery,
+) -> Result<RideHistoryAnalyticsSnapshot, StorageError> {
     // 1. Exact 8-week series spanning [now - 56d, now] (ignoring `query.created_after_ms` and
     // `query.created_before_exclusive_ms` so the 8-week chart stays intact while filtering by
     // 30D or a selected week bucket).
@@ -397,7 +493,6 @@ fn ride_history_analytics(
             });
         }
     }
-    tx.commit()?;
 
     let weekly_buckets = compute_weekly_ride_series(now_wall_clock_ms, &weekly_items);
     let personal_records = compute_ride_personal_records(&candidates, None);
