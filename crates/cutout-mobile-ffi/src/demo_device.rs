@@ -9,15 +9,27 @@ use cutout_protocols::{VESC_NOTIFY_CHANNEL, VETERAN_DATA_CHANNEL};
 
 use crate::{
     BatteryCurrent, BatteryCurrentReading, CutoutSessionStateHandle,
-    MobileConnectionAttemptTokenDto, MobileDemoTelemetryFrameDto, MobileDemoVehicleProfileDto,
-    MobileDeviceActionIdDto, MobileDeviceActionStepDto, MobileDeviceSessionStepDto,
-    MobileGattFingerprintDto, MobileGattRoleDto, MobileHeadroomTraceProjectionDto,
-    MobileMonotonicMillisDto, MobileRideSessionPeaksDto, MobileSessionInputDto,
-    MobileSessionInputKindDto, MobileSessionOutputKindDto, MobileSettingIdDto,
-    MobileSettingStatusDto, MobileSettingTransportStatusDto, MobileSettingValueDto,
-    MobileValueQualityDto, MobileValueSourceDto, MobileVehicleKindDto, MobileVerificationStatusDto,
-    MobileVescDrivetrainDraft, Power, PowerFlowDirection, PowerReading,
+    MobileConnectionAttemptTokenDto, MobileDemoDropoutWindowDto, MobileDemoTelemetryFrameDto,
+    MobileDemoVehicleProfileDto, MobileDeviceActionIdDto, MobileDeviceActionStepDto,
+    MobileDeviceSessionStepDto, MobileGattFingerprintDto, MobileGattRoleDto,
+    MobileHeadroomTraceProjectionDto, MobileMonotonicMillisDto, MobileRideSessionPeaksDto,
+    MobileSessionInputDto, MobileSessionInputKindDto, MobileSessionOutputKindDto,
+    MobileSettingIdDto, MobileSettingStatusDto, MobileSettingTransportStatusDto,
+    MobileSettingValueDto, MobileValueQualityDto, MobileValueSourceDto, MobileVehicleKindDto,
+    MobileVerificationStatusDto, MobileVescDrivetrainDraft, Power, PowerFlowDirection,
+    PowerReading,
 };
+
+/// Rust-owned demo state consumed by native Demo Mode drivers.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileDemoStatusDto {
+    pub in_dropout: bool,
+    pub telemetry_lost: bool,
+    pub parked: bool,
+    pub charging: bool,
+    pub charging_supported: bool,
+    pub active_dropout_window: Option<MobileDemoDropoutWindowDto>,
+}
 
 const REFLOAT_DEFAULT_CONFIG: &[u8] = include_bytes!(
     "../../cutout-protocols/tests/fixtures/refloat-settings/refloat-1.3.0-default.bin"
@@ -308,7 +320,7 @@ impl MobileFakeDemoDevice {
     /// Only Refloat on the VESC balance board has a charging fixture in Demo Mode.
     #[must_use]
     pub fn supports_charging(&self) -> bool {
-        self.lock_inner().profile == DemoVehicleProfile::VescBalanceBoard
+        self.lock_inner().profile.supports_charging()
     }
 
     /// Sets whether the fake vehicle is stationary on an external charger (Refloat reports `Charging`).
@@ -316,7 +328,7 @@ impl MobileFakeDemoDevice {
     /// Ignored when the active profile does not support charging.
     pub fn set_charging(&self, charging: bool) {
         let mut inner = self.lock_inner();
-        if charging && inner.profile != DemoVehicleProfile::VescBalanceBoard {
+        if charging && !inner.profile.supports_charging() {
             return;
         }
         inner.charging = charging;
@@ -326,6 +338,30 @@ impl MobileFakeDemoDevice {
     #[must_use]
     pub fn is_charging(&self) -> bool {
         self.lock_inner().charging
+    }
+
+    /// Returns demo status projected from the simulator and fake-device state.
+    #[must_use]
+    pub fn status(&self, elapsed_ms: u64, stale_after_ms: u64) -> MobileDemoStatusDto {
+        let inner = self.lock_inner();
+        let active_dropout_window = inner
+            .simulator
+            .active_dropout_window(elapsed_ms)
+            .map(|(start_ms, end_ms)| MobileDemoDropoutWindowDto { start_ms, end_ms });
+        let in_dropout = active_dropout_window.is_some();
+        let headroom_stale = inner.latest_frame.pwm_permille.is_some()
+            && inner
+                .simulator
+                .project_headroom_trace(elapsed_ms, stale_after_ms, 0)
+                .is_stale;
+        MobileDemoStatusDto {
+            in_dropout,
+            telemetry_lost: in_dropout || headroom_stale,
+            parked: inner.parked,
+            charging: inner.charging,
+            charging_supported: inner.profile.supports_charging(),
+            active_dropout_window,
+        }
     }
 
     /// Advances the demo simulation to `elapsed_ms`, processes pending setting/action writes
@@ -2577,6 +2613,40 @@ mod tests {
                 "{profile:?} charging support"
             );
         }
+    }
+
+    #[test]
+    fn demo_status_projects_dropout_expiry_and_device_state() {
+        let device = MobileFakeDemoDevice::new(MobileDemoVehicleProfileDto::VescBalanceBoard);
+        device.set_parked(true);
+        device.set_charging(true);
+        device.inject_dropout(1_000, 1_000);
+
+        let before = device.status(999, 2_000);
+        assert!(!before.in_dropout);
+        assert!(!before.telemetry_lost);
+        assert!(before.parked);
+        assert!(before.charging);
+        assert!(before.charging_supported);
+
+        let during = device.status(1_000, 2_000);
+        assert!(during.in_dropout);
+        assert!(during.telemetry_lost);
+        assert_eq!(
+            during.active_dropout_window,
+            Some(MobileDemoDropoutWindowDto {
+                start_ms: 1_000,
+                end_ms: 2_000,
+            })
+        );
+
+        let _ = device.step(2_000, 200);
+        let after = device.status(2_000, 2_000);
+        assert!(!after.in_dropout);
+        assert!(!after.telemetry_lost);
+        assert!(after.parked);
+        assert!(after.charging);
+        assert_eq!(after.active_dropout_window, None);
     }
 
     #[test]

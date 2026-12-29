@@ -574,10 +574,13 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
     private(set) var latestFrame: MobileDemoTelemetryFrameDto
     private(set) var headroomProjection: MobileHeadroomTraceProjectionDto
     private(set) var sessionPeaks: MobileRideSessionPeaksDto
+    private(set) var demoStatus: MobileDemoStatusDto
     private(set) var displayState = RideDisplayState()
-    private(set) var isTelemetryLost = false
-    private(set) var isParked = false
-    private(set) var isCharging = false
+
+    var isTelemetryLost: Bool { demoStatus.telemetryLost }
+    var isParked: Bool { demoStatus.parked }
+    var isCharging: Bool { demoStatus.charging }
+    var supportsCharging: Bool { demoStatus.chargingSupported }
 
     var alarmHeadroomPermille: UInt16 {
         didSet {
@@ -589,7 +592,6 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
         }
     }
 
-    @ObservationIgnored private var dropoutWindows: [(startMs: UInt64, endMs: UInt64)] = []
     @ObservationIgnored private var tickerTask: Task<Void, Never>?
     @ObservationIgnored private let onExit: (@MainActor () -> Void)?
 
@@ -633,6 +635,7 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
             alarmThresholdPermille: alarmHeadroomPermille
         )
         self.sessionPeaks = device.sessionPeaks()
+        self.demoStatus = device.status(elapsedMs: initialElapsedMs, staleAfterMs: Self.staleAfterMs)
         step(toMs: initialElapsedMs)
     }
 
@@ -700,20 +703,16 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
         headroomProjection = projection
         sessionPeaks = fakeDevice.sessionPeaks()
         latestFrame = fakeDevice.latestFrame()
-
-        let insideDropout = dropoutWindows.contains { window in
-            targetElapsedMs >= window.startMs && targetElapsedMs < window.endMs
-        }
-        isTelemetryLost = projection.isStale || insideDropout
+        demoStatus = fakeDevice.status(elapsedMs: targetElapsedMs, staleAfterMs: Self.staleAfterMs)
 
         let telemetry = TelemetrySnapshot(stepDto.telemetry)
         let nextSpeed: SpeedReadout =
             telemetry.speed != nil ? SpeedReadout(snapshot: telemetry) : displayState.speed
         let nextUpdate: MonotonicMilliseconds? =
-            insideDropout
+            demoStatus.inDropout
             ? displayState.lastUpdate
             : (telemetry.at ?? MonotonicMilliseconds(fakeDevice.monotonicMs()))
-        let nextCount = insideDropout ? displayState.notificationCount : (displayState.notificationCount &+ 1)
+        let nextCount = demoStatus.inDropout ? displayState.notificationCount : (displayState.notificationCount &+ 1)
 
         displayState = RideDisplayState(
             speed: nextSpeed,
@@ -730,19 +729,13 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
     }
 
     func setParked(_ parked: Bool) {
-        isParked = parked
         fakeDevice.setParked(parked: parked)
         stepSimulation()
-    }
-
-    var supportsCharging: Bool {
-        profile == .vescBalanceBoard
     }
 
     func setCharging(_ charging: Bool) {
         guard supportsCharging else { return }
         fakeDevice.setCharging(charging: charging)
-        isCharging = fakeDevice.isCharging()
         stepSimulation()
     }
 
@@ -750,7 +743,7 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
         guard durationMs > 0 else { return }
         let startMs = elapsedMs
         fakeDevice.injectDropout(startMs: startMs, durationMs: durationMs)
-        dropoutWindows.append((startMs: startMs, endMs: startMs &+ durationMs))
+        demoStatus = fakeDevice.status(elapsedMs: elapsedMs, staleAfterMs: Self.staleAfterMs)
         headroomProjection = fakeDevice.headroomTrace(
             nowMs: elapsedMs,
             staleAfterMs: Self.staleAfterMs,
@@ -762,13 +755,6 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
 
     func reset() {
         fakeDevice.reset()
-        dropoutWindows.removeAll()
-        isParked = false
-        isCharging = false
-        fakeDevice.setParked(parked: false)
-        if supportsCharging {
-            fakeDevice.setCharging(charging: false)
-        }
         displayState = RideDisplayState()
         step(toMs: 0)
     }

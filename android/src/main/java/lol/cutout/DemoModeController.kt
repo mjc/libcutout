@@ -42,6 +42,7 @@ data class DemoDashboardState(
     val monotonicNowMs: ULong,
     val inDropout: Boolean,
     val parked: Boolean,
+    val chargingSupported: Boolean,
     val charging: Boolean = false,
     val onTriggerDropout: () -> Unit,
     val onSetParked: (Boolean) -> Unit,
@@ -49,7 +50,7 @@ data class DemoDashboardState(
     val onExitDemo: () -> Unit,
 ) {
     val supportsCharging: Boolean
-        get() = profile == MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD
+        get() = chargingSupported
 }
 
 /**
@@ -72,7 +73,6 @@ class DemoModeController(
     private var ownedSessionState: CutoutSessionStateHandle? = null
     private var latestState: DemoDashboardState? = null
     private var elapsedMs: ULong = 0uL
-    private var dropoutWindow: DropoutWindow? = null
     private var revision: ULong = 0uL
     private var tickRunnable: Runnable? = null
     private var tickerPaused: Boolean = false
@@ -86,7 +86,8 @@ class DemoModeController(
 
     fun currentState(): DemoDashboardState? = latestState
 
-    internal fun activeDropoutWindow(): DropoutWindow? = dropoutWindow
+    internal fun activeDropoutWindow(): DropoutWindow? = fakeDevice?.status(elapsedMs, STALE_AFTER_MS.toULong())
+        ?.activeDropoutWindow?.let { DropoutWindow(it.startMs, it.endMs) }
 
     fun sessionState(): CutoutSessionStateHandle? = fakeDevice?.sessionState()
 
@@ -116,7 +117,7 @@ class DemoModeController(
 
     fun setCharging(charging: Boolean) {
         val device = fakeDevice ?: return
-        if (device.profile() != MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD) return
+        if (!device.supportsCharging()) return
         device.setCharging(charging)
         stepBy(0uL)
     }
@@ -126,7 +127,6 @@ class DemoModeController(
         tickerPaused = false
         revision = 0uL
         elapsedMs = 0uL
-        dropoutWindow = null
         val baseMs = monotonicNowMs().coerceAtLeast(0L).toULong()
         val device = MobileFakeDemoDevice.withBaseMs(profile, baseMs)
         fakeDevice = device
@@ -178,7 +178,6 @@ class DemoModeController(
         val device = fakeDevice ?: return
         val startMs = elapsedMs + 1uL
         device.injectDropout(startMs, durationMs)
-        dropoutWindow = DropoutWindow(startMs, startMs + durationMs)
         stepBy(DROPOUT_IMMEDIATE_ADVANCE_MS)
     }
 
@@ -187,7 +186,6 @@ class DemoModeController(
         val device = fakeDevice ?: return
         if (window.endMs <= window.startMs) return
         device.injectDropout(window.startMs, window.endMs - window.startMs)
-        dropoutWindow = window
         publishAt(device, elapsedMs)
     }
 
@@ -348,7 +346,6 @@ class DemoModeController(
         ownedSessionState = null
         fakeDevice?.close()
         fakeDevice = null
-        dropoutWindow = null
         latestState = null
         if (notify) onUpdate(null)
     }
@@ -392,12 +389,7 @@ class DemoModeController(
         val frame = device.latestFrame()
         val trace = device.headroomTrace(atMs, STALE_AFTER_MS, alarm)
         val peaks = device.sessionPeaks()
-        val window = dropoutWindow
-        val inDropout = (window != null && atMs >= window.startMs && atMs < window.endMs) ||
-            (frame.pwmPermille != null && trace.isStale)
-        if (window != null && atMs >= window.endMs) {
-            dropoutWindow = null
-        }
+        val demoStatus = device.status(atMs, STALE_AFTER_MS.toULong())
         val presentation = BlePresentation(
             scanning = false,
             devices = emptyList(),
@@ -410,7 +402,6 @@ class DemoModeController(
             chargeEstimate = null,
             phoneDrive = phoneDriveSnapshot,
         )
-        val supportsCharging = frame.profile == MobileDemoVehicleProfileDto.VESC_BALANCE_BOARD
         val published = DemoDashboardState(
             profile = frame.profile,
             frame = frame,
@@ -421,9 +412,10 @@ class DemoModeController(
             drivetrainDraft = drivetrainDraft,
             phoneDrive = phoneDriveSnapshot,
             monotonicNowMs = device.monotonicMs(),
-            inDropout = inDropout,
-            parked = device.isParked(),
-            charging = supportsCharging && device.isCharging(),
+            inDropout = demoStatus.telemetryLost,
+            parked = demoStatus.parked,
+            charging = demoStatus.charging,
+            chargingSupported = demoStatus.chargingSupported,
             onTriggerDropout = { triggerDropout() },
             onSetParked = ::setParked,
             onSetCharging = ::setCharging,

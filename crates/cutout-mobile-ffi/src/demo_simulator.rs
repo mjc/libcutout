@@ -6,6 +6,13 @@ use cutout_core::{DemoTelemetryFrame, DemoTelemetrySimulator, DemoVehicleProfile
 
 use crate::{MobileHeadroomTraceProjectionDto, MobileRideSessionPeaksDto, MobileVehicleKindDto};
 
+/// One active interval in the demo simulator's dropout schedule.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileDemoDropoutWindowDto {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
 /// Vehicle preset simulated in isolated Demo Mode.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, uniffi::Enum)]
 pub enum MobileDemoVehicleProfileDto {
@@ -161,6 +168,25 @@ impl MobileDemoTelemetrySimulator {
     pub fn inject_dropout(&self, start_ms: u64, duration_ms: u64) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         inner.inject_dropout(start_ms, duration_ms);
+    }
+
+    /// Returns whether the simulator is inside an injected dropout at `elapsed_ms`.
+    #[must_use]
+    pub fn is_in_dropout(&self, elapsed_ms: u64) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_in_dropout(elapsed_ms)
+    }
+
+    /// Returns the connected scheduled dropout interval containing `elapsed_ms`.
+    #[must_use]
+    pub fn active_dropout_window(&self, elapsed_ms: u64) -> Option<MobileDemoDropoutWindowDto> {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .active_dropout_window(elapsed_ms)
+            .map(|(start_ms, end_ms)| MobileDemoDropoutWindowDto { start_ms, end_ms })
     }
 
     /// Projects the rolling 10-second headroom trace ending at `now_ms` in demo elapsed time.
@@ -393,5 +419,23 @@ mod tests {
         assert!(!trace.is_stale);
         assert!(trace.latest_headroom_permille.is_some());
         assert!(sim.session_peaks().max_speed_mm_per_s.is_some());
+    }
+
+    #[test]
+    fn ffi_dropout_projection_tracks_overlapping_windows_and_expiry() {
+        let sim = MobileDemoTelemetrySimulator::new(MobileDemoVehicleProfileDto::ElectricBike);
+        sim.inject_dropout(1_000, 2_000);
+        sim.inject_dropout(2_500, 2_000);
+
+        assert!(!sim.is_in_dropout(999));
+        assert_eq!(
+            sim.active_dropout_window(2_999),
+            Some(MobileDemoDropoutWindowDto {
+                start_ms: 1_000,
+                end_ms: 4_500,
+            })
+        );
+        assert!(!sim.is_in_dropout(4_500));
+        assert_eq!(sim.active_dropout_window(4_500), None);
     }
 }

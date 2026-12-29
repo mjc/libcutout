@@ -892,6 +892,29 @@ class LocalPhase2AnalyticsAndDemoTest {
     }
 
     @Test
+    fun overlappingDemoDropoutsComeFromRustProjectionAndExpireAtTheUnionEnd() {
+        val demo = DemoModeController(tickIntervalMs = 60_000L, onUpdate = {})
+        try {
+            demo.start(MobileDemoVehicleProfileDto.ELECTRIC_SKATEBOARD)
+            demo.pauseTicker()
+            demo.triggerDropout(2_000uL)
+            demo.stepTo(500uL)
+            demo.triggerDropout(2_000uL)
+
+            val activeWindow = checkNotNull(demo.activeDropoutWindow())
+            assertEquals(1uL, activeWindow.startMs)
+            assertEquals(2_501uL, activeWindow.endMs)
+            assertTrue(checkNotNull(demo.currentState()).inDropout)
+
+            demo.stepTo(activeWindow.endMs)
+            assertFalse(checkNotNull(demo.currentState()).inDropout)
+            assertNull(demo.activeDropoutWindow())
+        } finally {
+            demo.close()
+        }
+    }
+
+    @Test
     fun eskateDemoPowerFlowTransitionsDrawCoastRegenAndRecoversFromDropout() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()

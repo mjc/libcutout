@@ -91,6 +91,12 @@ impl DemoVehicleProfile {
             Self::ElectricMotorcycle => VehicleKind::Emoto,
         }
     }
+
+    /// Whether this demo profile has a supported charging fixture.
+    #[must_use]
+    pub const fn supports_charging(self) -> bool {
+        matches!(self, Self::VescBalanceBoard)
+    }
 }
 
 /// One deterministic telemetry frame produced by [`sample_demo_telemetry`].
@@ -740,6 +746,30 @@ impl DemoTelemetrySimulator {
             .iter()
             .any(|&(start_ms, end_ms)| elapsed_ms >= start_ms && elapsed_ms < end_ms)
     }
+
+    /// Returns the connected dropout interval containing `elapsed_ms`, if any.
+    ///
+    /// Overlapping and adjacent windows are coalesced in the returned projection. The simulator
+    /// keeps the original scheduled windows so expiry remains deterministic for out-of-order
+    /// samples and reset can clear the complete schedule.
+    #[must_use]
+    pub fn active_dropout_window(&self, elapsed_ms: u64) -> Option<(u64, u64)> {
+        let mut intervals: Vec<_> = self
+            .dropout_windows
+            .iter()
+            .copied()
+            .filter(|&(start_ms, end_ms)| start_ms <= elapsed_ms && elapsed_ms < end_ms)
+            .collect();
+        intervals.sort_unstable();
+        let &(mut start_ms, mut end_ms) = intervals.first()?;
+        for (next_start_ms, next_end_ms) in intervals.into_iter().skip(1) {
+            if next_start_ms <= end_ms {
+                start_ms = start_ms.min(next_start_ms);
+                end_ms = end_ms.max(next_end_ms);
+            }
+        }
+        Some((start_ms, end_ms))
+    }
 }
 
 #[cfg(test)]
@@ -839,6 +869,39 @@ mod tests {
         let after_reset = sim.project_headroom_trace(6_000, 2_000, 200);
         assert_eq!(after_reset.points, Vec::new());
         assert_eq!(sim.session_peaks(), RideSessionPeaks::default());
+    }
+
+    #[test]
+    fn dropout_windows_overlap_coalesce_and_expire_at_their_end() {
+        let mut sim = DemoTelemetrySimulator::new(DemoVehicleProfile::ElectricUnicycle);
+        sim.inject_dropout(1_000, 2_000);
+        sim.inject_dropout(2_500, 2_000);
+        sim.inject_dropout(8_000, 1_000);
+
+        assert_eq!(sim.active_dropout_window(999), None);
+        assert_eq!(sim.active_dropout_window(1_000), Some((1_000, 3_000)));
+        assert_eq!(sim.active_dropout_window(2_999), Some((1_000, 4_500)));
+        assert_eq!(sim.active_dropout_window(3_000), Some((2_500, 4_500)));
+        assert_eq!(sim.active_dropout_window(4_500), None);
+        assert_eq!(sim.active_dropout_window(8_999), Some((8_000, 9_000)));
+        assert_eq!(sim.active_dropout_window(9_000), None);
+
+        sim.reset();
+        assert_eq!(sim.active_dropout_window(2_000), None);
+    }
+
+    #[test]
+    fn demo_charging_eligibility_is_owned_by_vehicle_profile() {
+        for profile in [
+            DemoVehicleProfile::ElectricUnicycle,
+            DemoVehicleProfile::ElectricSkateboard,
+            DemoVehicleProfile::ElectricScooter,
+            DemoVehicleProfile::ElectricBike,
+            DemoVehicleProfile::ElectricMotorcycle,
+        ] {
+            assert!(!profile.supports_charging(), "{profile:?}");
+        }
+        assert!(DemoVehicleProfile::VescBalanceBoard.supports_charging());
     }
 
     #[test]

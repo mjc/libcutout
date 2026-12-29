@@ -466,6 +466,8 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
         let eucStep = eucDevice.step(elapsedMs: 24_000, alarmHeadroomPermille: 200)
         XCTAssertEqual(eucDevice.profile(), .electricUnicycle)
         XCTAssertTrue(eucDevice.latestFrame().isDemoIsolated)
+        XCTAssertFalse(eucDevice.status(elapsedMs: 24_000, staleAfterMs: 2_000).telemetryLost)
+        XCTAssertFalse(eucDevice.status(elapsedMs: 24_000, staleAfterMs: 2_000).chargingSupported)
         XCTAssertEqual(eucDevice.latestFrame().displayName, "Demo EUC — Trail 134V")
         XCTAssertTrue(eucDevice.latestFrame().warningActive)
         XCTAssertNotNil(eucStep.telemetry.pwm)
@@ -476,17 +478,21 @@ final class Phase2AnalyticsAndDemoTests: XCTestCase {
 
         eucDevice.injectDropout(startMs: 24_000, durationMs: 3_500)
         _ = eucDevice.step(elapsedMs: 26_500, alarmHeadroomPermille: 200)
+        XCTAssertTrue(eucDevice.status(elapsedMs: 26_500, staleAfterMs: 2_000).inDropout)
+        XCTAssertTrue(eucDevice.status(elapsedMs: 26_500, staleAfterMs: 2_000).telemetryLost)
         XCTAssertTrue(
             eucDevice.headroomTrace(nowMs: 26_500, staleAfterMs: 2_000, alarmThresholdPermille: 200).isStale
         )
         _ = eucDevice.step(elapsedMs: 27_500, alarmHeadroomPermille: 200)
         _ = eucDevice.step(elapsedMs: 28_000, alarmHeadroomPermille: 200)
+        XCTAssertFalse(eucDevice.status(elapsedMs: 28_000, staleAfterMs: 2_000).telemetryLost)
         let recovered = eucDevice.headroomTrace(nowMs: 28_000, staleAfterMs: 2_000, alarmThresholdPermille: 200)
         XCTAssertFalse(recovered.isStale)
         XCTAssertTrue(recovered.points.dropFirst().contains { !$0.connectedToPrevious })
 
         // 3. VESC Float, E-Skate, Scooter, E-Bike, E-Moto fake devices
         let floatDevice = MobileFakeDemoDevice(profile: .vescBalanceBoard)
+        XCTAssertTrue(floatDevice.status(elapsedMs: 0, staleAfterMs: 2_000).chargingSupported)
         _ = floatDevice.step(elapsedMs: 24_000, alarmHeadroomPermille: 200)
         XCTAssertTrue(floatDevice.latestFrame().warningActive)
         XCTAssertNotNil(floatDevice.latestFrame().pwmPermille)
