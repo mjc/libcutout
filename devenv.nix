@@ -263,6 +263,11 @@ in
     python3 scripts/check-phone-dependencies.py
   '';
 
+  tasks."project:ui-ownership-policy".exec = ''
+    python3 scripts/check-ui-state-ownership.py --self-test
+    python3 scripts/check-ui-state-ownership.py
+  '';
+
   tasks."check:android-camera-protocols".exec =
     "cargo check --locked -p cutout-protocols --target aarch64-linux-android";
 
@@ -283,6 +288,7 @@ in
       "project:lint"
       "project:tests"
       "project:dependency-policy"
+      "project:ui-ownership-policy"
     ]
     ++ lib.optionals pkgs.stdenv.isDarwin [
       "build:ios-ui-tests"

@@ -8,6 +8,13 @@
 - Follow the current interactive screen when native layouts or older studies differ. Use Rust capabilities and actual telemetry for availability and values.
 - For visual acceptance on iOS and Android, match the reference pixel for pixel with the same data, viewport, scale, insets and clock. Compare synchronized motion frames, transitions, recovery and reduced motion. Document remaining differences on each platform.
 
+## State ownership
+
+- **Keep product and connection state in Rust.** Protocols, detection, pairing/auto-connect decisions, retry eligibility, readiness, and link/session projections belong in Rust crates. Do not mirror `connectionState`, link snapshots, `phase`, or pending/auto-connect identifiers in Swift presentation/transport types or Android activities/panels, and do not gate retry behavior on unrelated UI errors (such as `liveActivityError`).
+- **Keep native code to effects and screen-only state.** Platform layers execute BLE/OS/storage/notification effects, forward events to Rust, and render Rust projections. Native state is limited to framework handles, effect deduplication/cancellation, and transient screen-only state (navigation, sheet/focus/scroll, local drafts). Browsing Nearby devices must not disconnect an active session or reset link state on view appearance.
+- **Test transitions independently of views.** Cover connection, retry, recovery, and ownership transitions with Rust and model-level tests that do not rely on SwiftUI/Android view lifecycles, callbacks, or appearance hooks.
+- Run `python3 scripts/check-ui-state-ownership.py` (and `--self-test`, wired into `project:quality-gate` as `project:ui-ownership-policy`) to catch ownership regressions.
+
 ## Project commands and bindings
 
 - Reuse the shared Swift FFI ensure boundary; do not add consumer-specific generation or linker workarounds.
