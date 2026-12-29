@@ -714,7 +714,14 @@ class AndroidBleClient(
     private fun loadSavedSelectionOnOwner() {
         val revision = state.beginSavedLinkLoad() ?: return
         (context.applicationContext as CutoutApplication).rides.withDatabase(
-            work = { database -> database.selectedDevice() },
+            work = { database ->
+                database.resolveRememberedDevice(
+                    requestedPlatformIdentifier = null,
+                    legacyPlatformIdentifier = null,
+                    legacyDisplayName = null,
+                    updatedAtMilliseconds = System.currentTimeMillis().coerceAtLeast(0L).toULong(),
+                ).platformIdentifier
+            },
         ) { result ->
             owner.post {
                 if (closed) return@post

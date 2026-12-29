@@ -33,6 +33,9 @@ protocol DevicePickerSelectionDatabase {
     func migrateDeviceName(
         platformIdentifier: String, displayName: String, updatedAtMilliseconds: UInt64
     ) throws -> String?
+    func resolveRememberedDevice(
+        legacyPlatformIdentifier: String?, legacyDisplayName: String?, updatedAtMilliseconds: UInt64
+    ) throws -> MobileRememberedDeviceDto
 }
 
 extension RideDatabaseHandle: DevicePickerSelectionDatabase {}
@@ -160,50 +163,23 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
 
     public var platformIdentifier: String? {
         if let database {
-            if let legacy = defaults.string(forKey: Self.key) {
-                if legacy.isEmpty {
-                    do {
-                        try database.clearSelectedDevice()
-                        defaults.removeObject(forKey: Self.key)
-                    } catch {
-                        Self.logger.error(
-                            "Failed to clear legacy selected device: \(String(describing: error), privacy: .public)"
-                        )
-                    }
-                    return nil
-                }
-                let normalizedIdentifier = legacy.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !normalizedIdentifier.isEmpty else {
-                    defaults.removeObject(forKey: Self.key)
-                    return nil
-                }
-                guard let updatedAtMilliseconds = currentTimestampMilliseconds(context: "migrate selected device")
-                else {
-                    return nil
-                }
-                let legacyName = defaults.string(
-                    forKey: Self.deviceNameKeyPrefix + normalizedIdentifier
-                )
-                do {
-                    try database.rememberSelectedDevice(
-                        platformIdentifier: normalizedIdentifier,
-                        displayName: legacyName,
-                        updatedAtMilliseconds: updatedAtMilliseconds
-                    )
-                    defaults.removeObject(forKey: Self.key)
-                    defaults.removeObject(
-                        forKey: Self.deviceNameKeyPrefix + normalizedIdentifier
-                    )
-                    return normalizedIdentifier
-                } catch {
-                    Self.logger.error(
-                        "Failed to migrate selected device \(normalizedIdentifier, privacy: .private): \(String(describing: error), privacy: .public)"
-                    )
-                    return nil
-                }
-            }
             do {
-                return try database.selectedDevice()
+                let legacy = defaults.string(forKey: Self.key)
+                let candidate = legacy?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let name = candidate.flatMap {
+                    $0.isEmpty ? nil : defaults.string(forKey: Self.deviceNameKeyPrefix + $0)
+                }
+                guard let timestamp = currentTimestampMilliseconds(context: "resolve remembered device") else {
+                    return nil
+                }
+                let resolved = try database.resolveRememberedDevice(
+                    requestedPlatformIdentifier: nil, legacyPlatformIdentifier: legacy, legacyDisplayName: name,
+                    updatedAtMilliseconds: timestamp)
+                if resolved.migratedSelection { defaults.removeObject(forKey: Self.key) }
+                if resolved.migratedName, let identifier = resolved.platformIdentifier {
+                    defaults.removeObject(forKey: Self.deviceNameKeyPrefix + identifier)
+                }
+                return resolved.platformIdentifier
             } catch {
                 Self.logger.error(
                     "Failed to load selected device from database: \(String(describing: error), privacy: .public)"
@@ -220,37 +196,22 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
         let legacyKey = Self.deviceNameKeyPrefix + trimmed
         if let database {
             do {
-                if let persisted = try database.deviceName(platformIdentifier: trimmed) {
-                    defaults.removeObject(forKey: legacyKey)
-                    return persisted
+                guard let timestamp = currentTimestampMilliseconds(context: "resolve remembered device") else {
+                    return nil
                 }
+                let resolved = try database.resolveRememberedDevice(
+                    requestedPlatformIdentifier: trimmed, legacyPlatformIdentifier: nil,
+                    legacyDisplayName: defaults.string(forKey: legacyKey),
+                    updatedAtMilliseconds: timestamp)
+                if resolved.migratedName { defaults.removeObject(forKey: legacyKey) }
+                if resolved.platformIdentifier == trimmed { return resolved.displayName }
+                return try database.deviceName(platformIdentifier: trimmed)
             } catch {
                 Self.logger.error(
                     "Failed to load device display name for \(trimmed, privacy: .private): \(String(describing: error), privacy: .public)"
                 )
                 return nil
             }
-            if let legacy = defaults.string(forKey: legacyKey) {
-                guard let updatedAtMilliseconds = currentTimestampMilliseconds(context: "migrate device display name")
-                else {
-                    return nil
-                }
-                do {
-                    let migrated = try database.migrateDeviceName(
-                        platformIdentifier: trimmed,
-                        displayName: legacy,
-                        updatedAtMilliseconds: updatedAtMilliseconds
-                    )
-                    defaults.removeObject(forKey: legacyKey)
-                    return migrated
-                } catch {
-                    Self.logger.error(
-                        "Failed to migrate device display name for \(trimmed, privacy: .private): \(String(describing: error), privacy: .public)"
-                    )
-                    return nil
-                }
-            }
-            return nil
         }
         if let legacy = defaults.string(forKey: legacyKey) {
             do {

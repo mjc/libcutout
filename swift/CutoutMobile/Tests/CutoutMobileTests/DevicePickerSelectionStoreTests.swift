@@ -226,4 +226,37 @@ private final class StubSelectionDatabase: DevicePickerSelectionDatabase {
         if names[platformIdentifier] == nil { names[platformIdentifier] = displayName }
         return names[platformIdentifier]
     }
+
+    func resolveRememberedDevice(
+        requestedPlatformIdentifier: String?, legacyPlatformIdentifier: String?,
+        legacyDisplayName: String?, updatedAtMilliseconds: UInt64
+    ) throws -> MobileRememberedDeviceDto {
+        if isClosed { throw StubError.closed }
+        let migratedSelection = selected == nil && legacyPlatformIdentifier != nil
+        if selected == nil {
+            selected =
+                legacyPlatformIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .nilIfEmpty
+        }
+        let identifier = selected
+        let nameIdentifier = requestedPlatformIdentifier ?? identifier
+        let matchingLegacyName =
+            requestedPlatformIdentifier != nil
+            || legacyPlatformIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) == identifier
+        let oldName = matchingLegacyName ? legacyDisplayName : nil
+        let existingName = nameIdentifier.flatMap { names[$0] }
+        let migratedName = oldName != nil && nameIdentifier != nil
+        if existingName == nil, let oldName, let nameIdentifier {
+            _ = try migrateDeviceName(
+                platformIdentifier: nameIdentifier, displayName: oldName,
+                updatedAtMilliseconds: updatedAtMilliseconds)
+        }
+        return MobileRememberedDeviceDto(
+            platformIdentifier: identifier, displayName: nameIdentifier.flatMap { names[$0] },
+            migratedSelection: migratedSelection, migratedName: migratedName)
+    }
+}
+
+extension String {
+    fileprivate var nilIfEmpty: String? { isEmpty ? nil : self }
 }
