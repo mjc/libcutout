@@ -34,7 +34,7 @@ final class RideHistoryModelTests: XCTestCase {
         )
     }
 
-    private final class InMemoryHistoryQuery: RideHistoryQuerying, @unchecked Sendable {
+    private final class InMemoryHistoryQuery: FixtureRideHistoryQuerying, @unchecked Sendable {
         final class PageGate: @unchecked Sendable {
             let started = XCTestExpectation(description: "history page started")
             let finished = XCTestExpectation(description: "history page finished")
@@ -1812,7 +1812,7 @@ final class RideHistoryModelTests: XCTestCase {
         XCTAssertFalse(model.rides.contains(where: { $0.rideID == olderRideID }))
     }
 
-    private final class DetailBundleTestQuery: RideHistoryQuerying, @unchecked Sendable {
+    private final class DetailBundleTestQuery: FixtureRideHistoryQuerying, @unchecked Sendable {
         let summary: MobileRideMapHistorySummaryDto
         var timelineError: MobileRideMapError?
         var measurementsError: MobileRideMapError?

@@ -3,6 +3,203 @@ import CutoutMobileFFI
 import Foundation
 
 #if DEBUG
+    // Only fixtures synthesize history from separate fake queries. The app requires
+    // a complete Rust snapshot and a complete Rust-selected detail bundle.
+    protocol FixtureRideHistoryQuerying: RideHistoryQuerying {
+        func storedMusicHistoryAsync(rideID: String) async throws -> MobileMusicHistoryDto
+        func storedHistoryVehicleOptions() throws -> [MobileRideMapHistoryVehicleOptionDto]
+        func storedPointsAfter(
+            rideId: String,
+            afterCursor: UInt64?,
+            limit: UInt32
+        ) throws -> MobileRideMapPointBatchDto
+        func projectRideDetailTimeline(
+            rideID: String,
+            maxPoints: UInt32
+        ) throws -> MobileProjectedRideDetailTimelineDto
+        func projectRideDetailMeasurements(
+            rideID: String
+        ) throws -> MobileRideMeasurementsDto?
+        func rideHistoryRollup(
+            period: MobileRideHistoryPeriodDto,
+            nowWallClockMs: UInt64,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> MobileRideHistoryRollupDto
+        func rideHistoryAnalytics(
+            nowWallClockMs: UInt64,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> MobileRideHistoryAnalyticsDto
+    }
+
+    extension FixtureRideHistoryQuerying {
+        func storedHistorySnapshot(
+            cursor: MobileRideCursorDto?,
+            limit: UInt32,
+            nowWallClockMs: UInt64,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> RideHistoryRefreshSnapshot {
+            let page = try storedHistoryPage(cursor: cursor, limit: limit, filter: filter)
+            let rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [
+                .last7Days: try rideHistoryRollup(period: .last7Days, nowWallClockMs: nowWallClockMs, filter: filter),
+                .last30Days: try rideHistoryRollup(period: .last30Days, nowWallClockMs: nowWallClockMs, filter: filter),
+                .allTime: try rideHistoryRollup(period: .allTime, nowWallClockMs: nowWallClockMs, filter: filter),
+            ]
+            return RideHistoryRefreshSnapshot(
+                page: page,
+                vehicles: try storedHistoryVehicleOptions(),
+                rollups: rollups,
+                analytics: try rideHistoryAnalytics(nowWallClockMs: nowWallClockMs, filter: filter)
+            )
+        }
+
+        func storedPointsAfter(
+            rideId: String,
+            afterCursor: UInt64?,
+            limit: UInt32
+        ) throws -> MobileRideMapPointBatchDto {
+            MobileRideMapPointBatchDto(points: [], nextCursor: nil, hasMore: false)
+        }
+
+        func projectRideDetailTimeline(
+            rideID: String,
+            maxPoints: UInt32
+        ) throws -> MobileProjectedRideDetailTimelineDto {
+            MobileProjectedRideDetailTimelineDto(
+                timeline: MobileRideDetailTimelineDto(
+                    points: [],
+                    totalDurationMs: 0,
+                    gapCount: 0,
+                    gapThresholdMs: 5_000
+                ),
+                originWallClockMs: 0,
+                aggregates: MobileRideDetailTelemetryAggregatesDto(
+                    maxSpeedMmPerS: nil,
+                    averageSpeedMmPerS: nil,
+                    maxPwmPermille: nil,
+                    peakPwmHeldMs: nil,
+                    elevationGainMm: nil,
+                    elevationLossMm: nil,
+                    maxTemperatureMc: nil,
+                    batteryStartPercent: nil,
+                    batteryEndPercent: nil,
+                    batteryUsedPercent: nil,
+                    maxPitchMillidegrees: nil,
+                    maxAccelMilliG: nil,
+                    cruiseSharePermille: 0,
+                    fastSharePermille: 0,
+                    sendSharePermille: 0,
+                    unknownSharePermille: 0
+                )
+            )
+        }
+
+        func rideHistoryRollup(
+            period: MobileRideHistoryPeriodDto,
+            nowWallClockMs: UInt64,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> MobileRideHistoryRollupDto {
+            MobileRideHistoryRollupDto(
+                rideCount: 0,
+                totalDistanceMm: 0,
+                totalDurationMs: 0,
+                longestRideMm: nil,
+                peakSpeedMmPerS: nil,
+                averageSpeedMmPerS: nil
+            )
+        }
+
+        func rideHistoryAnalytics(
+            nowWallClockMs: UInt64,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> MobileRideHistoryAnalyticsDto {
+            _ = (nowWallClockMs, filter)
+            return MobileRideHistoryAnalyticsDto(
+                weeklyBuckets: [],
+                personalRecords: MobileRideHistoryPersonalRecordsDto(
+                    longestRideId: nil,
+                    longestRideMm: nil,
+                    fastestRideId: nil,
+                    fastestSpeedMmPerS: nil,
+                    mostClimbRideId: nil,
+                    mostClimbMm: nil
+                )
+            )
+        }
+
+        func projectRouteThumbnails(
+            rideIDs: [String],
+            maxPointsPerRide: UInt32
+        ) throws -> [String: [MobileRouteThumbnailPointDto]] {
+            _ = (rideIDs, maxPointsPerRide)
+            return [:]
+        }
+
+        func projectRideDetailMeasurements(
+            rideID: String
+        ) throws -> MobileRideMeasurementsDto? {
+            _ = rideID
+            return nil
+        }
+
+        func loadSelectedDetailBundle(
+            rideID: String,
+            routeBudget: UInt32,
+            timelineMaxPoints: UInt32,
+            cancellation: MobileRideMapProjectionCancellation?
+        ) async throws -> MobileRideMapSelectedDetailBundle {
+            if Task.isCancelled || cancellation?.isCancelled == true {
+                throw MobileRideMapError.cancelled
+            }
+            let projection = try projectStoredPoints(
+                rideID: rideID,
+                budget: routeBudget,
+                viewport: nil,
+                privacy: .precise,
+                cancellation: cancellation
+            )
+            let musicEvents: [MobileMusicRideEventDto]
+            let musicState: MobileMusicHistoryStateDto?
+            let musicError: MobileRideMapError?
+            do {
+                let storedHistory = try await storedMusicHistoryAsync(rideID: rideID)
+                musicEvents = storedHistory.events
+                musicState = storedHistory.historyState
+                musicError = nil
+            } catch {
+                if Task.isCancelled
+                    || cancellation?.isCancelled == true
+                    || error is CancellationError
+                    || (error as? MobileRideMapError) == .cancelled
+                {
+                    throw MobileRideMapError.cancelled
+                }
+                musicEvents = []
+                musicState = nil
+                musicError = (error as? MobileRideMapError) ?? .storageError(String(describing: error))
+            }
+            if Task.isCancelled || cancellation?.isCancelled == true {
+                throw MobileRideMapError.cancelled
+            }
+            let projectedTimeline = try projectRideDetailTimeline(
+                rideID: rideID,
+                maxPoints: timelineMaxPoints
+            )
+            if Task.isCancelled || cancellation?.isCancelled == true {
+                throw MobileRideMapError.cancelled
+            }
+            let projectedMeasurements = try projectRideDetailMeasurements(rideID: rideID)
+            return MobileRideMapSelectedDetailBundle(
+                ride: nil,
+                route: projection,
+                projectedTimeline: projectedTimeline,
+                measurements: projectedMeasurements,
+                musicEvents: musicEvents,
+                musicState: musicState,
+                musicError: musicError
+            )
+        }
+    }
+
     enum CutoutUITestSessionFixture: Equatable {
         case unknownDevice
         case unknownDeviceFinishFailure
@@ -913,7 +1110,7 @@ import Foundation
 #if DEBUG && os(iOS) && targetEnvironment(simulator)
     /// Fails one real History refresh only for the explicitly seeded UI test session.
     /// All other operations continue through the same Rust-backed state instance.
-    final class CutoutUITestHistoryQuery: RideHistoryQuerying, @unchecked Sendable {
+    final class CutoutUITestHistoryQuery: FixtureRideHistoryQuerying, @unchecked Sendable {
         private let base: MobileRideMapState
         private let lock = NSLock()
         private var shouldFailMatchingRefresh = true

@@ -1770,7 +1770,7 @@ final class MusicFeatureModelTests: XCTestCase {
     }
 }
 
-private struct HistoricalRideQuery: RideHistoryQuerying {
+private struct HistoricalRideQuery: FixtureRideHistoryQuerying {
     private let summary: MobileRideMapHistorySummaryDto
 
     init(rideID: String) {

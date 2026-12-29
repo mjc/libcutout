@@ -9,7 +9,7 @@ final class RideHistoryAvailability {
     var isAvailable = true
 }
 
-final class GatedRideHistoryQuery: RideHistoryQuerying, @unchecked Sendable {
+final class GatedRideHistoryQuery: FixtureRideHistoryQuerying, @unchecked Sendable {
     private let base: MobileRideMapState
     private let failAfterRelease: Bool
     private let lock = NSLock()
