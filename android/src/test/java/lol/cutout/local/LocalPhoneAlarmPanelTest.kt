@@ -28,7 +28,10 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmPreferencesDto
+import uniffi.cutout_mobile_ffi.MobilePhoneAlarmTargetOwner
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -37,6 +40,56 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalPhoneAlarmPanelTest : PhoneAlarmPanelTest() {
+    @Test
+    fun rustTargetOwnerSelectsPrecedenceAndRejectsStalePreferenceReceipts() {
+        val target = MobilePhoneAlarmTargetOwner()
+        val saved = target.selectSavedDevice("saved-wheel")
+        assertEquals("saved-wheel", saved.deviceIdentity)
+        val savedGeneration = requireNotNull(saved.loadGeneration)
+
+        val selected = target.observe(
+            "pending-candidate",
+            MobileConnectionReadinessDto.PENDING,
+            MobileConnectionTransportStateDto.CONNECTED,
+            "selected-wheel",
+        )
+        assertEquals("selected-wheel", selected.deviceIdentity)
+        assertFalse(selected.connected)
+        assertTrue(selected.deactivate)
+        assertFalse(target.completePreferenceLoad(savedGeneration, true))
+
+        val selectedGeneration = requireNotNull(selected.loadGeneration)
+        val connected = target.observe(
+            "connected-wheel",
+            MobileConnectionReadinessDto.VERIFIED,
+            MobileConnectionTransportStateDto.CONNECTED,
+            "selected-wheel",
+        )
+        assertEquals("connected-wheel", connected.deviceIdentity)
+        assertTrue(connected.connected)
+        assertTrue(connected.deactivate)
+        assertFalse(target.completePreferenceLoad(selectedGeneration, true))
+
+        val connectedGeneration = requireNotNull(connected.loadGeneration)
+        assertTrue(target.completePreferenceLoad(connectedGeneration, true))
+        assertEquals(
+            null,
+            target.observe(
+                "connected-wheel",
+                MobileConnectionReadinessDto.VERIFIED,
+                MobileConnectionTransportStateDto.CONNECTED,
+                "selected-wheel",
+            ).loadGeneration,
+        )
+
+        target.rememberPendingEnable()
+        assertEquals("connected-wheel", target.takePendingEnable())
+        assertEquals(null, target.takePendingEnable())
+        target.rememberPendingEnable()
+        target.observe(null, null, null, "replacement-wheel")
+        assertEquals(null, target.takePendingEnable())
+    }
+
     @Test
     fun offlineSavedVehicleLoadsAndEditsPhoneAlarmPreferences() {
         val host = Robolectric.buildActivity(Activity::class.java).setup().visible()

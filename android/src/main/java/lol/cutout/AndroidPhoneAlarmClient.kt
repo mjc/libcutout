@@ -16,14 +16,13 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
-import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
-import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmActionsDto
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmDeliveryCapabilityDto
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmDeliveryRequestDto
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmEventDto
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmPreferencesDto
+import uniffi.cutout_mobile_ffi.MobilePhoneAlarmTargetOwner
 import uniffi.cutout_mobile_ffi.MobileVescRideStopReasonDto
 import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
 import java.lang.ref.WeakReference
@@ -59,6 +58,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private val owner = Handler(thread.looper)
     private val main = Handler(context.mainLooper)
     private val notificationManager = appContext.getSystemService(NotificationManager::class.java)
+    private val targetOwner = MobilePhoneAlarmTargetOwner()
     private val permissions = appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val observers = CopyOnWriteArrayList<(PhoneAlarmPresentation) -> Unit>()
     private val alarmObservers = CopyOnWriteArrayList<(ULong, MobilePhoneAlarmEventDto) -> Unit>()
@@ -66,13 +66,9 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private val pendingObservation = AtomicReference<Pair<BlePresentation, CutoutSessionStateHandle>?>(null)
     private val observationScheduled = AtomicBoolean(false)
     @Volatile private var presentation = PhoneAlarmPresentation()
-    private var activeIdentity: String? = null
     private var activeState: CutoutSessionStateHandle? = null
-    private var activeSessionLive = false
-    private var savedDeviceIdentity: String? = null
     private var savedDeviceLabel: String? = null
-    private var activatedThisAttempt = false
-    private var pendingEnableIdentity: String? = null
+    private var savedDeviceLabelIdentity: String? = null
     @Volatile private var promptActivityRef: WeakReference<Activity>? = null
 
     init {
@@ -112,17 +108,9 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     ) = owner.post {
         safely("Could not select saved phone alarm device") {
             activeState = state
-            savedDeviceIdentity = deviceIdentity?.takeIf(String::isNotBlank)
+            savedDeviceLabelIdentity = deviceIdentity?.takeIf(String::isNotBlank)
             savedDeviceLabel = deviceLabel?.takeIf(String::isNotBlank)
-            if (!activeSessionLive) {
-                syncTargetDevice(
-                    targetIdentity = savedDeviceIdentity,
-                    session = null,
-                    fallbackLabel = savedDeviceLabel,
-                    state = state,
-                    liveConnected = false,
-                )
-            }
+            applyTargetDecision(targetOwner.selectSavedDevice(deviceIdentity), null, savedDeviceLabel, state)
         }
     }
 
@@ -131,11 +119,10 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         safely("Could not refresh phone alarm authorization") {
             activeState = state
             updateCapability(state)
-            val requestedIdentity = pendingEnableIdentity
-            pendingEnableIdentity = null
+            val requestedIdentity = targetOwner.takePendingEnable()
             val authGranted = capability().canSchedule
             var enableSucceeded = false
-            if (requestedIdentity != null && requestedIdentity == activeIdentity && authGranted) {
+            if (requestedIdentity != null && authGranted) {
                 enableSucceeded = execute(state.setPhoneAlarmEnabled(requestedIdentity, true), state)
             }
             val drainSucceeded = drain(state)
@@ -163,10 +150,10 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     }
 
     /** Retain the explicit toggle intent only for the native permission round trip. */
-    fun enableAfterAuthorization() = owner.post { pendingEnableIdentity = activeIdentity }
+    fun enableAfterAuthorization() = owner.post { targetOwner.rememberPendingEnable() }
 
     /** Clears queued toggle intent when a permission request does not launch or is denied. */
-    fun clearPendingEnable() = owner.post { pendingEnableIdentity = null }
+    fun clearPendingEnable() = owner.post { targetOwner.takePendingEnable() }
 
     fun close() {
         thread.quitSafely()
@@ -174,7 +161,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
 
     fun setEnabled(enabled: Boolean) = owner.post {
         val state = activeState
-        val identity = activeIdentity
+        val identity = presentation.preferences?.deviceIdentity
         if (state == null || identity == null) {
             publish(presentation.copy(error = appContext.getString(R.string.phone_alarm_error_no_active_device)))
             return@post
@@ -193,7 +180,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
 
     fun setPwmDutyPercent(percent: Int) = owner.post {
         val state = activeState
-        val identity = activeIdentity
+        val identity = presentation.preferences?.deviceIdentity
         if (state == null || identity == null) {
             publish(presentation.copy(error = appContext.getString(R.string.phone_alarm_error_no_active_device)))
             return@post
@@ -227,88 +214,72 @@ class AndroidPhoneAlarmClient(private val context: Context) {
     private fun processObservation(value: BlePresentation, state: CutoutSessionStateHandle) {
         activeState = state
         val session = value.session
-        val connectedIdentity = session?.takeIf {
-            it.connection.readiness == MobileConnectionReadinessDto.VERIFIED &&
-                it.connection.transport == MobileConnectionTransportStateDto.CONNECTED
-        }?.connection?.token?.platformIdentifier
-        val liveConnected = connectedIdentity != null
-        val targetIdentity = connectedIdentity
-            ?: value.link?.selectedIdentifier?.takeIf(String::isNotBlank)
-            ?: savedDeviceIdentity
-
-        if (activeSessionLive && !liveConnected) {
-            pendingEnableIdentity = null
-            if (activeIdentity != null) {
-                try { execute(state.deactivatePhoneAlarmDevice(), state) }
-                catch (error: Exception) { Log.w(TAG, "Could not deactivate live phone alarms", error) }
-            }
-            activeIdentity = null
-            activatedThisAttempt = false
-        }
-        activeSessionLive = liveConnected
+        val connection = session?.connection
+        val connectedIdentity = connection?.token?.platformIdentifier
+        val selectedIdentity = value.link?.selectedIdentifier?.takeIf(String::isNotBlank)
+        val decision = targetOwner.observe(
+            connectedIdentity,
+            connection?.readiness,
+            connection?.transport,
+            selectedIdentity,
+        )
 
         val fallbackLabel = when {
-            liveConnected && session != null -> deviceLabel(session)
-            targetIdentity != null -> {
-                savedDeviceLabel?.takeIf { targetIdentity == savedDeviceIdentity }
-                    ?: value.devices.firstOrNull { it.id == targetIdentity }?.name?.takeIf(String::isNotBlank)
-                    ?: presentation.deviceLabel?.takeIf { activeIdentity == targetIdentity }
+            decision.connected && session != null -> deviceLabel(session)
+            decision.deviceIdentity != null -> {
+                savedDeviceLabel?.takeIf { decision.deviceIdentity == savedDeviceLabelIdentity && it.isNotBlank() }
+                    ?: value.devices.firstOrNull { it.id == decision.deviceIdentity }?.name?.takeIf(String::isNotBlank)
+                    ?: presentation.deviceLabel?.takeIf { presentation.preferences?.deviceIdentity == decision.deviceIdentity }
                     ?: appContext.getString(R.string.phone_alarm_connected_device)
             }
             else -> null
         }
 
-        syncTargetDevice(targetIdentity, session, fallbackLabel, state, liveConnected)
+        applyTargetDecision(decision, session, fallbackLabel, state)
     }
 
-    private fun syncTargetDevice(
-        targetIdentity: String?,
+    private fun applyTargetDecision(
+        decision: uniffi.cutout_mobile_ffi.MobilePhoneAlarmTargetDecisionDto,
         session: MobileDeviceSessionSnapshotDto?,
         fallbackLabel: String?,
         state: CutoutSessionStateHandle,
-        liveConnected: Boolean,
     ) {
+        val targetIdentity = decision.deviceIdentity
         if (targetIdentity == null) {
-            pendingEnableIdentity = null
-            if (activeIdentity != null) {
+            if (decision.deactivate) {
                 try { execute(state.deactivatePhoneAlarmDevice(), state) }
                 catch (error: Exception) { Log.w(TAG, "Could not deactivate phone alarms", error) }
             }
-            activeIdentity = null
-            activatedThisAttempt = false
             updateCapability(state)
-            refreshPresentation(state, connected = false)
+            refreshPresentation(state, connected = decision.connected)
             publish(presentation.copy(deviceLabel = null, error = null, connected = false))
             return
         }
 
-        if (activeIdentity != targetIdentity) {
-            pendingEnableIdentity = null
-            if (activeIdentity != null) {
-                try { execute(state.deactivatePhoneAlarmDevice(), state) }
-                catch (error: Exception) { Log.w(TAG, "Could not retire previous phone alarms", error) }
-            }
-            activeIdentity = targetIdentity
-            activatedThisAttempt = false
+        if (decision.deactivate) {
+            try { execute(state.deactivatePhoneAlarmDevice(), state) }
+            catch (error: Exception) { Log.w(TAG, "Could not retire previous phone alarms", error) }
         }
         updateCapability(state)
-        if (!activatedThisAttempt) {
+        val generation = decision.loadGeneration
+        if (generation != null) {
             try {
                 state.activatePhoneAlarmDevice(targetIdentity)
-                activatedThisAttempt = true
+                targetOwner.completePreferenceLoad(generation, true)
                 publish(presentation.copy(error = null))
             } catch (error: Exception) {
+                targetOwner.completePreferenceLoad(generation, false)
                 Log.w(TAG, "Could not load phone alarm preferences", error)
                 publish(presentation.copy(
                     preferences = null,
                     deviceLabel = fallbackLabel ?: session?.let(::deviceLabel),
                     error = errorText(error),
-                    connected = liveConnected,
+                    connected = decision.connected,
                 ))
             }
         }
         drain(state)
-        refreshPresentation(state, session, fallbackLabel, liveConnected)
+        refreshPresentation(state, session, fallbackLabel, decision.connected)
     }
 
     private fun updateCapability(state: CutoutSessionStateHandle) {
@@ -388,7 +359,7 @@ class AndroidPhoneAlarmClient(private val context: Context) {
         state: CutoutSessionStateHandle,
         session: MobileDeviceSessionSnapshotDto? = null,
         fallbackLabel: String? = null,
-        connected: Boolean = activeSessionLive,
+        connected: Boolean = presentation.connected,
         clearError: Boolean = false,
     ) {
         val error = try { state.phoneAlarmActivationError()?.let(::errorText) }
