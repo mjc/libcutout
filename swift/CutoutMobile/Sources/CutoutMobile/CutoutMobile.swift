@@ -4660,44 +4660,9 @@ struct VoltageSagModelStore {
     func load(for deviceIdentity: String) -> MobileVoltageSagModelDto? {
         guard !deviceIdentity.isEmpty else { return nil }
         let key = Self.keyPrefix + deviceIdentity
-        if let database {
-            if let data = defaults.data(forKey: key) {
-                switch inspectVoltageSagLegacyRecord(
-                    deviceIdentity: deviceIdentity, bytes: Array(data)
-                ) {
-                case .tombstone:
-                    do {
-                        try database.removeVoltageSagModel(deviceIdentity: deviceIdentity)
-                        defaults.removeObject(forKey: key)
-                    } catch {
-                        Self.logger.error(
-                            "Failed to apply pending voltage-sag tombstone for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
-                        )
-                    }
-                    return nil
-                case .invalid:
-                    Self.logger.error(
-                        "Rejected legacy voltage-sag record for \(deviceIdentity, privacy: .private)"
-                    )
-                    return nil
-                case .migrate(let model, let learnedAtMilliseconds):
-                    do {
-                        try database.saveVoltageSagModel(
-                            deviceIdentity: deviceIdentity,
-                            model: model,
-                            learnedAtMilliseconds: learnedAtMilliseconds
-                        )
-                        defaults.removeObject(forKey: key)
-                    } catch {
-                        Self.logger.error(
-                            "Failed to migrate legacy voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
-                        )
-                    }
-                    return model
-                }
-            }
+        guard let data = defaults.data(forKey: key) else {
             do {
-                return try database.voltageSagModel(deviceIdentity: deviceIdentity)
+                return try database?.voltageSagModel(deviceIdentity: deviceIdentity)
             } catch {
                 Self.logger.error(
                     "Failed to load voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
@@ -4705,15 +4670,37 @@ struct VoltageSagModelStore {
                 return nil
             }
         }
-        guard let data = defaults.data(forKey: key) else { return nil }
-        guard
-            case .migrate(let model, _) = inspectVoltageSagLegacyRecord(
-                deviceIdentity: deviceIdentity, bytes: Array(data)
-            )
-        else {
+        switch inspectVoltageSagLegacyRecord(deviceIdentity: deviceIdentity, bytes: data) {
+        case .invalid:
+            Self.logger.error("Rejected legacy voltage-sag record for \(deviceIdentity, privacy: .private)")
             return nil
+        case .tombstone:
+            guard let database else { return nil }
+            do {
+                try database.removeVoltageSagModel(deviceIdentity: deviceIdentity)
+                defaults.removeObject(forKey: key)
+            } catch {
+                Self.logger.error(
+                    "Failed to apply pending voltage-sag tombstone for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
+            }
+            return nil
+        case .migrate(let model, let learnedAtMilliseconds):
+            guard let database else { return model }
+            do {
+                try database.saveVoltageSagModel(
+                    deviceIdentity: deviceIdentity,
+                    model: model,
+                    learnedAtMilliseconds: learnedAtMilliseconds
+                )
+                defaults.removeObject(forKey: key)
+            } catch {
+                Self.logger.error(
+                    "Failed to migrate legacy voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+                )
+            }
+            return model
         }
-        return model
     }
 
     /// Persists the learned voltage-sag model for `deviceIdentity`, falling back to `UserDefaults`
@@ -4768,34 +4755,6 @@ struct VoltageSagModelStore {
         defaults.removeObject(forKey: key)
     }
 
-    private func decodeLegacyModel(
-        from data: Data,
-        deviceIdentity: String
-    ) -> (model: MobileVoltageSagModelDto, learnedAtMilliseconds: UInt64)? {
-        let legacy: Record
-        do {
-            legacy = try JSONDecoder().decode(Record.self, from: data)
-        } catch {
-            Self.logger.error(
-                "Failed to decode legacy voltage-sag record for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
-            )
-            return nil
-        }
-        guard legacy.schemaVersion == 1, legacy.deviceIdentity == deviceIdentity else {
-            Self.logger.error(
-                "Rejected legacy voltage-sag record with mismatched identity or schema version \(legacy.schemaVersion, privacy: .public) for \(deviceIdentity, privacy: .private)"
-            )
-            return nil
-        }
-        let model = MobileVoltageSagModelDto(
-            schemaVersion: legacy.schemaVersion,
-            effectiveResistanceMilliohms: legacy.effectiveResistanceMilliohms,
-            observations: legacy.observations,
-            hardwareVerified: legacy.hardwareVerified
-        )
-        return (model, UInt64(max(legacy.lastLearnedWallClockMilliseconds, 0)))
-    }
-
     @discardableResult
     private func saveLegacyRecord(
         _ model: MobileVoltageSagModelDto,
@@ -4814,7 +4773,7 @@ struct VoltageSagModelStore {
             )
             return false
         }
-        defaults.set(Data(data), forKey: Self.keyPrefix + deviceIdentity)
+        defaults.set(data, forKey: Self.keyPrefix + deviceIdentity)
         return true
     }
 }

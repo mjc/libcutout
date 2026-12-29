@@ -8,6 +8,7 @@ use crate::MobileVoltageSagModelDto;
 const LEGACY_SCHEMA_VERSION: u16 = 1;
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct LegacyRecord {
     schema_version: u16,
     device_identity: String,
@@ -111,6 +112,26 @@ mod tests {
             last_learned_wall_clock_milliseconds: 1_234,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn legacy_swift_json_survives_migration_and_fallback() {
+        let bytes = br#"{"schemaVersion":1,"deviceIdentity":"wheel-a","effectiveResistanceMilliohms":125,"observations":7,"hardwareVerified":true,"lastLearnedWallClockMilliseconds":1234}"#;
+        let MobileVoltageSagLegacyDecision::Migrate {
+            model,
+            learned_at_milliseconds,
+        } = inspect_voltage_sag_legacy_record("wheel-a".to_owned(), bytes.to_vec())
+        else {
+            panic!("the record produced by Swift JSONEncoder must migrate");
+        };
+        assert_eq!(learned_at_milliseconds, 1234);
+        let fallback =
+            encode_voltage_sag_legacy_record("wheel-a".to_owned(), model, learned_at_milliseconds)
+                .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&fallback).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()
+        );
     }
 
     #[test]
