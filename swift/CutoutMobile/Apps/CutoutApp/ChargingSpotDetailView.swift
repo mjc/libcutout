@@ -478,7 +478,7 @@ extension ChargingSpotPresentation {
         case .Conflict, .NotOwned, .NotFound: "charging.status.refused"
         case .OutboxFull: "charging.status.outbox_full"
         case .InvalidPin, .AccessNoteBlank, .AccessNoteTooLong, .AccessNoteControlCharacter,
-            .InvalidMetadata, .InvalidIdentifier, .InvalidLimit, .Rejected, .Network:
+            .InvalidMetadata, .InvalidIdentifier, .InvalidLimit:
             "charging.status.failed"
         }
     }

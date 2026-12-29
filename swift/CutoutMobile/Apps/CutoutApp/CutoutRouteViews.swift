@@ -207,7 +207,7 @@ struct DevicePickerRouteView: View {
     var rideAutostartSettingsBusy: Bool = false
     var rideAutostartSettingsError: Bool = false
     var onLoadRideAutostart: () async -> Void = {}
-    var onSetRideAutostart: (Bool) -> Void = { _ in }
+    var onSetRideAutostart: @MainActor @Sendable (Bool) -> Void = { _ in }
     var onRetryRideAutostart: () -> Void = {}
     var onLoadDevicesData: () async -> Void = {}
     var onSetAutoConnect: (Bool) -> Void = { _ in }
