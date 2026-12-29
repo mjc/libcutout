@@ -80,8 +80,8 @@ final class WatchSnapshotTests: XCTestCase {
         frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: false)
 
         XCTAssertEqual(frame.watts, 600)
-        XCTAssertEqual(
-            frame.power, RideUnits.powerText(milliwatts: 600_000, fractionDigits: 2) + " " + RideUnits.powerUnit)
+        XCTAssertEqual(frame.wristPowerText, "600 W")
+        XCTAssertEqual(frame.power, frame.wristPowerText)
     }
 
     func testCalculatedPowerRequiresFreshVoltageAndBatteryCurrent() {

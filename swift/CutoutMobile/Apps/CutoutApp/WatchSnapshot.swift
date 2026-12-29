@@ -219,7 +219,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     }
 
     var isParked: Bool {
-        state == .live && (isParkedState ?? (operatingState == .parked))
+        isParkedState == true
     }
 
     var hasPadSurface: Bool {
@@ -234,20 +234,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         rideMode != .unavailable
     }
 
-    var isTrailFlowing: Bool {
-        switch state {
-        case .charging:
-            if let isMovingState { return isMovingState }
-            guard let battery else { return false }
-            return battery > 0 && battery < 100
-        case .live where isParked:
-            return false
-        case .live:
-            return isMovingState ?? (abs(speed ?? 0) > 0)
-        case .idle, .connecting, .disconnected, .delayed:
-            return false
-        }
-    }
+    var isTrailFlowing: Bool { isMovingState == true }
 
     func headroomSeverity() -> HeadroomSeverity {
         resolvedHeadroomSeverity ?? .healthy
@@ -258,15 +245,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         return (warningTitle, warningCritical)
     }
 
-    var wristPowerText: String? {
-        if let watts {
-            if abs(watts) < 1000 {
-                return "\(Int(watts.rounded())) W"
-            }
-            return power ?? "\(String(format: "%.1f", watts / 1000)) kW"
-        }
-        return power
-    }
+    var wristPowerText: String? { power }
 
     func fresh(at date: Date) -> Bool {
         date >= sent.addingTimeInterval(-1) && date < expires
