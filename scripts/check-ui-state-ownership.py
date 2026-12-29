@@ -38,15 +38,18 @@ FORBIDDEN_IOS_LINK_NAMES = frozenset(
         "activeCockpitVehicleKind",
         "activeCockpitPresentationVehicleKind",
         "lastGarageObservationAtMs",
+        "garageTask",
+        "garageGeneration",
+        "garageSnapshotRecorder",
         "vescMotorConfigurationToken",
         "vescMotorConfigurationRevision",
     }
 )
 FORBIDDEN_IOS_LINK_TYPE_RE = re.compile(
-    r"\b(?:ConnectionState|MobileLinkViewDto|SessionConnectionPhase)\b"
+    r"\b(?:ConnectionState|MobileLinkViewDto|SessionConnectionPhase|MobileGarageSnapshotRecorder)\b"
 )
 FORBIDDEN_IOS_LINK_INIT_RE = re.compile(
-    r"\b(?:ConnectionState|MobileLinkViewDto|SessionConnectionPhase)\s*(?:\.|\()"
+    r"\b(?:ConnectionState|MobileLinkViewDto|SessionConnectionPhase|MobileGarageSnapshotRecorder)\s*(?:\.|\()"
 )
 SWIFT_MEMBER_DECL_RE = re.compile(
     r"^[ \t]*(?:@[A-Za-z_]\w*(?:\([^)]*\))?[ \t]+)*"
@@ -64,8 +67,8 @@ ANDROID_DUPLICATE_CONNECT_RE = re.compile(
     r"garageSessionMaybeActive|lastGarageObserveAtMs|garageSyncInFlight|"
     r"pendingGarageCommands|GarageSyncCommand)\b"
 )
-ANDROID_GARAGE_OWNER_RE = re.compile(
-    r"\b(garageSnapshotRecorder|admitGarageObservation|admitGarageDisconnect)\s*\("
+DIRECT_GARAGE_RE = re.compile(
+    r"\b(garageSnapshotRecorder|admitGarageObservation|admitGarageDisconnect|MobileGarageSnapshotRecorder)\s*\("
 )
 NEARBY_VIEW_FORBIDDEN_RE = re.compile(
     r"\b(onStartScan|disconnectAndScan|resetConnection|startScanningForNearbyVehicles)\b"
@@ -260,6 +263,16 @@ def is_forbidden_ios_link_property(name: str, type_annotation: str, initializer:
     return False
 
 
+def check_garage_boundary(path: str, text: str, platform: str) -> list[Violation]:
+    return [
+        Violation(
+            rule=f"{platform}-garage-owner", path=path, line=line_number(text, match.start()),
+            message=f"Submit Garage commands to MobileGarageOwner instead of calling {match.group(1)}",
+        )
+        for match in DIRECT_GARAGE_RE.finditer(text)
+    ]
+
+
 def check_ios_stored_link_state(root: Path) -> list[Violation]:
     violations: list[Violation] = []
     paths = (file for area in ("Apps", "Sources") for file in (root / "swift/CutoutMobile" / area).rglob("*.swift"))
@@ -269,6 +282,7 @@ def check_ios_stored_link_state(root: Path) -> list[Violation]:
         # Check new classes too, even when a duplicate snapshot has a different name.
         owner = rel_path in IOS_LINK_STATE_FILES
         cleaned = strip_comments(path.read_text(encoding="utf-8"))
+        violations.extend(check_garage_boundary(rel_path, cleaned, "ios"))
         depth = 0
         in_protocol = False
         in_class = False
@@ -338,16 +352,13 @@ def check_android_duplicate_connect_state(root: Path) -> list[Violation]:
     for path in sorted(base.rglob("*.kt")):
         rel_path = path.relative_to(root).as_posix()
         cleaned = strip_comments(path.read_text(encoding="utf-8"))
-        if rel_path != "android/src/main/java/lol/cutout/RideMapRuntime.kt":
-            for match in ANDROID_GARAGE_OWNER_RE.finditer(cleaned):
-                violations.append(
-                    Violation(
-                        rule="android-garage-owner",
-                        path=rel_path,
-                        line=line_number(cleaned, match.start()),
-                        message=f"Only RideMapRuntime may call {match.group(1)} on the shared Rust owner",
-                    )
-                )
+        violations.extend(check_garage_boundary(rel_path, cleaned, "android"))
+        if path.name in ("PackPanel.kt", "SettingsPanel.kt"):
+            for match in re.finditer(r"\bmobileRiderDashboardProjection\b", cleaned):
+                violations.append(Violation(
+                    rule="android-pack-clock", path=rel_path, line=line_number(cleaned, match.start()),
+                    message="Read Pack and Tune battery values through the timed Rust Pack projection",
+                ))
         for match in ANDROID_DUPLICATE_CONNECT_RE.finditer(cleaned):
             ident = match.group(1)
             violations.append(
@@ -665,7 +676,7 @@ final class CutoutAppModel {
         ),
     ]
 
-    for field in ("pendingSavedConnect", "suppressReconnect", "rideSessionRestorationState", "activeCockpitDeviceIdentity"):
+    for field in ("garageTask", "garageGeneration", "pendingSavedConnect", "suppressReconnect", "rideSessionRestorationState", "activeCockpitDeviceIdentity"):
         cases.append((field, "ios-stored-link-state", {
             "swift/CutoutMobile/Apps/CutoutApp/NewOwner.swift":
                 f"final class NewOwner {{\n    @ObservationIgnored private var {field}: String?\n}}"
@@ -687,6 +698,14 @@ final class CutoutAppModel {
         cases.append((call, "android-garage-owner", {
             "android/src/main/java/lol/cutout/Picker.kt":
                 f"fun sync() = owner.{call}()"
+        }))
+
+    cases.append(("ios-garage-recorder", "ios-garage-owner", {
+        "swift/CutoutMobile/Apps/CutoutApp/NewOwner.swift": "func sync() { db.garageSnapshotRecorder() }"
+    }))
+    for screen in ("PackPanel", "SettingsPanel"):
+        cases.append((screen, "android-pack-clock", {
+            f"android/src/main/java/lol/cutout/{screen}.kt": "val raw = mobileRiderDashboardProjection(telemetry)"
         }))
 
     for case_name, expected_rule, files in cases:
