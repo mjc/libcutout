@@ -25,7 +25,6 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Space
 import android.widget.TextView
-import uniffi.cutout_mobile_ffi.BatteryLevelReading
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.DistanceReading
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
@@ -43,7 +42,7 @@ import uniffi.cutout_mobile_ffi.MobileFootpadAdcReadingDto
 import uniffi.cutout_mobile_ffi.MobileFootpadContactState
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryDto
 import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryV2Dto
-import uniffi.cutout_mobile_ffi.MobileHorizonBatteryReadingDto
+import uniffi.cutout_mobile_ffi.MobileHorizonBatterySampleDto
 import uniffi.cutout_mobile_ffi.MobileHorizonConnectionConditionDto
 import uniffi.cutout_mobile_ffi.MobileDeviceIdentityDto
 import uniffi.cutout_mobile_ffi.MobileHorizonConnectionStateDto
@@ -639,11 +638,6 @@ class RideDashboardView(
         val projection = dashboardProjection(snapshot)
         val metrics = projection?.dashboardMetrics.orEmpty()
         val powerMetric = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>().firstOrNull()
-        val preferredBatteryReading = snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated
-        val preferredBatteryObservedAt = snapshot?.let {
-            if (it.batteryLevelReported != null) it.batteryLevelReportedObservedAtMs?.milliseconds
-            else it.batteryLevelEstimatedObservedAtMs?.milliseconds
-        }
         classificationRequirement = identity?.classificationRequirement
         applicationDiscoveryFailed = when (identity?.vescApplicationQuery) {
             is MobileVescApplicationQueryStateDto.KnownUnsent,
@@ -734,6 +728,7 @@ class RideDashboardView(
         val liveTelemetryFresh = !isStaleTelemetry && telemetryFresh
         val headroomFresh = liveTelemetryFresh && !headroomStale
         val liveSnapshot = snapshot.takeIf { liveTelemetryFresh }
+        val batterySample = liveSnapshot?.horizonBattery(nowMs)
         val liveBms = value.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveTelemetryFresh }
         val speedObservedAt = liveSnapshot?.speedObservedAtMs?.milliseconds
         val speedFresh = liveSnapshot?.speed != null &&
@@ -755,9 +750,9 @@ class RideDashboardView(
                     vescApplication = identity?.takeIf { it.protocol == MobileProtocolFamilyDto.VESC }?.vescApplication,
                 ),
                 liveSnapshot.chargeMode?.value,
-                preferredBatteryReading?.value?.value,
+                batterySample?.percent,
                 liveSnapshot.packCapacityWh,
-                preferredBatteryObservedAt,
+                batterySample?.observedAtMs,
             )
         } else {
             efficiencyTrackerForFrame?.pause()
@@ -777,7 +772,7 @@ class RideDashboardView(
             addFreshDeadline(flowSnapshot.motorTemperatureObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
             addFreshDeadline(flowSnapshot.batteryTemperatureObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
             addFreshDeadline(flowSnapshot.ebikeAssistLevelObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
-            addFreshDeadline(preferredBatteryObservedAt, TELEMETRY_STALE_AFTER_MS)
+            addFreshDeadline(batterySample?.observedAtMs, TELEMETRY_STALE_AFTER_MS)
             addFreshDeadline(flowSnapshot.footpadContactObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
             addFreshDeadline(flowSnapshot.footpadAdc1ObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
             addFreshDeadline(flowSnapshot.footpadAdc2ObservedAtMs?.milliseconds, TELEMETRY_STALE_AFTER_MS)
@@ -850,10 +845,6 @@ class RideDashboardView(
             }
         }
 
-        val battery = if (liveTelemetryFresh) {
-            metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.BatteryLevel>()
-                .firstOrNull()?.reading
-        } else null
         val voltage = if (liveTelemetryFresh) {
             metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.PackVoltage>().firstOrNull()?.voltage
         } else null
@@ -871,7 +862,7 @@ class RideDashboardView(
             vehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN,
             isRefloatPackage = identity.isRefloat,
             speedAvailable = speedFresh,
-            batteryAvailable = (snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated) != null,
+            batteryAvailable = batterySample != null,
             headroomAvailable = headroomFresh && measuredHeadroom is MobileRiderHeadroomValueDto.Available,
             accelerationGuidance = projection?.accelerationGuidance,
             powerAvailable = powerFlow.state != MobileHorizonPowerFlowStateDto.UNAVAILABLE,
@@ -897,7 +888,7 @@ class RideDashboardView(
         val rideSpeedUnit = RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)
         val speedMmPerSecond = liveSnapshot?.speed?.takeIf { speedFresh }?.value?.value?.toLong()
         val speed = speedMmPerSecond?.let { RideMetricFormatting.rideSpeed(it.rideDisplaySpeed(identity), useMetricUnits) } ?: "—"
-        val batteryText = battery?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + it.value.value }
+        val batteryText = batterySample?.let { (if (it.isEstimated) "≈" else "") + it.percent }
             ?: context.getString(R.string.unavailable)
         val unavailable = context.getString(R.string.unavailable)
         val voltageText = voltage?.let { rideVoltageDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
@@ -980,18 +971,8 @@ class RideDashboardView(
             operatingState = liveSnapshot?.operatingState,
             chargeMode = liveSnapshot?.chargeMode?.value,
             packCapacityWh = liveSnapshot?.packCapacityWh,
-            batteryReported = liveSnapshot?.batteryLevelReported?.let { reading ->
-                MobileHorizonBatteryReadingDto(
-                    percent = reading.value.value,
-                    observedAtMs = liveSnapshot.batteryLevelReportedObservedAtMs?.milliseconds,
-                )
-            },
-            batteryEstimated = liveSnapshot?.batteryLevelEstimated?.let { reading ->
-                MobileHorizonBatteryReadingDto(
-                    percent = reading.value.value,
-                    observedAtMs = liveSnapshot.batteryLevelEstimatedObservedAtMs?.milliseconds,
-                )
-            },
+            batteryReported = liveSnapshot?.horizonBatteryReportedInput(),
+            batteryEstimated = liveSnapshot?.horizonBatteryEstimatedInput(),
             nowMs = nowMs,
         )
         val rangeSlotDecision = mobileResolveHorizonRangeSlotDecision(
@@ -1131,7 +1112,7 @@ class RideDashboardView(
             metrics.forEach { metric ->
                 when (metric) {
                     is MobileRiderDashboardMetricDescriptorDto.BatteryLevel ->
-                        add(RideDetailReading(context.getString(R.string.battery), if (battery != null) "$batteryText%" else unavailable))
+                        add(RideDetailReading(context.getString(R.string.battery), if (batterySample != null) "$batteryText%" else unavailable))
                     is MobileRiderDashboardMetricDescriptorDto.ChargeEstimate -> {
                         val estimate = chargeEstimate.takeIf { liveTelemetryFresh }
                         val hasDuration = when (estimate?.phase) {
@@ -1200,7 +1181,7 @@ class RideDashboardView(
             voltageText = voltageText,
             powerText = power?.let { rideHorizonPowerFlowDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable,
             thermalText = thermalText,
-            batteryReading = battery,
+            batterySample = batterySample,
             vescVoltage = vescVoltageText,
             nowMs = nowMs,
             bannerWarning = bannerWarning,
@@ -1336,10 +1317,8 @@ class RideDashboardView(
                 snapshot?.motorTemperatureObservedAtMs?.milliseconds,
                 snapshot?.batteryTemperatureObservedAtMs?.milliseconds,
                 snapshot?.ebikeAssistLevelObservedAtMs?.milliseconds,
-                snapshot?.let {
-                    if (it.batteryLevelReported != null) it.batteryLevelReportedObservedAtMs?.milliseconds
-                    else it.batteryLevelEstimatedObservedAtMs?.milliseconds
-                },
+                snapshot?.horizonBattery(nowMs)?.observedAtMs,
+                snapshot?.batteryLevelReportedObservedAtMs?.milliseconds?.takeIf { snapshot.batteryLevelReported != null },
                 snapshot?.pwmObservedAtMs?.milliseconds,
                 snapshot?.footpadContactObservedAtMs?.milliseconds,
                 snapshot?.footpadAdc1ObservedAtMs?.milliseconds,
@@ -2364,7 +2343,7 @@ class RideDashboardView(
         voltageText: String,
         powerText: String,
         thermalText: String,
-        batteryReading: BatteryLevelReading?,
+        batterySample: MobileHorizonBatterySampleDto?,
         vescVoltage: String,
         nowMs: ULong,
         bannerWarning: String?,
@@ -2411,7 +2390,7 @@ class RideDashboardView(
             else -> MobileHorizonConnectionStateDto.VerifiedTelemetry(isStale = !telemetryFresh)
         }
         val condition = mobileResolveHorizonConnectionCondition(connectionState)
-        val batteryPercent = batteryReading?.value?.value?.toInt()?.coerceIn(0, 100)
+        val batteryPercent = batterySample?.percent?.toInt()
         // The caller gates this sample on a verified link and no dropout. Rust
         // expires contact and each ADC independently of the aggregate timestamp.
         val footpadTelemetry = footpadSnapshot?.footpad.takeIf { horizonRideLayoutProjection?.showsFootpad == true }
@@ -2451,7 +2430,7 @@ class RideDashboardView(
             speedMmPerS = snapshot?.speed?.takeIf { speedFresh }?.value?.value?.toLong()
                 ?.let { kotlin.math.abs(it).toUInt() },
             powerMilliwatts = operatingPowerMw,
-            batteryPercent = batteryPercent?.toUByte(),
+            batteryPercent = batterySample?.percent,
             isRefloatPackage = displayKind == DisplayKind.VESC,
             footpadActive = footpadActive,
         )
@@ -2605,7 +2584,7 @@ class RideDashboardView(
                 chargingStopped = opProjection.label == MobileHorizonOperatingLabelDto.CHARGING_STOPPED,
                 effectiveMissing = effectiveMissing,
                 batteryPercent = batteryPercent,
-                batteryReading = batteryReading,
+                batteryEstimated = batterySample?.isEstimated == true,
                 voltageText = if (displayKind == DisplayKind.VESC) vescVoltage else voltageText,
                 cellSpreadMv = bms?.cellDelta?.value?.value,
                 liveHeadroomPermille = liveHeadroom,

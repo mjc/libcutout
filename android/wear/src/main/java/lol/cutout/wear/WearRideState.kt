@@ -21,6 +21,7 @@ data class WearRideState(
     val distanceDisplayUnit: String? = null,
     val marginSeverity: String = SEVERITY_UNAVAILABLE,
     val showsWarningRing: Boolean = false,
+    val batteryEstimated: Boolean = false,
 ) {
     fun speedText() = speedDisplayText ?: "--"
     fun speedUnit() = if (speedDisplayText == null) "" else speedDisplayUnit.orEmpty()
@@ -80,6 +81,7 @@ data class WearRideState(
                 distanceDisplayUnit = p.getString("distanceDisplayUnit", null),
                 marginSeverity = p.getString("marginSeverity", SEVERITY_UNAVAILABLE) ?: SEVERITY_UNAVAILABLE,
                 showsWarningRing = p.getBoolean("showsWarningRing", false),
+                batteryEstimated = p.getBoolean("batteryEstimated", false),
             )
         }
 
@@ -101,7 +103,7 @@ data class WearRideState(
                 // A disconnected/empty frame supersedes the preceding ride, including Tile history.
                 if (!hasObservation) {
                     listOf("publishedAtEpochMs", "validUntilEpochMs", "hasSpeed", "speedMmPerSecond",
-                        "hasBattery", "batteryPercent", "hasPwm", "dutyPermille", "hasHeadroom",
+                        "hasBattery", "batteryPercent", "batteryEstimated", "hasPwm", "dutyPermille", "hasHeadroom",
                         "headroomPermille", "speedDisplayText", "speedDisplayUnit",
                         "distanceDisplayText", "distanceDisplayUnit", "marginSeverity",
                         "showsWarningRing").forEach { remove(it) }
@@ -112,6 +114,7 @@ data class WearRideState(
                     putInt("speedMmPerSecond", data.getInt("speedMmPerSecond", Int.MIN_VALUE))
                     putBoolean("hasBattery", data.getBoolean("hasBattery", false))
                     putInt("batteryPercent", data.getInt("batteryPercent", Int.MIN_VALUE))
+                    putBoolean("batteryEstimated", data.getBoolean("batteryEstimated", false))
                     putBoolean("hasPwm", data.getBoolean("hasPwm", false))
                     putInt("dutyPermille", data.getInt("dutyPermille", Int.MIN_VALUE))
                     putBoolean("hasHeadroom", data.getBoolean("hasHeadroom", false))

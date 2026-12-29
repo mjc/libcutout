@@ -123,72 +123,17 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
             it.readiness == MobileConnectionReadinessDto.VERIFIED &&
                 it.transport == MobileConnectionTransportStateDto.CONNECTED
         } == true
-        val speed = snapshot?.speed
-        val speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds
-        val pwm = snapshot?.pwm
-        val pwmObservedAtMs = snapshot?.pwmObservedAtMs?.milliseconds
-        val battery = snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated
-        val batteryObservedAtMs = when {
-            snapshot?.batteryLevelReported != null -> snapshot.batteryLevelReportedObservedAtMs?.milliseconds
-            snapshot?.batteryLevelEstimated != null -> snapshot.batteryLevelEstimatedObservedAtMs?.milliseconds
-            else -> null
-        }
-        val speedFresh = telemetrySampleIsFresh(speedObservedAtMs, now)
-        val batteryFresh = battery != null && telemetrySampleIsFresh(batteryObservedAtMs, now)
-        val pwmFresh = telemetrySampleIsFresh(pwmObservedAtMs, now)
-        val hasSpeed = connected && speedFresh && speed != null
-        val hasBattery = connected && batteryFresh
-        val hasPwm = connected && pwmFresh && pwm != null
-        val oldestIncludedSampleAtMs = listOfNotNull(
-            speedObservedAtMs?.takeIf { hasSpeed },
-            batteryObservedAtMs?.takeIf { hasBattery },
-            pwmObservedAtMs?.takeIf { hasPwm },
-        ).minOrNull()
-        val nowEpochMs = System.currentTimeMillis()
-        val validUntilEpochMs = oldestIncludedSampleAtMs?.let { observedAtMs ->
-            nowEpochMs + (MAX_TELEMETRY_AGE_MS - (now - observedAtMs).toLong()).coerceAtLeast(0L)
-        } ?: nowEpochMs
+        val pwmFresh = telemetrySampleIsFresh(snapshot?.pwmObservedAtMs?.milliseconds, now)
         val headroom = if (connected && pwmFresh) {
             resolveSessionState()?.deviceCockpitHeadroomSummary(now, 2_000UL, 0.toUShort())?.latestHeadroomPermille
         } else null
-        val margin = mobileResolveHorizonWristMargin(
-            headroom,
-            !connected || snapshot == null || !(hasSpeed || hasBattery || hasPwm),
-            MobileHorizonWristMarginPolicyDto.WearBands,
+        val data = buildRideData(
+            presentation = presentation,
+            now = now,
+            nowEpochMs = System.currentTimeMillis(),
+            headroom = headroom,
+            useMetricUnits = metric,
         )
-        val speedDisplay = speed?.takeIf { hasSpeed }?.let {
-            rideSpeedDisplayForUnits(it.value.value.toLong(), metric)
-        }
-        val distanceDisplay = snapshot?.tripDistance?.takeIf { connected }?.let {
-            rideDistanceDisplayForUnits(it.value.value.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), metric)
-        }
-        val data = DataMap().apply {
-            putString("type", "ride")
-            putBoolean("connected", connected)
-            putBoolean("stale", !connected || snapshot == null ||
-                !(hasSpeed || hasBattery || hasPwm) || validUntilEpochMs <= nowEpochMs)
-            putLong("updatedAtElapsedMs", now.toLong())
-            putLong("publishedAtEpochMs", nowEpochMs)
-            putLong("validUntilEpochMs", validUntilEpochMs)
-            putBoolean("hasSpeed", hasSpeed)
-            speed?.takeIf { hasSpeed }?.let { putInt("speedMmPerSecond", it.value.value) }
-            speedDisplay?.let {
-                putString("speedDisplayText", it.text)
-                putString("speedDisplayUnit", rideDisplayUnit(it.unit))
-            }
-            distanceDisplay?.let {
-                putString("distanceDisplayText", it.text)
-                putString("distanceDisplayUnit", rideDisplayUnit(it.unit))
-            }
-            putBoolean("hasBattery", hasBattery)
-            battery?.takeIf { hasBattery }?.let { putInt("batteryPercent", it.value.value.toInt()) }
-            putBoolean("hasPwm", hasPwm)
-            pwm?.takeIf { hasPwm }?.let { putInt("dutyPermille", it.permille.toInt()) }
-            putBoolean("hasHeadroom", connected && headroom != null)
-            headroom?.let { putInt("headroomPermille", it.toInt()) }
-            putString("marginSeverity", margin.severity.wireValue())
-            putBoolean("showsWarningRing", margin.showsWarningRing)
-        }
         if (closed) return
         val request = PutDataMapRequest.create(RIDE_PATH).apply { dataMap.putAll(data) }
             .asPutDataRequest().setUrgent()
@@ -250,22 +195,96 @@ class WearablePhoneBridge(context: Context, private val app: CutoutApplication) 
         private const val RIDE_PUBLISH_INTERVAL_MS = 500L
         private const val MAX_TELEMETRY_AGE_MS = 2_000L
         private const val WEAR_ALARM_MAX_AGE_MS = 30_000L
-    }
 
-    private fun MobileHorizonMarginSeverityDto.wireValue(): String = when (this) {
-        MobileHorizonMarginSeverityDto.ALARM -> "ALARM"
-        MobileHorizonMarginSeverityDto.CAUTION -> "CAUTION"
-        MobileHorizonMarginSeverityDto.HEALTHY -> "HEALTHY"
-        MobileHorizonMarginSeverityDto.STALE -> "STALE"
-        MobileHorizonMarginSeverityDto.UNAVAILABLE -> "UNAVAILABLE"
-    }
+        internal fun buildRideData(
+            presentation: BlePresentation,
+            now: ULong,
+            nowEpochMs: Long,
+            headroom: UShort?,
+            useMetricUnits: Boolean,
+        ): DataMap {
+            val snapshot = presentation.telemetry
+            val connected = presentation.session?.connection?.let {
+                it.readiness == MobileConnectionReadinessDto.VERIFIED &&
+                    it.transport == MobileConnectionTransportStateDto.CONNECTED
+            } == true
+            val speed = snapshot?.speed
+            val speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds
+            val pwm = snapshot?.pwm
+            val pwmObservedAtMs = snapshot?.pwmObservedAtMs?.milliseconds
+            val battery = snapshot?.horizonBattery(now)
+            val batteryObservedAtMs = battery?.observedAtMs
+            val speedFresh = telemetrySampleIsFresh(speedObservedAtMs, now)
+            val pwmFresh = telemetrySampleIsFresh(pwmObservedAtMs, now)
+            val hasSpeed = connected && speedFresh && speed != null
+            val hasBattery = connected && battery != null
+            val hasPwm = connected && pwmFresh && pwm != null
+            val oldestIncludedSampleAtMs = listOfNotNull(
+                speedObservedAtMs?.takeIf { hasSpeed },
+                batteryObservedAtMs?.takeIf { hasBattery },
+                pwmObservedAtMs?.takeIf { hasPwm },
+            ).minOrNull()
+            val validUntilEpochMs = oldestIncludedSampleAtMs?.let { observedAtMs ->
+                nowEpochMs + (MAX_TELEMETRY_AGE_MS - (now - observedAtMs).toLong()).coerceAtLeast(0L)
+            } ?: nowEpochMs
+            val margin = mobileResolveHorizonWristMargin(
+                headroom,
+                !connected || snapshot == null || !(hasSpeed || hasBattery || hasPwm),
+                MobileHorizonWristMarginPolicyDto.WearBands,
+            )
+            val speedDisplay = speed?.takeIf { hasSpeed }?.let {
+                rideSpeedDisplayForUnits(it.value.value.toLong(), useMetricUnits)
+            }
+            val distanceDisplay = snapshot?.tripDistance?.takeIf { connected }?.let {
+                rideDistanceDisplayForUnits(it.value.value.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), useMetricUnits)
+            }
+            return DataMap().apply {
+                putString("type", "ride")
+                putBoolean("connected", connected)
+                putBoolean("stale", !connected || snapshot == null ||
+                    !(hasSpeed || hasBattery || hasPwm) || validUntilEpochMs <= nowEpochMs)
+                putLong("updatedAtElapsedMs", now.toLong())
+                putLong("publishedAtEpochMs", nowEpochMs)
+                putLong("validUntilEpochMs", validUntilEpochMs)
+                putBoolean("hasSpeed", hasSpeed)
+                speed?.takeIf { hasSpeed }?.let { putInt("speedMmPerSecond", it.value.value) }
+                speedDisplay?.let {
+                    putString("speedDisplayText", it.text)
+                    putString("speedDisplayUnit", rideDisplayUnit(it.unit))
+                }
+                distanceDisplay?.let {
+                    putString("distanceDisplayText", it.text)
+                    putString("distanceDisplayUnit", rideDisplayUnit(it.unit))
+                }
+                putBoolean("hasBattery", hasBattery)
+                battery?.takeIf { hasBattery }?.let {
+                    putInt("batteryPercent", it.percent.toInt())
+                    putBoolean("batteryEstimated", it.isEstimated)
+                }
+                putBoolean("hasPwm", hasPwm)
+                pwm?.takeIf { hasPwm }?.let { putInt("dutyPermille", it.permille.toInt()) }
+                putBoolean("hasHeadroom", connected && headroom != null)
+                headroom?.let { putInt("headroomPermille", it.toInt()) }
+                putString("marginSeverity", margin.severity.wireValue())
+                putBoolean("showsWarningRing", margin.showsWarningRing)
+            }
+        }
 
-    private fun rideDisplayUnit(unit: MobileRideDisplayUnitDto): String = when (unit) {
-        MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
-        MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
-        MobileRideDisplayUnitDto.MILES -> "mi"
-        MobileRideDisplayUnitDto.KILOMETRES -> "km"
-        MobileRideDisplayUnitDto.KILOWATTS -> "kW"
-        MobileRideDisplayUnitDto.PERCENT -> "%"
+        private fun MobileHorizonMarginSeverityDto.wireValue(): String = when (this) {
+            MobileHorizonMarginSeverityDto.ALARM -> "ALARM"
+            MobileHorizonMarginSeverityDto.CAUTION -> "CAUTION"
+            MobileHorizonMarginSeverityDto.HEALTHY -> "HEALTHY"
+            MobileHorizonMarginSeverityDto.STALE -> "STALE"
+            MobileHorizonMarginSeverityDto.UNAVAILABLE -> "UNAVAILABLE"
+        }
+
+        private fun rideDisplayUnit(unit: MobileRideDisplayUnitDto): String = when (unit) {
+            MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
+            MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
+            MobileRideDisplayUnitDto.MILES -> "mi"
+            MobileRideDisplayUnitDto.KILOMETRES -> "km"
+            MobileRideDisplayUnitDto.KILOWATTS -> "kW"
+            MobileRideDisplayUnitDto.PERCENT -> "%"
+        }
     }
 }

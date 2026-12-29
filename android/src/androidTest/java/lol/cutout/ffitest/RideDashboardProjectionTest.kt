@@ -471,7 +471,9 @@ open class RideDashboardProjectionTest {
         val battery = checkNotNull(replayTelemetry.batteryLevelReported ?: replayTelemetry.batteryLevelEstimated)
         ride.render(replay.copy(telemetry = checkNotNull(replay.telemetry).copy(
             batteryLevelReported = null,
+            batteryLevelReportedObservedAtMs = null,
             batteryLevelEstimated = battery.copy(source = MobileValueSourceDto.ESTIMATED),
+            batteryLevelEstimatedObservedAtMs = replay.telemetry?.atMs,
         )))
         check(detailValue(ride, activity.getString(lol.cutout.R.string.battery)) == "≈${battery.value.value}%")
         ride.render(replay)

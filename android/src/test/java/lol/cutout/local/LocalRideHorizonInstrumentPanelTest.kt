@@ -402,7 +402,7 @@ class LocalRideHorizonInstrumentPanelTest {
         chargingStopped = chargingStopped,
         effectiveMissing = effectiveMissing,
         batteryPercent = batteryPercent,
-        batteryReading = null,
+        batteryEstimated = false,
         voltageText = voltageText,
         cellSpreadMv = null,
         liveHeadroomPermille = 580,

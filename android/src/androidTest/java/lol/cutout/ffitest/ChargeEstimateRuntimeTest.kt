@@ -122,6 +122,7 @@ open class ChargeEstimateRuntimeTest {
                     atMs = observedAt,
                     speedObservedAtMs = observedAt,
                     batteryLevelEstimated = level,
+                    batteryLevelEstimatedObservedAtMs = level?.let { observedAt },
                 )
                 val presentation = replay.copy(session = session, settings = settings, telemetry = current)
                 val state = checkNotNull(runtime.observe(session, settings, current))

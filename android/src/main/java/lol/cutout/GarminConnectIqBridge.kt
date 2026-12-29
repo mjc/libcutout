@@ -140,75 +140,14 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
     fun publish(presentation: BlePresentation, headroomPermille: Int?, useMetricUnits: Boolean = false) {
         // No installed watch app can consume this frame; skip the FFI formatting entirely.
         if (!hasConnectedApp) return
-        val connected = presentation.session?.connection?.let {
-            it.readiness == MobileConnectionReadinessDto.VERIFIED &&
-                it.transport == MobileConnectionTransportStateDto.CONNECTED
-        } == true
-        val snapshot = presentation.telemetry
-        val now = android.os.SystemClock.elapsedRealtime().toULong()
-        val speed = snapshot?.speed
-        val speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds
-        val pwm = snapshot?.pwm
-        val pwmObservedAtMs = snapshot?.pwmObservedAtMs?.milliseconds
-        val battery = snapshot?.batteryLevelReported ?: snapshot?.batteryLevelEstimated
-        val batteryObservedAtMs = when {
-            snapshot?.batteryLevelReported != null -> snapshot.batteryLevelReportedObservedAtMs?.milliseconds
-            snapshot?.batteryLevelEstimated != null -> snapshot.batteryLevelEstimatedObservedAtMs?.milliseconds
-            else -> null
-        }
-        val speedFresh = telemetrySampleIsFresh(speedObservedAtMs, now)
-        val batteryFresh = battery != null && telemetrySampleIsFresh(batteryObservedAtMs, now)
-        val pwmFresh = telemetrySampleIsFresh(pwmObservedAtMs, now)
-        val hasSpeed = connected && speedFresh && speed != null
-        val hasBattery = connected && batteryFresh
-        val hasPwm = connected && pwmFresh && pwm != null
-        val oldestIncludedSampleAtMs = listOfNotNull(
-            speedObservedAtMs?.takeIf { hasSpeed },
-            batteryObservedAtMs?.takeIf { hasBattery },
-            pwmObservedAtMs?.takeIf { hasPwm },
-        ).minOrNull()
-        val nowEpochMs = System.currentTimeMillis()
-        val frameAgeMs = oldestIncludedSampleAtMs?.let { (now - it).toLong() } ?: 0L
-        val validUntilEpochMs = oldestIncludedSampleAtMs?.let { observedAtMs ->
-            nowEpochMs + (MAX_TELEMETRY_AGE_MS - frameAgeMs).coerceAtLeast(0L)
-        } ?: nowEpochMs
-        val frameFresh = connected && oldestIncludedSampleAtMs != null && validUntilEpochMs > nowEpochMs
-        val token = presentation.session?.connection?.token
-        val rideSession = token?.let { "$phoneSession:${it.generation}" }
-        val message = hashMapOf<String, Any>(
-            "rideSession" to rideSession.orEmpty(),
-            "connected" to connected,
-            "fresh" to frameFresh,
-            "publishedAtEpochMs" to (nowEpochMs - frameAgeMs),
-            "publishedAtEpochSeconds" to ((nowEpochMs - frameAgeMs) / 1_000L),
+        val message = buildRideMessage(
+            presentation = presentation,
+            headroomPermille = headroomPermille,
+            useMetricUnits = useMetricUnits,
+            phoneSession = phoneSession,
+            now = android.os.SystemClock.elapsedRealtime().toULong(),
+            nowEpochMs = System.currentTimeMillis(),
         )
-        speed?.takeIf { hasSpeed }?.let {
-            val display = rideSpeedDisplayForUnits(kotlin.math.abs(it.value.value.toLong()), useMetricUnits)
-            message["speed"] = display.scaled / 10.0
-            message["speedUnit"] = when (display.unit) {
-                MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
-                MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
-                MobileRideDisplayUnitDto.MILES -> "mi"
-                MobileRideDisplayUnitDto.KILOMETRES -> "km"
-                MobileRideDisplayUnitDto.KILOWATTS -> "kW"
-                MobileRideDisplayUnitDto.PERCENT -> "%"
-            }
-        }
-        snapshot?.tripDistance?.takeIf { connected && frameFresh }?.let {
-            val display = rideDistanceDisplayForUnits(it.value.value.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), useMetricUnits)
-            message["distance"] = display.scaled / 10.0
-            message["distanceUnit"] = when (display.unit) {
-                MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
-                MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
-                MobileRideDisplayUnitDto.MILES -> "mi"
-                MobileRideDisplayUnitDto.KILOMETRES -> "km"
-                MobileRideDisplayUnitDto.KILOWATTS -> "kW"
-                MobileRideDisplayUnitDto.PERCENT -> "%"
-            }
-        }
-        battery?.takeIf { hasBattery }?.let { message["battery"] = it.value.value.toInt() }
-        if (hasPwm && headroomPermille != null) message["headroom"] = headroomPermille / 10
-        message["type"] = "ride"
         latestTelemetry = message.toMap()
         send(message)
     }
@@ -398,5 +337,81 @@ class GarminConnectIqBridge(context: Context) : ConnectIQ.ConnectIQListener {
         private const val MAX_TELEMETRY_AGE_MS = 2_000L
         private val DISCOVERY_RETRY_DELAYS_MS = longArrayOf(1_000, 2_000, 4_000, 8_000, 16_000)
         private const val DISCOVERY_POLL_DELAY_MS = 60_000L
+
+        internal fun buildRideMessage(
+            presentation: BlePresentation,
+            headroomPermille: Int?,
+            useMetricUnits: Boolean,
+            phoneSession: String,
+            now: ULong,
+            nowEpochMs: Long,
+        ): HashMap<String, Any> {
+            val connected = presentation.session?.connection?.let {
+                it.readiness == MobileConnectionReadinessDto.VERIFIED &&
+                    it.transport == MobileConnectionTransportStateDto.CONNECTED
+            } == true
+            val snapshot = presentation.telemetry
+            val speed = snapshot?.speed
+            val speedObservedAtMs = snapshot?.speedObservedAtMs?.milliseconds
+            val pwm = snapshot?.pwm
+            val pwmObservedAtMs = snapshot?.pwmObservedAtMs?.milliseconds
+            val battery = snapshot?.horizonBattery(now)
+            val batteryObservedAtMs = battery?.observedAtMs
+            val speedFresh = telemetrySampleIsFresh(speedObservedAtMs, now)
+            val pwmFresh = telemetrySampleIsFresh(pwmObservedAtMs, now)
+            val hasSpeed = connected && speedFresh && speed != null
+            val hasBattery = connected && battery != null
+            val hasPwm = connected && pwmFresh && pwm != null
+            val oldestIncludedSampleAtMs = listOfNotNull(
+                speedObservedAtMs?.takeIf { hasSpeed },
+                batteryObservedAtMs?.takeIf { hasBattery },
+                pwmObservedAtMs?.takeIf { hasPwm },
+            ).minOrNull()
+            val frameAgeMs = oldestIncludedSampleAtMs?.let { (now - it).toLong() } ?: 0L
+            val validUntilEpochMs = oldestIncludedSampleAtMs?.let { observedAtMs ->
+                nowEpochMs + (MAX_TELEMETRY_AGE_MS - frameAgeMs).coerceAtLeast(0L)
+            } ?: nowEpochMs
+            val frameFresh = connected && oldestIncludedSampleAtMs != null && validUntilEpochMs > nowEpochMs
+            val token = presentation.session?.connection?.token
+            val rideSession = token?.let { "$phoneSession:${it.generation}" }
+            val message = hashMapOf<String, Any>(
+                "rideSession" to rideSession.orEmpty(),
+                "connected" to connected,
+                "fresh" to frameFresh,
+                "publishedAtEpochMs" to (nowEpochMs - frameAgeMs),
+                "publishedAtEpochSeconds" to ((nowEpochMs - frameAgeMs) / 1_000L),
+            )
+            speed?.takeIf { hasSpeed }?.let {
+                val display = rideSpeedDisplayForUnits(kotlin.math.abs(it.value.value.toLong()), useMetricUnits)
+                message["speed"] = display.scaled / 10.0
+                message["speedUnit"] = when (display.unit) {
+                    MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
+                    MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
+                    MobileRideDisplayUnitDto.MILES -> "mi"
+                    MobileRideDisplayUnitDto.KILOMETRES -> "km"
+                    MobileRideDisplayUnitDto.KILOWATTS -> "kW"
+                    MobileRideDisplayUnitDto.PERCENT -> "%"
+                }
+            }
+            snapshot?.tripDistance?.takeIf { connected && frameFresh }?.let {
+                val display = rideDistanceDisplayForUnits(it.value.value.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(), useMetricUnits)
+                message["distance"] = display.scaled / 10.0
+                message["distanceUnit"] = when (display.unit) {
+                    MobileRideDisplayUnitDto.MILES_PER_HOUR -> "mph"
+                    MobileRideDisplayUnitDto.KILOMETRES_PER_HOUR -> "km/h"
+                    MobileRideDisplayUnitDto.MILES -> "mi"
+                    MobileRideDisplayUnitDto.KILOMETRES -> "km"
+                    MobileRideDisplayUnitDto.KILOWATTS -> "kW"
+                    MobileRideDisplayUnitDto.PERCENT -> "%"
+                }
+            }
+            battery?.takeIf { hasBattery }?.let {
+                message["battery"] = it.percent.toInt()
+                message["batteryEstimated"] = it.isEstimated
+            }
+            if (hasPwm && headroomPermille != null) message["headroom"] = headroomPermille / 10
+            message["type"] = "ride"
+            return message
+        }
     }
 }

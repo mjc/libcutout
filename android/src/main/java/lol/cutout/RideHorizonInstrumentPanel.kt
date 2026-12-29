@@ -19,11 +19,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
-import uniffi.cutout_mobile_ffi.BatteryLevelReading
 import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
-import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import kotlin.math.roundToInt
 
 /** Immutable render payload for the Horizon Ride lower instrument panel. */
@@ -33,7 +31,7 @@ internal data class HorizonInstrumentState(
     val chargingStopped: Boolean,
     val effectiveMissing: Boolean,
     val batteryPercent: Int?,
-    val batteryReading: BatteryLevelReading?,
+    val batteryEstimated: Boolean = false,
     val voltageText: String,
     val cellSpreadMv: Int?,
     val liveHeadroomPermille: Int?,
@@ -296,6 +294,7 @@ internal class HorizonInstrumentPanelView(
             chargeSummaryView.bind(
                 voltageText = state.voltageText,
                 batteryPercent = state.batteryPercent,
+                batteryEstimated = state.batteryEstimated,
                 chargingStopped = state.chargingStopped,
             )
         } else {
@@ -306,7 +305,7 @@ internal class HorizonInstrumentPanelView(
         val unavailable = context.getString(R.string.unavailable)
         batteryView.update(
             batteryPercent = if (state.effectiveMissing) null else state.batteryPercent,
-            batteryEstimated = state.batteryReading?.source == MobileValueSourceDto.ESTIMATED,
+            batteryEstimated = state.batteryEstimated,
             voltageText = if (state.effectiveMissing) unavailable else state.voltageText,
             cellSpreadMv = if (state.effectiveMissing) null else state.cellSpreadMv,
         )
@@ -574,7 +573,12 @@ internal class HorizonChargeSummaryView(context: Context) : LinearLayout(context
         )
     }
 
-    fun bind(voltageText: String, batteryPercent: Int?, chargingStopped: Boolean) {
+    fun bind(
+        voltageText: String,
+        batteryPercent: Int?,
+        chargingStopped: Boolean,
+        batteryEstimated: Boolean = false,
+    ) {
         voltageValueView.text = formatInlineQuantity(
             value = voltageText,
             unitRatio = CHARGE_UNIT_RATIO,
@@ -591,8 +595,9 @@ internal class HorizonChargeSummaryView(context: Context) : LinearLayout(context
             )
         }
         if (chargingStopped) {
-            rightLabelView.setText(R.string.battery)
-            rightValueView.text = batteryPercent?.let { "$it%" } ?: context.getString(R.string.unavailable)
+            rightLabelView.setText(if (batteryEstimated) R.string.estimated_battery else R.string.battery)
+            rightValueView.text = batteryPercent?.let { "${if (batteryEstimated) "≈" else ""}$it%" }
+                ?: context.getString(R.string.unavailable)
             rightSubtitleView.visibility = GONE
             rightBarView.visibility = VISIBLE
             rightBarView.update(batteryPercent)

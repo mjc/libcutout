@@ -1016,6 +1016,7 @@ class LocalRideCockpitTest {
                         MobileValueQualityDto.KNOWN,
                         MobileVerificationStatusDto.HARDWARE_VERIFIED,
                     ),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(t0),
                     motorCurrent = PhaseCurrentReading(
                         PhaseCurrent(32_000),
                         MobileValueSourceDto.REPORTED,

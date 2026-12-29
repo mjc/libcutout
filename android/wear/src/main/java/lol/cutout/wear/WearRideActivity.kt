@@ -239,7 +239,9 @@ private class RideDial(context: Context) : View(context) {
                 ?: ride.speedDisplayText
         } else absent
         margin = if (fresh && ride.headroomPermille != null) "${ride.headroomPermille / 10}%" else absent
-        battery = if (fresh && ride.batteryPercent != null) "${ride.batteryPercent}%" else absent
+        battery = if (fresh && ride.batteryPercent != null) {
+            "${if (ride.batteryEstimated) "≈" else ""}${ride.batteryPercent}%"
+        } else absent
         contentDescription = if (fresh) context.getString(R.string.readings, status, "$speed ${ride.speedUnit()}", margin, battery)
             else status + ". " + context.getString(R.string.open_phone)
     }
