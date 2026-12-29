@@ -217,8 +217,8 @@ final class CutoutAppModel {
         if store.requiresDatabaseLoad {
             let previous = autoConnectPersistenceTask
             let writeTask = Task.detached(priority: .utility) {
-                await previous?.value
-                store.setAutoConnectEnabled(enabled)
+                _ = await previous?.value
+                return store.setAutoConnectEnabled(enabled)
             }
             autoConnectPersistenceTask = writeTask
             Task { [weak self, store, writeTask] in
