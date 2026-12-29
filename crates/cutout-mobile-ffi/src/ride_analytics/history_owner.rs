@@ -15,6 +15,27 @@ use crate::{MobileRideCursorDto, MobileRideHistoryFilterDto};
 const MAX_THUMBNAIL_BATCH: usize = 64;
 const SEARCH_DEBOUNCE_MS: u32 = 250;
 
+/// Distinguish display budget omissions from points outside the chosen viewport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileHistoryRouteOmissions {
+    pub points: bool,
+    pub segments: bool,
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_history_route_omissions(
+    displayed_points: u64,
+    candidate_points: u64,
+    displayed_segments: u64,
+    candidate_segments: u64,
+) -> MobileHistoryRouteOmissions {
+    MobileHistoryRouteOmissions {
+        points: displayed_points < candidate_points,
+        segments: displayed_segments < candidate_segments,
+    }
+}
+
 /// Coarse date-window filter for the ride-history list.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Enum)]
 pub enum MobileHistoryDateRangeDto {

@@ -315,6 +315,35 @@ pub enum MobileGarageActionStateDto {
     Retry,
 }
 
+/// Project the control from the same published link as the surrounding screen.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI owns boundary strings"
+)]
+pub fn mobile_garage_action_state(
+    stage: Option<MobileLinkStageDto>,
+    active_identifier: Option<String>,
+    identifier: String,
+) -> MobileGarageActionStateDto {
+    garage_action_state(
+        stage.unwrap_or(MobileLinkStageDto::Starting),
+        active_identifier.as_deref(),
+        &identifier,
+    )
+}
+
+/// Only enabled Garage controls may issue a connection intent.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_garage_action_enabled(action: MobileGarageActionStateDto) -> bool {
+    matches!(
+        action,
+        MobileGarageActionStateDto::Connect | MobileGarageActionStateDto::Retry
+    )
+}
+
 fn garage_action_state(
     stage: MobileLinkStageDto,
     active_identifier: Option<&str>,
@@ -394,17 +423,6 @@ impl CutoutSessionStateHandle {
     /// A read never starts or resets a connection.
     pub fn link_view(&self) -> MobileLinkViewDto {
         MobileLinkViewDto::read(&self.lock_inner(), LinkEffect::Applied)
-    }
-
-    /// Selects the garage control state from the same Rust link owner as connection admission.
-    pub fn garage_action_state(&self, platform_identifier: String) -> MobileGarageActionStateDto {
-        let inner = self.lock_inner();
-        let view = inner.session_state().connection.link_view();
-        garage_action_state(
-            view.stage.into(),
-            view.platform_identifier.as_deref(),
-            &platform_identifier,
-        )
     }
 
     /// Borrowed recordings keep their verified Ride. Only an owned capture
@@ -580,6 +598,30 @@ pub struct MobileCockpitScopeChangeDto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn garage_connect_intents_are_disabled_during_an_active_ride() {
+        for stage in [
+            MobileLinkStageDto::Live,
+            MobileLinkStageDto::Connecting,
+            MobileLinkStageDto::Failed,
+        ] {
+            let action =
+                mobile_garage_action_state(Some(stage), Some("board".into()), "BOARD".into());
+            assert_eq!(
+                mobile_garage_action_enabled(action),
+                stage == MobileLinkStageDto::Failed
+            );
+        }
+        assert!(!mobile_garage_action_enabled(
+            MobileGarageActionStateDto::Saved
+        ));
+        assert!(mobile_garage_action_enabled(mobile_garage_action_state(
+            None,
+            None,
+            "board".into()
+        )));
+    }
 
     #[test]
     fn garage_action_states_follow_the_rust_link_stage_and_identifier() {
