@@ -537,7 +537,7 @@ public final class CutoutSessionCore: NSObject {
     private var selectedModel: ElectricUnicycleModel?
     private var chargeEstimateProfile: ChargeEstimateProfile?
     private var vescBoardProfile: VescBoardProfile?
-    private var isRecordOnly = false
+    private var isRecordOnly: Bool { rustSessionState.isRecordOnlyConnection() }
     // A retained route selects GATT services; each new attempt still needs wire evidence.
     var isDetectingProtocol: Bool {
         onBleQueue { !isRecordOnly && connectionSnapshot.readiness == .pending }
@@ -1232,7 +1232,7 @@ public final class CutoutSessionCore: NSObject {
                 }
                 return onBleQueue {
                     guard rustSessionState.captureLifecycleSnapshot().canStart else { return false }
-                    isRecordOnly = true
+                    rustSessionState.setDeviceConnectionIntent(intent: .recordOnly)
                     guard
                         startCapture(
                             reason: note ?? "record-only", annotations: annotations,
@@ -1240,7 +1240,7 @@ public final class CutoutSessionCore: NSObject {
                             transportOwnership: .borrowed
                         )
                     else {
-                        isRecordOnly = false
+                        rustSessionState.setDeviceConnectionIntent(intent: .use)
                         return false
                     }
                     publishCaptureProgress()
@@ -1437,7 +1437,7 @@ public final class CutoutSessionCore: NSObject {
                 finishCaptureWriter()
                 #if DEBUG
                     if testScript != nil, connectionSnapshot.token == nil {
-                        isRecordOnly = false
+                        rustSessionState.setDeviceConnectionIntent(intent: .use)
                         publishConnectionSnapshot()
                     }
                 #endif
@@ -2179,7 +2179,6 @@ public final class CutoutSessionCore: NSObject {
         connectionAttempt = nil
         publishConnectionSnapshot()
         #if DEBUG
-            if testScript != nil { _ = rustSessionState.disconnectConnectionAttempt() }
             testScriptWorkItem?.cancel()
             testScriptWorkItem = nil
             testScriptUpdateWorkItem?.cancel()
@@ -2199,7 +2198,6 @@ public final class CutoutSessionCore: NSObject {
         #else
             finishCaptureAfterLinkDown()
         #endif
-        isRecordOnly = false
         selectedModel = nil
         chargeEstimateProfile = nil
         vescBoardProfile = nil
@@ -2567,7 +2565,6 @@ public final class CutoutSessionCore: NSObject {
         rustSessionState.setDeviceConnectionIntent(intent: .recordOnly)
         prepareConnectionAttempt(to: peripheral)
         suppressReconnect = false
-        isRecordOnly = true
         self.peripheral = peripheral
         self.advertisement = advertisement
         selectedModel = nil
@@ -2586,7 +2583,8 @@ public final class CutoutSessionCore: NSObject {
                 connectionAttempt: ownedConnectionAttempt
             )
         else {
-            isRecordOnly = false
+            _ = rustSessionState.disconnectConnectionAttempt()
+            connectionAttempt = nil
             return false
         }
         clearFaultHistoryReadback()
@@ -2610,7 +2608,6 @@ public final class CutoutSessionCore: NSObject {
         rustSessionState.setDeviceConnectionIntent(intent: intent)
         prepareConnectionAttempt(to: peripheral)
         suppressReconnect = false
-        isRecordOnly = false
         clearProtocolDetectionExpiry()
         self.peripheral = peripheral
         self.advertisement = advertisement
@@ -2756,7 +2753,6 @@ public final class CutoutSessionCore: NSObject {
         markOutstandingBegodeProbeResponsesMissing()
         finishCaptureAfterLinkDown()
         let wasRecordOnlyConnection = isRecordOnly
-        isRecordOnly = false
         liveOwner = nil
         if let token = connectionAttempt?.token {
             _ = rustSessionState.resetDeviceDetectionLinkForAttempt(token: token)
@@ -2771,6 +2767,8 @@ public final class CutoutSessionCore: NSObject {
         }
 
         guard !wasRecordOnlyConnection else {
+            _ = rustSessionState.disconnectConnectionAttempt()
+            connectionAttempt = nil
             setPhase(.scanning)
             central?.scanForPeripherals(withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
             return
@@ -2822,7 +2820,6 @@ public final class CutoutSessionCore: NSObject {
         case .exhausted:
             pendingReconnectToken = nil
             reconnectController.cancel()
-            rustSessionState.setDeviceConnectionIntent(intent: .recordOnly)
             setPhase(.failed(.connectFailed(error.sessionMessage)))
             central?.scanForPeripherals(withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
         case .rejected:
@@ -3610,7 +3607,6 @@ extension CutoutSessionCore {
         advertisement = restoredAdvertisement
         peripheral = restoredPeripheral
         selectedModel = nil
-        isRecordOnly = false
         suppressReconnect = false
         restoredPeripheral.delegate = connectionAttempt
         deviceDetectionSession.reset()
@@ -4549,10 +4545,7 @@ extension CutoutSessionCore {
             enterUnresolvedCapture(failure, on: peripheral)
             return .resolved
         case .retry:
-            annotateDetection("protocol_detection_retry=\(failure)")
-            recoverConnection(after: .identificationFailed(failure)) {
-                if let peripheral { self.central?.cancelPeripheralConnection(peripheral) }
-            }
+            retryIdentification(failure, on: peripheral)
             return .resolved
         }
     }
@@ -4651,13 +4644,29 @@ extension CutoutSessionCore {
         on peripheral: CBPeripheral?
     ) {
         onBleQueue {
-            guard let token = self.connectionAttempt?.token else {
-                self.enterUnresolvedCapture(failure, on: peripheral)
+            let attempt = self.connectionSnapshot
+            if let token = attempt.token, attempt.readiness == .pending {
+                let outcome = self.rustSessionState.advanceConnectionDetection(
+                    token: token, event: .probeFinished, nowMs: self.clock.now().rawValue)
+                _ = self.handleProtocolDetectionResolution(outcome, failure: failure, on: peripheral)
                 return
             }
-            let outcome = self.rustSessionState.advanceConnectionDetection(
-                token: token, event: .probeFinished, nowMs: self.clock.now().rawValue)
-            _ = self.handleProtocolDetectionResolution(outcome, failure: failure, on: peripheral)
+            // Link loss or the deadline may already have completed detection.
+            // A second detector event would be ignored and strand the transport.
+            guard attempt.readiness == .recordOnly || attempt.token == nil else { return }
+            if self.rustSessionState.shouldRetryIdentification() {
+                self.retryIdentification(failure, on: peripheral)
+            } else {
+                if attempt.token == nil { self.rustSessionState.setDeviceConnectionIntent(intent: .recordOnly) }
+                self.enterUnresolvedCapture(failure, on: peripheral)
+            }
+        }
+    }
+
+    private func retryIdentification(_ failure: IdentificationProbeFailure, on peripheral: CBPeripheral?) {
+        annotateDetection("protocol_detection_retry=\(failure)")
+        recoverConnection(after: .identificationFailed(failure)) {
+            if let peripheral { self.central?.cancelPeripheralConnection(peripheral) }
         }
     }
 
@@ -4665,12 +4674,8 @@ extension CutoutSessionCore {
         _ failure: IdentificationProbeFailure,
         on peripheral: CBPeripheral?
     ) {
-        if let token = connectionSnapshot.token, connectionSnapshot.readiness == .pending {
-            _ = rustSessionState.connectionTransportFailed(token: token)
-        }
         connectionDeadlineWorkItem?.cancel()
         publishConnectionSnapshot()
-        isRecordOnly = true
         clearProtocolDetectionExpiry()
         clearPendingBegodeProbeResponses()
         selectedModel = nil
