@@ -3249,6 +3249,15 @@ mod tests {
         let view = handle.link_view();
         assert_eq!(view.stage, crate::MobileLinkStageDto::Capturing);
         assert!(!view.can_auto_pair);
+        assert!(handle.is_record_only_connection());
+        let captured = handle.apply_link_event(crate::MobileLinkEventDto::Progress {
+            connection: view.session.connection,
+            stage: crate::MobileLinkStageDto::Capturing,
+        });
+        assert!(captured.accepted);
+        assert!(!captured.disconnect_unidentified);
+        let _ = handle.disconnect_connection_attempt();
+        assert!(!handle.is_record_only_connection());
     }
 
     #[test]

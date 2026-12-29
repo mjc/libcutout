@@ -167,6 +167,8 @@ pub enum LinkEvent {
     Progress {
         /// Generation captured before queueing the observation.
         generation: u64,
+        /// Revision at the source, before native queue delivery.
+        revision: u64,
         /// Original platform attempt, absent outside an active link.
         token: Option<ConnectionAttemptToken>,
         /// Observed transport progress.
@@ -306,10 +308,14 @@ impl ConnectionAttemptLifecycle {
             }
             LinkEvent::Progress {
                 generation,
+                revision,
                 token,
                 stage,
             } => {
-                if generation != self.snapshot.generation || token != self.snapshot.token {
+                if generation != self.snapshot.generation
+                    || revision != self.snapshot.revision
+                    || token != self.snapshot.token
+                {
                     return Ignored;
                 }
                 return self.observe_progress(stage);
@@ -325,12 +331,19 @@ impl ConnectionAttemptLifecycle {
         let previous = self.view.stage;
         match stage {
             S::Starting | S::Scanning if selected => return Ignored,
+            S::Discovering | S::Subscribing | S::Connecting | S::Failed
+                if self.pending_retry.is_some() =>
+            {
+                return Ignored;
+            }
             S::Unavailable | S::PermissionDenied => {
                 self.view.platform_identifier = None;
                 self.view.label = None;
             }
             S::Failed if !selected => return Ignored,
-            S::Capturing if selected => {
+            S::Capturing
+                if selected && self.intent != crate::DeviceConnectionIntent::RecordOnly =>
+            {
                 self.view.stage = S::Failed;
                 return DisconnectUnidentified;
             }
@@ -372,6 +385,7 @@ mod tests {
     fn progress(owner: &ConnectionAttemptLifecycle, stage: LinkStage) -> LinkEvent {
         LinkEvent::Progress {
             generation: owner.snapshot.generation,
+            revision: owner.snapshot.revision,
             token: owner.snapshot.token.clone(),
             stage,
         }
@@ -395,6 +409,8 @@ mod tests {
                 LinkEffect::Ignored
             );
         }
+        assert_eq!(owner.link_view().stage, LinkStage::Live);
+        assert_eq!(owner.apply_link_event(late.clone()), LinkEffect::Ignored);
         assert_eq!(owner.link_view().stage, LinkStage::Live);
         owner.disconnect();
         assert_eq!(owner.apply_link_event(late), LinkEffect::Ignored);

@@ -272,6 +272,7 @@ impl ApplicationDeviceSession {
     pub fn disconnect(&mut self) {
         self.battery = InstalledBattery::default();
         self.protocol.disconnect();
+        self.set_connection_intent(cutout_core::DeviceConnectionIntent::Use);
         self.retire_cockpit();
         self.battery_estimator.notify_disconnect();
     }
@@ -661,7 +662,7 @@ impl ApplicationDeviceSession {
     }
     /// Selects the session's connection intent.
     pub fn set_connection_intent(&mut self, intent: cutout_core::DeviceConnectionIntent) {
-        self.protocol.session_state_mut().device_connection_intent = intent;
+        self.protocol.session_state_mut().connection.intent = intent;
     }
     /// Records one setting submission in the shared observation state.
     #[cfg(feature = "test-support")]

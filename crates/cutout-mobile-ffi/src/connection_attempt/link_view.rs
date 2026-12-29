@@ -102,6 +102,7 @@ impl From<MobileLinkEventDto> for LinkEvent {
             MobileLinkEventDto::ScanUpdated => Self::ScanUpdated,
             MobileLinkEventDto::Progress { connection, stage } => Self::Progress {
                 generation: connection.generation,
+                revision: connection.revision,
                 token: connection.token.map(Into::into),
                 stage: stage.into(),
             },
@@ -324,6 +325,14 @@ impl CutoutSessionStateHandle {
         MobileLinkViewDto::read(&self.lock_inner(), LinkEffect::Applied)
     }
 
+    /// Borrowed recordings keep their verified Ride. Only an owned capture
+    /// or a first-use fallback changes how the transport handles notifications.
+    pub fn is_record_only_connection(&self) -> bool {
+        self.lock_inner()
+            .session_state()
+            .is_record_only_connection()
+    }
+
     pub fn configure_link(&self, auto_connect: bool, permits_restoration: bool) {
         let mut inner = self.lock_inner();
         let prefs = inner.link_preferences_mut();
@@ -359,7 +368,7 @@ impl CutoutSessionStateHandle {
     pub fn automatic_link_target(&self, available: Vec<String>) -> Option<String> {
         let inner = self.lock_inner();
         let state = inner.session_state();
-        if state.device_connection_intent == cutout_core::DeviceConnectionIntent::RecordOnly {
+        if state.connection.intent == cutout_core::DeviceConnectionIntent::RecordOnly {
             return None;
         }
         state

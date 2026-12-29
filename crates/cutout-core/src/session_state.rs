@@ -12,9 +12,6 @@ use bytes::Bytes;
 /// Rust-owned durable state for one `CutOut` mobile/device session.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CutoutSessionState {
-    /// Purpose of the selected device connection across transport attempts.
-    pub device_connection_intent: DeviceConnectionIntent,
-
     /// Attempt identity, deadline and protocol admission state.
     pub connection: crate::ConnectionAttemptLifecycle,
 
@@ -68,7 +65,7 @@ impl CutoutSessionState {
         let admitted_token = match ownership {
             crate::CaptureTransportOwnership::Borrowed => None,
             crate::CaptureTransportOwnership::CaptureOwned => {
-                if self.device_connection_intent != DeviceConnectionIntent::RecordOnly {
+                if self.connection.intent != DeviceConnectionIntent::RecordOnly {
                     return None;
                 }
                 let token = connection_attempt?;
@@ -92,11 +89,25 @@ impl CutoutSessionState {
         )
     }
 
+    /// An unresolved reconnect is still a recovery attempt. A recording
+    /// borrowed from a live connection does not change that connection's intent.
+    #[must_use]
+    pub fn is_record_only_connection(&self) -> bool {
+        match self.connection.intent {
+            DeviceConnectionIntent::RecordOnly => true,
+            DeviceConnectionIntent::Reconnect => false,
+            DeviceConnectionIntent::Use => {
+                self.connection.snapshot().readiness == crate::ConnectionReadiness::RecordOnly
+                    && self.connection.link_view().stage == crate::LinkStage::Capturing
+            }
+        }
+    }
+
     /// Captures may verify a decoder for file metadata without selecting Ride.
     #[must_use]
     pub fn link_view(&self) -> crate::LinkView {
         let mut view = self.connection.link_view().clone();
-        if self.device_connection_intent == DeviceConnectionIntent::RecordOnly {
+        if self.connection.intent == DeviceConnectionIntent::RecordOnly {
             view.auto_pair_allowed = false;
             if view.stage == crate::LinkStage::Live {
                 view.stage = crate::LinkStage::Capturing;
@@ -128,7 +139,7 @@ impl CutoutSessionState {
     /// Whether unresolved identification should retry the selected connection.
     #[must_use]
     pub const fn should_retry_identification(&self) -> bool {
-        match self.device_connection_intent {
+        match self.connection.intent {
             DeviceConnectionIntent::Reconnect => true,
             _ => false,
         }
@@ -1213,9 +1224,9 @@ mod tests {
     fn only_reconnect_intent_retries_identification() {
         let mut state = CutoutSessionState::default();
         assert!(!state.should_retry_identification());
-        state.device_connection_intent = DeviceConnectionIntent::Reconnect;
+        state.connection.intent = DeviceConnectionIntent::Reconnect;
         assert!(state.should_retry_identification());
-        state.device_connection_intent = DeviceConnectionIntent::RecordOnly;
+        state.connection.intent = DeviceConnectionIntent::RecordOnly;
         assert!(!state.should_retry_identification());
     }
 

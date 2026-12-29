@@ -206,6 +206,8 @@ pub struct ConnectionAttemptSnapshot {
 /// Owns connection attempt identity alongside the session's protocol detector.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ConnectionAttemptLifecycle {
+    /// Purpose of the selected connection across attempts.
+    pub intent: crate::DeviceConnectionIntent,
     view: LinkView,
     preferences: LinkPreferences,
     snapshot: ConnectionAttemptSnapshot,
