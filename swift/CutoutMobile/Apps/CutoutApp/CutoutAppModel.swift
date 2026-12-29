@@ -2664,7 +2664,6 @@ final class CutoutAppModel {
         guard core.rideSessionStateHandle.captureLifecycleSnapshot().canPair else { return false }
         let outcome = device.pair(
             platformIdentifier: platformIdentifier,
-            mayRetryCurrentSelection: liveActivityError != nil,
             persistAcceptedSelection: !isAutomatic
         ) { selectedRow in
             startTransport(for: CaptureDeviceIdentity(row: selectedRow)) {
@@ -2707,8 +2706,7 @@ final class CutoutAppModel {
             title: resolvedTitle
         )
         let accepted = device.beginSavedVehicleConnection(
-            selection: selection,
-            mayRetryCurrentSelection: liveActivityError != nil
+            selection: selection
         ) {
             startTransport(for: captureIdentity) {
                 core.connectSavedVehicle(
