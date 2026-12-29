@@ -60,7 +60,12 @@ SWIFT_LIVE_ACTIVITY_RETRY_RE = re.compile(
 )
 ANDROID_DUPLICATE_CONNECT_RE = re.compile(
     r"\b(pendingGarageConnectId|autoConnectAttemptedId|pendingConnectId|pendingRetry|"
-    r"selectionLoadInFlight|selectionLoaded|restoreSuppressed|recoverySuppressed)\b"
+    r"selectionLoadInFlight|selectionLoaded|restoreSuppressed|recoverySuppressed|"
+    r"garageSessionMaybeActive|lastGarageObserveAtMs|garageSyncInFlight|"
+    r"pendingGarageCommands|GarageSyncCommand)\b"
+)
+ANDROID_GARAGE_OWNER_RE = re.compile(
+    r"\b(garageSnapshotRecorder|admitGarageObservation|admitGarageDisconnect)\s*\("
 )
 NEARBY_VIEW_FORBIDDEN_RE = re.compile(
     r"\b(onStartScan|disconnectAndScan|resetConnection|startScanningForNearbyVehicles)\b"
@@ -333,6 +338,16 @@ def check_android_duplicate_connect_state(root: Path) -> list[Violation]:
     for path in sorted(base.rglob("*.kt")):
         rel_path = path.relative_to(root).as_posix()
         cleaned = strip_comments(path.read_text(encoding="utf-8"))
+        if rel_path != "android/src/main/java/lol/cutout/RideMapRuntime.kt":
+            for match in ANDROID_GARAGE_OWNER_RE.finditer(cleaned):
+                violations.append(
+                    Violation(
+                        rule="android-garage-owner",
+                        path=rel_path,
+                        line=line_number(cleaned, match.start()),
+                        message=f"Only RideMapRuntime may call {match.group(1)} on the shared Rust owner",
+                    )
+                )
         for match in ANDROID_DUPLICATE_CONNECT_RE.finditer(cleaned):
             ident = match.group(1)
             violations.append(
@@ -663,6 +678,16 @@ final class CutoutAppModel {
         "android/src/main/java/lol/cutout/AnotherOwner.kt":
             "class AnotherOwner { private var pendingConnectId: String? = null }"
     }))
+
+    cases.append(("android-garage-queue", "android-duplicate-connect-state", {
+        "android/src/main/java/lol/cutout/MainActivity.kt":
+            "class MainActivity { private val pendingGarageCommands = ArrayDeque<String>() }"
+    }))
+    for call in ("garageSnapshotRecorder", "admitGarageObservation", "admitGarageDisconnect"):
+        cases.append((call, "android-garage-owner", {
+            "android/src/main/java/lol/cutout/Picker.kt":
+                f"fun sync() = owner.{call}()"
+        }))
 
     for case_name, expected_rule, files in cases:
         with tempfile.TemporaryDirectory(prefix=f"cutout-ui-ownership-{case_name}-") as tmp:
