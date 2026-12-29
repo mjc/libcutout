@@ -22,6 +22,7 @@ final class DevicePresentationModelTests: XCTestCase {
                 platformIdentifier: selection.platformIdentifier.uppercased(), nowMs: 1
             ).token)
         _ = state.connectionLinkEstablished(token: token)
+        let beforeReply = state.connectionAttemptSnapshot()
         _ = state.observeConnectionNotification(
             token: token,
             bytes: Data([
@@ -34,6 +35,9 @@ final class DevicePresentationModelTests: XCTestCase {
             let view = state.applyLinkEvent(event: .progress(connection: snapshot, stage: stage))
             if view.accepted { model.refreshLink() }
         }
+        XCTAssertTrue(model.connectionState.isConnected, "No screen callback is needed to enter Ride")
+        deliver(.failed, using: beforeReply)
+        XCTAssertTrue(model.connectionState.isConnected, "An older revision cannot demote this same token")
         deliver(.live, using: connection)
         XCTAssertTrue(model.connectionState.isConnected)
         deliver(.subscribing, using: connection)
