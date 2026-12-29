@@ -532,23 +532,25 @@ final class ChargingCommunitySync {
 
     /// Cancellation and deletion may reuse an account, but cannot create one.
     func existingCredentialForCaptureSubmission() async throws -> ChargingCommunityCredential? {
+        let generation = owner.currentGeneration()
         let stored = try await credentialStore.load()
         try Task.checkCancellation()
         let ticket = owner.admitCredential(credential: credentialState(stored), explicitRetry: false)
-        guard ticket.admission == .synchronize, owner.isCurrent(generation: ticket.generation) else {
+        guard ticket.generation == generation, owner.isCurrent(generation: generation) else {
             throw MobileChargingError.Unavailable
         }
-        guard case .ready(let credential) = stored else { return nil }
+        guard ticket.admission == .synchronize, case .ready(let credential) = stored else { return nil }
         return credential
     }
 
     private func credentialForExplicitAction(explicitRetry: Bool = false) async throws -> ChargingCommunityCredential {
+        let generation = owner.currentGeneration()
         let stored = try await credentialStore.load()
         try Task.checkCancellation()
         let ticket = owner.admitCredential(
             credential: credentialState(stored), explicitRetry: explicitRetry
         )
-        guard owner.isCurrent(generation: ticket.generation) else {
+        guard ticket.generation == generation, owner.isCurrent(generation: generation) else {
             throw MobileChargingError.Unavailable
         }
         let selectedCredential: ChargingCommunityCredential
