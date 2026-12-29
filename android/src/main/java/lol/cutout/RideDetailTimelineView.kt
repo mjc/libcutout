@@ -36,6 +36,7 @@ import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineHandle
 import uniffi.cutout_mobile_ffi.MobileRideMeasurementQualityDto
 import uniffi.cutout_mobile_ffi.MobileRideMeasurementsDto
 import uniffi.cutout_mobile_ffi.MobileRideReplayClockHandle
+import uniffi.cutout_mobile_ffi.MobileRideReplayBoundsDto
 import uniffi.cutout_mobile_ffi.MobileRideReplayRateDto
 import uniffi.cutout_mobile_ffi.MobileRideSpeedEvidenceDto
 import uniffi.cutout_mobile_ffi.mobileClassifyRideMeasurementQuality
@@ -361,8 +362,7 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     }
 
     fun seekToElapsedMs(elapsedMs: ULong) {
-        val maxDuration = effectiveDurationMs()
-        val clamped = if (maxDuration == 0uL) 0uL else elapsedMs.coerceAtMost(maxDuration)
+        val clamped = replayBounds(elapsedMs).cursorElapsedMs
         val now = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         replayClock?.pause(now)
         replayClock?.seek(clamped, now)
@@ -458,10 +458,10 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     internal fun renderedSpeedSegments(widthPx: Int = chartView.width, heightPx: Int = chartView.height): List<List<PointF>> =
         chartView.computeGeometry(widthPx, heightPx).speedSegments
 
-    private fun effectiveDurationMs(): ULong {
-        val lastListeningMs = listeningEvents.maxOfOrNull { it.elapsedMs } ?: 0uL
-        return maxOf(timeline.totalDurationMs, lastListeningMs)
-    }
+    private fun replayBounds(cursorElapsedMs: ULong = 0uL): MobileRideReplayBoundsDto =
+        mobileRideReplayBounds(timeline, listeningEvents, cursorElapsedMs)
+
+    private fun effectiveDurationMs(): ULong = replayBounds().effectiveDurationMs
 
     private fun seekBarMax(): Int {
         val duration = effectiveDurationMs()
@@ -470,7 +470,8 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
     }
 
     private fun projectCursorAt(elapsedMs: ULong, syncSeekBar: Boolean) {
-        val projected = timelineProjection?.cursorAt(elapsedMs) ?: return
+        val boundedElapsedMs = replayBounds(elapsedMs).cursorElapsedMs
+        val projected = timelineProjection?.cursorAt(boundedElapsedMs) ?: return
         currentCursor = projected
         chartView.cursor = projected
         chartView.invalidate()
@@ -479,9 +480,9 @@ class RideDetailTimelineView(context: Context) : LinearLayout(context) {
             val totalDuration = effectiveDurationMs()
             updatingSeekBar = true
             seekBar.progress = if (totalDuration > Int.MAX_VALUE.toULong() && totalDuration > 0uL) {
-                ((elapsedMs.toDouble() / totalDuration.toDouble()) * seekBar.max).roundToLong().toInt()
+                ((boundedElapsedMs.toDouble() / totalDuration.toDouble()) * seekBar.max).roundToLong().toInt()
             } else {
-                elapsedMs.coerceAtMost(seekBar.max.toULong()).toInt()
+                boundedElapsedMs.toInt()
             }
             updatingSeekBar = false
         }

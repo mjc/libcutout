@@ -278,6 +278,43 @@ pub enum MobileRideReplayRateDto {
     Quadruple,
 }
 
+/// Saved ride replay bounds shared by native timelines and map scrubbing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideReplayBoundsDto {
+    /// Ride span extended through the latest saved listening-history event.
+    pub effective_duration_ms: u64,
+    /// Requested cursor constrained to the effective duration.
+    pub cursor_elapsed_ms: u64,
+}
+
+/// Computes a saved ride's effective replay duration and clamps its cursor.
+///
+/// Listening history can extend beyond the final route or telemetry point. A ride
+/// with neither points nor events has a zero duration and a zero cursor.
+#[uniffi::export]
+#[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI owns boundary records and vectors"
+)]
+pub fn mobile_ride_replay_bounds(
+    timeline: Option<MobileRideDetailTimelineDto>,
+    listening_events: Vec<MobileRideDetailListeningEventInputDto>,
+    requested_cursor_elapsed_ms: u64,
+) -> MobileRideReplayBoundsDto {
+    let timeline_duration_ms = timeline.map_or(0, |timeline| timeline.total_duration_ms);
+    let listening_duration_ms = listening_events
+        .iter()
+        .map(|event| event.elapsed_ms)
+        .max()
+        .unwrap_or(0);
+    let effective_duration_ms = timeline_duration_ms.max(listening_duration_ms);
+    MobileRideReplayBoundsDto {
+        effective_duration_ms,
+        cursor_elapsed_ms: requested_cursor_elapsed_ms.min(effective_duration_ms),
+    }
+}
+
 impl From<MobileRideReplayRateDto> for RideReplayRate {
     fn from(rate: MobileRideReplayRateDto) -> Self {
         match rate {
@@ -1510,6 +1547,53 @@ mod tests {
         assert_eq!(all_time.longest_ride_mm, Some(12_000_000));
         assert_eq!(all_time.peak_speed_mm_per_s, Some(19_000));
         assert_eq!(all_time.average_speed_mm_per_s, Some(12_000));
+    }
+
+    #[test]
+    fn saved_ride_replay_bounds_include_history_and_clamp_cursor() {
+        let event = |elapsed_ms| MobileRideDetailListeningEventInputDto {
+            elapsed_ms,
+            track_title: "Track".to_owned(),
+            artist: "Artist".to_owned(),
+        };
+        let timeline = mobile_build_ride_detail_timeline(vec![
+            MobileRideDetailSampleInputDto {
+                elapsed_ms: 0,
+                latitude_e7: 400_000_000,
+                longitude_e7: -105_000_000,
+                speed_mm_per_s: Some(4_000),
+                headroom_permille: None,
+                battery_percent: None,
+                segment_id: 0,
+            },
+            MobileRideDetailSampleInputDto {
+                elapsed_ms: 10_000,
+                latitude_e7: 400_001_000,
+                longitude_e7: -105_000_100,
+                speed_mm_per_s: Some(5_000),
+                headroom_permille: None,
+                battery_percent: None,
+                segment_id: 0,
+            },
+        ]);
+
+        let event_after_last_point =
+            mobile_ride_replay_bounds(Some(timeline.clone()), vec![event(14_000)], 20_000);
+        assert_eq!(event_after_last_point.effective_duration_ms, 14_000);
+        assert_eq!(event_after_last_point.cursor_elapsed_ms, 14_000);
+
+        let normal_ride =
+            mobile_ride_replay_bounds(Some(timeline.clone()), vec![event(8_000)], 7_000);
+        assert_eq!(normal_ride.effective_duration_ms, 10_000);
+        assert_eq!(normal_ride.cursor_elapsed_ms, 7_000);
+
+        let no_points_with_history = mobile_ride_replay_bounds(None, vec![event(6_000)], 9_000);
+        assert_eq!(no_points_with_history.effective_duration_ms, 6_000);
+        assert_eq!(no_points_with_history.cursor_elapsed_ms, 6_000);
+
+        let no_points_or_history = mobile_ride_replay_bounds(None, Vec::new(), 9_000);
+        assert_eq!(no_points_or_history.effective_duration_ms, 0);
+        assert_eq!(no_points_or_history.cursor_elapsed_ms, 0);
     }
 
     #[test]

@@ -369,7 +369,28 @@ class LocalGarageAndRideAnalyticsTest {
             val events = listOf(
                 MobileRideDetailListeningEventInputDto(0uL, "First Track", "Artist A"),
                 MobileRideDetailListeningEventInputDto(8_000uL, "Second Track", "Artist B"),
+                MobileRideDetailListeningEventInputDto(14_000uL, "After Ride Point", "Artist C"),
             )
+            val replayBounds = mobileRideReplayBounds(timeline, events, 20_000uL)
+            assertEquals(14_000uL, replayBounds.effectiveDurationMs)
+            assertEquals(14_000uL, replayBounds.cursorElapsedMs)
+            val normalBounds = mobileRideReplayBounds(timeline, emptyList(), 9_000uL)
+            assertEquals(12_000uL, normalBounds.effectiveDurationMs)
+            assertEquals(9_000uL, normalBounds.cursorElapsedMs)
+            val historyOnlyBounds = mobileRideReplayBounds(
+                mobileBuildRideDetailTimeline(emptyList()),
+                listOf(events.last()),
+                20_000uL,
+            )
+            assertEquals(14_000uL, historyOnlyBounds.effectiveDurationMs)
+            assertEquals(14_000uL, historyOnlyBounds.cursorElapsedMs)
+            val emptyBounds = mobileRideReplayBounds(
+                mobileBuildRideDetailTimeline(emptyList()),
+                emptyList(),
+                20_000uL,
+            )
+            assertEquals(0uL, emptyBounds.effectiveDurationMs)
+            assertEquals(0uL, emptyBounds.cursorElapsedMs)
             val geometry = buildTimelineRenderGeometry(timeline, 10f, 10f, 310f, 110f)
             assertEquals(2, geometry.speedSegments.size)
             assertEquals(2, geometry.headroomSegments.size)

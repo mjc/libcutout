@@ -480,10 +480,15 @@ public struct RideDetailSyncedTimelineView: View {
         listeningEvents: [MobileRideDetailListeningEventInputDto],
         cursorElapsedMs: UInt64
     ) -> MobileRideDetailCursorDto {
-        mobileProjectRideDetailCursor(
+        let bounds = mobileRideReplayBounds(
             timeline: timeline,
             listeningEvents: listeningEvents,
-            cursorElapsedMs: cursorElapsedMs
+            requestedCursorElapsedMs: cursorElapsedMs
+        )
+        return mobileProjectRideDetailCursor(
+            timeline: timeline,
+            listeningEvents: listeningEvents,
+            cursorElapsedMs: bounds.cursorElapsedMs
         )
     }
 
@@ -558,9 +563,10 @@ public struct RideDetailSyncedTimelineView: View {
     }
 
     private var cursor: MobileRideDetailCursorDto {
-        projectionHandle?.cursorAt(elapsedMs: cursorElapsedMs)
+        let boundedElapsedMs = replayBounds(cursorElapsedMs: cursorElapsedMs).cursorElapsedMs
+        return projectionHandle?.cursorAt(elapsedMs: boundedElapsedMs)
             ?? Self.projectCursor(
-                timeline: timeline, listeningEvents: listeningEvents, cursorElapsedMs: cursorElapsedMs)
+                timeline: timeline, listeningEvents: listeningEvents, cursorElapsedMs: boundedElapsedMs)
     }
 
     private var hasSpeedTrace: Bool {
@@ -606,10 +612,10 @@ public struct RideDetailSyncedTimelineView: View {
         .onAppear {
             ensureReplayClock()
         }
-        .onChange(of: effectiveDurationMs) { _, duration in
+        .onChange(of: effectiveDurationMs) { _, _ in
             pauseReplay(updateCursor: false)
             replayClock = nil
-            cursorElapsedMs = min(cursorElapsedMs, duration)
+            cursorElapsedMs = replayBounds(cursorElapsedMs: cursorElapsedMs).cursorElapsedMs
             ensureReplayClock()
         }
         .onChange(of: cursorElapsedMs) { _, elapsed in
@@ -619,7 +625,12 @@ public struct RideDetailSyncedTimelineView: View {
             }
             guard let replayClock else { return }
             let now = monotonicNowMs()
-            _ = replayClock.seek(elapsedMs: elapsed, nowMs: now)
+            let bounded = replayBounds(cursorElapsedMs: elapsed).cursorElapsedMs
+            if bounded != elapsed {
+                cursorElapsedMs = bounded
+                return
+            }
+            _ = replayClock.seek(elapsedMs: bounded, nowMs: now)
             replayPlaying = replayClock.pause(nowMs: now).playing
         }
         .onChange(of: scenePhase) { _, phase in
@@ -705,7 +716,7 @@ public struct RideDetailSyncedTimelineView: View {
         replayClock = MobileRideReplayClockHandle(durationMs: effectiveDurationMs)
         let now = monotonicNowMs()
         _ = replayClock?.setRate(rate: replayRate, nowMs: now)
-        _ = replayClock?.seek(elapsedMs: cursorElapsedMs, nowMs: now)
+        _ = replayClock?.seek(elapsedMs: replayBounds(cursorElapsedMs: cursorElapsedMs).cursorElapsedMs, nowMs: now)
     }
 
     private func pauseReplay(updateCursor: Bool = true) {
@@ -830,8 +841,15 @@ public struct RideDetailSyncedTimelineView: View {
     }
 
     private var effectiveDurationMs: UInt64 {
-        let maxListeningMs = listeningEvents.map(\.elapsedMs).max() ?? 0
-        return max(timeline.totalDurationMs, maxListeningMs)
+        replayBounds(cursorElapsedMs: cursorElapsedMs).effectiveDurationMs
+    }
+
+    private func replayBounds(cursorElapsedMs: UInt64) -> MobileRideReplayBoundsDto {
+        mobileRideReplayBounds(
+            timeline: timeline,
+            listeningEvents: listeningEvents,
+            requestedCursorElapsedMs: cursorElapsedMs
+        )
     }
 
     private func chartCanvas(cursor: MobileRideDetailCursorDto) -> some View {
@@ -975,10 +993,11 @@ public struct RideDetailSyncedTimelineView: View {
         let totalDuration = effectiveDurationMs
         let maxDuration = max(1.0, Double(totalDuration))
         let binding = Binding<Double>(
-            get: { min(maxDuration, Double(cursorElapsedMs)) },
+            get: { Double(replayBounds(cursorElapsedMs: cursorElapsedMs).cursorElapsedMs) },
             set: { newValue in
                 guard totalDuration > 0 else { return }
-                cursorElapsedMs = UInt64(max(0, min(Double(totalDuration), newValue)).rounded())
+                let requested = UInt64(max(0, newValue).rounded())
+                cursorElapsedMs = replayBounds(cursorElapsedMs: requested).cursorElapsedMs
             }
         )
         return Slider(value: binding, in: 0...maxDuration)

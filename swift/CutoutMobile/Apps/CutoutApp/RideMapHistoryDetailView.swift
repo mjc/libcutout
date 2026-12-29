@@ -266,12 +266,11 @@ struct RideMapHistoryDetailView: View {
         timeline: MobileRideDetailTimelineDto?,
         listeningEvents: [MobileRideDetailListeningEventInputDto]
     ) -> UInt64 {
-        let maxMs = max(
-            timeline?.totalDurationMs ?? 0,
-            listeningEvents.map(\.elapsedMs).max() ?? 0
-        )
-        guard maxMs > 0 else { return timeline?.points.first?.elapsedMs ?? 0 }
-        return min(current, maxMs)
+        mobileRideReplayBounds(
+            timeline: timeline,
+            listeningEvents: listeningEvents,
+            requestedCursorElapsedMs: current
+        ).cursorElapsedMs
     }
 
     static func routeID(for historyID: String?, cameraFitVersion: UInt64 = 0) -> String {
@@ -437,11 +436,11 @@ struct RideMapHistoryDetailView: View {
                                             for: event,
                                             originWallClockMs: timelineOriginWallClockMs
                                         )
-                                        let maxMs = max(
-                                            detailTimeline?.totalDurationMs ?? 0,
-                                            timelineListeningEvents.map(\.elapsedMs).max() ?? 0
+                                        cursorElapsedMs = Self.clampedCursorElapsedMs(
+                                            targetMs,
+                                            timeline: detailTimeline,
+                                            listeningEvents: timelineListeningEvents
                                         )
-                                        cursorElapsedMs = maxMs > 0 ? min(targetMs, maxMs) : targetMs
                                     }
                                 )
                                 .id(activeHistoryID)
@@ -481,7 +480,12 @@ struct RideMapHistoryDetailView: View {
             )
             resetTimelineProjection()
         }
-        .onChange(of: timelineListeningEvents) { _, _ in
+        .onChange(of: timelineListeningEvents) { _, events in
+            cursorElapsedMs = Self.clampedCursorElapsedMs(
+                cursorElapsedMs,
+                timeline: detailTimeline,
+                listeningEvents: events
+            )
             resetTimelineProjection()
         }
         .onChange(of: activeHistoryID) { _, _ in

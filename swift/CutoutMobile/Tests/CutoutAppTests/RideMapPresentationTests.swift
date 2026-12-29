@@ -1266,6 +1266,39 @@ final class RideMapPresentationTests: XCTestCase {
             gapCount: 0,
             gapThresholdMs: 5_000
         )
+        let listeningEvent = MobileRideDetailListeningEventInputDto(
+            elapsedMs: 75_000,
+            trackTitle: "After route",
+            artist: "Artist"
+        )
+        let historyExtendedBounds = mobileRideReplayBounds(
+            timeline: timeline,
+            listeningEvents: [listeningEvent],
+            requestedCursorElapsedMs: 90_000
+        )
+        XCTAssertEqual(historyExtendedBounds.effectiveDurationMs, 75_000)
+        XCTAssertEqual(historyExtendedBounds.cursorElapsedMs, 75_000)
+        let normalBounds = mobileRideReplayBounds(
+            timeline: timeline,
+            listeningEvents: [],
+            requestedCursorElapsedMs: 25_000
+        )
+        XCTAssertEqual(normalBounds.effectiveDurationMs, 60_000)
+        XCTAssertEqual(normalBounds.cursorElapsedMs, 25_000)
+        let historyOnlyBounds = mobileRideReplayBounds(
+            timeline: nil,
+            listeningEvents: [listeningEvent],
+            requestedCursorElapsedMs: 90_000
+        )
+        XCTAssertEqual(historyOnlyBounds.effectiveDurationMs, 75_000)
+        XCTAssertEqual(historyOnlyBounds.cursorElapsedMs, 75_000)
+        let emptyBounds = mobileRideReplayBounds(
+            timeline: nil,
+            listeningEvents: [],
+            requestedCursorElapsedMs: 90_000
+        )
+        XCTAssertEqual(emptyBounds.effectiveDurationMs, 0)
+        XCTAssertEqual(emptyBounds.cursorElapsedMs, 0)
         XCTAssertEqual(
             RideMapHistoryDetailView.clampedCursorElapsedMs(
                 25_000,
