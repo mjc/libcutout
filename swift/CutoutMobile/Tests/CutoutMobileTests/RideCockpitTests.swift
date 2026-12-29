@@ -568,6 +568,7 @@ final class RideCockpitTests: XCTestCase {
         let reported = RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: bothFresh, now: now)
         XCTAssertEqual(reported?.percent, 81)
         XCTAssertEqual(reported?.isEstimated, false)
+        XCTAssertEqual(reported?.observedAtMs, 9_900)
 
         let staleReportedFreshEstimate = TelemetrySnapshot(
             at: now,
@@ -582,6 +583,32 @@ final class RideCockpitTests: XCTestCase {
         )
         XCTAssertEqual(estimated?.percent, 74)
         XCTAssertEqual(estimated?.isEstimated, true)
+        XCTAssertEqual(estimated?.observedAtMs, 9_900)
+    }
+
+    func testHorizonBatterySelectionPreservesReportedZeroAndRejectsInvalidPercent() {
+        let now = MonotonicMilliseconds(10_000)
+        let zeroAndEstimate = TelemetrySnapshot(
+            at: now,
+            batteryLevelReported: BatteryLevel(value: 0),
+            batteryLevelReportedObservedAt: MonotonicMilliseconds(9_950),
+            batteryLevelEstimated: BatteryLevel(value: 74),
+            batteryLevelEstimatedObservedAt: MonotonicMilliseconds(9_900)
+        )
+        let zero = RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: zeroAndEstimate, now: now)
+        XCTAssertEqual(zero?.percent, 0)
+        XCTAssertEqual(zero?.isEstimated, false)
+        XCTAssertEqual(zero?.observedAtMs, 9_950)
+
+        let invalidReported = TelemetrySnapshot(
+            at: now,
+            batteryLevelReported: BatteryLevel(value: 101),
+            batteryLevelReportedObservedAt: MonotonicMilliseconds(9_950)
+        )
+        XCTAssertNil(
+            RideCockpitTelemetryFormatter.horizonBatteryReading(telemetry: invalidReported, now: now),
+            "Invalid percentages are rejected by Rust rather than clamped into a valid reading"
+        )
     }
 
     func testHorizonBatteryReadingRejectsStaleFutureAndUnavailableSources() {

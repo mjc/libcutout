@@ -115,10 +115,11 @@ extension WatchSnapshot {
             speed = scale > 0 ? Double(displaySpeed.scaled) / scale : 0
             speedText = displaySpeed.text
         }
-        if let reported = t.batteryLevelReported, include(t.batteryLevelReportedObservedAt) {
-            battery = Int(reported.value)
-        } else if let estimated = t.batteryLevelEstimated, include(t.batteryLevelEstimatedObservedAt) {
-            battery = Int(estimated.value)
+        if let selectedBattery = RideCockpitTelemetryFormatter.horizonBatteryReading(
+            telemetry: t,
+            now: now
+        ), include(MonotonicMilliseconds(selectedBattery.observedAtMs)) {
+            battery = Int(selectedBattery.percent)
         }
         if include(t.voltageObservedAt) {
             voltage = t.voltage.map { RideUnits.voltageText(millivolts: $0.value) + " V" }

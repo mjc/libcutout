@@ -1523,7 +1523,7 @@ final class CutoutAppModel {
         let observedAt = snapshotAt.rawValue
         if !activeCore.usesRustSessionCockpitTracking, demoDriver == nil {
             cockpitFallbackTracker().observeValues(
-                values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry),
+                values: RideCockpitTelemetryFormatter.trackerValues(from: telemetry, now: now),
                 observedAtMs: observedAt
             )
         }
@@ -1532,11 +1532,6 @@ final class CutoutAppModel {
             telemetry: telemetry,
             now: now
         )
-        let batteryObservedAt = batteryReading.flatMap { reading in
-            reading.isEstimated
-                ? telemetry.batteryLevelEstimatedObservedAt
-                : telemetry.batteryLevelReportedObservedAt
-        }
         let session = device.deviceSessionSnapshot
         _ = rideEfficiencyTracker.observeHorizon(
             input: horizonPowerFlowInput(telemetry: telemetry, now: now),
@@ -1547,9 +1542,9 @@ final class CutoutAppModel {
                 vescApplication: session?.identity?.protocol == .vesc ? session?.identity?.vescApplication : nil
             ),
             chargeMode: telemetry.chargeMode?.mobileValue,
-            batteryPercent: batteryReading.map { UInt8(clamping: $0.percent) },
+            batteryPercent: batteryReading?.percent,
             packCapacityWh: telemetry.packCapacityWh,
-            batteryObservedAtMs: batteryObservedAt?.rawValue
+            batteryObservedAtMs: batteryReading?.observedAtMs
         )
         if !isDemoActive { maybePersistGarageSnapshot(from: displayState) }
     }
@@ -1692,7 +1687,7 @@ final class CutoutAppModel {
             connected: true,
             wallNowMs: wallNow,
             monotonicNowMs: monotonicNow,
-            batteryPercent: battery.map { UInt8(clamping: $0.percent) },
+            batteryPercent: battery?.percent,
             voltageMv: voltage,
             odometerMm: telemetry.distance?.value,
             batteryFresh: battery != nil,
@@ -1701,7 +1696,8 @@ final class CutoutAppModel {
                     observedAt: telemetry.voltageObservedAt ?? snapshotAt,
                     now: MonotonicMilliseconds(monotonicNow)),
             telemetryObservedAtMs: snapshotAt?.rawValue,
-            voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue
+            voltageObservedAtMs: telemetry.voltageObservedAt?.rawValue,
+            batteryObservedAtMs: battery?.observedAtMs
         )
         guard core.rideSessionStateHandle.admitGarageObservation(observation: observation) else { return }
         let priorTask = garageTask
@@ -3245,7 +3241,7 @@ final class CutoutAppModel {
                 let freshBattery = RideCockpitTelemetryFormatter.horizonBatteryReading(
                     telemetry: telemetry,
                     now: sampleNow
-                )?.percent
+                ).map { Int($0.percent) }
                 operatingProjection = resolveHorizonOperatingProjection(
                     vehicleKind: vehicleKind,
                     telemetry: telemetry,

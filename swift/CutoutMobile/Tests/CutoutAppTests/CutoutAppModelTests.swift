@@ -5235,7 +5235,9 @@ extension CutoutAppModelTests {
                     operatingState: .riding,
                     voltage: Voltage(value: 126_000),
                     batteryLevelReported: BatteryLevel(value: 82),
-                    batteryLevelReportedObservedAt: MonotonicMilliseconds(2_000)
+                    batteryLevelReportedObservedAt: MonotonicMilliseconds(2_500),
+                    batteryLevelEstimated: BatteryLevel(value: 82),
+                    batteryLevelEstimatedObservedAt: MonotonicMilliseconds(1_900)
                 ),
                 lastUpdate: MonotonicMilliseconds(2_000)
             )
@@ -5248,6 +5250,7 @@ extension CutoutAppModelTests {
         )
         let initialObservedAtMs = try XCTUnwrap(persistedInitial.batteryObservedAtMs)
         XCTAssertEqual(persistedInitial.lastBatteryPercent, 82)
+        XCTAssertEqual(initialObservedAtMs, 1_900, "Garage persists the selected battery source clock")
         XCTAssertEqual(persistedInitial.lastVoltageMv, 126_000)
 
         // A battery-only update while voltage is still fresh must retain voltage rather than wiping it to nil.
