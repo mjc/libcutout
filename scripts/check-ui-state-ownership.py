@@ -79,6 +79,10 @@ NATIVE_STORAGE_STATE_RE = re.compile(
 SPLIT_STORAGE_READ_RE = re.compile(
     r"\.\s*(rideDisplayPreferences|horizonScenePreferences|selectedDevice)\s*\("
 )
+DIRECT_DATABASE_RE = re.compile(
+    r"\b(import\s+(?:SQLite3|android\.database\.sqlite|androidx\.(?:sqlite|room))\b"
+    r"|(?:sqlite3_\w+|rawQuery|execSQL|openOrCreateDatabase)(?=\s*\())"
+)
 DIRECT_GARAGE_RE = re.compile(
     r"\b(garageSnapshotRecorder|admitGarageObservation|admitGarageDisconnect|MobileGarageSnapshotRecorder)\s*\("
 )
@@ -281,7 +285,7 @@ def check_storage_boundary(path: str, text: str, platform: str) -> list[Violatio
             rule=f"{platform}-storage-owner", path=path, line=line_number(text, match.start()),
             message=f"Use the shared Rust storage projection instead of {match.group(1)}",
         )
-        for pattern in (NATIVE_STORAGE_STATE_RE, SPLIT_STORAGE_READ_RE)
+        for pattern in (NATIVE_STORAGE_STATE_RE, SPLIT_STORAGE_READ_RE, DIRECT_DATABASE_RE)
         for match in pattern.finditer(text)
     ]
 
@@ -370,10 +374,8 @@ def check_ios_live_activity_retry_override(root: Path) -> list[Violation]:
 
 def check_android_duplicate_connect_state(root: Path) -> list[Violation]:
     violations: list[Violation] = []
-    base = root / "android/src/main/java"
-    if not base.is_dir():
-        return violations
-    for path in sorted(base.rglob("*.kt")):
+    sources = (root / "android/src/main", root / "android/wear/src/main")
+    for path in sorted(file for source in sources for file in source.rglob("*.kt")):
         rel_path = path.relative_to(root).as_posix()
         cleaned = strip_comments(path.read_text(encoding="utf-8"))
         violations.extend(check_garage_boundary(rel_path, cleaned, "android"))
@@ -742,6 +744,15 @@ final class CutoutAppModel {
             "database.selectedDevice()",
         ):
             cases.append((f"{platform} {snippet}", f"{platform}-storage-owner", {file: snippet}))
+
+    for platform, file, snippet in (
+        ("ios", "swift/CutoutMobile/Sources/CutoutMobile/Store.swift", "import SQLite3"),
+        ("ios", "swift/CutoutMobile/Apps/CutoutApp/Store.swift", "sqlite3_open(path, &db)"),
+        ("android", "android/src/main/java/lol/cutout/Store.kt", "import android.database.sqlite.SQLiteDatabase"),
+        ("android", "android/src/main/kotlin/lol/cutout/Store.kt", "import androidx.room.Room"),
+        ("android", "android/wear/src/main/java/lol/cutout/Store.kt", "db.rawQuery(sql, args)"),
+    ):
+        cases.append((snippet, f"{platform}-storage-owner", {file: snippet}))
 
     for screen in ("PackPanel", "SettingsPanel"):
         cases.append((screen, "android-pack-clock", {
