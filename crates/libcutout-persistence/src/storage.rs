@@ -1118,6 +1118,26 @@ pub struct VoltageSagModelRecord {
     pub last_learned_wall_clock_milliseconds: u64,
 }
 
+/// Validated outcome of inspecting a legacy voltage-sag record before `SQLite` reconciliation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VoltageSagLegacyImport {
+    /// The legacy entry was malformed or failed validation and must not modify `SQLite`.
+    Invalid,
+    /// An empty legacy entry representing a pending deletion tombstone.
+    Tombstone,
+    /// A validated legacy model record with its learning wall-clock timestamp.
+    Record(VoltageSagModelRecord),
+}
+
+/// Outcome of atomically reconciling an optional legacy voltage-sag entry against `SQLite`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VoltageSagReconcileResult {
+    /// Active surviving model in `SQLite` after timestamp and tombstone precedence are applied.
+    pub active_model: Option<VoltageSagModelRecord>,
+    /// Whether the caller should delete the legacy entry now that `SQLite` owns the state.
+    pub clear_legacy: bool,
+}
+
 /// Persisted phone-generated alarm preferences for one stable device identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhoneAlarmPreferencesRecord {
@@ -4707,12 +4727,34 @@ impl RideDatabase {
         })
     }
 
-    /// Removes a learned voltage-sag model.
+    /// Removes a learned voltage-sag model and records a durable deletion tombstone.
     ///
     /// # Errors
     ///
     /// Returns [`StorageError`] when the identity is empty or the worker cannot commit the deletion.
     pub fn remove_voltage_sag_model(&self, device_identity: &str) -> Result<(), StorageError> {
+        self.remove_voltage_sag_model_inner(device_identity, None)
+    }
+
+    /// Removes a learned voltage-sag model and records a durable deletion tombstone at least as
+    /// new as `deleted_at_milliseconds`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the identity is empty or the worker cannot commit the deletion.
+    pub fn remove_voltage_sag_model_at(
+        &self,
+        device_identity: &str,
+        deleted_at_milliseconds: u64,
+    ) -> Result<(), StorageError> {
+        self.remove_voltage_sag_model_inner(device_identity, Some(deleted_at_milliseconds))
+    }
+
+    fn remove_voltage_sag_model_inner(
+        &self,
+        device_identity: &str,
+        deleted_at_milliseconds: Option<u64>,
+    ) -> Result<(), StorageError> {
         if device_identity.trim().is_empty() {
             return Err(StorageError::InvalidStoredValue {
                 field: "device identity",
@@ -4721,6 +4763,36 @@ impl RideDatabase {
         }
         self.request(move |reply| Command::RemoveVoltageSagModel {
             device_identity: device_identity.to_owned(),
+            deleted_at_milliseconds,
+            reply,
+        })
+    }
+
+    /// Reconciles an optional legacy voltage-sag record or tombstone against `SQLite` atomically.
+    ///
+    /// Newer `SQLite` rows and equal-or-newer deletion tombstones always win over older legacy
+    /// entries. On error, no partial change is committed so the caller may retry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when the identity is empty or the worker cannot commit the
+    /// reconciliation.
+    pub fn reconcile_voltage_sag_model(
+        &self,
+        device_identity: &str,
+        legacy: Option<VoltageSagLegacyImport>,
+        now_milliseconds: u64,
+    ) -> Result<VoltageSagReconcileResult, StorageError> {
+        if device_identity.trim().is_empty() {
+            return Err(StorageError::InvalidStoredValue {
+                field: "device identity",
+                value: "empty".to_owned(),
+            });
+        }
+        self.request(move |reply| Command::ReconcileVoltageSagModel {
+            device_identity: device_identity.to_owned(),
+            legacy,
+            now_milliseconds,
             reply,
         })
     }
@@ -6710,7 +6782,14 @@ enum Command {
     },
     RemoveVoltageSagModel {
         device_identity: String,
+        deleted_at_milliseconds: Option<u64>,
         reply: Reply<()>,
+    },
+    ReconcileVoltageSagModel {
+        device_identity: String,
+        legacy: Option<VoltageSagLegacyImport>,
+        now_milliseconds: u64,
+        reply: Reply<VoltageSagReconcileResult>,
     },
     SaveRideSessionMarker {
         marker: Vec<u8>,
@@ -10419,21 +10498,70 @@ fn device_name(
         .map_err(StorageError::from)
 }
 
+fn ensure_voltage_sag_tombstones_schema(connection: &Connection) -> Result<(), StorageError> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS voltage_sag_tombstones (
+            device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
+            deleted_at_ms INTEGER NOT NULL CHECK (deleted_at_ms >= 0)
+        );",
+    )?;
+    Ok(())
+}
+
+fn voltage_sag_model_raw_timestamp(
+    connection: &Connection,
+    device_identity: &str,
+) -> Result<Option<u64>, StorageError> {
+    connection
+        .query_row(
+            "SELECT last_learned_wall_clock_ms FROM voltage_sag_models WHERE device_identity = ?1",
+            params![device_identity],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(StorageError::from)
+}
+
+fn voltage_sag_tombstone_timestamp(
+    connection: &Connection,
+    device_identity: &str,
+) -> Result<Option<u64>, StorageError> {
+    connection
+        .query_row(
+            "SELECT deleted_at_ms FROM voltage_sag_tombstones WHERE device_identity = ?1",
+            params![device_identity],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(StorageError::from)
+}
+
 fn save_voltage_sag_model(
     connection: &Connection,
     device_identity: &str,
     model: VoltageSagModelRecord,
 ) -> Result<(), StorageError> {
-    connection.execute(
+    ensure_voltage_sag_tombstones_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    let tombstone_ts = voltage_sag_tombstone_timestamp(&transaction, device_identity)?;
+    if tombstone_ts
+        .is_some_and(|deleted_at_ms| model.last_learned_wall_clock_milliseconds <= deleted_at_ms)
+    {
+        transaction.commit()?;
+        return Ok(());
+    }
+    let rows_written = transaction.execute(
         "INSERT INTO voltage_sag_models
             (device_identity, schema_version, effective_resistance_milliohms, observations,
              hardware_verified, last_learned_wall_clock_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(device_identity) DO UPDATE SET schema_version = excluded.schema_version,
+         ON CONFLICT(device_identity) DO UPDATE SET
+             schema_version = excluded.schema_version,
              effective_resistance_milliohms = excluded.effective_resistance_milliohms,
              observations = excluded.observations,
              hardware_verified = excluded.hardware_verified,
-             last_learned_wall_clock_ms = excluded.last_learned_wall_clock_ms",
+             last_learned_wall_clock_ms = excluded.last_learned_wall_clock_ms
+         WHERE excluded.last_learned_wall_clock_ms >= voltage_sag_models.last_learned_wall_clock_ms",
         params![
             device_identity,
             model.schema_version,
@@ -10443,6 +10571,13 @@ fn save_voltage_sag_model(
             model.last_learned_wall_clock_milliseconds,
         ],
     )?;
+    if rows_written > 0 {
+        transaction.execute(
+            "DELETE FROM voltage_sag_tombstones WHERE device_identity = ?1",
+            params![device_identity],
+        )?;
+    }
+    transaction.commit()?;
     Ok(())
 }
 
@@ -10450,11 +10585,22 @@ fn voltage_sag_model(
     connection: &Connection,
     device_identity: &str,
 ) -> Result<Option<VoltageSagModelRecord>, StorageError> {
+    ensure_voltage_sag_tombstones_schema(connection)?;
+    voltage_sag_model_in_tx(connection, device_identity)
+}
+
+fn voltage_sag_model_in_tx(
+    connection: &Connection,
+    device_identity: &str,
+) -> Result<Option<VoltageSagModelRecord>, StorageError> {
     connection
         .query_row(
-            "SELECT schema_version, effective_resistance_milliohms, observations,
-                    hardware_verified, last_learned_wall_clock_ms
-             FROM voltage_sag_models WHERE device_identity = ?1",
+            "SELECT m.schema_version, m.effective_resistance_milliohms, m.observations,
+                    m.hardware_verified, m.last_learned_wall_clock_ms
+             FROM voltage_sag_models m
+             LEFT JOIN voltage_sag_tombstones t ON t.device_identity = m.device_identity
+             WHERE m.device_identity = ?1
+               AND (t.deleted_at_ms IS NULL OR m.last_learned_wall_clock_ms > t.deleted_at_ms)",
             params![device_identity],
             |row| {
                 Ok(VoltageSagModelRecord {
@@ -10473,12 +10619,113 @@ fn voltage_sag_model(
 fn remove_voltage_sag_model(
     connection: &Connection,
     device_identity: &str,
+    deleted_at_milliseconds: Option<u64>,
 ) -> Result<(), StorageError> {
-    connection.execute(
+    ensure_voltage_sag_tombstones_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    remove_voltage_sag_model_in_tx(&transaction, device_identity, deleted_at_milliseconds)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn remove_voltage_sag_model_in_tx(
+    transaction: &Connection,
+    device_identity: &str,
+    deleted_at_milliseconds: Option<u64>,
+) -> Result<(), StorageError> {
+    let existing_model_ts = voltage_sag_model_raw_timestamp(transaction, device_identity)?;
+    let existing_tombstone_ts = voltage_sag_tombstone_timestamp(transaction, device_identity)?;
+    let effective_deleted_at_ms = deleted_at_milliseconds
+        .into_iter()
+        .chain(existing_model_ts)
+        .chain(existing_tombstone_ts)
+        .max()
+        .unwrap_or(0);
+    transaction.execute(
         "DELETE FROM voltage_sag_models WHERE device_identity = ?1",
         params![device_identity],
     )?;
+    transaction.execute(
+        "INSERT INTO voltage_sag_tombstones (device_identity, deleted_at_ms)
+         VALUES (?1, ?2)
+         ON CONFLICT(device_identity) DO UPDATE SET
+             deleted_at_ms = MAX(voltage_sag_tombstones.deleted_at_ms, excluded.deleted_at_ms)",
+        params![device_identity, effective_deleted_at_ms],
+    )?;
     Ok(())
+}
+
+fn reconcile_voltage_sag_model(
+    connection: &Connection,
+    device_identity: &str,
+    legacy: Option<VoltageSagLegacyImport>,
+    now_milliseconds: u64,
+) -> Result<VoltageSagReconcileResult, StorageError> {
+    ensure_voltage_sag_tombstones_schema(connection)?;
+    let transaction = connection.unchecked_transaction()?;
+    let (active_model, clear_legacy) = match legacy {
+        None => (
+            voltage_sag_model_in_tx(&transaction, device_identity)?,
+            false,
+        ),
+        Some(VoltageSagLegacyImport::Invalid) => (
+            voltage_sag_model_in_tx(&transaction, device_identity)?,
+            true,
+        ),
+        Some(VoltageSagLegacyImport::Tombstone) => {
+            remove_voltage_sag_model_in_tx(&transaction, device_identity, Some(now_milliseconds))?;
+            (None, true)
+        }
+        Some(VoltageSagLegacyImport::Record(record)) => {
+            let tombstone_ts = voltage_sag_tombstone_timestamp(&transaction, device_identity)?;
+            let existing = voltage_sag_model_in_tx(&transaction, device_identity)?;
+            if tombstone_ts.is_some_and(|deleted_at_ms| {
+                record.last_learned_wall_clock_milliseconds <= deleted_at_ms
+            }) {
+                (None, true)
+            } else if existing.is_some_and(|current| {
+                record.last_learned_wall_clock_milliseconds
+                    <= current.last_learned_wall_clock_milliseconds
+            }) {
+                (existing, true)
+            } else {
+                transaction.execute(
+                    "INSERT INTO voltage_sag_models
+                        (device_identity, schema_version, effective_resistance_milliohms,
+                         observations, hardware_verified, last_learned_wall_clock_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(device_identity) DO UPDATE SET
+                         schema_version = excluded.schema_version,
+                         effective_resistance_milliohms = excluded.effective_resistance_milliohms,
+                         observations = excluded.observations,
+                         hardware_verified = excluded.hardware_verified,
+                         last_learned_wall_clock_ms = excluded.last_learned_wall_clock_ms
+                     WHERE excluded.last_learned_wall_clock_ms > voltage_sag_models.last_learned_wall_clock_ms",
+                    params![
+                        device_identity,
+                        record.schema_version,
+                        record.effective_resistance_milliohms,
+                        record.observations,
+                        record.hardware_verified,
+                        record.last_learned_wall_clock_milliseconds,
+                    ],
+                )?;
+                transaction.execute(
+                    "DELETE FROM voltage_sag_tombstones WHERE device_identity = ?1",
+                    params![device_identity],
+                )?;
+                (
+                    voltage_sag_model_in_tx(&transaction, device_identity)?,
+                    true,
+                )
+            }
+        }
+    };
+    transaction.commit()?;
+    Ok(VoltageSagReconcileResult {
+        active_model,
+        clear_legacy,
+    })
 }
 
 fn save_ride_session_marker(connection: &Connection, marker: &[u8]) -> Result<(), StorageError> {
@@ -13653,6 +13900,344 @@ mod battery_estimator_tests;
 
 #[cfg(test)]
 mod stationary_motion_tests;
+
+#[cfg(test)]
+mod voltage_sag_precedence_tests {
+    use super::{
+        VoltageSagLegacyImport, VoltageSagModelRecord, VoltageSagReconcileResult,
+        ensure_voltage_sag_tombstones_schema, reconcile_voltage_sag_model,
+        remove_voltage_sag_model, save_voltage_sag_model, voltage_sag_model,
+        voltage_sag_tombstone_timestamp,
+    };
+    use rusqlite::{Connection, params};
+
+    fn create_voltage_sag_table(connection: &Connection) {
+        connection
+            .execute_batch(
+                "CREATE TABLE voltage_sag_models (
+                    device_identity TEXT PRIMARY KEY NOT NULL CHECK (length(device_identity) BETWEEN 1 AND 512),
+                    schema_version INTEGER NOT NULL CHECK (schema_version = 1),
+                    effective_resistance_milliohms INTEGER NOT NULL CHECK (effective_resistance_milliohms <= 10000),
+                    observations INTEGER NOT NULL CHECK (observations <= 65535),
+                    hardware_verified INTEGER NOT NULL CHECK (hardware_verified IN (0, 1)),
+                    last_learned_wall_clock_ms INTEGER NOT NULL CHECK (last_learned_wall_clock_ms >= 0)
+                );",
+            )
+            .unwrap();
+    }
+
+    fn record(
+        resistance: u32,
+        observations: u16,
+        verified: bool,
+        ts: u64,
+    ) -> VoltageSagModelRecord {
+        VoltageSagModelRecord {
+            schema_version: 1,
+            effective_resistance_milliohms: resistance,
+            observations,
+            hardware_verified: verified,
+            last_learned_wall_clock_milliseconds: ts,
+        }
+    }
+
+    #[test]
+    fn save_preserves_newer_model_and_updates_equal_or_newer_timestamp() {
+        let connection = Connection::open_in_memory().unwrap();
+        create_voltage_sag_table(&connection);
+
+        let newer = record(150, 10, true, 2_000);
+        let older = record(110, 4, false, 1_000);
+        let tied = record(155, 11, true, 2_000);
+        let newest = record(160, 12, true, 3_000);
+
+        save_voltage_sag_model(&connection, "wheel-a", newer).unwrap();
+        save_voltage_sag_model(&connection, "wheel-a", older).unwrap();
+        assert_eq!(
+            voltage_sag_model(&connection, "wheel-a").unwrap(),
+            Some(newer)
+        );
+
+        save_voltage_sag_model(&connection, "wheel-a", tied).unwrap();
+        assert_eq!(
+            voltage_sag_model(&connection, "wheel-a").unwrap(),
+            Some(tied)
+        );
+
+        save_voltage_sag_model(&connection, "wheel-a", newest).unwrap();
+        assert_eq!(
+            voltage_sag_model(&connection, "wheel-a").unwrap(),
+            Some(newest)
+        );
+    }
+
+    #[test]
+    fn reconcile_keeps_newer_or_tied_db_row_and_migrates_strictly_newer_legacy_record() {
+        let connection = Connection::open_in_memory().unwrap();
+        create_voltage_sag_table(&connection);
+
+        let db_row = record(140, 8, true, 2_000);
+        save_voltage_sag_model(&connection, "wheel-a", db_row).unwrap();
+
+        assert_eq!(
+            reconcile_voltage_sag_model(&connection, "wheel-a", None, 2_500).unwrap(),
+            VoltageSagReconcileResult {
+                active_model: Some(db_row),
+                clear_legacy: false,
+            }
+        );
+
+        let older_legacy = record(100, 3, false, 1_000);
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Record(older_legacy)),
+                2_500,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: Some(db_row),
+                clear_legacy: true,
+            }
+        );
+
+        let tied_legacy = record(199, 20, false, 2_000);
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Record(tied_legacy)),
+                2_500,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: Some(db_row),
+                clear_legacy: true,
+            }
+        );
+
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Invalid),
+                2_500,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: Some(db_row),
+                clear_legacy: true,
+            }
+        );
+
+        let newer_legacy = record(175, 14, true, 3_000);
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Record(newer_legacy)),
+                3_500,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: Some(newer_legacy),
+                clear_legacy: true,
+            }
+        );
+        assert_eq!(
+            voltage_sag_model(&connection, "wheel-a").unwrap(),
+            Some(newer_legacy)
+        );
+    }
+
+    #[test]
+    fn deletion_tombstones_block_older_or_tied_records_and_allow_newer_ones() {
+        let connection = Connection::open_in_memory().unwrap();
+        create_voltage_sag_table(&connection);
+
+        let initial = record(140, 8, true, 5_000);
+        save_voltage_sag_model(&connection, "wheel-a", initial).unwrap();
+
+        // Even if the caller's wall clock rolled back behind the model timestamp, the tombstone
+        // retains at least the deleted model's timestamp so it cannot reappear.
+        remove_voltage_sag_model(&connection, "wheel-a", Some(1_000)).unwrap();
+        assert_eq!(voltage_sag_model(&connection, "wheel-a").unwrap(), None);
+        assert_eq!(
+            voltage_sag_tombstone_timestamp(&connection, "wheel-a").unwrap(),
+            Some(5_000)
+        );
+
+        save_voltage_sag_model(&connection, "wheel-a", record(120, 5, false, 4_999)).unwrap();
+        save_voltage_sag_model(&connection, "wheel-a", record(120, 5, false, 5_000)).unwrap();
+        assert_eq!(voltage_sag_model(&connection, "wheel-a").unwrap(), None);
+
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Record(record(130, 6, true, 5_000))),
+                6_000,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: None,
+                clear_legacy: true,
+            }
+        );
+        assert_eq!(
+            voltage_sag_tombstone_timestamp(&connection, "wheel-a").unwrap(),
+            Some(5_000)
+        );
+
+        let newer = record(165, 9, true, 5_001);
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Record(newer)),
+                6_000,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: Some(newer),
+                clear_legacy: true,
+            }
+        );
+        assert_eq!(
+            voltage_sag_tombstone_timestamp(&connection, "wheel-a").unwrap(),
+            None
+        );
+
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Tombstone),
+                7_000,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: None,
+                clear_legacy: true,
+            }
+        );
+        assert_eq!(
+            voltage_sag_tombstone_timestamp(&connection, "wheel-a").unwrap(),
+            Some(7_000)
+        );
+        save_voltage_sag_model(&connection, "wheel-a", record(180, 10, true, 6_999)).unwrap();
+        assert_eq!(voltage_sag_model(&connection, "wheel-a").unwrap(), None);
+
+        let post_tombstone = record(185, 11, true, 7_001);
+        save_voltage_sag_model(&connection, "wheel-a", post_tombstone).unwrap();
+        assert_eq!(
+            voltage_sag_model(&connection, "wheel-a").unwrap(),
+            Some(post_tombstone)
+        );
+        assert_eq!(
+            voltage_sag_tombstone_timestamp(&connection, "wheel-a").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn reconcile_handles_stale_model_beside_newer_tombstone_and_retries_after_failure() {
+        let connection = Connection::open_in_memory().unwrap();
+        create_voltage_sag_table(&connection);
+        ensure_voltage_sag_tombstones_schema(&connection).unwrap();
+
+        // Simulate a partially inconsistent row beside a newer tombstone.
+        connection
+            .execute(
+                "INSERT INTO voltage_sag_models VALUES ('wheel-a', 1, 100, 4, 0, 1000)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO voltage_sag_tombstones VALUES ('wheel-a', 2000)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(voltage_sag_model(&connection, "wheel-a").unwrap(), None);
+
+        // Failing constraint write must roll back and leave the tombstone untouched.
+        assert!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Record(record(
+                    99_999, 5, true, 3_000
+                ))),
+                3_500,
+            )
+            .is_err()
+        );
+        assert_eq!(
+            voltage_sag_tombstone_timestamp(&connection, "wheel-a").unwrap(),
+            Some(2_000)
+        );
+
+        // Retrying with a valid newer record succeeds and clears the tombstone.
+        let recovered = record(145, 7, true, 3_000);
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-a",
+                Some(VoltageSagLegacyImport::Record(recovered)),
+                3_500,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: Some(recovered),
+                clear_legacy: true,
+            }
+        );
+        assert_eq!(
+            voltage_sag_tombstone_timestamp(&connection, "wheel-a").unwrap(),
+            None
+        );
+
+        // Interrupted migration caused by a missing table returns an error without mutating
+        // tombstones; once the table is restored, retrying succeeds cleanly.
+        connection
+            .execute("DROP TABLE voltage_sag_models", [])
+            .unwrap();
+        let pending = record(155, 9, true, 4_000);
+        assert!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-b",
+                Some(VoltageSagLegacyImport::Record(pending)),
+                4_500,
+            )
+            .is_err()
+        );
+        create_voltage_sag_table(&connection);
+        assert_eq!(
+            reconcile_voltage_sag_model(
+                &connection,
+                "wheel-b",
+                Some(VoltageSagLegacyImport::Record(pending)),
+                4_500,
+            )
+            .unwrap(),
+            VoltageSagReconcileResult {
+                active_model: Some(pending),
+                clear_legacy: true,
+            }
+        );
+        let persisted_ts: u64 = connection
+            .query_row(
+                "SELECT last_learned_wall_clock_ms FROM voltage_sag_models WHERE device_identity = ?1",
+                params!["wheel-b"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(persisted_ts, 4_000);
+    }
+}
 
 #[cfg(test)]
 mod elapsed_time_persistence_tests {

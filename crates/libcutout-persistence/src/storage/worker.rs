@@ -14,13 +14,13 @@ use super::{
     music_history, music_history_policy, music_history_state, music_history_with_state,
     newest_recoverable_ride, pevcap_import_receipt, phone_alarm_preferences,
     project_history_context, project_route_points, rebuild_spatial_indexes,
-    record_bms_voltage_samples, record_music_event, remember_last_connected_device,
-    remember_selected_device, remove_voltage_sag_model, ride_session_marker, route_points,
-    save_device_name, save_music_event, save_music_history_policy, save_phone_alarm_preferences,
-    save_ride_session_marker, save_selected_device, save_voltage_sag_model, selected_device,
-    settle_inactive_live_ride, settle_recovered_ride, sqlite_capabilities,
-    trail_segments_in_bounds, transition_ride_with_telemetry,
-    update_ride_map_metadata_with_moving_time, voltage_sag_model,
+    reconcile_voltage_sag_model, record_bms_voltage_samples, record_music_event,
+    remember_last_connected_device, remember_selected_device, remove_voltage_sag_model,
+    ride_session_marker, route_points, save_device_name, save_music_event,
+    save_music_history_policy, save_phone_alarm_preferences, save_ride_session_marker,
+    save_selected_device, save_voltage_sag_model, selected_device, settle_inactive_live_ride,
+    settle_recovered_ride, sqlite_capabilities, trail_segments_in_bounds,
+    transition_ride_with_telemetry, update_ride_map_metadata_with_moving_time, voltage_sag_model,
 };
 use rusqlite::Connection;
 use std::ops::ControlFlow;
@@ -979,9 +979,27 @@ impl DatabaseWorker<'_> {
             }
             Command::RemoveVoltageSagModel {
                 device_identity,
+                deleted_at_milliseconds,
                 reply,
             } => {
-                let _ = reply.send(remove_voltage_sag_model(connection, &device_identity));
+                let _ = reply.send(remove_voltage_sag_model(
+                    connection,
+                    &device_identity,
+                    deleted_at_milliseconds,
+                ));
+            }
+            Command::ReconcileVoltageSagModel {
+                device_identity,
+                legacy,
+                now_milliseconds,
+                reply,
+            } => {
+                let _ = reply.send(reconcile_voltage_sag_model(
+                    connection,
+                    &device_identity,
+                    legacy,
+                    now_milliseconds,
+                ));
             }
             Command::SaveRideSessionMarker { marker, reply } => {
                 let _ = reply.send(save_ride_session_marker(connection, &marker));

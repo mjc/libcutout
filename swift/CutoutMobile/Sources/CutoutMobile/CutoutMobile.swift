@@ -4637,17 +4637,24 @@ extension ElectricUnicycleModel {
 }
 
 protocol VoltageSagModelDatabase {
-    func voltageSagModel(deviceIdentity: String) throws -> MobileVoltageSagModelDto?
-    func saveVoltageSagModel(
+    func reconcileVoltageSagModel(
+        deviceIdentity: String, legacyBytes: Data?, nowMilliseconds: UInt64
+    ) throws -> MobileVoltageSagReconcileResultDto
+    func saveValidatedVoltageSagModel(
         deviceIdentity: String, model: MobileVoltageSagModelDto, learnedAtMilliseconds: UInt64
+    ) throws -> Bool
+    func removeVoltageSagModelAt(
+        deviceIdentity: String, deletedAtMilliseconds: UInt64
     ) throws
-    func removeVoltageSagModel(deviceIdentity: String) throws
 }
 
 extension RideDatabaseHandle: VoltageSagModelDatabase {}
 
-/// Persists per-device learned voltage-sag models in the Rust database with legacy `UserDefaults`
-/// migration and tombstone cleanup.
+/// Persists per-device learned voltage-sag models in the Rust database.
+///
+/// Never writes fallback models or deletion tombstones to `UserDefaults` and never reads
+/// `UserDefaults` ahead of `SQLite`; any pre-upgrade legacy `UserDefaults` value is passed to Rust
+/// for atomic timestamp and tombstone reconciliation.
 struct VoltageSagModelStore {
     private static let logger = Logger(subsystem: "io.cutout.mobile", category: "voltage-sag")
     private static let keyPrefix = "io.cutout.voltage-sag.v1."
@@ -4664,126 +4671,90 @@ struct VoltageSagModelStore {
         self.database = database
     }
 
-    /// Loads the stored voltage-sag model for `deviceIdentity`, migrating any legacy `UserDefaults`
-    /// entry or clearing pending tombstones when a database is present.
+    /// Loads the stored voltage-sag model for `deviceIdentity` from the Rust database, handing any
+    /// one-time legacy `UserDefaults` entry to Rust for atomic reconciliation.
     func load(for deviceIdentity: String) -> MobileVoltageSagModelDto? {
-        guard !deviceIdentity.isEmpty else { return nil }
+        guard !deviceIdentity.isEmpty, let database else { return nil }
         let key = Self.keyPrefix + deviceIdentity
-        guard let data = defaults.data(forKey: key) else {
-            do {
-                return try database?.voltageSagModel(deviceIdentity: deviceIdentity)
-            } catch {
-                Self.logger.error(
-                    "Failed to load voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
-                )
-                return nil
-            }
-        }
-        switch inspectVoltageSagLegacyRecord(deviceIdentity: deviceIdentity, bytes: data) {
-        case .invalid:
-            Self.logger.error("Rejected legacy voltage-sag record for \(deviceIdentity, privacy: .private)")
-            return nil
-        case .tombstone:
-            guard let database else { return nil }
-            do {
-                try database.removeVoltageSagModel(deviceIdentity: deviceIdentity)
+        let legacyBytes = defaults.data(forKey: key)
+        let nowMilliseconds = unixMilliseconds(for: Date()) ?? 0
+        do {
+            let result = try database.reconcileVoltageSagModel(
+                deviceIdentity: deviceIdentity,
+                legacyBytes: legacyBytes,
+                nowMilliseconds: nowMilliseconds
+            )
+            if result.clearLegacy {
                 defaults.removeObject(forKey: key)
-            } catch {
-                Self.logger.error(
-                    "Failed to apply pending voltage-sag tombstone for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
-                )
             }
+            return result.model
+        } catch {
+            Self.logger.error(
+                "Failed to load voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+            )
             return nil
-        case .migrate(let model, let learnedAtMilliseconds):
-            guard let database else { return model }
-            do {
-                try database.saveVoltageSagModel(
-                    deviceIdentity: deviceIdentity,
-                    model: model,
-                    learnedAtMilliseconds: learnedAtMilliseconds
-                )
-                defaults.removeObject(forKey: key)
-            } catch {
-                Self.logger.error(
-                    "Failed to migrate legacy voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
-                )
-            }
-            return model
         }
     }
 
-    /// Persists the learned voltage-sag model for `deviceIdentity`, falling back to `UserDefaults`
-    /// if the database write fails.
+    /// Persists the learned voltage-sag model for `deviceIdentity` in the Rust database.
+    ///
+    /// Returns `false` when no database is available, the wall clock cannot supply a valid
+    /// timestamp, Rust rejects the model, or the database write fails. Never writes a fallback
+    /// record to `UserDefaults`.
     @discardableResult
     func save(_ model: MobileVoltageSagModelDto, for deviceIdentity: String) -> Bool {
         guard !deviceIdentity.isEmpty else { return false }
+        guard let database else {
+            Self.logger.error(
+                "No database available to save voltage-sag model for \(deviceIdentity, privacy: .private)"
+            )
+            return false
+        }
         guard let learnedAtMilliseconds = unixMilliseconds(for: Date()) else {
             Self.logger.error(
                 "Wall clock cannot supply a valid persistence timestamp for voltage-sag model \(deviceIdentity, privacy: .private)"
             )
             return false
         }
-        let key = Self.keyPrefix + deviceIdentity
-        if let database {
-            do {
-                try database.saveVoltageSagModel(
-                    deviceIdentity: deviceIdentity,
-                    model: model,
-                    learnedAtMilliseconds: learnedAtMilliseconds
-                )
-                defaults.removeObject(forKey: key)
-                return true
-            } catch {
-                Self.logger.error(
-                    "Failed to save voltage-sag model for \(deviceIdentity, privacy: .private) to database; writing fallback record: \(String(describing: error), privacy: .public)"
-                )
-                return saveLegacyRecord(model, for: deviceIdentity, learnedAtMilliseconds: learnedAtMilliseconds)
-            }
-        }
-        return saveLegacyRecord(model, for: deviceIdentity, learnedAtMilliseconds: learnedAtMilliseconds)
-    }
-
-    /// Removes the stored voltage-sag model for `deviceIdentity`, recording a tombstone if
-    /// database deletion fails so stale data cannot reappear on reload.
-    func remove(for deviceIdentity: String) throws {
-        guard !deviceIdentity.isEmpty else { return }
-        let key = Self.keyPrefix + deviceIdentity
-        if let database {
-            do {
-                try database.removeVoltageSagModel(deviceIdentity: deviceIdentity)
-                defaults.removeObject(forKey: key)
-            } catch {
-                Self.logger.error(
-                    "Failed to remove voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
-                )
-                defaults.set(Data(), forKey: key)
-                throw error
-            }
-            return
-        }
-        defaults.removeObject(forKey: key)
-    }
-
-    @discardableResult
-    private func saveLegacyRecord(
-        _ model: MobileVoltageSagModelDto,
-        for deviceIdentity: String,
-        learnedAtMilliseconds: UInt64
-    ) -> Bool {
-        guard
-            let data = encodeVoltageSagLegacyRecord(
+        do {
+            let accepted = try database.saveValidatedVoltageSagModel(
                 deviceIdentity: deviceIdentity,
                 model: model,
                 learnedAtMilliseconds: learnedAtMilliseconds
             )
-        else {
+            if !accepted {
+                Self.logger.error(
+                    "Rejected invalid voltage-sag model for \(deviceIdentity, privacy: .private)"
+                )
+            }
+            return accepted
+        } catch {
             Self.logger.error(
-                "Rejected invalid voltage-sag fallback model for \(deviceIdentity, privacy: .private)"
+                "Failed to save voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
             )
             return false
         }
-        defaults.set(data, forKey: Self.keyPrefix + deviceIdentity)
-        return true
+    }
+
+    /// Removes the stored voltage-sag model for `deviceIdentity` in the Rust database, recording a
+    /// durable tombstone in `SQLite` so older legacy records cannot reappear. Never writes a
+    /// tombstone to `UserDefaults`.
+    func remove(for deviceIdentity: String) throws {
+        guard !deviceIdentity.isEmpty, let database else { return }
+        let key = Self.keyPrefix + deviceIdentity
+        let deletedAtMilliseconds = unixMilliseconds(for: Date()) ?? 0
+        do {
+            try database.removeVoltageSagModelAt(
+                deviceIdentity: deviceIdentity,
+                deletedAtMilliseconds: deletedAtMilliseconds
+            )
+            defaults.removeObject(forKey: key)
+        } catch {
+            Self.logger.error(
+                "Failed to remove voltage-sag model for \(deviceIdentity, privacy: .private): \(String(describing: error), privacy: .public)"
+            )
+            throw error
+        }
     }
 }
 
