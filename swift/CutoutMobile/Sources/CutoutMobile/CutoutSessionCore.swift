@@ -590,7 +590,7 @@ public final class CutoutSessionCore: NSObject {
     private var pendingServiceDiscoveries = Set<CBUUID>()
     private var connectionGattInventory: [MobileGattFingerprintDto] = []
     private var pendingSavedConnectTimeoutWorkItem: DispatchWorkItem?
-    private let savedVehicleConnectTimeoutMilliseconds: UInt64
+    private let savedVehicleConnectTimeoutMilliseconds: UInt64?
     private var admittedRetryTokenForPreparation: ConnectionAttemptToken?
     private let reconnectController: ConnectionReconnectController
     private let reconnectJitter: () -> Double
@@ -858,7 +858,7 @@ public final class CutoutSessionCore: NSObject {
             displayPublisher: (any CutoutSessionDisplayPublishing)? = nil,
             phoneLocationAdapter: (any CutoutSessionPhoneLocationAdapting)? = nil,
             rideMapRecorder: (any CutoutSessionRideMapRecording)? = nil,
-            savedVehicleConnectTimeoutMilliseconds: UInt64 = 10_000,
+            savedVehicleConnectTimeoutMilliseconds: UInt64? = nil,
             bleQueue: DispatchQueue = DispatchQueue(label: "io.cutout.corebluetooth")
         ) {
             let rustSessionState =
@@ -926,7 +926,7 @@ public final class CutoutSessionCore: NSObject {
             self.injectedDisplayPublisher = nil
             self.injectedPhoneLocationAdapter = nil
             self.injectedRideMapRecorder = nil
-            self.savedVehicleConnectTimeoutMilliseconds = 10_000
+            self.savedVehicleConnectTimeoutMilliseconds = nil
             super.init()
             bleQueue.setSpecific(key: bleQueueKey, value: ())
         }
@@ -1097,7 +1097,12 @@ public final class CutoutSessionCore: NSObject {
 
     private func queuePendingSavedConnectOnBleQueue(platformIdentifier: String) -> Bool {
         assertOnBleQueue()
-        let view = rustSessionState.applyLinkEvent(event: .queueSaved(identifier: platformIdentifier))
+        let view = rustSessionState.applyLinkEvent(
+            event: .queueSaved(
+                identifier: platformIdentifier,
+                nowMs: clock.now().rawValue,
+                timeoutMs: savedVehicleConnectTimeoutMilliseconds
+            ))
         guard view.accepted else { return false }
         let revision = view.selectionRevision
         cancelPendingReconnect()
@@ -1114,16 +1119,26 @@ public final class CutoutSessionCore: NSObject {
             )
             publishScanState()
         }
-        let timeout = DispatchWorkItem { [weak self] in
-            guard let self, self.cancelPendingSavedConnect(expectedRevision: revision) else { return }
-            self.setPhase(.failed(.connectFailed("Device is no longer available")))
-        }
-        pendingSavedConnectTimeoutWorkItem = timeout
-        bleQueue.asyncAfter(
-            deadline: .now() + .milliseconds(Int(clamping: savedVehicleConnectTimeoutMilliseconds)),
-            execute: timeout
-        )
+        guard let deadlineMs = view.pendingSavedDeadlineMs else { return false }
+        schedulePendingSavedConnectTimeout(revision: revision, deadlineMs: deadlineMs)
         return true
+    }
+
+    private func schedulePendingSavedConnectTimeout(revision: UInt64, deadlineMs: UInt64) {
+        assertOnBleQueue()
+        let nowMs = clock.now().rawValue
+        let delayMs = deadlineMs > nowMs ? deadlineMs - nowMs : 0
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let previous = SessionConnectionPhase.fromLink(self.rustSessionState.linkView())
+            let view = self.rustSessionState.applyLinkEvent(event: .savedTimeout(revision: revision))
+            guard view.accepted else { return }
+            self.pendingSavedConnectTimeoutWorkItem = nil
+            self.publishObservedPhase(view, previousPhase: previous)
+        }
+        pendingSavedConnectTimeoutWorkItem?.cancel()
+        pendingSavedConnectTimeoutWorkItem = timeout
+        bleQueue.asyncAfter(deadline: .now() + .milliseconds(Int(clamping: delayMs)), execute: timeout)
     }
 
     private func fulfillPendingSavedConnectIfMatching(

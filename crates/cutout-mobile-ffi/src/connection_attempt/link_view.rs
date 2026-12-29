@@ -70,8 +70,13 @@ pub enum MobileLinkEventDto {
     },
     QueueSaved {
         identifier: String,
+        now_ms: u64,
+        timeout_ms: Option<u64>,
     },
     CancelSaved {
+        revision: u64,
+    },
+    SavedTimeout {
         revision: u64,
     },
     Identify {
@@ -100,8 +105,17 @@ impl From<MobileLinkEventDto> for LinkEvent {
                 cutout_core::DrainAction::Stop
             }),
             MobileLinkEventDto::Select { identifier } => Self::Select { identifier },
-            MobileLinkEventDto::QueueSaved { identifier } => Self::QueueSaved(identifier),
+            MobileLinkEventDto::QueueSaved {
+                identifier,
+                now_ms,
+                timeout_ms,
+            } => Self::QueueSaved {
+                identifier,
+                now: cutout_core::MonotonicTimestamp::new(now_ms),
+                timeout_ms: timeout_ms.unwrap_or(cutout_core::SAVED_CONNECT_DISCOVERY_TIMEOUT_MS),
+            },
             MobileLinkEventDto::CancelSaved { revision } => Self::CancelSaved(revision),
+            MobileLinkEventDto::SavedTimeout { revision } => Self::SavedTimeout(revision),
             MobileLinkEventDto::Identify { identifier } => Self::Identify(identifier),
             MobileLinkEventDto::Retry { token } => {
                 Self::Retry(cutout_core::ConnectionRetryToken::new(token))
@@ -294,6 +308,7 @@ pub struct MobileLinkViewDto {
     pub draining: bool,
     pub selection_revision: u64,
     pub pending_saved_identifier: Option<String>,
+    pub pending_saved_deadline_ms: Option<u64>,
     pub label: Option<MobileLinkLabelDto>,
     pub diagnostic: Option<MobileLinkDiagnosticDto>,
     pub retry: Option<MobileConnectionRetryDto>,
@@ -394,6 +409,11 @@ impl MobileLinkViewDto {
                 .connection
                 .pending_saved_identifier()
                 .map(str::to_owned),
+            pending_saved_deadline_ms: inner
+                .session_state()
+                .connection
+                .saved_wait_deadline()
+                .map(cutout_core::MonotonicTimestamp::get),
             can_auto_pair: view.can_auto_pair(),
             platform_identifier: view.platform_identifier,
             unavailable_selection: view.unavailable_selection,

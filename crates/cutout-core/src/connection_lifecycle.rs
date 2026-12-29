@@ -207,6 +207,9 @@ pub struct ConnectionAttemptSnapshot {
     pub deadline: Option<MonotonicTimestamp>,
 }
 
+/// Default discovery window for a selected saved peripheral, in milliseconds.
+pub const SAVED_CONNECT_DISCOVERY_TIMEOUT_MS: u64 = 10_000;
+
 /// Owns connection attempt identity alongside the session's protocol detector.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ConnectionAttemptLifecycle {
@@ -216,7 +219,7 @@ pub struct ConnectionAttemptLifecycle {
     pub restoration: RideRestoration,
     view: LinkView,
     selection_revision: u64,
-    waiting_for_saved: bool,
+    saved_wait_deadline: Option<MonotonicTimestamp>,
     preferences: LinkPreferences,
     snapshot: ConnectionAttemptSnapshot,
     retry_scope: ConnectionRetryScope,

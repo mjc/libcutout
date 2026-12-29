@@ -1,6 +1,7 @@
 //! Presentation is a projection of the existing connection lifecycle. The
 //! selected identifier may precede native discovery or survive a lost link.
 use super::{ConnectionAttemptLifecycle, ConnectionAttemptToken};
+use crate::MonotonicTimestamp;
 
 /// Progress visible to a rider, independent of the current screen.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -165,9 +166,18 @@ pub enum LinkEvent {
         identifier: String,
     },
     /// A saved device requires discovery before a transport exists.
-    QueueSaved(String),
+    QueueSaved {
+        /// The platform device to discover.
+        identifier: String,
+        /// Monotonic time when the search starts.
+        now: MonotonicTimestamp,
+        /// Duration of this discovery window.
+        timeout_ms: u64,
+    },
     /// Retire a matching discovery timer, never a newer selection.
     CancelSaved(u64),
+    /// Apply the Rust-issued expiry for the matching saved-device wait.
+    SavedTimeout(u64),
     /// A supported candidate was observed or a selection was restored.
     Identify(String),
     /// Recovery timer scheduled for this target.
@@ -219,12 +229,18 @@ impl ConnectionAttemptLifecycle {
         self.view
             .platform_identifier
             .as_deref()
-            .filter(|_| self.waiting_for_saved)
+            .filter(|_| self.saved_wait_deadline.is_some())
     }
 
     pub(super) fn invalidate_saved_wait(&mut self) {
         self.selection_revision = self.selection_revision.wrapping_add(1);
-        self.waiting_for_saved = false;
+        self.saved_wait_deadline = None;
+    }
+
+    /// Deadline for the current saved-device discovery effect.
+    #[must_use]
+    pub const fn saved_wait_deadline(&self) -> Option<MonotonicTimestamp> {
+        self.saved_wait_deadline
     }
 
     /// The current presentation, read together with the session snapshot.
@@ -293,25 +309,41 @@ impl ConnectionAttemptLifecycle {
         use LinkEffect::{Applied, Ignored};
         use LinkStage as S;
         match event {
-            LinkEvent::QueueSaved(identifier) => {
+            LinkEvent::QueueSaved {
+                identifier,
+                now,
+                timeout_ms,
+            } => {
                 if identifier.is_empty()
                     || (self.view.platform_identifier.is_some() && !self.view.matches(&identifier))
                     || self.snapshot.token.is_some()
-                    || self.waiting_for_saved
+                    || self.saved_wait_deadline.is_some()
                 {
                     return Ignored;
                 }
                 self.invalidate_saved_wait();
-                self.waiting_for_saved = true;
+                self.saved_wait_deadline = Some(MonotonicTimestamp::new(
+                    now.get().saturating_add(timeout_ms),
+                ));
                 self.view.platform_identifier = Some(identifier);
                 self.view.stage = S::Discovering;
                 self.view.auto_pair_allowed = false;
             }
             LinkEvent::CancelSaved(revision) => {
-                if !self.waiting_for_saved || revision != self.selection_revision {
+                if self.saved_wait_deadline.is_none() || revision != self.selection_revision {
                     return Ignored;
                 }
                 self.invalidate_saved_wait();
+            }
+            LinkEvent::SavedTimeout(revision) => {
+                if revision != self.selection_revision || self.saved_wait_deadline.is_none() {
+                    return Ignored;
+                }
+                self.invalidate_saved_wait();
+                self.view.stage = S::Failed;
+                self.view.diagnostic = Some(LinkDiagnostic::ConnectFailed(
+                    "Device is no longer available".into(),
+                ));
             }
             LinkEvent::Drain(action) => {
                 if action == DrainAction::Replace && self.view.platform_identifier.is_none() {
@@ -454,7 +486,6 @@ impl ConnectionAttemptLifecycle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MonotonicTimestamp;
 
     fn progress(owner: &ConnectionAttemptLifecycle, stage: LinkStage) -> LinkEvent {
         LinkEvent::Progress {
@@ -534,7 +565,11 @@ mod tests {
     #[test]
     fn delayed_discovery_timer_cannot_retire_a_replacement_or_live_link() {
         let mut owner = ConnectionAttemptLifecycle::default();
-        let queue = || LinkEvent::QueueSaved("board".into());
+        let queue = || LinkEvent::QueueSaved {
+            identifier: "board".into(),
+            now: MonotonicTimestamp::new(1_000),
+            timeout_ms: 10_000,
+        };
         assert_eq!(owner.apply_link_event(queue()), LinkEffect::Applied);
         let old = owner.selection_revision();
         owner.disconnect();
@@ -555,6 +590,63 @@ mod tests {
         assert!(owner.finish_detection(&token, true));
         assert_eq!(owner.apply_link_event(queue()), LinkEffect::Ignored);
         assert_eq!(owner.link_view().stage, LinkStage::Live);
+    }
+
+    #[test]
+    fn saved_timeout_is_a_rust_owned_terminal_transition_and_stale_events_are_inert() {
+        let mut owner = ConnectionAttemptLifecycle::default();
+        let queue = LinkEvent::QueueSaved {
+            identifier: "board".into(),
+            now: MonotonicTimestamp::new(100),
+            timeout_ms: 50,
+        };
+        assert_eq!(owner.apply_link_event(queue), LinkEffect::Applied);
+        let revision = owner.selection_revision();
+        assert_eq!(
+            owner.saved_wait_deadline(),
+            Some(MonotonicTimestamp::new(150))
+        );
+        assert_eq!(owner.pending_saved_identifier(), Some("board"));
+
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::CancelSaved(revision)),
+            LinkEffect::Applied
+        );
+        assert_eq!(owner.link_view().stage, LinkStage::Discovering);
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::SavedTimeout(revision)),
+            LinkEffect::Ignored
+        );
+        assert_eq!(owner.link_view().stage, LinkStage::Discovering);
+
+        let next = LinkEvent::QueueSaved {
+            identifier: "board".into(),
+            now: MonotonicTimestamp::new(200),
+            timeout_ms: 50,
+        };
+        assert_eq!(owner.apply_link_event(next), LinkEffect::Applied);
+        let current = owner.selection_revision();
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::SavedTimeout(revision)),
+            LinkEffect::Ignored
+        );
+        assert_eq!(owner.pending_saved_identifier(), Some("board"));
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::SavedTimeout(current)),
+            LinkEffect::Applied
+        );
+        assert_eq!(owner.pending_saved_identifier(), None);
+        assert_eq!(owner.link_view().stage, LinkStage::Failed);
+        assert_eq!(
+            owner.link_view().diagnostic,
+            Some(LinkDiagnostic::ConnectFailed(
+                "Device is no longer available".into()
+            ))
+        );
+        assert_eq!(
+            owner.apply_link_event(LinkEvent::SavedTimeout(current)),
+            LinkEffect::Ignored
+        );
     }
 
     #[test]

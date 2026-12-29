@@ -3540,12 +3540,12 @@ final class CutoutSessionCoreTests: XCTestCase {
     func testPendingSavedConnectUsesRustRevisionForCancellation() {
         let state = CutoutSessionCore().rideSessionStateHandle
         let first = state.observeLink(
-            event: .queueSaved(identifier: "first"), label: nil, diagnostic: nil)
+            event: .queueSaved(identifier: "first", nowMs: 1_000, timeoutMs: 50), label: nil, diagnostic: nil)
         let firstCancellation = state.observeLink(
             event: .cancelSaved(revision: first.selectionRevision), label: nil, diagnostic: nil)
         XCTAssertTrue(firstCancellation.accepted)
         let second = state.observeLink(
-            event: .queueSaved(identifier: "first"), label: nil, diagnostic: nil)
+            event: .queueSaved(identifier: "first", nowMs: 1_050, timeoutMs: 50), label: nil, diagnostic: nil)
 
         XCTAssertEqual(first.pendingSavedIdentifier, "first")
         XCTAssertEqual(second.pendingSavedIdentifier, "first")
