@@ -506,8 +506,16 @@ impl ConnectionAttemptLifecycle {
         if self.snapshot.readiness == ConnectionReadiness::Verified {
             let failed = token.clone();
             let label = self.view.label.take();
+            // A failure observation belongs to this attempt even after its
+            // decoder is retired. Never carry forward a connecting hint.
+            let failure = if self.view.stage == LinkStage::Failed {
+                self.view.diagnostic.take()
+            } else {
+                None
+            };
             self.disconnect();
             self.view.label = label;
+            self.view.diagnostic = failure;
             self.retry_scope = ConnectionRetryScope::EstablishedConnection;
             self.view.platform_identifier = Some(failed.platform_identifier().to_owned());
             self.view.stage = LinkStage::Failed;

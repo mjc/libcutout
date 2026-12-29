@@ -468,6 +468,30 @@ mod tests {
     }
 
     #[test]
+    fn retiring_a_verified_link_keeps_its_failure_until_the_next_attempt() {
+        let mut owner = ConnectionAttemptLifecycle::default();
+        let token = owner.begin("board".into(), MonotonicTimestamp::new(0));
+        assert!(owner.connected(&token));
+        assert!(owner.finish_detection(&token, true));
+        assert_eq!(
+            owner.observe_link(
+                progress(&owner, LinkStage::Failed),
+                None,
+                Some(LinkDiagnostic::MissingWriteChannel),
+            ),
+            LinkEffect::Applied
+        );
+        assert!(owner.transport_failed(&token));
+        assert_eq!(owner.link_view().stage, LinkStage::Failed);
+        assert_eq!(
+            owner.link_view().diagnostic,
+            Some(LinkDiagnostic::MissingWriteChannel)
+        );
+        let _ = owner.begin("board".into(), MonotonicTimestamp::new(1));
+        assert_eq!(owner.link_view().diagnostic, None);
+    }
+
+    #[test]
     fn verified_link_survives_scanning_and_old_progress_without_screen_callbacks() {
         let mut owner = ConnectionAttemptLifecycle::default();
         let token = owner.begin("board".into(), MonotonicTimestamp::new(0));
