@@ -2914,13 +2914,9 @@ final class CutoutAppModel {
     }
 
     private func handlePhaseChange(_ presentation: SessionConnectionPresentation) {
-        let view = core.projectProgress(presentation)
-        guard view.accepted else { return }
-        device.present(view)
+        guard core.currentLink().session.connection == presentation.connection else { return }
+        device.refreshLink()
         if presentation.isRecordOnly { liveActivityIdentity = nil }
-        if view.disconnectUnidentified {
-            core.disconnectAndScan()
-        }
         refreshRideDisplayPreferencesForActiveDevice()
         // Bluetooth publishes its cached scan before its scanning phase. Recheck
         // readiness here as well so that callback order cannot strand a saved device.

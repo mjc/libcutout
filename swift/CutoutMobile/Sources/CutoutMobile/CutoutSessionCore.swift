@@ -2367,15 +2367,25 @@ public final class CutoutSessionCore: NSObject {
         record("protocol_identity=\(candidate.detail)")
     }
 
+    // A delivery receipt only. Rust can verify before the first native live
+    // callback, so two reads surrounding that callback can already agree.
+    private var lastDeliveredPhaseRevision: UInt64?
+
     private func setPhase(_ phase: SessionConnectionPhase) {
-        let previousPhase = self.phase
-        let previousConnection = connectionSnapshot
+        let previous = rustSessionState.linkView()
+        let previousPhase = SessionConnectionPhase.fromLink(previous)
+        if phase == .live, previous.stage == .live,
+            lastDeliveredPhaseRevision == previous.session.connection.revision
+        {
+            return
+        }
         let requested = SessionConnectionPresentation(
-            phase: phase, isRecordOnly: isRecordOnly, connection: connectionSnapshot)
+            phase: phase, isRecordOnly: isRecordOnly, connection: previous.session.connection)
         let view = rustSessionState.observeLink(
             event: requested.linkEvent, label: nil, diagnostic: phase.linkDiagnostic)
+        guard view.accepted else { return }
         applyLinkTransportEffect(view)
-        if case .failed = phase, let token = connectionSnapshot.token {
+        if case .failed = phase, let token = view.session.connection.token {
             liveOwner?.invalidate()
             let wasPending = connectionSnapshot.readiness == .pending
             _ = rustSessionState.connectionTransportFailed(token: token)
@@ -2384,19 +2394,19 @@ public final class CutoutSessionCore: NSObject {
                 recordUnresolvedProtocolDetection(.unsupported, on: peripheral?.state == .connected ? peripheral : nil)
             }
         }
-        publishObservedPhase(view, previousPhase: previousPhase, previousConnection: previousConnection)
+        publishObservedPhase(view, previousPhase: previousPhase)
     }
 
     private func publishObservedPhase(
         _ view: MobileLinkViewDto,
-        previousPhase: SessionConnectionPhase,
-        previousConnection: ConnectionSnapshot
+        previousPhase: SessionConnectionPhase
     ) {
         guard view.accepted else { return }
         let projectedPhase = SessionConnectionPhase.fromLink(view)
         let connection = connectionSnapshot
         let generation = connection.generation
-        guard previousPhase != projectedPhase || previousConnection != connection else { return }
+        guard previousPhase != projectedPhase || lastDeliveredPhaseRevision != connection.revision else { return }
+        lastDeliveredPhaseRevision = connection.revision
         let presentation = SessionConnectionPresentation(
             phase: projectedPhase, isRecordOnly: isRecordOnly, connection: connection)
         let value = settings
@@ -2768,14 +2778,13 @@ public final class CutoutSessionCore: NSObject {
             )
 
             let previousPhase = phase
-            let previousConnection = connectionSnapshot
             let view = rustSessionState.observeLink(
                 event: .retry(token: retry.token),
                 label: nil,
                 diagnostic: SessionConnectionFailure.connectFailed(error.sessionMessage).linkDiagnostic
             )
             applyLinkTransportEffect(view)
-            publishObservedPhase(view, previousPhase: previousPhase, previousConnection: previousConnection)
+            publishObservedPhase(view, previousPhase: previousPhase)
             publishConnectionSnapshot()
 
             let retryEvent = SessionConnectionRetry(
@@ -3657,7 +3666,6 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
         willRestoreState dict: [String: Any]
     ) {
         assertOnBleQueue()
-        _ = rustSessionState.observeLink(event: .restorationStarted, label: nil, diagnostic: nil)
         let restoredPeripherals = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
         record("central_restore=callback peripherals=\(restoredPeripherals.count)")
         restoreSelectedPeripheral(from: restoredPeripherals)
@@ -3674,7 +3682,6 @@ extension CutoutSessionCore: CBCentralManagerDelegate {
     private func resolveBluetoothRestorationIfNeeded() {
         assertOnBleQueue()
         guard didResolveBluetoothRestoration == false else { return }
-        _ = rustSessionState.observeLink(event: .restorationFinished, label: nil, diagnostic: nil)
         didResolveBluetoothRestoration = true
         let restoredPlatformIdentifier: String? =
             if let peripheral,

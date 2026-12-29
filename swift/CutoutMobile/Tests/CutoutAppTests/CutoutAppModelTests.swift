@@ -2144,7 +2144,7 @@ final class CutoutAppModelTests: XCTestCase {
                 ConnectionSelection(
                     platformIdentifier: row.id,
                     title: row.title,
-                    route: .electricUnicycle
+                    route: nil
                 ),
                 .identificationFailed(.timedOut)
             )
@@ -4703,7 +4703,7 @@ private final class SessionDriverSpy: CutoutSessionDriving {
         return view
     }
 
-    func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
+    private func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
         var view = rideSessionStateHandle.observeLink(
             event: event.linkEvent, label: nil, diagnostic: event.phase.linkDiagnostic)
         if view.accepted { fixtureLive = false }
@@ -4722,9 +4722,11 @@ private final class SessionDriverSpy: CutoutSessionDriving {
 
     func emitPhase(_ phase: SessionConnectionPhase) {
         fixtureRetry = nil
-        onPhaseChange?(
-            SessionConnectionPresentation(
-                phase: phase, isRecordOnly: isRecordOnlyConnection, connection: connectionSnapshot))
+        let event = SessionConnectionPresentation(
+            phase: phase, isRecordOnly: isRecordOnlyConnection, connection: connectionSnapshot)
+        let view = projectProgress(event)
+        if view.disconnectUnidentified { disconnectAndScan() }
+        if view.accepted { onPhaseChange?(event) }
     }
 
     var protocolIdentityCandidate: DevicePickerDiscoveryCandidate?

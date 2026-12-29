@@ -19,7 +19,6 @@ protocol CutoutSessionDriving: DeviceLinkReading {
     var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)? { get set }
     var rideSessionStateHandle: CutoutSessionStateHandle { get }
     func currentRideDisplay() -> RideDisplayState?
-    func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto
     var usesRustSessionCockpitTracking: Bool { get }
     /// The Rust-backed map adapter is optional while persistence is unavailable.
     var rideMapStateHandle: MobileRideMapState? { get }
@@ -134,14 +133,6 @@ extension CutoutSessionDriving {
 
     func motorConfiguration(for token: ConnectionAttemptToken) -> MobileVescMotorConfigurationDto? {
         rideSessionStateHandle.connectionVescMotorConfiguration(token: token)
-    }
-
-    func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
-        // Transport already submitted the observation before dispatching to Main.
-        // A queued callback can only invalidate a view of its own attempt.
-        var view = currentLink()
-        view.accepted = event.connection == view.session.connection
-        return view
     }
 
     func currentLink() -> MobileLinkViewDto { rideSessionStateHandle.linkView() }
