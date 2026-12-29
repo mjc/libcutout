@@ -1,11 +1,13 @@
 package lol.cutout.local
 
 import android.app.Activity
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.Switch
 import android.widget.TextView
+import java.time.Duration
 import lol.cutout.BlePresentation
 import lol.cutout.CutoutUi
 import lol.cutout.SettingsPanel
@@ -19,14 +21,26 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 import java.math.BigDecimal
+import uniffi.cutout_mobile_ffi.BatteryLevel
+import uniffi.cutout_mobile_ffi.BatteryLevelReading
+import uniffi.cutout_mobile_ffi.MobileBmsAlertLevelDto
+import uniffi.cutout_mobile_ffi.MobileBmsGroupSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileBmsTopologyConfidenceDto
+import uniffi.cutout_mobile_ffi.MobileBmsTopologyDto
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
+import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobilePhoneAlarmPreferencesDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveAvailabilityDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveUnavailableReasonDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileReadbackAvailabilityDto
 import uniffi.cutout_mobile_ffi.MobileSettingAccessDto
 import uniffi.cutout_mobile_ffi.MobileSettingControlDto
 import uniffi.cutout_mobile_ffi.MobileSettingGroupDto
@@ -35,6 +49,9 @@ import uniffi.cutout_mobile_ffi.MobileSettingSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileSettingStatusDto
 import uniffi.cutout_mobile_ffi.MobileSettingValueDto
 import uniffi.cutout_mobile_ffi.MobileSettingValueSourceDto
+import uniffi.cutout_mobile_ffi.MobileValueQualityDto
+import uniffi.cutout_mobile_ffi.MobileValueSourceDto
+import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationProvenanceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
@@ -44,6 +61,8 @@ import uniffi.cutout_mobile_ffi.MobileBatterySetupDto
 import uniffi.cutout_mobile_ffi.MobileBatteryVariantDto
 import uniffi.cutout_mobile_ffi.MobileBatteryDraftDto
 import uniffi.cutout_mobile_ffi.MobileBatterySetupException
+import uniffi.cutout_mobile_ffi.Voltage
+import uniffi.cutout_mobile_ffi.VoltageReading
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -623,6 +642,151 @@ class LocalSettingsPanelTest : SettingsPanelTest() {
             val subtitle = panel.findViewWithTag<TextView>("settings.open-alarms.subtitle").text.toString()
             assertTrue(subtitle.contains("80% duty"))
             assertTrue(subtitle.contains("20% headroom"))
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun packSubtitleUsesRustBatteryProjectionWithBmsPrecedenceZeroAndClockOnlyExpiry() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+            val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+            val panel = SettingsPanel(activity, "tune-battery-projection", submit = { _, _, _, _ -> })
+            activity.setContentView(panel)
+            val replay = productionReplayPresentation()
+            val baseTelemetry = checkNotNull(replay.telemetry)
+            val subtitle = panel.findViewWithTag<TextView>("settings.open-pack.subtitle")
+            fun batteryReading(percent: UByte, source: MobileValueSourceDto) = BatteryLevelReading(
+                BatteryLevel(percent), source, MobileValueQualityDto.KNOWN, MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            )
+            fun bmsWithEnergy(energyPercent: BatteryLevelReading?, withGroups: Boolean = false): MobileBmsSnapshotDto {
+                val groups = if (withGroups) {
+                    val reading = VoltageReading(
+                        Voltage(3968), MobileValueSourceDto.REPORTED,
+                        MobileValueQualityDto.KNOWN, MobileVerificationStatusDto.SOURCE_VERIFIED,
+                    )
+                    listOf(
+                        MobileBmsGroupSnapshotDto(
+                            1u, 1u, 1u, null, reading, Voltage(3968),
+                            listOf(Voltage(3968)), listOf(1uL), null, null,
+                            false, MobileBmsAlertLevelDto.NOMINAL, null,
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+                return MobileBmsSnapshotDto(
+                    groups.size.toUInt(), null, MobileReadbackAvailabilityDto.AVAILABLE,
+                    MobileBmsTopologyDto("Verified pack", groups.size.toUShort().takeIf { withGroups }, 1u, 1u, 1u, MobileBmsTopologyConfidenceDto.VERIFIED),
+                    null, null, null, null, energyPercent,
+                    null, null, null, null, null, null, null, emptyList(),
+                    null, null, null, null, null, groups, emptyList(), emptyList(), null, null,
+                )
+            }
+
+            // Controller fallback transitions reported -> ≈estimated -> Group voltages without new render calls.
+            panel.renderTuneContext(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(nowMs),
+                    batteryLevelReported = batteryReading(80u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(nowMs - 1_500uL),
+                    batteryLevelEstimated = batteryReading(62u, MobileValueSourceDto.ESTIMATED),
+                    batteryLevelEstimatedObservedAtMs = MobileMonotonicMillisDto(nowMs - 500uL),
+                ),
+            ))
+            assertEquals("80%", subtitle.text.toString())
+
+            shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(501))
+            assertEquals("≈62%", subtitle.text.toString())
+
+            shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(1_000))
+            assertEquals("Group voltages", subtitle.text.toString())
+
+            // Zero, future, invalid, and unverified controller fallback states.
+            val clockNow = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+            panel.renderTuneContext(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelReported = batteryReading(0u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelEstimated = batteryReading(50u, MobileValueSourceDto.ESTIMATED),
+                    batteryLevelEstimatedObservedAtMs = MobileMonotonicMillisDto(clockNow),
+                ),
+            ))
+            assertEquals("0%", subtitle.text.toString())
+
+            panel.renderTuneContext(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelReported = batteryReading(101u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelEstimated = batteryReading(0u, MobileValueSourceDto.ESTIMATED),
+                    batteryLevelEstimatedObservedAtMs = MobileMonotonicMillisDto(clockNow),
+                ),
+            ))
+            assertEquals("≈0%", subtitle.text.toString())
+
+            panel.renderTuneContext(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelReported = batteryReading(88u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(clockNow + 1uL),
+                    batteryLevelEstimated = null,
+                    batteryLevelEstimatedObservedAtMs = null,
+                ),
+            ))
+            assertEquals("Group voltages", subtitle.text.toString())
+
+            panel.renderTuneContext(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelReported = batteryReading(101u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelEstimated = null,
+                    batteryLevelEstimatedObservedAtMs = null,
+                ),
+            ))
+            assertEquals("Group voltages", subtitle.text.toString())
+
+            val session = checkNotNull(replay.session)
+            panel.renderTuneContext(replay.copy(
+                session = session.copy(connection = session.connection.copy(readiness = MobileConnectionReadinessDto.PENDING)),
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelReported = batteryReading(77u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(clockNow),
+                    batteryLevelEstimated = null,
+                    batteryLevelEstimatedObservedAtMs = null,
+                ),
+            ))
+            assertEquals("Group voltages", subtitle.text.toString())
+
+            // BMS energyPercent takes precedence over fresh controller readings, preserving zero and ≈.
+            val freshController = baseTelemetry.copy(
+                atMs = MobileMonotonicMillisDto(clockNow),
+                batteryLevelReported = batteryReading(85u, MobileValueSourceDto.REPORTED),
+                batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(clockNow),
+            )
+            panel.renderTuneContext(replay.copy(
+                bms = bmsWithEnergy(batteryReading(0u, MobileValueSourceDto.REPORTED)),
+                telemetry = freshController,
+            ))
+            assertEquals("0%", subtitle.text.toString())
+
+            panel.renderTuneContext(replay.copy(
+                bms = bmsWithEnergy(batteryReading(42u, MobileValueSourceDto.ESTIMATED), withGroups = true),
+                telemetry = freshController,
+            ))
+            assertEquals("≈42% · Group voltages", subtitle.text.toString())
         } finally {
             host.pause().stop().destroy()
         }

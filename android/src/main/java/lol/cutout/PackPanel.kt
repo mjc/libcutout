@@ -18,11 +18,10 @@ import uniffi.cutout_mobile_ffi.MobileBmsGroupSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBmsTopologyConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
+import uniffi.cutout_mobile_ffi.MobilePackBatteryDisplayDto
 import uniffi.cutout_mobile_ffi.MobileReadbackAvailabilityDto
-import uniffi.cutout_mobile_ffi.MobileRiderDashboardMetricDescriptorDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.displayedPackCurrents
-import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.rideTemperatureDisplay
 import uniffi.cutout_mobile_ffi.rideVoltageDisplay
 import java.util.Locale
@@ -37,7 +36,12 @@ class PackPanel(
     private val body = ui.column()
     private val headerInsets = HorizonHeaderInsetTracker()
     private val bindings = mutableListOf<() -> Unit>()
+    private val batteryBindings = mutableListOf<(MobilePackBatteryDisplayDto?) -> Unit>()
     private val groupListBindings = mutableListOf<() -> Unit>()
+    private val batteryRefreshScheduler = PackBatteryRefreshScheduler(
+        isAttached = { isAttachedToWindow },
+        onRefresh = ::refreshAt,
+    )
     private var groupListHolder: LinearLayout? = null
     private var latest = BlePresentation()
     private var selectedGroup: UShort? = null
@@ -84,18 +88,35 @@ class PackPanel(
         headerInsets.setTopInset(px)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        batteryRefreshScheduler.onAttached()
+    }
+
+    override fun onDetachedFromWindow() {
+        batteryRefreshScheduler.cancel()
+        super.onDetachedFromWindow()
+    }
+
     fun render(value: BlePresentation) {
         latest = value
-        if (renderedStructure != structure()) {
-            rebuild()
-        } else {
-            bindings.forEach { it() }
-            groupListBindings.forEach { it() }
-        }
+        refreshAt(horizonMonotonicNowMs())
         val restoreY = pendingRestoreScrollY
         if (restoreY != null && bms != null) {
             pendingRestoreScrollY = null
             post { scrollTo(0, restoreY) }
+        }
+    }
+
+    private fun refreshAt(nowMs: ULong) {
+        val battery = packBattery(nowMs)
+        if (renderedStructure != structure(battery)) {
+            rebuild(nowMs, battery)
+        } else {
+            bindings.forEach { it() }
+            batteryBindings.forEach { it(battery) }
+            groupListBindings.forEach { it() }
+            batteryRefreshScheduler.schedule(battery?.refreshAtMs, nowMs)
         }
     }
 
@@ -149,7 +170,7 @@ class PackPanel(
     }
 
     /** Rebuild only when the rendered BMS tree changes shape, not for each new reading. */
-    private fun structure(): List<Any?> {
+    private fun structure(battery: MobilePackBatteryDisplayDto?): List<Any?> {
         val snapshot = bms
         val groups = snapshot?.groups.orEmpty()
         val selected = selectedGroup?.let(::group)
@@ -166,7 +187,7 @@ class PackPanel(
             if (inCellMap) null else snapshot?.lowestGroupIndex,
             if (inCellMap) null else snapshot?.highestGroupIndex,
             if (inCellMap) null else snapshot?.cellDelta != null,
-            if (inCellMap) null else snapshot?.energyPercent != null || controllerBatteryPercent() != null,
+            if (inCellMap) null else battery != null,
             if (inCellMap) null else snapshot?.voltage != null || telemetry?.voltage != null,
             if (inCellMap) null else snapshot?.let {
                 displayedPackCurrents(it.bmsPackCurrent0?.value, it.bmsPackCurrent1?.value, it.current?.value)
@@ -227,9 +248,13 @@ class PackPanel(
         }
     }
 
-    private fun rebuild() {
-        renderedStructure = structure()
+    private fun rebuild(
+        nowMs: ULong = horizonMonotonicNowMs(),
+        battery: MobilePackBatteryDisplayDto? = packBattery(nowMs),
+    ) {
+        renderedStructure = structure(battery)
         bindings.clear()
+        batteryBindings.clear()
         groupListBindings.clear()
         groupListHolder = null
         page.removeAllViews()
@@ -255,23 +280,17 @@ class PackPanel(
         val activeGroup = selectedGroup
         if (activeGroup != null && snapshot != null && verified && !isUnknownTopology(snapshot)) {
             renderDetail(snapshot, activeGroup)
+            batteryRefreshScheduler.schedule(battery?.refreshAtMs, nowMs)
             return
         }
-        renderMain(snapshot)
+        renderMain(snapshot, battery)
+        batteryRefreshScheduler.schedule(battery?.refreshAtMs, nowMs)
     }
 
-    private fun controllerBatteryPercent(): Int? =
-        telemetry?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
-            ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.BatteryLevel>()
-            ?.firstOrNull()?.reading?.value?.value?.toInt()?.coerceIn(0, 100)
+    private fun packBattery(nowMs: ULong): MobilePackBatteryDisplayDto? =
+        resolvePackBattery(bms, telemetry, nowMs)
 
-    private fun controllerBatteryText(): String? =
-        telemetry?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
-            ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.BatteryLevel>()
-            ?.firstOrNull()?.reading
-            ?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + "${it.value.value} %" }
-
-    private fun renderMain(snapshot: MobileBmsSnapshotDto?) {
+    private fun renderMain(snapshot: MobileBmsSnapshotDto?, battery: MobilePackBatteryDisplayDto?) {
         when {
             !verified -> {
                 emptyState(
@@ -280,7 +299,7 @@ class PackPanel(
                 )
             }
             snapshot == null -> {
-                renderRecoveryMeasurements()
+                renderRecoveryMeasurements(battery)
                 body.addView(ui.text(resolveString(context, "pack_waiting_for_data_title", "Waiting for pack data"), 14f, true, HorizonChromeColors.PEACH).apply {
                     setPadding(0, ui.dp(20), 0, ui.dp(8))
                 })
@@ -291,7 +310,7 @@ class PackPanel(
                 addReturnToRideButton()
             }
             snapshot.availability == MobileReadbackAvailabilityDto.UNSUPPORTED -> {
-                renderRecoveryMeasurements()
+                renderRecoveryMeasurements(battery)
                 emptyState(
                     context.getString(R.string.pack_unsupported),
                     context.getString(R.string.pack_unsupported_detail),
@@ -299,7 +318,7 @@ class PackPanel(
                 addReturnToRideButton()
             }
             snapshot.groups.isEmpty() -> {
-                renderRecoveryMeasurements()
+                renderRecoveryMeasurements(battery)
                 emptyState(
                     resolveString(context, "pack_waiting_for_data_title", "Waiting for pack data"),
                     resolveString(context, "pack_waiting_for_data_detail", "The controller is connected. Cell voltages haven’t arrived yet."),
@@ -307,7 +326,7 @@ class PackPanel(
                 addReturnToRideButton()
             }
             isUnknownTopology(snapshot) -> {
-                renderRecoveryMeasurements()
+                renderRecoveryMeasurements(battery)
                 val reported = snapshot.observedGroupCount.toInt()
                 val detailText = if (reported > 0) {
                     resolveString(
@@ -328,18 +347,18 @@ class PackPanel(
                 addReturnToRideButton()
             }
             else -> {
-                if (showCells) renderCellMap(snapshot) else renderOverview(snapshot)
+                if (showCells) renderCellMap(snapshot) else renderOverview(snapshot, battery)
             }
         }
     }
 
-    private fun renderOverview(snapshot: MobileBmsSnapshotDto) {
+    private fun renderOverview(snapshot: MobileBmsSnapshotDto, battery: MobilePackBatteryDisplayDto?) {
         if (snapshot.availability == MobileReadbackAvailabilityDto.UNAVAILABLE) {
             val status = card()
             status.addView(ui.text(context.getString(R.string.pack_unavailable), 17f, true, ui.orange))
             status.addView(ui.text(context.getString(R.string.pack_unavailable_detail), 14f, color = ui.muted))
         }
-        renderHeroSummary(snapshot)
+        renderHeroSummary(snapshot, battery)
 
         val lowest = snapshot.lowestGroupIndex?.let(::group)
         val highest = snapshot.highestGroupIndex?.let(::group)
@@ -413,7 +432,7 @@ class PackPanel(
         }
     }
 
-    private fun renderHeroSummary(snapshot: MobileBmsSnapshotDto) {
+    private fun renderHeroSummary(snapshot: MobileBmsSnapshotDto, battery: MobilePackBatteryDisplayDto?) {
         val hero = ui.column().apply { setPadding(0, 0, 0, 0) }
         val energyView = ui.text("", 38f, true, HorizonChromeColors.INK).apply { tag = "pack.overview.energy"; gravity = Gravity.START }
         val bar = SegmentedPackBarView(context).apply {
@@ -423,14 +442,11 @@ class PackPanel(
                 bottomMargin = ui.dp(14)
             }
         }
-        bind {
-            val currentBms = bms
-            val pct = currentBms?.energyPercent?.value?.value?.toInt()?.coerceIn(0, 100) ?: controllerBatteryPercent()
-            val prefix = if (currentBms?.energyPercent?.source == MobileValueSourceDto.ESTIMATED) "≈" else ""
-            energyView.visibility = if (pct == null) View.GONE else View.VISIBLE
-            bar.visibility = if (pct == null) View.GONE else View.VISIBLE
-            energyView.text = pct?.let { "$prefix$it%" }.orEmpty()
-            if (pct != null) bar.updatePercent(pct)
+        bindBattery(battery) { current ->
+            energyView.visibility = if (current == null) View.GONE else View.VISIBLE
+            bar.visibility = if (current == null) View.GONE else View.VISIBLE
+            energyView.text = current?.displayText().orEmpty()
+            if (current != null) bar.updatePercent(current.percent.toInt())
         }
         hero.addView(energyView)
         hero.addView(bar)
@@ -452,11 +468,10 @@ class PackPanel(
         body.addView(hero, LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    private fun renderRecoveryMeasurements() {
+    private fun renderRecoveryMeasurements(battery: MobilePackBatteryDisplayDto?) {
         val row = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
-        row.addView(summaryColumn(context.getString(R.string.battery), "pack.metric.battery") {
-            bms?.energyPercent?.let { (if (it.source == MobileValueSourceDto.ESTIMATED) "≈" else "") + "${it.value.value}%" }
-                ?: controllerBatteryText()
+        row.addView(batterySummaryColumn(context.getString(R.string.battery), "pack.metric.battery", battery) { current ->
+            current?.displayText()
         }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(summaryColumn(context.getString(R.string.voltage), "pack.metric.${context.getString(R.string.voltage)}") {
             (bms?.voltage?.value?.value ?: telemetry?.voltage?.value?.value)?.let { "${rideVoltageDisplay(it).text} V" }
@@ -464,6 +479,20 @@ class PackPanel(
         body.addView(row)
         body.addView(HorizonScreenChrome.buildDivider(context))
     }
+
+    private fun batterySummaryColumn(
+        label: String,
+        valueTag: String,
+        battery: MobilePackBatteryDisplayDto?,
+        valueProvider: (MobilePackBatteryDisplayDto?) -> String?,
+    ): LinearLayout =
+        ui.column().apply {
+            addView(ui.text(label, 12f, color = ui.muted))
+            addView(ui.space(2))
+            val valueView = ui.text("—", 18f, true, HorizonChromeColors.PEACH).apply { tag = valueTag }
+            bindBattery(battery) { current -> valueView.text = valueProvider(current) ?: "—" }
+            addView(valueView)
+        }
 
     private fun summaryColumn(label: String, valueTag: String, valueProvider: () -> String?): LinearLayout =
         ui.column().apply {
@@ -912,6 +941,11 @@ class PackPanel(
     }
 
     private fun bind(update: () -> Unit) = bindTo(bindings, update)
+
+    private fun bindBattery(battery: MobilePackBatteryDisplayDto?, update: (MobilePackBatteryDisplayDto?) -> Unit) {
+        batteryBindings += update
+        update(battery)
+    }
 
     private fun bindTo(target: MutableList<() -> Unit>, update: () -> Unit) {
         target += update

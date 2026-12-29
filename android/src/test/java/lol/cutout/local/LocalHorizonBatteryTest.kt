@@ -14,9 +14,11 @@ import lol.cutout.RideDashboardView
 import lol.cutout.WearablePhoneBridge
 import lol.cutout.wristFrame
 import lol.cutout.ffitest.productionReplayPresentation
+import lol.cutout.displayText
 import lol.cutout.horizonBattery
 import lol.cutout.horizonBatteryEstimatedInput
 import lol.cutout.horizonBatteryReportedInput
+import lol.cutout.resolvePackBattery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -32,12 +34,16 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import uniffi.cutout_mobile_ffi.BatteryLevel
 import uniffi.cutout_mobile_ffi.BatteryLevelReading
+import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileBmsTopologyConfidenceDto
+import uniffi.cutout_mobile_ffi.MobileBmsTopologyDto
 import uniffi.cutout_mobile_ffi.MobileChargeModeDto
 import uniffi.cutout_mobile_ffi.MobileChargeModeReadingDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileReadbackAvailabilityDto
 import uniffi.cutout_mobile_ffi.MobileValueQualityDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVerificationStatusDto
@@ -266,6 +272,67 @@ class LocalHorizonBatteryTest {
         )
         assertFalse(garminDisconnected.containsKey("battery"))
     }
+
+    @Test
+    fun packBatteryDelegatesPrecedenceEstimatedZeroAndSingleRefreshDeadlineToRust() {
+        val nowMs = 10_000uL
+        val telemetry = checkNotNull(
+            verifiedPresentation(
+                atMs = nowMs,
+                reportedPercent = 80u,
+                reportedObservedAtMs = 8_500uL,
+                estimatedPercent = 62u,
+                estimatedObservedAtMs = 9_500uL,
+            ).telemetry,
+        )
+
+        val bmsZero = bmsSnapshot(batteryReading(0u, MobileValueSourceDto.REPORTED))
+        val fromBmsZero = resolvePackBattery(bmsZero, telemetry, nowMs)
+        assertEquals(0u.toUByte(), fromBmsZero?.percent)
+        assertEquals(false, fromBmsZero?.isEstimated)
+        assertNull(fromBmsZero?.refreshAtMs)
+        assertEquals("0%", fromBmsZero?.displayText())
+
+        val bmsEstimated = bmsSnapshot(batteryReading(42u, MobileValueSourceDto.ESTIMATED))
+        val fromBmsEstimated = resolvePackBattery(bmsEstimated, telemetry, nowMs)
+        assertEquals("≈42%", fromBmsEstimated?.displayText())
+        assertNull(fromBmsEstimated?.refreshAtMs)
+
+        val fromReported = resolvePackBattery(null, telemetry, nowMs)
+        assertEquals("80%", fromReported?.displayText())
+        assertEquals(10_501uL, fromReported?.refreshAtMs)
+
+        val fromEstimated = resolvePackBattery(null, telemetry, 10_501uL)
+        assertEquals("≈62%", fromEstimated?.displayText())
+        assertEquals(11_501uL, fromEstimated?.refreshAtMs)
+
+        assertNull(resolvePackBattery(null, telemetry, 11_501uL))
+
+        val futureTelemetry = telemetry.copy(
+            batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(nowMs + 1uL),
+            batteryLevelEstimated = null,
+            batteryLevelEstimatedObservedAtMs = null,
+        )
+        assertNull(resolvePackBattery(null, futureTelemetry, nowMs))
+
+        val invalidTelemetry = telemetry.copy(
+            batteryLevelReported = batteryReading(101u, MobileValueSourceDto.REPORTED),
+            batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            batteryLevelEstimated = null,
+            batteryLevelEstimatedObservedAtMs = null,
+        )
+        assertNull(resolvePackBattery(null, invalidTelemetry, nowMs))
+    }
+
+    private fun bmsSnapshot(energyPercent: BatteryLevelReading?): MobileBmsSnapshotDto =
+        MobileBmsSnapshotDto(
+            0u, null, MobileReadbackAvailabilityDto.AVAILABLE,
+            MobileBmsTopologyDto("Unknown", null, null, 0u, 0u, MobileBmsTopologyConfidenceDto.UNVERIFIED),
+            null, null, null, null,
+            energyPercent,
+            null, null, null, null, null, null, null, emptyList(),
+            null, null, null, null, null, emptyList(), emptyList(), emptyList(), null, null,
+        )
 
     private fun batteryReading(percent: UByte, source: MobileValueSourceDto) = BatteryLevelReading(
         value = BatteryLevel(percent),

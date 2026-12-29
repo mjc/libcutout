@@ -37,7 +37,6 @@ import uniffi.cutout_mobile_ffi.MobilePhoneAlarmPreferencesDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveAvailabilityDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileReadbackAvailabilityDto
-import uniffi.cutout_mobile_ffi.MobileRiderDashboardMetricDescriptorDto
 import uniffi.cutout_mobile_ffi.MobileSettingAccessDto
 import uniffi.cutout_mobile_ffi.MobileSettingApplyEffectDto
 import uniffi.cutout_mobile_ffi.MobileSettingChoiceDto
@@ -68,7 +67,6 @@ import uniffi.cutout_mobile_ffi.mobileSettingSliderMaximum
 import uniffi.cutout_mobile_ffi.mobileSettingSliderProgress
 import uniffi.cutout_mobile_ffi.mobileSettingSliderValue
 import uniffi.cutout_mobile_ffi.mobileSettingStepNumber
-import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import java.util.Locale
 
 /** Android presentation of the Rust-owned Tune & settings catalog with Horizon search and inline edit flow. */
@@ -258,6 +256,10 @@ class SettingsPanel(
     private var savedRootScrollY = 0
     private var savedGroupScrollY = 0
 
+    private val batteryRefreshScheduler = PackBatteryRefreshScheduler(
+        isAttached = { isAttachedToWindow },
+        onRefresh = ::refreshPackBatterySubtitle,
+    )
     private var lastSnapshot: MobileSettingsDto? = null
     private var lastIdentity: MobileDeviceIdentityDto? = null
     private var lastBms: MobileBmsSnapshotDto? = null
@@ -513,15 +515,26 @@ class SettingsPanel(
         renderVehicleSetup(presentation)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        batteryRefreshScheduler.onAttached()
+    }
+
+    override fun onDetachedFromWindow() {
+        batteryRefreshScheduler.cancel()
+        super.onDetachedFromWindow()
+    }
+
     /** Reflect Rust's application/type projection; speed availability never removes setup. */
     fun renderVehicleSetup(value: BlePresentation) {
         val identity = value.session?.identity
         val token = value.session?.connection?.token
+        val verified = value.session?.connection?.readiness == MobileConnectionReadinessDto.VERIFIED
         val prevIdentity = lastIdentity
         val prevHadPack = shouldShowPackRow(lastIdentity, lastBms, renderedToken)
         lastIdentity = identity
         lastBms = value.bms
-        lastTelemetry = value.telemetry
+        lastTelemetry = value.telemetry.takeIf { verified }
 
         val standardVesc = identity?.protocol == MobileProtocolFamilyDto.VESC &&
             identity.vescApplication == MobileVescApplicationDiscoveryDto.ABSENT
@@ -570,6 +583,7 @@ class SettingsPanel(
                 pendingBatterySetupToken = null
                 clearSearchQuery()
                 rebuild(emptyList(), emptyList(), null)
+                batteryRefreshScheduler.clear()
             }
             emptyMessage.text = ui.label("settings.readback.unavailable")
             if (emptyMessage.parent == null) catalog.addView(emptyMessage)
@@ -759,7 +773,7 @@ class SettingsPanel(
         return kind
     }
 
-    private fun renderHeaderAndPhoneSection() {
+    private fun renderHeaderAndPhoneSection(nowMs: ULong = horizonMonotonicNowMs()) {
         val identity = lastIdentity
         val kindText = vehicleKindLabel(identity)
         val nickname = vehicleNickname
@@ -772,16 +786,7 @@ class SettingsPanel(
         }
         horizonHeader.updateSubtitle(headerSubtitle.text)
 
-        val packPercent = lastBms?.energyPercent?.value?.value?.toInt()
-            ?: lastTelemetry?.let(::mobileRiderDashboardProjection)?.dashboardMetrics
-                ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.BatteryLevel>()
-                ?.firstOrNull()?.reading?.value?.value?.toInt()
-        val hasGroups = lastBms?.groups?.isNotEmpty() == true
-        packSubtitleView.text = when {
-            packPercent != null && hasGroups -> "$packPercent% · ${resolveString(context, "tune_group_voltages", "Group voltages")}"
-            packPercent != null -> "$packPercent%"
-            else -> resolveString(context, "tune_group_voltages", "Group voltages")
-        }
+        refreshPackBatterySubtitle(nowMs)
 
         val prefs = phoneAlarmPreferences
         phoneAlarmsSubtitle.text = when {
@@ -793,6 +798,17 @@ class SettingsPanel(
         rideDisplaySubtitle.text = rideDisplaySummary
             ?: resolveString(context, "tune_ride_display_default_summary", "Horizon · 20% marker")
         batterySetupSubtitle.text = batterySetupSummary(lastBatterySetup)
+    }
+
+    private fun refreshPackBatterySubtitle(nowMs: ULong) {
+        val packBattery = resolvePackBattery(lastBms, lastTelemetry, nowMs)
+        val hasGroups = lastBms?.groups?.isNotEmpty() == true
+        packSubtitleView.text = when {
+            packBattery != null && hasGroups -> "${packBattery.displayText()} · ${resolveString(context, "tune_group_voltages", "Group voltages")}"
+            packBattery != null -> packBattery.displayText()
+            else -> resolveString(context, "tune_group_voltages", "Group voltages")
+        }
+        batteryRefreshScheduler.schedule(packBattery?.refreshAtMs, nowMs)
     }
 
     private var lastBatterySetup: MobileBatterySetupDto? = null

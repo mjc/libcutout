@@ -1,10 +1,12 @@
 package lol.cutout.local
 
 import android.app.Activity
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import java.time.Duration
 import lol.cutout.PackPanel
 import lol.cutout.R
 import lol.cutout.ffitest.PackPanelTest
@@ -21,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 import uniffi.cutout_mobile_ffi.BatteryLevel
 import uniffi.cutout_mobile_ffi.BatteryLevelReading
 import uniffi.cutout_mobile_ffi.MobileBmsAlertLevelDto
@@ -28,6 +31,7 @@ import uniffi.cutout_mobile_ffi.MobileBmsGroupSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBmsSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileBmsTopologyConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileBmsTopologyDto
+import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobileReadbackAvailabilityDto
 import uniffi.cutout_mobile_ffi.MobileValueQualityDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
@@ -235,6 +239,155 @@ class LocalPackPanelTest : PackPanelTest() {
             panel.render(replay.copy(bms = empty.copy(voltage = empty.voltage?.copy(value = Voltage(160_000)))))
             assertTrue(panel.findViewWithTag<TextView>(voltageTag) === voltage)
             assertEquals("160.0 V", voltage.text.toString())
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun controllerFallbackPreservesEstimatedZeroAndRefreshesOnClockOnlyExpiry() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+            val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+            val panel = PackPanel(activity)
+            activity.setContentView(panel)
+            val replay = productionReplayPresentation()
+            val baseTelemetry = checkNotNull(replay.telemetry)
+            fun batteryReading(percent: UByte, source: MobileValueSourceDto) = BatteryLevelReading(
+                BatteryLevel(percent), source, MobileValueQualityDto.KNOWN, MobileVerificationStatusDto.HARDWARE_VERIFIED,
+            )
+
+            // Recovery view (bms = null): stale reported falls back to fresh estimated, then expires on clock only.
+            val staleReportedWithEstimated = replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(nowMs),
+                    batteryLevelReported = batteryReading(91u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(nowMs - 2_001uL),
+                    batteryLevelEstimated = batteryReading(58u, MobileValueSourceDto.ESTIMATED),
+                    batteryLevelEstimatedObservedAtMs = MobileMonotonicMillisDto(nowMs - 500uL),
+                ),
+            )
+            panel.render(staleReportedWithEstimated)
+            assertEquals("≈58%", panel.findViewWithTag<TextView>("pack.metric.battery").text.toString())
+
+            shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(1_501))
+            assertEquals("—", panel.findViewWithTag<TextView>("pack.metric.battery").text.toString())
+
+            // Zero reported beats fresh estimated; zero estimated shows ≈0%; future/invalid are rejected.
+            val zeroClock = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+            panel.render(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(zeroClock),
+                    batteryLevelReported = batteryReading(0u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(zeroClock),
+                    batteryLevelEstimated = batteryReading(50u, MobileValueSourceDto.ESTIMATED),
+                    batteryLevelEstimatedObservedAtMs = MobileMonotonicMillisDto(zeroClock),
+                ),
+            ))
+            assertEquals("0%", panel.findViewWithTag<TextView>("pack.metric.battery").text.toString())
+
+            panel.render(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(zeroClock),
+                    batteryLevelReported = batteryReading(101u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(zeroClock),
+                    batteryLevelEstimated = batteryReading(0u, MobileValueSourceDto.ESTIMATED),
+                    batteryLevelEstimatedObservedAtMs = MobileMonotonicMillisDto(zeroClock),
+                ),
+            ))
+            assertEquals("≈0%", panel.findViewWithTag<TextView>("pack.metric.battery").text.toString())
+
+            panel.render(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(zeroClock),
+                    batteryLevelReported = batteryReading(88u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(zeroClock + 1uL),
+                    batteryLevelEstimated = null,
+                    batteryLevelEstimatedObservedAtMs = null,
+                ),
+            ))
+            assertEquals("—", panel.findViewWithTag<TextView>("pack.metric.battery").text.toString())
+
+            panel.render(replay.copy(
+                bms = null,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(zeroClock),
+                    batteryLevelReported = batteryReading(101u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(zeroClock),
+                    batteryLevelEstimated = null,
+                    batteryLevelEstimatedObservedAtMs = null,
+                ),
+            ))
+            assertEquals("—", panel.findViewWithTag<TextView>("pack.metric.battery").text.toString())
+
+            // Overview (bms present without energyPercent): transitions reported -> ≈estimated -> hidden on clock only.
+            val overviewNoEnergy = baseSnapshot(listOf(group(1, 3968))).copy(energyPercent = null)
+            panel.render(replay.copy(
+                bms = overviewNoEnergy,
+                telemetry = baseTelemetry.copy(
+                    atMs = MobileMonotonicMillisDto(zeroClock),
+                    batteryLevelReported = batteryReading(80u, MobileValueSourceDto.REPORTED),
+                    batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(zeroClock - 1_500uL),
+                    batteryLevelEstimated = batteryReading(62u, MobileValueSourceDto.ESTIMATED),
+                    batteryLevelEstimatedObservedAtMs = MobileMonotonicMillisDto(zeroClock - 500uL),
+                ),
+            ))
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("pack.overview.energy").visibility)
+            assertEquals("80%", panel.findViewWithTag<TextView>("pack.overview.energy").text.toString())
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("pack.overview.segmented-bar").visibility)
+
+            shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(501))
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("pack.overview.energy").visibility)
+            assertEquals("≈62%", panel.findViewWithTag<TextView>("pack.overview.energy").text.toString())
+
+            shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(1_000))
+            assertEquals(View.GONE, panel.findViewWithTag<View>("pack.overview.energy").visibility)
+            assertEquals(View.GONE, panel.findViewWithTag<View>("pack.overview.segmented-bar").visibility)
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun bmsEnergyPercentTakesPrecedenceOverControllerFallbackIncludingZeroAndEstimated() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        try {
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+            val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
+            val panel = PackPanel(activity)
+            activity.setContentView(panel)
+            val replay = productionReplayPresentation()
+            val freshController = checkNotNull(replay.telemetry).copy(
+                atMs = MobileMonotonicMillisDto(nowMs),
+                batteryLevelReported = BatteryLevelReading(
+                    BatteryLevel(85u), MobileValueSourceDto.REPORTED, MobileValueQualityDto.KNOWN, MobileVerificationStatusDto.HARDWARE_VERIFIED,
+                ),
+                batteryLevelReportedObservedAtMs = MobileMonotonicMillisDto(nowMs),
+            )
+            val bmsZero = baseSnapshot(listOf(group(1, 3968))).copy(
+                energyPercent = BatteryLevelReading(
+                    BatteryLevel(0u), MobileValueSourceDto.REPORTED, MobileValueQualityDto.KNOWN, MobileVerificationStatusDto.SOURCE_VERIFIED,
+                ),
+            )
+            panel.render(replay.copy(bms = bmsZero, telemetry = freshController))
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("pack.overview.energy").visibility)
+            assertEquals("0%", panel.findViewWithTag<TextView>("pack.overview.energy").text.toString())
+            assertEquals(View.VISIBLE, panel.findViewWithTag<View>("pack.overview.segmented-bar").visibility)
+
+            val bmsEstimated = bmsZero.copy(
+                energyPercent = BatteryLevelReading(
+                    BatteryLevel(42u), MobileValueSourceDto.ESTIMATED, MobileValueQualityDto.KNOWN, MobileVerificationStatusDto.SOURCE_VERIFIED,
+                ),
+            )
+            panel.render(replay.copy(bms = bmsEstimated, telemetry = freshController))
+            assertEquals("≈42%", panel.findViewWithTag<TextView>("pack.overview.energy").text.toString())
         } finally {
             host.pause().stop().destroy()
         }
