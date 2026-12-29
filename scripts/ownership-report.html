@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cutout · Ownership map</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#192c32,#e9eeeb);--muted:light-dark(#52616b,#b3c0c4);--rule:light-dark(#ccd7d5,#364548);--accent:light-dark(#006859,#8ce5c8);--paper:light-dark(#f9faf7,#10181d)}
+*{box-sizing:border-box}body{margin:0 auto;padding:clamp(16px,4%,54px);max-width:1420px;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+h1{letter-spacing:-.04em;font-size:clamp(30px,4vw,48px);line-height:1.08;margin:10px 0}
+small,code{font:13px/1.5 ui-monospace,monospace}small{color:var(--accent)}p,footer{color:var(--muted);max-width:87ch}nav,form,header{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:20px 0}
+input,select,button{background:transparent;color:inherit;border:1px solid var(--rule);border-radius:7px;padding:9px 12px;font:inherit;max-width:100%}
+input{flex:1 1 300px;min-width:150px}button{cursor:pointer}button:hover,input:focus,select:focus{border-color:var(--accent)}
+button[aria-pressed=true]{background:var(--accent);color:var(--paper);border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:default}button.jump{border:0;padding:0;font:13px ui-monospace,monospace;color:var(--accent);text-align:left;overflow-wrap:anywhere}
+header{justify-content:space-between;border-bottom:1px solid var(--rule);padding-bottom:10px;margin-bottom:0}
+article{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);gap:20px;padding:14px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+article>div{min-width:0}article b,article span,article code{display:block}article b{font-size:16px;margin:2px 0}article span{font-size:13px;color:var(--muted)}footer{font-size:13px;margin-top:28px}
+@media(max-width:650px){article{grid-template-columns:1fr;gap:6px}button,select{padding:8px;font-size:14px}}
+</style>
+<main>
+<small id="version"></small>
+<h1>Ownership map</h1>
+<p>Find a field, see where it changes, then follow calls into Rust. Select a source path to inspect that file. All line numbers refer to this checkout.</p>
+<nav id="tabs" aria-label="Evidence type"></nav>
+<form id="filters" role="search">
+<input id="query" type="search" placeholder="Search by file, type, field or method" aria-label="Search">
+<select id="layer" aria-label="Layer"><option value="">All layers</option></select>
+<select id="kind" aria-label="Declaration"><option value="">All fields</option></select>
+<button type="button" id="clear">Reset</button>
+</form>
+<p id="note"></p>
+<header><b aria-live="polite" id="total"></b><div><button id="back">Previous</button> <button id="next">Next</button></div></header>
+<section id="results"></section>
+<footer>ast-grep finds declarations and assignments. sem infers function calls. Local shadowing, aliases, macros, computed names and dynamic dispatch can change the result. Garmin and SQL use text matching. Test modules, fixtures, generated bindings and dependencies are outside the intended scope. Check the cited code before changing an owner.</footer>
+</main>
+<script id="inventory" type="application/json">__INVENTORY__</script>
+<script>
+const el=id=>document.getElementById(id), {commit,files}=JSON.parse(el('inventory').textContent)
+const all=Object.entries(files)
+el('version').textContent='CUTOUT   /   '+commit+'   /   '+all.length+' source files'
+const notes={
+  Fields:'A fixed binding can hold a mutable object. Writer matches cover direct assignments in the same type and file. Review ordering flags names such as retry and generation for inspection.',
+  'Rust matches':'A native call shares a name with a Rust export. Check its receiver to confirm the link. All matching Rust targets are shown.',
+  Calls:'Same-language call candidates from sem. Lines identify the calling and called functions.',
+  Storage:'Storage APIs, SQL and preference references found in source. Each marker needs context to determine who makes the decision.',
+  'Rust methods':'Methods with a mutable receiver and public functions exposed through UniFFI. Interior mutability can also occur behind a shared reference.',
+  Files:'Tracked implementation files, including those with no field matches.'
+}
+const fields=new Set(),layers=new Set(),records=Object.fromEntries(Object.keys(notes).map(k=>[k,[]]))
+for(const [path,f] of all){
+  layers.add(f.layer)
+  const add=(tab,line,title,label,detail,links=[])=>{
+    records[tab].push({path,line,title,label,detail,links,layer:f.layer,match:[path,title,label,detail,...links.flat()].join(' ').toLowerCase()})
+  }
+  for(const field of f.fields){
+    fields.add(field.kind)
+    const writers=field.writers.map(([name,n])=>(name||'initializer')+' · '+n)
+    add('Fields',field.line,field.owner+'.'+field.name,field.kind,writers.length?'Assignments in '+writers.join(', '):'No direct assignment matched')
+  }
+  for(const [owner,method,line,name,targets] of f.calls)
+    add('Rust matches',line,name,owner+(method?'.'+method:''),targets.length+' export match'+(targets.length===1?'':'es'),targets)
+  for(const [name,line,to,called,n] of f.edges)
+    add('Calls',line,name,'Caller',called,[[to,n]])
+  for(const [line,name] of f.storage) add('Storage',line,name,'Source match','')
+  for(const [owner,name,line] of f.mutations) add('Rust methods',line,owner+'.'+name,'&mut self','')
+  for(const [owner,name,line] of f.exports) add('Rust methods',line,owner+'.'+name,'UniFFI export','')
+  add('Files',1,path.split('/').pop(),'File',f.fields.length+' fields · '+f.calls.length+' Rust matches · '+f.edges.length+' call candidates')
+}
+for(const [id,choices] of [['kind',fields],['layer',layers]])
+  for(const item of [...choices].sort()) el(id).add(new Option(item,item))
+let tab='Fields',page=0,rows=[],size=25
+const make=(type,value)=>{const n=document.createElement(type);n.textContent=value;return n}
+function link(path,line,owner,name){
+  const b=make('button',path+':'+line+(name?'  '+owner+'.'+name:''))
+  b.className='jump'
+  b.onclick=()=>{reset();el('query').value=path;tab=name?'Rust methods':'Fields';filter();if(!rows.length){tab='Calls';filter()}}
+  return b
+}
+function display(){
+  const start=page*size,end=Math.min(start+size,rows.length)
+  el('back').disabled=page===0
+  el('next').disabled=end===rows.length
+  el('total').textContent=rows.length?(start+1)+'–'+end+' of '+rows.length.toLocaleString():'No matches'
+  el('results').replaceChildren()
+  for(const r of rows.slice(start,end)){
+    const row=make('article',''),lhs=make('div',''),rhs=make('div','')
+    lhs.append(make('small',r.layer+'  /  '+r.label),make('b',r.title))
+    rhs.append(link(r.path,r.line),make('span',r.detail))
+    for(const target of r.links)rhs.append(link(...target),make('br',''))
+    row.append(lhs,rhs)
+    el('results').append(row)
+  }
+}
+function filter(){
+  for(const button of el('tabs').children)button.setAttribute('aria-pressed',button.textContent===tab)
+  el('kind').hidden=tab!=='Fields'
+  el('note').textContent=notes[tab]
+  const words=el('query').value.toLowerCase().trim().split(/\s+/)
+  rows=records[tab].filter(r=>(!el('layer').value||el('layer').value===r.layer)
+    && (tab!=='Fields'||!el('kind').value||el('kind').value===r.label)
+    && words.every(word=>r.match.includes(word)))
+  page=0
+  display()
+}
+function reset(){el('filters').reset();tab='Fields'}
+for(const name of Object.keys(notes)){
+  const button=make('button',name)
+  button.onclick=()=>{tab=name;filter()}
+  el('tabs').append(button)
+}
+el('filters').onsubmit=event=>event.preventDefault()
+el('filters').oninput=filter
+el('back').onclick=()=>{page--;display()}
+el('next').onclick=()=>{page++;display()}
+el('clear').onclick=()=>{reset();filter()}
+el('kind').value='Review ordering'
+filter()
+</script>
+</html>
