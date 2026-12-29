@@ -4503,20 +4503,23 @@ public struct EucRideScreenState: Equatable, Hashable, Sendable {
 
 extension TelemetrySnapshot {
     public var hasVisibleRideValues: Bool {
-        speed != nil
-            || voltage != nil
-            || batteryCurrent != nil
-            || motorCurrent != nil
-            || power != nil
-            || controllerTemperature != nil
-            || motorTemperature != nil
-            || batteryTemperature != nil
-            || pwm != nil
-            || footpad != nil
-            || pitch != nil
-            || roll != nil
-            || batteryLevelReported != nil
-            || batteryLevelEstimated != nil
+        mobileRideHasReadings(
+            values: MobileRideReadingPresence(
+                speed: speed != nil,
+                voltage: voltage != nil,
+                batteryCurrent: batteryCurrent != nil,
+                motorCurrent: motorCurrent != nil,
+                power: power != nil,
+                controllerTemperature: controllerTemperature != nil,
+                motorTemperature: motorTemperature != nil,
+                batteryTemperature: batteryTemperature != nil,
+                pwm: pwm != nil,
+                footpad: footpad != nil,
+                pitch: pitch != nil,
+                roll: roll != nil,
+                reportedLevel: batteryLevelReported != nil,
+                estimatedLevel: batteryLevelEstimated != nil
+            ))
     }
 
     fileprivate var hasTemperature: Bool {

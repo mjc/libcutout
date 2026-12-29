@@ -5758,7 +5758,7 @@ extension CutoutAppModelTests {
             footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(ready.label, .ready)
         XCTAssertEqual(ready.displayText, "Ready")
@@ -5776,7 +5776,7 @@ extension CutoutAppModelTests {
             footpad: footpadBoth,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(balancing.label, .balancing)
         XCTAssertFalse(balancing.isMoving)
@@ -5795,7 +5795,7 @@ extension CutoutAppModelTests {
             footpad: footpadBoth,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live,
+            linkStage: .live,
             freshReadingsAt: MonotonicMilliseconds(9_000)
         )
         XCTAssertEqual(parkedAfterContactExpires.label, .parked)
@@ -5811,7 +5811,7 @@ extension CutoutAppModelTests {
             footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(parked.label, .parked)
         XCTAssertEqual(parked.displayText, "Parked")
@@ -5829,7 +5829,7 @@ extension CutoutAppModelTests {
             footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(charging.label, .charging)
         XCTAssertTrue(charging.usesChargeHero)
@@ -5848,7 +5848,7 @@ extension CutoutAppModelTests {
             footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(full.label, .batteryFull)
         XCTAssertTrue(full.usesChargeHero)
@@ -5866,7 +5866,7 @@ extension CutoutAppModelTests {
             footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(chargeStopped.label, .chargingStopped)
         XCTAssertFalse(chargeStopped.usesChargeHero)
@@ -5884,7 +5884,7 @@ extension CutoutAppModelTests {
             footpad: footpadBoth,
             isRefloatPackage: true,
             isStale: true,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(stale.label, .dataStale)
         XCTAssertTrue(stale.isMissing)
@@ -5901,7 +5901,7 @@ extension CutoutAppModelTests {
             footpad: footpadBoth,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(restored.label, .riding)
         XCTAssertTrue(restored.isRestoredTransition)
@@ -5918,7 +5918,7 @@ extension CutoutAppModelTests {
             footpad: footpadOff,
             isRefloatPackage: true,
             isStale: false,
-            connectionPhase: .live
+            linkStage: .live
         )
         XCTAssertEqual(freshReady.label, .ready)
         XCTAssertFalse(freshReady.isRestoredTransition)
@@ -6120,7 +6120,7 @@ extension CutoutAppModelTests {
             footpad: nil,
             isRefloatPackage: false,
             isStale: false,
-            connectionPhase: .live,
+            linkStage: .live,
             freshReadingsAt: drawAt
         )
         XCTAssertEqual(contradictoryRegen.label, .riding)
@@ -6144,7 +6144,7 @@ extension CutoutAppModelTests {
             footpad: nil,
             isRefloatPackage: false,
             isStale: false,
-            connectionPhase: .live,
+            linkStage: .live,
             freshReadingsAt: regenAt
         )
         XCTAssertEqual(trustedRegen.label, .regen)

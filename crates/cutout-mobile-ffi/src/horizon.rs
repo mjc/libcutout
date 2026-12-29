@@ -753,14 +753,7 @@ pub struct MobileHorizonWristFrameDto {
 pub fn mobile_resolve_horizon_wrist_frame(
     input: MobileHorizonWristInputDto,
 ) -> MobileHorizonWristFrameDto {
-    let attempt_connected = input.connection.as_ref().is_some_and(|link| {
-        link.readiness == crate::MobileConnectionReadinessDto::Verified
-            && link.transport == crate::MobileConnectionTransportStateDto::Connected
-            && link
-                .token
-                .as_ref()
-                .is_some_and(|token| token.generation == link.generation)
-    });
+    let attempt_connected = input.connection.as_ref().is_some_and(verified_attempt);
     let connected = attempt_connected || (input.display_is_live && input.connection.is_none());
     let timing = cutout_core::resolve_horizon_wrist_timing_with_fields(
         connected,
@@ -1140,6 +1133,197 @@ pub fn mobile_resolve_horizon_ride_layout(
     input: MobileHorizonRideLayoutInputDto,
 ) -> MobileHorizonRideLayoutProjectionDto {
     resolve_horizon_ride_layout(input.into()).into()
+}
+
+/// Presentation for a link before Ride has a visible instrument reading.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileRideLinkProgress {
+    Idle,
+    Connecting,
+    Discovering,
+    Identifying,
+}
+
+/// Render navigation and instruments from the same attempt and link facts.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct MobileRideLinkProjection {
+    pub transport_active: bool,
+    pub verified: bool,
+    /// Navigation effect identity. Repeated frames of the same ride must not reopen Ride.
+    pub open_ride_generation: Option<u64>,
+    pub return_to_picker: bool,
+    pub progress: MobileRideLinkProgress,
+    pub condition: MobileHorizonConnectionConditionDto,
+}
+
+fn verified_attempt(link: &crate::MobileConnectionAttemptSnapshotDto) -> bool {
+    link.readiness == crate::MobileConnectionReadinessDto::Verified
+        && link.transport == crate::MobileConnectionTransportStateDto::Connected
+        && link
+            .token
+            .as_ref()
+            .is_some_and(|token| token.generation == link.generation)
+}
+
+/// Project a live transport or a demo. A verified link can enter Ride before telemetry.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_link_projection(
+    stage: Option<crate::MobileLinkStageDto>,
+    attempt: Option<crate::MobileConnectionAttemptSnapshotDto>,
+    demo_lost: Option<bool>,
+    has_readings: bool,
+    stale: bool,
+) -> MobileRideLinkProjection {
+    use crate::MobileLinkStageDto as Stage;
+    use MobileHorizonConnectionStateDto as State;
+    use MobileRideLinkProgress as Progress;
+    let verified = attempt
+        .as_ref()
+        .map_or(stage == Some(Stage::Live), verified_attempt);
+    let progress = match stage {
+        Some(Stage::Connecting | Stage::Retrying) => Progress::Connecting,
+        Some(Stage::Discovering) => Progress::Discovering,
+        Some(Stage::Identified | Stage::Subscribing | Stage::Live) => Progress::Identifying,
+        Some(
+            Stage::Starting
+            | Stage::Scanning
+            | Stage::PermissionDenied
+            | Stage::Unavailable
+            | Stage::Failed
+            | Stage::Capturing,
+        )
+        | None => Progress::Idle,
+    };
+    let state = if let Some(is_lost) = demo_lost {
+        State::Demo { is_lost }
+    } else if verified {
+        if has_readings {
+            State::VerifiedTelemetry { is_stale: stale }
+        } else {
+            State::WaitingForData
+        }
+    } else if stage == Some(Stage::Retrying) {
+        State::Reconnecting
+    } else if progress == Progress::Idle {
+        State::Disconnected
+    } else {
+        State::Connecting
+    };
+    MobileRideLinkProjection {
+        transport_active: attempt.as_ref().is_some_and(|link| {
+            link.transport != crate::MobileConnectionTransportStateDto::Disconnected
+        }),
+        open_ride_generation: attempt
+            .as_ref()
+            .filter(|_| verified && demo_lost.is_none())
+            .map(|link| link.generation),
+        verified,
+        return_to_picker: demo_lost.is_none() && !verified && progress == Progress::Idle,
+        progress,
+        condition: mobile_resolve_horizon_connection_condition(state),
+    }
+}
+
+/// A zero reading is present. A timestamp alone does not make an empty snapshot visible.
+#[derive(Clone, Copy, Debug, Default, uniffi::Record)]
+pub struct MobileRideReadingPresence {
+    pub speed: bool,
+    pub voltage: bool,
+    pub battery_current: bool,
+    pub motor_current: bool,
+    pub power: bool,
+    pub controller_temperature: bool,
+    pub motor_temperature: bool,
+    pub battery_temperature: bool,
+    pub pwm: bool,
+    pub footpad: bool,
+    pub pitch: bool,
+    pub roll: bool,
+    pub reported_level: bool,
+    pub estimated_level: bool,
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_has_readings(values: MobileRideReadingPresence) -> bool {
+    values.speed
+        || values.voltage
+        || values.battery_current
+        || values.motor_current
+        || values.power
+        || values.controller_temperature
+        || values.motor_temperature
+        || values.battery_temperature
+        || values.pwm
+        || values.footpad
+        || values.pitch
+        || values.roll
+        || values.reported_level
+        || values.estimated_level
+}
+
+#[cfg(test)]
+mod mobile_link_tests {
+    use super::*;
+    use crate::MobileLinkStageDto as Stage;
+    use MobileHorizonConnectionConditionDto as Condition;
+
+    #[test]
+    fn late_attempt_and_demo_dropouts_cannot_open_a_live_ride() {
+        let mut attempt = crate::MobileConnectionAttemptSnapshotDto {
+            generation: 4,
+            revision: 1,
+            token: Some(crate::MobileConnectionAttemptTokenDto {
+                generation: 3,
+                platform_identifier: "wheel".into(),
+            }),
+            readiness: crate::MobileConnectionReadinessDto::Verified,
+            transport: crate::MobileConnectionTransportStateDto::Connected,
+            deadline_ms: None,
+        };
+        let project = |attempt| {
+            mobile_ride_link_projection(Some(Stage::Live), Some(attempt), None, false, false)
+        };
+        let late = project(attempt.clone());
+        assert!(!late.verified);
+        assert_eq!(late.open_ride_generation, None);
+        attempt.generation = 3;
+        let current = project(attempt);
+        assert!(current.verified);
+        assert_eq!(current.open_ride_generation, Some(3));
+        let demo = mobile_ride_link_projection(None, None, Some(true), true, false);
+        assert!(!demo.verified && !demo.return_to_picker);
+        assert_eq!(demo.condition, Condition::SignalLost);
+    }
+
+    #[test]
+    fn live_before_speed_and_reconnect_are_distinct_from_disconnect() {
+        let project =
+            |stage, data, stale| mobile_ride_link_projection(Some(stage), None, None, data, stale);
+        let waiting = project(Stage::Live, false, true);
+        assert!(waiting.verified);
+        assert!(!waiting.return_to_picker);
+        assert_eq!(waiting.condition, Condition::WaitingForData);
+        assert_eq!(project(Stage::Live, true, false).condition, Condition::Live);
+        assert_eq!(
+            project(Stage::Live, true, true).condition,
+            Condition::DataStale
+        );
+        assert_eq!(
+            project(Stage::Retrying, false, true).condition,
+            Condition::Reconnecting
+        );
+        assert!(project(Stage::Failed, true, false).return_to_picker);
+        assert!(!project(Stage::Subscribing, false, false).return_to_picker);
+        assert!(!mobile_ride_has_readings(
+            MobileRideReadingPresence::default()
+        ));
+        assert!(mobile_ride_has_readings(MobileRideReadingPresence {
+            speed: true,
+            ..Default::default()
+        }));
+    }
 }
 
 /// Resolves Horizon connection readiness from a structured [`MobileHorizonConnectionStateDto`].

@@ -34,7 +34,6 @@ import uniffi.cutout_mobile_ffi.MobileChargeEstimateUnavailableReasonDto
 import uniffi.cutout_mobile_ffi.MobileChargeModeDto
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
-import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileDurationDto
 import uniffi.cutout_mobile_ffi.MobileEstimateConfidenceDto
 import uniffi.cutout_mobile_ffi.MobileEstimateKindDto
@@ -45,7 +44,8 @@ import uniffi.cutout_mobile_ffi.MobileFootpadTelemetryV2Dto
 import uniffi.cutout_mobile_ffi.MobileHorizonBatterySampleDto
 import uniffi.cutout_mobile_ffi.MobileHorizonConnectionConditionDto
 import uniffi.cutout_mobile_ffi.MobileDeviceIdentityDto
-import uniffi.cutout_mobile_ffi.MobileHorizonConnectionStateDto
+import uniffi.cutout_mobile_ffi.MobileRideLinkProgress
+import uniffi.cutout_mobile_ffi.MobileRideReadingPresence
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeInputDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadContactSummaryDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeModeDto
@@ -105,7 +105,8 @@ import uniffi.cutout_mobile_ffi.MobileVescRideWarningDto
 import uniffi.cutout_mobile_ffi.RideOperatingState
 import uniffi.cutout_mobile_ffi.mobileDefaultRideDisplayPreferences
 import uniffi.cutout_mobile_ffi.mobileNormalizeRideDisplayPreferences
-import uniffi.cutout_mobile_ffi.mobileResolveHorizonConnectionCondition
+import uniffi.cutout_mobile_ffi.mobileRideHasReadings
+import uniffi.cutout_mobile_ffi.mobileRideLinkProjection
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonMarginSeverity
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonRangeSlotDecision
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonRideLayout
@@ -492,7 +493,9 @@ class RideDashboardView(
         val identity = value.session?.identity
         val connection = value.session?.connection
         val token = connection?.token
-        active = connection?.transport?.let { it != MobileConnectionTransportStateDto.DISCONNECTED } == true
+        val rideLink = value.rideLink()
+        val verified = rideLink.verified
+        active = rideLink.transportActive
 
         if (activeDemo == null && value.sessionBacked) {
             cockpitTracker?.reset()
@@ -583,7 +586,7 @@ class RideDashboardView(
             ?: if (identity?.protocol == MobileProtocolFamilyDto.VESC) context.getString(R.string.ride_vesc_default_title)
             else context.getString(R.string.find_pev)
         val readiness = connection?.readiness
-        val snapshot = value.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
+        val snapshot = value.telemetry.takeIf { verified }
         val projection = dashboardProjection(snapshot)
         val metrics = projection?.dashboardMetrics.orEmpty()
         val powerMetric = metrics.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Power>().firstOrNull()
@@ -641,7 +644,7 @@ class RideDashboardView(
                 snapshot?.atMs?.milliseconds,
                 nowMs,
             )
-            if (readiness == MobileConnectionReadinessDto.VERIFIED &&
+            if (verified &&
                 snapshot != null &&
                 telemetryFresh &&
                 !detachedAfterAttach &&
@@ -678,17 +681,17 @@ class RideDashboardView(
         val headroomFresh = liveTelemetryFresh && !headroomStale
         val liveSnapshot = snapshot.takeIf { liveTelemetryFresh }
         val batterySample = liveSnapshot?.horizonBattery(nowMs)
-        val liveBms = value.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveTelemetryFresh }
+        val liveBms = value.bms.takeIf { verified && liveTelemetryFresh }
         val speedObservedAt = liveSnapshot?.speedObservedAtMs?.milliseconds
         val speedFresh = liveSnapshot?.speed != null &&
             speedObservedAt?.let { telemetrySampleIsFresh(it, nowMs) } == true
 
-        val flowSnapshot = snapshot.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
+        val flowSnapshot = snapshot
         val footpadSnapshot = flowSnapshot.takeIf { activeDemo?.inDropout != true }
         val powerInput = horizonPowerInput(flowSnapshot, nowMs)
         val efficiencyTrackerForFrame = if (activeDemo != null) demoEfficiencyTracker else efficiencyTracker
         val canObserve = activeDemo != null ||
-            (active && token != null && readiness == MobileConnectionReadinessDto.VERIFIED && !detachedAfterAttach)
+            (active && token != null && verified && !detachedAfterAttach)
         val powerFlow = if (canObserve && liveSnapshot != null && efficiencyTrackerForFrame != null) {
             efficiencyTrackerForFrame.observeHorizon(
                 powerInput,
@@ -707,7 +710,7 @@ class RideDashboardView(
             efficiencyTrackerForFrame?.pause()
             mobileProjectHorizonPowerFlow(powerInput)
         }
-        if (activeDemo == null && active && readiness == MobileConnectionReadinessDto.VERIFIED && flowSnapshot != null) {
+        if (activeDemo == null && active && verified && flowSnapshot != null) {
             val expirationDeadlines = mutableListOf<ULong>()
             fun addFreshDeadline(observedAtMs: ULong?, maxAgeMs: ULong) {
                 observedAtMs ?: return
@@ -756,6 +759,7 @@ class RideDashboardView(
         warningStatus = activeVescWarning != null || isStaleTelemetry ||
             (activeDemo != null && !activeDemo.inDropout && activeDemo.frame.warningActive)
 
+        val progress = rideLink.progress
         statusText = when {
             activeDemo != null && isStaleTelemetry -> context.getString(R.string.ride_cockpit_telemetry_lost)
             activeDemo != null -> context.getString(R.string.demo_status_active)
@@ -764,18 +768,18 @@ class RideDashboardView(
                 ui.label(if (applicationDiscoveryFailed) "device.type.discovery_failed" else "device.type.discovery_pending")
             classificationRequirement == MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED ->
                 ui.label("device.type.choose")
-            readiness == MobileConnectionReadinessDto.VERIFIED && isStaleTelemetry ->
+            verified && isStaleTelemetry ->
                 context.getString(R.string.ride_cockpit_telemetry_lost)
-            readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null -> when (displayKind) {
+            verified && liveSnapshot != null -> when (displayKind) {
                 DisplayKind.EUC, DisplayKind.STANDARD_VESC, DisplayKind.UNKNOWN -> eucStatus(liveSnapshot.operatingState)
                 DisplayKind.VESC -> vescStatus(liveSnapshot)
             }
-            readiness == MobileConnectionReadinessDto.VERIFIED -> ui.label("euc.status.connected")
+            verified -> ui.label("euc.status.connected")
             readiness == MobileConnectionReadinessDto.RECORD_ONLY -> context.getString(R.string.record_only)
             readiness == MobileConnectionReadinessDto.CONFLICTED -> context.getString(R.string.connection_conflict)
-            value.phase == NativePhase.CONNECTING -> context.getString(R.string.connecting)
-            value.phase == NativePhase.DISCOVERING -> context.getString(R.string.discovering)
-            value.phase == NativePhase.IDENTIFYING -> context.getString(R.string.identifying)
+            progress == MobileRideLinkProgress.CONNECTING -> context.getString(R.string.connecting)
+            progress == MobileRideLinkProgress.DISCOVERING -> context.getString(R.string.discovering)
+            progress == MobileRideLinkProgress.IDENTIFYING -> context.getString(R.string.identifying)
             else -> context.getString(R.string.disconnected)
         }
         if ((classificationRequirement == null || classificationRequirement == MobileVehicleClassificationRequirementDto.RESOLVED) &&
@@ -825,10 +829,9 @@ class RideDashboardView(
         val sessionGeneration = token?.generation
         val contextSessionIsCurrent =
             active &&
-                connection?.readiness == MobileConnectionReadinessDto.VERIFIED &&
+                verified &&
                 identity?.classificationRequirement == MobileVehicleClassificationRequirementDto.RESOLVED &&
                 sessionGeneration != null &&
-                connection.generation == sessionGeneration &&
                 (activeDemo != null || trackedAttemptToken == token) &&
                 rideLayout.connectionGeneration == sessionGeneration
         val contextVehicleKind = identity?.vehicleKind.takeIf { contextSessionIsCurrent }
@@ -906,7 +909,7 @@ class RideDashboardView(
         }
         val vescMotorConfiguration = value.vescMotorConfiguration.takeIf {
             displayKind in setOf(DisplayKind.VESC, DisplayKind.STANDARD_VESC) && value.session?.connection?.token != null &&
-                readiness == MobileConnectionReadinessDto.VERIFIED
+                verified
         }
         val efficiencyProjection = efficiencyTrackerForFrame?.rideProjection(
             nowMs,
@@ -915,7 +918,7 @@ class RideDashboardView(
         val efficiencyText = formatEfficiencyProjection(efficiencyProjection, useMetricUnits)
         val rangeLearningInput = MobileHorizonRangeLearningInputDto(
             isLive = (activeDemo != null && !activeDemo.inDropout) ||
-                (active && readiness == MobileConnectionReadinessDto.VERIFIED && liveSnapshot != null),
+                (active && verified && liveSnapshot != null),
             isStale = !liveTelemetryFresh,
             operatingState = liveSnapshot?.operatingState,
             chargeMode = liveSnapshot?.chargeMode?.value,
@@ -1102,7 +1105,7 @@ class RideDashboardView(
             MobileVehicleClassificationRequirementDto.USER_SELECTION_REQUIRED ->
                 true
             MobileVehicleClassificationRequirementDto.RESOLVED, null ->
-                readiness == MobileConnectionReadinessDto.VERIFIED || snapshot != null || displayKind != DisplayKind.UNKNOWN
+                verified || snapshot != null || displayKind != DisplayKind.UNKNOWN
         }
         val palette = effectivePalette(showInstruments)
         setBackgroundColor(palette.canvas)
@@ -1171,8 +1174,8 @@ class RideDashboardView(
             }
         }
         val current = latestPresentation
-        val readiness = current?.session?.connection?.readiness
-        val rawSnapshot = current?.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
+        val verified = current.rideLink().verified
+        val rawSnapshot = current?.telemetry.takeIf { verified }
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val liveFresh = rawSnapshot != null && telemetrySampleIsFresh(rawSnapshot.atMs?.milliseconds, nowMs)
         val snapshot = rawSnapshot.takeIf { liveFresh }
@@ -1182,7 +1185,7 @@ class RideDashboardView(
             horizonInstrumentPanel?.tileDeckView?.let { deck ->
                 val thermal = dashboardProjection(snapshot)?.dashboardMetrics
                     ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>()?.firstOrNull()?.readback
-                val bms = current.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveFresh }
+                val bms = current.bms.takeIf { verified && liveFresh }
                 deck.update(
                     palette = effectivePalette(),
                     tiles = displayPreferences.tiles,
@@ -1222,8 +1225,8 @@ class RideDashboardView(
         phoneSpeedReadback = value
         if (demoState != null) return
         val current = latestPresentation ?: return
-        val readiness = current.session?.connection?.readiness
-        val rawSnapshot = current.telemetry.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED }
+        val verified = current.rideLink().verified
+        val rawSnapshot = current.telemetry.takeIf { verified }
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val telemetryFresh = telemetrySampleIsFresh(rawSnapshot?.atMs?.milliseconds, nowMs)
         val liveFresh = rawSnapshot != null && telemetryFresh
@@ -1234,7 +1237,7 @@ class RideDashboardView(
         val snapshot = rawSnapshot.takeIf { liveFresh }
         val thermal = dashboardProjection(snapshot)?.dashboardMetrics
             ?.filterIsInstance<MobileRiderDashboardMetricDescriptorDto.Thermal>()?.firstOrNull()?.readback
-        val bms = current.bms.takeIf { readiness == MobileConnectionReadinessDto.VERIFIED && liveFresh }
+        val bms = current.bms.takeIf { verified && liveFresh }
         horizonInstrumentPanel?.tileDeckView?.update(
             palette = effectivePalette(),
             tiles = displayPreferences.tiles,
@@ -1256,7 +1259,7 @@ class RideDashboardView(
         if (active && lastObservedAtMs != null) {
             val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
             val snapshot = current.telemetry.takeIf {
-                current.session?.connection?.readiness == MobileConnectionReadinessDto.VERIFIED
+                current.rideLink().verified
             }
             val atMs = snapshot?.atMs?.milliseconds ?: lastObservedAtMs
             val normalTimestamps = listOfNotNull(
@@ -2324,21 +2327,7 @@ class RideDashboardView(
         updateDemoControls()
 
         val isBalanceMode = horizonRideLayoutProjection?.allowsHeadroomWarnings == true
-        val connectionState = when {
-            demoState != null -> MobileHorizonConnectionStateDto.Demo(isLost = demoState?.inDropout == true)
-            latestPresentation?.session?.connection?.readiness != MobileConnectionReadinessDto.VERIFIED -> when (latestPresentation?.phase) {
-                NativePhase.CONNECTING,
-                NativePhase.DISCOVERING,
-                NativePhase.IDENTIFYING,
-                -> MobileHorizonConnectionStateDto.Connecting
-                NativePhase.IDLE,
-                null,
-                -> MobileHorizonConnectionStateDto.Disconnected
-            }
-            latestPresentation?.telemetry == null -> MobileHorizonConnectionStateDto.WaitingForData
-            else -> MobileHorizonConnectionStateDto.VerifiedTelemetry(isStale = !telemetryFresh)
-        }
-        val condition = mobileResolveHorizonConnectionCondition(connectionState)
+        val condition = latestPresentation.rideLink(demoState?.inDropout, !telemetryFresh, latestPresentation?.telemetry).condition
         val batteryPercent = batterySample?.percent?.toInt()
         // The caller gates this sample on a verified link and no dropout. Rust
         // expires contact and each ADC independently of the aggregate timestamp.
@@ -2922,3 +2911,36 @@ class RideDashboardView(
         )
     }
 }
+
+
+internal fun BlePresentation?.rideLink(
+    demoLost: Boolean? = null,
+    stale: Boolean = false,
+    telemetry: MobileTelemetrySnapshotDto? = null,
+) =
+    mobileRideLinkProjection(
+        stage = this?.link?.stage,
+        attempt = this?.session?.connection,
+        demoLost = demoLost,
+        hasReadings = telemetry?.let { sample ->
+            mobileRideHasReadings(
+                MobileRideReadingPresence(
+                    speed = sample.speed != null,
+                    voltage = sample.voltage != null,
+                    batteryCurrent = sample.batteryCurrent != null,
+                    motorCurrent = sample.motorCurrent != null,
+                    power = sample.power != null,
+                    controllerTemperature = sample.controllerTemperature != null,
+                    motorTemperature = sample.motorTemperature != null,
+                    batteryTemperature = sample.batteryTemperature != null,
+                    pwm = sample.pwm != null,
+                    footpad = sample.footpad != null,
+                    pitch = sample.pitch != null,
+                    roll = sample.roll != null,
+                    reportedLevel = sample.batteryLevelReported != null,
+                    estimatedLevel = sample.batteryLevelEstimated != null,
+                ),
+            )
+        } ?: false,
+        stale = stale,
+    )

@@ -45,7 +45,6 @@ import android.window.OnBackInvokedDispatcher
 import androidx.core.content.FileProvider
 import uniffi.cutout_mobile_ffi.CutoutSessionStateHandle
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
-import uniffi.cutout_mobile_ffi.MobileConnectionReadinessDto
 import uniffi.cutout_mobile_ffi.MobileDemoVehicleProfileDto
 import uniffi.cutout_mobile_ffi.MobileDeviceSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileGarageCommand
@@ -103,7 +102,8 @@ class MainActivity : Activity() {
     private var rideDisplayPreview: RideDisplayPreview? = null
     private var pendingLastRideTag: String? = null
     private var testPresentationOverride: BlePresentation? = null
-    private var lastRenderedConnectionVerified = false
+    // Deduplicate navigation so browsing Garage during the same ride stays on screen.
+    private var lastRoutedRideGeneration: ULong? = null
     private val latest: BlePresentation get() = testPresentationOverride ?: client.latestPresentation
     private var scanned = false
     private var resumed = false
@@ -305,6 +305,7 @@ class MainActivity : Activity() {
                 client.browseNearby()
             },
             presentationProvider = ::activePresentation,
+            garageActionStateProvider = client::garageActionState,
         )
         picker.onScanFromFindAnother = {
             scanStoppedByUser = false
@@ -1180,18 +1181,15 @@ class MainActivity : Activity() {
     private fun activePresentation(): BlePresentation = latestDemoState?.presentation ?: latest
 
     private fun isVerifiedConnection(value: BlePresentation = latest): Boolean =
-        value.session?.connection?.let {
-            it.token != null && it.readiness == MobileConnectionReadinessDto.VERIFIED
-        } == true
+        value.rideLink().verified
 
     /** Also consumed by deterministic instrumentation using the real Rust capture replay. */
     internal fun render(value: BlePresentation) {
-        val hadConnection = lastRenderedConnectionVerified
+        val route = value.rideLink()
         testPresentationOverride = value.takeUnless { it === client.latestPresentation }
-        lastRenderedConnectionVerified = isVerifiedConnection(value)
         val active = activePresentation()
         app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
-        val connected = isVerifiedConnection(value)
+        val connected = route.verified
         if (connected && demoController.isActive) {
             closeRideDisplayPreview(reopenSettings = false)
             demoController.stop()
@@ -1202,12 +1200,13 @@ class MainActivity : Activity() {
             closeRideDisplayPreview(reopenSettings = false, restoreBeforeTargetChange = true)
         }
         if (!demoActive) {
-            if (!hadConnection && connected && page == R.string.devices) showPage(R.string.ride)
-            if (hadConnection && !connected && (page == R.string.ride || page == R.string.configuration || page == R.string.pack || page == R.string.vesc_debug)) {
-                devicesReturnPage = null
-                showPage(R.string.devices)
-            }
-            if (!connected && page == R.string.ride && value.phase == NativePhase.IDLE) {
+            val generation = route.openRideGeneration
+            if (generation != null) {
+                if (lastRoutedRideGeneration != generation) {
+                    lastRoutedRideGeneration = generation
+                    if (page == R.string.devices) showPage(R.string.ride)
+                }
+            } else if (route.returnToPicker && page in SESSION_PAGES) {
                 devicesReturnPage = null
                 showPage(R.string.devices)
             }
@@ -1315,7 +1314,7 @@ class MainActivity : Activity() {
             navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
             navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
             render(latest)
-            if (!connected && page in DEMO_SESSION_PAGES) {
+            if (!connected && page in SESSION_PAGES) {
                 devicesReturnPage = null
                 showPage(R.string.devices)
             } else {
@@ -2864,7 +2863,7 @@ class MainActivity : Activity() {
         private val COMPACT_PLAYER_PAGES = setOf(
             R.string.devices, R.string.ride, R.string.map, R.string.more,
         )
-        private val DEMO_SESSION_PAGES = setOf(
+        private val SESSION_PAGES = setOf(
             R.string.ride, R.string.configuration, R.string.pack, R.string.vesc_debug,
         )
         private val nestedPages = setOf(

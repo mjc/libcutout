@@ -1036,28 +1036,15 @@ final class CutoutAppModel {
         footpad: FootpadTelemetry?,
         isRefloatPackage: Bool,
         isStale: Bool,
-        connectionPhase: SessionConnectionPhase,
+        linkStage: MobileLinkStageDto,
         isDemoActive: Bool = false,
         freshReadingsAt: MonotonicMilliseconds? = nil
     ) -> MobileHorizonOperatingProjectionDto {
-        let connectionState: MobileHorizonConnectionStateDto =
-            if isDemoTelemetryLost || isDemoActive {
-                .demo(isLost: isDemoTelemetryLost)
-            } else {
-                switch connectionPhase {
-                case .starting, .scanning, .connecting, .discoveringServices, .subscribing:
-                    .connecting
-                case .bluetoothPermissionDenied, .bluetoothUnavailable, .failed:
-                    .disconnected
-                case .live:
-                    if telemetry?.hasVisibleRideValues == true {
-                        .verifiedTelemetry(isStale: isStale)
-                    } else {
-                        .waitingForData
-                    }
-                }
-            }
-        let condition = mobileResolveHorizonConnectionCondition(state: connectionState)
+        let condition = mobileRideLinkProjection(
+            stage: linkStage, attempt: nil,
+            demoLost: isDemoActive || isDemoTelemetryLost ? isDemoTelemetryLost : nil,
+            hasReadings: telemetry?.hasVisibleRideValues == true, stale: isStale
+        ).condition
         let resolvedKind = mobileResolveHorizonVehicleKind(
             vehicleKind: vehicleKind,
             isRefloatPackage: isRefloatPackage,
@@ -2783,7 +2770,7 @@ final class CutoutAppModel {
                     footpad: telemetry.footpad,
                     isRefloatPackage: isRefloat,
                     isStale: stale,
-                    connectionPhase: phase,
+                    linkStage: device.link.stage,
                     isDemoActive: isDemoActive,
                     freshReadingsAt: sampleNow
                 )
