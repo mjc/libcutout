@@ -1063,7 +1063,12 @@ mod tests {
         s.vesc_warning = Some(MobileVescRideWarningDto::None);
         s.vesc_stop_reason = Some(Stop::SwitchHalf);
         s.operating_state = RideOperatingState::Parked;
-        assert!(!mobile_ride_frame(Some(s.clone()), 101, true, None, false).warning_active);
+        let parked = mobile_ride_frame(Some(s.clone()), 101, true, None, false);
+        assert!(!parked.warning_active && parked.warning.is_none());
+        assert_eq!(
+            parked.diagnostic_title_key.as_deref(),
+            Some("vesc.stop.switch_half")
+        );
         s.vesc_warning = Some(MobileVescRideWarningDto::Sensors);
         let frame = mobile_ride_frame(Some(s.clone()), 101, true, None, false);
         let warning = frame

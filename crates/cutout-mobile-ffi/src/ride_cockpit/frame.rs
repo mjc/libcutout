@@ -32,6 +32,26 @@ pub fn mobile_ride_warning_card(
     operating_state: RideOperatingState,
     speed_mm_per_s: Option<i32>,
 ) -> Option<MobileRideWarningCardDto> {
+    let card = diagnostic_card(warning, stop)?;
+    show_warning(warning, stop, operating_state, speed_mm_per_s).then_some(card)
+}
+
+fn show_warning(
+    warning: MobileVescRideWarningDto,
+    stop: MobileVescRideStopReasonDto,
+    operating_state: RideOperatingState,
+    speed_mm_per_s: Option<i32>,
+) -> bool {
+    use MobileVescRideStopReasonDto as S;
+    warning != MobileVescRideWarningDto::None
+        || !matches!(stop, S::SwitchHalf | S::SwitchFull)
+        || mobile_ride_shows_footpad_stop(operating_state, speed_mm_per_s)
+}
+
+fn diagnostic_card(
+    warning: MobileVescRideWarningDto,
+    stop: MobileVescRideStopReasonDto,
+) -> Option<MobileRideWarningCardDto> {
     use MobileVescRideStopReasonDto as S;
     use MobileVescRideWarningDto as W;
     let title = match warning {
@@ -49,11 +69,6 @@ pub fn mobile_ride_warning_card(
         W::Error | W::BmsConnection => "vesc.warning.error",
         W::None => match stop {
             S::None => return None,
-            S::SwitchHalf | S::SwitchFull
-                if !mobile_ride_shows_footpad_stop(operating_state, speed_mm_per_s) =>
-            {
-                return None;
-            }
             S::SwitchHalf => "vesc.stop.switch_half",
             S::SwitchFull => "vesc.stop.switch_full",
             S::Pitch => "vesc.stop.pitch",
@@ -95,6 +110,10 @@ pub struct MobileRideFrameDto {
     pub assist_level: Option<u8>,
     /// Reading promoted to the temperature summary.
     pub temperature: MobileRideTemperatureProjectionDto,
+    /// Retain the diagnostic reason even when a parked switch stop is muted.
+    pub diagnostic_title_key: Option<String>,
+    /// Whether the current contact bits may be shown in details, regardless of the vehicle layout.
+    pub footpad_contact_available: bool,
     /// Live VESC warning on the current protocol.
     pub warning: Option<MobileRideWarningCardDto>,
     /// The demo has a live alert of its own.
@@ -166,15 +185,22 @@ pub fn mobile_ride_frame(
         .filter(|v| fresh(v.speed_observed_at_ms))
         .and_then(|v| v.speed)
         .map(|v| v.value.value);
-    let warning = current.filter(|_| is_vesc).and_then(|v| {
-        mobile_ride_warning_card(
-            v.vesc_warning?,
-            v.vesc_stop_reason
-                .unwrap_or(MobileVescRideStopReasonDto::None),
-            v.operating_state,
-            speed_mm_per_s,
-        )
+    let diagnostic = current.filter(|_| is_vesc).and_then(|v| {
+        let warning = v.vesc_warning?;
+        let stop = v
+            .vesc_stop_reason
+            .unwrap_or(MobileVescRideStopReasonDto::None);
+        let card = diagnostic_card(warning, stop)?;
+        let show = show_warning(warning, stop, v.operating_state, speed_mm_per_s);
+        Some((card, show))
     });
+    let diagnostic_title_key = diagnostic.as_ref().map(|(card, _)| card.title_key.clone());
+    let warning = diagnostic.and_then(|(card, show)| show.then_some(card));
+    let footpad_contact_available = demo_dropout != Some(true)
+        && s.is_some_and(|v| {
+            v.footpad.and_then(|pad| pad.contact_state).is_some()
+                && fresh(v.footpad_contact_observed_at_ms)
+        });
     let demo_warning = live && demo_dropout.is_some() && demo_warning_active;
     let temperature_input = MobileRideTemperatureInputDto {
         warning: current.and_then(|v| v.vesc_warning),
@@ -218,6 +244,8 @@ pub fn mobile_ride_frame(
             })
             .map(|v| v.value.value),
         temperature: mobile_project_ride_temperature(temperature_input, !live, now_ms),
+        diagnostic_title_key,
+        footpad_contact_available,
         warning_active: warning.is_some() || stale || demo_warning,
         warning,
         demo_warning,

@@ -725,7 +725,7 @@ class RideDashboardView(
                 context.getString(R.string.ride_cockpit_telemetry_lost)
             verified && liveSnapshot != null -> when (displayKind) {
                 DisplayKind.EUC, DisplayKind.STANDARD_VESC, DisplayKind.UNKNOWN -> eucStatus(liveSnapshot.operatingState)
-                DisplayKind.VESC -> activeVescWarning ?: vescStatus(liveSnapshot)
+                DisplayKind.VESC -> frame.diagnosticTitleKey?.let { ui.label(it) } ?: vescStatus(liveSnapshot)
             }
             verified -> ui.label("euc.status.connected")
             readiness == MobileConnectionReadinessDto.RECORD_ONLY -> context.getString(R.string.record_only)
@@ -846,7 +846,10 @@ class RideDashboardView(
                 nowMs = nowMs,
             ),
         )
-        val footpadText = if (footpadTelemetry == null) "" else horizonFootpadContactLabel(ridgeProjection.contactSummary)
+        val footpadText = footpadSnapshot?.footpad?.let { pad ->
+            if (frame.footpadContactAvailable) TelemetryValueFormatting.footpad(ui, pad)
+            else context.getString(R.string.ride_footpad_contact_unavailable)
+        }.orEmpty()
         val vescMotorConfiguration = value.vescMotorConfiguration.takeIf {
             displayKind in setOf(DisplayKind.VESC, DisplayKind.STANDARD_VESC) && value.session?.connection?.token != null &&
                 verified
