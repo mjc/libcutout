@@ -132,6 +132,18 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
         defaults.set("  \(identifier)  ", forKey: selectionKey)
         defaults.set("NF2557", forKey: nameKey)
 
+        // A prior selection takes precedence. Its lookup must leave the other board's name alone.
+        let saved = "saved-\(UUID().uuidString)"
+        try database.rememberSelectedDevice(platformIdentifier: saved, displayName: nil, updatedAtMilliseconds: 1)
+        let existing = DevicePickerSelectionStore(database: database, defaults: defaults)
+        XCTAssertEqual(existing.platformIdentifier, saved)
+        XCTAssertNil(try database.deviceName(platformIdentifier: saved))
+        XCTAssertEqual(defaults.string(forKey: nameKey), "NF2557")
+        XCTAssertNil(defaults.string(forKey: selectionKey))
+
+        // Exercise first import against an explicitly empty selection.
+        try database.clearSelectedDevice()
+        defaults.set("  \(identifier)  ", forKey: selectionKey)
         let store = DevicePickerSelectionStore(database: database, defaults: defaults)
         XCTAssertEqual(store.platformIdentifier, identifier)
         XCTAssertEqual(store.displayName(for: identifier), "NF2557")
