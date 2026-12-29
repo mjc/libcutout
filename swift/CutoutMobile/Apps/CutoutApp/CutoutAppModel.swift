@@ -769,23 +769,52 @@ final class CutoutAppModel {
         return cockpitFallbackTracker().sessionPeaks()
     }
 
+    private static func lifecycleState(_ state: MobileRideMapStateDto) -> MobileRideLifecycleStateDto {
+        switch state {
+        case .draft: .draft
+        case .active: .active
+        case .paused: .paused
+        case .stopped: .stopped
+        case .interrupted: .interrupted
+        case .discarded: .discarded
+        case .saved: .saved
+        case .imported: .imported
+        }
+    }
+
+    private func recordingMetricsInput(
+        recording: MobileRideMapSnapshotDto?,
+        boardTripDistanceMm: UInt64?,
+        telemetryFresh: Bool
+    ) -> MobileRideRecordingMetricsInputDto {
+        MobileRideRecordingMetricsInputDto(
+            connectedPlatformId: selectedRideIdentifier,
+            recording: recording.map { ride in
+                MobileRideRecordingInputDto(
+                    state: Self.lifecycleState(ride.state),
+                    associatedVehicle: ride.associatedVehicle,
+                    pointCount: ride.summary.pointCount,
+                    distanceMillimetres: ride.liveActivityStatistics?.distanceMillimetres,
+                    durationMilliseconds: ride.liveActivityStatistics?.durationMilliseconds
+                )
+            },
+            isDemo: isDemoActive,
+            demoDropout: isDemoTelemetryLost,
+            demoTripDistanceMm: demoDriver?.latestFrame.tripDistanceMm,
+            boardTripDistanceMm: boardTripDistanceMm,
+            telemetryFresh: telemetryFresh
+        )
+    }
+
     var cockpitRideDistanceMillimetres: UInt64? {
-        if let demoDriver {
-            return demoDriver.latestFrame.tripDistanceMm
-        }
-        if let recording = currentRecordingSnapshot,
-            recording.state.isOpen,
-            recording.summary.pointCount > 0,
-            let distance = recording.liveActivityStatistics?.distanceMillimetres,
-            let selectedRideIdentifier,
-            recordingMatchesConnectedVehicle(
-                associatedVehicle: recording.associatedVehicle,
-                connectedPlatformId: selectedRideIdentifier
-            )
-        {
-            return distance
-        }
-        return vescRideSnapshot?.tripDistance?.value
+        mobileProjectRideRecordingMetrics(
+            input: recordingMetricsInput(
+                recording: currentRecordingSnapshot,
+                boardTripDistanceMm: isDemoActive ? nil : vescRideSnapshot?.tripDistance?.value,
+                telemetryFresh: true
+            ),
+            operatingTracker: nil
+        ).tripDistanceMm
     }
 
     func startDemoSession(
@@ -2642,9 +2671,15 @@ final class CutoutAppModel {
         frame.alarmLimitText = phoneAlarmSettings.map {
             RideUnits.permillePercentText(Int64($0.pwmDutyPercent) * 10) + "%"
         }
-        if let ride = currentRecordingSnapshot, ride.state.isOpen, let selectedRideIdentifier,
-            recordingMatchesConnectedVehicle(
-                associatedVehicle: ride.associatedVehicle, connectedPlatformId: selectedRideIdentifier)
+        if let ride = currentRecordingSnapshot,
+            mobileProjectRideRecordingMetrics(
+                input: recordingMetricsInput(
+                    recording: ride,
+                    boardTripDistanceMm: nil,
+                    telemetryFresh: false
+                ),
+                operatingTracker: nil
+            ).recordingEligible
         {
             frame.setRide(ride, useMetricUnits: useMetric)
         }

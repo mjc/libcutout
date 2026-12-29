@@ -77,6 +77,8 @@ import uniffi.cutout_mobile_ffi.MobileHorizonPowerFlowStateDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayPreferencesDto
 import uniffi.cutout_mobile_ffi.MobileRideDisplayStore
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
+import uniffi.cutout_mobile_ffi.MobileRideRecordingInputDto
+import uniffi.cutout_mobile_ffi.MobileRideRecordingMetricsInputDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
 import uniffi.cutout_mobile_ffi.MobileRideTemperatureComponentDto
@@ -105,11 +107,11 @@ import uniffi.cutout_mobile_ffi.mobileRideDisplaySpeed
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidgeTimed
+import uniffi.cutout_mobile_ffi.mobileProjectRideRecordingMetrics
 import uniffi.cutout_mobile_ffi.mobileRideFrame
 import uniffi.cutout_mobile_ffi.mobileRideOperatingInput
 import uniffi.cutout_mobile_ffi.MobileRideFrameDto
 import uniffi.cutout_mobile_ffi.MobileHorizonFootpadRidgeDto
-import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
 import uniffi.cutout_mobile_ffi.rideAngleDisplay
 import uniffi.cutout_mobile_ffi.rideCurrentDisplay
 import uniffi.cutout_mobile_ffi.rideEfficiencyDisplayForUnits
@@ -1011,29 +1013,47 @@ class RideDashboardView(
         }
     }
 
+    private fun recordingMetricsInput(
+        snapshot: MobileTelemetrySnapshotDto? = null,
+        activeDemo: DemoDashboardState? = demoState,
+        telemetryFresh: Boolean = false,
+    ): MobileRideRecordingMetricsInputDto {
+        val connected = latestPresentation?.session?.connection?.token?.platformIdentifier
+        val recording = recordingSnapshot?.let { current ->
+            MobileRideRecordingInputDto(
+                state = current.state,
+                associatedVehicle = current.associatedVehicle,
+                pointCount = current.summary.pointCount,
+                distanceMillimetres = current.liveActivityStatistics?.distanceMillimetres,
+                durationMilliseconds = current.liveActivityStatistics?.durationMilliseconds,
+            )
+        }
+        return MobileRideRecordingMetricsInputDto(
+            connectedPlatformId = connected,
+            recording = recording,
+            isDemo = activeDemo != null,
+            demoDropout = activeDemo?.inDropout == true,
+            demoTripDistanceMm = activeDemo?.frame?.tripDistanceMm,
+            boardTripDistanceMm = snapshot?.tripDistance?.value?.value,
+            telemetryFresh = telemetryFresh,
+        )
+    }
+
     private fun recordingForThisVehicle(): MobileRideMapCoreSnapshotDto? {
-        val connected = latestPresentation?.session?.connection?.token?.platformIdentifier ?: return null
         val snapshot = recordingSnapshot ?: return null
-        return snapshot.takeIf { recordingMatchesConnectedVehicle(it.associatedVehicle, connected) }
+        val projection = mobileProjectRideRecordingMetrics(recordingMetricsInput(), null)
+        return snapshot.takeIf { projection.recordingEligible }
     }
 
     private fun recordingTripText(): String {
-        val activeDemo = demoState
-        if (activeDemo != null) {
-            if (activeDemo.inDropout) return context.getString(R.string.unavailable)
-            return RideMetricFormatting.rideDistance(context, activeDemo.frame.tripDistanceMm, displayPreferences.useMetricUnits)
-        }
-        val snapshot = recordingForThisVehicle()
-        val statistics = snapshot?.liveActivityStatistics
-        return if (snapshot != null && snapshot.summary.pointCount > 0UL && statistics != null) {
-            RideMetricFormatting.rideDistance(context, statistics.distanceMillimetres, displayPreferences.useMetricUnits)
-        } else {
-            context.getString(R.string.unavailable)
-        }
+        val distance = mobileProjectRideRecordingMetrics(recordingMetricsInput(), null).recordingTripDistanceMm
+            ?: return context.getString(R.string.unavailable)
+        return RideMetricFormatting.rideDistance(context, distance, displayPreferences.useMetricUnits)
     }
 
-    private fun recordingDurationText(): String = recordingForThisVehicle()?.liveActivityStatistics
-        ?.let { RideMetricFormatting.duration(it.durationMilliseconds) } ?: context.getString(R.string.unavailable)
+    private fun recordingDurationText(): String =
+        mobileProjectRideRecordingMetrics(recordingMetricsInput(), null).recordingDurationMs
+            ?.let { RideMetricFormatting.duration(it) } ?: context.getString(R.string.unavailable)
 
     /** Apply the independent Rust-normalized phone GPS speed readback. */
     fun renderPhoneSpeed(value: MobilePhoneLocationReadbackDto) {
@@ -2229,14 +2249,11 @@ class RideDashboardView(
         activeDemo: DemoDashboardState?,
         telemetryFresh: Boolean,
     ): String {
-        val recorded = recordingForThisVehicle()
-        val distance = operatingTracker?.tripDistanceMm(
-            recorded?.liveActivityStatistics?.distanceMillimetres,
-            recorded?.summary?.pointCount ?: 0UL,
-            activeDemo?.frame?.tripDistanceMm,
-            snapshot?.tripDistance?.value?.value,
-            telemetryFresh,
-        ) ?: return context.getString(R.string.unavailable)
+        val tracker = operatingTracker ?: return context.getString(R.string.unavailable)
+        val distance = mobileProjectRideRecordingMetrics(
+            recordingMetricsInput(snapshot, activeDemo, telemetryFresh),
+            tracker,
+        ).tripDistanceMm ?: return context.getString(R.string.unavailable)
         return RideMetricFormatting.rideDistance(context, distance, displayPreferences.useMetricUnits)
     }
 

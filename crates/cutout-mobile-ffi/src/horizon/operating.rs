@@ -190,3 +190,33 @@ impl MobileHorizonOperatingTrackerHandle {
             .clone()
     }
 }
+
+impl MobileHorizonOperatingTrackerHandle {
+    /// Resolves this attempt's trip distance from an already-qualified recording projection.
+    /// Demo mode is isolated and never borrows a live recording, board trip, or prior attempt.
+    pub(crate) fn resolve_trip_distance_mm(
+        &self,
+        is_demo: bool,
+        recorded_mm: Option<u64>,
+        recorded_points: u64,
+        demo_mm: Option<u64>,
+        board_mm: Option<u64>,
+        telemetry_fresh: bool,
+    ) -> Option<u64> {
+        if is_demo {
+            let mut session = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            session.trip_mm = demo_mm;
+            return demo_mm;
+        }
+        self.trip_distance_mm(
+            recorded_mm,
+            recorded_points,
+            None,
+            board_mm,
+            telemetry_fresh,
+        )
+    }
+}
