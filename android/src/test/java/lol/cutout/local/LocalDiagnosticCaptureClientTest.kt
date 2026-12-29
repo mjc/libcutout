@@ -2,6 +2,8 @@ package lol.cutout.local
 
 import androidx.test.core.app.ApplicationProvider
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import lol.cutout.AndroidDiagnosticCaptureClient
 import lol.cutout.localCapturePayloadMayBeShared
 import lol.cutout.CutoutApplication
@@ -35,6 +37,11 @@ import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 @Config(sdk = [35], application = LocalTestApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalDiagnosticCaptureClientTest {
+    // Direct calls run on the test looper. Queue I/O completions there too,
+    // matching the single owner used by AndroidBleClient.postOnOwner.
+    private val owner by lazy { Handler(Looper.getMainLooper()) }
+    private fun postOwner(action: () -> Unit): Boolean = owner.post { action() }
+
     @Test
     fun onlyRetainedOrUnsubmittedLocalPayloadCanBeShared() {
         assertTrue(localCapturePayloadMayBeShared(null))
@@ -54,7 +61,7 @@ class LocalDiagnosticCaptureClientTest {
         val token = checkNotNull(state.beginConnectionAttempt(platformId, 1UL).token)
         var reportOwnedLinkDown: (() -> Unit)? = null
         val client = AndroidDiagnosticCaptureClient(
-            context, { state }, { database }, { action -> action(); true }, { disposition ->
+            context, { state }, { database }, ::postOwner, { disposition ->
                 if (disposition is MobileCaptureTransportReleaseDto.ReleaseOwnedTransport &&
                     disposition.connectionAttempt == token
                 ) {
@@ -126,7 +133,7 @@ class LocalDiagnosticCaptureClientTest {
         for (identifyBeforeStart in listOf(false, true)) {
             val state = CutoutSessionStateHandle.withDatabase(database)
             val platformId = "capture-vesc-${UUID.randomUUID()}"
-            val client = AndroidDiagnosticCaptureClient(context, { state }, { database }, { it(); true }, { _ -> false })
+            val client = AndroidDiagnosticCaptureClient(context, { state }, { database }, ::postOwner, { _ -> false })
             var exported: File? = null
             try {
                 state.setDeviceConnectionIntent(DeviceConnectionIntentDto.RECORD_ONLY)
@@ -197,7 +204,7 @@ class LocalDiagnosticCaptureClientTest {
         for (invalidatesIdentity in listOf(false, true)) {
             val state = CutoutSessionStateHandle.withDatabase(database)
             val platformId = "capture-conflict-${UUID.randomUUID()}"
-            val client = AndroidDiagnosticCaptureClient(context, { state }, { database }, { it(); true }, { _ -> false })
+            val client = AndroidDiagnosticCaptureClient(context, { state }, { database }, ::postOwner, { _ -> false })
             var exported: File? = null
             try {
                 state.setDeviceConnectionIntent(DeviceConnectionIntentDto.RECORD_ONLY)
@@ -293,7 +300,7 @@ class LocalDiagnosticCaptureClientTest {
         val database = await { done -> application.rides.withDatabase({ it }, done) }.getOrThrow()
         val state = CutoutSessionStateHandle.withDatabase(database)
         val priorConsent = state.automaticDiagnosticRecordingEnabled()
-        val client = AndroidDiagnosticCaptureClient(context, { state }, { database }, { it(); true }, { _ -> false })
+        val client = AndroidDiagnosticCaptureClient(context, { state }, { database }, ::postOwner, { _ -> false })
         try {
             for (legacyConsent in listOf(false, true)) {
                 state.setAutomaticDiagnosticRecordingEnabled(legacyConsent)
@@ -324,7 +331,7 @@ class LocalDiagnosticCaptureClientTest {
         val platformId = "capture-borrowed-${UUID.randomUUID()}"
         var finishDisposition: MobileCaptureTransportReleaseDto? = null
         val client = AndroidDiagnosticCaptureClient(
-            context, { state }, { database }, { action -> action(); true }, { disposition ->
+            context, { state }, { database }, ::postOwner, { disposition ->
                 finishDisposition = disposition
                 false
             },
@@ -368,7 +375,7 @@ class LocalDiagnosticCaptureClientTest {
         val platformId = "capture-pending-borrowed-${UUID.randomUUID()}"
         var finishDisposition: MobileCaptureTransportReleaseDto? = null
         val client = AndroidDiagnosticCaptureClient(
-            context, { state }, { database }, { action -> action(); true }, { disposition ->
+            context, { state }, { database }, ::postOwner, { disposition ->
                 finishDisposition = disposition
                 false
             },
@@ -410,7 +417,7 @@ class LocalDiagnosticCaptureClientTest {
         val platformId = "capture-owned-${UUID.randomUUID()}"
         var finishDisposition: MobileCaptureTransportReleaseDto? = null
         val client = AndroidDiagnosticCaptureClient(
-            context, { state }, { database }, { action -> action(); true }, { disposition ->
+            context, { state }, { database }, ::postOwner, { disposition ->
                 finishDisposition = disposition
                 true
             },
