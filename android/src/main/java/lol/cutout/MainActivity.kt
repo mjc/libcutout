@@ -761,7 +761,7 @@ class MainActivity : Activity() {
         val target = activeDisplayVehicle()
         val current = activePresentation()
         if (target.deviceIdentity != edit.targetDeviceIdentity) {
-            if (current.session?.identity != null || current.selectedVehicleIdentifier != null) {
+            if (current.session?.identity != null || current.link?.selectedIdentifier != null) {
                 pendingRestoredRideDisplayEdit = null
             }
             return
@@ -1188,7 +1188,7 @@ class MainActivity : Activity() {
         val route = value.rideLink()
         testPresentationOverride = value.takeUnless { it === client.latestPresentation }
         val active = activePresentation()
-        app.existingLighting?.selectVehicle(active.selectedVehicleIdentifier ?: active.session?.connection?.token?.platformIdentifier)
+        app.existingLighting?.selectVehicle(active.link?.selectedIdentifier)
         val connected = route.verified
         if (connected && demoController.isActive) {
             closeRideDisplayPreview(reopenSettings = false)
@@ -1214,7 +1214,7 @@ class MainActivity : Activity() {
             navigation[R.string.ride]?.visibility = if (connected) View.VISIBLE else View.GONE
             navigation[R.string.configuration]?.visibility = if (connected) View.VISIBLE else View.GONE
             val displayVehicle = activeDisplayVehicle(value)
-            val hasTargetVehicle = (value.session?.connection?.token?.platformIdentifier ?: value.selectedVehicleIdentifier) != null
+            val hasTargetVehicle = value.link?.selectedIdentifier != null
             ride.followDisplayPreferences(app, displayVehicle.deviceIdentity, displayVehicle.resolvedVehicleKind, hasTargetVehicle)
             ride.render(value, value.chargeEstimate, activeVehicleNickname(value))
             // Hidden panels are rendered when their page is shown, not at telemetry rate.
@@ -1240,8 +1240,7 @@ class MainActivity : Activity() {
 
     private fun activeVehicleNickname(value: BlePresentation = activePresentation()): String? {
         if (demoController.isActive || !isVerifiedConnection(value)) return null
-        val id = value.session?.connection?.token?.platformIdentifier
-            ?: value.selectedVehicleIdentifier
+        val id = value.link?.selectedIdentifier
             ?: return null
         return picker.garageVehicle(id)?.nickname?.trim()?.takeIf(String::isNotBlank)
     }
@@ -1307,7 +1306,7 @@ class MainActivity : Activity() {
             clearDemoAlarmState()
             restorePhoneAlarmsToRealSession(ignoreActivityState = false)
             val connected = isVerifiedConnection(latest)
-            if (!connected && latest.selectedVehicleIdentifier == null) {
+            if (!connected && latest.link?.selectedIdentifier == null) {
                 ride.resetDisplayPreferences()
             }
             navigation[R.string.devices]?.visibility = if (connected) View.GONE else View.VISIBLE
@@ -1509,8 +1508,7 @@ class MainActivity : Activity() {
 
     private fun activeDisplayVehicle(presentation: BlePresentation = activePresentation()): ActiveDisplayVehicle {
         val identity = presentation.session?.identity
-        val deviceIdentity = presentation.session?.connection?.token?.platformIdentifier
-            ?: presentation.selectedVehicleIdentifier
+        val deviceIdentity = presentation.link?.selectedIdentifier
             ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
         val identityVehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
         val resolvedVehicleKind = resolveHorizonVehicleKind(identity) ?: MobileVehicleKindDto.UNKNOWN
@@ -1792,7 +1790,7 @@ class MainActivity : Activity() {
             })
             R.string.camera -> { val panel = CameraPanel(this, app.camera); camera = panel; addPanel(id, panel) }
             R.string.lighting -> {
-                app.lighting.selectVehicle(latest.selectedVehicleIdentifier ?: latest.session?.connection?.token?.platformIdentifier)
+                app.lighting.selectVehicle(latest.link?.selectedIdentifier)
                 val panel = LightingPanel(
                     this,
                     app.lighting,

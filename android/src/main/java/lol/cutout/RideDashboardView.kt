@@ -391,8 +391,7 @@ class RideDashboardView(
     ): Boolean {
         if (demoState != null) return false
         val activeIdentity = latestPresentation?.let { current ->
-            current.session?.connection?.token?.platformIdentifier
-                ?: current.selectedVehicleIdentifier
+            current.link?.selectedIdentifier
                 ?: RideDisplaySettingsDialog.DEFAULT_DEVICE_IDENTITY
         }
         if (!displayStore.accepts(expectedDeviceIdentity, activeIdentity)) return false
