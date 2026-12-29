@@ -473,7 +473,6 @@ final class ChargingCommunitySync {
     private let enabled: @MainActor () -> Bool
     let owner = MobileChargingCommunityOwner()
     private var activeTask: Task<ChargingCommunitySyncStatus, Never>?
-    private var deletionGeneration: UInt64?
     private var syncRunState = MobileChargingSyncRunState(
         round: 0, attempt: 0, pendingCount: 0, downloaded: 0, uploaded: 0
     )
@@ -604,7 +603,6 @@ final class ChargingCommunitySync {
     @discardableResult
     func pauseForAccountDeletion() async -> UInt64 {
         let generation = owner.beginDeletion()
-        deletionGeneration = generation
         let task = activeTask
         activeTask = nil
         task?.cancel()
@@ -612,30 +610,26 @@ final class ChargingCommunitySync {
         return generation
     }
 
-    func resumeAfterUnmarkedDeletionFailure() {
-        if let deletionGeneration {
-            _ = owner.abortDeletion(generation: deletionGeneration)
-        }
-        deletionGeneration = nil
+    @discardableResult
+    func resumeAfterUnmarkedDeletionFailure(generation: UInt64) -> Bool {
+        owner.abortDeletion(generation: generation)
     }
 
-    func allowPublicRefreshAfterDeletion() {
-        if let deletionGeneration {
-            _ = owner.finishDeletion(generation: deletionGeneration, deleted: true)
-        }
-        deletionGeneration = nil
+    @discardableResult
+    func allowPublicRefreshAfterDeletion(generation: UInt64) -> Bool {
+        guard owner.finishDeletion(generation: generation, deleted: true) else { return false }
         syncRunState = MobileChargingSyncRunState(
             round: 0, attempt: 0, pendingCount: 0, downloaded: 0, uploaded: 0
         )
         status = .deleted
+        return true
     }
 
-    func allowPublicRefreshWhileDeletionPending() {
-        if let deletionGeneration {
-            _ = owner.finishDeletion(generation: deletionGeneration, deleted: false)
-        }
-        deletionGeneration = nil
+    @discardableResult
+    func allowPublicRefreshWhileDeletionPending(generation: UInt64) -> Bool {
+        guard owner.finishDeletion(generation: generation, deleted: false) else { return false }
         status = .deletionPending
+        return true
     }
 
     private func perform(explicitRetry: Bool, generation: UInt64) async -> ChargingCommunitySyncStatus {
@@ -955,12 +949,12 @@ final class ChargingCommunityAccountDeletion {
             case .ready(let saved), .deletionPending(let saved):
                 credential = saved
             case .deleted:
+                guard sync.allowPublicRefreshAfterDeletion(generation: currentGeneration) else { return }
                 state = .deleted
-                sync.allowPublicRefreshAfterDeletion()
                 return
             case .registrationStarted, nil:
+                guard sync.resumeAfterUnmarkedDeletionFailure(generation: currentGeneration) else { return }
                 state = .noAccount
-                sync.resumeAfterUnmarkedDeletionFailure()
                 return
             }
 
@@ -971,19 +965,18 @@ final class ChargingCommunityAccountDeletion {
             guard sync.isDeletionCurrent(currentGeneration) else { return }
             let completedAt = try await submitDeletion(credential.token)
             guard sync.isDeletionCurrent(currentGeneration) else { return }
-            completedAtMilliseconds = completedAt
             try await credentialStore.finishDeletion(token: credential.token)
-            guard sync.isDeletionCurrent(currentGeneration) else { return }
+            guard sync.allowPublicRefreshAfterDeletion(generation: currentGeneration) else { return }
+            completedAtMilliseconds = completedAt
             state = .deleted
-            sync.allowPublicRefreshAfterDeletion()
         } catch {
             guard sync.isDeletionCurrent(currentGeneration) else { return }
             if deletionWasMarked {
+                guard sync.allowPublicRefreshWhileDeletionPending(generation: currentGeneration) else { return }
                 state = .deletionPending
-                sync.allowPublicRefreshWhileDeletionPending()
             } else {
+                guard sync.resumeAfterUnmarkedDeletionFailure(generation: currentGeneration) else { return }
                 state = .active
-                sync.resumeAfterUnmarkedDeletionFailure()
             }
             lastError = error.localizedDescription
         }

@@ -859,10 +859,10 @@ final class ChargingContentReportTests: XCTestCase {
         )
         let request = Task { try await sync.credentialForCaptureSubmission() }
         await fulfillment(of: [entered], timeout: 2)
-        await sync.pauseForAccountDeletion()
+        let deletionGeneration = await sync.pauseForAccountDeletion()
         try await store.markDeletionPending(credential)
         try await store.finishDeletion(token: credential.token)
-        sync.allowPublicRefreshAfterDeletion()
+        XCTAssertTrue(sync.allowPublicRefreshAfterDeletion(generation: deletionGeneration))
         await gate.resume()
 
         do {
@@ -987,14 +987,14 @@ final class ChargingContentReportTests: XCTestCase {
         let credential = ChargingCommunityCredential(identityID: UUID().uuidString, token: "test-token")
         let store = MemoryChargingCredentialStore(initial: .ready(credential))
         let sync = reportSync(store: store)
-        await sync.pauseForAccountDeletion()
+        let deletionGeneration = await sync.pauseForAccountDeletion()
         do {
             _ = try await sync.credentialForReport()
             XCTFail("Deleting an account must stop new report admission")
         } catch {
             XCTAssertEqual(error as? MobileChargingError, .Unavailable)
         }
-        sync.resumeAfterUnmarkedDeletionFailure()
+        XCTAssertTrue(sync.resumeAfterUnmarkedDeletionFailure(generation: deletionGeneration))
         let restored = try await sync.credentialForReport()
         XCTAssertEqual(restored, credential)
     }
@@ -1058,13 +1058,13 @@ final class ChargingContentReportTests: XCTestCase {
             let report = Task { try await sync.credentialForReport() }
             await fulfillment(of: [entered], timeout: 2)
 
-            await sync.pauseForAccountDeletion()
+            let deletionGeneration = await sync.pauseForAccountDeletion()
             try await store.markDeletionPending(credential)
             if completesDeletion {
                 try await store.finishDeletion(token: credential.token)
-                sync.allowPublicRefreshAfterDeletion()
+                XCTAssertTrue(sync.allowPublicRefreshAfterDeletion(generation: deletionGeneration))
             } else {
-                sync.allowPublicRefreshWhileDeletionPending()
+                XCTAssertTrue(sync.allowPublicRefreshWhileDeletionPending(generation: deletionGeneration))
             }
             await gate.resume()
 
@@ -1088,10 +1088,10 @@ final class ChargingContentReportTests: XCTestCase {
         let report = Task { try await sync.credentialForReport() }
         await fulfillment(of: [entered], timeout: 2)
 
-        await sync.pauseForAccountDeletion()
+        let deletionGeneration = await sync.pauseForAccountDeletion()
         try await store.markDeletionPending(credential)
         try await store.finishDeletion(token: credential.token)
-        sync.allowPublicRefreshAfterDeletion()
+        XCTAssertTrue(sync.allowPublicRefreshAfterDeletion(generation: deletionGeneration))
         await gate.resume()
 
         do {
@@ -1100,6 +1100,26 @@ final class ChargingContentReportTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? MobileChargingError, .Unavailable)
         }
+    }
+
+    func testStaleDeletionCompletionCannotClearOrFinishNewerDeletionState() async {
+        let sync = reportSync(store: MemoryChargingCredentialStore())
+        let staleGeneration = await sync.pauseForAccountDeletion()
+        let currentGeneration = await sync.pauseForAccountDeletion()
+
+        XCTAssertNotEqual(staleGeneration, currentGeneration)
+        XCTAssertFalse(sync.allowPublicRefreshAfterDeletion(generation: staleGeneration))
+        XCTAssertFalse(sync.allowPublicRefreshWhileDeletionPending(generation: staleGeneration))
+        XCTAssertFalse(sync.resumeAfterUnmarkedDeletionFailure(generation: staleGeneration))
+        XCTAssertTrue(sync.isDeletionCurrent(currentGeneration))
+        XCTAssertEqual(sync.status, .notStarted)
+
+        XCTAssertTrue(sync.allowPublicRefreshWhileDeletionPending(generation: currentGeneration))
+        XCTAssertEqual(sync.status, .deletionPending)
+        XCTAssertFalse(sync.allowPublicRefreshAfterDeletion(generation: staleGeneration))
+        XCTAssertFalse(sync.allowPublicRefreshWhileDeletionPending(generation: staleGeneration))
+        XCTAssertFalse(sync.resumeAfterUnmarkedDeletionFailure(generation: staleGeneration))
+        XCTAssertEqual(sync.status, .deletionPending)
     }
 
     private func reportSync(store: any ChargingCredentialStore) -> ChargingCommunitySync {
