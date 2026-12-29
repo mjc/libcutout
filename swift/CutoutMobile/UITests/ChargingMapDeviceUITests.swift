@@ -13,7 +13,7 @@ final class ChargingMapDeviceUITests: XCTestCase {
             throw XCTSkip("Charging service acceptance requires Simulator")
         #endif
         guard let baseURLString = ProcessInfo.processInfo.environment["CUTOUT_UI_TEST_CHARGING_SERVICE_BASE_URL"] else {
-            throw XCTSkip("Run scripts/run-charging-service-ui-tests.py")
+            throw XCTSkip("Run scripts/run-service-ui-tests.py charging")
         }
         let baseURL = try XCTUnwrap(URL(string: baseURLString), "Invalid charging service base URL")
         let runID = UUID().uuidString

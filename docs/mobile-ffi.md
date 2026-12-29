@@ -190,12 +190,12 @@ The standalone ensure command is `devenv shell -- cargo cutout swift-ffi`.
 
 The generated FFI package and native products require iOS 27 and macOS 27.
 The shared prepare step selects Swift tools 6.4 and passes version 27 deployment
-targets to Rust and C build scripts as well as Cargo Swift's package metadata.
-It runs `cargo swift` directly to compile and bundle the ARM64 archives, then
-runs `cutout-uniffi-bindgen` against the packaged macOS archive and installs
-its Swift wrapper and matching headers and module maps in every slice. This uses
-the workspace's locked UniFFI version for both Swift and Kotlin. The Nix Cargo
-Swift package patches its metadata reader to the same UniFFI 0.32.2 version.
+targets to Rust and C build scripts as well as the generated package metadata.
+It runs `cargo build --release` directly to compile the ARM64 archives, runs
+`cutout-uniffi-bindgen` against the macOS archive to generate its Swift wrapper
+and matching headers and module maps, and bundles the slices with
+`xcodebuild -create-xcframework` (no `cargo-swift` / `nix/cargo-swift` wrapper).
+This uses the workspace's locked UniFFI version for both Swift and Kotlin.
 No consumer edits or separate preparation command are needed. Cargo owns
 incremental compilation and configuration freshness.
 
@@ -248,14 +248,6 @@ inputs while they run. This command can rewrite files; use a disposable
 checkout in CI. Shell entry does not automatically run the treefmt task.
 
 The `cutout-dev` Rust tests check generation, pruning, and lock ownership.
-
-The native warm-cache regression changes only a Rust function's implementation
-and verifies A then B at runtime through default SwiftPM and Xcode, without
-cleaning either build directory:
-
-```console
-devenv shell -- bash tests/fixtures/ffi-freshness/run.sh --xcode
-```
 
 Run the Swift package tests, including the mobile-boundary protocol and
 Bluetooth transport assertions:
@@ -353,7 +345,6 @@ reopen, and explicit handle shutdown. Inputs include synthetic cases and the
 public EUC capture replay; no wheel or camera connection is made.
 
 ```console
-devenv tasks run test:mobile-ffi-runner
 devenv tasks run test:kotlin-bindings-smoke
 devenv tasks run test:android-ui
 devenv tasks run build:android-tests
@@ -428,21 +419,18 @@ shared dependency cache and keeps project metadata in
 768 MiB worker. Do not run this concurrently with another
 Cutout native build or Simulator window.
 
-Each run retains logs and `receipt.json` in
-`target/test-logs/mobile-ffi-MODE-TIMESTAMP`. Device runs also produce JUnit XML,
-raw instrumentation output and at most 200 logcat lines per reported test PID.
-Receipts distinguish build, install and test outcomes and include the source
-revision/diff, tool versions, device identity, APK hashes and packaged native
-library hashes. An ADB exit code of zero alone does not pass instrumentation:
-all advertised tests must finish with explicit outcomes.
+Each run retains logs in `target/test-logs/mobile-ffi-MODE-TIMESTAMP`. Device
+runs also produce JUnit XML, raw instrumentation output and at most 200 logcat
+lines per reported test PID. An ADB exit code of zero alone does not pass
+instrumentation: all advertised tests must finish with explicit outcomes.
 
 The Android FFI workflow runs `devenv --profile android-ci tasks run build:android-tests`
-on an ARM64 Mac. This profile runs the runner tests, Kotlin smoke, local UI tests
-and ARM64 APK builds in order. It uses three Cargo jobs and omits Swift tools
-and editor services. Physical-device tests remain opt-in. Android cross-builds
-remain outside `project:quality-gate` under LIBCU-860. Remove obsolete run logs
-or `target/android-tests` only when no runner owns its lock; retain the relevant
-receipts and reuse the shared Cargo/Gradle caches rather than creating new ones.
+on an ARM64 Mac. This profile runs the Kotlin smoke, local UI tests and ARM64
+APK builds in order. It uses three Cargo jobs and omits Swift tools and editor
+services. Physical-device tests remain opt-in. Android cross-builds remain
+outside `project:quality-gate` under LIBCU-860. Remove obsolete run logs or
+`target/android-tests` only when no runner owns its lock; reuse the shared
+Cargo/Gradle caches rather than creating new ones.
 
 These checks exercise typed Aero, Falcon, and VESC sessions, captured
 notification bytes, telemetry snapshots, parser diagnostics, command refusal,
@@ -486,7 +474,9 @@ alive; those require separate device evidence.
 ## SourceKit and app commands
 
 The shared ensure operation prepares the ignored package before activating
-SourceKit or building Swift. Each call invokes `cargo swift`; Cargo reuses
+SourceKit or building Swift. Each call builds the ARM64 archives with
+`cargo build --release`, generates bindings with `cutout-uniffi-bindgen`, and
+packages the XCFramework with `xcodebuild -create-xcframework`; Cargo reuses
 unchanged compilation inputs, and unchanged output leaves the selector intact.
 
 Prepare the generated dependency for SourceKit or Xcode with:
@@ -672,7 +662,6 @@ On an x86_64 Linux host with readable/writable `/dev/kvm`, run the production
 app and JNI instrumentation in a project-owned API 35 Google APIs emulator:
 
 ```console
-devenv tasks run test:mobile-ffi-runner
 devenv tasks run test:android-emulator
 ```
 
@@ -692,27 +681,14 @@ production activity and retains its rendered screenshot. This establishes
 emulator/JNI acceptance, not physical Bluetooth, camera or whole-app parity.
 `test:android-ui` remains the separate ARM64 macOS Robolectric entrypoint.
 
-For an already-built artifact, use the shared runner directly within devenv:
-
-```console
-devenv shell -- python3 scripts/test-mobile-ffi.py build --abi x86_64
-devenv shell -- python3 scripts/test-mobile-ffi.py emulator --artifacts target/test-logs/mobile-ffi-build-TIMESTAMP/receipt.json
-```
-
-Reuse checks the source-content identity, requested ABI and both APK hashes.
-The receipt paths are relative to the checkout so verified artifacts can be
-transferred together with their receipt to matching source without rebuilding.
-Physical `device`/`app` modes also accept `--artifacts`, but require ARM64 proof.
-The default `build` mode still produces the physical ARM64 APKs. An emulator
-build does not replace or validate those artifacts. A later build can overwrite
-the APK output paths; changed artifacts fail receipt validation.
+The default `build` mode produces the physical ARM64 APKs. Pass `--abi x86_64`
+to build emulator APKs without replacing or validating the ARM64 artifacts.
 
 Unset physical target selectors when using emulator mode. `--test-class` can
-select a specific instrumentation class or comma-separated list; the receipt
-records the exact selection. Each run retains source identity, ABI, APK/library
-hashes, emulator image/command/target, strict instrumentation results, raw logs,
-JUnit and a screenshot when capture is available. A crash, incomplete run,
-skipped result or zero-test run fails. Inspect the retained log before retrying.
+select a specific instrumentation class or comma-separated list. Each run
+retains strict instrumentation results, raw logs, JUnit and a screenshot when
+capture is available. A crash, incomplete run, skipped result or zero-test run
+fails. Inspect the retained log before retrying.
 
 The emulator command follows the pinned tool help and the Android
 [command-line](https://developer.android.com/studio/run/emulator-commandline)

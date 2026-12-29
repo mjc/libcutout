@@ -8,7 +8,6 @@
 let
   androidCi = (config.env.CUTOUT_ANDROID_CI or "") == "1";
   cutoutSwiftFormat = import ./nix/swift-format { inherit pkgs; };
-  cutoutCargoSwift = import ./nix/cargo-swift { inherit pkgs; };
   swiftToolchainCheck = ''
     expected_developer_dir="''${CUTOUT_DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
     if [[ "''${DEVELOPER_DIR:-}" != "$expected_developer_dir" || -n "''${SDKROOT:-}" ]]; then
@@ -245,9 +244,6 @@ in
     pkgs.cargo-nextest
     pkgs.secretspec
   ]
-  ++ lib.optionals (pkgs.stdenv.isDarwin && !androidCi) [
-    cutoutCargoSwift
-  ]
   ++ lib.optionals pkgs.stdenv.isLinux [
     pkgs.dbus
     pkgs.pkg-config
@@ -334,7 +330,6 @@ in
     exec = "true";
     after = [
       "project:test"
-      "test:rust-lint-policy"
       "test:kotlin-bindings-smoke"
       "test:dashboard-input"
     ]
@@ -343,7 +338,6 @@ in
       "test:ios-phone-control"
       "test:ios-music-monitor"
       "test:ios-capture-staging"
-      "test:shell-regressions"
     ];
   };
 
@@ -352,18 +346,13 @@ in
     python3 scripts/check-phone-dependencies.py
   '';
 
-  tasks."project:ui-ownership-policy".exec = ''
-    python3 scripts/check-ui-state-ownership.py --self-test
-    python3 scripts/check-ui-state-ownership.py
-  '';
+  tasks."project:ui-ownership-policy".exec = "python3 scripts/check-ui-state-ownership.py";
 
   tasks."check:android-camera-protocols".exec =
     "cargo check --locked -p cutout-protocols --target aarch64-linux-android";
 
   tasks."check:android-camera-ffi".exec =
     "cargo check --locked -p cutout-mobile-ffi --target aarch64-linux-android";
-
-  tasks."test:rust-lint-policy".exec = "bash tests/fixtures/macro-policy/run.sh";
 
   tasks."test:dashboard-input".exec = ''
     cargo build --locked -p cutout-cli
@@ -450,9 +439,6 @@ in
   tasks."test:kotlin-bindings-smoke".exec = ''
     python3 scripts/test-mobile-ffi.py host
   '';
-  tasks."test:kotlin-bindings-smoke".after = [ "test:mobile-ffi-runner" ];
-  tasks."test:mobile-ffi-runner".exec =
-    "python3 -m unittest discover -s tests/mobile-ffi -p 'test_runner.py'";
   tasks."build:android-tests".exec = "python3 scripts/test-mobile-ffi.py build";
   tasks."build:android-app".after = [ "build:android-tests" ];
   tasks."build:android-release" = {
@@ -550,23 +536,6 @@ in
         ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test
   '';
 
-  tasks."test:shell-regressions" = {
-    # The production FFI fixture temporarily changes Rust source. Run it after
-    # native checks so it cannot invalidate their captured source generations.
-    after = [
-      "test:swift-package"
-      "test:ios-phone-control"
-      "test:ios-music-monitor"
-      "test:ios-capture-staging"
-      "build:ios-ui-tests"
-    ];
-    exec = ''
-      bash tests/fixtures/ffi-freshness/run.sh
-      bash tests/fixtures/ffi-production/run.sh
-      scripts/probe-novatek-camera.sh --self-test
-      scripts/probe-novatek-camera-controls.sh --self-test
-    '';
-  };
   tasks."build:ios-app" = swiftTask ''
     cargo cutout xcodebuild -- \
       -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \

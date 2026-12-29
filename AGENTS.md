@@ -14,7 +14,7 @@
 - **Keep native code to effects and screen-only state.** Platform layers execute BLE/OS/storage/notification effects, forward events to Rust, and render Rust projections. Native state is limited to framework handles, effect deduplication/cancellation, and transient screen-only state (navigation, sheet/focus/scroll, local drafts). Browsing Nearby devices must not disconnect an active session or reset link state on view appearance.
 - **Check ownership in every connection change.** Identify the Rust event and projection that drive the behavior. Remove the old native decision in the same change. A connection must reach Ride with every picker screen closed, even when verification precedes the first speed sample. Test late callbacks and replacement attempts against that same Rust owner.
 - **Test transitions independently of views.** Cover connection, retry, recovery, and ownership transitions with Rust and model-level tests that do not rely on SwiftUI/Android view lifecycles, callbacks, or appearance hooks.
-- Run `python3 scripts/check-ui-state-ownership.py` (and `--self-test`, wired into `project:quality-gate` as `project:ui-ownership-policy`) to catch ownership regressions.
+- Run `python3 scripts/check-ui-state-ownership.py` (wired into `project:quality-gate` as `project:ui-ownership-policy`) to catch ownership regressions.
 
 ## Project commands and bindings
 

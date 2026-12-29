@@ -68,21 +68,14 @@ The duplicate acknowledgement test was observed red on the baseline:
 was observed red on the first streaming implementation:
 `Err(InvalidCommand)` instead of `Err(MalformedXml)`.
 
-## Reproducing the release comparison
+## Historical release comparison
 
-Run from the repository root in its pinned environment:
-
-```console
-devenv shell -- bash scripts/bench-novatek-xml.sh
-```
-
-An optional first argument selects the baseline Git revision. The default is
-`6a7f7d9d54f269f94aee0d73242770f7034e2b8c`. The script copies baseline/current
-Novatek modules and the standalone harness template into a temporary Cargo
-project. It uses the shared `target` directory and removes only its temporary
-project on exit. No legacy parser is included in production or normal test builds.
-The harness pins quick-xml, arrayvec and thiserror to the versions used for this
-comparison.
+The measurements below were produced by a one-off benchmark script
+(`scripts/bench-novatek-xml.sh`, since removed) that copied the baseline revision
+`6a7f7d9d54f269f94aee0d73242770f7034e2b8c` and replacement Novatek modules into
+a temporary Cargo project using the shared `target` directory and pinning
+`quick-xml`, `arrayvec`, and `thiserror`. No legacy parser is included in
+production or normal test builds.
 
 Each measurement includes ten warmups and nine latency samples. Each sample
 runs 20,000 firmware parses, 10,000 two-file parses, or 50 inventory parses.
@@ -122,7 +115,7 @@ requested bytes, and 64 peak bytes. The additional allocation count does not gro
 with file/event count. The large retained output and path set remain the dominant
 heap cost. The measured large inventories were 33–39% faster, with no event-proportional
 heap growth. Latencies are development-host medians rather than isolated-device
-benchmarks; repeat the script to compare on another host.
+benchmarks.
 
 Target compilation, mobile FFI tests, Swift/iOS package/application tasks, and
 Android JNI builds remain separate integration gates. These host measurements and

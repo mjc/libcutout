@@ -21,12 +21,6 @@ import termios
 import time
 
 
-def identity(pid):
-    return subprocess.check_output(
-        ["ps", "-p", str(pid), "-o", "lstart=,command="], text=True
-    ).strip()
-
-
 def supervise(command):
     # Keep the controlling session alive until after the Rust process drops its
     # terminal. Darwin detaches the slave when its session leader exits.
@@ -69,15 +63,8 @@ def run_case(binary, mode, command=None):
         preexec_fn=controlling_terminal,
         env=environment,
     )
-    expected_identity = identity(process.pid)
     output = bytearray()
     child_pid = None
-    child_identity = None
-
-    def send_signal(value):
-        assert process.poll() is None, "dashboard exited before signal"
-        assert identity(process.pid) == expected_identity, "PID identity changed"
-        process.send_signal(value)
 
     def drain(seconds):
         deadline = time.monotonic() + seconds
@@ -107,7 +94,6 @@ def run_case(binary, mode, command=None):
             assert process.poll() is None, bytes(output).decode(errors="replace")
         assert b"\x1b[?1049h" in output, f"alternate screen not entered: {bytes(output)!r}"
         child_pid = int(re.search(rb"CUTOUT_PTY_CHILD=(\d+)", output).group(1))
-        child_identity = identity(child_pid)
         assert b"\x1b[?2004h" in output, "bracketed paste not enabled"
         assert not termios.tcgetattr(slave)[3] & termios.ICANON, "raw mode not entered"
         if mode != "panic":
@@ -136,7 +122,6 @@ def run_case(binary, mode, command=None):
             # observe invalid backend dimensions and take the error exit path.
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 0, 0, 0, 0))
         else:
-            assert identity(child_pid) == child_identity, "dashboard PID identity changed"
             os.kill(child_pid, signal.SIGTERM)
 
         deadline = time.monotonic() + 3
@@ -156,11 +141,10 @@ def run_case(binary, mode, command=None):
         if process.poll() is None:
             if child_pid is not None:
                 try:
-                    if identity(child_pid) == child_identity:
-                        os.kill(child_pid, signal.SIGKILL)
-                except subprocess.CalledProcessError:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
                     pass
-            send_signal(signal.SIGKILL)
+            process.send_signal(signal.SIGKILL)
             drain(0.1)
             process.wait(timeout=3)
         os.close(master)

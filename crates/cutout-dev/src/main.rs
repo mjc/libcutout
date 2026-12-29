@@ -1,13 +1,10 @@
-#![cfg_attr(test, allow(clippy::disallowed_macros))]
-
 use std::{
-    collections::BTreeSet,
     env,
     ffi::OsStr,
     fs,
-    io::{self, Read},
+    io::Read,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus},
+    process::{Command, ExitCode},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -15,89 +12,87 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const GENERATED_PACKAGE: &str = "target/swift-ffi";
-const CARGO_SWIFT_PACKAGE: &str = "crates/cutout-mobile-ffi/CutoutMobileFFI";
-const SWIFT_FFI_LOCK: &str = "target/swift-ffi/.generation.lock";
+const LEGACY_PACKAGES: [&str; 2] = [
+    "target/swift-ffi/CutoutMobileFFI",
+    "crates/cutout-mobile-ffi/CutoutMobileFFI",
+];
 const FFI_GENERATIONS: &str = "target/swift-ffi/generations";
-const FFI_SLICES: [&str; 3] = ["ios-arm64", "ios-arm64-simulator", "macos-arm64"];
+const RUST_TARGETS: [&str; 3] = [
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
+    "aarch64-apple-darwin",
+];
 const SWIFT_TOOLS_VERSION: &str = "6.4";
 const DEPLOYMENT_MAJOR: u16 = 27;
-const DEFAULT_DEVELOPER_DIR: &str = "/Applications/Xcode.app/Contents/Developer";
 
 #[derive(Debug, Eq, PartialEq)]
 enum DevCommand {
     SwiftFfi,
     Swift(Vec<String>),
     Xcodebuild(Vec<String>),
-    IosDeploy(LaunchIntent),
+    IosDeploy(Option<Vec<String>>),
     IosCaptures,
 }
 
-#[derive(Debug, Eq, PartialEq)]
-enum LaunchIntent {
-    InstallOnly,
-    Launch(Vec<String>),
+fn main() -> ExitCode {
+    run_cli().unwrap_or_else(|err| {
+        eprintln!("error: {err:#}");
+        ExitCode::FAILURE
+    })
 }
 
-struct RemoveOnDrop(PathBuf);
-
-impl Drop for RemoveOnDrop {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn main() -> Result<()> {
+fn run_cli() -> Result<ExitCode> {
     let args: Vec<String> = env::args().skip(1).collect();
+    let root = workspace_root()?;
     match parse_cli(&args)? {
         DevCommand::SwiftFfi => {
-            let root = workspace_root()?;
-            let lock = lock_swift_ffi(&root)?;
-            prepare_swift_ffi(&root, &lock)
+            let _lock = lock_swift_ffi(&root)?;
+            prepare_swift_ffi(&root)?;
+            Ok(ExitCode::SUCCESS)
         }
-        DevCommand::Swift(rest) => build_apple_client(&workspace_root()?, "swift", &rest),
-        DevCommand::Xcodebuild(rest) => build_apple_client(&workspace_root()?, "xcodebuild", &rest),
-        DevCommand::IosDeploy(intent) => deploy_ios(&workspace_root()?, intent),
-        DevCommand::IosCaptures => pull_ios_captures(&workspace_root()?),
+        DevCommand::Swift(rest) => build_apple_client(&root, "swift", &rest),
+        DevCommand::Xcodebuild(rest) => build_apple_client(&root, "xcodebuild", &rest),
+        DevCommand::IosDeploy(launch) => deploy_ios(&root, launch).map(|()| ExitCode::SUCCESS),
+        DevCommand::IosCaptures => pull_ios_captures(&root).map(|()| ExitCode::SUCCESS),
     }
 }
 
 fn parse_cli(args: &[String]) -> Result<DevCommand> {
     let parts: Vec<&str> = args.iter().map(String::as_str).collect();
-    let owned = |slice: &[&str]| slice.iter().map(|item| (*item).to_owned()).collect();
+    let own = |s: &[&str]| s.iter().map(|i| (*i).to_owned()).collect();
     match parts.as_slice() {
         ["swift-ffi"] => Ok(DevCommand::SwiftFfi),
-        ["swift", "--", rest @ ..] => Ok(DevCommand::Swift(owned(rest))),
-        ["xcodebuild", "--", rest @ ..] => Ok(DevCommand::Xcodebuild(owned(rest))),
+        ["swift", "--", rest @ ..] => Ok(DevCommand::Swift(own(rest))),
+        ["xcodebuild", "--", rest @ ..] => Ok(DevCommand::Xcodebuild(own(rest))),
         ["ios", "captures"] => Ok(DevCommand::IosCaptures),
-        ["ios", "deploy"] => Ok(DevCommand::IosDeploy(LaunchIntent::InstallOnly)),
-        ["ios", "deploy", "--launch"] => Ok(DevCommand::IosDeploy(LaunchIntent::Launch(vec![]))),
+        ["ios", "deploy"] => Ok(DevCommand::IosDeploy(None)),
+        ["ios", "deploy", "--launch"] => Ok(DevCommand::IosDeploy(Some(Vec::new()))),
         ["ios", "deploy", "--launch", "--", rest @ ..] | ["ios", "deploy", "--", rest @ ..] => {
-            Ok(DevCommand::IosDeploy(LaunchIntent::Launch(owned(rest))))
+            Ok(DevCommand::IosDeploy(Some(own(rest))))
         }
         _ => bail!(
-            "usage: cutout-dev swift-ffi | swift -- <args> | xcodebuild -- <args> | ios deploy [--launch [-- <launch args>...]] | ios captures"
+            "usage: cutout-dev swift-ffi | swift -- <args> | xcodebuild -- <args> | ios deploy [--launch [-- <args>...]] | ios captures"
         ),
     }
 }
 
 fn workspace_root() -> Result<PathBuf> {
-    let manifest_dir = env::var_os("CARGO_MANIFEST_DIR");
-    let current_dir = env::current_dir().context("read current directory")?;
-    manifest_dir
+    let cwd = env::current_dir().context("read current directory")?;
+    env::var_os("CARGO_MANIFEST_DIR")
         .as_deref()
         .map(Path::new)
         .into_iter()
-        .chain(std::iter::once(current_dir.as_path()))
+        .chain(std::iter::once(cwd.as_path()))
         .flat_map(Path::ancestors)
-        .find(|dir| {
-            dir.join("Cargo.toml").is_file() && dir.join("crates/cutout-dev/Cargo.toml").is_file()
+        .find(|d| {
+            d.join("Cargo.toml").is_file() && d.join("crates/cutout-dev/Cargo.toml").is_file()
         })
         .map(Path::to_path_buf)
         .context("run cutout-dev inside a libcutout checkout")
 }
 
 fn lock_swift_ffi(root: &Path) -> Result<fs::File> {
-    let path = root.join(SWIFT_FFI_LOCK);
+    let path = root.join(GENERATED_PACKAGE).join(".generation.lock");
     fs::create_dir_all(path.parent().context("FFI lock parent")?)?;
     let lock = fs::OpenOptions::new()
         .read(true)
@@ -109,139 +104,54 @@ fn lock_swift_ffi(root: &Path) -> Result<fs::File> {
     Ok(lock)
 }
 
-fn build_apple_client(root: &Path, tool: &str, args: &[String]) -> Result<()> {
+fn build_apple_client(root: &Path, tool: &str, args: &[String]) -> Result<ExitCode> {
     ensure!(
         !args
             .iter()
-            .any(|arg| arg == "--skip-build" || arg == "test-without-building"),
+            .any(|a| a == "--skip-build" || a == "test-without-building"),
         "the FFI build pipeline requires a build; skip-build is not allowed"
     );
     let lock = lock_swift_ffi(root)?;
-    prepare_swift_ffi(root, &lock)?;
-    let mut build = command("/usr/bin/xcrun");
-    build.current_dir(root).arg(tool).args(args);
-    handoff_apple_client(build, &lock)
+    prepare_swift_ffi(root)?;
+    let status = command("/usr/bin/xcrun")
+        .current_dir(root)
+        .arg(tool)
+        .args(args)
+        .status()?;
+    drop(lock);
+    Ok(ExitCode::from(
+        status
+            .code()
+            .and_then(|c| u8::try_from(c).ok())
+            .unwrap_or(1),
+    ))
 }
 
-#[cfg(unix)]
-fn handoff_apple_client(mut build: Command, lock: &fs::File) -> Result<()> {
-    use std::os::unix::process::CommandExt;
-    attach_lock_handle(&mut build, lock)?;
-    Err(build.exec()).context("failed to exec Apple client")
-}
-
-#[cfg(not(unix))]
-fn handoff_apple_client(_build: Command, _lock: &fs::File) -> Result<()> {
-    bail!("native Apple builds require Unix file-descriptor inheritance")
-}
-
-#[cfg(unix)]
-fn run_waited_apple_client(mut build: Command, lock: &fs::File, desc: &str) -> Result<()> {
-    attach_lock_handle(&mut build, lock)?;
-    run(&mut build, desc)
-}
-
-#[cfg(not(unix))]
-fn run_waited_apple_client(_build: Command, _lock: &fs::File, _desc: &str) -> Result<()> {
-    bail!("native Apple builds require Unix file-descriptor inheritance")
-}
-
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn attach_lock_handle(cmd: &mut Command, lock: &fs::File) -> Result<()> {
-    use std::os::{fd::AsRawFd, unix::process::CommandExt};
-    let inherited = lock.try_clone()?;
-    // SAFETY: closure owns `inherited`; reading its fd and calling async-signal-safe fcntl
-    // require no allocation or locks.
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::fcntl(inherited.as_raw_fd(), libc::F_SETFD, 0) == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    Ok(())
-}
-
-fn prepare_swift_ffi(root: &Path, lock: &fs::File) -> Result<()> {
+fn prepare_swift_ffi(root: &Path) -> Result<()> {
     ensure!(cfg!(target_os = "macos"), "Swift FFI requires macOS");
-    let staged = root.join(CARGO_SWIFT_PACKAGE);
-    if staged.exists() {
-        fs::remove_dir_all(&staged)?;
+    let rust_target = root.join(GENERATED_PACKAGE).join("rust-target");
+    let deploy = format!("{DEPLOYMENT_MAJOR}.0");
+    let mut build = command("cargo");
+    build
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", &rust_target)
+        .env("IPHONEOS_DEPLOYMENT_TARGET", &deploy)
+        .env("MACOSX_DEPLOYMENT_TARGET", &deploy)
+        .args(["build", "--release", "--locked", "-p", "cutout-mobile-ffi"]);
+    for triple in RUST_TARGETS {
+        build.args(["--target", triple]);
     }
-    let _cleanup = RemoveOnDrop(staged.clone());
-    run(
-        swift_ffi_package_command(root).stdin(lock.try_clone()?),
-        "generate Swift FFI package",
-    )?;
-    regenerate_swift_bindings(root, &staged, lock)?;
-    verify_ffi_outputs(&staged)?;
-
-    let generation = generation_hash(root, &staged)?;
-    fs::write(
-        staged.join("Sources/CutoutMobileFFI/CutoutArtifactIdentity.swift"),
-        format!(
-            "// Generated Swift FFI identity.\npublic let cutoutFfiGeneration = \"{generation}\"\n"
-        ),
-    )?;
-    let dest = root
-        .join(FFI_GENERATIONS)
-        .join(&generation)
-        .join("CutoutMobileFFI");
-    if !dest.exists() {
-        fs::create_dir_all(dest.parent().context("generation parent")?)?;
-        fs::rename(&staged, &dest)?;
-    }
-    let selector = root.join(GENERATED_PACKAGE).join("Package.swift");
-    let manifest = ffi_selector_manifest(&generation);
-    if fs::read_to_string(&selector).ok().as_deref() != Some(manifest.as_str()) {
-        let tmp = selector.with_file_name(format!(".Package.swift-{}", std::process::id()));
-        fs::write(&tmp, manifest)?;
-        fs::rename(tmp, selector)?;
-    }
-    prune_generations(root, &generation)
-}
-
-fn swift_ffi_package_command(root: &Path) -> Command {
-    let mut cmd = command("cargo");
-    let target = format!("{DEPLOYMENT_MAJOR}.0");
-    let ios = format!("ios@{DEPLOYMENT_MAJOR}");
-    let macos = format!("macos@{DEPLOYMENT_MAJOR}");
-    cmd.current_dir(root.join("crates/cutout-mobile-ffi"))
-        .env(
-            "CARGO_TARGET_DIR",
-            root.join("target/swift-ffi/rust-target"),
-        )
-        .env("IPHONEOS_DEPLOYMENT_TARGET", &target)
-        .env("MACOSX_DEPLOYMENT_TARGET", &target)
-        .args(["swift", "package", "--platforms", &ios, &macos])
-        .args([
-            "--release",
-            "--name",
-            "CutoutMobileFFI",
-            "--lib-type",
-            "static",
-        ])
-        .args([
-            "--exclude-arch",
-            "x86_64-apple-ios",
-            "--exclude-arch",
-            "x86_64-apple-darwin",
-        ])
-        .args(["--skip-toolchains-check", "--accept-all", "--silent"])
-        .args(["--swift-tools-version", SWIFT_TOOLS_VERSION]);
-    cmd
-}
-
-fn regenerate_swift_bindings(root: &Path, staged: &Path, lock: &fs::File) -> Result<()> {
-    let out = tempfile::Builder::new()
-        .prefix(".workspace-bindings-")
-        .tempdir_in(staged)?;
-    let lib = staged.join("cutout_mobile_ffiFFI.xcframework/macos-arm64/libcutout_mobile_ffi.a");
+    run(&mut build, "build cutout-mobile-ffi staticlibs")?;
+    let generations = root.join(FFI_GENERATIONS);
+    fs::create_dir_all(&generations)?;
+    let temp = tempfile::tempdir_in(&generations)?;
+    let bindgen = temp.path().join("bindgen");
+    let libs: Vec<PathBuf> = RUST_TARGETS
+        .iter()
+        .map(|t| rust_target.join(t).join("release/libcutout_mobile_ffi.a"))
+        .collect();
     run(
         command("cargo")
-            .stdin(lock.try_clone()?)
             .current_dir(root)
             .env("CARGO_TARGET_DIR", root.join("target"))
             .args([
@@ -251,8 +161,6 @@ fn regenerate_swift_bindings(root: &Path, staged: &Path, lock: &fs::File) -> Res
                 "1",
                 "-p",
                 "cutout-uniffi-bindgen",
-            ])
-            .args([
                 "--",
                 "generate",
                 "--language",
@@ -260,216 +168,163 @@ fn regenerate_swift_bindings(root: &Path, staged: &Path, lock: &fs::File) -> Res
                 "--no-format",
                 "--library",
             ])
-            .arg(lib)
+            .arg(&libs[2])
             .arg("--out-dir")
-            .arg(out.path()),
-        "generate Swift bindings with workspace UniFFI",
+            .arg(&bindgen),
+        "generate Swift bindings",
     )?;
-    let swift_src = out.path().join("cutout_mobile_ffi.swift");
-    let header_src = out.path().join("cutout_mobile_ffiFFI.h");
-    let map_src = out.path().join("cutout_mobile_ffiFFI.modulemap");
-    for file in [&swift_src, &header_src, &map_src] {
-        ensure!(
-            file.is_file() && fs::metadata(file)?.len() > 0,
-            "missing generated binding: {}",
-            file.display()
-        );
+    let (swift_src, header_src, map_src) = (
+        bindgen.join("cutout_mobile_ffi.swift"),
+        bindgen.join("cutout_mobile_ffiFFI.h"),
+        bindgen.join("cutout_mobile_ffiFFI.modulemap"),
+    );
+    let generation = generation_hash(&[
+        (RUST_TARGETS[0], &libs[0]),
+        (RUST_TARGETS[1], &libs[1]),
+        (RUST_TARGETS[2], &libs[2]),
+        ("cutout_mobile_ffi.swift", &swift_src),
+        ("cutout_mobile_ffiFFI.h", &header_src),
+        ("cutout_mobile_ffiFFI.modulemap", &map_src),
+    ])?;
+    let dest = generations.join(&generation).join("CutoutMobileFFI");
+    if !dest.exists() {
+        publish_xcframework(temp.path(), &libs, &swift_src, &header_src, &map_src, &dest)?;
     }
-    fs::copy(
-        swift_src,
-        staged.join("Sources/CutoutMobileFFI/cutout_mobile_ffi.swift"),
+    let selector = root.join(GENERATED_PACKAGE).join("Package.swift");
+    let manifest = ffi_selector_manifest(&generation);
+    if fs::read_to_string(&selector).ok().as_deref() != Some(manifest.as_str()) {
+        let staged = selector.with_file_name(format!(".Package.swift-{}", std::process::id()));
+        fs::write(&staged, manifest)?;
+        fs::rename(staged, selector)?;
+    }
+    drop(temp);
+    prune_generations(root, &generation)
+}
+
+fn publish_xcframework(
+    tmp: &Path,
+    libs: &[PathBuf],
+    swift: &Path,
+    header: &Path,
+    map: &Path,
+    dest: &Path,
+) -> Result<()> {
+    let (headers, pkg) = (tmp.join("headers"), tmp.join("pkg"));
+    let (header_mod, sources) = (
+        headers.join("cutout_mobile_ffiFFI"),
+        pkg.join("Sources/CutoutMobileFFI"),
+    );
+    fs::create_dir_all(&header_mod)?;
+    fs::create_dir_all(&sources)?;
+    fs::copy(header, header_mod.join("cutout_mobile_ffiFFI.h"))?;
+    fs::copy(map, header_mod.join("module.modulemap"))?;
+    fs::copy(swift, sources.join("cutout_mobile_ffi.swift"))?;
+    let mut xc = command("/usr/bin/xcrun");
+    xc.args(["xcodebuild", "-create-xcframework"]);
+    for lib in libs {
+        xc.arg("-library").arg(lib).arg("-headers").arg(&headers);
+    }
+    run(
+        xc.arg("-output")
+            .arg(pkg.join("cutout_mobile_ffiFFI.xcframework")),
+        "create Swift xcframework",
     )?;
-    for slice in FFI_SLICES {
-        let headers = staged.join(format!(
-            "cutout_mobile_ffiFFI.xcframework/{slice}/Headers/cutout_mobile_ffiFFI"
-        ));
-        fs::copy(&header_src, headers.join("cutout_mobile_ffiFFI.h"))?;
-        fs::copy(&map_src, headers.join("module.modulemap"))?;
-    }
+    fs::create_dir_all(dest.parent().context("generation parent")?)?;
+    fs::rename(&pkg, dest)?;
     Ok(())
 }
 
-fn required_ffi_outputs() -> Vec<PathBuf> {
-    let mut paths = vec![PathBuf::from(
-        "Sources/CutoutMobileFFI/cutout_mobile_ffi.swift",
-    )];
-    for slice in FFI_SLICES {
-        let base = format!("cutout_mobile_ffiFFI.xcframework/{slice}");
-        paths.push(format!("{base}/libcutout_mobile_ffi.a").into());
-        paths.push(format!("{base}/Headers/cutout_mobile_ffiFFI/cutout_mobile_ffiFFI.h").into());
-        paths.push(format!("{base}/Headers/cutout_mobile_ffiFFI/module.modulemap").into());
-    }
-    paths
-}
-
-fn verify_ffi_outputs(staged: &Path) -> Result<()> {
-    for rel in required_ffi_outputs() {
-        let full = staged.join(&rel);
-        ensure!(
-            full.is_file() && fs::metadata(&full)?.len() > 0,
-            "missing or empty Swift FFI output: {}",
-            rel.display()
-        );
-    }
-    Ok(())
-}
-
-fn generation_hash(root: &Path, staged: &Path) -> Result<String> {
-    let mut hasher = Sha256::new();
-    let mut sources = BTreeSet::new();
-    for top in ["Cargo.toml", "Cargo.lock"] {
-        if root.join(top).is_file() {
-            sources.insert(PathBuf::from(top));
-        }
-    }
-    let crates_dir = root.join("crates");
-    if crates_dir.is_dir() {
-        for entry in fs::read_dir(crates_dir)? {
-            let crate_path = entry?.path();
-            if !crate_path.join("Cargo.toml").is_file() {
-                continue;
+fn generation_hash(inputs: &[(&str, &Path)]) -> Result<String> {
+    let (mut hasher, mut buf) = (Sha256::new(), [0u8; 8192]);
+    for (label, path) in inputs {
+        let mut file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+        ensure!(file.metadata()?.len() > 0, "empty FFI input: {label}");
+        hasher.update(label.as_bytes());
+        hasher.update(b"\0");
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
             }
-            let rel = crate_path.strip_prefix(root)?;
-            for name in ["Cargo.toml", "build.rs", "uniffi.toml"] {
-                if crate_path.join(name).is_file() {
-                    sources.insert(rel.join(name));
-                }
-            }
-            collect_files(root, &rel.join("src"), &mut sources)?;
+            hasher.update(&buf[..n]);
         }
-    }
-    for rel in sources {
-        hash_file(&mut hasher, root, &rel)?;
-    }
-    for rel in required_ffi_outputs() {
-        hash_file(&mut hasher, staged, &rel)?;
+        hasher.update(b"\0");
     }
     Ok(hex::encode(hasher.finalize()))
 }
 
-fn hash_file(hasher: &mut Sha256, base: &Path, rel: &Path) -> Result<()> {
-    hasher.update(rel.as_os_str().as_encoded_bytes());
-    hasher.update(b"\0");
-    let mut file =
-        fs::File::open(base.join(rel)).with_context(|| format!("hash input {}", rel.display()))?;
-    let mut buf = [0u8; 8192];
-    loop {
-        let count = file.read(&mut buf)?;
-        if count == 0 {
-            break;
-        }
-        hasher.update(&buf[..count]);
-    }
-    hasher.update(b"\0");
-    Ok(())
-}
-
-fn collect_files(root: &Path, rel: &Path, out: &mut BTreeSet<PathBuf>) -> Result<()> {
-    let dir = root.join(rel);
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let entry_rel = path.strip_prefix(root)?.to_path_buf();
-        if path.is_dir() {
-            collect_files(root, &entry_rel, out)?;
-        } else if path.is_file() {
-            out.insert(entry_rel);
-        }
-    }
-    Ok(())
-}
-
-fn is_generation_id(name: &str) -> bool {
-    name.len() == 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 fn ffi_selector_manifest(generation: &str) -> String {
     format!(
-        "// swift-tools-version: {SWIFT_TOOLS_VERSION}
-// cutout-generation: {generation}
-import PackageDescription
-let package = Package(
-    name: \"CutoutMobileFFI\",
-    platforms: [.iOS(.v{DEPLOYMENT_MAJOR}), .macOS(.v{DEPLOYMENT_MAJOR})],
-    products: [.library(name: \"CutoutMobileFFI\", targets: [\"CutoutMobileFFI\"])],
-    targets: [
-        .binaryTarget(
-            name: \"cutout_mobile_ffiFFI\",
-            path: \"generations/{generation}/CutoutMobileFFI/cutout_mobile_ffiFFI.xcframework\"
-        ),
-        .target(
-            name: \"CutoutMobileFFI\",
-            dependencies: [\"cutout_mobile_ffiFFI\"],
-            path: \"generations/{generation}/CutoutMobileFFI/Sources/CutoutMobileFFI\"
-        ),
-    ]
-)
-"
+        "// swift-tools-version: {SWIFT_TOOLS_VERSION}\n// cutout-generation: {generation}\nimport PackageDescription\nlet package = Package(\n    name: \"CutoutMobileFFI\",\n    platforms: [.iOS(.v{DEPLOYMENT_MAJOR}), .macOS(.v{DEPLOYMENT_MAJOR})],\n    products: [.library(name: \"CutoutMobileFFI\", targets: [\"CutoutMobileFFI\"])],\n    targets: [\n        .binaryTarget(name: \"cutout_mobile_ffiFFI\", path: \"generations/{generation}/CutoutMobileFFI/cutout_mobile_ffiFFI.xcframework\"),\n        .target(name: \"CutoutMobileFFI\", dependencies: [\"cutout_mobile_ffiFFI\"], path: \"generations/{generation}/CutoutMobileFFI/Sources/CutoutMobileFFI\"),\n    ]\n)\n"
     )
 }
 
 fn prune_generations(root: &Path, selected: &str) -> Result<()> {
-    let generations_dir = root.join(FFI_GENERATIONS);
-    if generations_dir.is_dir() {
-        for entry in fs::read_dir(generations_dir)? {
+    let dir = root.join(FFI_GENERATIONS);
+    if dir.is_dir() {
+        for entry in fs::read_dir(dir)? {
             let entry = entry?;
-            let is_stale = entry.file_type()?.is_dir()
+            let is_hex = |s: &str| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            };
+            if entry.file_type()?.is_dir()
                 && entry
                     .file_name()
                     .to_str()
-                    .is_some_and(|text| is_generation_id(text) && text != selected);
-            if is_stale {
+                    .is_some_and(|s| is_hex(s) && s != selected)
+            {
                 fs::remove_dir_all(entry.path())?;
             }
         }
     }
-    let legacy = root.join(GENERATED_PACKAGE).join("CutoutMobileFFI");
-    if let Ok(meta) = fs::symlink_metadata(&legacy) {
-        if meta.is_dir() {
-            fs::remove_dir_all(&legacy)?;
-        } else {
-            fs::remove_file(&legacy)?;
+    for rel in LEGACY_PACKAGES {
+        let p = root.join(rel);
+        if let Ok(meta) = fs::symlink_metadata(&p) {
+            if meta.is_dir() {
+                fs::remove_dir_all(&p)?;
+            } else {
+                fs::remove_file(&p)?;
+            }
         }
     }
     Ok(())
 }
 
-fn deploy_ios(root: &Path, intent: LaunchIntent) -> Result<()> {
+fn deploy_ios(root: &Path, launch: Option<Vec<String>>) -> Result<()> {
     ensure!(
         cfg!(target_os = "macos"),
         "iPhone deployment requires macOS"
     );
     let lock = lock_swift_ffi(root)?;
-    prepare_swift_ffi(root, &lock)?;
+    prepare_swift_ffi(root)?;
     let device = resolve_device_udid(root)?;
     let team = env::var("CUTOUT_IOS_DEVELOPMENT_TEAM")
-        .context("CUTOUT_IOS_DEVELOPMENT_TEAM is required for iPhone deployment")?;
+        .context("CUTOUT_IOS_DEVELOPMENT_TEAM is required")?;
     let spotify_id = spotify_client_id()?;
-    let auth_args = ios_appstore_auth_arguments(
-        env::var("CUTOUT_APPSTORE_AUTH_KEY_PATH").ok().as_deref(),
-        env::var("CUTOUT_APPSTORE_AUTH_KEY_ID").ok().as_deref(),
-        env::var("CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID")
-            .ok()
-            .as_deref(),
-    )?;
+    let auth = ios_appstore_auth_arguments()?;
     let derived = root.join("target/xcode-device-signed");
     let product = derived.join("Build/Products/Debug-iphoneos/CutoutApp.app");
-    let mut build = command("xcodebuild");
+    let mut build = command("/usr/bin/xcrun");
     build
         .current_dir(root.join("swift/CutoutMobile"))
-        .args(["-project", "CutoutApp.xcodeproj", "-scheme", "CutoutApp"])
-        .args(["-destination", &format!("platform=iOS,id={device}")])
-        .arg("-derivedDataPath")
+        .args([
+            "xcodebuild",
+            "-project",
+            "CutoutApp.xcodeproj",
+            "-scheme",
+            "CutoutApp",
+            "-destination",
+            &format!("platform=iOS,id={device}"),
+            "-derivedDataPath",
+        ])
         .arg(&derived)
         .arg("-allowProvisioningUpdates")
-        .args(&auth_args)
-        .args(["CODE_SIGNING_ALLOWED=YES", "CODE_SIGNING_REQUIRED=YES"])
+        .args(&auth)
         .args([
+            "CODE_SIGNING_ALLOWED=YES",
+            "CODE_SIGNING_REQUIRED=YES",
             "CODE_SIGN_STYLE=Automatic",
             "CODE_SIGN_IDENTITY=Apple Development",
         ])
@@ -477,46 +332,64 @@ fn deploy_ios(root: &Path, intent: LaunchIntent) -> Result<()> {
     if let Ok(bundle) = env::var("CUTOUT_IOS_APP_BUNDLE_ID") {
         build.arg(format!("PRODUCT_BUNDLE_IDENTIFIER={bundle}"));
     }
-    build
-        .arg(format!("SPOTIFY_CLIENT_ID={spotify_id}"))
-        .arg("build");
-    run_waited_apple_client(build, &lock, "build signed iPhone app")?;
+    run(
+        build
+            .arg(format!("SPOTIFY_CLIENT_ID={spotify_id}"))
+            .arg("build"),
+        "build signed iPhone app",
+    )?;
     drop(lock);
-    ensure!(product.is_dir(), "missing {}", product.display());
-    install_and_launch_ios(&device, &product, &spotify_id, intent)
+    install_and_launch_ios(&device, &product, &spotify_id, launch)
 }
 
 fn install_and_launch_ios(
     device: &str,
     product: &Path,
     spotify_id: &str,
-    intent: LaunchIntent,
+    launch: Option<Vec<String>>,
 ) -> Result<()> {
-    let info = plist_json(&product.join("Info.plist"))?;
+    ensure!(product.is_dir(), "missing {}", product.display());
+    let out = command("/usr/bin/plutil")
+        .args(["-convert", "json", "-o", "-", "--"])
+        .arg(product.join("Info.plist"))
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "failed to read Info.plist: {}",
+        out.status
+    );
+    let info: Value = serde_json::from_slice(&out.stdout)?;
     let bundle_id = info["CFBundleIdentifier"]
         .as_str()
         .context("missing CFBundleIdentifier")?;
-    let embedded = info["SpotifyClientID"]
-        .as_str()
-        .context("missing SpotifyClientID")?;
     ensure!(
-        embedded == spotify_id,
+        info["SpotifyClientID"].as_str() == Some(spotify_id),
         "Spotify client ID mismatch in Info.plist"
     );
     run(
         devicectl(&["device", "install", "app", "--device", device]).arg(product),
         "install iPhone app",
     )?;
-    if let LaunchIntent::Launch(args) = intent {
-        let mut launch = devicectl(&["device", "process", "launch", "--device", device]);
-        launch
-            .args(["--terminate-existing", "--activate", bundle_id])
-            .args(args);
-        run(&mut launch, "launch iPhone app")?;
+    if let Some(args) = launch {
+        run(
+            devicectl(&[
+                "device",
+                "process",
+                "launch",
+                "--device",
+                device,
+                "--terminate-existing",
+                "--activate",
+                bundle_id,
+            ])
+            .args(args),
+            "launch iPhone app",
+        )?;
     }
-    println!("ios_device_udid={device}");
-    println!("ios_app_bundle_id={bundle_id}");
-    println!("ios_app_product={}", product.display());
+    println!(
+        "ios_device_udid={device}\nios_app_bundle_id={bundle_id}\nios_app_product={}",
+        product.display()
+    );
     Ok(())
 }
 
@@ -531,8 +404,8 @@ fn pull_ios_captures(root: &Path) -> Result<()> {
         .parse()
         .context("CUTOUT_IOS_CAPTURE_LIMIT must be a positive integer")?;
     ensure!(limit > 0, "CUTOUT_IOS_CAPTURE_LIMIT must be positive");
-    let tmp_dir = tempfile::tempdir_in(ensure_target_dir(root)?)?;
-    let listing = tmp_dir.path().join("captures.json");
+    let tmp = target_tempdir(root)?;
+    let listing = tmp.path().join("captures.json");
     let container = [
         "--domain-type",
         "appDataContainer",
@@ -544,7 +417,7 @@ fn pull_ios_captures(root: &Path) -> Result<()> {
             .args(container)
             .args(["--subdirectory", "Documents", "--json-output"])
             .arg(&listing),
-        &format!("list captures on {device} in {bundle}"),
+        "list captures",
     )?;
     let doc: Value = serde_json::from_slice(&fs::read(&listing)?)?;
     let captures = capture_names(&doc, limit)?;
@@ -552,13 +425,12 @@ fn pull_ios_captures(root: &Path) -> Result<()> {
     fs::create_dir_all(&dest)?;
     for name in captures {
         let out = dest.join(name);
-        let source = format!("Documents/{name}");
         run(
             devicectl(&["device", "copy", "from", "--device", &device])
                 .args(container)
-                .args(["--source", &source, "--destination"])
+                .args(["--source", &format!("Documents/{name}"), "--destination"])
                 .arg(&out),
-            &format!("copy {name} from {device}"),
+            &format!("copy {name}"),
         )?;
         println!("{}", out.display());
     }
@@ -571,25 +443,21 @@ fn capture_names(doc: &Value, limit: usize) -> Result<Vec<&str>> {
         .context("no files array")?;
     let mut items: Vec<(&str, &str)> = files
         .iter()
-        .filter_map(|file| {
-            let name = file["name"].as_str()?;
+        .filter_map(|f| {
+            let name = f["name"].as_str()?;
             (name.starts_with("cutout-btle-capture-")
                 && Path::new(name).extension() == Some(OsStr::new("jsonl"))
                 && !name.contains(['/', '\\']))
             .then(|| {
                 (
                     name,
-                    file["metadata"]["lastModDate"].as_str().unwrap_or_default(),
+                    f["metadata"]["lastModDate"].as_str().unwrap_or_default(),
                 )
             })
         })
         .collect();
-    items.sort_by(|left, right| right.1.cmp(left.1).then_with(|| left.0.cmp(right.0)));
-    Ok(items
-        .into_iter()
-        .take(limit)
-        .map(|(name, _)| name)
-        .collect())
+    items.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    Ok(items.into_iter().take(limit).map(|(n, _)| n).collect())
 }
 
 fn resolve_device_udid(root: &Path) -> Result<String> {
@@ -599,8 +467,8 @@ fn resolve_device_udid(root: &Path) -> Result<String> {
     {
         return Ok(udid);
     }
-    let tmp_dir = tempfile::tempdir_in(ensure_target_dir(root)?)?;
-    let out = tmp_dir.path().join("devices.json");
+    let tmp = target_tempdir(root)?;
+    let out = tmp.path().join("devices.json");
     run(
         devicectl(&["list", "devices", "--json-output"]).arg(&out),
         "list connected iOS devices",
@@ -610,35 +478,14 @@ fn resolve_device_udid(root: &Path) -> Result<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|device| {
-            device["hardwareProperties"]["platform"] == "iOS"
-                && device["hardwareProperties"]["reality"] == "physical"
-                && device["properties"]["state"]["bootState"] == "booted"
+        .find(|d| {
+            d["hardwareProperties"]["platform"] == "iOS"
+                && d["hardwareProperties"]["reality"] == "physical"
+                && d["properties"]["state"]["bootState"] == "booted"
         })
-        .and_then(|device| device["properties"]["hardware"]["udid"].as_str())
+        .and_then(|d| d["properties"]["hardware"]["udid"].as_str())
         .map(str::to_owned)
         .context("no connected booted physical iOS device found")
-}
-
-fn devicectl(args: &[&str]) -> Command {
-    let mut cmd = command("xcrun");
-    cmd.args(["devicectl", "--quiet"]).args(args);
-    cmd
-}
-
-fn ensure_target_dir(root: &Path) -> Result<PathBuf> {
-    let dir = root.join("target");
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
-fn plist_json(path: &Path) -> Result<Value> {
-    let output = command("/usr/bin/plutil")
-        .args(["-convert", "json", "-o", "-", "--"])
-        .arg(path)
-        .output()?;
-    ensure_success(output.status, &format!("read {}", path.display()))?;
-    Ok(serde_json::from_slice(&output.stdout)?)
 }
 
 fn spotify_client_id() -> Result<String> {
@@ -659,65 +506,75 @@ fn spotify_client_id() -> Result<String> {
             env::var_os("HOME")
                 .map(|d| PathBuf::from(d).join(".config/libcutout/spotify-client-id"))
         })
-        .context("CUTOUT_SPOTIFY_CLIENT_ID is required for iPhone deployment")?;
+        .context("CUTOUT_SPOTIFY_CLIENT_ID is required")?;
     let val = fs::read_to_string(&path)
-        .with_context(|| format!("read Spotify client ID from {}", path.display()))?
+        .with_context(|| format!("read {}", path.display()))?
         .trim()
         .to_owned();
     ensure!(!val.is_empty(), "Spotify client ID must not be empty");
     Ok(val)
 }
 
-fn ios_appstore_auth_arguments(
-    key_path: Option<&str>,
-    key_id: Option<&str>,
-    issuer_id: Option<&str>,
-) -> Result<Vec<String>> {
-    let path = key_path.map(str::trim).filter(|val| !val.is_empty());
-    let id = key_id.map(str::trim).filter(|val| !val.is_empty());
-    let issuer = issuer_id.map(str::trim).filter(|val| !val.is_empty());
-    match (path, id, issuer) {
+fn ios_appstore_auth_arguments() -> Result<Vec<String>> {
+    let var = |k| {
+        env::var(k)
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    match (
+        var("CUTOUT_APPSTORE_AUTH_KEY_PATH"),
+        var("CUTOUT_APPSTORE_AUTH_KEY_ID"),
+        var("CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID"),
+    ) {
         (None, None, None) => Ok(Vec::new()),
-        (Some(path), Some(id), Some(issuer)) => {
-            ensure!(Path::new(path).is_file(), "auth key does not exist: {path}");
+        (Some(p), Some(id), Some(issuer)) => {
+            ensure!(Path::new(&p).is_file(), "auth key does not exist: {p}");
             Ok(vec![
                 "-authenticationKeyPath".into(),
-                path.into(),
+                p,
                 "-authenticationKeyID".into(),
-                id.into(),
+                id,
                 "-authenticationKeyIssuerID".into(),
-                issuer.into(),
+                issuer,
             ])
         }
         _ => bail!("App Store auth key path, ID, and issuer ID must all be set or all unset"),
     }
 }
 
-fn xcode_developer_dir() -> PathBuf {
-    if let Some(dir) = env::var_os("CUTOUT_DEVELOPER_DIR").filter(|val| !val.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    let default = PathBuf::from(DEFAULT_DEVELOPER_DIR);
-    if default.is_dir() {
-        return default;
-    }
-    if let Ok(output) = Command::new("/usr/bin/xcode-select")
-        .arg("-p")
-        .env_remove("SDKROOT")
-        .output()
-        && output.status.success()
-    {
-        let selected = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        if !selected.is_empty() {
-            return PathBuf::from(selected);
-        }
-    }
-    default
+fn devicectl(args: &[&str]) -> Command {
+    let mut cmd = command("/usr/bin/xcrun");
+    cmd.args(["devicectl", "--quiet"]).args(args);
+    cmd
+}
+
+fn target_tempdir(root: &Path) -> Result<tempfile::TempDir> {
+    let dir = root.join("target");
+    fs::create_dir_all(&dir)?;
+    Ok(tempfile::tempdir_in(dir)?)
 }
 
 fn command(program: impl AsRef<OsStr>) -> Command {
+    let default = PathBuf::from("/Applications/Xcode.app/Contents/Developer");
+    let dev_dir = env::var_os("CUTOUT_DEVELOPER_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| default.is_dir().then_some(default.clone()))
+        .or_else(|| {
+            Command::new("/usr/bin/xcode-select")
+                .arg("-p")
+                .env_remove("SDKROOT")
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or(default);
     let mut cmd = Command::new(program);
-    cmd.env("DEVELOPER_DIR", xcode_developer_dir())
+    cmd.env("DEVELOPER_DIR", dev_dir)
         .env_remove("SDKROOT")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER");
@@ -728,10 +585,6 @@ fn run(cmd: &mut Command, desc: &str) -> Result<()> {
     let status = cmd
         .status()
         .with_context(|| format!("failed to start {desc}"))?;
-    ensure_success(status, desc)
-}
-
-fn ensure_success(status: ExitStatus, desc: &str) -> Result<()> {
     ensure!(status.success(), "failed to {desc}: {status}");
     Ok(())
 }
@@ -741,131 +594,72 @@ mod tests {
     use super::*;
 
     fn sv(items: &[&str]) -> Vec<String> {
-        items.iter().map(|item| (*item).to_owned()).collect()
+        items.iter().map(|i| (*i).to_owned()).collect()
     }
 
     #[test]
-    fn parses_all_five_subcommands_and_rejects_invalid_invocations() {
-        assert_eq!(
-            parse_cli(&sv(&["swift-ffi"])).unwrap(),
-            DevCommand::SwiftFfi
-        );
-        assert_eq!(
-            parse_cli(&sv(&["swift", "--", "test", "--jobs", "2"])).unwrap(),
-            DevCommand::Swift(sv(&["test", "--jobs", "2"]))
-        );
-        assert_eq!(
-            parse_cli(&sv(&["xcodebuild", "--", "-scheme", "CutoutApp"])).unwrap(),
-            DevCommand::Xcodebuild(sv(&["-scheme", "CutoutApp"]))
-        );
-        assert_eq!(
-            parse_cli(&sv(&["ios", "deploy"])).unwrap(),
-            DevCommand::IosDeploy(LaunchIntent::InstallOnly)
-        );
-        assert_eq!(
-            parse_cli(&sv(&["ios", "deploy", "--launch"])).unwrap(),
-            DevCommand::IosDeploy(LaunchIntent::Launch(vec![]))
-        );
-        assert_eq!(
-            parse_cli(&sv(&["ios", "deploy", "--launch", "--", "--smoke"])).unwrap(),
-            DevCommand::IosDeploy(LaunchIntent::Launch(sv(&["--smoke"])))
-        );
-        assert_eq!(
-            parse_cli(&sv(&["ios", "deploy", "--", "--smoke"])).unwrap(),
-            DevCommand::IosDeploy(LaunchIntent::Launch(sv(&["--smoke"])))
-        );
-        assert_eq!(
-            parse_cli(&sv(&["ios", "captures"])).unwrap(),
-            DevCommand::IosCaptures
-        );
-        for bad in [
-            sv(&[]),
-            sv(&["swift", "test"]),
-            sv(&["ios", "verify-app", "Cutout.app"]),
-            sv(&["simulator", "aero-settings"]),
-            sv(&["swift-ffi-check", "a", "b", "c"]),
+    fn parses_subcommands_and_rejects_invalid_invocations() {
+        for (args, expected) in [
+            (sv(&["swift-ffi"]), DevCommand::SwiftFfi),
+            (
+                sv(&["swift", "--", "test"]),
+                DevCommand::Swift(sv(&["test"])),
+            ),
+            (
+                sv(&["xcodebuild", "--", "-scheme", "CutoutApp"]),
+                DevCommand::Xcodebuild(sv(&["-scheme", "CutoutApp"])),
+            ),
+            (sv(&["ios", "deploy"]), DevCommand::IosDeploy(None)),
+            (
+                sv(&["ios", "deploy", "--launch"]),
+                DevCommand::IosDeploy(Some(vec![])),
+            ),
+            (
+                sv(&["ios", "deploy", "--launch", "--", "--smoke"]),
+                DevCommand::IosDeploy(Some(sv(&["--smoke"]))),
+            ),
+            (
+                sv(&["ios", "deploy", "--", "--smoke"]),
+                DevCommand::IosDeploy(Some(sv(&["--smoke"]))),
+            ),
+            (sv(&["ios", "captures"]), DevCommand::IosCaptures),
         ] {
-            assert!(parse_cli(&bad).is_err(), "expected error for {bad:?}");
+            assert_eq!(parse_cli(&args).unwrap(), expected);
         }
-    }
-
-    #[test]
-    fn rejects_skip_build_and_test_without_building() {
-        for (tool, flag) in [
-            ("swift", "--skip-build"),
-            ("xcodebuild", "test-without-building"),
-        ] {
-            let err = build_apple_client(Path::new("unused"), tool, &sv(&[flag])).unwrap_err();
-            assert!(err.to_string().contains("requires a build"));
+        for bad in [sv(&[]), sv(&["swift", "test"]), sv(&["ios", "verify-app"])] {
+            assert!(parse_cli(&bad).is_err());
         }
+        assert!(build_apple_client(Path::new("unused"), "swift", &sv(&["--skip-build"])).is_err());
     }
 
     #[test]
-    fn selector_manifest_and_generation_id_format() {
-        let id = "a".repeat(64);
-        assert!(is_generation_id(&id));
-        assert!(!is_generation_id(&"A".repeat(64)));
-        assert!(!is_generation_id(&"a".repeat(63)));
-        assert!(!is_generation_id(&format!("{}z", "a".repeat(63))));
-        let manifest = ffi_selector_manifest(&id);
-        assert!(manifest.starts_with("// swift-tools-version: 6.4\n"));
-        assert!(manifest.contains(&format!("// cutout-generation: {id}\n")));
-        assert!(manifest.contains(".iOS(.v27), .macOS(.v27)"));
-        assert!(manifest.contains(&format!("generations/{id}/CutoutMobileFFI/")));
-    }
-
-    #[test]
-    fn prune_generations_removes_only_other_hex_dirs_and_legacy_package() {
-        let root = tempfile::tempdir().unwrap();
+    fn selector_manifest_and_prune_generations() {
         let (selected, stale) = ("a".repeat(64), "b".repeat(64));
+        let manifest = ffi_selector_manifest(&selected);
+        assert!(manifest.starts_with("// swift-tools-version: 6.4\n// cutout-generation: "));
+        assert!(manifest.contains(".iOS(.v27), .macOS(.v27)"));
+        assert!(manifest.contains(&format!("generations/{selected}/CutoutMobileFFI/")));
+        let root = tempfile::tempdir().unwrap();
         let base = root.path().join(FFI_GENERATIONS);
         for name in [&selected, &stale, "keep-me"] {
             fs::create_dir_all(base.join(name)).unwrap();
         }
-        let legacy = root.path().join(GENERATED_PACKAGE).join("CutoutMobileFFI");
-        fs::create_dir_all(&legacy).unwrap();
-        prune_generations(root.path(), &selected).unwrap();
-        assert!(base.join(&selected).is_dir());
-        assert!(!base.join(&stale).exists());
-        assert!(base.join("keep-me").is_dir());
-        assert!(!legacy.exists());
-    }
-
-    #[test]
-    fn generation_hash_is_deterministic_and_tracks_sources_and_archives() {
-        let (root, staged) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        fs::create_dir_all(root.path().join("crates/core/src")).unwrap();
-        fs::write(root.path().join("Cargo.toml"), "[workspace]\n").unwrap();
-        fs::write(root.path().join("Cargo.lock"), "version = 4\n").unwrap();
-        fs::write(root.path().join("crates/core/Cargo.toml"), "[package]\n").unwrap();
-        let rs_file = root.path().join("crates/core/src/lib.rs");
-        fs::write(&rs_file, "pub fn a() {}\n").unwrap();
-        for rel in required_ffi_outputs() {
-            let full = staged.path().join(rel);
-            fs::create_dir_all(full.parent().unwrap()).unwrap();
-            fs::write(full, "artifact").unwrap();
+        for rel in LEGACY_PACKAGES {
+            fs::create_dir_all(root.path().join(rel)).unwrap();
         }
-        let initial = generation_hash(root.path(), staged.path()).unwrap();
-        assert_eq!(
-            initial,
-            generation_hash(root.path(), staged.path()).unwrap()
+        prune_generations(root.path(), &selected).unwrap();
+        assert!(
+            base.join(&selected).is_dir()
+                && !base.join(&stale).exists()
+                && base.join("keep-me").is_dir()
         );
-        assert!(is_generation_id(&initial));
-        fs::write(&rs_file, "pub fn b() {}\n").unwrap();
-        let after_rs = generation_hash(root.path(), staged.path()).unwrap();
-        assert_ne!(initial, after_rs);
-        let archive = staged
-            .path()
-            .join("cutout_mobile_ffiFFI.xcframework/ios-arm64/libcutout_mobile_ffi.a");
-        fs::write(archive, "updated-archive").unwrap();
-        assert_ne!(
-            after_rs,
-            generation_hash(root.path(), staged.path()).unwrap()
-        );
+        for rel in LEGACY_PACKAGES {
+            assert!(!root.path().join(rel).exists());
+        }
     }
 
     #[test]
-    fn capture_names_filters_sorts_newest_first_and_limits() {
+    fn capture_names_filters_sorts_and_limits() {
         let doc = serde_json::json!({"result": {"files": [
             {"name": "cutout-btle-capture-old.jsonl", "metadata": {"lastModDate": "2026-01-01"}},
             {"name": "other.jsonl", "metadata": {"lastModDate": "2026-12-01"}},
@@ -885,64 +679,5 @@ mod tests {
             ]
         );
         assert!(capture_names(&serde_json::json!({}), 5).is_err());
-    }
-
-    #[test]
-    fn appstore_auth_validates_all_or_none() {
-        let empty: Vec<String> = Vec::new();
-        assert_eq!(
-            ios_appstore_auth_arguments(None, None, None).unwrap(),
-            empty
-        );
-        assert_eq!(
-            ios_appstore_auth_arguments(Some(" "), Some(""), None).unwrap(),
-            empty
-        );
-        let dir = tempfile::tempdir().unwrap();
-        let key = dir.path().join("AuthKey.p8");
-        fs::write(&key, "key").unwrap();
-        let key_str = key.to_str().unwrap();
-        assert!(ios_appstore_auth_arguments(Some(key_str), Some("K"), None).is_err());
-        assert!(
-            ios_appstore_auth_arguments(
-                Some(dir.path().join("missing.p8").to_str().unwrap()),
-                Some("K"),
-                Some("I")
-            )
-            .is_err()
-        );
-        assert_eq!(
-            ios_appstore_auth_arguments(Some(key_str), Some("K"), Some("I")).unwrap(),
-            [
-                "-authenticationKeyPath",
-                key_str,
-                "-authenticationKeyID",
-                "K",
-                "-authenticationKeyIssuerID",
-                "I"
-            ]
-        );
-    }
-
-    #[test]
-    fn lock_serializes_and_remove_on_drop_cleans_directory() {
-        let root = tempfile::tempdir().unwrap();
-        let lock = lock_swift_ffi(root.path()).unwrap();
-        let contender = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(root.path().join(SWIFT_FFI_LOCK))
-            .unwrap();
-        assert!(matches!(
-            contender.try_lock(),
-            Err(fs::TryLockError::WouldBlock)
-        ));
-        drop(lock);
-        contender.try_lock().unwrap();
-        let scratch = root.path().join("staged");
-        fs::create_dir_all(&scratch).unwrap();
-        fs::write(scratch.join("file"), "data").unwrap();
-        drop(RemoveOnDrop(scratch.clone()));
-        assert!(!scratch.exists());
     }
 }

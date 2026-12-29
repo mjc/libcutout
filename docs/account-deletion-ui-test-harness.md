@@ -5,7 +5,7 @@ checkout's Devenv shell. Choose one available iOS Simulator UDID; the harness
 uses it for both sequential settings runs:
 
 ```console
-devenv shell -- python3 scripts/run-account-deletion-ui-tests.py \
+devenv shell -- python3 scripts/run-service-ui-tests.py account-deletion \
   --simulator-udid YOUR_SIMULATOR_UDID
 ```
 

@@ -44,8 +44,6 @@ jobs:
             target/debug
             target/aarch64-linux-android/debug
             target/android-tests/gradle-cache
-            target/uniffi-smoke/kotlin-smoke.jar
-            target/uniffi-smoke/kotlin-smoke.sha256
           key: android-ffi-build-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'devenv.lock', 'android/**/build.gradle*', 'android/gradle/**', 'android/gradle.properties') }}-${{ github.sha }}
           restore-keys: |
             android-ffi-build-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', 'devenv.lock', 'android/**/build.gradle*', 'android/gradle/**', 'android/gradle.properties') }}-
@@ -79,11 +77,3 @@ jobs:
           nix run "github:NixOS/nixpkgs/$revision#devenv" -- \
             --no-tui --profile android-ci --max-jobs 2 --cores 2 \
             tasks run build:android-tests --show-output
-      - name: Keep test and build receipts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-ffi-results
-          path: target/test-logs/mobile-ffi-*/
-          retention-days: 5
-          if-no-files-found: ignore
