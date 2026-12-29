@@ -723,6 +723,25 @@ public struct MobileRideMapHistoryPageDto: Equatable, Hashable, Sendable {
     }
 }
 
+public struct RideHistoryRefreshSnapshot: Sendable {
+    public let page: MobileRideMapHistoryPageDto
+    public let vehicles: [MobileRideMapHistoryVehicleOptionDto]
+    public let rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto]
+    public let analytics: MobileRideHistoryAnalyticsDto
+
+    public init(
+        page: MobileRideMapHistoryPageDto,
+        vehicles: [MobileRideMapHistoryVehicleOptionDto],
+        rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto],
+        analytics: MobileRideHistoryAnalyticsDto
+    ) {
+        self.page = page
+        self.vehicles = vehicles
+        self.rollups = rollups
+        self.analytics = analytics
+    }
+}
+
 /// Complete Rust-assembled ride detail bundle mapped for presentation.
 public struct MobileRideMapSelectedDetailBundle: Equatable, Sendable {
     public let ride: MobileRideMapHistorySummaryDto?
@@ -1854,14 +1873,15 @@ public final class MobileRideMapState: @unchecked Sendable {
         try storedHistoryPage(cursor: nil, limit: limit).summaries
     }
 
+    private func mapHistoryVehicle(_ option: MobileRideHistoryVehicleOptionDto) -> MobileRideMapHistoryVehicleOptionDto
+    {
+        MobileRideMapHistoryVehicleOptionDto(
+            platformIdentifier: option.platformIdentifier, displayName: option.displayName)
+    }
+
     public func storedHistoryVehicleOptions() throws -> [MobileRideMapHistoryVehicleOptionDto] {
         try withDatabase { database in
-            return try database.listRideHistoryVehicleOptions().map {
-                MobileRideMapHistoryVehicleOptionDto(
-                    platformIdentifier: $0.platformIdentifier,
-                    displayName: $0.displayName
-                )
-            }
+            try database.listRideHistoryVehicleOptions().map(mapHistoryVehicle)
         }
     }
 
@@ -1900,12 +1920,12 @@ public final class MobileRideMapState: @unchecked Sendable {
                     includeShortRides: true
                 )
             let page = try database.listRidesFiltered(cursor: cursor, filter: filter, limit: limit)
-            let summaries = page.rides.map(mapHistorySummary)
-            return MobileRideMapHistoryPageDto(
-                summaries: summaries,
-                nextCursor: page.nextCursor
-            )
+            return mapHistoryPage(page)
         }
+    }
+
+    private func mapHistoryPage(_ page: MobileRidePageDto) -> MobileRideMapHistoryPageDto {
+        MobileRideMapHistoryPageDto(summaries: page.rides.map(mapHistorySummary), nextCursor: page.nextCursor)
     }
 
     /// Projects bounded surrounding history routes through Rust-owned filtering, LOD, and
@@ -2087,18 +2107,26 @@ public final class MobileRideMapState: @unchecked Sendable {
     }
 
     /// Loads a first history page and its overview analytics through one Rust database boundary.
-    public func rideHistorySnapshot(
+    public func storedHistorySnapshot(
         cursor: MobileRideCursorDto?,
         limit: UInt32,
         nowWallClockMs: UInt64,
         filter: MobileRideHistoryFilterDto
-    ) throws -> MobileRideHistorySnapshotDto {
+    ) throws -> RideHistoryRefreshSnapshot {
         try withDatabase { database in
-            try database.rideHistorySnapshot(
+            let snapshot = try database.rideHistorySnapshot(
                 cursor: cursor,
                 limit: limit,
                 nowWallClockMs: nowWallClockMs,
                 filter: filter
+            )
+            return RideHistoryRefreshSnapshot(
+                page: mapHistoryPage(snapshot.page),
+                vehicles: snapshot.vehicles.map(mapHistoryVehicle),
+                rollups: [
+                    .last7Days: snapshot.last7Days, .last30Days: snapshot.last30Days, .allTime: snapshot.allTime,
+                ],
+                analytics: snapshot.analytics
             )
         }
     }

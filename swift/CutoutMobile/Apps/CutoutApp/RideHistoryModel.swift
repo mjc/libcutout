@@ -15,13 +15,6 @@ private struct RideHistoryDetailViewportRequest: Sendable {
     let viewportGeneration: UInt64
 }
 
-struct RideHistoryRefreshSnapshot: Sendable {
-    let page: MobileRideMapHistoryPageDto
-    let vehicles: [MobileRideMapHistoryVehicleOptionDto]
-    let rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto]
-    let analytics: MobileRideHistoryAnalyticsDto
-}
-
 protocol RideHistoryQuerying: Sendable {
     func projectStoredPoints(
         rideID: String,
@@ -251,56 +244,6 @@ extension RideHistoryQuerying {
 }
 
 extension MobileRideMapState: RideHistoryQuerying {
-    func storedHistorySnapshot(
-        cursor: MobileRideCursorDto?,
-        limit: UInt32,
-        nowWallClockMs: UInt64,
-        filter: MobileRideHistoryFilterDto
-    ) throws -> RideHistoryRefreshSnapshot {
-        let snapshot = try rideHistorySnapshot(
-            cursor: cursor,
-            limit: limit,
-            nowWallClockMs: nowWallClockMs,
-            filter: filter
-        )
-        return RideHistoryRefreshSnapshot(
-            page: MobileRideMapHistoryPageDto(
-                summaries: snapshot.page.rides.map { ride in
-                    MobileRideMapHistorySummaryDto(
-                        rideID: rideIDString(ride.id),
-                        state: mapState(ride.state),
-                        summary: MobileRideMapSummaryDto(
-                            pointCount: ride.summary.pointCount,
-                            distanceMeters: Double(ride.summary.distanceMillimetres) / 1_000,
-                            durationMilliseconds: ride.durationMilliseconds,
-                            averageSpeedMillimetresPerSecond: ride.summary.averageSpeedMillimetresPerSecond,
-                            movingTime: MobileRideMapMovingTimeDto(ride.summary.movingTime),
-                            elapsedTime: ride.summary.elapsedTime
-                        ),
-                        segmentCount: ride.segmentCount,
-                        createdAtMilliseconds: ride.createdAtMilliseconds,
-                        candidateVehicle: ride.candidateVehicle,
-                        associatedVehicle: ride.associatedVehicle,
-                        candidateVehicleName: ride.candidateVehicleName,
-                        associatedVehicleName: ride.associatedVehicleName,
-                        telemetryState: ride.associatedVehicle == nil
-                            ? .gpsOnly
-                            : (ride.lastTelemetryAtMilliseconds == nil ? .associatedNoTelemetry : .associatedStale)
-                    )
-                },
-                nextCursor: snapshot.page.nextCursor
-            ),
-            vehicles: snapshot.vehicles.map {
-                MobileRideMapHistoryVehicleOptionDto(
-                    platformIdentifier: $0.platformIdentifier,
-                    displayName: $0.displayName
-                )
-            },
-            rollups: [.last7Days: snapshot.last7Days, .last30Days: snapshot.last30Days, .allTime: snapshot.allTime],
-            analytics: snapshot.analytics
-        )
-    }
-
     func projectRideDetailMeasurements(
         rideID: String
     ) throws -> MobileRideMeasurementsDto? {
