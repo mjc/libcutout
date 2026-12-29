@@ -9,7 +9,10 @@ pub enum RideRestorationPhase {
     /// Waiting for the Bluetooth restoration callback and durable marker read.
     AwaitingBluetooth,
     /// A restored device is known and its ride snapshot may still arrive.
-    AwaitingSnapshot { platform_identifier: String },
+    AwaitingSnapshot {
+        /// Platform identifier delivered by Bluetooth.
+        platform_identifier: String,
+    },
     /// Recovery is running in the native live activity coordinator.
     Recovering,
     /// The marker read failed; a later retry can resume startup restoration.
@@ -24,16 +27,30 @@ pub enum RideRestorationEffect {
     /// Wait for the durable marker read to finish.
     AwaitMarker,
     /// Restore the selected device identity in native presentation.
-    RestoreDevice { platform_identifier: String },
+    RestoreDevice {
+        /// Platform identifier delivered by Bluetooth.
+        platform_identifier: String,
+    },
     /// Wait for the live activity snapshot associated with this device.
-    AwaitSnapshot { platform_identifier: String },
+    AwaitSnapshot {
+        /// Platform identifier delivered by Bluetooth.
+        platform_identifier: String,
+    },
     /// Recover a persisted ride using the supplied device identity and marker.
     RecoverRide {
+        /// Restored peripheral, when one was returned.
         restored_platform_identifier: Option<String>,
+        /// Opaque persisted ride marker for the recovery coordinator.
         persisted_marker: Option<Vec<u8>>,
     },
     /// Startup restoration finished without a persisted ride.
     Finished,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct BluetoothResult {
+    // A callback with no peripheral is still a completed callback.
+    identifier: Option<String>,
 }
 
 /// Owns startup Bluetooth and ride restoration policy for one session.
@@ -42,7 +59,7 @@ pub struct RideRestoration {
     phase: RideRestorationPhase,
     marker_load_pending: bool,
     marker: Option<Vec<u8>>,
-    pending_platform_identifier: Option<String>,
+    bluetooth: Option<BluetoothResult>,
 }
 
 impl RideRestoration {
@@ -51,13 +68,13 @@ impl RideRestoration {
         self.phase = RideRestorationPhase::AwaitingBluetooth;
         self.marker_load_pending = marker_load_pending;
         self.marker = marker;
-        self.pending_platform_identifier = None;
+        self.bluetooth = None;
     }
 
     /// Returns the platform identifier waiting for marker matching, if any.
     #[must_use]
     pub fn pending_platform_identifier(&self) -> Option<&str> {
-        self.pending_platform_identifier.as_deref()
+        self.bluetooth.as_ref()?.identifier.as_deref()
     }
 
     /// Returns the retained opaque marker bytes, if the startup read found one.
@@ -80,10 +97,10 @@ impl RideRestoration {
         self.marker_load_pending = false;
         self.marker = marker;
         self.phase = RideRestorationPhase::AwaitingBluetooth;
-        let Some(identifier) = self.pending_platform_identifier.take() else {
+        let Some(result) = self.bluetooth.take() else {
             return RideRestorationEffect::AwaitMarker;
         };
-        self.resolve_bluetooth(Some(identifier), pending_marker_matches)
+        self.resolve_bluetooth(result.identifier, pending_marker_matches)
     }
 
     /// Records a failed marker read while retaining any Bluetooth callback for retry.
@@ -101,6 +118,7 @@ impl RideRestoration {
         if self.phase != RideRestorationPhase::MarkerReadFailed {
             return false;
         }
+        self.phase = RideRestorationPhase::AwaitingBluetooth;
         self.marker_load_pending = true;
         true
     }
@@ -112,14 +130,18 @@ impl RideRestoration {
         marker_matches: Option<bool>,
     ) -> RideRestorationEffect {
         if self.phase == RideRestorationPhase::MarkerReadFailed {
-            self.pending_platform_identifier = platform_identifier;
+            self.bluetooth = Some(BluetoothResult {
+                identifier: platform_identifier,
+            });
             return RideRestorationEffect::AwaitMarker;
         }
         if self.phase != RideRestorationPhase::AwaitingBluetooth {
             return RideRestorationEffect::Ignore;
         }
         if self.marker_load_pending {
-            self.pending_platform_identifier = platform_identifier;
+            self.bluetooth = Some(BluetoothResult {
+                identifier: platform_identifier,
+            });
             return RideRestorationEffect::AwaitMarker;
         }
         self.resolve_bluetooth(platform_identifier, marker_matches)
@@ -130,25 +152,13 @@ impl RideRestoration {
         self.phase = RideRestorationPhase::Complete;
         self.marker_load_pending = false;
         self.marker = None;
-        self.pending_platform_identifier = None;
+        self.bluetooth = None;
     }
 
     /// Returns whether ride presentation must wait for startup restoration.
     #[must_use]
-    pub fn wait_for_recovery(&mut self, has_snapshot: bool) -> bool {
-        match self.phase.clone() {
-            RideRestorationPhase::Complete => false,
-            RideRestorationPhase::AwaitingBluetooth | RideRestorationPhase::MarkerReadFailed => {
-                true
-            }
-            RideRestorationPhase::Recovering => true,
-            RideRestorationPhase::AwaitingSnapshot { .. } => {
-                if has_snapshot {
-                    self.phase = RideRestorationPhase::Recovering;
-                }
-                true
-            }
-        }
+    pub fn wait_for_recovery(&self) -> bool {
+        self.phase != RideRestorationPhase::Complete
     }
 
     /// Approves native persisted ride recovery after a matching snapshot arrives.
@@ -168,11 +178,12 @@ impl RideRestoration {
     }
 
     /// Marks native ride recovery as finished and returns the state to idle.
-    pub fn recovery_finished(&mut self) {
-        self.phase = RideRestorationPhase::Complete;
-        self.marker_load_pending = false;
-        self.marker = None;
-        self.pending_platform_identifier = None;
+    pub fn recovery_finished(&mut self) -> bool {
+        if self.phase != RideRestorationPhase::Recovering {
+            return false;
+        }
+        self.retire();
+        true
     }
 
     /// Exposes the current phase for focused state assertions.
@@ -288,6 +299,34 @@ mod tests {
                 platform_identifier: "board-2".into()
             }
         );
+    }
+
+    #[test]
+    fn bluetooth_finished_without_a_peripheral_before_storage_responds() {
+        let mut state = RideRestoration::default();
+        state.start(true, None);
+        assert_eq!(
+            state.bluetooth_resolved(None, None),
+            RideRestorationEffect::AwaitMarker
+        );
+        assert_eq!(
+            state.marker_loaded(None, None),
+            RideRestorationEffect::Finished
+        );
+        assert!(!state.wait_for_recovery());
+    }
+
+    #[test]
+    fn reading_the_gate_does_not_consume_the_first_ride_snapshot() {
+        let mut state = RideRestoration::default();
+        state.start(false, Some(vec![1]));
+        state.bluetooth_resolved(Some("board".into()), Some(true));
+        assert!(state.wait_for_recovery());
+        assert!(matches!(
+            state.snapshot_available(),
+            RideRestorationEffect::RecoverRide { .. }
+        ));
+        assert_eq!(state.snapshot_available(), RideRestorationEffect::Ignore);
     }
 
     #[test]

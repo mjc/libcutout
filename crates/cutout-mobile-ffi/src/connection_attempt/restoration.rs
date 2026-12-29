@@ -51,13 +51,13 @@ impl From<RideRestorationEffect> for MobileRideRestorationEffectDto {
     }
 }
 
+#[uniffi::export]
 impl CutoutSessionStateHandle {
     /// Begins startup restoration on the current session root.
     pub fn start_ride_restoration(&self, marker_load_pending: bool, marker: Option<Vec<u8>>) {
-        self.lock_inner()
-            .restoration_mut()
-            .start(marker_load_pending, marker);
-        let _ = self.apply_link_event(super::MobileLinkEventDto::RestorationStarted);
+        let mut inner = self.lock_inner();
+        inner.restoration_mut().start(marker_load_pending, marker);
+        inner.observe_link(cutout_core::LinkEvent::RestorationStarted, None, None);
     }
 
     /// Applies the result of the asynchronous durable marker read.
@@ -65,8 +65,8 @@ impl CutoutSessionStateHandle {
         &self,
         marker: Option<Vec<u8>>,
     ) -> MobileRideRestorationEffectDto {
-        let pending_identifier = self
-            .lock_inner()
+        let mut inner = self.lock_inner();
+        let pending_identifier = inner
             .session_state()
             .connection
             .restoration
@@ -79,12 +79,11 @@ impl CutoutSessionStateHandle {
             ),
             _ => None,
         };
-        let effect: MobileRideRestorationEffectDto = self
-            .lock_inner()
+        let effect: MobileRideRestorationEffectDto = inner
             .restoration_mut()
             .marker_loaded(marker, marker_matches)
             .into();
-        self.finish_link_restoration_if_ready(&effect);
+        finish_link_restoration_if_ready(&mut inner, &effect);
         effect
     }
 
@@ -103,8 +102,8 @@ impl CutoutSessionStateHandle {
         &self,
         platform_identifier: Option<String>,
     ) -> MobileRideRestorationEffectDto {
-        let marker = self
-            .lock_inner()
+        let mut inner = self.lock_inner();
+        let marker = inner
             .session_state()
             .connection
             .restoration
@@ -117,12 +116,11 @@ impl CutoutSessionStateHandle {
             ),
             _ => None,
         };
-        let effect: MobileRideRestorationEffectDto = self
-            .lock_inner()
+        let effect: MobileRideRestorationEffectDto = inner
             .restoration_mut()
             .bluetooth_resolved(platform_identifier, marker_matches)
             .into();
-        self.finish_link_restoration_if_ready(&effect);
+        finish_link_restoration_if_ready(&mut inner, &effect);
         effect
     }
 
@@ -131,54 +129,75 @@ impl CutoutSessionStateHandle {
         self.lock_inner().restoration_mut().retire();
     }
 
-    /// Returns whether startup recovery should block live ride presentation.
-    pub fn ride_restoration_wait_for_recovery(&self, has_snapshot: bool) -> bool {
-        self.lock_inner()
-            .restoration_mut()
-            .wait_for_recovery(has_snapshot)
-    }
-
-    /// Approves native ride recovery after a matching activity snapshot arrives.
-    pub fn ride_restoration_snapshot_available(&self) -> MobileRideRestorationEffectDto {
-        self.lock_inner()
-            .restoration_mut()
-            .snapshot_available()
-            .into()
-    }
-
-    /// Marks asynchronous native ride recovery as finished.
-    pub fn finish_ride_restoration_recovery(&self) {
-        self.lock_inner().restoration_mut().recovery_finished();
-        let _ = self.apply_link_event(super::MobileLinkEventDto::RestorationFinished);
-    }
-
-    /// Returns whether marker retry is currently available.
-    pub fn ride_restoration_marker_read_failed(&self) -> bool {
-        match self
-            .lock_inner()
-            .session_state()
-            .connection
-            .restoration
-            .phase()
-        {
-            RideRestorationPhase::MarkerReadFailed => true,
-            RideRestorationPhase::Complete
-            | RideRestorationPhase::AwaitingBluetooth
-            | RideRestorationPhase::AwaitingSnapshot { .. }
-            | RideRestorationPhase::Recovering => false,
+    /// None allows live updates. A pending restoration may issue exactly one recovery effect.
+    pub fn poll_ride_restoration(
+        &self,
+        has_snapshot: bool,
+    ) -> Option<MobileRideRestorationEffectDto> {
+        let mut inner = self.lock_inner();
+        let state = inner.restoration_mut();
+        if !state.wait_for_recovery() {
+            return None;
         }
-    }
-
-    fn finish_link_restoration_if_ready(&self, effect: &MobileRideRestorationEffectDto) {
-        match effect {
-            MobileRideRestorationEffectDto::RestoreDevice { .. }
-            | MobileRideRestorationEffectDto::Finished => {
-                let _ = self.apply_link_event(super::MobileLinkEventDto::RestorationFinished);
-            }
+        Some(if has_snapshot {
+            state.snapshot_available().into()
+        } else {
             MobileRideRestorationEffectDto::Ignore
-            | MobileRideRestorationEffectDto::AwaitMarker
-            | MobileRideRestorationEffectDto::AwaitSnapshot { .. }
-            | MobileRideRestorationEffectDto::RecoverRide { .. } => {}
+        })
+    }
+
+    /// A retired recovery cannot rearm automatic pairing.
+    pub fn finish_ride_restoration_recovery(&self) -> bool {
+        let mut inner = self.lock_inner();
+        if !inner.restoration_mut().recovery_finished() {
+            return false;
         }
+        inner.observe_link(cutout_core::LinkEvent::RestorationFinished, None, None);
+        true
+    }
+
+    pub fn ride_restoration_marker_read_failed(&self) -> bool {
+        matches!(
+            self.lock_inner()
+                .session_state()
+                .connection
+                .restoration
+                .phase(),
+            RideRestorationPhase::MarkerReadFailed
+        )
+    }
+}
+
+fn finish_link_restoration_if_ready(
+    inner: &mut crate::MobileSessionState,
+    effect: &MobileRideRestorationEffectDto,
+) {
+    if matches!(effect, MobileRideRestorationEffectDto::Finished) {
+        inner.observe_link(cutout_core::LinkEvent::RestorationFinished, None, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn empty_bluetooth_result_before_marker_rearms_saved_target_once() {
+        let handle = CutoutSessionStateHandle::new();
+        handle.configure_link(true, true);
+        handle.set_saved_link(Some("board".into()));
+        handle.start_ride_restoration(true, None);
+        assert_eq!(
+            handle.resolve_ride_restoration_bluetooth(None),
+            MobileRideRestorationEffectDto::AwaitMarker
+        );
+        assert_eq!(
+            handle.complete_ride_restoration_marker_load(None),
+            MobileRideRestorationEffectDto::Finished
+        );
+        assert_eq!(handle.poll_ride_restoration(false), None);
+        assert!(handle.link_view().can_auto_pair);
+        handle.disconnect_connection_attempt();
+        assert!(!handle.finish_ride_restoration_recovery());
+        assert!(!handle.link_view().can_auto_pair);
     }
 }

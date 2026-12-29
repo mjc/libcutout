@@ -2363,7 +2363,7 @@ final class CutoutAppModel {
         let markerLoadPending = rideSessionMarkerStore.requiresDatabaseLoad
         core.rideSessionStateHandle.startRideRestoration(
             markerLoadPending: markerLoadPending,
-            marker: markerLoadPending ? nil : rideSessionMarkerStore.marker.map { [UInt8]($0) }
+            marker: markerLoadPending ? nil : rideSessionMarkerStore.marker
         )
         if rideSessionMarkerStore.requiresDatabaseLoad {
             beginStartupMarkerLoad()
@@ -2384,7 +2384,7 @@ final class CutoutAppModel {
                 guard let self, !Task.isCancelled else { return }
                 restorationMarkerLoadTask = nil
                 let effect = core.rideSessionStateHandle.completeRideRestorationMarkerLoad(
-                    marker: marker.map { [UInt8]($0) }
+                    marker: marker
                 )
                 applyRideRestorationEffect(effect)
             } catch {
@@ -2987,7 +2987,7 @@ final class CutoutAppModel {
             beginRideSessionRecovery(
                 restoredPlatformIdentifier: restoredPlatformIdentifier,
                 snapshot: snapshot,
-                persistedMarker: persistedMarker.map { Data($0) }
+                persistedMarker: persistedMarker
             )
         case .finished:
             if let scanState = devicePickerScanState {
@@ -3019,9 +3019,8 @@ final class CutoutAppModel {
             )
             let error = await liveActivityCoordinator.lastError
             guard let self, liveActivityRequestID == requestID,
-                core.rideSessionStateHandle.rideRestorationWaitForRecovery(hasSnapshot: false)
+                core.rideSessionStateHandle.finishRideRestorationRecovery()
             else { return }
-            core.rideSessionStateHandle.finishRideRestorationRecovery()
             liveActivityError = error
             switch recoveryResult {
             case .adopted:
@@ -3047,16 +3046,10 @@ final class CutoutAppModel {
     private func waitForRideSessionRecoveryIfNeeded(
         snapshot: LiveActivityRideSnapshot?
     ) -> Bool {
-        let waiting = core.rideSessionStateHandle.rideRestorationWaitForRecovery(
-            hasSnapshot: snapshot != nil
-        )
-        if let snapshot {
-            applyRideRestorationEffect(
-                core.rideSessionStateHandle.rideRestorationSnapshotAvailable(),
-                snapshot: snapshot
-            )
-        }
-        return waiting
+        guard let effect = core.rideSessionStateHandle.pollRideRestoration(hasSnapshot: snapshot != nil)
+        else { return false }
+        applyRideRestorationEffect(effect, snapshot: snapshot)
+        return true
     }
 
     private static func makeSessionDriver(
