@@ -1748,11 +1748,11 @@ final class MusicFeatureModelTests: XCTestCase {
     }
 
     private func makePolicyStore(defaults: UserDefaults) throws -> MusicHistoryPolicyStore {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("MusicFeatureModelTests-\(UUID().uuidString).sqlite")
-        let database = try openRideDatabase(path: url.path)
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let store = MusicHistoryPolicyStore(database: database)
+        store.set(.disabled)
         addTeardownBlock {
-            try? FileManager.default.removeItem(at: url)
+            store.set(.disabled)
         }
         return MusicHistoryPolicyStore(database: database, defaults: defaults)
     }

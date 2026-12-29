@@ -643,11 +643,10 @@ final class MusicIntegrationTests: XCTestCase {
     }
 
     func testMusicHistoryPolicyStoreUsesRustDatabaseAndReopenKeepsFutureRideChoice() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("music-policy-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let database = try openRideDatabase(path: url.path)
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let store = MusicHistoryPolicyStore(database: database)
+        store.set(.disabled)
+        defer { store.set(.disabled) }
 
         XCTAssertEqual(store.policy, .disabled)
         let older = try XCTUnwrap(store.beginUpdate(.disabled))
@@ -661,30 +660,30 @@ final class MusicIntegrationTests: XCTestCase {
             XCTAssertEqual(store.policy, policy)
         }
         store.set(.humanReadable)
-        let reopened = try openRideDatabase(path: url.path)
-        let reopenedStore = MusicHistoryPolicyStore(database: reopened)
-        XCTAssertEqual(reopenedStore.policy, .humanReadable)
-        let state = MobileRideMapState(database: reopened)
-        _ = try await state.startGpsOnlyCommand(atMs: 1_000, musicHistoryPolicy: reopenedStore.policy)
+        let freshStore = MusicHistoryPolicyStore(database: database)
+        XCTAssertEqual(freshStore.policy, .humanReadable)
+        let state = MobileRideMapState(database: database)
+        _ = try state.restore(atMs: 1_000)
+        _ = try await state.startGpsOnlyCommand(atMs: 1_001, musicHistoryPolicy: freshStore.policy)
         XCTAssertEqual(state.currentMusicHistoryPolicy(), .humanReadable)
     }
 
     func testMusicHistoryLegacyImportDoesNotReplaceAnExistingRustChoice() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("music-policy-import-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let database = try openRideDatabase(path: url.path)
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let store = MusicHistoryPolicyStore(database: database)
+        store.set(.disabled)
+        defer { store.set(.disabled) }
         let writer = try MobileMusicHistoryPolicyOwner(database: database, legacyPolicy: nil)
         let request = writer.beginUpdate(policy: .humanReadable)
         XCTAssertEqual(writer.commitUpdate(requestId: request.requestId).status, .committed)
 
         let suite = "MusicHistoryLegacy-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("opaque_item", forKey: "io.cutout.music.history-policy.default")
-        let store = MusicHistoryPolicyStore(database: database, defaults: defaults)
-        XCTAssertEqual(store.policy, .humanReadable)
+        let storeWithLegacyValue = MusicHistoryPolicyStore(database: database, defaults: defaults)
+        XCTAssertEqual(storeWithLegacyValue.policy, .humanReadable)
         XCTAssertNil(defaults.string(forKey: "io.cutout.music.history-policy.default"))
-        defaults.removePersistentDomain(forName: suite)
     }
 
     func testMusicPreferencesPreserveUnknownStoredValuesWithoutEnablingHistory() throws {

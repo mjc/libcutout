@@ -273,23 +273,23 @@ final class CutoutAppModelTests: XCTestCase {
 
     @MainActor
     func testMusicHistoryDefaultIsAppliedToEachNewRide() async throws {
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let policyStore = MusicHistoryPolicyStore(database: database)
+        policyStore.set(.disabled)
+        defer { policyStore.set(.disabled) }
         for policy in [MobileMusicHistoryPolicyDto.disabled, .opaqueItem, .humanReadable] {
             let suiteName = "CutoutAppMusicHistoryNewRide-\(UUID().uuidString)"
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
             defer { defaults.removePersistentDomain(forName: suiteName) }
-            let databaseURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("CutoutAppMusicHistoryNewRide-\(UUID().uuidString).sqlite")
-            defer { try? FileManager.default.removeItem(at: databaseURL) }
-            let database = try openRideDatabase(path: databaseURL.path)
-            let policyStore = MusicHistoryPolicyStore(database: database, defaults: defaults)
+            let ridePolicyStore = MusicHistoryPolicyStore(database: database, defaults: defaults)
             let driver = SessionDriverSpy(rows: [])
             let model = CutoutAppModel(
                 core: driver,
-                musicHistoryPolicyStore: policyStore
+                musicHistoryPolicyStore: ridePolicyStore
             )
 
-            policyStore.set(policy)
-            XCTAssertEqual(policyStore.policy, policy)
+            ridePolicyStore.set(policy)
+            XCTAssertEqual(ridePolicyStore.policy, policy)
             let started = await model.startGpsOnlyRide()
             XCTAssertTrue(started)
             XCTAssertEqual(driver.gpsOnlyPolicyAtCompletion, policy)
@@ -305,11 +305,10 @@ final class CutoutAppModelTests: XCTestCase {
         let suiteName = "CutoutAppMusicHistoryAtomicStart-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("CutoutAppMusicHistoryAtomicStart-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let database = try openRideDatabase(path: databaseURL.path)
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let policyStore = MusicHistoryPolicyStore(database: database, defaults: defaults)
+        policyStore.set(.disabled)
+        defer { policyStore.set(.disabled) }
         policyStore.set(.humanReadable)
         let driver = SessionDriverSpy(rows: [])
         driver.duringGpsOnlyCompletion = { policyStore.set(.disabled) }
@@ -4510,11 +4509,10 @@ final class CutoutAppModelTests: XCTestCase {
         let suiteName = "CutoutAppModelTests.automaticMusicHistory.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("CutoutAppModelTests.automaticMusicHistory.\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let database = try openRideDatabase(path: databaseURL.path)
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
         let preference = MusicHistoryPolicyStore(database: database, defaults: defaults)
+        preference.set(.disabled)
+        defer { preference.set(.disabled) }
         preference.set(.humanReadable)
         let driver = SessionDriverSpy(rows: [])
         let model = CutoutAppModel(core: driver, musicHistoryPolicyStore: preference)

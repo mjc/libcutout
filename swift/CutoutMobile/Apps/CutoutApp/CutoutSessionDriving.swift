@@ -749,7 +749,6 @@ final class DemoFakeSessionDriver: CutoutSessionDriving {
             staleAfterMs: Self.staleAfterMs,
             alarmThresholdPermille: alarmHeadroomPermille
         )
-        isTelemetryLost = true
         onDisplayStateChange?(displayState)
     }
 

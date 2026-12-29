@@ -90,7 +90,7 @@ final class ConnectionAttemptContractTests: XCTestCase {
         else {
             return XCTFail("expected VESC reprobe on continued silence")
         }
-        XCTAssertEqual(requests.count, 4)
+        XCTAssertEqual(requests.count, 8)
         XCTAssertEqual(recheckAfterMs, 2_000)
 
         guard

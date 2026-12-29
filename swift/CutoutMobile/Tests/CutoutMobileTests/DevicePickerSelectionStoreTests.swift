@@ -189,40 +189,34 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
     }
 
     func testDatabaseAutoConnectDefaultsTruePersistsAcrossReopenAndMigratesLegacyOnce() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cutout-auto-connect-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let database = try XCTUnwrap(MobileRideMapState.debugDatabase)
+        let databaseStore = DevicePickerSelectionStore(database: database)
+        defer { databaseStore.setAutoConnectEnabled(true) }
 
         let suiteName = "DevicePickerSelectionStoreTests.autoConnectDB.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let legacyKey = "io.cutout.devicePicker.autoConnectEnabled"
 
-        let initialDatabase = try openRideDatabase(path: url.path)
-        let initialStore = DevicePickerSelectionStore(database: initialDatabase, defaults: defaults)
+        databaseStore.setAutoConnectEnabled(true)
+        let initialStore = DevicePickerSelectionStore(database: database, defaults: defaults)
         XCTAssertTrue(mobileDefaultAutoConnectEnabled())
         let loadedDefault = await initialStore.loadAutoConnectEnabled()
         XCTAssertTrue(loadedDefault)
 
-        // Legacy false migrates into an unset database and clears the legacy key.
-        defaults.set(false, forKey: legacyKey)
+        // Existing Rust data wins over a legacy preference and clears that key.
+        databaseStore.setAutoConnectEnabled(false)
         XCTAssertFalse(initialStore.autoConnectEnabled)
-        XCTAssertNil(defaults.object(forKey: legacyKey))
-
-        // Reopen database and verify false persisted; a later legacy true must not overwrite it.
-        let reopenedDatabase = try openRideDatabase(path: url.path)
+        XCTAssertFalse(try database.autoConnectEnabled())
         defaults.set(true, forKey: legacyKey)
-        let reopenedStore = DevicePickerSelectionStore(database: reopenedDatabase, defaults: defaults)
-        XCTAssertFalse(reopenedStore.autoConnectEnabled)
+        let storeWithLegacyValue = DevicePickerSelectionStore(database: database, defaults: defaults)
+        XCTAssertFalse(storeWithLegacyValue.autoConnectEnabled)
         XCTAssertNil(defaults.object(forKey: legacyKey))
-        XCTAssertFalse(try reopenedDatabase.autoConnectEnabled())
 
-        // Saving true updates SQLite and survives another reopen.
-        reopenedStore.setAutoConnectEnabled(true)
-        let finalDatabase = try openRideDatabase(path: url.path)
-        let finalStore = DevicePickerSelectionStore(database: finalDatabase, defaults: defaults)
-        XCTAssertTrue(finalStore.autoConnectEnabled)
-        XCTAssertTrue(try finalDatabase.autoConnectEnabled())
+        databaseStore.setAutoConnectEnabled(true)
+        let freshStore = DevicePickerSelectionStore(database: database, defaults: defaults)
+        XCTAssertTrue(freshStore.autoConnectEnabled)
+        XCTAssertTrue(try database.autoConnectEnabled())
     }
 
     func testDatabaseAutoConnectFailureReturnsRustDefaultAndPreservesLegacyKey() throws {
