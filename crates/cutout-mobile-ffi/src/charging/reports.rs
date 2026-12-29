@@ -17,7 +17,7 @@ pub struct MobileChargingReportReceiptDto {
 /// One immutable report operation. Explicit retries reuse its identifier and text.
 #[derive(uniffi::Object)]
 pub struct MobileChargingContentReport {
-    policy: ChargingContentReport,
+    pub(super) policy: ChargingContentReport,
 }
 
 impl std::fmt::Debug for MobileChargingContentReport {
@@ -45,6 +45,12 @@ impl MobileChargingContentReport {
         let policy = ChargingContentReport::new(spot_id, operation_id, &message)
             .map_err(|_| MobileChargingError::InvalidMetadata)?;
         Ok(Arc::new(Self { policy }))
+    }
+
+    /// Stable across native wrappers and transport retries of the same report.
+    #[must_use]
+    pub fn operation_id(&self) -> String {
+        self.policy.operation_id().to_string()
     }
 
     /// Submits this report to the fixed HTTPS service and returns only a validated receipt.

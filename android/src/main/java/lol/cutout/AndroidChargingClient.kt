@@ -14,7 +14,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import uniffi.cutout_mobile_ffi.MobileChargingContentReport
 import uniffi.cutout_mobile_ffi.MobileChargingCommunityOwner
 import uniffi.cutout_mobile_ffi.MobileChargingException
 import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
@@ -38,48 +37,6 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Keeps the same immutable Rust operation alive across transport-unknown retries. */
-internal class ChargingReportOperationStore<T>(
-    private val create: (spotId: String, message: String) -> T,
-    private val close: (T) -> Unit,
-) : Closeable {
-    private val lock = Any()
-    private val operations = mutableMapOf<String, T>()
-    private var closed = false
-
-    fun getOrCreate(spotId: String, message: String): T = synchronized(lock) {
-        check(!closed) { "Charging report store is closed" }
-        operations.getOrPut(spotId) { create(spotId, message) }
-    }
-
-    fun get(spotId: String): T? = synchronized(lock) { operations[spotId] }
-
-    fun received(spotId: String, operation: T) {
-        val removed = synchronized(lock) {
-            if (closed) return
-            if (operations[spotId] == operation) operations.remove(spotId) else null
-        }
-        if (removed != null) close(removed)
-    }
-
-    fun clear() {
-        val toClose = synchronized(lock) {
-            if (closed) return
-            operations.values.toList().also { operations.clear() }
-        }
-        toClose.forEach(close)
-    }
-
-    override fun close() {
-        val toClose = synchronized(lock) {
-            if (closed) return
-            closed = true
-            operations.values.toList().also { operations.clear() }
-        }
-        toClose.forEach(close)
-    }
-}
-
 data class ChargingClientStatus(
     val credentialState: MobileChargingSyncCredentialState,
     val result: MobileChargingSyncResult? = null,
@@ -96,7 +53,6 @@ class AndroidChargingClient(
     private val runtime: RideMapRuntime,
     private val credentials: AndroidChargingCredentials = AndroidChargingCredentials(context),
 ) : Closeable {
-    private data class PendingChargingReport(val message: String, val report: MobileChargingContentReport)
     private val main = Handler(Looper.getMainLooper())
     // Charging FFI calls can await bounded HTTP. Keep that wait and its retry delay away
     // from RideMapRuntime's serialized recording and required-callback worker.
@@ -121,10 +77,6 @@ class AndroidChargingClient(
     @Volatile var status: ChargingClientStatus = ChargingClientStatus(MobileChargingSyncCredentialState.MISSING)
         private set
     @Volatile private var closed = false
-    private val reportOperations = ChargingReportOperationStore(
-        create = { spotId, message -> PendingChargingReport(message, MobileChargingContentReport(spotId, message)) },
-        close = { it.report.close() },
-    )
 
     fun <T> withDatabase(operation: suspend (RideDatabaseHandle) -> T, completed: (Result<T>) -> Unit) {
         launchCharging({ operation(runtime.databaseForNativeOwner()) }, completed)
@@ -437,21 +389,23 @@ class AndroidChargingClient(
         }
         withDatabase({
             check(!closed) { "Charging client is closed" }
-            val pending = reportOperations.getOrCreate(spotId, message)
-            val (credential, generation) = credentialForExplicitActionWithTicket()
-            val receipt = pending.report.submit(credential.token)
-            check(communityOwner.isCurrent(generation)) { "Charging report was superseded" }
-            Triple(pending, generation, receipt)
-        }) { result ->
-            completed(result.map { (pending, generation, receipt) ->
+            val generation = communityOwner.currentGeneration()
+            communityOwner.prepareReport(spotId, message).use { report ->
+                val credential = credentialForExplicitAction()
                 check(communityOwner.isCurrent(generation)) { "Charging report was superseded" }
-                reportOperations.received(spotId, pending)
+                val receipt = report.submit(credential.token)
+                check(communityOwner.acceptReportReceipt(generation, report)) { "Charging report was superseded" }
+                generation to receipt
+            }
+        }) { result ->
+            completed(result.mapCatching { (generation, receipt) ->
+                check(communityOwner.isCurrent(generation)) { "Charging report was superseded" }
                 receipt
             })
         }
     }
 
-    fun pendingReportMessage(spotId: String): String? = reportOperations.get(spotId)?.message
+    fun pendingReportMessage(spotId: String): String? = communityOwner.pendingReportMessage(spotId)
 
     fun deleteAccount(completed: (Result<MobileCommunityAccountDeletionReceiptDto>) -> Unit) {
         val generation = communityOwner.beginDeletion()
@@ -474,7 +428,6 @@ class AndroidChargingClient(
                 val receipt = database.deleteCommunityAccount(pending.token)
                 credentials.finishDeletion()
                 check(communityOwner.finishDeletion(generation, true)) { "Account deletion was superseded" }
-                reportOperations.clear()
                 publish(ChargingClientStatus(
                     MobileChargingSyncCredentialState.DELETED,
                     result = MobileChargingSyncResult.SYNCED,
@@ -508,10 +461,7 @@ class AndroidChargingClient(
         return MobileChargingIdentityDto(ready.identityId, ready.token)
     }
 
-    private suspend fun credentialForExplicitAction(): MobileChargingIdentityDto =
-        credentialForExplicitActionWithTicket().first
-
-    private suspend fun credentialForExplicitActionWithTicket(): Pair<MobileChargingIdentityDto, ULong> {
+    private suspend fun credentialForExplicitAction(): MobileChargingIdentityDto {
         val stored = credentials.load()
         val ticket = communityOwner.admitCredential(credentialState(stored), false)
         val identity = when (ticket.admission) {
@@ -532,7 +482,7 @@ class AndroidChargingClient(
             MobileChargingRegistrationAdmission.REQUIRE_EXPLICIT_RETRY -> error("Charging identity needs recovery")
         }
         check(communityOwner.isCurrent(ticket.generation)) { "Charging identity operation was superseded" }
-        return identity to ticket.generation
+        return identity
     }
 
     private suspend fun registerAndPersist(generation: ULong): MobileChargingIdentityDto {
@@ -576,7 +526,6 @@ class AndroidChargingClient(
             worker.shutdownNow()
             captureBatchWorker.shutdownNow()
         } finally {
-            reportOperations.close()
             chargingDispatcher.close()
             captureBatchDispatcher.close()
         }

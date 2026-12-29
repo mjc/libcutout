@@ -1,55 +1,44 @@
 package lol.cutout.local
 
-import lol.cutout.ChargingReportOperationStore
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.cutout_mobile_ffi.MobileChargingCommunityOwner
 
 class ChargingReportRetryStoreTest {
-    private data class Report(val spotId: String, val message: String)
+    private val spot = "820cce49-a9f5-4c54-8a28-89f0608de832"
 
     @Test
-    fun retryAfterUnknownTransportOutcomeReusesOneImmutableOperationUntilReceipt() {
-        var created = 0
-        val closed = mutableListOf<Report>()
-        val store = ChargingReportOperationStore(
-            create = { spotId, message -> created++; Report(spotId, message) },
-            close = { closed.add(it); Unit },
-        )
-        try {
-            val firstAttempt = store.getOrCreate("spot-17", "Access changed")
-            val retry = store.getOrCreate("spot-17", "edited after timeout")
-            assertSame(firstAttempt, retry)
-            assertEquals("Access changed", retry.message)
-            assertEquals(1, created)
-            assertEquals(emptyList<Report>(), closed)
-
-            // A validated receipt is the only event that retires the operation.
-            store.received("spot-17", retry)
-            assertEquals(listOf(firstAttempt), closed)
-            val nextReport = store.getOrCreate("spot-17", "New report")
-            assertEquals("New report", nextReport.message)
-            assertEquals(2, created)
-        } finally {
-            store.close()
+    fun retryUsesTheOriginalRustOperationAcrossNativeHandles() {
+        MobileChargingCommunityOwner().use { owner ->
+            val generation = owner.currentGeneration()
+            val original = owner.prepareReport(spot, "Access changed").use { it.operationId() }
+            owner.prepareReport(spot, "edited after timeout").use { retry ->
+                assertEquals(original, retry.operationId())
+                assertEquals("Access changed", owner.pendingReportMessage(spot))
+                assertTrue(owner.acceptReportReceipt(generation, retry))
+                owner.prepareReport(spot, "Replacement").use { replacement ->
+                    assertNotEquals(original, replacement.operationId())
+                    assertFalse(owner.acceptReportReceipt(generation, retry))
+                    assertEquals("Replacement", owner.pendingReportMessage(spot))
+                }
+            }
         }
     }
 
     @Test
-    fun accountDeletionClearsPendingReportsAndRejectsLateReceipts() {
-        val closed = mutableListOf<Report>()
-        val store = ChargingReportOperationStore(
-            create = { spotId, message -> Report(spotId, message) },
-            close = { closed.add(it); Unit },
-        )
-        val pending = store.getOrCreate("spot-17", "Access changed")
-
-        store.clear()
-        store.received("spot-17", pending)
-
-        assertEquals(listOf(pending), closed)
-        assertEquals(null, store.get("spot-17"))
-        store.close()
-        assertEquals(listOf(pending), closed)
+    fun deletionClearsReportsAndInvalidatesLateReceipts() {
+        MobileChargingCommunityOwner().use { owner ->
+            val generation = owner.currentGeneration()
+            owner.prepareReport(spot, "Access changed").use { late ->
+                val deletion = owner.beginDeletion()
+                assertTrue(owner.finishDeletion(deletion, true))
+                assertFalse(owner.acceptReportReceipt(generation, late))
+                assertNull(owner.pendingReportMessage(spot))
+            }
+        }
     }
 }

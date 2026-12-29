@@ -1,9 +1,11 @@
 use super::{
-    MobileChargingError, MobileChargingSyncOutcome, MobileChargingSyncResult,
-    MobileChargingSyncSummaryDto,
+    MobileChargingContentReport, MobileChargingError, MobileChargingSyncOutcome,
+    MobileChargingSyncResult, MobileChargingSyncSummaryDto,
 };
 use cutout_application::charging::sync as application;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use uuid::Uuid;
 
 /// Credential state observed by the native Keychain adapter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -56,6 +58,7 @@ pub struct MobileChargingCommunitySyncPlan {
 
 #[derive(Default)]
 struct CommunityOwnerState {
+    reports: HashMap<Uuid, Arc<MobileChargingContentReport>>,
     generation: u64,
     sync_generation: u64,
     sync_in_flight: bool,
@@ -95,6 +98,66 @@ impl MobileChargingCommunityOwner {
             generation: state.generation,
             admission,
         }
+    }
+
+    /// Keep a single immutable submission per spot until its receipt or account removal.
+    ///
+    /// # Errors
+    /// Rejects invalid inputs and attempts during or after deletion.
+    pub fn prepare_report(
+        &self,
+        spot_id: String,
+        message: String,
+    ) -> Result<Arc<MobileChargingContentReport>, MobileChargingError> {
+        let id = Uuid::parse_str(&spot_id).map_err(|_| MobileChargingError::InvalidIdentifier)?;
+        let mut state = self.lock();
+        if state.deleted || state.deletion_in_progress || state.deletion_pending {
+            return Err(MobileChargingError::Unavailable);
+        }
+        if let Some(existing) = state.reports.get(&id) {
+            return Ok(Arc::clone(existing));
+        }
+        let report = MobileChargingContentReport::new(spot_id, message)?;
+        state.reports.insert(id, Arc::clone(&report));
+        Ok(report)
+    }
+
+    /// An empty string represents an existing report with no optional note.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary strings"
+    )]
+    pub fn pending_report_message(&self, spot_id: String) -> Option<String> {
+        let id = Uuid::parse_str(&spot_id).ok()?;
+        self.lock()
+            .reports
+            .get(&id)
+            .map(|report| report.policy.message().unwrap_or_default().to_owned())
+    }
+
+    /// A late or duplicate receipt must never remove a replacement operation.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI passes object references by Arc"
+    )]
+    pub fn accept_report_receipt(
+        &self,
+        generation: u64,
+        report: Arc<MobileChargingContentReport>,
+    ) -> bool {
+        let mut state = self.lock();
+        let id = report.policy.spot_id();
+        if state.generation != generation
+            || state.deletion_in_progress
+            || !state
+                .reports
+                .get(&id)
+                .is_some_and(|pending| Arc::ptr_eq(pending, &report))
+        {
+            return false;
+        }
+        state.reports.remove(&id);
+        true
     }
 
     /// Returns a coalesced sync request and its generation, or rejects it during deletion.
@@ -192,6 +255,9 @@ impl MobileChargingCommunityOwner {
             return false;
         }
         state.deletion_in_progress = false;
+        if deleted {
+            state.reports.clear();
+        }
         state.deleted = deleted;
         state.deletion_pending = !deleted;
         true
@@ -427,6 +493,34 @@ pub(super) fn result_for_error(error: MobileChargingError) -> MobileChargingSync
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_preserve_retry_identity_and_ignore_late_receipts() {
+        let owner = MobileChargingCommunityOwner::new();
+        let generation = owner.current_generation();
+        let spot = Uuid::new_v4().to_string();
+        let original = owner.prepare_report(spot.clone(), "first".into()).unwrap();
+        let retry = owner
+            .prepare_report(spot.to_uppercase(), "changed".into())
+            .unwrap();
+        assert_eq!(original.operation_id(), retry.operation_id());
+        assert_eq!(
+            owner.pending_report_message(spot.clone()).as_deref(),
+            Some("first")
+        );
+        assert!(owner.accept_report_receipt(generation, retry));
+        let new = owner.prepare_report(spot.clone(), String::new()).unwrap();
+        assert!(!owner.accept_report_receipt(generation, original));
+        assert_eq!(
+            owner.pending_report_message(spot.clone()).as_deref(),
+            Some("")
+        );
+        let deletion = owner.begin_deletion();
+        assert!(!owner.accept_report_receipt(generation, new));
+        assert!(owner.finish_deletion(deletion, true));
+        assert_eq!(owner.pending_report_message(spot.clone()), None);
+        assert!(owner.prepare_report(spot, String::new()).is_err());
+    }
 
     #[test]
     fn community_owner_invalidates_credential_and_sync_work_when_deletion_starts() {
