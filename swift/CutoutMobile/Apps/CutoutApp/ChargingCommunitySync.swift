@@ -471,10 +471,9 @@ final class ChargingCommunitySync {
     private let readLastUpdated: ReadLastUpdated?
     private let sleep: Sleep
     private let enabled: @MainActor () -> Bool
+    private let owner = MobileChargingCommunityOwner()
     private var activeTask: Task<ChargingCommunitySyncStatus, Never>?
-    private var accountDeletionInProgress = false
-    private var accountDeletionGeneration: UInt64 = 0
-    private var runGeneration: UInt64 = 0
+    private var deletionGeneration: UInt64?
     private var syncRunState = MobileChargingSyncRunState(
         round: 0, attempt: 0, pendingCount: 0, downloaded: 0, uploaded: 0
     )
@@ -505,16 +504,17 @@ final class ChargingCommunitySync {
 
     @discardableResult
     func run(explicitRetry: Bool = false) async -> ChargingCommunitySyncStatus {
-        guard enabled(), !accountDeletionInProgress else { return status }
+        guard enabled() else { return status }
         if let activeTask { return await activeTask.value }
-
-        runGeneration &+= 1
-        let generation = runGeneration
-        let task = Task { await self.perform(explicitRetry: explicitRetry) }
+        let plan = owner.requestSync(explicitRetry: explicitRetry)
+        guard plan.runNow else { return status }
+        let generation = plan.generation
+        let task = Task { await self.perform(explicitRetry: plan.explicitRetry, generation: generation) }
         activeTask = task
         let result = await task.value
-        guard generation == runGeneration else { return result }
+        guard owner.isSyncCurrent(generation: generation) else { return result }
         activeTask = nil
+        _ = owner.nextSync(generation: generation)
         status = result
         return result
     }
@@ -532,11 +532,10 @@ final class ChargingCommunitySync {
 
     /// Cancellation and deletion may reuse an account, but cannot create one.
     func existingCredentialForCaptureSubmission() async throws -> ChargingCommunityCredential? {
-        guard !accountDeletionInProgress else { throw MobileChargingError.Unavailable }
-        let deletionGeneration = accountDeletionGeneration
         let stored = try await credentialStore.load()
         try Task.checkCancellation()
-        guard !accountDeletionInProgress, accountDeletionGeneration == deletionGeneration else {
+        let ticket = owner.admitCredential(credential: credentialState(stored), explicitRetry: false)
+        guard ticket.admission == .synchronize, owner.isCurrent(generation: ticket.generation) else {
             throw MobileChargingError.Unavailable
         }
         guard case .ready(let credential) = stored else { return nil }
@@ -544,21 +543,22 @@ final class ChargingCommunitySync {
     }
 
     private func credentialForExplicitAction(explicitRetry: Bool = false) async throws -> ChargingCommunityCredential {
-        guard !accountDeletionInProgress else { throw MobileChargingError.Unavailable }
-        let deletionGeneration = accountDeletionGeneration
         let stored = try await credentialStore.load()
         try Task.checkCancellation()
-        guard !accountDeletionInProgress, accountDeletionGeneration == deletionGeneration else {
+        let ticket = owner.admitCredential(
+            credential: credentialState(stored), explicitRetry: explicitRetry
+        )
+        guard owner.isCurrent(generation: ticket.generation) else {
             throw MobileChargingError.Unavailable
         }
         let selectedCredential: ChargingCommunityCredential
-        switch mobileChargingRegistrationAdmission(state: credentialState(stored), explicitRetry: explicitRetry) {
+        switch ticket.admission {
         case .synchronize:
             guard case .ready(let credential) = stored else { throw MobileChargingError.Unauthorized }
             selectedCredential = credential
         case .beginRegistration:
             if try await credentialStore.beginRegistration() {
-                selectedCredential = try await registerAndPersist()
+                selectedCredential = try await registerAndPersist(generation: ticket.generation)
             } else {
                 guard case .ready(let credential) = try await credentialStore.load() else {
                     throw MobileChargingError.Unauthorized
@@ -568,12 +568,12 @@ final class ChargingCommunitySync {
         case .publicRefresh:
             throw MobileChargingError.Unavailable
         case .registerIdentity:
-            selectedCredential = try await registerAndPersist()
+            selectedCredential = try await registerAndPersist(generation: ticket.generation)
         case .requireExplicitRetry:
             throw MobileChargingError.Unauthorized
         }
         try Task.checkCancellation()
-        guard !accountDeletionInProgress, accountDeletionGeneration == deletionGeneration else {
+        guard owner.isCurrent(generation: ticket.generation) else {
             throw MobileChargingError.Unavailable
         }
         return selectedCredential
@@ -582,7 +582,7 @@ final class ChargingCommunitySync {
     func cancel() {
         activeTask?.cancel()
         activeTask = nil
-        runGeneration &+= 1
+        owner.cancelSync(clearQueued: true)
     }
 
     func cancelAndWait() async {
@@ -591,18 +591,37 @@ final class ChargingCommunitySync {
         if let task { _ = await task.value }
     }
 
-    func pauseForAccountDeletion() async {
-        accountDeletionGeneration &+= 1
-        accountDeletionInProgress = true
-        await cancelAndWait()
+    func operationGeneration() -> UInt64 { owner.currentGeneration() }
+
+    func isOperationCurrent(_ generation: UInt64) -> Bool { owner.isCurrent(generation: generation) }
+
+    func isDeletionCurrent(_ generation: UInt64) -> Bool {
+        owner.isDeletionCurrent(generation: generation)
+    }
+
+    @discardableResult
+    func pauseForAccountDeletion() async -> UInt64 {
+        let generation = owner.beginDeletion()
+        deletionGeneration = generation
+        let task = activeTask
+        activeTask = nil
+        task?.cancel()
+        if let task { _ = await task.value }
+        return generation
     }
 
     func resumeAfterUnmarkedDeletionFailure() {
-        accountDeletionInProgress = false
+        if let deletionGeneration {
+            _ = owner.abortDeletion(generation: deletionGeneration)
+        }
+        deletionGeneration = nil
     }
 
     func allowPublicRefreshAfterDeletion() {
-        accountDeletionInProgress = false
+        if let deletionGeneration {
+            _ = owner.finishDeletion(generation: deletionGeneration, deleted: true)
+        }
+        deletionGeneration = nil
         syncRunState = MobileChargingSyncRunState(
             round: 0, attempt: 0, pendingCount: 0, downloaded: 0, uploaded: 0
         )
@@ -610,11 +629,14 @@ final class ChargingCommunitySync {
     }
 
     func allowPublicRefreshWhileDeletionPending() {
-        accountDeletionInProgress = false
+        if let deletionGeneration {
+            _ = owner.finishDeletion(generation: deletionGeneration, deleted: false)
+        }
+        deletionGeneration = nil
         status = .deletionPending
     }
 
-    private func perform(explicitRetry: Bool) async -> ChargingCommunitySyncStatus {
+    private func perform(explicitRetry: Bool, generation: UInt64) async -> ChargingCommunitySyncStatus {
         status = .syncing
         syncRunState = MobileChargingSyncRunState(
             round: 0, attempt: 0, pendingCount: pendingCount, downloaded: 0, uploaded: 0
@@ -625,20 +647,23 @@ final class ChargingCommunitySync {
         do {
             let stored = try await credentialStore.load()
             try Task.checkCancellation()
-            let admission = mobileChargingRegistrationAdmission(
-                state: credentialState(stored), explicitRetry: explicitRetry
+            let ticket = owner.admitCredential(
+                credential: credentialState(stored), explicitRetry: explicitRetry
             )
-            switch admission {
+            guard owner.isSyncCurrent(generation: generation), owner.isCurrent(generation: ticket.generation) else {
+                return .notStarted
+            }
+            switch ticket.admission {
             case .synchronize:
                 guard case .ready(let saved) = stored else { return .storageUnavailable }
                 credential = saved
             case .registerIdentity:
-                credential = try await registerAndPersist()
+                credential = try await registerAndPersist(generation: ticket.generation)
             case .beginRegistration:
                 let beganRegistration = try await credentialStore.beginRegistration()
                 try Task.checkCancellation()
                 if beganRegistration {
-                    credential = try await registerAndPersist()
+                    credential = try await registerAndPersist(generation: ticket.generation)
                 } else {
                     let currentRecord = try await credentialStore.load()
                     guard case .ready(let saved) = currentRecord else {
@@ -668,6 +693,7 @@ final class ChargingCommunitySync {
             } catch {
                 return status(for: error)
             }
+            guard owner.isSyncCurrent(generation: generation) else { return .notStarted }
             syncRunState = step.state
             if step.action == .nextRound { continue }
             if case .finished(result: .authenticationRequired) = step.action {
@@ -723,8 +749,9 @@ final class ChargingCommunitySync {
         }
     }
 
-    private func registerAndPersist() async throws -> ChargingCommunityCredential {
+    private func registerAndPersist(generation: UInt64) async throws -> ChargingCommunityCredential {
         let credential = try await registerIdentity()
+        guard owner.isCurrent(generation: generation) else { throw MobileChargingError.Unavailable }
         try await credentialStore.save(credential)
         try Task.checkCancellation()
         return credential
@@ -868,7 +895,6 @@ final class ChargingCommunityAccountDeletion {
     private let submitDeletion: DeleteAccount
     private let seedCredential: ChargingCommunityCredential?
     private let seedCredentialIfMissing: SeedCredentialIfMissing?
-    private var generation: UInt64 = 0
     private(set) var state: ChargingCommunityAccountDeletionState = .loading
     private(set) var lastError: String?
     private(set) var completedAtMilliseconds: UInt64?
@@ -889,8 +915,7 @@ final class ChargingCommunityAccountDeletion {
 
     func refresh() async {
         guard state != .deleting else { return }
-        generation &+= 1
-        let currentGeneration = generation
+        let currentGeneration = sync.operationGeneration()
         state = .loading
         lastError = nil
         do {
@@ -899,7 +924,7 @@ final class ChargingCommunityAccountDeletion {
                 _ = try await seedCredentialIfMissing(seedCredential)
                 record = try await credentialStore.load()
             }
-            guard currentGeneration == generation else { return }
+            guard sync.isOperationCurrent(currentGeneration) else { return }
             switch record {
             case .ready: state = .active
             case .deletionPending: state = .deletionPending
@@ -908,7 +933,7 @@ final class ChargingCommunityAccountDeletion {
             case nil: state = .noAccount
             }
         } catch {
-            guard currentGeneration == generation else { return }
+            guard sync.isOperationCurrent(currentGeneration) else { return }
             state = .failed
             lastError = error.localizedDescription
         }
@@ -917,40 +942,40 @@ final class ChargingCommunityAccountDeletion {
     func deleteAccount() async {
         guard state == .active || state == .deletionPending else { return }
         var deletionWasMarked = state == .deletionPending
-        generation &+= 1
-        let currentGeneration = generation
         state = .deleting
         lastError = nil
+        let currentGeneration = await sync.pauseForAccountDeletion()
         do {
             let record = try await credentialStore.load()
+            guard sync.isDeletionCurrent(currentGeneration) else { return }
             let credential: ChargingCommunityCredential
             switch record {
             case .ready(let saved), .deletionPending(let saved):
                 credential = saved
             case .deleted:
                 state = .deleted
+                sync.allowPublicRefreshAfterDeletion()
                 return
             case .registrationStarted, nil:
                 state = .noAccount
+                sync.resumeAfterUnmarkedDeletionFailure()
                 return
             }
 
-            await sync.pauseForAccountDeletion()
-            guard currentGeneration == generation else { return }
             if record == .ready(credential) {
                 try await credentialStore.markDeletionPending(credential)
             }
             deletionWasMarked = true
-            guard currentGeneration == generation else { return }
+            guard sync.isDeletionCurrent(currentGeneration) else { return }
             let completedAt = try await submitDeletion(credential.token)
-            guard currentGeneration == generation else { return }
+            guard sync.isDeletionCurrent(currentGeneration) else { return }
             completedAtMilliseconds = completedAt
             try await credentialStore.finishDeletion(token: credential.token)
-            guard currentGeneration == generation else { return }
+            guard sync.isDeletionCurrent(currentGeneration) else { return }
             state = .deleted
             sync.allowPublicRefreshAfterDeletion()
         } catch {
-            guard currentGeneration == generation else { return }
+            guard sync.isDeletionCurrent(currentGeneration) else { return }
             if deletionWasMarked {
                 state = .deletionPending
                 sync.allowPublicRefreshWhileDeletionPending()

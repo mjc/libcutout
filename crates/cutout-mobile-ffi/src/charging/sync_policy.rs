@@ -3,6 +3,7 @@ use super::{
     MobileChargingSyncSummaryDto,
 };
 use cutout_application::charging::sync as application;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Credential state observed by the native Keychain adapter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -36,6 +37,192 @@ pub enum MobileChargingRegistrationAdmission {
     Synchronize,
     PublicRefresh,
     RequireExplicitRetry,
+}
+
+/// Admission and generation ticket returned by the shared charging operation owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileChargingCommunityTicket {
+    pub generation: u64,
+    pub admission: MobileChargingRegistrationAdmission,
+}
+
+/// Coalesced community sync run selected by the shared charging operation owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileChargingCommunitySyncPlan {
+    pub run_now: bool,
+    pub generation: u64,
+    pub explicit_retry: bool,
+}
+
+#[derive(Default)]
+struct CommunityOwnerState {
+    generation: u64,
+    sync_generation: u64,
+    sync_in_flight: bool,
+    sync_queued: bool,
+    retry_queued: bool,
+    deletion_in_progress: bool,
+    deletion_pending: bool,
+    deleted: bool,
+}
+
+/// Rust owner for cross-platform admission, cancellation and account-deletion ordering.
+#[derive(uniffi::Object, Default)]
+pub struct MobileChargingCommunityOwner {
+    state: Mutex<CommunityOwnerState>,
+}
+
+#[uniffi::export]
+impl MobileChargingCommunityOwner {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Starts native credential work only when its credential state is admitted by Rust.
+    pub fn admit_credential(
+        &self,
+        credential: MobileChargingSyncCredentialState,
+        explicit_retry: bool,
+    ) -> MobileChargingCommunityTicket {
+        let state = self.lock();
+        let admission = if state.deleted || state.deletion_in_progress || state.deletion_pending {
+            MobileChargingRegistrationAdmission::PublicRefresh
+        } else {
+            mobile_charging_registration_admission(credential, explicit_retry)
+        };
+        MobileChargingCommunityTicket {
+            generation: state.generation,
+            admission,
+        }
+    }
+
+    /// Returns a coalesced sync request and its generation, or rejects it during deletion.
+    pub fn request_sync(&self, explicit_retry: bool) -> MobileChargingCommunitySyncPlan {
+        let mut state = self.lock();
+        if state.deleted || state.deletion_in_progress {
+            return MobileChargingCommunitySyncPlan {
+                run_now: false,
+                generation: state.sync_generation,
+                explicit_retry: false,
+            };
+        }
+        if state.sync_in_flight {
+            state.sync_queued = true;
+            state.retry_queued |= explicit_retry;
+            return MobileChargingCommunitySyncPlan {
+                run_now: false,
+                generation: state.sync_generation,
+                explicit_retry: state.retry_queued,
+            };
+        }
+        state.sync_generation = state.sync_generation.wrapping_add(1);
+        state.sync_in_flight = true;
+        let retry = explicit_retry || std::mem::take(&mut state.retry_queued);
+        MobileChargingCommunitySyncPlan {
+            run_now: true,
+            generation: state.sync_generation,
+            explicit_retry: retry,
+        }
+    }
+
+    /// Advances a queued sync run or releases the in-flight slot for a current generation.
+    pub fn next_sync(&self, generation: u64) -> Option<bool> {
+        let mut state = self.lock();
+        if state.deleted || state.deletion_in_progress || state.sync_generation != generation {
+            return None;
+        }
+        if std::mem::take(&mut state.sync_queued) {
+            return Some(std::mem::take(&mut state.retry_queued));
+        }
+        state.sync_in_flight = false;
+        None
+    }
+
+    /// Cancels active and optionally queued sync work, invalidating older callbacks.
+    pub fn cancel_sync(&self, clear_queued: bool) {
+        let mut state = self.lock();
+        state.sync_generation = state.sync_generation.wrapping_add(1);
+        state.sync_in_flight = false;
+        if clear_queued {
+            state.sync_queued = false;
+            state.retry_queued = false;
+        }
+    }
+
+    /// Reports whether work still belongs to the current account lifecycle.
+    pub fn is_current(&self, generation: u64) -> bool {
+        let state = self.lock();
+        state.generation == generation && !state.deletion_in_progress && !state.deleted
+    }
+
+    /// Returns the current account lifecycle generation for read-only native work.
+    pub fn current_generation(&self) -> u64 {
+        self.lock().generation
+    }
+
+    /// Reports whether an account-deletion attempt still owns its deletion fence.
+    pub fn is_deletion_current(&self, generation: u64) -> bool {
+        let state = self.lock();
+        state.generation == generation && state.deletion_in_progress
+    }
+
+    /// Reports whether a sync run still owns the current sync generation.
+    pub fn is_sync_current(&self, generation: u64) -> bool {
+        let state = self.lock();
+        state.sync_generation == generation && !state.deletion_in_progress && !state.deleted
+    }
+
+    /// Invalidates previous work and begins the account deletion fence.
+    pub fn begin_deletion(&self) -> u64 {
+        let mut state = self.lock();
+        state.generation = state.generation.wrapping_add(1);
+        state.sync_generation = state.sync_generation.wrapping_add(1);
+        state.deletion_in_progress = true;
+        state.sync_in_flight = false;
+        state.sync_queued = false;
+        state.retry_queued = false;
+        state.generation
+    }
+
+    /// Records a completed deletion or a retryable deletion fence for the current attempt.
+    pub fn finish_deletion(&self, generation: u64, deleted: bool) -> bool {
+        let mut state = self.lock();
+        if state.generation != generation || !state.deletion_in_progress {
+            return false;
+        }
+        state.deletion_in_progress = false;
+        state.deleted = deleted;
+        state.deletion_pending = !deleted;
+        true
+    }
+
+    /// Reopens sync after a deletion failed before the durable deletion fence was written.
+    pub fn abort_deletion(&self, generation: u64) -> bool {
+        let mut state = self.lock();
+        if state.generation != generation || !state.deletion_in_progress {
+            return false;
+        }
+        state.generation = state.generation.wrapping_add(1);
+        state.sync_generation = state.sync_generation.wrapping_add(1);
+        state.deletion_in_progress = false;
+        state.deletion_pending = false;
+        true
+    }
+}
+
+impl std::fmt::Debug for MobileChargingCommunityOwner {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MobileChargingCommunityOwner")
+            .finish_non_exhaustive()
+    }
+}
+
+impl MobileChargingCommunityOwner {
+    fn lock(&self) -> std::sync::MutexGuard<'_, CommunityOwnerState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl From<application::RegistrationAdmission> for MobileChargingRegistrationAdmission {
@@ -240,6 +427,75 @@ pub(super) fn result_for_error(error: MobileChargingError) -> MobileChargingSync
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn community_owner_invalidates_credential_and_sync_work_when_deletion_starts() {
+        let owner = MobileChargingCommunityOwner::new();
+        let credential = owner.admit_credential(MobileChargingSyncCredentialState::Ready, false);
+        assert_eq!(
+            credential.admission,
+            MobileChargingRegistrationAdmission::Synchronize
+        );
+        assert!(owner.is_current(credential.generation));
+
+        let sync = owner.request_sync(false);
+        assert!(sync.run_now);
+        assert!(owner.is_current(credential.generation));
+        assert!(owner.is_sync_current(sync.generation));
+        let deletion_generation = owner.begin_deletion();
+        assert!(!owner.is_current(credential.generation));
+        assert!(!owner.is_sync_current(sync.generation));
+        assert!(!owner.request_sync(true).run_now);
+        assert_eq!(
+            owner
+                .admit_credential(MobileChargingSyncCredentialState::Ready, true)
+                .admission,
+            MobileChargingRegistrationAdmission::PublicRefresh
+        );
+
+        assert!(owner.finish_deletion(deletion_generation, false));
+        assert_eq!(
+            owner
+                .admit_credential(MobileChargingSyncCredentialState::DeletionPending, false)
+                .admission,
+            MobileChargingRegistrationAdmission::PublicRefresh
+        );
+        assert!(!owner.finish_deletion(deletion_generation, true));
+    }
+
+    #[test]
+    fn community_owner_aborts_unmarked_deletion_and_keeps_retry_coalescing_in_rust() {
+        let owner = MobileChargingCommunityOwner::new();
+        let first = owner.request_sync(false);
+        let queued = owner.request_sync(true);
+        assert!(first.run_now);
+        assert!(!queued.run_now);
+        assert!(queued.explicit_retry);
+        assert_eq!(owner.next_sync(first.generation), Some(true));
+        assert_eq!(owner.next_sync(first.generation), None);
+
+        let ticket = owner.admit_credential(MobileChargingSyncCredentialState::Ready, false);
+        let deletion_generation = owner.begin_deletion();
+        assert!(owner.abort_deletion(deletion_generation));
+        assert!(!owner.is_current(ticket.generation));
+        let resumed = owner.request_sync(false);
+        assert!(resumed.run_now);
+        assert!(!owner.finish_deletion(deletion_generation, true));
+    }
+
+    #[test]
+    fn community_owner_tombstone_never_admits_registration_or_sync() {
+        let owner = MobileChargingCommunityOwner::new();
+        let generation = owner.begin_deletion();
+        assert!(owner.finish_deletion(generation, true));
+        assert!(!owner.request_sync(false).run_now);
+        assert_eq!(
+            owner
+                .admit_credential(MobileChargingSyncCredentialState::Missing, true)
+                .admission,
+            MobileChargingRegistrationAdmission::PublicRefresh
+        );
+    }
 
     #[test]
     fn registration_export_preserves_admission_for_each_credential_state() {

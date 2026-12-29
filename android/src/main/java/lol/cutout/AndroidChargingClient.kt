@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.cutout_mobile_ffi.MobileChargingContentReport
+import uniffi.cutout_mobile_ffi.MobileChargingCommunityOwner
 import uniffi.cutout_mobile_ffi.MobileChargingException
 import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
 import uniffi.cutout_mobile_ffi.MobileChargingRegistrationAdmission
@@ -27,7 +28,6 @@ import uniffi.cutout_mobile_ffi.MobileChargingSyncStep
 import uniffi.cutout_mobile_ffi.MobileChargingSyncSummaryDto
 import uniffi.cutout_mobile_ffi.MobileCommunityAccountDeletionReceiptDto
 import uniffi.cutout_mobile_ffi.RideDatabaseHandle
-import uniffi.cutout_mobile_ffi.mobileChargingRegistrationAdmission
 import uniffi.cutout_mobile_ffi.mobileChargingSyncObserveError
 import uniffi.cutout_mobile_ffi.mobileChargingSyncObserveSummary
 import uniffi.cutout_mobile_ffi.mobileRegisterChargingIdentity
@@ -60,6 +60,14 @@ internal class ChargingReportOperationStore<T>(
             if (operations[spotId] == operation) operations.remove(spotId) else null
         }
         if (removed != null) close(removed)
+    }
+
+    fun clear() {
+        val toClose = synchronized(lock) {
+            if (closed) return
+            operations.values.toList().also { operations.clear() }
+        }
+        toClose.forEach(close)
     }
 
     override fun close() {
@@ -100,6 +108,7 @@ class AndroidChargingClient(
     private val chargingDispatcher = worker.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + chargingDispatcher)
     private val operationOrder = Mutex()
+    private val communityOwner = MobileChargingCommunityOwner()
     // Capture batches can wait on large HTTP transfers. Keep that work off the shared
     // charging/database worker while bounding both concurrency and queued batches.
     private val captureBatchWorker = ThreadPoolExecutor(
@@ -193,28 +202,61 @@ class AndroidChargingClient(
 
     /** Equivalent to Swift's charging-page sync request; registration uncertainty is retained. */
     fun synchronize(explicitRetry: Boolean = false, completed: (Result<ChargingClientStatus>) -> Unit) {
-        withDatabase({ database -> synchronize(database, explicitRetry) }, completed)
+        val plan = communityOwner.requestSync(explicitRetry)
+        if (!plan.runNow) {
+            main.post { completed(Result.success(status)) }
+            return
+        }
+        runSyncGeneration(plan.generation, plan.explicitRetry, completed)
+    }
+
+    private fun runSyncGeneration(
+        generation: ULong,
+        explicitRetry: Boolean,
+        completed: (Result<ChargingClientStatus>) -> Unit,
+    ) {
+        withDatabase({ database -> synchronize(database, explicitRetry, generation) }) { result ->
+            completed(result)
+            when (val nextRetry = communityOwner.nextSync(generation)) {
+                null -> Unit
+                else -> runSyncGeneration(generation, nextRetry, {})
+            }
+        }
     }
 
     private suspend fun synchronize(
         database: RideDatabaseHandle,
         explicitRetry: Boolean,
+        syncGeneration: ULong,
     ): ChargingClientStatus {
         check(!closed) { "Charging client is closed" }
+        val lifecycleGeneration = communityOwner.admitCredential(
+            MobileChargingSyncCredentialState.MISSING, false,
+        ).generation
         val stored = try {
             credentials.load()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            check(communityOwner.isSyncCurrent(syncGeneration)) {
+                "Charging sync was superseded"
+            }
+            check(communityOwner.isCurrent(lifecycleGeneration)) {
+                "Charging sync was superseded"
+            }
             val step = refreshUnauthenticatedDirectory(database)
             return publishRefresh(
                 database, MobileChargingSyncCredentialState.UNREADABLE, step, error.message,
             )
         }
-        val admission = mobileChargingRegistrationAdmission(credentialState(stored), explicitRetry)
+        val ticket = communityOwner.admitCredential(credentialState(stored), explicitRetry)
+        val admission = ticket.admission
+        check(communityOwner.isSyncCurrent(syncGeneration) && communityOwner.isCurrent(ticket.generation)) {
+            "Charging sync was superseded"
+        }
         val credential = try { when (admission) {
             MobileChargingRegistrationAdmission.BEGIN_REGISTRATION -> {
-                if (credentials.beginRegistration()) registerAndPersist()
+                if (credentials.beginRegistration()) registerAndPersist(ticket.generation)
                 else when (val raced = credentials.load()) {
                     is ChargingCredentialRecord.Ready -> MobileChargingIdentityDto(raced.identityId, raced.token)
                     ChargingCredentialRecord.RegistrationStarted,
@@ -237,7 +279,7 @@ class AndroidChargingClient(
                     }
                 }
             }
-            MobileChargingRegistrationAdmission.REGISTER_IDENTITY -> registerAndPersist()
+            MobileChargingRegistrationAdmission.REGISTER_IDENTITY -> registerAndPersist(ticket.generation)
             MobileChargingRegistrationAdmission.SYNCHRONIZE -> {
                 val ready = stored as? ChargingCredentialRecord.Ready
                     ?: error("Ready charging credential was unavailable")
@@ -277,6 +319,9 @@ class AndroidChargingClient(
             }
             throw error
         }
+        if (!communityOwner.isCurrent(ticket.generation)) {
+            error("Charging identity operation was superseded")
+        }
 
         var runState = MobileChargingSyncRunState(0u, 0u, 0u, 0u, 0u)
         while (true) {
@@ -286,6 +331,9 @@ class AndroidChargingClient(
                 MobileChargingSyncAction.NextRound -> continue
                 is MobileChargingSyncAction.Retry -> delay(action.afterSeconds.toLong() * 1_000L)
                 is MobileChargingSyncAction.Finished -> {
+                    check(communityOwner.isSyncCurrent(syncGeneration) && communityOwner.isCurrent(ticket.generation)) {
+                        "Charging sync was superseded"
+                    }
                     if (action.result == MobileChargingSyncResult.AUTHENTICATION_REQUIRED) {
                         refreshUnauthenticatedDirectory(database, runState)
                     }
@@ -390,10 +438,13 @@ class AndroidChargingClient(
         withDatabase({
             check(!closed) { "Charging client is closed" }
             val pending = reportOperations.getOrCreate(spotId, message)
-            val credential = credentialForExplicitAction()
-            pending to pending.report.submit(credential.token)
+            val (credential, generation) = credentialForExplicitActionWithTicket()
+            val receipt = pending.report.submit(credential.token)
+            check(communityOwner.isCurrent(generation)) { "Charging report was superseded" }
+            Triple(pending, generation, receipt)
         }) { result ->
-            completed(result.map { (pending, receipt) ->
+            completed(result.map { (pending, generation, receipt) ->
+                check(communityOwner.isCurrent(generation)) { "Charging report was superseded" }
                 reportOperations.received(spotId, pending)
                 receipt
             })
@@ -403,22 +454,27 @@ class AndroidChargingClient(
     fun pendingReportMessage(spotId: String): String? = reportOperations.get(spotId)?.message
 
     fun deleteAccount(completed: (Result<MobileCommunityAccountDeletionReceiptDto>) -> Unit) {
+        val generation = communityOwner.beginDeletion()
         withDatabase({ database ->
-            when (val record = credentials.load()) {
-                is ChargingCredentialRecord.Ready -> {
-                    credentials.markDeletionPending()
-                    publish(status.copy(credentialState = MobileChargingSyncCredentialState.DELETION_PENDING))
-                }
-                is ChargingCredentialRecord.DeletionPending -> Unit
-                ChargingCredentialRecord.RegistrationStarted,
-                ChargingCredentialRecord.Deleted,
-                null,
-                -> error("No active charging identity is available")
-            }
-            val pending = credentials.load() as ChargingCredentialRecord.DeletionPending
+            var deletionMarked = false
             try {
+                when (val record = credentials.load()) {
+                    is ChargingCredentialRecord.Ready -> {
+                        credentials.markDeletionPending()
+                        deletionMarked = true
+                        publish(status.copy(credentialState = MobileChargingSyncCredentialState.DELETION_PENDING))
+                    }
+                    is ChargingCredentialRecord.DeletionPending -> deletionMarked = true
+                    ChargingCredentialRecord.RegistrationStarted,
+                    ChargingCredentialRecord.Deleted,
+                    null,
+                    -> error("No active charging identity is available")
+                }
+                val pending = credentials.load() as ChargingCredentialRecord.DeletionPending
                 val receipt = database.deleteCommunityAccount(pending.token)
                 credentials.finishDeletion()
+                check(communityOwner.finishDeletion(generation, true)) { "Account deletion was superseded" }
+                reportOperations.clear()
                 publish(ChargingClientStatus(
                     MobileChargingSyncCredentialState.DELETED,
                     result = MobileChargingSyncResult.SYNCED,
@@ -428,9 +484,14 @@ class AndroidChargingClient(
                 receipt
             } catch (error: Exception) {
                 // Keep both Rust's deletion fence and the encrypted token for safe retry.
+                if (deletionMarked) communityOwner.finishDeletion(generation, false)
+                else communityOwner.abortDeletion(generation)
                 throw error
             }
-        }, completed)
+        }, completed = { result ->
+            if (result.isFailure) communityOwner.abortDeletion(generation)
+            completed(result)
+        })
     }
 
     /** Only an explicit capture Send may obtain or provision this existing private identity. */
@@ -438,7 +499,7 @@ class AndroidChargingClient(
 
     internal fun existingCaptureCredential(): MobileChargingIdentityDto? {
         val stored = credentials.load()
-        if (mobileChargingRegistrationAdmission(credentialState(stored), false)
+        if (communityOwner.admitCredential(credentialState(stored), false).admission
             != MobileChargingRegistrationAdmission.SYNCHRONIZE
         ) {
             return null
@@ -447,29 +508,36 @@ class AndroidChargingClient(
         return MobileChargingIdentityDto(ready.identityId, ready.token)
     }
 
-    private suspend fun credentialForExplicitAction(): MobileChargingIdentityDto {
+    private suspend fun credentialForExplicitAction(): MobileChargingIdentityDto =
+        credentialForExplicitActionWithTicket().first
+
+    private suspend fun credentialForExplicitActionWithTicket(): Pair<MobileChargingIdentityDto, ULong> {
         val stored = credentials.load()
-        return when (mobileChargingRegistrationAdmission(credentialState(stored), false)) {
+        val ticket = communityOwner.admitCredential(credentialState(stored), false)
+        val identity = when (ticket.admission) {
             MobileChargingRegistrationAdmission.SYNCHRONIZE -> {
                 val ready = stored as? ChargingCredentialRecord.Ready ?: error("Credential unavailable")
                 MobileChargingIdentityDto(ready.identityId, ready.token)
             }
             MobileChargingRegistrationAdmission.BEGIN_REGISTRATION -> {
-                if (credentials.beginRegistration()) registerAndPersist()
+                if (credentials.beginRegistration()) registerAndPersist(ticket.generation)
                 else {
                     val raced = credentials.load() as? ChargingCredentialRecord.Ready
                         ?: error("Charging identity registration needs an explicit retry")
                     MobileChargingIdentityDto(raced.identityId, raced.token)
                 }
             }
-            MobileChargingRegistrationAdmission.REGISTER_IDENTITY -> registerAndPersist()
+            MobileChargingRegistrationAdmission.REGISTER_IDENTITY -> registerAndPersist(ticket.generation)
             MobileChargingRegistrationAdmission.PUBLIC_REFRESH,
             MobileChargingRegistrationAdmission.REQUIRE_EXPLICIT_RETRY -> error("Charging identity needs recovery")
         }
+        check(communityOwner.isCurrent(ticket.generation)) { "Charging identity operation was superseded" }
+        return identity to ticket.generation
     }
 
-    private suspend fun registerAndPersist(): MobileChargingIdentityDto {
+    private suspend fun registerAndPersist(generation: ULong): MobileChargingIdentityDto {
         val identity = mobileRegisterChargingIdentity()
+        check(communityOwner.isCurrent(generation)) { "Charging identity registration was superseded" }
         credentials.saveIdentity(identity.identityId, identity.token)
         return identity
     }

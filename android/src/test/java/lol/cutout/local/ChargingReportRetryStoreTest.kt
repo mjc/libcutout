@@ -34,4 +34,22 @@ class ChargingReportRetryStoreTest {
             store.close()
         }
     }
+
+    @Test
+    fun accountDeletionClearsPendingReportsAndRejectsLateReceipts() {
+        val closed = mutableListOf<Report>()
+        val store = ChargingReportOperationStore(
+            create = { spotId, message -> Report(spotId, message) },
+            close = { closed.add(it); Unit },
+        )
+        val pending = store.getOrCreate("spot-17", "Access changed")
+
+        store.clear()
+        store.received("spot-17", pending)
+
+        assertEquals(listOf(pending), closed)
+        assertEquals(null, store.get("spot-17"))
+        store.close()
+        assertEquals(listOf(pending), closed)
+    }
 }
