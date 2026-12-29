@@ -19,6 +19,8 @@ use cutout_protocols::AeroSettingsSimulator;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+mod ios_runners;
+
 const GENERATED_PACKAGE: &str = "target/swift-ffi";
 const CARGO_SWIFT_PACKAGE: &str = "crates/cutout-mobile-ffi/CutoutMobileFFI";
 const SWIFT_FFI_LOCK: &str = "target/swift-ffi/.generation.lock";
@@ -59,6 +61,9 @@ enum DevCommand {
     IosDeploy(IosLaunchIntent),
     IosVerifyApp(PathBuf),
     IosCaptures,
+    IosBuildMac(ios_runners::BuildConfiguration),
+    IosExportIpa(ios_runners::ExportMethod),
+    IosUiTest(ios_runners::UiTestArgs),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -82,6 +87,9 @@ fn main() -> Result<()> {
         DevCommand::IosDeploy(launch_intent) => deploy_ios(&workspace_root()?, launch_intent),
         DevCommand::IosVerifyApp(product) => verify_ios_app(&product),
         DevCommand::IosCaptures => pull_ios_captures(&workspace_root()?),
+        DevCommand::IosBuildMac(config) => ios_runners::build_mac(&workspace_root()?, config),
+        DevCommand::IosExportIpa(method) => ios_runners::export_ipa(&workspace_root()?, method),
+        DevCommand::IosUiTest(ui_args) => ios_runners::run_ui_tests(&workspace_root()?, &ui_args),
     }
 }
 
@@ -130,8 +138,17 @@ fn parse_cli(args: &[String]) -> Result<DevCommand> {
                 arguments: launch_args.to_vec(),
             }))
         }
+        [ios, sub, rest @ ..] if ios == "ios" && sub == "build-mac" => {
+            Ok(DevCommand::IosBuildMac(ios_runners::parse_build_mac(rest)?))
+        }
+        [ios, sub, rest @ ..] if ios == "ios" && sub == "export-ipa" => Ok(
+            DevCommand::IosExportIpa(ios_runners::parse_export_ipa(rest)?),
+        ),
+        [ios, sub, rest @ ..] if ios == "ios" && sub == "ui-test" => {
+            Ok(DevCommand::IosUiTest(ios_runners::parse_ui_test(rest)?))
+        }
         _ => bail!(
-            "usage: cutout-dev simulator aero-settings | cutout-dev swift-ffi | cutout-dev swift -- <args> | cutout-dev xcodebuild -- <args> | cutout-dev ios deploy [--launch [-- <launch args>...]] | cutout-dev ios verify-app <app bundle> | cutout-dev ios captures"
+            "usage: cutout-dev simulator aero-settings | cutout-dev swift-ffi | cutout-dev swift -- <args> | cutout-dev xcodebuild -- <args> | cutout-dev ios deploy [--launch [-- <launch args>...]] | cutout-dev ios verify-app <app bundle> | cutout-dev ios captures | cutout-dev ios build-mac [--configuration Debug|Release] | cutout-dev ios export-ipa --method <ad-hoc|app-store> | cutout-dev ios ui-test [options] [-- <xcodebuild args>...]"
         ),
     }
 }
@@ -1600,14 +1617,34 @@ fn ensure_empty_wrapper(name: &str) -> Result<()> {
     Ok(())
 }
 
+const DEFAULT_DEVELOPER_DIR: &str = "/Applications/Xcode.app/Contents/Developer";
+
+fn xcode_developer_dir() -> PathBuf {
+    if let Some(dir) = env::var_os("CUTOUT_DEVELOPER_DIR").filter(|value| !value.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    let default = PathBuf::from(DEFAULT_DEVELOPER_DIR);
+    if default.is_dir() {
+        return default;
+    }
+    if let Ok(output) = Command::new("/usr/bin/xcode-select")
+        .arg("-p")
+        .env_remove("SDKROOT")
+        .output()
+        && output.status.success()
+    {
+        let selected = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !selected.is_empty() {
+            return PathBuf::from(selected);
+        }
+    }
+    default
+}
+
 fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     command
-        .env(
-            "DEVELOPER_DIR",
-            env::var_os("CUTOUT_DEVELOPER_DIR")
-                .unwrap_or_else(|| "/Applications/Xcode.app/Contents/Developer".into()),
-        )
+        .env("DEVELOPER_DIR", xcode_developer_dir())
         .env_remove("SDKROOT");
     command
 }

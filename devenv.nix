@@ -20,11 +20,7 @@ let
     printf 'import Foundation\n' | swiftc -typecheck -
   '';
   swiftTask = command: {
-    exec = ''
-      source "$DEVENV_ROOT/scripts/swift-package-common.sh"
-      cutout_use_xcode_developer_dir
-      ${command}
-    '';
+    exec = command;
     after = [ "check:xcode-ios" ];
   };
   iosSimulatorTestDestination =
@@ -237,7 +233,10 @@ in
     cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
   '';
 
-  tasks."project:test".exec = "bash scripts/run-rust-workspace-tests.sh";
+  tasks."project:test".exec = ''
+    cargo nextest run --workspace --locked
+    cargo test --workspace --doc --locked
+  '';
 
   # One deterministic test entry point for local use and CI. Keep live-device
   # validators and deployment tasks opt-in because they require external state.
@@ -301,13 +300,13 @@ in
   };
 
   tasks."check:xcode-ios".exec = ''
-    source "$DEVENV_ROOT/scripts/swift-package-common.sh"
-    if [[ "$(cutout_host_os)" != Darwin ]]; then
+    if [[ "$(uname -s)" != Darwin ]]; then
       echo "iOS and Xcode tasks require Darwin/Xcode" >&2
       exit 1
     fi
     ${swiftToolchainCheck}
-    cutout_use_xcode_developer_dir
+    export DEVELOPER_DIR="''${CUTOUT_DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+    unset SDKROOT
     printf 'Using Xcode developer directory: %s\n' "$DEVELOPER_DIR"
     /usr/bin/xcrun --find xcodebuild
     /usr/bin/xcrun --find devicectl
@@ -317,7 +316,7 @@ in
   '';
 
   tasks."test:swift-package" = swiftTask ''
-    bash "$DEVENV_ROOT/scripts/run-swift-package-tests.sh"
+    cargo cutout swift -- test --package-path "$DEVENV_ROOT/swift/CutoutMobile" --jobs 2 --arch arm64
   '';
 
   tasks."validate:aero-live-connection" =
@@ -337,12 +336,10 @@ in
     };
 
   scripts.cutout-melk-live.exec = ''
-    source "$DEVENV_ROOT/scripts/swift-package-common.sh"
-    if [[ "$(cutout_host_os)" != Darwin ]]; then
+    if [[ "$(uname -s)" != Darwin ]]; then
       echo "MELK validation requires Darwin/CoreBluetooth" >&2
       exit 1
     fi
-    cutout_use_xcode_developer_dir
     timeout_seconds="''${CUTOUT_MELK_VALIDATION_TIMEOUT:-60}"
     platform_identifier="''${CUTOUT_MELK_PLATFORM_IDENTIFIER:-}"
     if ! [[ "$timeout_seconds" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
@@ -381,7 +378,14 @@ in
   tasks."test:android-ui".exec = "python3 scripts/test-mobile-ffi.py local";
   tasks."run:android-app".exec = "python3 scripts/test-mobile-ffi.py app";
   tasks."build:ios-ui-tests" = {
-    exec = "CUTOUT_IOS_TEST_DESTINATION='generic/platform=iOS Simulator' scripts/run-ios-ui-tests.sh --build-only -jobs 2 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES";
+    exec = ''
+      cargo cutout xcodebuild -- \
+        -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
+        -scheme CutoutApp \
+        -destination 'generic/platform=iOS Simulator' \
+        -derivedDataPath "$DEVENV_ROOT/target/xcode-ui-tests" \
+        -jobs 2 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet build-for-testing
+    '';
     after = [ "check:xcode-ios" ];
   };
   tasks."test:ios-music-monitor" = {
@@ -467,9 +471,6 @@ in
       "build:ios-ui-tests"
     ];
     exec = ''
-      bash tests/scripts/swift-package-common.sh
-      bash tests/scripts/run-ios-ui-tests.sh
-      bash tests/scripts/run-swift-package-tests.sh
       bash tests/fixtures/ffi-freshness/run.sh
       bash tests/fixtures/ffi-production/run.sh
       scripts/probe-novatek-camera.sh --self-test
@@ -486,16 +487,7 @@ in
   '';
   tasks."run:ios-app-on-mac" = {
     exec = ''
-      source "$DEVENV_ROOT/scripts/swift-package-common.sh"
-      if [[ "$(uname -m)" != arm64 ]]; then
-        echo "CutoutApp iOS-on-Mac requires Apple Silicon" >&2
-        exit 1
-      fi
-      destination="''${CUTOUT_IOS_ON_MAC_DESTINATION:-platform=macOS}"
-      export CUTOUT_IOS_APP_BUILD_DESTINATION="$destination"
-      product="''${CUTOUT_IOS_ON_MAC_PRODUCT:-$(cutout_build_ios_app_bundle)}"
-      printf 'ios_app_product=%s\n' "$product"
-      printf 'ios_app_destination=%s\n' "$destination"
+      product="$(cargo cutout ios build-mac)"
       exec /usr/bin/open -n "$product"
     '';
     after = [ "check:xcode-ios" ];
@@ -508,19 +500,13 @@ in
   };
   tasks."export:ios-ad-hoc-ipa" = {
     exec = ''
-      secretspec run --profile development --scope ios-ad-hoc-export --reason "Export a signed CutoutApp ad-hoc archive" -- bash -c '
-        source "$DEVENV_ROOT/scripts/swift-package-common.sh"
-        cutout_export_ios_ad_hoc_ipa
-      '
+      secretspec run --profile development --scope ios-ad-hoc-export --reason "Export a signed CutoutApp ad-hoc archive" -- cargo cutout ios export-ipa --method ad-hoc
     '';
     after = [ "check:xcode-ios" ];
   };
   tasks."export:ios-app-store-connect-ipa" = {
     exec = ''
-      secretspec run --profile development --scope ios-ad-hoc-export --reason "Export a signed CutoutApp App Store Connect IPA without uploading it" -- bash -c '
-        source "$DEVENV_ROOT/scripts/swift-package-common.sh"
-        cutout_export_ios_app_store_connect_ipa
-      '
+      secretspec run --profile development --scope ios-ad-hoc-export --reason "Export a signed CutoutApp App Store Connect IPA without uploading it" -- cargo cutout ios export-ipa --method app-store
     '';
     after = [ "check:xcode-ios" ];
   };

@@ -36,7 +36,7 @@ create another full target cache for this harness. Shut down the owned Simulator
 after both settings cells finish.
 
 The harness runs these existing tests through
-`scripts/run-ios-ui-tests.sh`, using the same Simulator for each settings cell:
+`cargo cutout ios ui-test`, using the same Simulator for each settings cell:
 
 - `testPickerSurfaceHomeMapRouteAccountDeletionRetainsLocalData` with Large
   Dynamic Type

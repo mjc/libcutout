@@ -111,7 +111,10 @@ def main() -> int:
     try:
         runner = run(
             [
-                "scripts/run-ios-ui-tests.sh",
+                "cargo",
+                "cutout",
+                "ios",
+                "ui-test",
                 "--timeout",
                 "1200",
                 "--appearance",
@@ -120,6 +123,7 @@ def main() -> int:
                 "disabled",
                 "--content-size",
                 "large",
+                "--",
                 "-only-testing:CutoutAppUITests/CutoutWebsiteScreenshotTests",
             ],
             capture=True,

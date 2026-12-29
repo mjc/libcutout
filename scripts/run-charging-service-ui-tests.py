@@ -437,12 +437,13 @@ def main() -> int:
                 "TEST_RUNNER_CUTOUT_UI_TEST_CHARGING_SERVICE_BASE_URL": origin,
             }
             if args.native_only:
-                command = ["bash", "scripts/run-swift-package-tests.sh", "--filter", "ChargingServiceSyncTests"]
+                command = ["cargo", "cutout", "swift", "--", "test", "--package-path", "swift/CutoutMobile",
+                           "--jobs", "2", "--arch", "arm64", "--filter", "ChargingServiceSyncTests"]
                 log_name = "native-test.log"
                 test_timeout = 1800
             else:
-                command = ["bash", "scripts/run-ios-ui-tests.sh", "--verbose", "--timeout", "1200", "--appearance", "light",
-                           "--content-size", "large",
+                command = ["cargo", "cutout", "ios", "ui-test", "--verbose", "--timeout", "1200",
+                           "--appearance", "light", "--content-size", "large", "--",
                            "-destination", f"platform=iOS Simulator,id={args.simulator_udid}", "-jobs", "2",
                            "-only-testing:" + SELECTOR]
                 log_name = "ui-test.log"
