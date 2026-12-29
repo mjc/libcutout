@@ -2225,7 +2225,6 @@ public final class CutoutSessionCore: NSObject {
         receivedAt: MonotonicMilliseconds,
         captureOutcome: MobileCaptureWriteOutcomeDto? = nil
     ) {
-        setPhase(.live)
         cancelPendingReconnect()
         var captureOutcomes = applyAcceptedSessionStep(step, receivedAt: receivedAt, displayUpdateKind: .notification)
         if let captureOutcome {
@@ -2394,18 +2393,19 @@ public final class CutoutSessionCore: NSObject {
                 recordUnresolvedProtocolDetection(.unsupported, on: peripheral?.state == .connected ? peripheral : nil)
             }
         }
-        publishObservedPhase(view, previousPhase: previousPhase)
+        publishObservedPhase(rustSessionState.linkView(), previousPhase: previousPhase)
     }
 
     private func publishObservedPhase(
         _ view: MobileLinkViewDto,
-        previousPhase: SessionConnectionPhase
+        previousPhase: SessionConnectionPhase? = nil
     ) {
         guard view.accepted else { return }
         let projectedPhase = SessionConnectionPhase.fromLink(view)
-        let connection = connectionSnapshot
+        let connection = view.session.connection
         let generation = connection.generation
-        guard previousPhase != projectedPhase || lastDeliveredPhaseRevision != connection.revision else { return }
+        guard (previousPhase ?? projectedPhase) != projectedPhase || lastDeliveredPhaseRevision != connection.revision
+        else { return }
         lastDeliveredPhaseRevision = connection.revision
         let presentation = SessionConnectionPresentation(
             phase: projectedPhase, isRecordOnly: isRecordOnly, connection: connection)
@@ -2444,6 +2444,13 @@ public final class CutoutSessionCore: NSObject {
         if let outcome = updateCaptureIdentity() { _ = acceptCaptureWrite(outcome) }
         guard snapshot != publishedDeviceSessionSnapshot else { return }
         publishedDeviceSessionSnapshot = snapshot
+        // Verification is a Rust transition. Deliver it even when no telemetry follows.
+        if snapshot.connection.readiness == .verified {
+            let link = rustSessionState.linkView()
+            if link.session.connection == snapshot.connection {
+                publishObservedPhase(link)
+            }
+        }
         publishOnMain { [weak self] in
             guard let self, self.rustSessionState.deviceSessionSnapshot() == snapshot else { return }
             self.onDeviceSessionSnapshotChange?(snapshot)

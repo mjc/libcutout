@@ -3101,8 +3101,17 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertTrue(connectionState.verifiedConnectionAttemptIsCurrent(token: replacementAttempt))
     }
 
-    func testApplyNotificationStepMarksLiveAndUpdatesDisplayState() {
+    private func verifyVesc(_ core: CutoutSessionCore, identifier: String = "board") throws {
+        let state = core.rideSessionStateHandle
+        let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: identifier, nowMs: 0).token)
+        finishGenericVescApplicationDiscovery(state, token: token)
+        XCTAssertTrue(state.verifiedConnectionAttemptIsCurrent(token: token))
+        XCTAssertEqual(core.phase, .live)
+    }
+
+    func testApplyNotificationStepMarksLiveAndUpdatesDisplayState() throws {
         let core = CutoutSessionCore()
+        try verifyVesc(core)
         let snapshot = TelemetrySnapshot(
             speed: speedValue(1_234),
             operatingState: .riding,
@@ -3128,10 +3137,11 @@ final class CutoutSessionCoreTests: XCTestCase {
         XCTAssertEqual(core.displayState.lastUpdate, receivedAt)
     }
 
-    func testRideMapStorageFailureDoesNotSuppressDisplayReduction() {
+    func testRideMapStorageFailureDoesNotSuppressDisplayReduction() throws {
         let core = CutoutSessionCore(
             rideMapState: MobileRideMapState(storageUnavailable: "map database unavailable")
         )
+        try verifyVesc(core)
         let snapshot = TelemetrySnapshot(
             speed: speedValue(2_468),
             operatingState: .riding,
@@ -3326,8 +3336,9 @@ final class CutoutSessionCoreTests: XCTestCase {
     }
 
     @MainActor
-    func testForegroundSettingsBurstRetainsLatestAndPreservesPhaseBeforeSettings() {
+    func testForegroundSettingsBurstRetainsLatestAndPreservesPhaseBeforeSettings() throws {
         nonisolated(unsafe) let core = CutoutSessionCore()
+        try verifyVesc(core)
         var phases: [SessionConnectionPhase] = []
         var settingsPhases: [SessionConnectionPhase?] = []
         core.onPhaseChange = { phases.append($0.phase) }
@@ -3347,15 +3358,16 @@ final class CutoutSessionCoreTests: XCTestCase {
         let drained = expectation(description: "foreground presentation mailboxes drain")
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { drained.fulfill() }
         wait(for: [drained], timeout: 2)
-        XCTAssertEqual(phases.count, 100, "ordered connection phase effects remain lossless")
+        XCTAssertEqual(phases, [.live], "late subscription callbacks cannot regress a verified session")
         XCTAssertEqual(phases.last, .live)
         XCTAssertEqual(settingsPhases, [.live], "latest settings follows the phase that admits it")
         XCTAssertEqual(core.displayState.notificationCount, 50)
         withExtendedLifetime(core) {}
     }
 
-    func testUnchangedLivePhaseDoesNotRepublishSettingsForEachNotification() {
+    func testUnchangedLivePhaseDoesNotRepublishSettingsForEachNotification() throws {
         let core = CutoutSessionCore()
+        try verifyVesc(core)
         var phases: [SessionConnectionPhase] = []
         var settingsCount = 0
         core.onPhaseChange = { phases.append($0.phase) }
@@ -3372,8 +3384,8 @@ final class CutoutSessionCoreTests: XCTestCase {
 
         core.applyLinkUpStep(step)
         core.applyNotificationStep(step, receivedAt: MonotonicMilliseconds(101))
-        XCTAssertEqual(phases, [.live, .subscribing, .live], "real phase transitions remain ordered")
-        XCTAssertEqual(settingsCount, 3)
+        XCTAssertEqual(phases, [.live], "late subscription callbacks cannot regress a verified session")
+        XCTAssertEqual(settingsCount, 1)
     }
 
     @MainActor
@@ -3475,9 +3487,15 @@ final class CutoutSessionCoreTests: XCTestCase {
         core.onSettingsChange = { settingsGenerations.append($0.connection.generation) }
         let step = CoreBluetoothSessionStep(operations: [], snapshot: TelemetrySnapshot())
 
-        let first = state.beginConnectionAttempt(platformIdentifier: "A", nowMs: 1)
+        try verifyVesc(core, identifier: "A")
+        let first = state.connectionAttemptSnapshot()
+        core.publishConnectionSnapshotForTesting()
+        XCTAssertEqual(phases, [.live], "verification alone publishes live")
         core.applyNotificationStep(step, receivedAt: MonotonicMilliseconds(1))
-        let second = state.beginConnectionAttempt(platformIdentifier: "B", nowMs: 2)
+        try verifyVesc(core, identifier: "B")
+        let second = state.connectionAttemptSnapshot()
+        core.publishConnectionSnapshotForTesting()
+        XCTAssertEqual(phases, [.live, .live], "verification alone publishes live")
         core.applyNotificationStep(step, receivedAt: MonotonicMilliseconds(2))
         core.applyNotificationStep(step, receivedAt: MonotonicMilliseconds(3))
 
