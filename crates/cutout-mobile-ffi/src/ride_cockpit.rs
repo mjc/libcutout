@@ -17,10 +17,148 @@ use cutout_core::{
 };
 
 use crate::{
-    MobileRideDatabaseError, MobileTelemetrySnapshotDto, MobileVehicleKindDto, RideDatabaseHandle,
-    core_battery_level, core_measured, core_measured_battery_current, core_measured_voltage,
-    core_temperature, map_ride_database_error,
+    MobileMonotonicMillisDto, MobileRideDatabaseError, MobileTelemetrySnapshotDto,
+    MobileValueQualityDto, MobileValueSourceDto, MobileVehicleKindDto, MobileVescRideWarningDto,
+    RideDatabaseHandle, TemperatureReading, core_battery_level, core_measured,
+    core_measured_battery_current, core_measured_voltage, core_temperature,
+    map_ride_database_error,
 };
+
+/// Component whose measured temperature is selected for the shared Ride summary.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, uniffi::Enum)]
+pub enum MobileRideTemperatureComponentDto {
+    /// No component is selected because a generic temperature pushback warning is active.
+    Unavailable,
+    /// The hottest eligible reported temperature across available components.
+    Hottest,
+    /// The controller temperature selected by a MOSFET warning.
+    Controller,
+    /// The motor temperature selected by a motor warning.
+    Motor,
+}
+
+/// Temperature telemetry considered by the shared Ride summary policy.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideTemperatureInputDto {
+    pub warning: Option<MobileVescRideWarningDto>,
+    /// True when typed snapshot telemetry is present, even if a component value is missing.
+    pub has_typed_telemetry: bool,
+    pub controller_temperature: Option<TemperatureReading>,
+    pub controller_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
+    pub motor_temperature: Option<TemperatureReading>,
+    pub motor_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
+    pub battery_temperature: Option<TemperatureReading>,
+    pub battery_temperature_observed_at_ms: Option<MobileMonotonicMillisDto>,
+    /// Legacy VESC snapshot values without source or quality metadata. Used only when typed
+    /// telemetry is absent, and only while the legacy snapshot timestamp is fresh.
+    pub legacy_controller_temperature_millicelsius: Option<i32>,
+    pub legacy_motor_temperature_millicelsius: Option<i32>,
+    pub legacy_observed_at_ms: Option<MobileMonotonicMillisDto>,
+}
+
+/// The shared Ride summary temperature selection and its component-specific warning identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideTemperatureProjectionDto {
+    pub component: MobileRideTemperatureComponentDto,
+    /// Measured temperature in millicelsius. `Some(0)` is an actual measured zero.
+    pub value_millicelsius: Option<i32>,
+}
+
+/// Selects the temperature value and component label shared by the iOS and Android Ride screens.
+///
+/// Component warnings take priority and select only their named component. Generic temperature
+/// pushback withholds the summary value. Otherwise the hottest reported, known, fresh component
+/// wins. Missing, stale, estimated, and unknown-quality measurements are omitted.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_project_ride_temperature(
+    input: MobileRideTemperatureInputDto,
+    is_stale: bool,
+    now_ms: u64,
+) -> MobileRideTemperatureProjectionDto {
+    use MobileRideTemperatureComponentDto::{Controller, Hottest, Motor, Unavailable};
+
+    let component = match input.warning {
+        Some(MobileVescRideWarningDto::MotorTemperature) => Motor,
+        Some(MobileVescRideWarningDto::MosfetTemperature) => Controller,
+        Some(MobileVescRideWarningDto::TemperaturePushback) => Unavailable,
+        _ => Hottest,
+    };
+    if is_stale || component == Unavailable {
+        return MobileRideTemperatureProjectionDto {
+            component,
+            value_millicelsius: None,
+        };
+    }
+
+    let reported_known_fresh =
+        |reading: Option<TemperatureReading>, observed_at: Option<MobileMonotonicMillisDto>| {
+            let reading = reading?;
+            let observed_at = observed_at?;
+            (reading.source == MobileValueSourceDto::Reported
+                && reading.quality == MobileValueQualityDto::Known
+                && crate::ride_activity_work::telemetry_sample_is_fresh(
+                    Some(observed_at.milliseconds),
+                    now_ms,
+                ))
+            .then_some(reading.value.value)
+        };
+
+    let typed_value_millicelsius = match component {
+        Controller => reported_known_fresh(
+            input.controller_temperature,
+            input.controller_temperature_observed_at_ms,
+        ),
+        Motor => reported_known_fresh(
+            input.motor_temperature,
+            input.motor_temperature_observed_at_ms,
+        ),
+        Hottest => [
+            reported_known_fresh(
+                input.controller_temperature,
+                input.controller_temperature_observed_at_ms,
+            ),
+            reported_known_fresh(
+                input.motor_temperature,
+                input.motor_temperature_observed_at_ms,
+            ),
+            reported_known_fresh(
+                input.battery_temperature,
+                input.battery_temperature_observed_at_ms,
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .max(),
+        Unavailable => None,
+    };
+    let value_millicelsius = typed_value_millicelsius.or_else(|| {
+        if input.has_typed_telemetry
+            || !crate::ride_activity_work::telemetry_sample_is_fresh(
+                input.legacy_observed_at_ms.map(|at| at.milliseconds),
+                now_ms,
+            )
+        {
+            return None;
+        }
+        match component {
+            Controller | Motor => None,
+            Hottest => [
+                input.legacy_controller_temperature_millicelsius,
+                input.legacy_motor_temperature_millicelsius,
+            ]
+            .into_iter()
+            .flatten()
+            .max(),
+            Unavailable => None,
+        }
+    });
+
+    MobileRideTemperatureProjectionDto {
+        component,
+        value_millicelsius,
+    }
+}
 
 /// Whether a retained Refloat switch stop belongs in the live Ride warning banner.
 ///
@@ -688,6 +826,145 @@ mod tests {
         MobileVerificationStatusDto, Power, PowerReading, RideOperatingState, Speed, SpeedReading,
         Temperature, TemperatureReading, Voltage, VoltageReading,
     };
+
+    fn temperature_reading(
+        value: i32,
+        source: MobileValueSourceDto,
+        quality: MobileValueQualityDto,
+    ) -> TemperatureReading {
+        TemperatureReading {
+            value: Temperature { value },
+            source,
+            quality,
+            verification: MobileVerificationStatusDto::HardwareVerified,
+        }
+    }
+
+    fn temperature_input() -> MobileRideTemperatureInputDto {
+        MobileRideTemperatureInputDto {
+            warning: None,
+            has_typed_telemetry: true,
+            controller_temperature: Some(temperature_reading(
+                40_000,
+                MobileValueSourceDto::Reported,
+                MobileValueQualityDto::Known,
+            )),
+            controller_temperature_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: 10_000,
+            }),
+            motor_temperature: Some(temperature_reading(
+                60_000,
+                MobileValueSourceDto::Reported,
+                MobileValueQualityDto::Known,
+            )),
+            motor_temperature_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: 10_000,
+            }),
+            battery_temperature: Some(temperature_reading(
+                20_000,
+                MobileValueSourceDto::Reported,
+                MobileValueQualityDto::Known,
+            )),
+            battery_temperature_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: 10_000,
+            }),
+            legacy_controller_temperature_millicelsius: None,
+            legacy_motor_temperature_millicelsius: None,
+            legacy_observed_at_ms: None,
+        }
+    }
+
+    #[test]
+    fn ride_temperature_projection_applies_the_same_component_warning_rules() {
+        let mut input = temperature_input();
+        input.warning = Some(MobileVescRideWarningDto::MotorTemperature);
+        assert_eq!(
+            mobile_project_ride_temperature(input, false, 10_100),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Motor,
+                value_millicelsius: Some(60_000),
+            }
+        );
+
+        input.warning = Some(MobileVescRideWarningDto::MosfetTemperature);
+        assert_eq!(
+            mobile_project_ride_temperature(input, false, 10_100),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Controller,
+                value_millicelsius: Some(40_000),
+            }
+        );
+
+        input.warning = Some(MobileVescRideWarningDto::TemperaturePushback);
+        assert_eq!(
+            mobile_project_ride_temperature(input, false, 10_100),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Unavailable,
+                value_millicelsius: None,
+            }
+        );
+    }
+
+    #[test]
+    fn ride_temperature_projection_filters_source_quality_freshness_and_keeps_zero() {
+        let mut input = temperature_input();
+        input.motor_temperature = Some(temperature_reading(
+            90_000,
+            MobileValueSourceDto::Estimated,
+            MobileValueQualityDto::Known,
+        ));
+        input.controller_temperature = Some(temperature_reading(
+            80_000,
+            MobileValueSourceDto::Reported,
+            MobileValueQualityDto::Inferred,
+        ));
+        input.battery_temperature = Some(temperature_reading(
+            0,
+            MobileValueSourceDto::Reported,
+            MobileValueQualityDto::Known,
+        ));
+        input.battery_temperature_observed_at_ms = Some(MobileMonotonicMillisDto {
+            milliseconds: 10_000,
+        });
+        assert_eq!(
+            mobile_project_ride_temperature(input, false, 10_000),
+            MobileRideTemperatureProjectionDto {
+                component: MobileRideTemperatureComponentDto::Hottest,
+                value_millicelsius: Some(0),
+            }
+        );
+
+        assert_eq!(
+            mobile_project_ride_temperature(input, true, 10_000).value_millicelsius,
+            None
+        );
+        input.battery_temperature_observed_at_ms = None;
+        assert_eq!(
+            mobile_project_ride_temperature(input, false, 10_000).value_millicelsius,
+            None
+        );
+    }
+
+    #[test]
+    fn ride_temperature_legacy_fallback_is_blocked_by_any_typed_snapshot() {
+        let mut input = MobileRideTemperatureInputDto {
+            has_typed_telemetry: false,
+            legacy_controller_temperature_millicelsius: Some(35_000),
+            legacy_observed_at_ms: Some(MobileMonotonicMillisDto {
+                milliseconds: 10_000,
+            }),
+            ..MobileRideTemperatureInputDto::default()
+        };
+        assert_eq!(
+            mobile_project_ride_temperature(input, false, 10_000).value_millicelsius,
+            Some(35_000)
+        );
+        input.has_typed_telemetry = true;
+        assert_eq!(
+            mobile_project_ride_temperature(input, false, 10_000).value_millicelsius,
+            None
+        );
+    }
 
     fn empty_snapshot() -> MobileTelemetrySnapshotDto {
         MobileTelemetrySnapshotDto {

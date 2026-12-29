@@ -693,94 +693,71 @@ public enum RideCockpitTelemetryFormatter {
         warning: VescRideWarning?,
         now: MonotonicMilliseconds
     ) -> RideCockpitTileReading {
-        guard !isStale else { return unavailableReading(kind: .temperature) }
-        // Generic temperature pushback does not identify which sensor is
-        // affected. Preserve the warning banner and withhold the summary
-        // temperature until Rust provides a component-specific warning.
-        guard warning != .temperaturePushback else { return unavailableReading(kind: .temperature) }
-
-        func reportedKnownFresh(
+        func reading(
             value: Temperature?,
             source: ReadbackSource?,
             quality: ReadbackQuality?,
             observedAt: MonotonicMilliseconds?
-        ) -> Int32? {
-            guard let value, source == .reported, quality == .known,
-                RideDisplayPolicy.telemetryIsFresh(observedAt: observedAt, now: now)
-            else { return nil }
-            return value.value
-        }
-
-        func telemetryValue(for kind: MobileRideTelemetryTileKindDto) -> Int32? {
-            guard let telemetry else { return nil }
-            return switch kind {
-            case .controllerTemperature:
-                reportedKnownFresh(
-                    value: telemetry.controllerTemperature,
-                    source: telemetry.controllerTemperatureSource,
-                    quality: telemetry.controllerTemperatureQuality,
-                    observedAt: telemetry.controllerTemperatureObservedAt
-                )
-            case .motorTemperature:
-                reportedKnownFresh(
-                    value: telemetry.motorTemperature,
-                    source: telemetry.motorTemperatureSource,
-                    quality: telemetry.motorTemperatureQuality,
-                    observedAt: telemetry.motorTemperatureObservedAt
-                )
-            default:
-                nil
-            }
-        }
-
-        func componentReading(kind: MobileRideTelemetryTileKindDto) -> RideCockpitTileReading {
-            guard let value = telemetryValue(for: kind) else { return unavailableReading(kind: kind) }
-            return availableReading(
-                kind: kind,
-                value: RideUnits.temperatureText(millicelsius: value, fractionDigits: 0),
-                unit: RideUnits.temperatureUnit
+        ) -> (TemperatureReading?, MobileMonotonicMillisDto?) {
+            guard let value, let source, let quality else { return (nil, nil) }
+            return (
+                TemperatureReading(
+                    value: Temperature(value: value.value),
+                    source: source,
+                    quality: quality,
+                    verification: .unverified
+                ),
+                observedAt.map { MobileMonotonicMillisDto(milliseconds: $0.rawValue) }
             )
         }
 
-        if warning == .motorTemperature {
-            return componentReading(kind: .motorTemperature)
+        let controller = reading(
+            value: telemetry?.controllerTemperature,
+            source: telemetry?.controllerTemperatureSource,
+            quality: telemetry?.controllerTemperatureQuality,
+            observedAt: telemetry?.controllerTemperatureObservedAt
+        )
+        let motor = reading(
+            value: telemetry?.motorTemperature,
+            source: telemetry?.motorTemperatureSource,
+            quality: telemetry?.motorTemperatureQuality,
+            observedAt: telemetry?.motorTemperatureObservedAt
+        )
+        let battery = reading(
+            value: telemetry?.batteryTemperature,
+            source: telemetry?.batteryTemperatureSource,
+            quality: telemetry?.batteryTemperatureQuality,
+            observedAt: telemetry?.batteryTemperatureObservedAt
+        )
+        let legacyObservedAt = vescSnapshot?.lastUpdate.map {
+            MobileMonotonicMillisDto(milliseconds: $0.rawValue)
         }
-        if warning == .mosfetTemperature {
-            return componentReading(kind: .controllerTemperature)
-        }
-
-        var values: [Int32] = []
-        if let telemetry {
-            values += [
-                reportedKnownFresh(
-                    value: telemetry.controllerTemperature,
-                    source: telemetry.controllerTemperatureSource,
-                    quality: telemetry.controllerTemperatureQuality,
-                    observedAt: telemetry.controllerTemperatureObservedAt
-                ),
-                reportedKnownFresh(
-                    value: telemetry.motorTemperature,
-                    source: telemetry.motorTemperatureSource,
-                    quality: telemetry.motorTemperatureQuality,
-                    observedAt: telemetry.motorTemperatureObservedAt
-                ),
-                reportedKnownFresh(
-                    value: telemetry.batteryTemperature,
-                    source: telemetry.batteryTemperatureSource,
-                    quality: telemetry.batteryTemperatureQuality,
-                    observedAt: telemetry.batteryTemperatureObservedAt
-                ),
-            ].compactMap { $0 }
-        } else if let vescSnapshot,
-            RideDisplayPolicy.telemetryIsFresh(observedAt: vescSnapshot.lastUpdate, now: now)
-        {
-            values += [vescSnapshot.controllerTemperature?.value, vescSnapshot.motorTemperature?.value]
-                .compactMap { $0 }
-        }
-
-        guard let maxTemperature = values.max() else { return unavailableReading(kind: .temperature) }
+        let projection = mobileProjectRideTemperature(
+            input: MobileRideTemperatureInputDto(
+                warning: warning,
+                hasTypedTelemetry: telemetry != nil,
+                controllerTemperature: controller.0,
+                controllerTemperatureObservedAtMs: controller.1,
+                motorTemperature: motor.0,
+                motorTemperatureObservedAtMs: motor.1,
+                batteryTemperature: battery.0,
+                batteryTemperatureObservedAtMs: battery.1,
+                legacyControllerTemperatureMillicelsius: vescSnapshot?.controllerTemperature?.value,
+                legacyMotorTemperatureMillicelsius: vescSnapshot?.motorTemperature?.value,
+                legacyObservedAtMs: legacyObservedAt
+            ),
+            isStale: isStale,
+            nowMs: now.rawValue
+        )
+        let kind: MobileRideTelemetryTileKindDto =
+            switch projection.component {
+            case .controller: .controllerTemperature
+            case .motor: .motorTemperature
+            case .hottest, .unavailable: .temperature
+            }
+        guard let maxTemperature = projection.valueMillicelsius else { return unavailableReading(kind: kind) }
         return availableReading(
-            kind: .temperature,
+            kind: kind,
             value: RideUnits.temperatureText(millicelsius: maxTemperature, fractionDigits: 0),
             unit: RideUnits.temperatureUnit
         )

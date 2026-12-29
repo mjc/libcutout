@@ -845,41 +845,29 @@ class RideDashboardView(
         val voltageText = voltage?.let { rideVoltageDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
         val powerText = power?.let { RideMetricFormatting.power(context, it.value) } ?: unavailable
         val thermalText = thermal?.maximum?.let { rideTemperatureDisplay(it.value).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
-        val componentTemperatureWarning = liveSnapshot?.vescWarning == MobileVescRideWarningDto.MOTOR_TEMPERATURE ||
-            liveSnapshot?.vescWarning == MobileVescRideWarningDto.MOSFET_TEMPERATURE
-        val promotedTemperatureLabel = when (liveSnapshot?.vescWarning) {
-            MobileVescRideWarningDto.MOTOR_TEMPERATURE -> ui.label("vesc.metric.motor_temperature")
-            MobileVescRideWarningDto.MOSFET_TEMPERATURE -> ui.label("vesc.metric.controller_temperature")
+        val temperatureProjection = mobileProjectRideTemperature(
+            MobileRideTemperatureInputDto(
+                warning = liveSnapshot?.vescWarning,
+                hasTypedTelemetry = liveSnapshot != null,
+                controllerTemperature = liveSnapshot?.controllerTemperature,
+                controllerTemperatureObservedAtMs = liveSnapshot?.controllerTemperatureObservedAtMs,
+                motorTemperature = liveSnapshot?.motorTemperature,
+                motorTemperatureObservedAtMs = liveSnapshot?.motorTemperatureObservedAtMs,
+                batteryTemperature = liveSnapshot?.batteryTemperature,
+                batteryTemperatureObservedAtMs = liveSnapshot?.batteryTemperatureObservedAtMs,
+                legacyControllerTemperatureMillicelsius = null,
+                legacyMotorTemperatureMillicelsius = null,
+                legacyObservedAtMs = null,
+            ),
+            isStale = !liveTelemetryFresh,
+            nowMs = nowMs,
+        )
+        val promotedTemperatureLabel = when (temperatureProjection.component) {
+            MobileRideTemperatureComponentDto.MOTOR -> ui.label("vesc.metric.motor_temperature")
+            MobileRideTemperatureComponentDto.CONTROLLER -> ui.label("vesc.metric.controller_temperature")
             else -> context.getString(R.string.temperature)
         }
-        val fallbackTemperatureValue = liveSnapshot?.let { currentSnapshot ->
-            val componentSpecific = when (currentSnapshot.vescWarning) {
-                MobileVescRideWarningDto.MOTOR_TEMPERATURE -> currentSnapshot.motorTemperature
-                    ?.takeIf {
-                        it.source == MobileValueSourceDto.REPORTED && it.quality == MobileValueQualityDto.KNOWN &&
-                            telemetrySampleIsFresh(currentSnapshot.motorTemperatureObservedAtMs?.milliseconds, nowMs)
-                    }?.value?.value
-                MobileVescRideWarningDto.MOSFET_TEMPERATURE -> currentSnapshot.controllerTemperature
-                    ?.takeIf {
-                        it.source == MobileValueSourceDto.REPORTED && it.quality == MobileValueQualityDto.KNOWN &&
-                            telemetrySampleIsFresh(currentSnapshot.controllerTemperatureObservedAtMs?.milliseconds, nowMs)
-                    }?.value?.value
-                else -> null
-            }
-            if (componentTemperatureWarning) componentSpecific else {
-                listOfNotNull(
-                    currentSnapshot.controllerTemperature?.takeIf {
-                        telemetrySampleIsFresh(currentSnapshot.controllerTemperatureObservedAtMs?.milliseconds, nowMs)
-                    }?.value?.value,
-                    currentSnapshot.motorTemperature?.takeIf {
-                        telemetrySampleIsFresh(currentSnapshot.motorTemperatureObservedAtMs?.milliseconds, nowMs)
-                    }?.value?.value,
-                    currentSnapshot.batteryTemperature?.takeIf {
-                        telemetrySampleIsFresh(currentSnapshot.batteryTemperatureObservedAtMs?.milliseconds, nowMs)
-                    }?.value?.value,
-                ).maxOrNull()
-            }
-        }
+        val fallbackTemperatureValue = temperatureProjection.valueMillicelsius
         val fallbackTemperatureText = if (liveTelemetryFresh) {
             fallbackTemperatureValue?.let { rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
         } else unavailable
