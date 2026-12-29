@@ -1,15 +1,17 @@
 //! Rust-owned per-vehicle accessory selection and durable collection.
 
+use cutout_application::lighting::{accessory::AccessoryRecord, store::AccessoryStore};
+use cutout_core::RgbLightingProfileKind;
+use serde::Deserialize;
 #[cfg(test)]
-use super::MobileRgbLightingProfileKindDto;
-use cutout_application::lighting::store::AccessoryStore;
-#[cfg(test)]
-use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use serde::Serialize;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{
     MobileMelkLightingRestoreStateDto, MobileRgbLightingAccessoryRecord,
-    MobileRgbLightingRecordError,
+    MobileRgbLightingEnsureReceipt, MobileRgbLightingIdentifierPolicy,
+    MobileRgbLightingRecordError, MobileRgbLightingStorageReceipt,
+    storage::{same_identifier, validate_identifier},
 };
 
 /// An opted-in request for one compatible accessory; it is not device-state evidence.
@@ -40,22 +42,60 @@ struct WireEntry {
     retired: bool,
 }
 
+#[derive(Deserialize)]
+struct WireStoreHeader {
+    #[serde(default)]
+    adopt_legacy: bool,
+}
+
+#[derive(Debug, Default)]
+struct StoreSession {
+    selected_vehicle: Option<String>,
+    active_record: Option<Arc<AccessoryRecord>>,
+    load_error: Option<String>,
+    may_adopt_legacy: bool,
+}
+
 /// Accessories retained across vehicle changes and app restarts.
 #[derive(Debug, uniffi::Object)]
 pub struct MobileRgbLightingAccessoryStore {
     inner: AccessoryStore,
-    load_error: Option<MobileRgbLightingRecordError>,
+    session: Mutex<StoreSession>,
 }
 
 impl MobileRgbLightingAccessoryStore {
-    fn empty(load_error: Option<MobileRgbLightingRecordError>) -> Arc<Self> {
+    pub(super) fn empty(load_error: Option<String>) -> Arc<Self> {
         Arc::new(Self {
-            load_error,
             inner: AccessoryStore::new(
                 super::mobile_melk_lighting_profile_version(),
                 super::mobile_melk_lighting_capabilities_fingerprint(),
             ),
+            session: Mutex::new(StoreSession {
+                load_error,
+                ..StoreSession::default()
+            }),
         })
+    }
+
+    fn lock_session(&self) -> MutexGuard<'_, StoreSession> {
+        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn set_load_error(&self, message: String) {
+        self.lock_session().load_error = Some(message);
+    }
+
+    pub(super) fn import_legacy_with_active(
+        &self,
+        record: Arc<AccessoryRecord>,
+        fingerprint: Option<String>,
+    ) {
+        let mut session = self.lock_session();
+        let may_adopt = record.vehicle_identifier().is_none();
+        self.inner.import_legacy(Arc::clone(&record), fingerprint);
+        session.active_record = Some(record);
+        session.may_adopt_legacy = may_adopt;
+        session.load_error = None;
     }
 }
 
@@ -78,14 +118,19 @@ impl MobileRgbLightingAccessoryStore {
     /// Returns a record error for malformed or unsupported persisted data.
     #[uniffi::constructor]
     pub fn decode(bytes: Vec<u8>) -> Result<Arc<Self>, MobileRgbLightingRecordError> {
+        let adopt_legacy = serde_json::from_slice::<WireStoreHeader>(&bytes)
+            .is_ok_and(|header| header.adopt_legacy);
         Ok(Arc::new(Self {
-            load_error: None,
             inner: AccessoryStore::decode(
                 &bytes,
                 super::mobile_melk_lighting_profile_version(),
                 super::mobile_melk_lighting_capabilities_fingerprint(),
             )
             .map_err(MobileRgbLightingRecordError::from)?,
+            session: Mutex::new(StoreSession {
+                may_adopt_legacy: adopt_legacy,
+                ..StoreSession::default()
+            }),
         }))
     }
 
@@ -96,14 +141,211 @@ impl MobileRgbLightingAccessoryStore {
     pub fn load(bytes: Option<Vec<u8>>) -> Arc<Self> {
         match bytes {
             None => Self::new(),
-            Some(bytes) => Self::decode(bytes).unwrap_or_else(|error| Self::empty(Some(error))),
+            Some(bytes) => {
+                Self::decode(bytes).unwrap_or_else(|error| Self::empty(Some(error.to_string())))
+            }
         }
     }
 
     /// Report the original decoding failure without requiring a second decode or a platform fallback.
     #[must_use]
     pub fn load_error_message(&self) -> Option<String> {
-        self.load_error.map(|error| error.to_string())
+        self.lock_session().load_error.clone()
+    }
+
+    /// Returns the currently selected vehicle identifier owned by this store.
+    #[must_use]
+    pub fn selected_vehicle(&self) -> Option<String> {
+        self.lock_session().selected_vehicle.clone()
+    }
+
+    /// Returns the currently selected accessory record owned by this store.
+    #[must_use]
+    pub fn active_record(&self) -> Option<Arc<MobileRgbLightingAccessoryRecord>> {
+        self.lock_session()
+            .active_record
+            .clone()
+            .map(|record| Arc::new(MobileRgbLightingAccessoryRecord::from_application(record)))
+    }
+
+    /// Switches the active vehicle, adopts an unassigned legacy accessory once, and returns the
+    /// storage receipt to execute.
+    #[must_use]
+    pub fn switch_vehicle(
+        &self,
+        vehicle_identifier: Option<String>,
+    ) -> MobileRgbLightingStorageReceipt {
+        let mut session = self.lock_session();
+        let before = if vehicle_identifier.is_some() && session.may_adopt_legacy {
+            self.inner.encode().ok()
+        } else {
+            None
+        };
+        match self.inner.select_vehicle(vehicle_identifier.as_deref()) {
+            Ok(selected) => {
+                session.selected_vehicle = vehicle_identifier;
+                session.active_record = selected;
+                session.load_error = None;
+                if before.is_some() {
+                    let after = self.inner.encode().ok();
+                    session.may_adopt_legacy = false;
+                    if after.is_some() && before != after {
+                        return MobileRgbLightingStorageReceipt {
+                            store_bytes_to_write: after,
+                            remove_legacy_record_keys: true,
+                            remove_legacy_restore_keys: false,
+                        };
+                    }
+                }
+                MobileRgbLightingStorageReceipt::default()
+            }
+            Err(error) => {
+                session.selected_vehicle = vehicle_identifier;
+                session.active_record = None;
+                session.load_error = Some(MobileRgbLightingRecordError::from(error).to_string());
+                MobileRgbLightingStorageReceipt::default()
+            }
+        }
+    }
+
+    /// Ensures a persisted record for the connected accessory identity, backfilling missing
+    /// capability fingerprint evidence without replacing a present stale fingerprint.
+    #[must_use]
+    pub fn ensure_record(
+        &self,
+        platform_identifier: String,
+        identifier_policy: MobileRgbLightingIdentifierPolicy,
+    ) -> MobileRgbLightingEnsureReceipt {
+        let Some(canonical_id) = validate_identifier(&platform_identifier, identifier_policy)
+        else {
+            return MobileRgbLightingEnsureReceipt::default();
+        };
+
+        let mut session = self.lock_session();
+        if let Some(existing) = session.active_record.as_ref() {
+            let existing_id = existing.platform_identifier();
+            if same_identifier(&existing_id, &canonical_id) {
+                let needs_backfill = existing.profile() == RgbLightingProfileKind::MelkOc21
+                    && existing.profile_version() == super::mobile_melk_lighting_profile_version()
+                    && self.inner.fingerprint(&existing_id).is_none();
+                if needs_backfill {
+                    self.inner.backfill_fingerprint(
+                        &existing_id,
+                        super::mobile_melk_lighting_capabilities_fingerprint(),
+                    );
+                    return match self.inner.encode() {
+                        Ok(bytes) => {
+                            session.load_error = None;
+                            MobileRgbLightingEnsureReceipt {
+                                created: false,
+                                storage: MobileRgbLightingStorageReceipt {
+                                    store_bytes_to_write: Some(bytes),
+                                    remove_legacy_record_keys: true,
+                                    remove_legacy_restore_keys: false,
+                                },
+                                error_message: None,
+                            }
+                        }
+                        Err(error) => {
+                            let message = MobileRgbLightingRecordError::from(error).to_string();
+                            session.load_error = Some(message.clone());
+                            MobileRgbLightingEnsureReceipt {
+                                created: false,
+                                storage: MobileRgbLightingStorageReceipt::default(),
+                                error_message: Some(message),
+                            }
+                        }
+                    };
+                }
+                return MobileRgbLightingEnsureReceipt::default();
+            }
+        }
+
+        match self.inner.pair(
+            canonical_id,
+            session.selected_vehicle.as_deref(),
+            super::mobile_melk_lighting_capabilities_fingerprint(),
+        ) {
+            Ok(record) => {
+                session.active_record = Some(record);
+                session.may_adopt_legacy = false;
+                match self.inner.encode() {
+                    Ok(bytes) => {
+                        session.load_error = None;
+                        MobileRgbLightingEnsureReceipt {
+                            created: true,
+                            storage: MobileRgbLightingStorageReceipt {
+                                store_bytes_to_write: Some(bytes),
+                                remove_legacy_record_keys: true,
+                                remove_legacy_restore_keys: false,
+                            },
+                            error_message: None,
+                        }
+                    }
+                    Err(error) => {
+                        let message = MobileRgbLightingRecordError::from(error).to_string();
+                        session.load_error = Some(message.clone());
+                        MobileRgbLightingEnsureReceipt {
+                            created: true,
+                            storage: MobileRgbLightingStorageReceipt::default(),
+                            error_message: Some(message),
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                let message = MobileRgbLightingRecordError::from(error).to_string();
+                session.load_error = Some(message.clone());
+                MobileRgbLightingEnsureReceipt {
+                    created: false,
+                    storage: MobileRgbLightingStorageReceipt::default(),
+                    error_message: Some(message),
+                }
+            }
+        }
+    }
+
+    /// Checks profile and capability evidence for the currently selected accessory.
+    #[must_use]
+    pub fn is_selected_compatible_with_current_profile(&self) -> bool {
+        self.lock_session()
+            .active_record
+            .as_ref()
+            .is_some_and(|record| self.inner.is_compatible(&record.platform_identifier()))
+    }
+
+    /// Returns opted-in saved intent for the currently selected accessory when compatible.
+    #[must_use]
+    pub fn selected_restore_candidate(&self) -> Option<MobileRgbLightingRestoreCandidate> {
+        let identifier = self
+            .lock_session()
+            .active_record
+            .as_ref()?
+            .platform_identifier();
+        self.restore_candidate(identifier)
+    }
+
+    /// Removes the currently selected accessory and emits a full cleanup receipt.
+    #[must_use]
+    pub fn forget_selected(&self) -> MobileRgbLightingStorageReceipt {
+        let mut session = self.lock_session();
+        if let Some(record) = session.active_record.take() {
+            self.inner.forget(&record.platform_identifier());
+        }
+        match self.inner.encode() {
+            Ok(bytes) => {
+                session.load_error = None;
+                MobileRgbLightingStorageReceipt {
+                    store_bytes_to_write: Some(bytes),
+                    remove_legacy_record_keys: true,
+                    remove_legacy_restore_keys: true,
+                }
+            }
+            Err(error) => {
+                session.load_error = Some(MobileRgbLightingRecordError::from(error).to_string());
+                MobileRgbLightingStorageReceipt::default()
+            }
+        }
     }
 
     /// Encodes every accessory and its profile fingerprint atomically.
@@ -120,8 +362,12 @@ impl MobileRgbLightingAccessoryStore {
         record: Arc<MobileRgbLightingAccessoryRecord>,
         fingerprint: Option<String>,
     ) {
+        let may_adopt = record.inner.vehicle_identifier().is_none();
         self.inner
             .import_legacy(Arc::clone(&record.inner), fingerprint);
+        if may_adopt {
+            self.lock_session().may_adopt_legacy = true;
+        }
     }
 
     /// Chooses the accessory saved for this vehicle. A legacy unassigned accessory is adopted once.
@@ -132,10 +378,15 @@ impl MobileRgbLightingAccessoryStore {
         &self,
         vehicle_identifier: Option<String>,
     ) -> Result<Option<Arc<MobileRgbLightingAccessoryRecord>>, MobileRgbLightingRecordError> {
-        Ok(self
+        let mut session = self.lock_session();
+        let selected = self
             .inner
             .select_vehicle(vehicle_identifier.as_deref())
-            .map_err(MobileRgbLightingRecordError::from)?
+            .map_err(MobileRgbLightingRecordError::from)?;
+        session.selected_vehicle = vehicle_identifier;
+        session.active_record.clone_from(&selected);
+        session.load_error = None;
+        Ok(selected
             .map(|record| Arc::new(MobileRgbLightingAccessoryRecord::from_application(record))))
     }
 
@@ -157,6 +408,7 @@ impl MobileRgbLightingAccessoryStore {
                 fingerprint,
             )
             .map_err(MobileRgbLightingRecordError::from)?;
+        self.lock_session().may_adopt_legacy = false;
         Ok(Arc::new(
             MobileRgbLightingAccessoryRecord::from_application(record),
         ))
@@ -197,13 +449,20 @@ impl MobileRgbLightingAccessoryStore {
 
     /// Removes only the selected accessory; other vehicles keep their settings.
     pub fn forget(&self, platform_identifier: String) {
+        let mut session = self.lock_session();
         self.inner.forget(&platform_identifier);
+        if session.active_record.as_ref().is_some_and(|record| {
+            same_identifier(&record.platform_identifier(), &platform_identifier)
+        }) {
+            session.active_record = None;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MobileRgbLightingProfileKindDto;
     const A: &str = "11111111-1111-1111-1111-111111111111";
     const B: &str = "22222222-2222-2222-2222-222222222222";
 

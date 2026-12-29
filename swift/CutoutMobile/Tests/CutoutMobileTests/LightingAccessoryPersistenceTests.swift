@@ -469,4 +469,50 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
         XCTAssertNotNil(reopened.lastPersistenceError)
     }
 
+    func testStoreIgnoresIncompleteLegacyRestoreKeysWithoutDeletingThem() throws {
+        let suiteName = "LightingAccessoryPersistenceTests-incomplete-legacy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(true, forKey: "lighting.restore.enabled")
+        defaults.set("dddddddd-dddd-dddd-dddd-dddddddddddd", forKey: "lighting.restore.platformIdentifier")
+        defaults.set(true, forKey: "lighting.restore.powerOn")
+        defaults.set(12, forKey: "lighting.restore.red")
+        defaults.set(34, forKey: "lighting.restore.green")
+        defaults.set(56, forKey: "lighting.restore.blue")
+
+        let store = LightingAccessoryPersistence(defaults: defaults)
+        XCTAssertNil(store.platformIdentifier)
+        XCTAssertNil(store.lastPersistenceError)
+        XCTAssertNil(defaults.data(forKey: "lighting.accessories.store"))
+        XCTAssertEqual(
+            defaults.string(forKey: "lighting.restore.platformIdentifier"),
+            "dddddddd-dddd-dddd-dddd-dddddddddddd"
+        )
+    }
+
+    func testCorruptEnvelopeBase64SurfacesErrorWithoutResurrectingLegacyState() throws {
+        let suiteName = "LightingAccessoryPersistenceTests-bad-base64-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.set(
+            Data(#"{"record":"not-base64!!!","capabilitiesFingerprint":"stale"}"#.utf8),
+            forKey: "lighting.accessory.record"
+        )
+        defaults.set(true, forKey: "lighting.restore.enabled")
+        defaults.set("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", forKey: "lighting.restore.platformIdentifier")
+        defaults.set(true, forKey: "lighting.restore.powerOn")
+        defaults.set(1, forKey: "lighting.restore.red")
+        defaults.set(2, forKey: "lighting.restore.green")
+        defaults.set(3, forKey: "lighting.restore.blue")
+        defaults.set(4, forKey: "lighting.restore.brightness")
+
+        let store = LightingAccessoryPersistence(defaults: defaults)
+        XCTAssertNil(store.platformIdentifier)
+        XCTAssertNotNil(store.lastPersistenceError)
+        XCTAssertNotNil(defaults.data(forKey: "lighting.accessory.record"))
+        XCTAssertNotNil(defaults.string(forKey: "lighting.restore.platformIdentifier"))
+    }
+
 }

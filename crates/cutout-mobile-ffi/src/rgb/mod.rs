@@ -5,6 +5,7 @@
 
 mod accessory;
 mod melk;
+mod storage;
 mod store;
 
 #[cfg(test)]
@@ -12,4 +13,5 @@ mod tests;
 
 pub use accessory::*;
 pub use melk::*;
+pub use storage::*;
 pub use store::*;

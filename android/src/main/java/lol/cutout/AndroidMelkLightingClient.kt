@@ -40,14 +40,16 @@ import uniffi.cutout_mobile_ffi.MobileMelkLightingTimerDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingWriteDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingWriteModeDto
 import uniffi.cutout_mobile_ffi.MobileMelkScheduleDto
-import uniffi.cutout_mobile_ffi.MobileRgbLightingAccessoryRecord
 import uniffi.cutout_mobile_ffi.MobileRgbLightingAccessoryStore
 import uniffi.cutout_mobile_ffi.MobileRgbLightingConfirmationStateDto
 import uniffi.cutout_mobile_ffi.MobileRgbLightingConnectionStateDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingIdentifierPolicy
 import uniffi.cutout_mobile_ffi.MobileRgbLightingPartialStateDto
 import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
-import uniffi.cutout_mobile_ffi.mobileMelkLightingCapabilitiesFingerprint
+import uniffi.cutout_mobile_ffi.MobileRgbLightingStorageReceipt
+import uniffi.cutout_mobile_ffi.MobileRgbLightingStorageSnapshot
 import uniffi.cutout_mobile_ffi.mobileMelkCommandStatus
+import uniffi.cutout_mobile_ffi.openRgbLightingAccessoryStore
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -82,20 +84,20 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val core = MobileMelkLightingSessionCore()
     private val preferences = context.getSharedPreferences("lighting.accessories", Context.MODE_PRIVATE)
-    private var store = MobileRgbLightingAccessoryStore.load(
-        preferences.getString("store", null)?.let { encoded ->
-            runCatching { Base64.decode(encoded, Base64.NO_WRAP) }.getOrNull()
-        }
-    ).also { loaded ->
-        loaded.loadErrorMessage()?.let { Log.w(TAG, it) }
+    private val store: MobileRgbLightingAccessoryStore = openRgbLightingAccessoryStore(
+        MobileRgbLightingStorageSnapshot(
+            storeBytes = preferences.getString("store", null)?.let { encoded ->
+                runCatching { Base64.decode(encoded, Base64.NO_WRAP) }.getOrElse { ByteArray(0) }
+            },
+            legacyRecordBytes = null,
+            legacyRestore = null,
+            identifierPolicy = MobileRgbLightingIdentifierPolicy.PLATFORM_SCOPED,
+        )
+    ).let { opened ->
+        opened.store.loadErrorMessage()?.let { Log.w(TAG, it) }
+        applyReceipt(opened.receipt)
+        opened.store
     }
-    private var record: MobileRgbLightingAccessoryRecord? = try {
-        store.selectVehicle(null)
-    } catch (error: Exception) {
-        Log.w(TAG, "Unable to load selected lighting accessory", error)
-        null
-    }
-    private var selectedVehicle: String? = null
     private val candidates = linkedMapOf<String, Pair<BluetoothDevice, MobileMelkLightingSessionCandidateDto>>()
     private var activeGatt: BluetoothGatt? = null
     private var activeId: String? = null
@@ -155,7 +157,7 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
                 return@postOnOwner
             }
             try {
-                core.start(preferredPlatformIdentifier ?: record?.platformIdentifier())
+                core.start(preferredPlatformIdentifier ?: store.activeRecord()?.platformIdentifier())
                 val adapter = manager.adapter
                 core.handle(MobileMelkLightingSessionEventDto.BluetoothState(adapter?.isEnabled == true, adapter?.state ?: BluetoothAdapter.ERROR))
                 execute(core.drainActions())
@@ -167,7 +169,7 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     /** First-pairing scans belong to the route; a paired accessory reconnects across navigation. */
     fun stopIfUnpaired() {
         postOnOwner {
-            if (record?.platformIdentifier().isNullOrBlank()) stopOnOwner()
+            if (store.activeRecord()?.platformIdentifier().isNullOrBlank()) stopOnOwner()
         }
     }
 
@@ -181,14 +183,16 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         stopScan()
         closeGatt()
         timers.values.forEach(owner::removeCallbacks); timers.clear()
-        runCatching { record?.setConnection(MobileRgbLightingConnectionStateDto.DISCONNECTED) }
-        persist()
+        store.activeRecord()?.let { active ->
+            runCatching { active.setConnection(MobileRgbLightingConnectionStateDto.DISCONNECTED) }
+            persist()
+        }
         publish()
     }
 
     fun selectVehicle(identifier: String?) {
         postOnOwner {
-            if (selectedVehicle == identifier) return@postOnOwner
+            if (store.selectedVehicle() == identifier) return@postOnOwner
             val state = core.snapshot().state
             val wasRunning = activeGatt != null || scanCallback != null || state == MobileMelkLightingSessionStateDto.Connecting ||
                 state == MobileMelkLightingSessionStateDto.Discovering || state == MobileMelkLightingSessionStateDto.Ready ||
@@ -197,12 +201,11 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
                 core.stop(); execute(core.drainActions()); closeGatt(); stopScan()
                 timers.values.forEach(owner::removeCallbacks); timers.clear()
             }
-            selectedVehicle = identifier
-            record = runCatching { store.selectVehicle(identifier) }.getOrNull()
-            persist()
+            applyReceipt(store.switchVehicle(identifier))
             restoreAttempted = false
-            if (wasRunning || record?.platformIdentifier() != null) {
-                core.start(record?.platformIdentifier())
+            val activeIdentifier = store.activeRecord()?.platformIdentifier()
+            if (wasRunning || activeIdentifier != null) {
+                core.start(activeIdentifier)
                 val adapter = manager.adapter
                 core.handle(MobileMelkLightingSessionEventDto.BluetoothState(adapter?.isEnabled == true, adapter?.state ?: BluetoothAdapter.ERROR))
                 execute(core.drainActions())
@@ -316,20 +319,20 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     }
     fun savePreset(name: String) {
         postOnOwner {
-            val selected = record ?: return@postOnOwner publish(error = "Pair an accessory before saving scenes")
+            val selected = store.activeRecord() ?: return@postOnOwner publish(error = "Pair an accessory before saving scenes")
             try { selected.addPreset(name.trim(), currentRequested()); persist(); publish() }
             catch (error: Exception) { publish(error = error.message ?: "Scene could not be saved") }
         }
     }
     fun replacePreset(name: String) {
         postOnOwner {
-            val selected = record ?: return@postOnOwner
+            val selected = store.activeRecord() ?: return@postOnOwner
             try { selected.replacePreset(name, currentRequested()); persist(); publish() }
             catch (error: Exception) { publish(error = error.message ?: "Scene could not be updated") }
         }
     }
     fun removePreset(name: String) {
-        postOnOwner { record?.removePreset(name); persist(); publish() }
+        postOnOwner { store.activeRecord()?.let { it.removePreset(name); persist(); publish() } }
     }
     fun applyPreset(preset: MobileRgbLightingPresetDto) {
         postOnOwner {
@@ -338,25 +341,27 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         }
     }
     fun setRestoreEnabled(enabled: Boolean) {
-        postOnOwner { record?.setRestoreEnabled(enabled); persist(); publish() }
+        postOnOwner { store.activeRecord()?.let { it.setRestoreEnabled(enabled); persist(); publish() } }
     }
     fun setAlias(alias: String?) {
         postOnOwner {
-            try { record?.setAlias(alias?.trim()?.takeIf { it.isNotEmpty() }); persist(); publish() }
+            val selected = store.activeRecord() ?: return@postOnOwner
+            try { selected.setAlias(alias?.trim()?.takeIf { it.isNotEmpty() }); persist(); publish() }
             catch (error: Exception) { publish(error = error.message ?: "Accessory name could not be saved") }
         }
     }
     fun setAssociatedVehicle(identifier: String?) {
         postOnOwner {
-            try { record?.setVehicleIdentifier(identifier); persist(); publish() }
+            val selected = store.activeRecord() ?: return@postOnOwner
+            try { selected.setVehicleIdentifier(identifier); persist(); publish() }
             catch (error: Exception) { publish(error = error.message ?: "Vehicle association could not be saved") }
         }
     }
     fun forgetAccessory() {
         postOnOwner {
             stopOnOwner()
-            record?.let { store.forget(it.platformIdentifier()) }
-            record = null; persist(); publish()
+            applyReceipt(store.forgetSelected())
+            publish()
         }
     }
 
@@ -367,17 +372,17 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         }
     }
 
-    private fun currentRequested() = record?.requestedState() ?: MobileMelkLightingRestoreStateDto(false, 255u, 0u, 0u, 100u, null)
+    private fun currentRequested() = store.activeRecord()?.requestedState() ?: MobileMelkLightingRestoreStateDto(false, 255u, 0u, 0u, 100u, null)
     private fun ensureRecord(identifier: String) {
-        if (record?.platformIdentifier() != identifier) {
-            record = try { store.pair(identifier, selectedVehicle, mobileMelkLightingCapabilitiesFingerprint()) }
-            catch (error: Exception) { Log.w(TAG, "Could not save verified accessory identity", error); null }
-            persist()
+        val ensured = store.ensureRecord(identifier, MobileRgbLightingIdentifierPolicy.PLATFORM_SCOPED)
+        ensured.errorMessage?.let { Log.w(TAG, "Could not save verified accessory identity: $it") }
+        val selected = store.activeRecord() ?: run {
+            applyReceipt(ensured.storage)
+            return
         }
-        val selected = record ?: return
         runCatching { selected.setConnection(MobileRgbLightingConnectionStateDto.READY) }
-        if (!restoreAttempted && selected.restoreEnabled() && store.isCompatibleWithCurrentProfile(identifier)) {
-            val candidate = runCatching { store.restoreCandidate(identifier) }.getOrNull()
+        if (!restoreAttempted && selected.restoreEnabled() && store.isSelectedCompatibleWithCurrentProfile()) {
+            val candidate = runCatching { store.selectedRestoreCandidate() }.getOrNull()
             if (candidate != null && candidate.platformIdentifier == identifier && core.applyState(candidate.requestedState)) {
                 pendingScope = "state"; pendingState = candidate.requestedState; restoreAttempted = true
                 selected.setRequestedState(candidate.requestedState); selected.setConfirmation(MobileRgbLightingConfirmationStateDto.UNKNOWN)
@@ -387,7 +392,7 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         persist()
     }
     private fun confirmPending() {
-        val selected = record ?: return
+        val selected = store.activeRecord() ?: return
         val state = pendingState ?: return
         when (pendingScope) {
             "power" -> selected.confirmPartialState(state, MobileRgbLightingPartialStateDto.POWER)
@@ -401,29 +406,44 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         pendingState = null; pendingScope = null; persist()
     }
     private fun markUnconfirmed() {
-        val selected = record
+        val selected = store.activeRecord()
         if (pendingState != null && selected != null) {
             selected.setConfirmation(MobileRgbLightingConfirmationStateDto.UNCONFIRMED)
             pendingState = null; pendingScope = null; persist()
         }
     }
     private fun saveRequested(state: MobileMelkLightingRestoreStateDto) {
-        try { record?.setRequestedState(state); record?.setConfirmation(MobileRgbLightingConfirmationStateDto.UNKNOWN); persist() }
+        val selected = store.activeRecord() ?: return
+        try { selected.setRequestedState(state); selected.setConfirmation(MobileRgbLightingConfirmationStateDto.UNKNOWN); persist() }
         catch (error: Exception) { Log.w(TAG, "Unable to persist requested light state", error) }
+    }
+    private fun applyReceipt(receipt: MobileRgbLightingStorageReceipt) {
+        receipt.storeBytesToWrite?.let { bytes ->
+            preferences.edit().putString("store", Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
+        }
     }
     private fun persist() {
         try {
-            preferences.edit().putString("store", Base64.encodeToString(store.encode(), Base64.NO_WRAP)).apply()
+            applyReceipt(
+                MobileRgbLightingStorageReceipt(
+                    storeBytesToWrite = store.encode(),
+                    removeLegacyRecordKeys = false,
+                    removeLegacyRestoreKeys = false,
+                )
+            )
         } catch (error: Exception) {
             Log.w(TAG, "Unable to persist lighting accessory store", error)
         }
     }
 
-    private fun makePresentation(error: String? = null, permissionMissing: Boolean = !hasPermissions()) = LightingPresentation(
-        core.snapshot(), candidates.values.map { it.second }.sortedByDescending { it.rssi }, record?.platformIdentifier(),
-        record?.alias(), record?.vehicleIdentifier(), record?.restoreEnabled() ?: false, record?.requestedState(), record?.confirmedState(),
-        record?.presets() ?: emptyList(), error, permissionMissing, selectedVehicle,
-    )
+    private fun makePresentation(error: String? = null, permissionMissing: Boolean = !hasPermissions()): LightingPresentation {
+        val active = store.activeRecord()
+        return LightingPresentation(
+            core.snapshot(), candidates.values.map { it.second }.sortedByDescending { it.rssi }, active?.platformIdentifier(),
+            active?.alias(), active?.vehicleIdentifier(), active?.restoreEnabled() ?: false, active?.requestedState(), active?.confirmedState(),
+            active?.presets() ?: emptyList(), error, permissionMissing, store.selectedVehicle(),
+        )
+    }
     private fun publish(error: String? = null, permissionMissing: Boolean = !hasPermissions()) {
         presentation = makePresentation(error, permissionMissing)
         val value = presentation
@@ -460,7 +480,7 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
                     MobileMelkLightingCommandStatusDto.CONFIRMED,
                     -> Unit
                 }
-                record?.setConnection(MobileRgbLightingConnectionStateDto.DISCONNECTED)
+                store.activeRecord()?.setConnection(MobileRgbLightingConnectionStateDto.DISCONNECTED)
             }
             if (event is MobileMelkLightingSessionEventDto.Notification) {
                 core.drainNotifications().forEach { bytes -> Log.d(TAG, "FFF4 notification received (${bytes.size} bytes)") }

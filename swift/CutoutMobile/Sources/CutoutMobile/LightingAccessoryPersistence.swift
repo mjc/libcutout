@@ -4,22 +4,12 @@ import OSLog
 
 public typealias LightingAccessoryRestoreCandidate = MobileRgbLightingRestoreCandidate
 
-/// Rust-backed persistence for the selected Aero-installed MELK controller.
+/// Platform storage adapter for the Rust-owned RGB lighting accessory store.
 ///
-/// The store owns the versioned record and its one-time migration boundary. UI models only
-/// coordinate transport events and render the typed values exposed here.
+/// Rust owns record decoding, legacy envelope and restore-key migration, vehicle selection,
+/// fingerprint compatibility, and corrupt-store recovery. This class only reads `UserDefaults`
+/// and executes Rust storage receipts.
 public final class LightingAccessoryPersistence {
-    private struct Envelope: Codable {
-        let record: Data
-        let capabilitiesFingerprint: String?
-    }
-
-    private enum LoadResult {
-        case missing
-        case valid(MobileRgbLightingAccessoryRecord, fingerprint: String?)
-        case invalid(String)
-    }
-
     private enum Key {
         static let store = "lighting.accessories.store"
         static let record = "lighting.accessory.record"
@@ -47,222 +37,147 @@ public final class LightingAccessoryPersistence {
 
     private let defaults: UserDefaults
     private let store: MobileRgbLightingAccessoryStore
-    private var currentVehicleIdentifier: String?
-    private var record: MobileRgbLightingAccessoryRecord?
-    private var recordCapabilitiesFingerprint: String?
-    public private(set) var lastPersistenceError: String?
+    private var lastWriteError: String?
+
+    public var lastPersistenceError: String? {
+        lastWriteError ?? store.loadErrorMessage()
+    }
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        lastPersistenceError = nil
-        if let bytes = defaults.data(forKey: Key.store) {
-            let loaded = MobileRgbLightingAccessoryStore.load(bytes: bytes)
-            store = loaded
-            lastPersistenceError = loaded.loadErrorMessage()
-            do {
-                record = try loaded.selectVehicle(vehicleIdentifier: nil)
-            } catch {
-                Self.logger.error(
-                    "Failed to select initial lighting accessory: \(String(describing: error), privacy: .public)"
-                )
-                lastPersistenceError = String(describing: error)
-                record = nil
-            }
-            recordCapabilitiesFingerprint = record.flatMap {
-                loaded.fingerprint(platformIdentifier: $0.platformIdentifier())
-            }
-            return
-        }
-        store = MobileRgbLightingAccessoryStore()
-        switch Self.loadRecord(from: defaults) {
-        case .missing:
-            record = nil
-            recordCapabilitiesFingerprint = nil
-            migrateLegacyRecord()
-        case .valid(let record, let fingerprint):
-            self.record = record
-            recordCapabilitiesFingerprint = fingerprint
-        case .invalid(let errorMessage):
-            lastPersistenceError = errorMessage
-            record = nil
-            recordCapabilitiesFingerprint = nil
-        }
-        if let record {
-            store.importLegacy(record: record, fingerprint: recordCapabilitiesFingerprint)
-            persist()
-        }
+        let opened = openRgbLightingAccessoryStore(
+            snapshot: MobileRgbLightingStorageSnapshot(
+                storeBytes: defaults.data(forKey: Key.store),
+                legacyRecordBytes: defaults.data(forKey: Key.record),
+                legacyRestore: Self.readLegacyRestore(from: defaults),
+                identifierPolicy: .uuidOnly
+            )
+        )
+        store = opened.store
+        execute(opened.receipt)
     }
 
     /// The Rust collection chooses the accessory installed on the selected vehicle.
     public func selectVehicle(_ identifier: String?) {
-        currentVehicleIdentifier = identifier
-        do {
-            record = try store.selectVehicle(vehicleIdentifier: identifier)
-            lastPersistenceError = nil
-        } catch {
-            Self.logger.error(
-                "Failed to select lighting accessory for vehicle \(identifier ?? "default", privacy: .private): \(String(describing: error), privacy: .public)"
-            )
-            lastPersistenceError = String(describing: error)
-            record = nil
-        }
-        recordCapabilitiesFingerprint = record.flatMap {
-            store.fingerprint(platformIdentifier: $0.platformIdentifier())
-        }
-        if record != nil { persist() }
+        let receipt = store.switchVehicle(vehicleIdentifier: identifier)
+        lastWriteError = nil
+        execute(receipt)
     }
 
     public var platformIdentifier: String? {
-        record?.platformIdentifier()
+        store.activeRecord()?.platformIdentifier()
     }
 
     public var alias: String? {
-        record?.alias()
+        store.activeRecord()?.alias()
     }
 
     public var vehicleIdentifier: String? {
-        record?.vehicleIdentifier()
+        store.activeRecord()?.vehicleIdentifier()
     }
 
     /// Rust checks opt-in, saved intent, accessory identity, and profile compatibility.
     public func restoreCandidate() -> LightingAccessoryRestoreCandidate? {
-        guard let record else { return nil }
-        return store.restoreCandidate(platformIdentifier: record.platformIdentifier())
+        store.selectedRestoreCandidate()
     }
 
     public var requestedState: MobileMelkLightingRestoreStateDto? {
-        record?.requestedState()
+        store.activeRecord()?.requestedState()
     }
 
     public var confirmedState: MobileMelkLightingRestoreStateDto? {
-        record?.confirmedState()
+        store.activeRecord()?.confirmedState()
     }
 
     public var confirmation: MobileRgbLightingConfirmationStateDto {
-        record?.confirmation() ?? .unknown
+        store.activeRecord()?.confirmation() ?? .unknown
     }
 
     public var lastScheduleConfirmation: MobileRgbLightingConfirmationStateDto? {
-        record?.lastScheduleConfirmation()
+        store.activeRecord()?.lastScheduleConfirmation()
     }
 
     public var restoreEnabled: Bool {
-        record?.restoreEnabled() ?? false
+        store.activeRecord()?.restoreEnabled() ?? false
     }
 
     /// The profile identity and capability set that were present when this accessory was paired.
     /// A missing fingerprint intentionally makes restore ineligible rather than guessing that an
     /// old record is still safe after a profile change.
     public var isCompatibleWithCurrentProfile: Bool {
-        guard let record else { return false }
-        return store.isCompatibleWithCurrentProfile(platformIdentifier: record.platformIdentifier())
+        store.isSelectedCompatibleWithCurrentProfile()
     }
 
     public static var currentProfileVersion: UInt16 {
         mobileMelkLightingProfileVersion()
     }
 
-    private static var currentCapabilitiesFingerprint: String {
-        mobileMelkLightingCapabilitiesFingerprint()
-    }
-
     public var presets: [MobileRgbLightingPresetDto] {
-        record?.presets() ?? []
+        store.activeRecord()?.presets() ?? []
     }
 
-    /// Creates a fresh record for a different connected identity.
+    /// Creates a fresh record for a different connected identity or backfills missing evidence.
     /// - Returns: `true` only when a new record was created.
     @discardableResult
     public func ensureRecord(platformIdentifier: String) -> Bool {
-        guard let platformIdentifier = canonicalIdentifier(platformIdentifier) else {
-            return false
-        }
-        if let existing = record?.platformIdentifier(),
-            canonicalIdentifier(existing) == platformIdentifier
-        {
-            backfillMissingCapabilitiesFingerprint()
-            return false
-        }
-        let newRecord: MobileRgbLightingAccessoryRecord
-        do {
-            newRecord = try store.pair(
-                platformIdentifier: platformIdentifier,
-                vehicleIdentifier: currentVehicleIdentifier,
-                fingerprint: Self.currentCapabilitiesFingerprint
-            )
-        } catch {
+        let receipt = store.ensureRecord(
+            platformIdentifier: platformIdentifier,
+            identifierPolicy: .uuidOnly
+        )
+        if let errorMessage = receipt.errorMessage {
             Self.logger.error(
-                "Failed to pair lighting accessory \(platformIdentifier, privacy: .private): \(String(describing: error), privacy: .public)"
+                "Failed to pair lighting accessory \(platformIdentifier, privacy: .private): \(errorMessage, privacy: .public)"
             )
-            lastPersistenceError = String(describing: error)
-            return false
+            lastWriteError = errorMessage
+        } else if receipt.storage.storeBytesToWrite != nil {
+            lastWriteError = nil
         }
-        record = newRecord
-        recordCapabilitiesFingerprint = Self.currentCapabilitiesFingerprint
-        persist()
-        return true
-    }
-
-    /// Repairs records written before capability fingerprints were introduced. A present
-    /// fingerprint is never replaced here: a stale value must fail closed until the user
-    /// explicitly re-pairs after profile evidence changes.
-    private func backfillMissingCapabilitiesFingerprint() {
-        guard record?.profile() == .melkOc21,
-            record?.profileVersion() == Self.currentProfileVersion,
-            recordCapabilitiesFingerprint == nil
-        else {
-            return
-        }
-        recordCapabilitiesFingerprint = Self.currentCapabilitiesFingerprint
-        if let record {
-            store.backfillFingerprint(
-                platformIdentifier: record.platformIdentifier(), fingerprint: Self.currentCapabilitiesFingerprint)
-        }
-        persist()
+        execute(receipt.storage)
+        return receipt.created
     }
 
     public func setConnection(_ state: MobileRgbLightingConnectionStateDto) {
-        record?.setConnection(state: state)
+        guard let record = store.activeRecord() else { return }
+        record.setConnection(state: state)
         persist()
     }
 
     public func setRestoreEnabled(_ enabled: Bool) {
-        record?.setRestoreEnabled(enabled: enabled)
+        guard let record = store.activeRecord() else { return }
+        record.setRestoreEnabled(enabled: enabled)
         persist()
     }
 
     public func setAlias(_ alias: String?) throws {
-        guard let record else { return }
+        guard let record = store.activeRecord() else { return }
         try record.setAlias(alias: alias)
         persist()
     }
 
     public func setVehicleIdentifier(_ identifier: String?) throws {
-        guard let record else { return }
+        guard let record = store.activeRecord() else { return }
         try record.setVehicleIdentifier(identifier: identifier)
         persist()
     }
 
     /// Forgets the selected accessory and removes all restore-capable state.
     public func forget() {
-        if let record { store.forget(platformIdentifier: record.platformIdentifier()) }
-        record = nil
-        recordCapabilitiesFingerprint = nil
-        persist()
-        defaults.removeObject(forKey: Key.record)
-        defaults.removeObject(forKey: Key.capabilitiesFingerprint)
-        Key.legacy.forEach(defaults.removeObject(forKey:))
+        let receipt = store.forgetSelected()
+        if receipt.storeBytesToWrite != nil {
+            lastWriteError = nil
+        }
+        execute(receipt)
     }
 
     public func updateRequestedState(_ state: MobileMelkLightingRestoreStateDto) throws {
-        guard let record else { return }
+        guard let record = store.activeRecord() else { return }
         try record.setRequestedState(state: state)
         record.setConfirmation(state: .unknown)
         persist()
     }
 
     public func confirm(_ state: MobileMelkLightingRestoreStateDto) throws {
-        guard let record else { return }
+        guard let record = store.activeRecord() else { return }
         try record.setRequestedState(state: state)
         try record.setConfirmedState(state: state)
         record.setConfirmation(state: .confirmed)
@@ -279,24 +194,27 @@ public final class LightingAccessoryPersistence {
         _ state: MobileMelkLightingRestoreStateDto,
         field: MobileRgbLightingPartialStateDto
     ) throws -> Bool {
-        guard let record else { return false }
+        guard let record = store.activeRecord() else { return false }
         let merged = try record.confirmPartialState(state: state, field: field)
         if merged { persist() }
         return merged
     }
 
     public func markUnconfirmed() {
-        record?.setConfirmation(state: .unconfirmed)
+        guard let record = store.activeRecord() else { return }
+        record.setConfirmation(state: .unconfirmed)
         persist()
     }
 
     public func markScheduleConfirmed() {
-        record?.setLastScheduleConfirmation(state: .confirmed)
+        guard let record = store.activeRecord() else { return }
+        record.setLastScheduleConfirmation(state: .confirmed)
         persist()
     }
 
     public func markScheduleUnconfirmed() {
-        record?.setLastScheduleConfirmation(state: .unconfirmed)
+        guard let record = store.activeRecord() else { return }
+        record.setLastScheduleConfirmation(state: .unconfirmed)
         persist()
     }
 
@@ -304,7 +222,7 @@ public final class LightingAccessoryPersistence {
         name: String,
         requested: MobileMelkLightingRestoreStateDto
     ) throws {
-        guard let record else { return }
+        guard let record = store.activeRecord() else { return }
         try record.addPreset(name: name, requested: requested)
         persist()
     }
@@ -312,7 +230,9 @@ public final class LightingAccessoryPersistence {
     /// Removes a named app scene and persists the updated record.
     @discardableResult
     public func removePreset(named name: String) -> Bool {
-        guard let record, record.removePreset(name: name) else { return false }
+        guard let record = store.activeRecord(), record.removePreset(name: name) else {
+            return false
+        }
         persist()
         return true
     }
@@ -323,115 +243,41 @@ public final class LightingAccessoryPersistence {
         named name: String,
         requested: MobileMelkLightingRestoreStateDto
     ) throws -> Bool {
-        guard let record else { return false }
+        guard let record = store.activeRecord() else { return false }
         let replaced = try record.replacePreset(name: name, requested: requested)
         if replaced { persist() }
         return replaced
     }
 
-    private static func loadRecord(from defaults: UserDefaults) -> LoadResult {
-        guard let data = defaults.data(forKey: Key.record) else { return .missing }
-        do {
-            let envelope = try JSONDecoder().decode(Envelope.self, from: data)
-            return decodeValidatedRecord(
-                bytes: envelope.record,
-                fingerprint: envelope.capabilitiesFingerprint,
-                source: "lighting accessory envelope record"
-            )
-        } catch {
-            // Raw records predate the atomic envelope. Never trust their separate fingerprint key.
-            logger.debug(
-                "Lighting accessory record is not an atomic envelope, trying legacy record decode: \(String(describing: error), privacy: .public)"
-            )
+    private static func readLegacyRestore(
+        from defaults: UserDefaults
+    ) -> MobileRgbLightingLegacyRestoreKeys {
+        func boolValue(_ key: String) -> Bool? {
+            defaults.object(forKey: key) == nil ? nil : defaults.bool(forKey: key)
         }
-        return decodeValidatedRecord(
-            bytes: data,
-            fingerprint: nil,
-            source: "lighting accessory record"
+        func intValue(_ key: String) -> Int64? {
+            defaults.object(forKey: key) == nil ? nil : Int64(defaults.integer(forKey: key))
+        }
+        return MobileRgbLightingLegacyRestoreKeys(
+            enabled: boolValue(Key.legacyEnabled),
+            platformIdentifier: defaults.string(forKey: Key.legacyPlatformIdentifier),
+            powerOn: boolValue(Key.legacyPowerOn),
+            red: intValue(Key.legacyRed),
+            green: intValue(Key.legacyGreen),
+            blue: intValue(Key.legacyBlue),
+            brightness: intValue(Key.legacyBrightness)
         )
     }
 
-    private static func decodeValidatedRecord(
-        bytes: Data,
-        fingerprint: String?,
-        source: String
-    ) -> LoadResult {
-        do {
-            let record = try MobileRgbLightingAccessoryRecord.decode(bytes: bytes)
-            guard canonicalIdentifier(record.platformIdentifier()) != nil else {
-                logger.error("Loaded \(source, privacy: .public) has invalid platform identifier")
-                return .invalid("Invalid lighting accessory identifier")
-            }
-            return .valid(record, fingerprint: fingerprint)
-        } catch {
-            logger.error(
-                "Failed to decode \(source, privacy: .public): \(String(describing: error), privacy: .public)"
-            )
-            return .invalid(String(describing: error))
+    private func execute(_ receipt: MobileRgbLightingStorageReceipt) {
+        if let bytes = receipt.storeBytesToWrite {
+            defaults.set(bytes, forKey: Key.store)
         }
-    }
-
-    private static func legacyByte(_ defaults: UserDefaults, key: String) -> UInt8? {
-        guard defaults.object(forKey: key) != nil else { return nil }
-        let value = defaults.integer(forKey: key)
-        guard (0...255).contains(value) else { return nil }
-        return UInt8(value)
-    }
-
-    private func migrateLegacyRecord() {
-        guard let rawIdentifier = defaults.string(forKey: Key.legacyPlatformIdentifier),
-            let identifier = canonicalIdentifier(rawIdentifier)
-        else {
-            return
+        if receipt.removeLegacyRecordKeys {
+            defaults.removeObject(forKey: Key.record)
+            defaults.removeObject(forKey: Key.capabilitiesFingerprint)
         }
-        let migrated: MobileRgbLightingAccessoryRecord
-        do {
-            migrated = try MobileRgbLightingAccessoryRecord(
-                platformIdentifier: identifier,
-                profile: .melkOc21,
-                profileVersion: Self.currentProfileVersion
-            )
-        } catch {
-            Self.logger.error(
-                "Failed to create migrated lighting accessory record: \(String(describing: error), privacy: .public)"
-            )
-            lastPersistenceError = String(describing: error)
-            return
-        }
-
-        guard defaults.object(forKey: Key.legacyPowerOn) != nil,
-            defaults.object(forKey: Key.legacyEnabled) != nil,
-            let red = Self.legacyByte(defaults, key: Key.legacyRed),
-            let green = Self.legacyByte(defaults, key: Key.legacyGreen),
-            let blue = Self.legacyByte(defaults, key: Key.legacyBlue),
-            let brightness = Self.legacyByte(defaults, key: Key.legacyBrightness),
-            brightness <= 100
-        else {
-            return
-        }
-
-        let state = MobileMelkLightingRestoreStateDto(
-            powerOn: defaults.bool(forKey: Key.legacyPowerOn),
-            red: red,
-            green: green,
-            blue: blue,
-            brightness: brightness
-        )
-        do {
-            try migrated.setRequestedState(state: state)
-        } catch {
-            Self.logger.error(
-                "Failed to migrate legacy lighting requested state: \(String(describing: error), privacy: .public)"
-            )
-            lastPersistenceError = String(describing: error)
-            return
-        }
-        // Legacy values are requests, not controller acknowledgement evidence.
-        migrated.setConfirmation(state: .unknown)
-        migrated.setRestoreEnabled(enabled: defaults.bool(forKey: Key.legacyEnabled))
-        record = migrated
-        recordCapabilitiesFingerprint = nil
-        if persist() {
+        if receipt.removeLegacyRestoreKeys {
             Key.legacy.forEach(defaults.removeObject(forKey:))
         }
     }
@@ -439,22 +285,21 @@ public final class LightingAccessoryPersistence {
     @discardableResult
     private func persist() -> Bool {
         do {
-            if let record { store.importLegacy(record: record, fingerprint: recordCapabilitiesFingerprint) }
-            defaults.set(try store.encode(), forKey: Key.store)
-            defaults.removeObject(forKey: Key.record)
-            defaults.removeObject(forKey: Key.capabilitiesFingerprint)
-            lastPersistenceError = nil
+            execute(
+                MobileRgbLightingStorageReceipt(
+                    storeBytesToWrite: try store.encode(),
+                    removeLegacyRecordKeys: true,
+                    removeLegacyRestoreKeys: false
+                )
+            )
+            lastWriteError = nil
             return true
         } catch {
             Self.logger.error(
                 "Failed to persist lighting accessory store: \(String(describing: error), privacy: .public)"
             )
-            lastPersistenceError = String(describing: error)
+            lastWriteError = String(describing: error)
             return false
         }
     }
-}
-
-private func canonicalIdentifier(_ identifier: String) -> String? {
-    UUID(uuidString: identifier)?.uuidString
 }
