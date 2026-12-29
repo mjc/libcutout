@@ -170,12 +170,6 @@ public enum CaptureEvent: Equatable, Sendable {
     }
 }
 
-struct ProtocolDetectionResponsePolicy {
-    static var timeoutAfter: MonotonicMilliseconds {
-        MonotonicMilliseconds(protocolDetectionResponseTimeoutMs())
-    }
-}
-
 struct IdentificationProbeTransportCoordinator {
     let detectionSession: DeviceDetectionSession
 
@@ -2220,10 +2214,11 @@ public final class CutoutSessionCore: NSObject {
         central?.scanForPeripherals(withServices: CoreBluetoothScanPolicy.aeroFalcon.coreBluetoothServiceUuids)
     }
 
-    private func connectionLinkDownOnBleQueue(token: ConnectionAttemptToken) {
+    @discardableResult
+    private func connectionLinkDownOnBleQueue(token: ConnectionAttemptToken) -> MobileDisconnectRoutingDto {
         let phoneAlarmActions = rustSessionState.deactivatePhoneAlarmDevice()
         publishOnMain { self.onPhoneAlarmActionsAvailable?(phoneAlarmActions) }
-        _ = rustSessionState.connectionLinkDown(token: token)
+        return rustSessionState.connectionLinkDownWithRouting(token: token)
     }
 
     public func now() -> MonotonicMilliseconds {
@@ -2694,27 +2689,30 @@ public final class CutoutSessionCore: NSObject {
         else {
             return
         }
-        let wasDetecting = connectionSnapshot.readiness == .pending
         liveOwner?.invalidate()
-        connectionLinkDownOnBleQueue(token: attempt.token)
+        let routing = connectionLinkDownOnBleQueue(token: attempt.token)
         connectionDeadlineWorkItem?.cancel()
         publishConnectionSnapshot()
-        if wasDetecting, !rustSessionState.shouldRetryIdentification() {
-            recordUnresolvedProtocolDetection(.unsupported, on: nil)
+        switch routing.action {
+        case .ignored:
+            return
+        case .enterCaptureOnly:
+            enterUnresolvedCapture(.unsupported, on: nil)
             finishCaptureAfterLinkDown()
             return
+        case .terminateAndRecover:
+            handleTransportTermination(
+                platformIdentifier: peripheral.identifier.uuidString,
+                error: error,
+                reconnect: { [weak self, weak peripheral] in
+                    guard let self, let peripheral else { return }
+                    self.prepareConnectionAttempt(to: peripheral)
+                    _ = self.deviceDetectionSession.observeAdvertisement(
+                        name: self.advertisement?.localName.map { Data($0.utf8) })
+                    self.startPreparedConnection()
+                }
+            )
         }
-        handleTransportTermination(
-            platformIdentifier: peripheral.identifier.uuidString,
-            error: error,
-            reconnect: { [weak self, weak peripheral] in
-                guard let self, let peripheral else { return }
-                self.prepareConnectionAttempt(to: peripheral)
-                _ = self.deviceDetectionSession.observeAdvertisement(
-                    name: self.advertisement?.localName.map { Data($0.utf8) })
-                self.startPreparedConnection()
-            }
-        )
     }
 
     func handleTransportTermination(
@@ -4138,7 +4136,7 @@ extension CutoutSessionCore: CBPeripheralDelegate {
             return
         }
         if isDetectingProtocol, channel == .vescNordicUartNotify, characteristic.isNotifying {
-            requestVescIdentification(on: characteristic.service?.peripheral)
+            handleProtocolProbe(.vescChannelReady, on: characteristic.service?.peripheral)
             return
         }
         liveOwner?.handleNotificationStateUpdate(
@@ -4155,51 +4153,22 @@ extension CutoutSessionCore {
             subscribedCharacteristics[channel] = characteristic
             return
         }
-        if let preferredData = mobilePreferredSubscriptionService(channel: channel.bytes),
-            let preferredUuid = BluetoothUuid(preferredData)
-        {
-            let preferredCbUuid = preferredUuid.coreBluetoothUuid
-            if characteristic.service?.uuid == preferredCbUuid {
-                subscribedCharacteristics[channel] = characteristic
-                return
-            }
-            if existing.service?.uuid == preferredCbUuid {
-                return
-            }
-        }
-        let identity = rustSessionState.deviceSessionSnapshot().identity
-        guard
-            preferredServiceUuid(
-                for: identity.map { DeviceDetectionProtocolFamily($0.protocol) },
-                route: DevicePickerConnectionRoute(vehicleKind: identity?.vehicleKind)
-            ) == characteristic.service?.uuid
+        guard let token = connectionAttempt?.token,
+            let existingService = existing.service.flatMap({ BluetoothUuid(coreBluetoothUuid: $0.uuid) }),
+            let candidateService = characteristic.service.flatMap({ BluetoothUuid(coreBluetoothUuid: $0.uuid) })
         else {
             return
         }
-        if existing.service?.uuid != characteristic.service?.uuid {
-            subscribedCharacteristics[channel] = characteristic
+        guard
+            rustSessionState.selectCharacteristicService(
+                token: token,
+                channel: channel.bytes,
+                candidateServices: [existingService.bytes, candidateService.bytes]
+            ) == 1
+        else {
+            return
         }
-    }
-
-    fileprivate func preferredServiceUuid(
-        for protocolFamily: DeviceDetectionProtocolFamily?,
-        route: DevicePickerConnectionRoute?
-    ) -> CBUUID? {
-        switch protocolFamily {
-        case .vesc:
-            return BluetoothUuid.vescNordicUartService.coreBluetoothUuid
-        case .veteranLeaperkimNosfet, .begodeGotway:
-            return BluetoothUuid.bluetooth16(0xffe0).coreBluetoothUuid
-        case .backfire, .catalog:
-            return nil
-        case nil:
-            switch route {
-            case .electricUnicycle:
-                return BluetoothUuid.bluetooth16(0xffe0).coreBluetoothUuid
-            case .onewheel, .eskate, .scooter, nil:
-                return nil
-            }
-        }
+        subscribedCharacteristics[channel] = characteristic
     }
 
     private func subscribePassiveObservationChannels(on peripheral: CBPeripheral) -> Bool {
@@ -4530,13 +4499,17 @@ extension CutoutSessionCore {
     private func handleProtocolDetectionResolution(
         _ outcome: MobileDetectionOutcomeDto,
         failure: IdentificationProbeFailure,
-        on peripheral: CBPeripheral?
+        on peripheral: CBPeripheral?,
+        allowNoToken: Bool = false
     ) -> ProtocolDetectionResolutionOutcome {
         let resolved = outcome.session
-        guard let token = resolved.connection.token,
-            rustSessionState.connectionAttemptIsCurrent(token: token),
-            peripheral == nil || connectionAttempt?.token == token
-        else { return .resolved }
+        if let token = resolved.connection.token {
+            guard rustSessionState.connectionAttemptIsCurrent(token: token),
+                peripheral == nil || connectionAttempt?.token == token
+            else { return .resolved }
+        } else if !allowNoToken {
+            return .resolved
+        }
         switch outcome.action {
         case .ignored:
             return .resolved
@@ -4598,14 +4571,49 @@ extension CutoutSessionCore {
         _ = handleProtocolDetectionResolution(outcome, failure: .unsupported, on: peripheral)
     }
 
-    private func requestVescIdentification(on peripheral: CBPeripheral?) {
-        let reported = peripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 20
-        let limit = TransportWriteLimitBytes(UInt16(clamping: max(reported, 20)))
-        identificationProbeTransport.requestVescIdentification(
-            at: clock.now(),
-            writeLimit: limit,
-            using: self
-        )
+    private func handleProtocolProbe(_ event: MobileProtocolProbeEventDto, on peripheral: CBPeripheral?) {
+        guard let token = connectionAttempt?.token ?? connectionSnapshot.token else { return }
+        let vescNotifyActive = subscribedCharacteristics[.vescNordicUartNotify]?.isNotifying == true
+        let hasDiscoverySubscriptions = !subscribedCharacteristics.isEmpty
+        let maxWriteLen = peripheral.map {
+            TransportWriteLimitBytes(UInt16(clamping: max($0.maximumWriteValueLength(for: .withoutResponse), 20))).dto
+        }
+        switch rustSessionState.nextProtocolProbeAction(
+            token: token,
+            event: event,
+            vescNotifyActive: vescNotifyActive,
+            hasDiscoverySubscriptions: hasDiscoverySubscriptions,
+            nowMs: clock.now().rawValue,
+            maxWriteLen: maxWriteLen
+        ) {
+        case .ignored:
+            break
+        case .sendVescIdentification(let requests, let recheckAfterMs):
+            let reported = peripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 20
+            let limit = TransportWriteLimitBytes(UInt16(clamping: max(reported, 20)))
+            let planner = CoreBluetoothTransportPlanner(writeLimit: limit)
+            for output in requests {
+                for operation in planner.plan(action: SessionAction(output)) {
+                    guard case .writeWithoutResponse(let channel, let bytes) = operation else { continue }
+                    _ = writeWithoutResponse(channel: channel, bytes: bytes)
+                }
+            }
+            if let peripheral {
+                scheduleProtocolDetectionExpiry(after: recheckAfterMs, on: peripheral)
+            }
+        case .wait(let recheckAfterMs):
+            if let peripheral {
+                scheduleProtocolDetectionExpiry(after: recheckAfterMs, on: peripheral)
+            }
+        case .advanceDetection(let detectionEvent):
+            let outcome = rustSessionState.advanceConnectionDetection(
+                token: token,
+                event: detectionEvent,
+                nowMs: clock.now().rawValue
+            )
+            let failure: IdentificationProbeFailure = detectionEvent == .deadline ? .timedOut : .unsupported
+            _ = handleProtocolDetectionResolution(outcome, failure: failure, on: peripheral)
+        }
     }
 
     private func beginProtocolDetection(on peripheral: CBPeripheral) {
@@ -4620,10 +4628,10 @@ extension CutoutSessionCore {
             subscribed = true
         }
         if let characteristic = subscribedCharacteristics[.vescNordicUartNotify] {
-            scheduleProtocolDetectionExpiry(on: peripheral)
             if characteristic.isNotifying {
-                requestVescIdentification(on: peripheral)
+                handleProtocolProbe(.vescChannelReady, on: peripheral)
             } else {
+                handleProtocolProbe(.windowStarted, on: peripheral)
                 identificationProbeTransport.subscribeVesc(using: self)
             }
             subscribed = true
@@ -4654,22 +4662,17 @@ extension CutoutSessionCore {
         on peripheral: CBPeripheral?
     ) {
         onBleQueue {
-            let attempt = self.connectionSnapshot
-            if let token = attempt.token, attempt.readiness == .pending {
-                let outcome = self.rustSessionState.advanceConnectionDetection(
-                    token: token, event: .probeFinished, nowMs: self.clock.now().rawValue)
-                _ = self.handleProtocolDetectionResolution(outcome, failure: failure, on: peripheral)
-                return
-            }
-            // Link loss or the deadline may already have completed detection.
-            // A second detector event would be ignored and strand the transport.
-            guard attempt.readiness == .recordOnly || attempt.token == nil else { return }
-            if self.rustSessionState.shouldRetryIdentification() {
-                self.retryIdentification(failure, on: peripheral)
-            } else {
-                if attempt.token == nil { self.rustSessionState.setDeviceConnectionIntent(intent: .recordOnly) }
-                self.enterUnresolvedCapture(failure, on: peripheral)
-            }
+            let token = self.connectionSnapshot.token
+            let outcome = self.rustSessionState.resolveUnresolvedDetection(
+                token: token,
+                nowMs: self.clock.now().rawValue
+            )
+            _ = self.handleProtocolDetectionResolution(
+                outcome,
+                failure: failure,
+                on: peripheral,
+                allowNoToken: token == nil
+            )
         }
     }
 
@@ -4721,28 +4724,19 @@ extension CutoutSessionCore {
         )
     }
 
-    private func scheduleProtocolDetectionExpiry(on peripheral: CBPeripheral) {
+    private func scheduleProtocolDetectionExpiry(after delayMs: UInt64, on peripheral: CBPeripheral) {
         protocolDetectionExpiryWorkItem?.cancel()
-        let delay = ProtocolDetectionResponsePolicy.timeoutAfter.rawValue
-        let generation = connectionSnapshot.generation
+        guard let token = connectionAttempt?.token ?? connectionSnapshot.token else {
+            protocolDetectionExpiryWorkItem = nil
+            return
+        }
         let work = DispatchWorkItem { [weak self, weak peripheral] in
-            guard let self, self.connectionSnapshot.generation == generation,
-                self.isDetectingProtocol
-            else { return }
-            if let peripheral,
-                self.subscribedCharacteristics[.vescNordicUartNotify]?.isNotifying == true,
-                self.deviceDetectionSession.resolution.protocolFamily == nil
-            {
-                self.record("protocol_detection_vesc_reprobe=true")
-                self.requestVescIdentification(on: peripheral)
-                self.scheduleProtocolDetectionExpiry(on: peripheral)
-                return
-            }
-            self.finishProtocolDetectionOrRecord(on: peripheral)
+            guard let self, self.rustSessionState.connectionAttemptIsCurrent(token: token) else { return }
+            self.handleProtocolProbe(.silenceTimeout, on: peripheral)
         }
         protocolDetectionExpiryWorkItem = work
         bleQueue.asyncAfter(
-            deadline: .now() + .milliseconds(Int(clamping: delay)),
+            deadline: .now() + .milliseconds(Int(clamping: delayMs)),
             execute: work
         )
     }

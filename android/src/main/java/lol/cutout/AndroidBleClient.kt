@@ -65,12 +65,13 @@ import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
 import uniffi.cutout_mobile_ffi.MobileGattRoleDto
 import uniffi.cutout_mobile_ffi.MobileIdentificationProbeOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileIdentificationProbeWriteModeDto
-import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobilePevcapWriteDispositionDto
 import uniffi.cutout_mobile_ffi.MobilePhoneControlException
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveSnapshotDto
 import uniffi.cutout_mobile_ffi.MobilePhoneDriveWriteDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
+import uniffi.cutout_mobile_ffi.MobileProtocolProbeActionDto
+import uniffi.cutout_mobile_ffi.MobileProtocolProbeEventDto
 import uniffi.cutout_mobile_ffi.MobileSessionOutputDto
 import uniffi.cutout_mobile_ffi.MobileSessionOutputKindDto
 import uniffi.cutout_mobile_ffi.MobileSettingIdDto
@@ -84,12 +85,9 @@ import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
 import uniffi.cutout_mobile_ffi.MobileVescDrivetrainDraft
 import uniffi.cutout_mobile_ffi.MobileVescMotorConfigurationDto
 import uniffi.cutout_mobile_ffi.MobileWriteModeDto
-import uniffi.cutout_mobile_ffi.vescIdentificationRequests
 import uniffi.cutout_mobile_ffi.mobileDiscoveryReadPermitted
 import uniffi.cutout_mobile_ffi.mobileDiscoverySubscriptionChannels
-import uniffi.cutout_mobile_ffi.mobilePreferredSubscriptionService
 import uniffi.cutout_mobile_ffi.mobileSubscriptionRequiresNotify
-import uniffi.cutout_mobile_ffi.protocolDetectionResponseTimeoutMs
 
 data class NearbyPev(val id: String, val name: String, val rssi: Int, val suggested: Boolean,
     val candidate: DiscoveryCandidate? = null, val advertisedName: String? = null,
@@ -1131,7 +1129,6 @@ class AndroidBleClient(
         private var cancelDeadline: (() -> Unit)? = null
         private var cancelProbeExpiry: (() -> Unit)? = null
         private var cancelDetectionSilence: (() -> Unit)? = null
-        private var protocolSilenceArmed = false
         private val characteristics = mutableListOf<BluetoothGattCharacteristic>()
         private val subscribed = mutableSetOf<Pair<UUID, UUID>>()
         val session = PevSession(state, token, ::now, ::effect,
@@ -1152,6 +1149,7 @@ class AndroidBleClient(
                 diagnostics.updateIdentity(token)
                 if (snapshot.connection.deadlineMs == null) {
                     cancelDeadline?.invoke(); cancelDeadline = null
+                    cancelDetectionSilence?.invoke(); cancelDetectionSilence = null
                 }
                 val motorConfiguration = if (observedMotorConfigurationRevision != snapshot.vescMotorConfigurationRevision) {
                     observedMotorConfigurationRevision = snapshot.vescMotorConfigurationRevision
@@ -1265,7 +1263,7 @@ class AndroidBleClient(
                 }
                 queue.complete("services", true)
                 session.identify()
-                armProtocolDetectionSilence()
+                handleProtocolProbe(MobileProtocolProbeEventDto.WINDOW_STARTED)
                 armBegodeProbeExpiry()
                 reschedule()
                 publish()
@@ -1276,7 +1274,9 @@ class AndroidBleClient(
                 }
                 queue.complete(key("subscribe", descriptor.characteristic), status == BluetoothGatt.GATT_SUCCESS)
                 probe()
-                if (descriptor.characteristic.uuid == VESC_NOTIFY) requestVescIdentification()
+                if (status == BluetoothGatt.GATT_SUCCESS && descriptor.characteristic.uuid == VESC_NOTIFY) {
+                    handleProtocolProbe(MobileProtocolProbeEventDto.VESC_CHANNEL_READY)
+                }
                 reschedule()
             }
             override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) = callback(gatt) {
@@ -1309,9 +1309,12 @@ class AndroidBleClient(
 
         private fun characteristic(channel: ByteArray): BluetoothGattCharacteristic? {
             val matches = characteristics.filter { it.uuid == wireUuid(channel) }
-            val preferred = mobilePreferredSubscriptionService(channel)
-            if (preferred != null) return matches.singleOrNull { it.service.uuid == wireUuid(preferred) }
-            return matches.singleOrNull()
+            val selected = state.selectCharacteristicService(
+                token = token,
+                channel = channel,
+                candidateServices = matches.map { it.service.uuid.wireBytes() },
+            )?.toInt() ?: return null
+            return matches.getOrNull(selected)
         }
 
         private fun key(kind: String, characteristic: BluetoothGattCharacteristic): String =
@@ -1416,21 +1419,34 @@ class AndroidBleClient(
             })
         }
 
-        private var vescIdentificationRequested = false
         private var hasDiscoverySubscriptions = false
 
-        private fun requestVescIdentification() {
-            if (vescIdentificationRequested || !current()) return
-            if (state.connectionAttemptSnapshot().readiness != MobileConnectionReadinessDto.PENDING) return
-            if (subscribed.none { it.second == VESC_NOTIFY }) return
-            vescIdentificationRequested = true
-            vescIdentificationRequests(
-                MobileMonotonicMillisDto(now()),
-                MobileTransportWriteLimitDto(session.writeLimit),
-            ).forEach { output ->
-                if (output.kind != MobileSessionOutputKindDto.WRITE) return@forEach
-                // The live attempt does not admit this request's query id.
-                write(output.channel, output.bytes, null)
+        private fun handleProtocolProbe(event: MobileProtocolProbeEventDto) {
+            if (!current()) return
+            val vescNotifyActive = subscribed.any { it.second == VESC_NOTIFY }
+            when (val action = state.nextProtocolProbeAction(
+                token = token,
+                event = event,
+                vescNotifyActive = vescNotifyActive,
+                hasDiscoverySubscriptions = hasDiscoverySubscriptions,
+                nowMs = now(),
+                maxWriteLen = MobileTransportWriteLimitDto(session.writeLimit),
+            )) {
+                MobileProtocolProbeActionDto.Ignored -> Unit
+                is MobileProtocolProbeActionDto.SendVescIdentification -> {
+                    action.requests.forEach { output ->
+                        if (output.kind != MobileSessionOutputKindDto.WRITE) return@forEach
+                        // The live attempt does not admit this request's query id.
+                        write(output.channel, output.bytes, null)
+                    }
+                    armProtocolDetectionSilence(action.recheckAfterMs)
+                }
+                is MobileProtocolProbeActionDto.Wait -> {
+                    armProtocolDetectionSilence(action.recheckAfterMs)
+                }
+                is MobileProtocolProbeActionDto.AdvanceDetection -> {
+                    session.advanceConnectionDetection(action.event)
+                }
             }
         }
 
@@ -1465,14 +1481,13 @@ class AndroidBleClient(
             }
         }
 
-        private fun armProtocolDetectionSilence() {
-            if (protocolSilenceArmed || !current()) return
-            if (state.connectionAttemptSnapshot().readiness != MobileConnectionReadinessDto.PENDING) return
-            if (characteristics.none { it.uuid == VESC_NOTIFY } && !hasDiscoverySubscriptions) return
-            protocolSilenceArmed = true
-            cancelDetectionSilence = timers.after(protocolDetectionResponseTimeoutMs().toLong()) {
+        private fun armProtocolDetectionSilence(delayMs: ULong) {
+            cancelDetectionSilence?.invoke()
+            cancelDetectionSilence = null
+            if (!current()) return
+            cancelDetectionSilence = timers.after(delayMs.toLong()) {
                 cancelDetectionSilence = null
-                session.advanceConnectionDetection(MobileDetectionEventDto.PROBE_FINISHED)
+                handleProtocolProbe(MobileProtocolProbeEventDto.SILENCE_TIMEOUT)
             }
         }
 
