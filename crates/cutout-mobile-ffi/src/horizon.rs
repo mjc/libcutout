@@ -1141,6 +1141,20 @@ pub fn mobile_resolve_horizon_vehicle_kind(
     .into()
 }
 
+/// Use the same classified capability for standalone diagnostics and Ride.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_ride_supports_footpad(
+    vehicle_kind: MobileVehicleKindDto,
+    is_refloat_package: bool,
+) -> bool {
+    cutout_core::ride_supports_footpad(resolve_horizon_vehicle_kind(
+        vehicle_kind.into(),
+        is_refloat_package,
+        false,
+    ))
+}
+
 /// Resolves Horizon's generation-bound layout visibility and availability projection in Rust.
 #[uniffi::export]
 #[must_use]

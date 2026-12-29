@@ -576,7 +576,27 @@ impl DeviceSession {
         match &self.engine {
             DeviceSessionEngine::Veteran(session) => session.current_snapshot(),
             DeviceSessionEngine::Begode(session) => session.current_snapshot(),
-            DeviceSessionEngine::Vesc(session) => session.current_snapshot(),
+            DeviceSessionEngine::Vesc(session) => {
+                let mut snapshot = session.current_snapshot();
+                // Filter at the shared session boundary before Ride, recording and
+                // phone alarms consume a controller's generic telemetry.
+                if !cutout_core::ride_supports_footpad(self.identity().vehicle_kind()) {
+                    snapshot.footpad = None;
+                    snapshot.footpad_contact_observed_at_ms = None;
+                    snapshot.footpad_adc1_observed_at_ms = None;
+                    snapshot.footpad_adc2_observed_at_ms = None;
+                    if matches!(
+                        snapshot.ride_stop_reason,
+                        Some(
+                            cutout_core::RideStopReasonDto::SwitchHalf
+                                | cutout_core::RideStopReasonDto::SwitchFull
+                        )
+                    ) {
+                        snapshot.ride_stop_reason = None;
+                    }
+                }
+                snapshot
+            }
             DeviceSessionEngine::Backfire(session) => session.current_snapshot(),
             DeviceSessionEngine::ReadOnly(session) => session.current_snapshot(),
         }

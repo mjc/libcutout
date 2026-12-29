@@ -824,6 +824,13 @@ pub const fn resolve_horizon_vehicle_kind(
     }
 }
 
+/// Only a single-wheel balance board has rider footpad contacts. The decoded
+/// packet fields never change the physical vehicle classification.
+#[must_use]
+pub const fn ride_supports_footpad(kind: VehicleKind) -> bool {
+    matches!(kind, VehicleKind::Onewheel)
+}
+
 /// Generation-bound inputs for resolving Horizon's layout mode and field availability.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -901,16 +908,7 @@ pub const fn resolve_horizon_ride_layout(
         HorizonRideMode::Drive => true,
         HorizonRideMode::Balance | HorizonRideMode::Unavailable => false,
     };
-    let shows_footpad = shows_headroom
-        && match resolved_vehicle_kind {
-            VehicleKind::Onewheel => true,
-            VehicleKind::ElectricUnicycle
-            | VehicleKind::Eskate
-            | VehicleKind::Scooter
-            | VehicleKind::Ebike
-            | VehicleKind::Emoto
-            | VehicleKind::Unknown => false,
-        };
+    let shows_footpad = ride_supports_footpad(resolved_vehicle_kind);
     let shows_efficiency_and_range = match mode {
         HorizonRideMode::Balance | HorizonRideMode::Drive => true,
         HorizonRideMode::Unavailable => false,
@@ -1881,7 +1879,7 @@ pub fn project_horizon_footpad_ridge_input(
         left_channel_available: false,
         right_channel_available: false,
     };
-    if input.vehicle_kind != VehicleKind::Onewheel {
+    if !ride_supports_footpad(input.vehicle_kind) {
         return empty(HorizonFootpadRidgeMode::Hidden);
     }
     let Some(pad) = input.footpad else {

@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     MobileMonotonicMillisDto, MobileTelemetrySnapshotDto, MobileValueQualityDto,
-    MobileValueSourceDto, MobileVescRideStopReasonDto, MobileVescRideWarningDto,
-    RideOperatingState, ride_activity_work::telemetry_sample_is_fresh,
+    MobileValueSourceDto, MobileVehicleKindDto, MobileVescRideStopReasonDto,
+    MobileVescRideWarningDto, RideOperatingState, ride_activity_work::telemetry_sample_is_fresh,
 };
 use cutout_core::CONNECTED_WHEEL_MOTION_FRESHNESS_MS;
 use cutout_ride_maps::TELEMETRY_FRESHNESS_MILLISECONDS;
@@ -27,12 +27,13 @@ pub struct MobileRideWarningCardDto {
 #[uniffi::export]
 #[must_use]
 pub fn mobile_ride_warning_card(
+    vehicle_kind: MobileVehicleKindDto,
     warning: MobileVescRideWarningDto,
     stop: MobileVescRideStopReasonDto,
     operating_state: RideOperatingState,
     speed_mm_per_s: Option<i32>,
 ) -> Option<MobileRideWarningCardDto> {
-    let card = diagnostic_card(warning, stop)?;
+    let card = diagnostic_card(vehicle_kind, warning, stop)?;
     show_warning(warning, stop, operating_state, speed_mm_per_s).then_some(card)
 }
 
@@ -49,11 +50,13 @@ fn show_warning(
 }
 
 fn diagnostic_card(
+    vehicle_kind: MobileVehicleKindDto,
     warning: MobileVescRideWarningDto,
     stop: MobileVescRideStopReasonDto,
 ) -> Option<MobileRideWarningCardDto> {
     use MobileVescRideStopReasonDto as S;
     use MobileVescRideWarningDto as W;
+    let supports_footpad = cutout_core::ride_supports_footpad(vehicle_kind.into());
     let title = match warning {
         W::Unknown => return None,
         W::LowVoltage => "vesc.warning.low_voltage",
@@ -69,6 +72,7 @@ fn diagnostic_card(
         W::Error | W::BmsConnection => "vesc.warning.error",
         W::None => match stop {
             S::None => return None,
+            S::SwitchHalf | S::SwitchFull if !supports_footpad => return None,
             S::SwitchHalf => "vesc.stop.switch_half",
             S::SwitchFull => "vesc.stop.switch_full",
             S::Pitch => "vesc.stop.pitch",
@@ -85,7 +89,7 @@ fn diagnostic_card(
             "vesc.warning.live_telemetry"
         }
         .to_owned(),
-        shows_footpad: matches!(warning, W::DutyPushback | W::Sensors),
+        shows_footpad: supports_footpad && matches!(warning, W::DutyPushback | W::Sensors),
     })
 }
 
@@ -112,8 +116,6 @@ pub struct MobileRideFrameDto {
     pub temperature: MobileRideTemperatureProjectionDto,
     /// Retain the diagnostic reason even when a parked switch stop is muted.
     pub diagnostic_title_key: Option<String>,
-    /// Whether the current contact bits may be shown in details, regardless of the vehicle layout.
-    pub footpad_contact_available: bool,
     /// Live VESC warning on the current protocol.
     pub warning: Option<MobileRideWarningCardDto>,
     /// The demo has a live alert of its own.
@@ -122,7 +124,11 @@ pub struct MobileRideFrameDto {
     pub warning_active: bool,
 }
 
-fn next_expiry(s: &MobileTelemetrySnapshotDto, now: u64) -> Option<u64> {
+fn next_expiry(
+    s: &MobileTelemetrySnapshotDto,
+    now: u64,
+    vehicle_kind: MobileVehicleKindDto,
+) -> Option<u64> {
     // The sample is still fresh at exactly max_age. Neither an expired timestamp
     // nor an observation from the future should re-arm the callback.
     let deadline = |at: Option<MobileMonotonicMillisDto>, age| {
@@ -140,6 +146,8 @@ fn next_expiry(s: &MobileTelemetrySnapshotDto, now: u64) -> Option<u64> {
         s.battery_level_reported_observed_at_ms,
         s.battery_level_estimated_observed_at_ms,
         s.pwm_observed_at_ms,
+    ];
+    let footpad = [
         s.footpad_contact_observed_at_ms,
         s.footpad_adc1_observed_at_ms,
         s.footpad_adc2_observed_at_ms,
@@ -151,6 +159,11 @@ fn next_expiry(s: &MobileTelemetrySnapshotDto, now: u64) -> Option<u64> {
     ];
     normal
         .into_iter()
+        .chain(
+            footpad
+                .into_iter()
+                .filter(|_| cutout_core::ride_supports_footpad(vehicle_kind.into())),
+        )
         .filter_map(|at| deadline(at, TELEMETRY_FRESHNESS_MILLISECONDS))
         .chain(
             power
@@ -171,6 +184,7 @@ pub fn mobile_ride_frame(
     snapshot: Option<MobileTelemetrySnapshotDto>,
     now_ms: u64,
     is_vesc: bool,
+    vehicle_kind: MobileVehicleKindDto,
     demo_dropout: Option<bool>,
     demo_warning_active: bool,
 ) -> MobileRideFrameDto {
@@ -190,17 +204,12 @@ pub fn mobile_ride_frame(
         let stop = v
             .vesc_stop_reason
             .unwrap_or(MobileVescRideStopReasonDto::None);
-        let card = diagnostic_card(warning, stop)?;
+        let card = diagnostic_card(vehicle_kind, warning, stop)?;
         let show = show_warning(warning, stop, v.operating_state, speed_mm_per_s);
         Some((card, show))
     });
     let diagnostic_title_key = diagnostic.as_ref().map(|(card, _)| card.title_key.clone());
     let warning = diagnostic.and_then(|(card, show)| show.then_some(card));
-    let footpad_contact_available = demo_dropout != Some(true)
-        && s.is_some_and(|v| {
-            v.footpad.and_then(|pad| pad.contact_state).is_some()
-                && fresh(v.footpad_contact_observed_at_ms)
-        });
     let demo_warning = live && demo_dropout.is_some() && demo_warning_active;
     let temperature_input = MobileRideTemperatureInputDto {
         warning: current.and_then(|v| v.vesc_warning),
@@ -222,7 +231,7 @@ pub fn mobile_ride_frame(
         stale,
         refresh_at_ms: s
             .filter(|_| demo_dropout.is_none())
-            .and_then(|v| next_expiry(v, now_ms)),
+            .and_then(|v| next_expiry(v, now_ms, vehicle_kind)),
         stale_after_ms: TELEMETRY_FRESHNESS_MILLISECONDS,
         speed_mm_per_s,
         controller_millicelsius: super::qualified_temperature(
@@ -245,7 +254,6 @@ pub fn mobile_ride_frame(
             .map(|v| v.value.value),
         temperature: mobile_project_ride_temperature(temperature_input, !live, now_ms),
         diagnostic_title_key,
-        footpad_contact_available,
         warning_active: warning.is_some() || stale || demo_warning,
         warning,
         demo_warning,

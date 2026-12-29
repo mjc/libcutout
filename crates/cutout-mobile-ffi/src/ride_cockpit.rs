@@ -1044,7 +1044,16 @@ mod tests {
         s.footpad_contact_observed_at_ms = at(3_500);
         s.power_observed_at_ms = at(4_000);
         s.voltage_observed_at_ms = at(u64::MAX);
-        let frame = |now| mobile_ride_frame(Some(s.clone()), now, true, None, false);
+        let frame = |now| {
+            mobile_ride_frame(
+                Some(s.clone()),
+                now,
+                true,
+                MobileVehicleKindDto::Onewheel,
+                None,
+                false,
+            )
+        };
         assert_eq!(frame(5_000).speed_mm_per_s, Some(0));
         assert_eq!(frame(5_001).speed_mm_per_s, None);
         for now in [5_000, 5_100, 5_200, 5_300, 5_400, 5_500, 7_000, 9_000] {
@@ -1056,6 +1065,31 @@ mod tests {
     }
 
     #[test]
+    fn skateboard_ignores_footpad_data_and_switch_stops_even_with_refloat() {
+        let mut s = empty_snapshot();
+        s.at_ms = Some(MobileMonotonicMillisDto { milliseconds: 5000 });
+        s.footpad_contact_observed_at_ms = Some(MobileMonotonicMillisDto { milliseconds: 3100 });
+        s.vesc_warning = Some(MobileVescRideWarningDto::None);
+        s.vesc_stop_reason = Some(crate::MobileVescRideStopReasonDto::SwitchFull);
+        let kind = MobileVehicleKindDto::Eskate;
+        assert!(!crate::mobile_ride_supports_footpad(kind, true));
+        let frame = mobile_ride_frame(Some(s), 5000, true, kind, None, false);
+        assert_eq!(frame.refresh_at_ms, Some(7001));
+        assert_eq!(frame.diagnostic_title_key, None);
+        assert!(!frame.warning_active);
+        let current = mobile_ride_warning_card(
+            kind,
+            MobileVescRideWarningDto::DutyPushback,
+            crate::MobileVescRideStopReasonDto::SwitchHalf,
+            RideOperatingState::Riding,
+            Some(5000),
+        )
+        .unwrap();
+        assert!(!current.shows_footpad);
+        assert_eq!(current.title_key, "vesc.warning.duty_pushback");
+    }
+
+    #[test]
     fn ride_frame_warning_admission_preserves_protocol_and_demo_boundaries() {
         use crate::MobileVescRideStopReasonDto as Stop;
         let mut s = empty_snapshot();
@@ -1063,24 +1097,56 @@ mod tests {
         s.vesc_warning = Some(MobileVescRideWarningDto::None);
         s.vesc_stop_reason = Some(Stop::SwitchHalf);
         s.operating_state = RideOperatingState::Parked;
-        let parked = mobile_ride_frame(Some(s.clone()), 101, true, None, false);
+        let parked = mobile_ride_frame(
+            Some(s.clone()),
+            101,
+            true,
+            MobileVehicleKindDto::Onewheel,
+            None,
+            false,
+        );
         assert!(!parked.warning_active && parked.warning.is_none());
         assert_eq!(
             parked.diagnostic_title_key.as_deref(),
             Some("vesc.stop.switch_half")
         );
         s.vesc_warning = Some(MobileVescRideWarningDto::Sensors);
-        let frame = mobile_ride_frame(Some(s.clone()), 101, true, None, false);
+        let frame = mobile_ride_frame(
+            Some(s.clone()),
+            101,
+            true,
+            MobileVehicleKindDto::Onewheel,
+            None,
+            false,
+        );
         let warning = frame
             .warning
             .expect("warning supersedes the retained dismount");
         assert_eq!(warning.title_key, "vesc.warning.sensors");
         assert!(warning.shows_footpad);
-        assert!(!mobile_ride_frame(Some(s.clone()), 101, false, None, false).warning_active);
-        let demo = mobile_ride_frame(Some(s), 101, true, Some(true), true);
+        assert!(
+            !mobile_ride_frame(
+                Some(s.clone()),
+                101,
+                false,
+                MobileVehicleKindDto::Onewheel,
+                None,
+                false
+            )
+            .warning_active
+        );
+        let demo = mobile_ride_frame(
+            Some(s),
+            101,
+            true,
+            MobileVehicleKindDto::Onewheel,
+            Some(true),
+            true,
+        );
         assert!(demo.stale && demo.warning_active);
         assert!(demo.warning.is_none() && !demo.demo_warning && demo.refresh_at_ms.is_none());
-        let waiting = mobile_ride_frame(None, 101, true, None, true);
+        let waiting =
+            mobile_ride_frame(None, 101, true, MobileVehicleKindDto::Onewheel, None, true);
         assert!(!waiting.live && !waiting.stale && !waiting.warning_active);
     }
 
