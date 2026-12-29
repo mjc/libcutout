@@ -177,10 +177,24 @@ impl From<CaptureAttemptSnapshot> for MobileCaptureAttemptDto {
 pub struct MobileCaptureLifecycleSnapshotDto {
     /// Most recent attempt, absent before the first request.
     pub attempt: Option<MobileCaptureAttemptDto>,
+    /// Generation that can still accept capture events or finish operations.
+    pub active_generation: Option<MobileCaptureGenerationDto>,
+    /// Whether the active writer is inside save or finalization.
+    pub is_finishing: bool,
+    /// Rust-authorized manual finish action for the current attempt.
+    pub finish_availability: MobileCaptureFinishAvailabilityDto,
     /// Whether a writer slot can be reserved.
     pub can_start: bool,
     /// Whether ordinary pairing may retire automatic evidence and connect.
     pub can_pair: bool,
+}
+
+/// Manual finish action derived from the authoritative capture stage and origin.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileCaptureFinishAvailabilityDto {
+    Unavailable,
+    Stop,
+    Retry,
 }
 
 /// One admitted asynchronous save; stale captures and stale retries are rejected.
@@ -211,8 +225,44 @@ impl CutoutSessionStateHandle {
     /// Reads admission without copying unrelated telemetry or settings.
     pub fn capture_lifecycle_snapshot(&self) -> MobileCaptureLifecycleSnapshotDto {
         let snapshot = self.lock_inner().capture_snapshot();
+        let active_generation = snapshot
+            .attempt
+            .filter(|attempt| {
+                matches!(
+                    attempt.stage,
+                    CaptureStage::Recording
+                        | CaptureStage::Saving
+                        | CaptureStage::SaveFailed
+                        | CaptureStage::Finalizing
+                )
+            })
+            .map(|attempt| MobileCaptureGenerationDto::from(attempt.generation));
+        let is_finishing = snapshot.attempt.is_some_and(|attempt| {
+            matches!(
+                attempt.stage,
+                CaptureStage::Saving | CaptureStage::Finalizing
+            )
+        });
+        let finish_availability = match snapshot.attempt {
+            Some(attempt)
+                if attempt.origin == CaptureOrigin::Manual
+                    && attempt.stage == CaptureStage::Recording =>
+            {
+                MobileCaptureFinishAvailabilityDto::Stop
+            }
+            Some(attempt)
+                if attempt.origin == CaptureOrigin::Manual
+                    && attempt.stage == CaptureStage::SaveFailed =>
+            {
+                MobileCaptureFinishAvailabilityDto::Retry
+            }
+            _ => MobileCaptureFinishAvailabilityDto::Unavailable,
+        };
         MobileCaptureLifecycleSnapshotDto {
             attempt: snapshot.attempt.map(Into::into),
+            active_generation,
+            is_finishing,
+            finish_availability,
             can_start: snapshot.can_start,
             can_pair: snapshot.can_pair,
         }
@@ -412,6 +462,37 @@ impl CutoutSessionStateHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lifecycle_snapshot_projects_active_generation_finishing_and_manual_finish_action() {
+        let handle = CutoutSessionStateHandle::new();
+        let generation = handle
+            .begin_capture(MobileCaptureOriginDto::Manual)
+            .unwrap();
+        let starting = handle.capture_lifecycle_snapshot();
+        assert_eq!(starting.active_generation, None);
+        assert_eq!(
+            starting.finish_availability,
+            MobileCaptureFinishAvailabilityDto::Unavailable
+        );
+        assert!(handle.capture_writer_started(generation));
+
+        let recording = handle.capture_lifecycle_snapshot();
+        assert_eq!(recording.active_generation, Some(generation));
+        assert!(!recording.is_finishing);
+        assert_eq!(
+            recording.finish_availability,
+            MobileCaptureFinishAvailabilityDto::Stop
+        );
+
+        handle.apply_capture_write_outcome(Some(generation), MobileCaptureWriteOutcomeDto::Failed);
+        let failed = handle.capture_lifecycle_snapshot();
+        assert_eq!(failed.active_generation, Some(generation));
+        assert_eq!(
+            failed.finish_availability,
+            MobileCaptureFinishAvailabilityDto::Retry
+        );
+    }
 
     #[test]
     fn writer_failure_does_not_invalidate_a_verified_connection() {

@@ -39,7 +39,8 @@ import uniffi.cutout_mobile_ffi.MobileCaptureBatchSession
 import uniffi.cutout_mobile_ffi.MobileCaptureDisclosureCategory
 import uniffi.cutout_mobile_ffi.MobileCaptureGenerationDto
 import uniffi.cutout_mobile_ffi.MobileCaptureHistoryBadge
-import uniffi.cutout_mobile_ffi.MobileCaptureIntegrityDto
+import uniffi.cutout_mobile_ffi.MobileCaptureFinishAvailabilityDto
+import uniffi.cutout_mobile_ffi.MobileCaptureHistoryPresentationStateDto
 import uniffi.cutout_mobile_ffi.MobileCaptureLifecycleSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileCaptureObservationSourceDto
 import uniffi.cutout_mobile_ffi.MobileCaptureObservedValueDto
@@ -65,6 +66,7 @@ import uniffi.cutout_mobile_ffi.MobileConnectionTransportStateDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
 import uniffi.cutout_mobile_ffi.captureBatchAdmission
 import uniffi.cutout_mobile_ffi.captureHistorySendBadge
+import uniffi.cutout_mobile_ffi.captureHistoryPresentationState
 import uniffi.cutout_mobile_ffi.captureResearchCatalogs
 import uniffi.cutout_mobile_ffi.captureSubmissionErrorMessage
 import uniffi.cutout_mobile_ffi.captureSubmissionFailureMessage
@@ -585,8 +587,7 @@ class DiagnosticCapturePanel(
         body.addView(ui.space(12))
         body.addView(HorizonScreenChrome.buildInfoBox(context, "Stop when you’ve captured the behavior. You can review the file before attaching it."))
         body.addView(ui.space(16))
-        val isSaving = reportCaptureStopping ||
-            captureState.lifecycle.attempt?.stage in setOf(MobileCaptureStageDto.SAVING, MobileCaptureStageDto.FINALIZING)
+        val isSaving = reportCaptureStopping || captureState.lifecycle.isFinishing
         body.addView(
             HorizonScreenChrome.buildPrimaryButton(
                 context,
@@ -777,7 +778,7 @@ class DiagnosticCapturePanel(
 
         val lifecycle = captureState.lifecycle
         val attempt = lifecycle.attempt
-        val hasActiveAttempt = attempt != null && attempt.stage !in setOf(MobileCaptureStageDto.SAVED, MobileCaptureStageDto.FAILED)
+        val hasActiveAttempt = lifecycle.activeGeneration != null
         if (hasActiveAttempt && attempt != null) {
             val activeSheet = HorizonScreenChrome.buildCard(
                 context,
@@ -889,11 +890,9 @@ class DiagnosticCapturePanel(
                     )
                 }
             }
-            if (attempt.origin == MobileCaptureOriginDto.MANUAL &&
-                attempt.stage in setOf(MobileCaptureStageDto.RECORDING, MobileCaptureStageDto.SAVE_FAILED)
-            ) {
+            if (lifecycle.finishAvailability != MobileCaptureFinishAvailabilityDto.UNAVAILABLE) {
                 body.addView(ui.space(12))
-                val actionLabel = if (attempt.stage == MobileCaptureStageDto.SAVE_FAILED) {
+                val actionLabel = if (lifecycle.finishAvailability == MobileCaptureFinishAvailabilityDto.RETRY) {
                     R.string.capture_retry_save
                 } else {
                     R.string.capture_stop
@@ -1523,7 +1522,8 @@ class DiagnosticCapturePanel(
                             color = HorizonChromeColors.MUTED_INK,
                         ).apply { setPadding(0, ui.dp(3), 0, 0) },
                     )
-                    if (entry.interrupted) {
+                    val historyState = captureHistoryPresentationState(entry.interrupted, entry.integrity)
+                    if (historyState == MobileCaptureHistoryPresentationStateDto.INTERRUPTED) {
                         addView(
                             ui.text(context.getString(R.string.capture_interrupted), 13f, true, HorizonTokens.AMBER).apply {
                                 setPadding(0, ui.dp(3), 0, 0)
@@ -1532,10 +1532,11 @@ class DiagnosticCapturePanel(
                     } else {
                         addView(
                             ui.text(
-                                when (entry.integrity) {
-                                    MobileCaptureIntegrityDto.Complete -> context.getString(R.string.capture_complete)
-                                    is MobileCaptureIntegrityDto.Incomplete -> context.getString(R.string.capture_incomplete)
-                                    MobileCaptureIntegrityDto.Unknown -> context.getString(R.string.capture_integrity_unknown)
+                                when (historyState) {
+                                    MobileCaptureHistoryPresentationStateDto.COMPLETE -> context.getString(R.string.capture_complete)
+                                    MobileCaptureHistoryPresentationStateDto.INCOMPLETE -> context.getString(R.string.capture_incomplete)
+                                    MobileCaptureHistoryPresentationStateDto.INTEGRITY_UNKNOWN -> context.getString(R.string.capture_integrity_unknown)
+                                    MobileCaptureHistoryPresentationStateDto.INTERRUPTED -> error("Interrupted state handled above")
                                 },
                                 13f,
                                 color = HorizonChromeColors.MUTED_INK,

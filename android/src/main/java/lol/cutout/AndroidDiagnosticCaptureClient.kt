@@ -18,6 +18,7 @@ import uniffi.cutout_mobile_ffi.MobileCaptureCompletionDecisionDto
 import uniffi.cutout_mobile_ffi.MobileCaptureCompletionDto
 import uniffi.cutout_mobile_ffi.MobileCaptureFlushOutcomeDto
 import uniffi.cutout_mobile_ffi.MobileCaptureGenerationDto
+import uniffi.cutout_mobile_ffi.MobileCaptureFinishAvailabilityDto
 import uniffi.cutout_mobile_ffi.MobileCaptureHistoryPublicationDto
 import uniffi.cutout_mobile_ffi.MobileCaptureLifecycleSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileCaptureNotificationEvidenceDto
@@ -50,7 +51,9 @@ import uniffi.cutout_mobile_ffi.prepareCaptureWriter
 
 data class DiagnosticCapturePresentation(
     val ready: Boolean = false,
-    val lifecycle: MobileCaptureLifecycleSnapshotDto = MobileCaptureLifecycleSnapshotDto(null, true, true),
+    val lifecycle: MobileCaptureLifecycleSnapshotDto = MobileCaptureLifecycleSnapshotDto(
+        null, null, false, MobileCaptureFinishAvailabilityDto.UNAVAILABLE, true, true,
+    ),
     val writerStatus: MobileCaptureWriterStatusDto? = null,
     val notificationCount: ULong = 0UL,
     val fileName: String? = null,
@@ -406,7 +409,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
     fun activeCameraCaptureIdentity(): CameraCaptureIdentity? {
         val snapshot = presentation
         val attempt = snapshot.lifecycle.attempt ?: return null
-        if (attempt.stage != MobileCaptureStageDto.RECORDING) return null
+        if (snapshot.lifecycle.activeGeneration != attempt.generation) return null
         val name = snapshot.fileName?.takeIf(String::isNotBlank) ?: return null
         return CameraCaptureIdentity(attempt.generation, name)
     }

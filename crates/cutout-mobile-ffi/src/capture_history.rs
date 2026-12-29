@@ -257,6 +257,71 @@ pub struct MobileLiveCaptureHistoryEntryDto {
     pub submission: MobileCaptureHistorySubmissionDto,
 }
 
+/// Shared history-row state so native clients do not reinterpret interruption and integrity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileCaptureHistoryPresentationStateDto {
+    Interrupted,
+    Complete,
+    Incomplete,
+    IntegrityUnknown,
+}
+
+/// Chooses the history state from durable Rust evidence.
+#[must_use]
+#[uniffi::export]
+pub fn capture_history_presentation_state(
+    interrupted: bool,
+    integrity: crate::MobileCaptureIntegrityDto,
+) -> MobileCaptureHistoryPresentationStateDto {
+    if interrupted {
+        return MobileCaptureHistoryPresentationStateDto::Interrupted;
+    }
+    match integrity {
+        crate::MobileCaptureIntegrityDto::Complete => {
+            MobileCaptureHistoryPresentationStateDto::Complete
+        }
+        crate::MobileCaptureIntegrityDto::Incomplete { .. } => {
+            MobileCaptureHistoryPresentationStateDto::Incomplete
+        }
+        crate::MobileCaptureIntegrityDto::Unknown => {
+            MobileCaptureHistoryPresentationStateDto::IntegrityUnknown
+        }
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::{
+        MobileCaptureHistoryPresentationStateDto as State, capture_history_presentation_state,
+    };
+    use crate::MobileCaptureIntegrityDto;
+
+    #[test]
+    fn history_presentation_prioritizes_interruption_then_integrity() {
+        assert_eq!(
+            capture_history_presentation_state(true, MobileCaptureIntegrityDto::Complete),
+            State::Interrupted
+        );
+        assert_eq!(
+            capture_history_presentation_state(false, MobileCaptureIntegrityDto::Complete),
+            State::Complete
+        );
+        assert_eq!(
+            capture_history_presentation_state(
+                false,
+                MobileCaptureIntegrityDto::Incomplete {
+                    dropped_messages: 2
+                }
+            ),
+            State::Incomplete
+        );
+        assert_eq!(
+            capture_history_presentation_state(false, MobileCaptureIntegrityDto::Unknown),
+            State::IntegrityUnknown
+        );
+    }
+}
+
 /// One bounded page of inactive database captures.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileLiveCaptureHistoryPageDto {
