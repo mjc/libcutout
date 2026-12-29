@@ -377,13 +377,13 @@ class AndroidDiagnosticCaptureClient internal constructor(
 
     internal fun hasWriter(token: MobileConnectionAttemptTokenDto): Boolean = writer?.connectionToken == token
 
-    /** Immutable camera capture provenance for consumers on other owners. */
+    /** History can defer the saved UI until its list arrives. Only Rust can admit camera media. */
     fun activeCameraCaptureIdentity(): CameraCaptureIdentity? {
         val snapshot = presentation
-        val attempt = snapshot.lifecycle.attempt ?: return null
-        if (snapshot.lifecycle.activeGeneration != attempt.generation) return null
         val name = snapshot.fileName?.takeIf(String::isNotBlank) ?: return null
-        return CameraCaptureIdentity(attempt.generation, name)
+        val generation = state().captureLifecycleSnapshot().activeGeneration ?: return null
+        if (snapshot.lifecycle.attempt?.generation != generation) return null
+        return CameraCaptureIdentity(generation, name)
     }
 
     internal fun recordFingerprint(token: MobileConnectionAttemptTokenDto, fingerprint: MobileGattFingerprintDto) {
