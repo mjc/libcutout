@@ -26,14 +26,11 @@ Run all commands from the repository root through Devenv:
 | --- | --- |
 | `devenv tasks run project:quality-gate` | Full non-device gate: Clippy (`-D warnings`), nextest, doctests, dependency policy, `treefmt --ci`, and on Darwin `test:swift-package` + `build:ios-ui-tests`. |
 | `devenv tasks run build:swift-ffi-package` | Build ARM64 iOS, iOS Simulator, and macOS release static libs, run `cutout-uniffi-bindgen`, create the XCFramework, and atomically update `target/swift-ffi/Package.swift`. |
-| `devenv tasks run check:xcode-ios` | Verify the active Xcode `DEVELOPER_DIR`, cleared `SDKROOT`, `xcodebuild`, `devicectl`, and iOS SDK. |
+| `devenv tasks run check:xcode-ios` | Verify Darwin host, Swift typecheck, and iOS SDK path. |
 | `devenv tasks run test:swift-package` | Run SwiftPM tests in `swift/CutoutMobile` (depends on `build:swift-ffi-package`). |
 | `devenv tasks run build:ios-app` | Build `CutoutApp` for `generic/platform=iOS Simulator` (`arm64`). |
 | `devenv tasks run build:ios-ui-tests` | Build the iOS UI test graph (`build-for-testing`). |
-| `devenv tasks run test:ios-phone-control` | Run `PhoneDriveTests` on the configured iOS Simulator. |
-| `devenv tasks run test:ios-music-monitor` | Run `MusicFeatureModelTests` on the configured iOS Simulator. |
-| `devenv tasks run test:ios-locked-ride` | Run location, main-thread SQL, and ride-marker unit tests on the iOS Simulator. |
-| `devenv tasks run test:ios-capture-staging` | Run `CaptureStagingFilesystemTests` on the iOS Simulator. |
+| `devenv tasks run test:ios-unit` | Run the entire `CutoutAppIOSUnitTests` scheme on the configured iOS Simulator. |
 | `devenv tasks run run:ios-app-on-mac` | Build and open `CutoutApp` as Designed for iPhone on Apple Silicon Mac. |
 | `devenv tasks run deploy:ios-device` | Build, sign, and install `CutoutApp` on a connected physical iPhone (without launching). |
 | `devenv tasks run export:ios-ad-hoc-ipa` | Archive and export a `release-testing` IPA to `target/xcode-ad-hoc/export/`. |
@@ -41,9 +38,9 @@ Run all commands from the repository root through Devenv:
 | `devenv tasks run test:kotlin-bindings-smoke` | Run Gradle `:testDebugUnitTest --tests lol.cutout.local.LocalMobileFfiSmokeTest`. |
 | `devenv tasks run test:android-ui` | Run Robolectric UI and replay unit tests (`:testDebugUnitTest`). |
 | `devenv tasks run build:android-tests` | Build debug APK and instrumentation test APK (`assembleDebug assembleDebugAndroidTest`). |
-| `devenv tasks run test:android-device` | Build, install, and run instrumentation tests on a physical ARM64 Android 33+ device. |
-| `devenv tasks run run:android-app` | Build, install, and launch `lol.cutout/.MainActivity` on a physical ARM64 Android 33+ device. |
-| `devenv tasks run build:android-release` | Build signed release APK (`-Pcutout.android.release=true :assembleRelease`) and verify its signing certificate SHA-256 via `apksigner`. |
+| `devenv tasks run test:android-device` | Run Gradle `:connectedDebugAndroidTest` on the attached Android device (select with `ANDROID_SERIAL`). |
+| `devenv tasks run run:android-app` | Run Gradle `:installDebug` and launch `lol.cutout/.MainActivity` on the attached Android device. |
+| `devenv tasks run build:android-release` | Build signed release APK (`-Pcutout.android.release=true :assembleRelease`) and verify its signing certificate SHA-256 via `apksigner` when configured. |
 | `devenv tasks run deploy:android-alpha` | Upload `target/android-tests/build/outputs/apk/release/cutout-release.apk` via `rsync` and verify HTTP 200 with `curl -fsSI`. |
 
 All Swift and Xcode tasks declare `after = [ "build:swift-ffi-package" ]`, so FFI preparation runs once before dependent tasks execute. Run `devenv tasks run build:swift-ffi-package` directly only when preparing SourceKit or opening `swift/CutoutMobile/CutoutApp.xcodeproj`.
@@ -62,8 +59,8 @@ SecretSpec scopes live in `secretspec.toml` (`--profile development`, keyring pr
   - `CUTOUT_ANDROID_RELEASE_KEYSTORE` (default `~/.config/secrets/android-release.keystore`).
   - `CUTOUT_ANDROID_RELEASE_KEY_ALIAS` (default `cutout-release`; Gradle also accepts `CUTOUT_ANDROID_RELEASE_KEYSTORE_ALIAS`).
   - `CUTOUT_ANDROID_RELEASE_PASSWORD_FILE` (default `~/.config/secrets/android-release.password`; Gradle also accepts `CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD_FILE` or `CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD`).
-  - Optional overrides: `CUTOUT_ANDROID_ABI` (`arm64-v8a`), `CUTOUT_ANDROID_RELEASE_KEYSTORE_SHA256`, `CUTOUT_ANDROID_DOWNLOAD_HOST` (`tina`), `CUTOUT_ANDROID_DOWNLOAD_PATH` (`/var/lib/cutout-downloads/cutout-alpha.apk`), `CUTOUT_ANDROID_DOWNLOAD_URL` (`https://cutout.lol/downloads/cutout-alpha.apk`).
-- **Physical Android selection**: `CUTOUT_ANDROID_DEVICE` (explicit ADB selector when multiple devices are attached) and `CUTOUT_ANDROID_SERIAL` (expected `ro.serialno`).
+  - Optional overrides: `CUTOUT_ANDROID_RELEASE_KEYSTORE_SHA256`, `CUTOUT_ANDROID_DOWNLOAD_HOST` (`tina`), `CUTOUT_ANDROID_DOWNLOAD_PATH` (`/var/lib/cutout-downloads/cutout-alpha.apk`), `CUTOUT_ANDROID_DOWNLOAD_URL` (`https://cutout.lol/downloads/cutout-alpha.apk`).
+- **Physical Android selection**: set `ANDROID_SERIAL` when multiple devices are attached (handled natively by Gradle `:connectedDebugAndroidTest` and `:installDebug`).
 
 Store SecretSpec values with:
 

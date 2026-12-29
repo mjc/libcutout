@@ -1,296 +1,121 @@
 import com.android.build.api.dsl.ApplicationExtension
+import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.nio.file.Files
 import java.util.TreeMap
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
-import org.gradle.api.file.ConfigurableFileCollection
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.provider.ListProperty
-import org.gradle.api.provider.Property
-import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFiles
-import org.gradle.api.tasks.Internal
-import org.gradle.api.tasks.OutputDirectory
-import org.gradle.api.tasks.Sync
-import org.gradle.api.tasks.TaskAction
+import org.gradle.api.file.*
+import org.gradle.api.provider.*
+import org.gradle.api.tasks.*
 import org.gradle.process.ExecOperations
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 abstract class GenerateSharedLabelsTask : DefaultTask() {
-    @get:InputFiles
-    abstract val catalogs: ConfigurableFileCollection
-
-    @get:Input
-    abstract val prefixes: ListProperty<String>
-
-    @get:OutputDirectory
-    abstract val outputDir: DirectoryProperty
+    @get:InputFiles abstract val catalogs: ConfigurableFileCollection
+    @get:Input abstract val prefixes: ListProperty<String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
     @TaskAction
     fun generate() {
-        val allowedPrefixes = prefixes.get()
+        val allowed = prefixes.get()
         val labels = TreeMap<String, TreeMap<String, String>>()
         val slurper = JsonSlurper()
         for (catalog in catalogs.files) {
-            @Suppress("UNCHECKED_CAST")
-            val root = slurper.parse(catalog, "UTF-8") as Map<String, Any?>
-            @Suppress("UNCHECKED_CAST")
-            val strings = root["strings"] as Map<String, Any?>
-            for ((key, entryValue) in strings) {
-                if (allowedPrefixes.none { key.startsWith(it) }) continue
-                @Suppress("UNCHECKED_CAST")
-                val entry = entryValue as? Map<String, Any?> ?: continue
-                @Suppress("UNCHECKED_CAST")
-                val localizations = entry["localizations"] as? Map<String, Any?> ?: continue
-                for ((lang, locValue) in localizations) {
-                    @Suppress("UNCHECKED_CAST")
-                    val loc = locValue as? Map<String, Any?> ?: continue
-                    @Suppress("UNCHECKED_CAST")
-                    val stringUnit = loc["stringUnit"] as? Map<String, Any?> ?: continue
-                    val text = stringUnit["value"] as? String ?: continue
-                    labels.getOrPut(lang) { TreeMap() }[key] = text
+            val strings = (slurper.parse(catalog, "UTF-8") as Map<*, *>)["strings"] as Map<*, *>
+            for ((key, entry) in strings) {
+                if (key !is String || allowed.none { key.startsWith(it) }) continue
+                val locs = (entry as? Map<*, *>)?.get("localizations") as? Map<*, *> ?: continue
+                for ((lang, loc) in locs) {
+                    val text = ((loc as? Map<*, *>)?.get("stringUnit") as? Map<*, *>)?.get("value") as? String ?: continue
+                    if (lang is String) labels.getOrPut(lang) { TreeMap() }[key] = text
                 }
             }
         }
-        val rendered = buildString {
-            append('{')
-            labels.entries.forEachIndexed { langIndex, (lang, entries) ->
-                if (langIndex > 0) append(", ")
-                append(quoteJson(lang)).append(": {")
-                entries.entries.forEachIndexed { keyIndex, (key, value) ->
-                    if (keyIndex > 0) append(", ")
-                    append(quoteJson(key)).append(": ").append(quoteJson(value))
-                }
-                append('}')
-            }
-            append('}')
-        }
-        val outFile = outputDir.get().asFile.resolve("raw/shared_labels.json")
-        outFile.parentFile.mkdirs()
-        if (!outFile.isFile || outFile.readText(Charsets.UTF_8) != rendered) {
-            outFile.writeText(rendered, Charsets.UTF_8)
-        }
-    }
-
-    private fun quoteJson(value: String): String = buildString(value.length + 2) {
-        append('"')
-        for (ch in value) {
-            when (ch) {
-                '\\' -> append("\\\\")
-                '"' -> append("\\\"")
-                '\b' -> append("\\b")
-                '\u000c' -> append("\\f")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> if (ch.code < 0x20) {
-                    append("\\u%04x".format(ch.code))
-                } else {
-                    append(ch)
-                }
-            }
-        }
-        append('"')
+        val rendered = JsonOutput.toJson(labels)
+        val outFile = outputDir.get().asFile.resolve("raw/shared_labels.json").apply { parentFile.mkdirs() }
+        if (!outFile.isFile || outFile.readText(Charsets.UTF_8) != rendered) outFile.writeText(rendered, Charsets.UTF_8)
     }
 }
 
-abstract class PrepareHostRustFfiTask : DefaultTask() {
-    @get:Inject
-    abstract val execOperations: ExecOperations
+abstract class PrepareRustFfiTask : DefaultTask() {
+    @get:Inject abstract val execOperations: ExecOperations
+    @get:Internal abstract val repoDir: DirectoryProperty
+    @get:Internal abstract val outDir: DirectoryProperty
+    @get:Input abstract val cargoJobs: Property<String>
+    @get:Input abstract val androidCi: Property<Boolean>
+    @get:Input abstract val forAndroid: Property<Boolean>
+    @get:Input abstract val releaseBuild: Property<Boolean>
 
-    @get:Internal
-    abstract val repositoryDir: DirectoryProperty
-
-    @get:Internal
-    abstract val hostLibrary: RegularFileProperty
-
-    @get:Internal
-    abstract val bindingsDir: DirectoryProperty
-
-    @get:Internal
-    abstract val stampFile: RegularFileProperty
-
-    @get:Input
-    abstract val cargoJobs: Property<String>
-
-    @get:Input
-    abstract val androidCi: Property<Boolean>
-
-    @TaskAction
-    fun run() {
-        val repo = repositoryDir.get().asFile
-        val lib = hostLibrary.get().asFile
-        val outDir = bindingsDir.get().asFile
-        val stamp = stampFile.get().asFile
-        val generatedKt = outDir.resolve("uniffi/cutout_mobile_ffi/cutout_mobile_ffi.kt")
-
-        execOperations.exec {
-            workingDir = repo
-            commandLine("cargo", "build", "--locked", "-p", "cutout-mobile-ffi", "--lib")
-            environment("CARGO_BUILD_JOBS", cargoJobs.get())
-            if (androidCi.get()) {
-                environment("CARGO_INCREMENTAL", "0")
-            }
-        }
-
-        check(lib.isFile) { "Expected host Rust library at ${lib.path}" }
-        val currentStamp = "${lib.length()}:${lib.lastModified()}"
-        if (generatedKt.isFile && stamp.isFile && stamp.readText(Charsets.UTF_8) == currentStamp) {
-            return
-        }
-
-        execOperations.exec {
-            workingDir = repo
-            commandLine(
-                "cargo", "run", "--locked", "-p", "cutout-uniffi-bindgen", "--",
-                "generate", "--library", lib.absolutePath, "--language", "kotlin",
-                "--no-format", "--out-dir", outDir.absolutePath,
-            )
-            environment("CARGO_BUILD_JOBS", cargoJobs.get())
-            if (androidCi.get()) {
-                environment("CARGO_INCREMENTAL", "0")
-            }
-        }
-        stamp.parentFile.mkdirs()
-        stamp.writeText(currentStamp, Charsets.UTF_8)
+    private fun cargo(vararg args: String) = execOperations.exec {
+        workingDir = repoDir.get().asFile
+        commandLine("cargo", *args)
+        environment("CARGO_BUILD_JOBS", cargoJobs.get())
+        if (androidCi.get()) environment("CARGO_INCREMENTAL", "0")
     }
-}
-
-abstract class PrepareAndroidRustFfiTask : DefaultTask() {
-    @get:Inject
-    abstract val execOperations: ExecOperations
-
-    @get:Internal
-    abstract val repositoryDir: DirectoryProperty
-
-    @get:Internal
-    abstract val jniLibsDir: DirectoryProperty
-
-    @get:Input
-    abstract val abi: Property<String>
-
-    @get:Input
-    abstract val rustTarget: Property<String>
-
-    @get:Input
-    abstract val releaseBuild: Property<Boolean>
-
-    @get:Input
-    abstract val cargoJobs: Property<String>
-
-    @get:Input
-    abstract val androidCi: Property<Boolean>
 
     @TaskAction
     fun run() {
-        val repo = repositoryDir.get().asFile
-        val target = rustTarget.get()
+        val repo = repoDir.get().asFile
+        val isAndroid = forAndroid.get()
         val isRelease = releaseBuild.get()
-        val profile = if (isRelease) "release" else "debug"
-        val args = buildList {
-            addAll(listOf("cargo", "build", "--locked", "-p", "cutout-mobile-ffi", "--lib", "--target", target))
+        val buildArgs = buildList {
+            addAll(listOf("build", "--locked", "-p", "cutout-mobile-ffi", "--lib"))
+            if (isAndroid) addAll(listOf("--target", "aarch64-linux-android"))
             if (isRelease) add("--release")
         }
-        execOperations.exec {
-            workingDir = repo
-            commandLine(args)
-            environment("CARGO_BUILD_JOBS", cargoJobs.get())
-            if (androidCi.get()) {
-                environment("CARGO_INCREMENTAL", "0")
+        cargo(*buildArgs.toTypedArray())
+        if (isAndroid) {
+            val lib = repo.resolve("target/aarch64-linux-android/${if (isRelease) "release" else "debug"}/libcutout_mobile_ffi.so")
+            check(lib.isFile) { "Expected Android Rust library at ${lib.path}" }
+            val linkPath = outDir.get().asFile.resolve("arm64-v8a/libcutout_mobile_ffi.so").apply { parentFile.mkdirs() }.toPath()
+            val libPath = lib.toPath().toRealPath()
+            if (!Files.isSymbolicLink(linkPath) || runCatching { linkPath.toRealPath() != libPath }.getOrDefault(true)) {
+                Files.deleteIfExists(linkPath)
+                Files.createSymbolicLink(linkPath, libPath)
             }
+            return
         }
-        val lib = repo.resolve("target/$target/$profile/libcutout_mobile_ffi.so")
-        check(lib.isFile) { "Expected Android Rust library at ${lib.path}" }
-        val link = jniLibsDir.get().asFile.resolve("${abi.get()}/libcutout_mobile_ffi.so")
-        link.parentFile.mkdirs()
-        val linkPath = link.toPath()
-        val libPath = lib.toPath().toRealPath()
-        val alreadyLinked = Files.isSymbolicLink(linkPath) &&
-            runCatching { linkPath.toRealPath() == libPath }.getOrDefault(false)
-        if (!alreadyLinked) {
-            Files.deleteIfExists(linkPath)
-            Files.createSymbolicLink(linkPath, libPath)
-        }
+        val ext = if (System.getProperty("os.name").lowercase().contains("mac")) "dylib" else "so"
+        val lib = repo.resolve("target/debug/libcutout_mobile_ffi.$ext")
+        check(lib.isFile) { "Expected host Rust library at ${lib.path}" }
+        val bindings = outDir.get().asFile
+        val stampFile = bindings.parentFile.resolve(".host-library-stamp")
+        val stamp = "${lib.length()}:${lib.lastModified()}"
+        if (bindings.resolve("uniffi/cutout_mobile_ffi/cutout_mobile_ffi.kt").isFile && stampFile.isFile && stampFile.readText(Charsets.UTF_8) == stamp) return
+        cargo("run", "--locked", "-p", "cutout-uniffi-bindgen", "--", "generate", "--library", lib.absolutePath, "--language", "kotlin", "--no-format", "--out-dir", bindings.absolutePath)
+        stampFile.parentFile.mkdirs()
+        stampFile.writeText(stamp, Charsets.UTF_8)
     }
 }
 
 buildscript {
-    repositories {
-        mavenCentral()
-    }
-    dependencies {
-        // AGP owns Kotlin application; this selects its compiler implementation.
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
-    }
+    repositories { mavenCentral() }
+    // AGP owns Kotlin application; this selects its compiler implementation.
+    dependencies { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0") }
 }
+plugins { id("com.android.application") version "9.5.3" }
 
-plugins {
-    id("com.android.application") version "9.5.3"
-}
-
-val nativeAbi = providers.gradleProperty("cutout.android.abi").orElse("arm64-v8a").get()
-val androidRustTarget = when (nativeAbi) {
-    "arm64-v8a" -> "aarch64-linux-android"
-    "x86_64" -> "x86_64-linux-android"
-    else -> throw IllegalArgumentException("Unsupported Cutout JNI ABI: $nativeAbi")
-}
-val isAndroidCi = providers.environmentVariable("CUTOUT_ANDROID_CI").orNull == "1"
-val defaultCargoJobs = if (isAndroidCi) "3" else "1"
-val isMacHost = System.getProperty("os.name").lowercase().contains("mac")
-val useAndroidRelease = providers.gradleProperty("cutout.android.release")
-    .map { it.equals("true", ignoreCase = true) }
-    .orElse(false)
-
+fun env(name: String) = providers.environmentVariable(name).orNull?.trim()?.takeIf(String::isNotEmpty)
 val repository = rootDir.parentFile
 val hostLibraryDir = repository.resolve("target/debug")
-val hostLibraryFile = hostLibraryDir.resolve(
-    if (isMacHost) "libcutout_mobile_ffi.dylib" else "libcutout_mobile_ffi.so",
-)
 val kotlinBindingsDir = repository.resolve("target/uniffi-smoke/kotlin")
-val bindingsStampFile = repository.resolve("target/uniffi-smoke/.host-library-stamp")
 val sharedLabelsDir = repository.resolve("target/android-tests/resources")
 val androidJniLibsDir = repository.resolve("target/android-tests/jniLibs")
-val replayFixtureSource = repository.resolve("crates/cutout-cli/fixtures/pevcap/aero-veteran-live.jsonl")
 val replayResourcesDir = repository.resolve("target/android-tests/replay-resources")
-
+val isAndroidCi = env("CUTOUT_ANDROID_CI") == "1"
+val defaultCargoJobs = if (isAndroidCi) "3" else "1"
+val useAndroidRelease = providers.gradleProperty("cutout.android.release").map { it.equals("true", ignoreCase = true) }.orElse(false)
 val androidApi = providers.environmentVariable("CUTOUT_ANDROID_API").get().toInt()
 val androidMinorApi = providers.environmentVariable("CUTOUT_ANDROID_API_MINOR").get().toInt()
-val configuredDebugKeystore = providers.gradleProperty("cutout.android.debugKeystore")
-    .orElse(providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEYSTORE"))
-    .orNull
-    ?.trim()
-    ?.takeIf { it.isNotEmpty() }
-val resolvedDebugKeystore = when {
-    configuredDebugKeystore != null -> rootProject.file(configuredDebugKeystore).also { candidate ->
-        require(candidate.isFile) {
-            "CUTOUT_ANDROID_DEBUG_KEYSTORE does not exist: ${candidate.path} " +
-                "(refusing to generate a throwaway debug keystore)"
-        }
-    }
-    else -> file("${System.getProperty("user.home")}/.config/secrets/android-debug.keystore")
-        .takeIf { it.isFile }
-}
-val debugStorePassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_STORE_PASSWORD")
-    .orElse("android").get()
-val debugKeyAlias = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_ALIAS")
-    .orElse("androiddebugkey").get()
-val debugKeyPassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_PASSWORD")
-    .orElse("android").get()
-
-val releaseKeystorePath = providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE")
-    .orNull?.trim()?.takeIf { it.isNotEmpty() }
-val releaseKeyAlias = providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEY_ALIAS")
-    .orElse(providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE_ALIAS"))
-    .orNull?.trim()?.takeIf { it.isNotEmpty() }
-val releasePassword = providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD")
-    .orNull?.takeIf { it.isNotEmpty() }
-    ?: providers.environmentVariable("CUTOUT_ANDROID_RELEASE_PASSWORD_FILE")
-        .orElse(providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD_FILE"))
-        .orNull?.trim()?.takeIf { it.isNotEmpty() }
-        ?.let { path -> file(path).takeIf { it.isFile }?.readText()?.trimEnd('\r', '\n') }
-
+val debugKeystore = (providers.gradleProperty("cutout.android.debugKeystore").orNull?.trim()?.takeIf(String::isNotEmpty)
+    ?: env("CUTOUT_ANDROID_DEBUG_KEYSTORE"))?.let {
+    rootProject.file(it).also { f -> require(f.isFile) { "CUTOUT_ANDROID_DEBUG_KEYSTORE does not exist: ${f.path} (refusing to generate a throwaway debug keystore)" } }
+} ?: file("${System.getProperty("user.home")}/.config/secrets/android-debug.keystore").takeIf { it.isFile }
+val releaseKeystorePath = env("CUTOUT_ANDROID_RELEASE_KEYSTORE")
+val releaseKeyAlias = env("CUTOUT_ANDROID_RELEASE_KEY_ALIAS")
+val releasePassword = providers.environmentVariable("CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull?.takeIf(String::isNotEmpty)
+    ?: env("CUTOUT_ANDROID_RELEASE_PASSWORD_FILE")?.let { file(it).takeIf { f -> f.isFile }?.readText()?.trimEnd('\r', '\n') }
 // Must match rustls-platform-verifier-android in Cargo.lock.
 val rustlsPlatformVerifierVersion = "0.2.0"
 
@@ -299,15 +124,11 @@ layout.buildDirectory.set(repository.resolve("target/android-tests/build"))
 allprojects {
     plugins.withId("com.android.application") {
         extensions.configure(ApplicationExtension::class.java) {
-            signingConfigs {
-                getByName("debug") {
-                    if (resolvedDebugKeystore != null) {
-                        storeFile = resolvedDebugKeystore
-                        storePassword = debugStorePassword
-                        keyAlias = debugKeyAlias
-                        keyPassword = debugKeyPassword
-                    }
-                }
+            signingConfigs.getByName("debug").takeIf { debugKeystore != null }?.apply {
+                storeFile = debugKeystore
+                storePassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_STORE_PASSWORD").orElse("android").get()
+                keyAlias = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_ALIAS").orElse("androiddebugkey").get()
+                keyPassword = providers.environmentVariable("CUTOUT_ANDROID_DEBUG_KEY_PASSWORD").orElse("android").get()
             }
         }
     }
@@ -315,24 +136,16 @@ allprojects {
 
 android {
     namespace = "lol.cutout"
-    compileSdk {
-        version = release(androidApi) {
-            minorApiLevel = androidMinorApi
-        }
-    }
+    compileSdk { version = release(androidApi) { minorApiLevel = androidMinorApi } }
     buildToolsVersion = providers.environmentVariable("CUTOUT_ANDROID_BUILD_TOOLS").get()
     ndkPath = providers.environmentVariable("ANDROID_NDK_ROOT").get()
     val hasReleaseSigning = releaseKeystorePath != null && releaseKeyAlias != null && releasePassword != null
     if (hasReleaseSigning) {
-        signingConfigs {
-            create("release") {
-                val store = rootProject.file(releaseKeystorePath!!)
-                require(store.isFile) { "CUTOUT_ANDROID_RELEASE_KEYSTORE does not exist: ${store.path}" }
-                storeFile = store
-                storePassword = releasePassword
-                keyAlias = releaseKeyAlias
-                keyPassword = releasePassword
-            }
+        signingConfigs.create("release") {
+            storeFile = rootProject.file(releaseKeystorePath!!).also { require(it.isFile) { "CUTOUT_ANDROID_RELEASE_KEYSTORE does not exist: ${it.path}" } }
+            storePassword = releasePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releasePassword
         }
     }
     defaultConfig {
@@ -342,15 +155,13 @@ android {
         targetSdk = androidApi
         versionCode = 1
         versionName = "1.0"
-        ndk { abiFilters += nativeAbi }
+        ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
         release {
             manifestPlaceholders["appName"] = "CutOut PEV"
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
     sourceSets["main"].apply {
@@ -358,110 +169,53 @@ android {
         jniLibs.directories += androidJniLibsDir.path
         res.directories += sharedLabelsDir.path
     }
-    sourceSets["androidTest"].apply {
-        resources.directories += replayResourcesDir.path
-    }
+    sourceSets["androidTest"].resources.directories += replayResourcesDir.path
     sourceSets["test"].apply {
         // Compile the same behavioral tests for instrumentation and Robolectric.
         kotlin.directories += repository.resolve("android/src/androidTest/java").path
         resources.directories += replayResourcesDir.path
     }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     packaging { jniLibs.useLegacyPackaging = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 kotlin { compilerOptions.jvmTarget.set(JvmTarget.JVM_17) }
 
 val generateSharedLabels = tasks.register<GenerateSharedLabelsTask>("generateSharedLabels") {
-    catalogs.from(
-        repository.resolve("swift/CutoutMobile/Sources/CutoutMobile/Localizable.xcstrings"),
-        repository.resolve("swift/CutoutMobile/Apps/CutoutApp/Localizable.xcstrings"),
-    )
-    prefixes.set(
-        listOf(
-            "device.", "settings.", "actions.", "controls.", "euc.", "vesc.", "ride.", "status.",
-            "footpad.", "music.", "bms.", "lighting.", "charging.", "setup.", "navigation.",
-            "ride_map.", "camera.", "captures.", "capture.",
-        ),
-    )
+    catalogs.from(repository.resolve("swift/CutoutMobile/Sources/CutoutMobile/Localizable.xcstrings"), repository.resolve("swift/CutoutMobile/Apps/CutoutApp/Localizable.xcstrings"))
+    prefixes.set(listOf("device.", "settings.", "actions.", "controls.", "euc.", "vesc.", "ride.", "status.", "footpad.", "music.", "bms.", "lighting.", "charging.", "setup.", "navigation.", "ride_map.", "camera.", "captures.", "capture."))
     outputDir.set(sharedLabelsDir)
 }
-
 val prepareReplayFixture = tasks.register<Sync>("prepareReplayFixture") {
-    from(replayFixtureSource)
-    into(replayResourcesDir)
+    from(repository.resolve("crates/cutout-cli/fixtures/pevcap/aero-veteran-live.jsonl")); into(replayResourcesDir)
 }
-
-val prepareHostRustFfi = tasks.register<PrepareHostRustFfiTask>("prepareHostRustFfi") {
+fun registerRustFfi(name: String, out: java.io.File, android: Boolean, release: Provider<Boolean>? = null) = tasks.register<PrepareRustFfiTask>(name) {
     outputs.upToDateWhen { false }
-    repositoryDir.set(repository)
-    hostLibrary.set(hostLibraryFile)
-    bindingsDir.set(kotlinBindingsDir)
-    stampFile.set(bindingsStampFile)
-    cargoJobs.set(defaultCargoJobs)
-    androidCi.set(isAndroidCi)
+    repoDir.set(repository); outDir.set(out)
+    cargoJobs.set(defaultCargoJobs); androidCi.set(isAndroidCi); forAndroid.set(android)
+    if (release != null) releaseBuild.set(release) else releaseBuild.set(false)
 }
+val prepareHostRustFfi = registerRustFfi("prepareHostRustFfi", kotlinBindingsDir, false)
+val prepareAndroidRustFfi = registerRustFfi("prepareAndroidRustFfi", androidJniLibsDir, true, useAndroidRelease)
 
-val prepareAndroidRustFfi = tasks.register<PrepareAndroidRustFfiTask>("prepareAndroidRustFfi") {
-    outputs.upToDateWhen { false }
-    repositoryDir.set(repository)
-    jniLibsDir.set(androidJniLibsDir)
-    abi.set(nativeAbi)
-    rustTarget.set(androidRustTarget)
-    releaseBuild.set(useAndroidRelease)
-    cargoJobs.set(defaultCargoJobs)
-    androidCi.set(isAndroidCi)
-}
-
+val resPrefixes = listOf("generate", "merge", "package")
 tasks.matching {
     it.name == "preBuild" ||
         (it.name.startsWith("map") && it.name.endsWith("SourceSetPaths")) ||
-        (it.name.startsWith("generate") && it.name.endsWith("Resources")) ||
-        (it.name.startsWith("merge") && it.name.endsWith("Resources")) ||
-        (it.name.startsWith("package") && it.name.endsWith("Resources")) ||
-        (it.name.startsWith("parse") && it.name.endsWith("LocalResources"))
-}.configureEach {
-    dependsOn(generateSharedLabels)
-}
-
-tasks.matching {
-    it.name == "preBuild" ||
-        it.name.endsWith("JavaRes") ||
-        it.name.endsWith("JavaResource")
-}.configureEach {
-    dependsOn(prepareReplayFixture)
-}
-
-tasks.matching {
-    it.name in setOf(
-        "compileDebugKotlin",
-        "compileReleaseKotlin",
-        "compileDebugUnitTestKotlin",
-        "compileDebugAndroidTestKotlin",
-    )
-}.configureEach {
-    dependsOn(prepareHostRustFfi)
-}
-
-tasks.matching {
-    it.name in setOf("mergeDebugJniLibFolders", "mergeReleaseJniLibFolders")
-}.configureEach {
-    dependsOn(prepareAndroidRustFfi)
-}
+        (it.name.startsWith("parse") && it.name.endsWith("LocalResources")) ||
+        (it.name.endsWith("Resources") && resPrefixes.any { p -> it.name.startsWith(p) })
+}.configureEach { dependsOn(generateSharedLabels) }
+tasks.matching { it.name == "preBuild" || it.name.endsWith("JavaRes") || it.name.endsWith("JavaResource") }.configureEach { dependsOn(prepareReplayFixture) }
+tasks.matching { it.name in setOf("compileDebugKotlin", "compileReleaseKotlin", "compileDebugUnitTestKotlin", "compileDebugAndroidTestKotlin") }.configureEach { dependsOn(prepareHostRustFfi) }
+tasks.matching { it.name in setOf("mergeDebugJniLibFolders", "mergeReleaseJniLibFolders") }.configureEach { dependsOn(prepareAndroidRustFfi) }
 
 tasks.withType<Test>().configureEach {
     maxParallelForks = 1
     maxHeapSize = "768m"
     jvmArgs("-XX:MaxMetaspaceSize=256m")
     filter { includeTestsMatching("lol.cutout.local.*") }
-    systemProperty("cutout.ui.artifacts", providers.gradleProperty("cutout.ui.artifacts")
-        .orElse(layout.buildDirectory.dir("ui-artifacts").map { it.asFile.absolutePath }).get())
-    val nativeLibraryDir = providers.gradleProperty("cutout.native.library.dir")
-        .orElse(hostLibraryDir.absolutePath)
-        .get()
+    systemProperty("cutout.ui.artifacts", providers.gradleProperty("cutout.ui.artifacts").orElse(layout.buildDirectory.dir("ui-artifacts").map { it.asFile.absolutePath }).get())
+    val nativeLibraryDir = providers.gradleProperty("cutout.native.library.dir").orElse(hostLibraryDir.absolutePath).get()
     systemProperty("jna.library.path", nativeLibraryDir)
     systemProperty("java.library.path", nativeLibraryDir)
 }
@@ -473,9 +227,7 @@ configurations.configureEach {
             because("Android verifier support must match the Rust Cargo.lock component")
         }
     }
-    if (name.endsWith("UnitTestRuntimeClasspath")) {
-        exclude(group = "net.java.dev.jna", module = "jna")
-    }
+    if (name.endsWith("UnitTestRuntimeClasspath")) exclude(group = "net.java.dev.jna", module = "jna")
 }
 
 dependencies {

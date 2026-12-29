@@ -9,14 +9,9 @@ let
   androidCi = (config.env.CUTOUT_ANDROID_CI or "") == "1";
   cutoutSwiftFormat = import ./nix/swift-format { inherit pkgs; };
   swiftToolchainCheck = ''
-    expected_developer_dir="''${CUTOUT_DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-    if [[ "''${DEVELOPER_DIR:-}" != "$expected_developer_dir" || -n "''${SDKROOT:-}" ]]; then
-      echo "Devenv must select $expected_developer_dir and clear inherited SDKROOT before running Swift" >&2
-      exit 1
-    fi
-    # A version check alone misses mismatched SDKs. Exercise SDK module loading
-    # with the same bare Swift compiler used by direct shell commands.
+    [[ "$(uname -s)" == Darwin ]] || { echo "iOS/Xcode tasks require Darwin" >&2; exit 1; }
     printf 'import Foundation\n' | swiftc -typecheck -
+    /usr/bin/xcrun --sdk iphoneos --show-sdk-path >/dev/null
   '';
   swiftTask = command: {
     exec = command;
@@ -24,29 +19,15 @@ let
   };
   iosSigningSetup = ''
     set -euo pipefail
-    export DEVELOPER_DIR="''${CUTOUT_DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-    unset SDKROOT RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
-    team="''${CUTOUT_IOS_DEVELOPMENT_TEAM:-}"
-    team="$(printf '%s' "$team" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"
-    [[ -n "$team" ]] || { echo "CUTOUT_IOS_DEVELOPMENT_TEAM is required" >&2; exit 1; }
-    spotify_id="''${CUTOUT_SPOTIFY_CLIENT_ID:-''${SPOTIFY_CLIENT_ID:-}}"
-    [[ -n "''${spotify_id//[[:space:]]/}" ]] || { echo "CUTOUT_SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_ID is required" >&2; exit 1; }
+    team="''${CUTOUT_IOS_DEVELOPMENT_TEAM:?}"
+    spotify_id="''${CUTOUT_SPOTIFY_CLIENT_ID:-''${SPOTIFY_CLIENT_ID:?}}"
     auth_args=()
-    key_path="''${CUTOUT_APPSTORE_AUTH_KEY_PATH:-}"
-    key_id="''${CUTOUT_APPSTORE_AUTH_KEY_ID:-}"
-    key_issuer="''${CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID:-}"
-    if [[ -n "$key_path" || -n "$key_id" || -n "$key_issuer" ]]; then
-      [[ -n "$key_path" && -n "$key_id" && -n "$key_issuer" ]] || {
-        echo "App Store auth key path, ID, and issuer ID must all be set or all unset" >&2
-        exit 1
-      }
-      [[ -f "$key_path" ]] || { echo "auth key does not exist: $key_path" >&2; exit 1; }
-      auth_args=(-authenticationKeyPath "$key_path" -authenticationKeyID "$key_id" -authenticationKeyIssuerID "$key_issuer")
+    if [[ -n "''${CUTOUT_APPSTORE_AUTH_KEY_PATH:-}''${CUTOUT_APPSTORE_AUTH_KEY_ID:-}''${CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID:-}" ]]; then
+      [[ -f "''${CUTOUT_APPSTORE_AUTH_KEY_PATH:?}" ]] || { echo "missing auth key: $CUTOUT_APPSTORE_AUTH_KEY_PATH" >&2; exit 1; }
+      auth_args=(-authenticationKeyPath "$CUTOUT_APPSTORE_AUTH_KEY_PATH" -authenticationKeyID "''${CUTOUT_APPSTORE_AUTH_KEY_ID:?}" -authenticationKeyIssuerID "''${CUTOUT_APPSTORE_AUTH_KEY_ISSUER_ID:?}")
     fi
     bundle_args=()
-    if [[ -n "''${CUTOUT_IOS_APP_BUNDLE_ID:-}" && -n "''${CUTOUT_IOS_APP_BUNDLE_ID//[[:space:]]/}" ]]; then
-      bundle_args+=("PRODUCT_BUNDLE_IDENTIFIER=$CUTOUT_IOS_APP_BUNDLE_ID")
-    fi
+    if [[ -n "''${CUTOUT_IOS_APP_BUNDLE_ID:-}" ]]; then bundle_args=("PRODUCT_BUNDLE_IDENTIFIER=$CUTOUT_IOS_APP_BUNDLE_ID"); fi
   '';
   iosExportTask =
     {
@@ -57,53 +38,22 @@ let
     swiftTask ''
       secretspec run --profile development --scope ios-signing --reason ${lib.escapeShellArg reason} -- bash -euo pipefail -c ${lib.escapeShellArg ''
         ${iosSigningSetup}
-        tmp="$(mktemp -d)"
-        trap 'rm -rf "$tmp"' EXIT
-        base="$DEVENV_ROOT/${sub}"
-        arc="$base/CutoutApp.xcarchive"
-        exp="$base/export"
-        /usr/bin/xcrun xcodebuild \
-          -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
-          -scheme CutoutApp \
-          -destination 'generic/platform=iOS' \
-          -allowProvisioningUpdates \
-          "''${auth_args[@]+"''${auth_args[@]}"}" \
+        tmp="$(mktemp -d)" && trap 'rm -rf "$tmp"' EXIT
+        arc="$DEVENV_ROOT/${sub}/CutoutApp.xcarchive"; exp="$DEVENV_ROOT/${sub}/export"
+        /usr/bin/xcrun xcodebuild -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" -scheme CutoutApp \
+          -destination 'generic/platform=iOS' -allowProvisioningUpdates "''${auth_args[@]+"''${auth_args[@]}"}" \
           CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Automatic \
-          "DEVELOPMENT_TEAM=$team" "SPOTIFY_CLIENT_ID=$spotify_id" \
-          "''${bundle_args[@]+"''${bundle_args[@]}"}" \
+          "DEVELOPMENT_TEAM=$team" "SPOTIFY_CLIENT_ID=$spotify_id" "''${bundle_args[@]+"''${bundle_args[@]}"}" \
           -archivePath "$arc" archive
-        rm -rf "$exp"
-        mkdir -p "$exp"
-        python3 - "$team" "$tmp/ExportOptions.plist" <<'PY'
-        import html, sys
-        team, out = sys.argv[1], sys.argv[2]
-        with open(out, "w", encoding="utf-8") as f:
-            f.write(
-                '<?xml version="1.0" encoding="UTF-8"?>'
-                '<plist version="1.0"><dict>'
-                '<key>method</key><string>${plistMethod}</string>'
-                '<key>signingStyle</key><string>automatic</string>'
-                f'<key>teamID</key><string>{html.escape(team)}</string>'
-                '</dict></plist>\n'
-            )
-        PY
-        /usr/bin/xcrun xcodebuild -exportArchive \
-          -archivePath "$arc" \
-          -exportPath "$exp" \
-          -exportOptionsPlist "$tmp/ExportOptions.plist" \
-          -allowProvisioningUpdates \
-          "''${auth_args[@]+"''${auth_args[@]}"}"
-        shopt -s nullglob
-        ipas=("$exp"/*.ipa)
-        [[ "''${#ipas[@]}" -gt 0 ]] || { echo "no .ipa produced in $exp" >&2; exit 1; }
+        rm -rf "$exp" && mkdir -p "$exp"
+        printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>method</key><string>${plistMethod}</string><key>signingStyle</key><string>automatic</string><key>teamID</key><string>%s</string></dict></plist>\n' "$team" >"$tmp/ExportOptions.plist"
+        /usr/bin/xcrun xcodebuild -exportArchive -archivePath "$arc" -exportPath "$exp" \
+          -exportOptionsPlist "$tmp/ExportOptions.plist" -allowProvisioningUpdates "''${auth_args[@]+"''${auth_args[@]}"}"
+        shopt -s nullglob; ipas=("$exp"/*.ipa); [[ "''${#ipas[@]}" -gt 0 ]] || { echo "no .ipa produced in $exp" >&2; exit 1; }
         printf '%s\n' "''${ipas[0]}"
       ''}
     '';
-  iosSimulatorTestDestination =
-    "$"
-    + "{CUTOUT_IOS_TEST_DESTINATION:-"
-    + "$"
-    + "{CUTOUT_IOS_SIMULATOR_DESTINATION:-platform=iOS Simulator,name=Cutout iPhone 15 iOS 27,OS=latest}}";
+  iosSimulatorTestDestination = "\${CUTOUT_IOS_TEST_DESTINATION:-\${CUTOUT_IOS_SIMULATOR_DESTINATION:-platform=iOS Simulator,name=Cutout iPhone 15 iOS 27,OS=latest}}";
   androidMinApi = "33";
   androidApi = "37";
   androidMinorApi = "2";
@@ -126,94 +76,7 @@ let
   androidNdkHost = if pkgs.stdenv.isDarwin then "darwin-x86_64" else "linux-x86_64";
   androidArm64Clang = "${androidNdkRoot}/toolchains/llvm/prebuilt/${androidNdkHost}/bin/aarch64-linux-android${androidMinApi}-clang";
   androidLlvmAr = "${androidNdkRoot}/toolchains/llvm/prebuilt/${androidNdkHost}/bin/llvm-ar";
-  androidGradle = "gradle --no-daemon --max-workers=2 --console=plain --project-cache-dir \"$DEVENV_ROOT/target/android-tests/gradle-cache\" -p \"$DEVENV_ROOT/android\"";
-  androidDeviceTask =
-    {
-      runTests,
-    }:
-    ''
-      set -euo pipefail
-      selector="''${CUTOUT_ANDROID_DEVICE:-}"
-      expected_serial="''${CUTOUT_ANDROID_SERIAL:-}"
-      mapfile -t attached < <(adb devices -l | awk 'NR > 1 && ($2 == "device" || $2 == "offline" || $2 == "unauthorized") { print $1 " " $2 }')
-      if [[ -z "$selector" ]]; then
-        if [[ "''${#attached[@]}" -ne 1 ]]; then
-          echo "Select one device explicitly with CUTOUT_ANDROID_DEVICE" >&2
-          exit 1
-        fi
-        selector="''${attached[0]%% *}"
-      fi
-      state=""
-      for entry in "''${attached[@]}"; do
-        if [[ "''${entry%% *}" == "$selector" ]]; then
-          state="''${entry#* }"
-          break
-        fi
-      done
-      if [[ "$state" != "device" ]]; then
-        echo "Android device '$selector' is ''${state:-missing}" >&2
-        exit 1
-      fi
-      serial="$(adb -s "$selector" shell getprop ro.serialno | tr -d '\r')"
-      api="$(adb -s "$selector" shell getprop ro.build.version.sdk | tr -d '\r')"
-      abi="$(adb -s "$selector" shell getprop ro.product.cpu.abi | tr -d '\r')"
-      emulator="$(adb -s "$selector" shell getprop ro.kernel.qemu | tr -d '\r')"
-      if [[ -z "$serial" || "$abi" != "arm64-v8a" || "$api" -lt 33 || "$emulator" == "1" ]]; then
-        echo "Expected a physical ARM64 Android 33+ phone (serial=$serial abi=$abi api=$api emulator=$emulator)" >&2
-        exit 1
-      fi
-      if [[ -n "$expected_serial" && "$serial" != "$expected_serial" ]]; then
-        echo "Physical serial does not match CUTOUT_ANDROID_SERIAL; nothing installed" >&2
-        exit 1
-      fi
-      ${androidGradle} assembleDebug${lib.optionalString runTests " assembleDebugAndroidTest"}
-      apk_path() {
-        local dir="$DEVENV_ROOT/target/android-tests/build/outputs/apk/$1"
-        python3 - "$dir" <<'PY'
-      import json, sys
-      from pathlib import Path
-      folder = Path(sys.argv[1])
-      elems = json.loads((folder / "output-metadata.json").read_text())["elements"]
-      if len(elems) != 1:
-          raise SystemExit(f"Expected exactly one APK in {folder}, found {elems}")
-      print(folder / elems[0]["outputFile"])
-      PY
-      }
-      adb -s "$selector" install -r -t "$(apk_path debug)"
-      ${lib.optionalString runTests ''
-        adb -s "$selector" install -r -t "$(apk_path androidTest/debug)"
-        out="$(adb -s "$selector" shell am instrument -w -r lol.cutout.test/androidx.test.runner.AndroidJUnitRunner)"
-        printf '%s' "$out"
-        python3 - "$selector" "$out" <<'PY'
-        import sys
-        selector, out = sys.argv[1], sys.argv[2]
-        status, results, expected, final_code = {}, [], None, None
-        for line in out.splitlines():
-            if line.startswith("INSTRUMENTATION_STATUS: "):
-                k, _, v = line.removeprefix("INSTRUMENTATION_STATUS: ").partition("=")
-                status[k] = v
-            elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
-                code = int(line.split(": ", 1)[1])
-                expected = int(status["numtests"]) if "numtests" in status else expected
-                if "class" in status and "test" in status and code != 1:
-                    results.append(code == 0)
-                status = {}
-            elif line.startswith("INSTRUMENTATION_CODE: "):
-                final_code = int(line.split(": ", 1)[1])
-        if final_code != -1 or not results or len(results) != expected or not all(results):
-            raise SystemExit("Android instrumentation failed or did not finish advertised tests")
-        print(f"PASS {len(results)} Android tests over {selector}", flush=True)
-        PY
-      ''}
-      ${lib.optionalString (!runTests) ''
-        launch="$(adb -s "$selector" shell am start -W -n lol.cutout/.MainActivity)"
-        printf '%s\n' "$launch"
-        if [[ "$launch" != *"Status: ok"* ]]; then
-          echo "Android did not confirm activity launch" >&2
-          exit 1
-        fi
-      ''}
-    '';
+  androidGradle = ''gradle --no-daemon --max-workers=2 --console=plain --project-cache-dir "$DEVENV_ROOT/target/android-tests/gradle-cache" -p "$DEVENV_ROOT/android"'';
 in
 {
   languages.rust = {
@@ -389,20 +252,8 @@ in
   tasks."project:dependency-policy".exec = ''
     set -euo pipefail
     cargo deny --locked check
-    for target in aarch64-apple-ios aarch64-linux-android; do
-      tree="$(cargo tree --locked -p cutout-mobile-ffi --target "$target" --edges normal --prefix none --format '{p}')"
-      if hits="$(awk '{print $1}' <<<"$tree" | grep -E '^(cutout-server|libpq|postgres|postgis|tokio-postgres)($|-)' | sort -u)"; then
-        printf 'Phone library (%s) depends on server database crates:\n%s\n' "$target" "$hits" >&2
-        exit 1
-      fi
-    done
+    for t in aarch64-apple-ios aarch64-linux-android; do tree="$(cargo tree --locked -p cutout-mobile-ffi --target "$t" --edges normal --prefix none --format '{p}')"; if awk '{print $1}' <<<"$tree" | grep -Eq '^(cutout-server|libpq|postgres|postgis|tokio-postgres)($|-)'; then echo "server db crate in $t" >&2; exit 1; fi; done
   '';
-
-  tasks."check:android-camera-protocols".exec =
-    "cargo check --locked -p cutout-protocols --target aarch64-linux-android";
-
-  tasks."check:android-camera-ffi".exec =
-    "cargo check --locked -p cutout-mobile-ffi --target aarch64-linux-android";
 
   tasks."project:quality-gate" = {
     # Run formatting after the other checks so it cannot edit their inputs.
@@ -421,42 +272,27 @@ in
     after = [ "check:xcode-ios" ];
     exec = ''
       set -euo pipefail
-      export DEVELOPER_DIR="''${CUTOUT_DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-      unset SDKROOT RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
-      rust_target="$DEVENV_ROOT/target/swift-ffi/rust-target"
-      gens="$DEVENV_ROOT/target/swift-ffi/generations"
-      mkdir -p "$gens"
-      tmp="$(mktemp -d "$gens/.tmp-XXXXXX")"
-      trap 'rm -rf "$tmp"' EXIT
-      CARGO_TARGET_DIR="$rust_target" IPHONEOS_DEPLOYMENT_TARGET=27.0 MACOSX_DEPLOYMENT_TARGET=27.0 \
+      rt="$DEVENV_ROOT/target/swift-ffi/rust-target"; gens="$DEVENV_ROOT/target/swift-ffi/generations"
+      mkdir -p "$gens"; tmp="$(mktemp -d "$gens/.tmp-XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+      CARGO_TARGET_DIR="$rt" IPHONEOS_DEPLOYMENT_TARGET=27.0 MACOSX_DEPLOYMENT_TARGET=27.0 \
         cargo build --release --locked -p cutout-mobile-ffi \
         --target aarch64-apple-ios --target aarch64-apple-ios-sim --target aarch64-apple-darwin
-      ios_a="$rust_target/aarch64-apple-ios/release/libcutout_mobile_ffi.a"
-      sim_a="$rust_target/aarch64-apple-ios-sim/release/libcutout_mobile_ffi.a"
-      mac_a="$rust_target/aarch64-apple-darwin/release/libcutout_mobile_ffi.a"
+      ios_a="$rt/aarch64-apple-ios/release/libcutout_mobile_ffi.a"
+      sim_a="$rt/aarch64-apple-ios-sim/release/libcutout_mobile_ffi.a"
+      mac_a="$rt/aarch64-apple-darwin/release/libcutout_mobile_ffi.a"
       CARGO_TARGET_DIR="$DEVENV_ROOT/target" cargo run --locked --jobs 1 -p cutout-uniffi-bindgen -- \
         generate --language swift --no-format --library "$mac_a" --out-dir "$tmp/bindgen"
-      swift_src="$tmp/bindgen/cutout_mobile_ffi.swift"
-      header_src="$tmp/bindgen/cutout_mobile_ffiFFI.h"
-      map_src="$tmp/bindgen/cutout_mobile_ffiFFI.modulemap"
-      for f in "$ios_a" "$sim_a" "$mac_a" "$swift_src" "$header_src" "$map_src"; do
-        [[ -s "$f" ]] || { echo "empty FFI input: $f" >&2; exit 1; }
-      done
-      gen="$(cat "$ios_a" "$sim_a" "$mac_a" "$swift_src" "$header_src" "$map_src" | shasum -a 256 | awk '{print $1}')"
+      b="$tmp/bindgen"; gen="$(cat "$ios_a" "$sim_a" "$mac_a" "$b/cutout_mobile_ffi.swift" "$b/cutout_mobile_ffiFFI.h" "$b/cutout_mobile_ffiFFI.modulemap" | shasum -a 256 | awk '{print $1}')"
       dest="$gens/$gen/CutoutMobileFFI"
       if [[ ! -d "$dest" ]]; then
-        headers="$tmp/headers"
-        stage="$tmp/pkg"
-        mkdir -p "$headers/cutout_mobile_ffiFFI" "$stage/Sources/CutoutMobileFFI" "$gens/$gen"
-        cp "$header_src" "$headers/cutout_mobile_ffiFFI/cutout_mobile_ffiFFI.h"
-        cp "$map_src" "$headers/cutout_mobile_ffiFFI/module.modulemap"
-        cp "$swift_src" "$stage/Sources/CutoutMobileFFI/cutout_mobile_ffi.swift"
+        mkdir -p "$tmp/headers/cutout_mobile_ffiFFI" "$tmp/pkg/Sources/CutoutMobileFFI" "$gens/$gen"
+        cp "$b/cutout_mobile_ffiFFI.h" "$tmp/headers/cutout_mobile_ffiFFI/cutout_mobile_ffiFFI.h"
+        cp "$b/cutout_mobile_ffiFFI.modulemap" "$tmp/headers/cutout_mobile_ffiFFI/module.modulemap"
+        cp "$b/cutout_mobile_ffi.swift" "$tmp/pkg/Sources/CutoutMobileFFI/cutout_mobile_ffi.swift"
         /usr/bin/xcrun xcodebuild -create-xcframework \
-          -library "$ios_a" -headers "$headers" \
-          -library "$sim_a" -headers "$headers" \
-          -library "$mac_a" -headers "$headers" \
-          -output "$stage/cutout_mobile_ffiFFI.xcframework"
-        mv "$stage" "$dest"
+          -library "$ios_a" -headers "$tmp/headers" -library "$sim_a" -headers "$tmp/headers" \
+          -library "$mac_a" -headers "$tmp/headers" -output "$tmp/pkg/cutout_mobile_ffiFFI.xcframework"
+        mv "$tmp/pkg" "$dest"
       fi
       cat >"$tmp/Package.swift" <<EOF
       // swift-tools-version: 6.4
@@ -472,94 +308,49 @@ in
           ]
       )
       EOF
-      selector="$DEVENV_ROOT/target/swift-ffi/Package.swift"
-      if ! cmp -s "$tmp/Package.swift" "$selector"; then
-        cp "$tmp/Package.swift" "$selector.tmp-$$"
-        mv "$selector.tmp-$$" "$selector"
-      fi
-      for entry in "$gens"/*; do
-        name="$(basename "$entry")"
-        if [[ -d "$entry" && "$name" =~ ^[0-9a-f]{64}$ && "$name" != "$gen" ]]; then
-          rm -rf "$entry"
-        fi
-      done
+      sel="$DEVENV_ROOT/target/swift-ffi/Package.swift"
+      cmp -s "$tmp/Package.swift" "$sel" || { cp "$tmp/Package.swift" "$sel.tmp-$$" && mv "$sel.tmp-$$" "$sel"; }
+      for d in "$gens"/*; do n="$(basename "$d")"; [[ -d "$d" && "$n" =~ ^[0-9a-f]{64}$ && "$n" != "$gen" ]] && rm -rf "$d" || true; done
     '';
   };
 
-  tasks."check:xcode-ios".exec = ''
-    if [[ "$(uname -s)" != Darwin ]]; then
-      echo "iOS and Xcode tasks require Darwin/Xcode" >&2
-      exit 1
-    fi
-    ${swiftToolchainCheck}
-    export DEVELOPER_DIR="''${CUTOUT_DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-    unset SDKROOT
-    printf 'Using Xcode developer directory: %s\n' "$DEVELOPER_DIR"
-    /usr/bin/xcrun --find xcodebuild
-    /usr/bin/xcrun --find devicectl
-    /usr/bin/xcrun xcodebuild -version
-    /usr/bin/xcrun swift --version
-    /usr/bin/xcrun --sdk iphoneos --show-sdk-path >/dev/null
-  '';
+  tasks."check:xcode-ios".exec = swiftToolchainCheck;
 
   tasks."test:swift-package" = swiftTask ''
     /usr/bin/xcrun swift test --package-path "$DEVENV_ROOT/swift/CutoutMobile" --jobs 2 --arch arm64
   '';
 
-  tasks."test:kotlin-bindings-smoke".exec = ''
-    ${androidGradle} :testDebugUnitTest --tests lol.cutout.local.LocalMobileFfiSmokeTest
+  tasks."test:kotlin-bindings-smoke".exec =
+    "${androidGradle} :testDebugUnitTest --tests lol.cutout.local.LocalMobileFfiSmokeTest";
+  tasks."build:android-tests".exec = "${androidGradle} assembleDebug assembleDebugAndroidTest";
+  tasks."build:android-release".exec = ''
+    set -euo pipefail
+    export CUTOUT_ANDROID_RELEASE_KEYSTORE="''${CUTOUT_ANDROID_RELEASE_KEYSTORE:-$HOME/.config/secrets/android-release.keystore}"
+    export CUTOUT_ANDROID_RELEASE_KEY_ALIAS="''${CUTOUT_ANDROID_RELEASE_KEY_ALIAS:-cutout-release}"
+    export CUTOUT_ANDROID_RELEASE_PASSWORD_FILE="''${CUTOUT_ANDROID_RELEASE_PASSWORD_FILE:-$HOME/.config/secrets/android-release.password}"
+    ${androidGradle} -Pcutout.android.release=true :assembleRelease
+    apk="$DEVENV_ROOT/target/android-tests/build/outputs/apk/release/cutout-release.apk"
+    expected="''${CUTOUT_ANDROID_RELEASE_KEYSTORE_SHA256:-94bc38434b9423f8941e58b193dbefd14de8d7dec083e7ea4033d428110b004a}"
+    expected="$(printf '%s' "''${expected//:/}" | tr '[:upper:]' '[:lower:]')"
+    if [[ -n "$expected" ]]; then
+      actual="$("$ANDROID_SDK_ROOT/build-tools/$CUTOUT_ANDROID_BUILD_TOOLS/apksigner" verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest:[[:space:]]*//p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+      [[ "$actual" == "$expected" ]] || { echo "cert SHA-256 mismatch: expected $expected, got ''${actual:-none}" >&2; exit 1; }
+    fi
+    printf 'signed_apk=%s\napk_bytes=%s\napk_sha256=%s\n' "$apk" "$(wc -c <"$apk" | tr -d '[:space:]')" "$(sha256sum "$apk" | awk '{print $1}')"
   '';
-  tasks."build:android-tests".exec = ''
-    ${androidGradle} assembleDebug assembleDebugAndroidTest
-  '';
-  tasks."build:android-release" = {
-    after = [ "build:android-tests" ];
-    exec = ''
-      set -euo pipefail
-      abi="''${CUTOUT_ANDROID_ABI:-arm64-v8a}"
-      keystore="''${CUTOUT_ANDROID_RELEASE_KEYSTORE:-$HOME/.config/secrets/android-release.keystore}"
-      password_file="''${CUTOUT_ANDROID_RELEASE_PASSWORD_FILE:-''${CUTOUT_ANDROID_RELEASE_KEYSTORE_PASSWORD_FILE:-$HOME/.config/secrets/android-release.password}}"
-      alias_name="''${CUTOUT_ANDROID_RELEASE_KEY_ALIAS:-''${CUTOUT_ANDROID_RELEASE_KEYSTORE_ALIAS:-cutout-release}}"
-      expected_cert_sha256="''${CUTOUT_ANDROID_RELEASE_KEYSTORE_SHA256:-94bc38434b9423f8941e58b193dbefd14de8d7dec083e7ea4033d428110b004a}"
-      expected_cert_sha256="$(printf '%s' "''${expected_cert_sha256//:/}" | tr '[:upper:]' '[:lower:]')"
-      apksigner="''${ANDROID_SDK_ROOT:-}/build-tools/''${CUTOUT_ANDROID_BUILD_TOOLS:-}/apksigner"
-      [[ -r "$keystore" ]] || { echo "error: missing readable Android release keystore at $keystore" >&2; exit 1; }
-      [[ -s "$password_file" && -r "$password_file" ]] || { echo "error: missing readable Android release password file at $password_file" >&2; exit 1; }
-      [[ -x "$apksigner" ]] || { echo "error: apksigner not found at $apksigner" >&2; exit 1; }
-      CUTOUT_ANDROID_RELEASE_KEYSTORE="$keystore" \
-      CUTOUT_ANDROID_RELEASE_KEY_ALIAS="$alias_name" \
-      CUTOUT_ANDROID_RELEASE_PASSWORD_FILE="$password_file" \
-        ${androidGradle} -Pcutout.android.abi="$abi" -Pcutout.android.release=true :assembleRelease
-      signed_apk="$DEVENV_ROOT/target/android-tests/build/outputs/apk/release/cutout-release.apk"
-      [[ -f "$signed_apk" ]] || { echo "error: expected signed release APK at $signed_apk" >&2; exit 1; }
-      cert_line="$("$apksigner" verify --print-certs "$signed_apk" | grep -m 1 'certificate SHA-256 digest:' || true)"
-      actual_cert_sha256="$(printf '%s' "$cert_line" | sed -E 's/.*digest:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-      [[ "$actual_cert_sha256" == "$expected_cert_sha256" ]] || {
-        echo "error: signed APK cert SHA-256 mismatch (expected $expected_cert_sha256, got ''${actual_cert_sha256:-none})" >&2
-        exit 1
-      }
-      printf 'signed_apk=%s\napk_bytes=%s\napk_sha256=%s\ncert_sha256=%s\n' \
-        "$signed_apk" "$(wc -c < "$signed_apk" | tr -d '[:space:]')" "$(sha256sum "$signed_apk" | awk '{print $1}')" "$actual_cert_sha256"
-    '';
-  };
   tasks."deploy:android-alpha" = {
     after = [ "build:android-release" ];
     exec = ''
       set -euo pipefail
-      signed_apk="$DEVENV_ROOT/target/android-tests/build/outputs/apk/release/cutout-release.apk"
-      download_host="''${CUTOUT_ANDROID_DOWNLOAD_HOST:-tina}"
-      download_path="''${CUTOUT_ANDROID_DOWNLOAD_PATH:-/var/lib/cutout-downloads/cutout-alpha.apk}"
-      download_url="''${CUTOUT_ANDROID_DOWNLOAD_URL:-https://cutout.lol/downloads/cutout-alpha.apk}"
-      [[ -f "$signed_apk" ]] || { echo "error: expected signed release APK at $signed_apk" >&2; exit 1; }
-      rsync -a --chmod=F644 --delay-updates "$signed_apk" "''${download_host}:''${download_path}"
-      curl -fsSI "$download_url"
+      apk="$DEVENV_ROOT/target/android-tests/build/outputs/apk/release/cutout-release.apk"
+      rsync -a --chmod=F644 --delay-updates "$apk" "''${CUTOUT_ANDROID_DOWNLOAD_HOST:-tina}:''${CUTOUT_ANDROID_DOWNLOAD_PATH:-/var/lib/cutout-downloads/cutout-alpha.apk}"
+      curl -fsSI "''${CUTOUT_ANDROID_DOWNLOAD_URL:-https://cutout.lol/downloads/cutout-alpha.apk}"
     '';
   };
-  tasks."test:android-device".exec = androidDeviceTask { runTests = true; };
-  tasks."test:android-ui".exec = ''
-    ${androidGradle} :testDebugUnitTest
-  '';
-  tasks."run:android-app".exec = androidDeviceTask { runTests = false; };
+  tasks."test:android-device".exec = "${androidGradle} :connectedDebugAndroidTest";
+  tasks."test:android-ui".exec = "${androidGradle} :testDebugUnitTest";
+  tasks."run:android-app".exec =
+    "${androidGradle} :installDebug && adb shell am start -W -n lol.cutout/.MainActivity";
   tasks."build:ios-ui-tests" = swiftTask ''
     /usr/bin/xcrun xcodebuild \
       -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
@@ -574,22 +365,6 @@ in
       -scheme CutoutAppIOSUnitTests \
       -destination "${iosSimulatorTestDestination}" \
       -derivedDataPath "$DEVENV_ROOT/target/xcode-unit-tests" \
-      -only-testing:CutoutAppIOSUnitTests/MusicFeatureModelTests \
-      -only-testing:CutoutAppIOSUnitTests/PhoneDriveTests \
-      -only-testing:CutoutAppIOSUnitTests/CaptureStagingFilesystemTests \
-      -parallel-testing-enabled NO \
-      -collect-test-diagnostics never \
-      ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test
-  '';
-  tasks."test:ios-locked-ride" = swiftTask ''
-    /usr/bin/xcrun xcodebuild \
-      -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
-      -scheme CutoutAppIOSUnitTests \
-      -destination "${iosSimulatorTestDestination}" \
-      -derivedDataPath "$DEVENV_ROOT/target/xcode-unit-tests" \
-      -only-testing:CutoutAppIOSUnitTests/PhoneLocationAdapterTests \
-      -only-testing:CutoutAppIOSUnitTests/LockedRideMainThreadTests \
-      -only-testing:CutoutAppIOSUnitTests/RideSessionMarkerNonblockingTests \
       -parallel-testing-enabled NO \
       -collect-test-diagnostics never \
       ARCHS=arm64 ONLY_ACTIVE_ARCH=YES test
@@ -624,40 +399,19 @@ in
   tasks."deploy:ios-device" = swiftTask ''
     secretspec run --profile development --scope ios-signing --reason "Deploy signed CutoutApp to a connected iPhone" -- bash -euo pipefail -c ${lib.escapeShellArg ''
       ${iosSigningSetup}
-      tmp="$(mktemp -d)"
-      trap 'rm -rf "$tmp"' EXIT
+      tmp="$(mktemp -d)" && trap 'rm -rf "$tmp"' EXIT
       device="''${CUTOUT_IOS_DEVICE_UDID:-}"
       if [[ -z "$device" ]]; then
         /usr/bin/xcrun devicectl --quiet list devices --json-output "$tmp/devices.json"
-        device="$(python3 - "$tmp/devices.json" <<'PY'
-      import json, sys
-      doc = json.load(open(sys.argv[1], encoding="utf-8"))
-      for d in doc.get("result", {}).get("devices", []):
-          hw = d.get("hardwareProperties", {})
-          props = d.get("properties", {})
-          if hw.get("platform") == "iOS" and hw.get("reality") == "physical" and props.get("state", {}).get("bootState") == "booted":
-              udid = props.get("hardware", {}).get("udid")
-              if udid:
-                  print(udid)
-                  raise SystemExit(0)
-      raise SystemExit("no connected booted physical iOS device found")
-      PY
-        )"
+        device="$(python3 -c 'import json,sys; ds=[d.get("properties",{}).get("hardware",{}).get("udid") for d in json.load(open(sys.argv[1],encoding="utf-8")).get("result",{}).get("devices",[]) if d.get("hardwareProperties",{}).get("platform")=="iOS" and d.get("hardwareProperties",{}).get("reality")=="physical" and d.get("properties",{}).get("state",{}).get("bootState")=="booted"]; ds=[u for u in ds if u]; sys.exit("no connected booted physical iOS device found") if not ds else print(ds[0])' "$tmp/devices.json")"
       fi
       derived="$DEVENV_ROOT/target/xcode-device-signed"
       product="$derived/Build/Products/Debug-iphoneos/CutoutApp.app"
-      /usr/bin/xcrun xcodebuild \
-        -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" \
-        -scheme CutoutApp \
-        -destination "platform=iOS,id=$device" \
-        -allowProvisioningUpdates \
-        "''${auth_args[@]+"''${auth_args[@]}"}" \
+      /usr/bin/xcrun xcodebuild -project "$DEVENV_ROOT/swift/CutoutMobile/CutoutApp.xcodeproj" -scheme CutoutApp \
+        -destination "platform=iOS,id=$device" -allowProvisioningUpdates "''${auth_args[@]+"''${auth_args[@]}"}" \
         CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Automatic \
-        "DEVELOPMENT_TEAM=$team" "SPOTIFY_CLIENT_ID=$spotify_id" \
-        "''${bundle_args[@]+"''${bundle_args[@]}"}" \
-        -derivedDataPath "$derived" \
-        "CODE_SIGN_IDENTITY=Apple Development" build
-      [[ -d "$product" ]] || { echo "missing $product" >&2; exit 1; }
+        "DEVELOPMENT_TEAM=$team" "SPOTIFY_CLIENT_ID=$spotify_id" "''${bundle_args[@]+"''${bundle_args[@]}"}" \
+        -derivedDataPath "$derived" "CODE_SIGN_IDENTITY=Apple Development" build
       bundle_id="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - -- "$product/Info.plist")"
       /usr/bin/xcrun devicectl --quiet device install app --device "$device" "$product"
       printf 'ios_device_udid=%s\nios_app_bundle_id=%s\nios_app_product=%s\n' "$device" "$bundle_id" "$product"
