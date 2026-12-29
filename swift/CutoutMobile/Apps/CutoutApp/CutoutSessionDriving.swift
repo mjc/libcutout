@@ -4,7 +4,14 @@ import Foundation
 import Observation
 
 @MainActor
-protocol CutoutSessionDriving: AnyObject {
+protocol DeviceLinkReading: AnyObject {
+    func currentLink() -> MobileLinkViewDto
+    var scanState: DevicePickerScanState { get }
+    var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? { get }
+}
+
+@MainActor
+protocol CutoutSessionDriving: DeviceLinkReading {
     var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)? { get set }
     var rideSessionStateHandle: CutoutSessionStateHandle { get }
     func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto
@@ -28,7 +35,6 @@ protocol CutoutSessionDriving: AnyObject {
     var onRideMapAvailabilityChange: ((MobileRideMapAvailability) -> Void)? { get set }
     var onProtocolIdentityCandidateChange: ((DevicePickerDiscoveryCandidate?) -> Void)? { get set }
     var onBluetoothRestorationResolved: ((String?) -> Void)? { get set }
-    var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? { get }
     var electricUnicycleModel: ElectricUnicycleModel? { get }
     var settings: DeviceSettings { get }
 
@@ -101,6 +107,70 @@ protocol CutoutSessionDriving: AnyObject {
     func checkpointRideMap() async throws
 }
 
+extension ConnectionSelection {
+    var linkLabel: MobileLinkLabelDto {
+        let kind: DiscoveryConnectionRoute? =
+            switch route {
+            case .electricUnicycle: .electricUnicycle
+            case .onewheel: .onewheel
+            case .eskate: .eskate
+            case .scooter: .scooter
+            case nil: nil
+            }
+        return MobileLinkLabelDto(title: title, route: kind, family: protocolFamily?.dto)
+    }
+}
+
+extension SessionConnectionPhase {
+    var linkDiagnostic: MobileLinkDiagnosticDto? {
+        switch self {
+        case .bluetoothUnavailable(let raw): .unavailable(raw: Int32(clamping: raw))
+        case .connecting(let model): .connecting(model: model.dto)
+        case .failed(let failure): failure.linkDiagnostic
+        default: nil
+        }
+    }
+}
+
+extension SessionConnectionFailure {
+    var linkDiagnostic: MobileLinkDiagnosticDto {
+        switch self {
+        case .missingNotifyChannel: .missingNotifyChannel
+        case .missingWriteChannel: .missingWriteChannel
+        case .sessionFailed(let message): .sessionFailed(message: message)
+        case .connectFailed(let message): .connectFailed(message: message)
+        case .serviceDiscoveryFailed(let message): .serviceDiscoveryFailed(message: message)
+        case .characteristicDiscoveryFailed(let message): .characteristicDiscoveryFailed(message: message)
+        case .notificationFailed(let message): .notificationFailed(message: message)
+        case .notificationIngestFailed(let message): .notificationIngestFailed(message: message)
+        case .identificationFailed(.timedOut): .timedOut
+        case .identificationFailed(.malformedResponse): .malformedResponse
+        case .identificationFailed(.conflictingEvidence): .conflictingEvidence
+        case .identificationFailed(.unsupported): .unsupported
+        }
+    }
+}
+
+extension MobileLinkDiagnosticDto {
+    var failure: SessionConnectionFailure? {
+        switch self {
+        case .missingNotifyChannel: .missingNotifyChannel
+        case .missingWriteChannel: .missingWriteChannel
+        case .sessionFailed(let message): .sessionFailed(message)
+        case .connectFailed(let message): .connectFailed(message)
+        case .serviceDiscoveryFailed(let message): .serviceDiscoveryFailed(message)
+        case .characteristicDiscoveryFailed(let message): .characteristicDiscoveryFailed(message)
+        case .notificationFailed(let message): .notificationFailed(message)
+        case .notificationIngestFailed(let message): .notificationIngestFailed(message)
+        case .timedOut: .identificationFailed(.timedOut)
+        case .malformedResponse: .identificationFailed(.malformedResponse)
+        case .conflictingEvidence: .identificationFailed(.conflictingEvidence)
+        case .unsupported: .identificationFailed(.unsupported)
+        case .connecting, .unavailable: nil
+        }
+    }
+}
+
 extension SessionConnectionPresentation {
     var linkEvent: MobileLinkEventDto {
         let stage: MobileLinkStageDto =
@@ -122,7 +192,12 @@ extension SessionConnectionPresentation {
 
 extension CutoutSessionDriving {
     func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
-        rideSessionStateHandle.applyLinkEvent(event: event.linkEvent)
+        rideSessionStateHandle.observeLink(event: event.linkEvent, label: nil, diagnostic: event.phase.linkDiagnostic)
+    }
+
+    func currentLink() -> MobileLinkViewDto { rideSessionStateHandle.linkView() }
+    var scanState: DevicePickerScanState {
+        DevicePickerScanState(status: .idle, discoverySnapshot: rideSessionStateHandle.discoverySnapshot())
     }
 
     func beginNearbyScan() {}
@@ -329,6 +404,8 @@ final class SessionDriverProxy: CutoutSessionDriving {
         set { current.onPhoneAlarmActionsAvailable = newValue }
     }
     var rideSessionStateHandle: CutoutSessionStateHandle { current.rideSessionStateHandle }
+    func currentLink() -> MobileLinkViewDto { current.currentLink() }
+    var scanState: DevicePickerScanState { current.scanState }
     var usesRustSessionCockpitTracking: Bool { current.usesRustSessionCockpitTracking }
     var rideMapStateHandle: MobileRideMapState? { current.rideMapStateHandle }
     var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)? {

@@ -96,7 +96,7 @@ public enum DeviceDetectionProtocolFamily: Equatable, Hashable, Sendable {
         }
     }
 
-    fileprivate var dto: MobileProtocolFamilyDto {
+    public var dto: MobileProtocolFamilyDto {
         switch self {
         case .veteranLeaperkimNosfet:
             .veteranLeaperkimNosfet

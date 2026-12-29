@@ -32,7 +32,7 @@ final class DevicePresentationModelTests: XCTestCase {
         let connection = admitted.session.connection
         func deliver(_ stage: MobileLinkStageDto, using snapshot: ConnectionSnapshot) {
             let view = state.applyLinkEvent(event: .progress(connection: snapshot, stage: stage))
-            if view.accepted { model.render(view) }
+            if view.accepted { model.refreshLink() }
         }
         deliver(.live, using: connection)
         XCTAssertTrue(model.connectionState.isConnected)
@@ -62,7 +62,7 @@ final class DevicePresentationModelTests: XCTestCase {
 
     @MainActor
     func testTuneKeepsResolvedUserVehicleTypesEditableWithoutOverridingProtocolIdentity() throws {
-        let model = DevicePresentationModel()
+        let model = makeFixture()
         let state = CutoutSessionStateHandle()
         let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "controller", nowMs: 1).token)
         let connection = state.connectionAttemptSnapshot()
@@ -121,7 +121,7 @@ final class DevicePresentationModelTests: XCTestCase {
 
     @MainActor
     func testVescPresentationUsesCanonicalIdentityRatherThanAdvertisementTitle() throws {
-        let model = DevicePresentationModel()
+        let model = makeFixture()
         model.displayState = RideDisplayState()
         model.renderFixture(
             ConnectionSelection(
@@ -149,7 +149,7 @@ final class DevicePresentationModelTests: XCTestCase {
 
     @MainActor
     func testControllerConfigurationDeliveryIsRevisionAndAttemptBoundAndCanClear() throws {
-        let model = DevicePresentationModel()
+        let model = makeFixture()
         let state = CutoutSessionStateHandle()
         let token = try XCTUnwrap(state.beginConnectionAttempt(platformIdentifier: "first", nowMs: 1).token)
         let identity = MobileDeviceIdentityDto(
@@ -191,16 +191,16 @@ final class DevicePresentationModelTests: XCTestCase {
     func testNewPairClearsPreviousProtocolIdentityBeforeStartingTransport() {
         for identifier in ["previous-wheel", "replacement-wheel"] {
             let previous = CutoutUITestSessionFixture.euc.candidate
-            let model = DevicePresentationModel()
+            let model = makeFixture()
             let row = DevicePickerRow(
                 id: identifier, title: "Selected wheel", subtitle: "Protocol detection required",
                 detail: "Read-only identification", state: .supported(action: "Connect"),
                 symbolName: "questionmark.circle", connectionRoute: .electricUnicycle)
-            model.protocolIdentityCandidate = DevicePickerDiscoveryCandidate(
+            model.fixture.protocolIdentityCandidate = DevicePickerDiscoveryCandidate(
                 platformIdentifier: "previous-wheel", displayName: previous.displayName,
                 productCategory: previous.productCategory, evidence: previous.evidence,
                 detail: previous.detail, support: previous.support, symbolName: previous.symbolName)
-            model.scanState = DevicePickerScanState(status: .scanning, rows: [row])
+            model.fixture.scanState = DevicePickerScanState(status: .scanning, rows: [row])
 
             let outcome = model.pair(
                 platformIdentifier: identifier, mayRetryCurrentSelection: false,
@@ -222,16 +222,17 @@ final class DevicePresentationModelTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let candidate = CutoutUITestSessionFixture.vesc.candidate
-        let model = DevicePresentationModel(selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults))
+        let model = makeFixture(selectedDeviceStore: DevicePickerSelectionStore(defaults: defaults))
         let row = candidate.pickerRow
-        model.protocolIdentityCandidate = CutoutUITestSessionFixture.euc.candidate
-        model.scanState = DevicePickerScanState(status: .scanning, rows: [row])
+        model.fixture.protocolIdentityCandidate = CutoutUITestSessionFixture.euc.candidate
+        model.fixture.scanState = DevicePickerScanState(status: .scanning, rows: [row])
 
         let outcome = model.pair(
             platformIdentifier: row.id, mayRetryCurrentSelection: false,
             persistAcceptedSelection: false
         ) { _ in
             XCTAssertNil(model.protocolIdentityCandidate)
+            model.fixture.protocolIdentityCandidate = candidate
             model.applyProtocolIdentityCandidate(candidate, allowsRidePresentation: true)
             return true
         }
@@ -322,7 +323,7 @@ final class DevicePresentationModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let selectionStore = DevicePickerSelectionStore(defaults: defaults)
         selectionStore.save(platformIdentifier: "wheel-1", displayName: "Saved wheel")
-        let model = DevicePresentationModel(selectedDeviceStore: selectionStore)
+        let model = makeFixture(selectedDeviceStore: selectionStore)
 
         XCTAssertEqual(model.rideMapVehicleIdentity, "wheel-1")
         XCTAssertEqual(model.rideMapVehicleName, "Saved wheel")
@@ -337,7 +338,7 @@ final class DevicePresentationModelTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = DevicePickerSelectionStore(defaults: defaults)
-        let model = DevicePresentationModel(selectedDeviceStore: store)
+        let model = makeFixture(selectedDeviceStore: store)
         let row = DevicePickerRow(
             id: "wheel-1",
             title: "Saved wheel",
@@ -347,7 +348,7 @@ final class DevicePresentationModelTests: XCTestCase {
             symbolName: "circle.hexagongrid.circle",
             connectionRoute: .electricUnicycle
         )
-        model.scanState = DevicePickerScanState(status: .scanning, rows: [row])
+        model.fixture.scanState = DevicePickerScanState(status: .scanning, rows: [row])
 
         let refused = model.pair(
             platformIdentifier: row.id,
@@ -374,7 +375,7 @@ final class DevicePresentationModelTests: XCTestCase {
 
     @MainActor
     func testProtocolIdentityUpdatesRouteWithoutReplacingSelectedTitle() {
-        let model = DevicePresentationModel()
+        let model = makeFixture()
         let selection = ConnectionSelection(
             platformIdentifier: "vesc-1",
             title: "Little FOCer BT",
@@ -401,7 +402,7 @@ final class DevicePresentationModelTests: XCTestCase {
 
     @MainActor
     func testProtocolIdentityCannotReplaceAnotherSelectedDevice() {
-        let model = DevicePresentationModel()
+        let model = makeFixture()
         let selection = ConnectionSelection(
             platformIdentifier: "wheel-2",
             title: "Selected wheel",
@@ -432,7 +433,7 @@ final class DevicePresentationModelTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = DevicePickerSelectionStore(defaults: defaults)
-        let model = DevicePresentationModel(selectedDeviceStore: store)
+        let model = makeFixture(selectedDeviceStore: store)
         model.renderFixture(
             ConnectionSelection(
                 platformIdentifier: "current-wheel",
@@ -464,7 +465,7 @@ final class DevicePresentationModelTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = DevicePickerSelectionStore(defaults: defaults)
-        let model = DevicePresentationModel(selectedDeviceStore: store)
+        let model = makeFixture(selectedDeviceStore: store)
         let candidate = DevicePickerDiscoveryCandidate(
             platformIdentifier: "wheel-1",
             displayName: "NF2557",
@@ -475,6 +476,7 @@ final class DevicePresentationModelTests: XCTestCase {
             symbolName: "circle.hexagongrid.circle"
         )
 
+        model.fixture.protocolIdentityCandidate = candidate
         model.applyProtocolIdentityCandidate(candidate, allowsRidePresentation: false)
 
         XCTAssertEqual(model.protocolIdentityCandidate, candidate)
@@ -512,12 +514,50 @@ final class DevicePresentationModelTests: XCTestCase {
 }
 
 @MainActor
+private final class FixtureLinkSource: DeviceLinkReading {
+    let session = CutoutSessionStateHandle()
+    var stage: MobileLinkStageDto?
+    var snapshot: MobileDeviceSessionSnapshotDto?
+    var scanState = DevicePickerScanState(status: .idle, rows: [])
+    private var candidate: DevicePickerDiscoveryCandidate?
+    private var selectionAtPublication: String?
+    var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? {
+        get { selectionAtPublication == session.linkView().platformIdentifier ? candidate : nil }
+        set {
+            selectionAtPublication = session.linkView().platformIdentifier
+            candidate = newValue
+        }
+    }
+    func currentLink() -> MobileLinkViewDto {
+        var view = session.linkView()
+        if let stage { view.stage = stage }
+        if let snapshot { view.session = snapshot }
+        return view
+    }
+}
+
+@MainActor
+private func makeFixture(selectedDeviceStore: DevicePickerSelectionStore = DevicePickerSelectionStore())
+    -> DevicePresentationModel
+{
+    let fixture = FixtureLinkSource()
+    return DevicePresentationModel(session: fixture.session, source: fixture, selectedDeviceStore: selectedDeviceStore)
+}
+
+@MainActor
 extension DevicePresentationModel {
+    fileprivate var fixture: FixtureLinkSource { source as! FixtureLinkSource }
+
+    fileprivate func renderSessionFixture(_ snapshot: MobileDeviceSessionSnapshotDto?) {
+        fixture.snapshot = snapshot
+        refreshLink()
+    }
+
     fileprivate func renderFixture(_ selection: ConnectionSelection, stage: MobileLinkStageDto = .live) {
-        restoreTarget(selection.platformIdentifier)
-        var view = link
-        view.platformIdentifier = selection.platformIdentifier
-        view.stage = stage
-        render(view, label: selection)
+        _ = fixture.session.observeLink(
+            event: .identify(identifier: selection.platformIdentifier),
+            label: selection.linkLabel, diagnostic: nil)
+        fixture.stage = stage
+        refreshLink()
     }
 }

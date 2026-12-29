@@ -44,7 +44,7 @@ final class CutoutAppModel {
     let music: MusicFeatureModel
     private(set) var liveActivityError: LiveActivityRideLifecycleError?
     private(set) var rideMapCheckpointError: MobileRideMapError?
-    private(set) var autoConnectEnabled: Bool
+    var autoConnectEnabled: Bool { device.link.autoConnect }
     private(set) var rideAutostartEnabled: Bool?
     private(set) var rideAutostartSettingsBusy = false
     private(set) var rideAutostartSettingsError = false
@@ -260,7 +260,8 @@ final class CutoutAppModel {
 
     func setAutoConnectEnabled(_ enabled: Bool) {
         selectedDeviceStore.setAutoConnectEnabled(enabled)
-        autoConnectEnabled = enabled
+        core.rideSessionStateHandle.setLinkAutoConnect(enabled: enabled)
+        device.refreshLink()
     }
 
     func startScanningForNearbyVehicles() { core.beginNearbyScan() }
@@ -478,7 +479,7 @@ final class CutoutAppModel {
 
     func selectVehicleKind(_ kind: VehicleKind, token: ConnectionAttemptToken) async throws {
         _ = try await activeCore.selectVehicleKind(kind, token: token)
-        device.render(activeCore.rideSessionStateHandle.linkView())
+        device.refreshLink()
         refreshRideDisplayPreferencesForActiveDevice()
     }
 
@@ -993,7 +994,7 @@ final class CutoutAppModel {
         }
         driver.onDeviceSessionSnapshotChange = { [weak self, weak driver] _ in
             guard let self, let driver, self.demoDriver === driver else { return }
-            self.device.render(driver.rideSessionStateHandle.linkView())
+            self.device.refreshLink()
             self.phoneDrive.refresh()
         }
         driver.onSettingsChange = { [weak self, weak driver] snapshot in
@@ -1036,9 +1037,10 @@ final class CutoutAppModel {
         horizonScenePreferences = .init(season: .summer, skyTime: .sunset)
         rideDisplayPreferences = defaultPreferences
 
-        device.protocolIdentityCandidate = nil
         device.faultHistoryReadback = nil
-        device.render(driver.rideSessionStateHandle.linkView(), label: selection)
+        _ = driver.rideSessionStateHandle.observeLink(
+            event: .identify(identifier: selection.platformIdentifier), label: selection.linkLabel, diagnostic: nil)
+        device.refreshLink()
         device.settings = driver.settings
         device.bmsSnapshot = driver.bmsSnapshot
         device.displayState = driver.displayState
@@ -1060,7 +1062,6 @@ final class CutoutAppModel {
         if restorePickerState {
             resetBatteryEstimatorState()
             device.refreshLink()
-            device.protocolIdentityCandidate = core.protocolIdentityCandidate
             device.settings = nil
             device.bmsSnapshot = nil
             device.faultHistoryReadback = nil
@@ -2141,10 +2142,9 @@ final class CutoutAppModel {
         let proxy = SessionDriverProxy(current: core)
         self.sessionProxy = proxy
         device = DevicePresentationModel(
-            session: core.rideSessionStateHandle, selectedDeviceStore: selectedDeviceStore,
+            session: core.rideSessionStateHandle, source: proxy, selectedDeviceStore: selectedDeviceStore,
             restoredSelection: restoredDeviceSelection)
         phoneDrive = PhoneDriveModel(core: proxy)
-        device.protocolIdentityCandidate = core.protocolIdentityCandidate
         let initialSessionSnapshot = device.link.session
         let initialVehicleKind = Self.preferenceLookupVehicleKind(
             sessionSnapshot: initialSessionSnapshot,
@@ -2158,8 +2158,8 @@ final class CutoutAppModel {
         rideDisplayPreferences = mobileDefaultRideDisplayPreferences(vehicleKind: initialVehicleKind)
         self.rideHistory = rideHistory
         self.selectedDeviceStore = selectedDeviceStore
-        self.autoConnectEnabled = selectedDeviceStore.autoConnectEnabled
-        _ = core.rideSessionStateHandle.applyLinkEvent(event: .autoPair(allowed: permitsStoredDeviceAutoPairing))
+        core.rideSessionStateHandle.configureLink(
+            autoConnect: selectedDeviceStore.autoConnectEnabled, permitsRestoration: permitsStoredDeviceAutoPairing)
         self.core = core
         self.websiteScreenshotRideFeed = websiteScreenshotRideFeed
         self.garageDatabaseOverride = garageDatabase
@@ -2310,10 +2310,10 @@ final class CutoutAppModel {
                 },
                 deviceSession: { [weak self] snapshot in
                     guard let self, !self.isDemoActive else { return }
-                    var view = self.core.rideSessionStateHandle.linkView()
-                    guard view.session.connection == snapshot.connection else { return }
-                    view.session = snapshot
-                    self.device.render(view)
+                    let current = self.core.currentLink().session
+                    guard current.connection == snapshot.connection else { return }
+                    self.device.refreshLink()
+                    let snapshot = current
                     self.refreshVescMotorConfiguration(for: snapshot)
                     self.restoreBatterySetupIfNeeded(snapshot)
                     if self.batterySetupRestoreTask == nil,
@@ -2419,7 +2419,7 @@ final class CutoutAppModel {
         hasStarted = true
         liveRide.setSceneActive(sceneIsActive)
         core.setPresentationActive(sceneIsActive)
-        device.setAutoPairAllowed(false)
+        _ = core.rideSessionStateHandle.applyLinkEvent(event: .restorationStarted)
         rideSessionRestorationState = .awaitingBluetooth
         if rideSessionMarkerStore.requiresDatabaseLoad {
             beginStartupMarkerLoad()
@@ -2726,9 +2726,7 @@ final class CutoutAppModel {
 
     private func startTransport(for device: CaptureDeviceIdentity, operation: () -> Bool) -> Bool {
         liveActivityError = nil
-        let accepted = capture.requestStart(device: device, description: nil, operation: operation)
-        if !accepted { device.setAutoPairAllowed(false) }
-        return accepted
+        return capture.requestStart(device: device, description: nil, operation: operation)
     }
 
     private func finishConnectionStart(
@@ -2926,7 +2924,6 @@ final class CutoutAppModel {
         #endif
         liveActivityIdentity = nil
         liveActivityGlyph = .electricUnicycle
-        device.setAutoPairAllowed(false)
         clearSettings()
         return true
     }
@@ -2999,7 +2996,7 @@ final class CutoutAppModel {
     }
 
     private func handleScanStateChange(_ scanState: DevicePickerScanState) {
-        device.scanState = scanState
+        device.scanChanged()
         if let row = scanState.rows.first(where: { $0.id == capture.device?.platformIdentifier }) {
             capture.updateDevice(row)
         }
@@ -3007,26 +3004,17 @@ final class CutoutAppModel {
     }
 
     private func attemptStoredDeviceAutoPairing() {
-        guard core.rideSessionStateHandle.linkView().canAutoPair else { return }
-        switch rideSessionRestorationState {
-        case .complete:
-            break
-        case .awaitingSnapshot(let platformIdentifier):
-            guard device.savedPlatformIdentifier == platformIdentifier else { return }
-        case .awaitingBluetooth, .recovering, .markerReadFailed:
+        let available = (device.scanState?.rows ?? []).filter(\.canConnect).map(\.id)
+        guard let platformIdentifier = core.rideSessionStateHandle.automaticLinkTarget(available: available) else {
             return
         }
-        guard autoConnectEnabled else { return }
-        guard let platformIdentifier = device.savedPlatformIdentifier else { return }
-        guard let row = device.scanState?.rows.first(where: { $0.id == platformIdentifier }) else { return }
-        guard row.canConnect else { return }
         _ = pair(platformIdentifier: platformIdentifier, isAutomatic: true)
     }
 
     private func handlePhaseChange(_ presentation: SessionConnectionPresentation) {
         let view = core.projectProgress(presentation)
         guard view.accepted else { return }
-        device.present(view, diagnostic: presentation.phase)
+        device.present(view)
         if presentation.isRecordOnly { liveActivityIdentity = nil }
         if view.disconnectUnidentified {
             core.disconnectAndScan()
@@ -3049,7 +3037,7 @@ final class CutoutAppModel {
         }
         let marker = restorationMarkerAtLaunch
         guard platformIdentifier != nil || marker != nil else {
-            device.setAutoPairAllowed(true)
+            _ = core.rideSessionStateHandle.applyLinkEvent(event: .restorationFinished)
             rideSessionRestorationState = .complete
             if let scanState = devicePickerScanState {
                 handleScanStateChange(scanState)
@@ -3065,7 +3053,6 @@ final class CutoutAppModel {
             device.restoreVehicleName(for: platformIdentifier)
         }
         if platformIdentifier != nil, marker == nil {
-            device.setAutoPairAllowed(false)
             rideSessionRestorationState = .complete
             if phase != .starting {
                 syncLiveActivity()
@@ -3084,7 +3071,6 @@ final class CutoutAppModel {
                 liveActivityError = .requestFailed
                 markerMatches = false
             }
-            device.setAutoPairAllowed(false)
             if !markerMatches {
                 beginRideSessionRecovery(
                     restoredPlatformIdentifier: platformIdentifier,
@@ -3142,7 +3128,7 @@ final class CutoutAppModel {
                 if restoredPlatformIdentifier == nil,
                     let scanState = devicePickerScanState
                 {
-                    device.setAutoPairAllowed(true)
+                    _ = core.rideSessionStateHandle.applyLinkEvent(event: .restorationFinished)
                     handleScanStateChange(scanState)
                 }
             }

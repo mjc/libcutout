@@ -4578,14 +4578,48 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     var onPhoneAlarmActionsAvailable: ((MobilePhoneAlarmActionsDto) -> Void)? {
         didSet { recordCallbackRegistration("phoneAlarmActions") }
     }
-    var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)?
+    private var snapshotCallback: ((MobileDeviceSessionSnapshotDto) -> Void)?
+    var onDeviceSessionSnapshotChange: ((MobileDeviceSessionSnapshotDto) -> Void)? {
+        get {
+            guard let callback = snapshotCallback else { return nil }
+            return { [weak self] value in
+                self?.fixtureSession = value
+                callback(value)
+            }
+        }
+        set { snapshotCallback = newValue }
+    }
     var onDisplayStateChange: ((RideDisplayState) -> Void)? { didSet { recordCallbackRegistration("displayState") } }
     var onPhaseChange: ((SessionConnectionPresentation) -> Void)? { didSet { recordCallbackRegistration("phase") } }
+    private var retryCallback: ((SessionConnectionRetry) -> Void)?
     var onReconnectScheduled: ((SessionConnectionRetry) -> Void)? {
-        didSet { recordCallbackRegistration("reconnectScheduled") }
+        get {
+            guard let callback = retryCallback else { return nil }
+            return { [weak self] value in
+                self?.fixtureRetry = value
+                callback(value)
+            }
+        }
+        set {
+            retryCallback = newValue
+            recordCallbackRegistration("reconnectScheduled")
+        }
     }
     var onCaptureEvent: ((CaptureEvent) -> Void)? { didSet { recordCallbackRegistration("captureEvent") } }
-    var onScanStateChange: ((DevicePickerScanState) -> Void)? { didSet { recordCallbackRegistration("scanState") } }
+    private var scanCallback: ((DevicePickerScanState) -> Void)?
+    var onScanStateChange: ((DevicePickerScanState) -> Void)? {
+        get {
+            guard let callback = scanCallback else { return nil }
+            return { [weak self] value in
+                self?.scanState = value
+                callback(value)
+            }
+        }
+        set {
+            scanCallback = newValue
+            recordCallbackRegistration("scanState")
+        }
+    }
     var onSettingsChange: ((DeviceSettings) -> Void)? { didSet { recordCallbackRegistration("settings") } }
     var onFaultHistoryReadbackChange: ((FaultHistoryReadback?) -> Void)? {
         didSet { recordCallbackRegistration("faultHistory") }
@@ -4614,11 +4648,34 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     }
     // This spy emits UI fixtures without a CoreBluetooth peripheral. Production
     // requires a live Rust token and never fabricates one from a native phase.
+    var fixtureLive = false
+    private var fixtureRetry: SessionConnectionRetry?
+    private var fixtureSession: MobileDeviceSessionSnapshotDto?
+
+    func currentLink() -> MobileLinkViewDto {
+        var view = rideSessionStateHandle.linkView()
+        if let fixtureSession, fixtureSession.connection == view.session.connection {
+            view.session = fixtureSession
+        }
+        if view.stage == .retrying, let retry = fixtureRetry, view.platformIdentifier == retry.platformIdentifier {
+            view.retry = MobileConnectionRetryDto(
+                token: 0, attempt: UInt32(retry.attempt),
+                platformIdentifier: retry.platformIdentifier, deadlineMs: retry.deadline.rawValue)
+        }
+        if fixtureLive, [.subscribing, .identified, .starting, .scanning].contains(view.stage) {
+            view.stage = .live
+        }
+        return view
+    }
+
     func projectProgress(_ event: SessionConnectionPresentation) -> MobileLinkViewDto {
-        var view = rideSessionStateHandle.applyLinkEvent(event: event.linkEvent)
+        var view = rideSessionStateHandle.observeLink(
+            event: event.linkEvent, label: nil, diagnostic: event.phase.linkDiagnostic)
+        if view.accepted { fixtureLive = false }
         if event.phase == .live, !event.isRecordOnly, event.connection.token == nil,
             view.stage == .subscribing || view.stage == .identified
         {
+            fixtureLive = true
             view.stage = .live
             view.accepted = true
         }
@@ -4640,7 +4697,7 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     var settings: DeviceSettings {
         rideSessionStateHandle.settings()
     }
-    private let scanState: DevicePickerScanState
+    var scanState: DevicePickerScanState
     private let pairingSucceeds: Bool
     private let connectSavedVehicleSucceeds: Bool
     private let flushSucceeds: Bool
@@ -5996,9 +6053,8 @@ extension CutoutAppModelTests {
         let model = CutoutAppModel(core: driver)
         model.start()
         driver.emitPhase(.live)
-        var fixture = model.device.link
-        fixture.stage = .live
-        model.device.render(fixture)
+        driver.fixtureLive = true
+        model.device.refreshLink()
         if vehicleKnown {
             driver.onDeviceSessionSnapshotChange?(
                 MobileDeviceSessionSnapshotDto(

@@ -186,7 +186,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             atMs: 100
         )
         driver.nowValue = 100
-        model.device.render(session.linkView())
+        model.device.refreshLink()
         model.startBatteryEstimatorObservationIfNeeded()
 
         let ineligible = try await waitForBatteryEstimatorSummary(model) { !$0.eligibility.showInSettings }
@@ -214,7 +214,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             atMs: 300
         )
         driver.nowValue = 300
-        model.device.render(session.linkView())
+        model.device.refreshLink()
         model.startBatteryEstimatorObservationIfNeeded()
 
         let eligible = try await waitForBatteryEstimatorSummary(model) { $0.eligibility.showInSettings }
@@ -264,7 +264,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 100
         )
-        model.device.render(session.linkView())
+        model.device.refreshLink()
         driver.nowValue = 100
         model.startBatteryEstimatorObservationIfNeeded()
 
@@ -326,7 +326,7 @@ final class BatteryEstimatorSettingsTests: XCTestCase {
             currentCentiamps: 1_000,
             atMs: 100
         )
-        model.device.render(session.linkView())
+        model.device.refreshLink()
         driver.nowValue = 100
         model.startBatteryEstimatorObservationIfNeeded()
 

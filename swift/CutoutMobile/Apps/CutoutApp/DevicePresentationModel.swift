@@ -18,8 +18,13 @@ final class DevicePresentationModel {
     private static let logger = Logger(subsystem: "lol.cutout.app", category: "device-presentation")
 
     private let selectedDeviceStore: DevicePickerSelectionStore
-    private var vehicleNameCache = [String: String]()
-    private(set) var savedPlatformIdentifier: String?
+    var savedPlatformIdentifier: String? { link.savedIdentifier }
+    var hasSavedDevice: Bool { savedPlatformIdentifier != nil }
+    private func setSavedIdentifier(_ identifier: String?) {
+        session.setSavedLink(identifier: identifier)
+        refreshLink()
+    }
+
     @ObservationIgnored private var selectionRestoreTask: Task<Void, Never>?
     @ObservationIgnored private var nameRestoreTask: Task<Void, Never>?
     @ObservationIgnored private var pendingNameRestore: String?
@@ -28,23 +33,30 @@ final class DevicePresentationModel {
     @ObservationIgnored private var activeNamePersistenceCompletion: DispatchSemaphore?
     private var selectionRestored: Bool
 
-    var protocolIdentityCandidate: DevicePickerDiscoveryCandidate?
+    var protocolIdentityCandidate: DevicePickerDiscoveryCandidate? {
+        access(keyPath: \.protocolIdentityCandidate)
+        guard let value = source?.protocolIdentityCandidate else { return nil }
+        if let id = link.platformIdentifier, id.caseInsensitiveCompare(value.platformIdentifier) != .orderedSame {
+            return nil
+        }
+        return value
+    }
 
     init(
         session: CutoutSessionStateHandle = CutoutSessionStateHandle(),
+        source: (any DeviceLinkReading)? = nil,
         selectedDeviceStore: DevicePickerSelectionStore = DevicePickerSelectionStore(),
         restoredSelection: DevicePickerSelectionSnapshot? = nil
     ) {
         self.session = session
-        link = session.linkView()
+        self.source = source
         self.selectedDeviceStore = selectedDeviceStore
         let selection = restoredSelection ?? selectedDeviceStore.immediateSelection
         selectionRestored = restoredSelection != nil || !selectedDeviceStore.requiresDatabaseLoad
-        savedPlatformIdentifier = selection.platformIdentifier
+        session.setSavedLink(identifier: selection.platformIdentifier)
         if let identity = selection.platformIdentifier, let name = selection.displayName {
-            vehicleNameCache[identity] = name
+            session.rememberLinkName(identifier: identity, name: name)
         }
-        hasSavedDevice = selection.platformIdentifier != nil
     }
 
     deinit {
@@ -63,12 +75,11 @@ final class DevicePresentationModel {
             guard let self, !Task.isCancelled else { return }
             selectionRestoreTask = nil
             selectionRestored = true
-            savedPlatformIdentifier = selection.platformIdentifier
-            hasSavedDevice = selection.platformIdentifier != nil
+            setSavedIdentifier(selection.platformIdentifier)
             if let identity = selection.platformIdentifier, let name = selection.displayName,
-                vehicleNameCache[identity] == nil
+                session.linkName(identifier: identity) == nil
             {
-                vehicleNameCache[identity] = name
+                session.rememberLinkName(identifier: identity, name: name)
             }
             onRestored()
         }
@@ -98,8 +109,8 @@ final class DevicePresentationModel {
     }
 
     private func applyRestoredName(_ name: String?, for identity: String) {
-        guard let name, vehicleNameCache[identity] == nil else { return }
-        vehicleNameCache[identity] = name
+        guard let name, session.linkName(identifier: identity) == nil else { return }
+        session.rememberLinkName(identifier: identity, name: name)
     }
 
     func waitForVehicleNameRestoration() async {
@@ -147,76 +158,101 @@ final class DevicePresentationModel {
     }
 
     var displayState = RideDisplayState()
-    private let session: CutoutSessionStateHandle
-    private(set) var link: MobileLinkViewDto
-    var scanState: DevicePickerScanState?
-    // Native labels and framework diagnostics have no authority over the link.
-    private var label: ConnectionSelection?
-    private var diagnostic: SessionConnectionPhase?
-    private var retryLabel: SessionConnectionRetry?
+    let session: CutoutSessionStateHandle
+    let source: (any DeviceLinkReading)?
 
-    var phase: SessionConnectionPhase {
-        switch link.stage {
-        case .starting, .identified: .starting
-        case .scanning: .scanning
-        case .permissionDenied: .bluetoothPermissionDenied
-        case .unavailable: diagnostic ?? .bluetoothUnavailable(rawState: 0)
+    var link: MobileLinkViewDto {
+        access(keyPath: \.link)
+        return source?.currentLink() ?? session.linkView()
+    }
+
+    var scanState: DevicePickerScanState? {
+        access(keyPath: \.scanState)
+        let scan = source?.scanState
+        let view = link
+        if view.unavailableSelection {
+            return .failed(localizedAppText("picker.error.device_no_longer_available"), rows: scan?.rows ?? [])
+        }
+        if view.stage == .failed {
+            return .failed(Self.phase(view).displayText, rows: scan?.rows ?? [])
+        }
+        return scan
+    }
+
+    var phase: SessionConnectionPhase { Self.phase(link) }
+
+    private static func phase(_ view: MobileLinkViewDto) -> SessionConnectionPhase {
+        switch view.stage {
+        case .starting, .identified: return .starting
+        case .scanning: return .scanning
+        case .permissionDenied: return .bluetoothPermissionDenied
+        case .unavailable:
+            if case .unavailable(let raw) = view.diagnostic { return .bluetoothUnavailable(rawState: Int(raw)) }
+            return .bluetoothUnavailable(rawState: 0)
         case .connecting:
-            if case .connecting(let model) = diagnostic { .connecting(model: model) } else { .discoveringServices }
-        case .discovering, .retrying: .discoveringServices
-        case .subscribing: .subscribing
-        case .live, .capturing: .live
-        case .failed: .failed(displayFailure)
+            if case .connecting(let model) = view.diagnostic { return .connecting(model: ElectricUnicycleModel(model)) }
+            return .discoveringServices
+        case .discovering, .retrying: return .discoveringServices
+        case .subscribing: return .subscribing
+        case .live, .capturing: return .live
+        case .failed: return .failed(view.diagnostic?.failure ?? .identificationFailed(.timedOut))
         }
     }
 
-    private var displayFailure: SessionConnectionFailure {
-        if case .failed(let failure) = diagnostic { return failure }
-        return .identificationFailed(.timedOut)
-    }
-
     var connectionState: ConnectionState {
-        guard let id = link.platformIdentifier else { return .picker }
-        let hint = label?.matches(id) == true ? label : nil
-        let identity =
-            link.session.connection.token.map { token in
-                id.caseInsensitiveCompare(token.platformIdentifier) == .orderedSame ? link.session.identity : nil
-            } ?? nil
-        let route = identity.map { DevicePickerConnectionRoute(vehicleKind: $0.vehicleKind) } ?? hint?.route
+        let view = link
+        guard let id = view.platformIdentifier else { return .picker }
+        let identity = view.session.connection.token.flatMap { token in
+            id.caseInsensitiveCompare(token.platformIdentifier) == .orderedSame ? view.session.identity : nil
+        }
+        let hint: DevicePickerConnectionRoute? =
+            switch view.label?.route {
+            case .electricUnicycle: .electricUnicycle
+            case .onewheel: .onewheel
+            case .eskate: .eskate
+            case .scooter: .scooter
+            case nil: nil
+            }
         let selection = ConnectionSelection(
             platformIdentifier: id,
-            title: hint?.title ?? vehicleName(for: id) ?? localizedAppText("setup.device"),
-            route: route,
-            protocolFamily: identity.map { DeviceDetectionProtocolFamily($0.protocol) } ?? hint?.protocolFamily)
-        switch link.stage {
+            title: view.label?.title ?? vehicleName(for: id) ?? localizedAppText("setup.device"),
+            route: identity.map { DevicePickerConnectionRoute(vehicleKind: $0.vehicleKind) } ?? hint,
+            protocolFamily: (identity?.protocol ?? view.label?.family).map(DeviceDetectionProtocolFamily.init))
+        switch view.stage {
         case .live: return .connected(selection)
-        case .failed: return .failed(selection, displayFailure)
+        case .failed: return .failed(selection, view.diagnostic?.failure ?? .identificationFailed(.timedOut))
         case .retrying:
-            if let retryLabel { return .retrying(selection, retry: retryLabel) }
-            return .connecting(selection, phase: phase)
-        case .connecting, .discovering, .subscribing: return .connecting(selection, phase: phase)
+            if let retry = view.retry {
+                return .retrying(
+                    selection,
+                    retry: SessionConnectionRetry(
+                        platformIdentifier: retry.platformIdentifier, attempt: Int(retry.attempt),
+                        deadline: MonotonicMilliseconds(retry.deadlineMs),
+                        failure: view.diagnostic?.failure ?? .identificationFailed(.timedOut)))
+            }
+            return .connecting(selection, phase: Self.phase(view))
+        case .connecting, .discovering, .subscribing: return .connecting(selection, phase: Self.phase(view))
         case .identified: return .identified(selection)
         case .starting, .scanning, .permissionDenied, .unavailable, .capturing: return .picker
         }
     }
 
-    func render(_ view: MobileLinkViewDto, label: ConnectionSelection? = nil) {
-        if let label { self.label = label }
-        if link.session.connection.token != view.session.connection.token {
+    // Callbacks invalidate observations. A delayed callback never writes an old view back.
+    func refreshLink() {
+        if let token = vescMotorConfigurationToken, token != link.session.connection.token {
             clearVescMotorConfiguration()
         }
-        link = view
+        withMutation(keyPath: \.link) {}
     }
 
-    func refreshLink() { render(session.linkView()) }
-
-    func setAutoPairAllowed(_ allowed: Bool) {
-        _ = session.applyLinkEvent(event: .autoPair(allowed: allowed))
+    func scanChanged() {
+        _ = session.applyLinkEvent(event: .scanUpdated)
+        withMutation(keyPath: \.scanState) {}
     }
 
     func restoreTarget(_ identifier: String) {
         let view = session.applyLinkEvent(event: .identify(identifier: identifier))
-        if view.accepted { render(view) }
+        if view.accepted { refreshLink() }
     }
 
     var faultHistoryReadback: FaultHistoryReadback?
@@ -224,7 +260,6 @@ final class DevicePresentationModel {
     var phoneLocationReadback = PhoneLocationReadback(
         snapshot: MobilePhoneLocationSnapshotDto(latestSample: nil, gpsSpeed: nil)
     )
-    var hasSavedDevice = false
     var settings: DeviceSettings?
 
     var rideMapVehicleIdentity: String? {
@@ -265,9 +300,9 @@ final class DevicePresentationModel {
     }
 
     func rememberVehicleName(_ name: String, for identity: String) {
-        vehicleNameCache[identity] = name
+        session.rememberLinkName(identifier: identity, name: name)
         selectedDeviceStore.save(platformIdentifier: identity, displayName: name)
-        savedPlatformIdentifier = identity
+        setSavedIdentifier(identity)
     }
 
     @discardableResult
@@ -276,12 +311,13 @@ final class DevicePresentationModel {
         allowsRidePresentation: Bool
     ) -> Bool {
         guard allowsRidePresentation, let selection = Self.connectionSelection(from: candidate) else {
-            protocolIdentityCandidate = candidate
+            withMutation(keyPath: \.protocolIdentityCandidate) {}
             return true
         }
-        let view = session.applyLinkEvent(event: .identify(identifier: selection.platformIdentifier))
+        let view = session.observeLink(
+            event: .identify(identifier: selection.platformIdentifier), label: selection.linkLabel, diagnostic: nil)
         guard view.accepted, let candidate else { return false }
-        protocolIdentityCandidate = candidate
+        withMutation(keyPath: \.protocolIdentityCandidate) {}
         if let displayName = Self.meaningfulDeviceName(
             candidate.displayName,
             identity: candidate.platformIdentifier
@@ -289,13 +325,7 @@ final class DevicePresentationModel {
             rememberProtocolVehicleName(displayName, for: candidate.platformIdentifier)
         }
 
-        let resolvedSelection = ConnectionSelection(
-            platformIdentifier: connectionState.selection?.platformIdentifier ?? selection.platformIdentifier,
-            title: connectionState.selection?.title ?? selection.title,
-            route: selection.route,
-            protocolFamily: selection.protocolFamily
-        )
-        render(view, label: resolvedSelection)
+        refreshLink()
         return true
     }
 
@@ -316,29 +346,22 @@ final class DevicePresentationModel {
     }
 
     func clearSelection() {
-        label = nil
-        diagnostic = nil
-        retryLabel = nil
-        protocolIdentityCandidate = nil
+        _ = session.applyLinkEvent(event: .clear)
         settings = nil
-        render(session.applyLinkEvent(event: .clear))
+        refreshLink()
     }
 
-    func present(_ view: MobileLinkViewDto, diagnostic: SessionConnectionPhase) {
-        self.diagnostic = diagnostic
-        render(view)
-        if case .failed = diagnostic {
-            scanState = .failed(diagnostic.displayText, rows: scanState?.rows ?? [])
-        }
+    func present(_ view: MobileLinkViewDto) {
+        guard view.accepted else { return }
+        refreshLink()
         if view.stage != .live { settings = nil }
     }
 
     func scheduleRetry(_ retry: SessionConnectionRetry) {
-        let view = session.applyLinkEvent(event: .retry(identifier: retry.platformIdentifier))
-        guard view.accepted else { return }
-        retryLabel = retry
-        render(view)
-        settings = nil
+        present(
+            session.observeLink(
+                event: .retry(identifier: retry.platformIdentifier),
+                label: nil, diagnostic: retry.failure.linkDiagnostic))
     }
 
     func pair(
@@ -348,11 +371,9 @@ final class DevicePresentationModel {
         performPair: (DevicePickerRow) -> Bool
     ) -> DevicePairOutcome {
         let rows = scanState?.rows ?? []
-        guard let selectedRow = rows.first(where: { $0.id == platformIdentifier }) else {
-            scanState = .failed(
-                localizedAppText("picker.error.device_no_longer_available"),
-                rows: rows
-            )
+        guard let selectedRow = rows.first(where: { $0.id.caseInsensitiveCompare(platformIdentifier) == .orderedSame })
+        else {
+            present(session.applyLinkEvent(event: .refused))
             return .unavailable
         }
         guard selectedRow.canConnect else { return .ignored }
@@ -393,41 +414,29 @@ final class DevicePresentationModel {
         selection: ConnectionSelection, mayRetryCurrentSelection: Bool,
         persistAcceptedSelection: Bool, saved: Bool, performConnect: () -> Bool
     ) -> Admission {
-        let view = session.applyLinkEvent(
-            event: .select(
-                identifier: selection.platformIdentifier, allowRepeat: mayRetryCurrentSelection))
+        let view = session.observeLink(
+            event: .select(identifier: selection.platformIdentifier, allowRepeat: mayRetryCurrentSelection),
+            label: selection.linkLabel, diagnostic: nil)
         guard view.accepted else { return .ignored }
-        diagnostic = nil
-        retryLabel = nil
-        render(view, label: selection)
-        settings = nil
-        protocolIdentityCandidate = nil
-        if case .failed = scanState?.status {
-            scanState = DevicePickerScanState(status: .scanning, rows: scanState?.rows ?? [])
-        }
-
+        present(view)
         guard performConnect() else {
             let failure = SessionConnectionFailure.connectFailed(
                 localizedAppText("picker.error.device_no_longer_available")
             )
             if saved {
                 present(
-                    session.applyLinkEvent(
+                    session.observeLink(
                         event: .progress(
-                            connection: session.connectionAttemptSnapshot(), stage: .failed)),
-                    diagnostic: .failed(failure))
+                            connection: session.connectionAttemptSnapshot(), stage: .failed),
+                        label: nil, diagnostic: failure.linkDiagnostic))
             } else {
                 clearSelection()
             }
-            scanState = .failed(
-                localizedAppText("picker.error.device_no_longer_available"),
-                rows: scanState?.rows ?? []
-            )
+            present(session.applyLinkEvent(event: .refused))
             return .refused
         }
 
         guard persistAcceptedSelection else {
-            hasSavedDevice = savedPlatformIdentifier != nil
             return .accepted
         }
         retireSelectionRestoration()
@@ -441,12 +450,11 @@ final class DevicePresentationModel {
                 rememberVehicleName(displayName, for: selection.platformIdentifier)
             } else {
                 selectedDeviceStore.save(platformIdentifier: selection.platformIdentifier)
-                savedPlatformIdentifier = selection.platformIdentifier
+                setSavedIdentifier(selection.platformIdentifier)
             }
         } else if let displayName, displayName != persistedVehicleName(for: selection.platformIdentifier) {
             rememberVehicleName(displayName, for: selection.platformIdentifier)
         }
-        hasSavedDevice = true
         return .accepted
     }
 
@@ -459,8 +467,7 @@ final class DevicePresentationModel {
                 "Failed to clear saved device selection: \(String(describing: error), privacy: .public)"
             )
         }
-        savedPlatformIdentifier = nil
-        hasSavedDevice = false
+        setSavedIdentifier(nil)
     }
 
     var selectedRideTitle: String? { connectionState.selection?.title }
@@ -490,11 +497,11 @@ final class DevicePresentationModel {
     var connectionStatusText: String { connectionState.statusText ?? phase.displayText }
 
     private func vehicleName(for identity: String) -> String? {
-        if let name = vehicleNameCache[identity] {
+        if let name = session.linkName(identifier: identity) {
             return name
         }
         guard let name = selectedDeviceStore.immediateDisplayName(for: identity) else { return nil }
-        vehicleNameCache[identity] = name
+        session.rememberLinkName(identifier: identity, name: name)
         return name
     }
 
@@ -515,7 +522,7 @@ final class DevicePresentationModel {
     }
 
     private func rememberProtocolVehicleName(_ name: String, for identity: String) {
-        vehicleNameCache[identity] = name
+        session.rememberLinkName(identifier: identity, name: name)
         guard selectedDeviceStore.requiresDatabaseLoad else {
             selectedDeviceStore.saveDisplayName(name, for: identity)
             return
