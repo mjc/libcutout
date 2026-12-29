@@ -4720,6 +4720,22 @@ private final class SessionDriverSpy: CutoutSessionDriving {
     var nearbyScanCount = 0
     func beginNearbyScan() { nearbyScanCount += 1 }
 
+    func verifyEuc(_ identifier: String) throws {
+        // Drive the real side of the test through the Rust connection and protocol verifier.
+        let session = rideSessionStateHandle
+        let token = try XCTUnwrap(
+            session.beginConnectionAttempt(platformIdentifier: identifier, nowMs: 0).token)
+        _ = session.connectionLinkEstablished(token: token)
+        for bytes in CutoutUITestSessionFixture.euc.testScript.protocolNotifications {
+            _ = session.observeConnectionNotification(token: token, bytes: bytes)
+        }
+        _ = session.resolveDeviceSession(token: token, identificationComplete: true, nowMs: 1)
+        let linked = session.deviceSessionSnapshot()
+        XCTAssertEqual(linked.connection.readiness, .verified)
+        onDeviceSessionSnapshotChange?(linked)
+        emitPhase(.subscribing)
+    }
+
     func emitPhase(_ phase: SessionConnectionPhase) {
         if let retry = fixtureRetry {
             guard phase != .live else { return }
@@ -5160,7 +5176,7 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
-    func testConnectGarageVehicleKeepsConnectingStateWhenMissingFromScanUntilFailure() {
+    func testConnectGarageVehicleKeepsConnectingStateWhenMissingFromScanUntilFailure() throws {
         let vehicle = MobileGarageVehicleDto(
             platformIdentifier: "garage-cold-launch",
             displayName: "Lynx",
@@ -5194,6 +5210,7 @@ extension CutoutAppModelTests {
             model.device.garageActionState(for: vehicle.platformIdentifier),
             GarageVehicleConnectionActionState.connecting)
 
+        try driver.verifyEuc(vehicle.platformIdentifier)
         driver.emitPhase(.live)
         XCTAssertEqual(model.device.garageActionState(for: vehicle.platformIdentifier), .connected)
         XCTAssertFalse(model.device.garageActionState(for: vehicle.platformIdentifier).isActionable)
@@ -6354,19 +6371,7 @@ extension CutoutAppModelTests {
         )
         model.start()
         XCTAssertTrue(model.pair(platformIdentifier: selected.platformIdentifier))
-        // Drive the real side of the test through the Rust connection and protocol verifier.
-        let session = driver.rideSessionStateHandle
-        let token = try XCTUnwrap(
-            session.beginConnectionAttempt(platformIdentifier: selected.platformIdentifier, nowMs: 0).token)
-        _ = session.connectionLinkEstablished(token: token)
-        for bytes in CutoutUITestSessionFixture.euc.testScript.protocolNotifications {
-            _ = session.observeConnectionNotification(token: token, bytes: bytes)
-        }
-        _ = session.resolveDeviceSession(token: token, identificationComplete: true, nowMs: 1)
-        let linked = session.deviceSessionSnapshot()
-        XCTAssertEqual(linked.connection.readiness, .verified)
-        driver.onDeviceSessionSnapshotChange?(linked)
-        driver.emitPhase(.subscribing)
+        try driver.verifyEuc(selected.platformIdentifier)
         await model.waitForRideDisplayPreferences()
 
         driver.nowValue = 10_000
