@@ -232,8 +232,25 @@ final class DevicePickerSelectionStoreTests: XCTestCase {
         XCTAssertEqual(store.autoConnectEnabled, mobileDefaultAutoConnectEnabled())
         XCTAssertEqual(defaults.object(forKey: legacyKey) as? Bool, false)
 
-        store.setAutoConnectEnabled(true)
+        XCTAssertFalse(store.setAutoConnectEnabled(true))
         XCTAssertEqual(defaults.object(forKey: legacyKey) as? Bool, false)
+    }
+
+    func testDatabaseAutoConnectWriteReportsSuccessAndFailure() throws {
+        let database = StubSelectionDatabase()
+        let suiteName = "DevicePickerSelectionStoreTests.autoConnectWriteResult.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = DevicePickerSelectionStore(database: database, defaults: defaults)
+
+        XCTAssertTrue(store.setAutoConnectEnabled(false))
+        XCTAssertFalse(store.autoConnectEnabled)
+
+        database.isClosed = true
+        XCTAssertFalse(store.setAutoConnectEnabled(true))
+        XCTAssertFalse(defaults.bool(forKey: "io.cutout.devicePicker.autoConnectEnabled"))
+        database.isClosed = false
+        XCTAssertFalse(store.autoConnectEnabled)
     }
 }
 

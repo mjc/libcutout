@@ -27,6 +27,44 @@ private struct SharedVescReplayFixture: Decodable {
     let notifications: [Notification]
 }
 
+private final class AutoConnectFailureDatabase: DevicePickerSelectionDatabase {
+    enum StubError: Error { case injectedWriteFailure }
+
+    private var autoConnect: Bool?
+    private var failuresRemaining: Int
+
+    init(initialValue: Bool, failuresRemaining: Int) {
+        self.autoConnect = initialValue
+        self.failuresRemaining = failuresRemaining
+    }
+
+    func userVehicleKind(platformIdentifier _: String) throws -> MobileVehicleKindDto? { nil }
+    func saveDeviceName(platformIdentifier _: String, displayName _: String, updatedAtMilliseconds _: UInt64) throws {}
+    func clearSelectedDevice() throws {}
+    func rememberSelectedDevice(
+        platformIdentifier _: String, displayName _: String?, updatedAtMilliseconds _: UInt64
+    ) throws {}
+    func resolveRememberedDevice(
+        requestedPlatformIdentifier _: String?, legacyPlatformIdentifier _: String?,
+        legacyDisplayName _: String?, updatedAtMilliseconds _: UInt64
+    ) throws -> MobileRememberedDeviceDto {
+        MobileRememberedDeviceDto(
+            platformIdentifier: nil, displayName: nil, migratedSelection: false, migratedName: false)
+    }
+    func resolveAutoConnectEnabled(legacyEnabled: Bool?) throws -> MobileAutoConnectPreferenceDto {
+        if autoConnect == nil { autoConnect = legacyEnabled ?? mobileDefaultAutoConnectEnabled() }
+        return MobileAutoConnectPreferenceDto(enabled: autoConnect!, migratedLegacy: legacyEnabled != nil)
+    }
+    func saveAutoConnectEnabled(enabled: Bool) throws -> Bool {
+        if failuresRemaining > 0 {
+            failuresRemaining -= 1
+            throw StubError.injectedWriteFailure
+        }
+        autoConnect = enabled
+        return enabled
+    }
+}
+
 private actor PhoneDriveOperationGate {
     private var hasEntered = false
     private var isReleased = false
@@ -1647,6 +1685,64 @@ final class CutoutAppModelTests: XCTestCase {
         XCTAssertFalse(model.autoConnectEnabled)
         XCTAssertEqual(driver.disconnectCount, 0)
         XCTAssertEqual(model.connectionState, liveBefore)
+    }
+
+    @MainActor
+    func testAutoConnectWriteFailureReconcilesRustAndPublishedPreference() async throws {
+        let suiteName = "CutoutAppModelTests.autoConnectWriteFailure.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let database = AutoConnectFailureDatabase(initialValue: true, failuresRemaining: 1)
+        let store = DevicePickerSelectionStore(database: database, defaults: defaults)
+        let driver = SessionDriverSpy(rows: [], notifyBluetoothRestorationOnStart: false)
+        let model = CutoutAppModel(
+            core: driver,
+            selectedDeviceStore: store,
+            rideSessionMarkerStore: RideSessionMarkerStore(defaults: defaults)
+        )
+
+        model.setAutoConnectEnabled(false)
+        XCTAssertFalse(model.autoConnectEnabled)
+        try await waitForAutoConnectState(model, store: store, expected: true)
+        XCTAssertTrue(model.autoConnectEnabled)
+        let persisted = await store.loadAutoConnectEnabled()
+        XCTAssertTrue(persisted)
+    }
+
+    @MainActor
+    func testOlderAutoConnectWriteFailureDoesNotUndoNewerSuccessfulToggle() async throws {
+        let suiteName = "CutoutAppModelTests.autoConnectStaleFailure.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let database = AutoConnectFailureDatabase(initialValue: true, failuresRemaining: 1)
+        let store = DevicePickerSelectionStore(database: database, defaults: defaults)
+        let driver = SessionDriverSpy(rows: [], notifyBluetoothRestorationOnStart: false)
+        let model = CutoutAppModel(
+            core: driver,
+            selectedDeviceStore: store,
+            rideSessionMarkerStore: RideSessionMarkerStore(defaults: defaults)
+        )
+
+        model.setAutoConnectEnabled(true)
+        model.setAutoConnectEnabled(false)
+        try await waitForAutoConnectState(model, store: store, expected: false)
+        XCTAssertFalse(model.autoConnectEnabled)
+        let persisted = await store.loadAutoConnectEnabled()
+        XCTAssertFalse(persisted)
+    }
+
+    @MainActor
+    private func waitForAutoConnectState(
+        _ model: CutoutAppModel, store: DevicePickerSelectionStore, expected: Bool,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        for _ in 0..<100 {
+            if model.autoConnectEnabled == expected, await store.loadAutoConnectEnabled() == expected { return }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("Auto-connect preference did not settle to \(expected)", file: file, line: line)
     }
 
     @MainActor

@@ -87,7 +87,7 @@ final class CutoutAppModel {
 
     @ObservationIgnored private var displayWorker: Task<Void, Never>?
     @ObservationIgnored private var autoConnectPreferenceRevision: UInt64 = 0
-    @ObservationIgnored private var autoConnectPersistenceTask: Task<Void, Never>?
+    @ObservationIgnored private var autoConnectPersistenceTask: Task<Bool, Never>?
     @ObservationIgnored private var needsAutoConnectPreferenceLoad = false
 
     private let garageOwner: MobileGarageOwner
@@ -212,12 +212,27 @@ final class CutoutAppModel {
 
     func setAutoConnectEnabled(_ enabled: Bool) {
         autoConnectPreferenceRevision &+= 1
+        let revision = autoConnectPreferenceRevision
         let store = selectedDeviceStore
         if store.requiresDatabaseLoad {
             let previous = autoConnectPersistenceTask
-            autoConnectPersistenceTask = Task.detached(priority: .utility) {
+            let writeTask = Task.detached(priority: .utility) {
                 await previous?.value
                 store.setAutoConnectEnabled(enabled)
+            }
+            autoConnectPersistenceTask = writeTask
+            Task { [weak self, store, writeTask] in
+                let didPersist = await writeTask.value
+                guard !didPersist, let self, self.autoConnectPreferenceRevision == revision else { return }
+                let authoritativeEnabled = await store.loadAutoConnectEnabled()
+                guard self.autoConnectPreferenceRevision == revision else { return }
+                let effect = self.core.rideSessionStateHandle.applyAutoConnectPreference(
+                    enabled: authoritativeEnabled
+                )
+                self.device.refreshLink()
+                if effect == .attemptRestore {
+                    self.attemptStoredDeviceAutoPairing()
+                }
             }
         } else {
             store.setAutoConnectEnabled(enabled)

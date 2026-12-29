@@ -92,19 +92,22 @@ public struct DevicePickerSelectionStore: @unchecked Sendable {
     }
 
     /// Persists whether the app should automatically connect to the saved vehicle when discovered.
-    public func setAutoConnectEnabled(_ enabled: Bool) {
+    @discardableResult
+    public func setAutoConnectEnabled(_ enabled: Bool) -> Bool {
         if let database {
             do {
                 _ = try database.saveAutoConnectEnabled(enabled: enabled)
                 defaults.removeObject(forKey: Self.autoConnectEnabledKey)
+                return true
             } catch {
                 Self.logger.error(
                     "Failed to save auto-connect preference: \(String(describing: error), privacy: .public)"
                 )
+                return false
             }
-            return
         }
         defaults.set(enabled, forKey: Self.autoConnectEnabledKey)
+        return true
     }
 
     private func resolveAutoConnectEnabled(from database: any DevicePickerSelectionDatabase) -> Bool {
