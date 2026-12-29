@@ -201,13 +201,14 @@ def collect(path, nodes, entry, exports):
                 writes.append((owner, match[1], method, line))
         elif kind == "call":
             # Ignore chained calls already covered by their inner AST nodes.
-            head = text.split("(", 1)[0].strip()
+            head = re.split(r"[({]", text, maxsplit=1)[0].rstrip()
             match = re.search(r"\b(\w+)$", head)
             if match and any(c.isupper() for c in match[1][1:]):
                 targets = exports.get(match[1].lower())
-                if targets and (line, match[1]) not in seen_calls:
-                    seen_calls.add((line, match[1]))
-                    entry["calls"].append([owner, method, line, match[1], targets])
+                call_line = line + head.count("\n")
+                if targets and (call_line, match[1]) not in seen_calls:
+                    seen_calls.add((call_line, match[1]))
+                    entry["calls"].append([owner, method, call_line, match[1], targets])
     for owner, name, method, line in writes:
         if (owner, name) in fields:
             fields[owner, name]["writers"].append([method, line])

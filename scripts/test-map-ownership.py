@@ -69,7 +69,15 @@ mod tests { struct Fixture { test_only: bool } }
         self.assertEqual(data["mutations"], [["Store", "read_stamp", 4]])
         self.assertEqual(len(data["fields"]), 1)
         self.assertEqual(data["fields"][0]["writers"], [["read_stamp", 4]])
-        client = self.scan("swift", "class Model { func read() { store.readStamp() } }")
+        client = self.scan("swift", """class Model {
+    func read() {
+        withDatabase { store in
+            store.readStamp()
+        }
+    }
+}
+""")
+        self.assertEqual([c[2] for c in client["calls"]], [4])
         self.assertEqual(client["calls"][0][4][0][2:], ["Store", "read_stamp"])
 
     def test_graph_filters_test_and_cross_language_name_collisions(self):
