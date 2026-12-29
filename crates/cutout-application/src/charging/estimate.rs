@@ -541,10 +541,22 @@ mod tests {
         assert!(application.mark_voltage_sag_model_persisted(initial.observations));
         assert_eq!(application.voltage_sag_model_for_persistence(false), None);
 
+        // A change in either direction is one observation. Check the boundary
+        // after each transition, including the seventh just before the write.
         for index in 0..8 {
             let at = 2_000 + index * 1_000;
-            let _ = application.update(sag_sample(at, 100_000, 0));
-            let _ = application.update(sag_sample(at + 500, 99_000, 10_000));
+            let (voltage, current) = if index % 2 == 0 {
+                (100_000, 0)
+            } else {
+                (99_000, 10_000)
+            };
+            let _ = application.update(sag_sample(at, voltage, current));
+            assert_eq!(
+                application
+                    .voltage_sag_model_for_persistence(false)
+                    .is_some(),
+                index == 7
+            );
         }
         let checkpoint = application
             .voltage_sag_model_for_persistence(false)
