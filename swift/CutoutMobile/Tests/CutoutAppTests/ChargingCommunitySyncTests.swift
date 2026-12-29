@@ -559,6 +559,84 @@ final class ChargingCommunitySyncTests: XCTestCase {
         XCTAssertEqual(sync.lastUpdated, cachedDate)
     }
 
+    func testSyncedRoundProjectsStatusAndPrefersPersistedTimestampOverClock() async {
+        let store = MemoryChargingCredentialStore(
+            initial: .ready(ChargingCommunityCredential(identityID: "identity", token: "secret"))
+        )
+        let persistedMs: UInt64 = 1_700_000_123_000
+        let clockMs: UInt64 = 1_700_000_999_000
+        weak var syncRef: ChargingCommunitySync?
+        var inFlightStatus: ChargingCommunitySyncStatus?
+        var inFlightOwnerStatus: MobileChargingCommunitySyncStatusDto?
+        let sync = ChargingCommunitySync(
+            credentialStore: store,
+            registerIdentity: {
+                XCTFail("Existing identity must be reused")
+                return .init(identityID: "", token: "")
+            },
+            synchronize: { _ in
+                inFlightStatus = syncRef?.status
+                inFlightOwnerStatus = syncRef?.owner.syncSnapshot().status
+                return ChargingCommunitySyncCounts(
+                    pendingCount: 0, downloaded: 1, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            readLastUpdated: { persistedMs },
+            sleep: { _ in },
+            enabled: { true },
+            nowUnixMs: { clockMs }
+        )
+        syncRef = sync
+
+        XCTAssertEqual(sync.status, .notStarted)
+        XCTAssertEqual(sync.owner.syncSnapshot().status, .notStarted)
+        let result = await sync.run()
+
+        XCTAssertEqual(inFlightStatus, .syncing)
+        XCTAssertEqual(inFlightOwnerStatus, .syncing)
+        XCTAssertEqual(result, .synced)
+        XCTAssertEqual(sync.status, .synced)
+        XCTAssertEqual(sync.owner.syncSnapshot().status, .synced)
+        XCTAssertEqual(sync.owner.syncSnapshot().lastUpdatedUnixMs, persistedMs)
+        XCTAssertEqual(sync.lastUpdated, Date(timeIntervalSince1970: Double(persistedMs) / 1_000))
+    }
+
+    func testSyncedRoundRecordsInjectedClockWhenPersistedTimestampIsMissing() async {
+        let store = MemoryChargingCredentialStore(
+            initial: .ready(ChargingCommunityCredential(identityID: "identity", token: "secret"))
+        )
+        let clockMs: UInt64 = 1_700_000_777_000
+        weak var syncRef: ChargingCommunitySync?
+        var observedDuringSync: MobileChargingCommunitySyncStatusDto?
+        let sync = ChargingCommunitySync(
+            credentialStore: store,
+            registerIdentity: {
+                XCTFail("Existing identity must be reused")
+                return .init(identityID: "", token: "")
+            },
+            synchronize: { _ in
+                ChargingCommunitySyncCounts(
+                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            readLastUpdated: { nil },
+            sleep: { _ in },
+            enabled: { true },
+            nowUnixMs: { clockMs }
+        )
+        syncRef = sync
+        sync.observeRounds(owner: self) { _, _, _ in
+            observedDuringSync = syncRef?.owner.syncSnapshot().status
+        }
+
+        let result = await sync.run()
+
+        XCTAssertEqual(result, .synced)
+        XCTAssertEqual(observedDuringSync, .synced)
+        XCTAssertEqual(sync.owner.syncSnapshot().lastUpdatedUnixMs, clockMs)
+        XCTAssertEqual(sync.lastUpdated, Date(timeIntervalSince1970: Double(clockMs) / 1_000))
+    }
+
     func testNoIdentityStaysUnregisteredAndCredentialRemainsUntilConfirmation() async throws {
         let store = MemoryDeletionCredentialStore()
         var deletionCalls = 0

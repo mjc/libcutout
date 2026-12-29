@@ -1,6 +1,6 @@
 use super::{
-    MobileChargingContentReport, MobileChargingError, MobileChargingSyncOutcome,
-    MobileChargingSyncResult, MobileChargingSyncSummaryDto,
+    MobileChargingCommunitySyncStatusDto, MobileChargingContentReport, MobileChargingError,
+    MobileChargingSyncOutcome, MobileChargingSyncResult, MobileChargingSyncSummaryDto,
 };
 use cutout_application::charging::sync as application;
 use std::collections::HashMap;
@@ -67,7 +67,6 @@ pub struct MobileChargingCommunitySyncPlan {
     pub explicit_retry: bool,
 }
 
-#[derive(Default)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "Independent sync, retry, and deletion lifecycle flags"
@@ -80,9 +79,30 @@ struct CommunityOwnerState {
     sync_queued: bool,
     retry_queued: bool,
     sync_run_state: MobileChargingSyncRunState,
+    sync_status: MobileChargingCommunitySyncStatusDto,
+    last_updated_unix_ms: Option<u64>,
     deletion_in_progress: bool,
     deletion_pending: bool,
     deleted: bool,
+}
+
+impl Default for CommunityOwnerState {
+    fn default() -> Self {
+        Self {
+            reports: HashMap::new(),
+            generation: 0,
+            sync_generation: 0,
+            sync_in_flight: false,
+            sync_queued: false,
+            retry_queued: false,
+            sync_run_state: MobileChargingSyncRunState::default(),
+            sync_status: MobileChargingCommunitySyncStatusDto::NotStarted,
+            last_updated_unix_ms: None,
+            deletion_in_progress: false,
+            deletion_pending: false,
+            deleted: false,
+        }
+    }
 }
 
 impl CommunityOwnerState {
@@ -93,10 +113,23 @@ impl CommunityOwnerState {
             && !self.deleted
     }
 
+    fn sync_snapshot(&self) -> MobileChargingSyncSnapshotDto {
+        MobileChargingSyncSnapshotDto {
+            round: self.sync_run_state.round,
+            attempt: self.sync_run_state.attempt,
+            pending_count: self.sync_run_state.pending_count,
+            downloaded: self.sync_run_state.downloaded,
+            uploaded: self.sync_run_state.uploaded,
+            status: self.sync_status,
+            last_updated_unix_ms: self.last_updated_unix_ms,
+        }
+    }
+
     fn start_sync(&mut self, explicit_retry: bool) -> MobileChargingCommunitySyncPlan {
         self.sync_generation = self.sync_generation.wrapping_add(1);
         self.sync_in_flight = true;
         self.sync_queued = false;
+        self.sync_status = MobileChargingCommunitySyncStatusDto::Syncing;
         self.sync_run_state = MobileChargingSyncRunState {
             pending_count: self.sync_run_state.pending_count,
             ..MobileChargingSyncRunState::default()
@@ -245,9 +278,48 @@ impl MobileChargingCommunityOwner {
         }
     }
 
-    /// Returns the current progress snapshot for the sync run owner.
-    pub fn sync_snapshot(&self) -> MobileChargingSyncRunState {
-        self.lock().sync_run_state
+    /// Returns the current progress, status, and freshness snapshot for the sync owner.
+    #[must_use]
+    pub fn sync_snapshot(&self) -> MobileChargingSyncSnapshotDto {
+        self.lock().sync_snapshot()
+    }
+
+    /// Records a persisted cache timestamp while the supplied generation owns sync.
+    pub fn record_sync_last_updated(
+        &self,
+        generation: u64,
+        unix_ms: u64,
+    ) -> Option<MobileChargingSyncSnapshotDto> {
+        let mut state = self.lock();
+        if !state.owns_sync(generation) {
+            return None;
+        }
+        state.last_updated_unix_ms = Some(unix_ms);
+        Some(state.sync_snapshot())
+    }
+
+    /// Records the authoritative status for the active sync generation.
+    ///
+    /// When `status` is [`MobileChargingCommunitySyncStatusDto::Synced`] and
+    /// `synced_at_unix_ms` is supplied, `last_updated_unix_ms` updates in the
+    /// same atomic transition. All other statuses preserve the previous timestamp.
+    pub fn finish_sync_round(
+        &self,
+        generation: u64,
+        status: MobileChargingCommunitySyncStatusDto,
+        synced_at_unix_ms: Option<u64>,
+    ) -> Option<MobileChargingSyncSnapshotDto> {
+        let mut state = self.lock();
+        if !state.owns_sync(generation) {
+            return None;
+        }
+        state.sync_status = status;
+        if let (MobileChargingCommunitySyncStatusDto::Synced, Some(timestamp)) =
+            (status, synced_at_unix_ms)
+        {
+            state.last_updated_unix_ms = Some(timestamp);
+        }
+        Some(state.sync_snapshot())
     }
 
     /// Applies a summary only while the supplied generation still owns this sync run.
@@ -369,6 +441,9 @@ impl MobileChargingCommunityOwner {
         if deleted {
             state.reports.clear();
             state.sync_run_state = MobileChargingSyncRunState::default();
+            state.sync_status = MobileChargingCommunitySyncStatusDto::Deleted;
+        } else {
+            state.sync_status = MobileChargingCommunitySyncStatusDto::DeletionPending;
         }
         state.deleted = deleted;
         state.deletion_pending = !deleted;
@@ -443,6 +518,32 @@ pub struct MobileChargingSyncRunState {
     pub pending_count: u32,
     pub downloaded: u32,
     pub uploaded: u32,
+}
+
+/// Complete sync progress, status, and cache freshness snapshot owned by [`MobileChargingCommunityOwner`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileChargingSyncSnapshotDto {
+    pub round: u32,
+    pub attempt: u32,
+    pub pending_count: u32,
+    pub downloaded: u32,
+    pub uploaded: u32,
+    pub status: MobileChargingCommunitySyncStatusDto,
+    pub last_updated_unix_ms: Option<u64>,
+}
+
+impl Default for MobileChargingSyncSnapshotDto {
+    fn default() -> Self {
+        Self {
+            round: 0,
+            attempt: 0,
+            pending_count: 0,
+            downloaded: 0,
+            uploaded: 0,
+            status: MobileChargingCommunitySyncStatusDto::NotStarted,
+            last_updated_unix_ms: None,
+        }
+    }
 }
 
 impl From<MobileChargingSyncRunState> for application::SyncRunState {
@@ -759,7 +860,13 @@ mod tests {
         let next = owner.next_sync(first.generation).expect("queued retry");
         assert!(next.explicit_retry && next.run_now);
         assert_ne!(next.generation, first.generation);
-        assert_eq!(owner.sync_snapshot(), MobileChargingSyncRunState::default());
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncSnapshotDto {
+                status: MobileChargingCommunitySyncStatusDto::Syncing,
+                ..MobileChargingSyncSnapshotDto::default()
+            }
+        );
         assert_eq!(owner.next_sync(first.generation), None);
         assert!(
             owner
@@ -814,7 +921,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(observed.action, MobileChargingSyncAction::NextRound);
-        assert_eq!(owner.sync_snapshot(), observed.state);
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncSnapshotDto {
+                round: observed.state.round,
+                attempt: observed.state.attempt,
+                pending_count: observed.state.pending_count,
+                downloaded: observed.state.downloaded,
+                uploaded: observed.state.uploaded,
+                status: MobileChargingCommunitySyncStatusDto::Syncing,
+                last_updated_unix_ms: None,
+            }
+        );
 
         let retry = owner
             .observe_sync_error(plan.generation, MobileChargingError::Network)
@@ -823,7 +941,18 @@ mod tests {
             retry.action,
             MobileChargingSyncAction::Retry { after_seconds: 1 }
         );
-        assert_eq!(owner.sync_snapshot(), retry.state);
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncSnapshotDto {
+                round: retry.state.round,
+                attempt: retry.state.attempt,
+                pending_count: retry.state.pending_count,
+                downloaded: retry.state.downloaded,
+                uploaded: retry.state.uploaded,
+                status: MobileChargingCommunitySyncStatusDto::Syncing,
+                last_updated_unix_ms: None,
+            }
+        );
         assert_eq!(retry.state.pending_count, 4);
         assert_eq!(retry.state.downloaded, 2);
         assert_eq!(retry.state.uploaded, 3);
@@ -864,7 +993,18 @@ mod tests {
                 )
                 .is_none()
         );
-        assert_eq!(owner.sync_snapshot(), accepted.state);
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncSnapshotDto {
+                round: accepted.state.round,
+                attempt: accepted.state.attempt,
+                pending_count: accepted.state.pending_count,
+                downloaded: accepted.state.downloaded,
+                uploaded: accepted.state.uploaded,
+                status: MobileChargingCommunitySyncStatusDto::Syncing,
+                last_updated_unix_ms: None,
+            }
+        );
 
         let active = owner.request_sync(false);
         assert_eq!(
@@ -877,9 +1017,21 @@ mod tests {
                 .observe_sync_error(active.generation, MobileChargingError::Network)
                 .is_none()
         );
-        assert_eq!(owner.sync_snapshot(), MobileChargingSyncRunState::default());
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncSnapshotDto {
+                status: MobileChargingCommunitySyncStatusDto::Syncing,
+                ..MobileChargingSyncSnapshotDto::default()
+            }
+        );
         assert!(owner.finish_deletion(deletion, true));
-        assert_eq!(owner.sync_snapshot(), MobileChargingSyncRunState::default());
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncSnapshotDto {
+                status: MobileChargingCommunitySyncStatusDto::Deleted,
+                ..MobileChargingSyncSnapshotDto::default()
+            }
+        );
         assert!(
             owner
                 .sync_result_for_error(active.generation, MobileChargingError::Network)
@@ -1104,9 +1256,10 @@ mod tests {
         assert_ne!(follow_up.generation, first.generation);
         assert_eq!(
             owner.sync_snapshot(),
-            MobileChargingSyncRunState {
+            MobileChargingSyncSnapshotDto {
                 pending_count: 5,
-                ..MobileChargingSyncRunState::default()
+                status: MobileChargingCommunitySyncStatusDto::Syncing,
+                ..MobileChargingSyncSnapshotDto::default()
             }
         );
         assert_eq!(owner.next_sync(first.generation), None);
@@ -1297,5 +1450,172 @@ mod tests {
             None
         );
         assert!(owner.finish_deletion(deletion, true));
+    }
+
+    #[test]
+    fn community_owner_owns_status_and_last_updated_across_sync_rounds() {
+        let owner = MobileChargingCommunityOwner::new();
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncSnapshotDto::default()
+        );
+
+        let first = owner.request_sync(false);
+        assert_eq!(
+            owner.sync_snapshot().status,
+            MobileChargingCommunitySyncStatusDto::Syncing
+        );
+        let observed = owner
+            .record_sync_last_updated(first.generation, 1_700_000_000_000)
+            .expect("active sync records persisted timestamp");
+        assert_eq!(observed.last_updated_unix_ms, Some(1_700_000_000_000));
+
+        // Summary observation must not replace the outer status before finish_sync_round.
+        owner
+            .observe_sync_summary(
+                first.generation,
+                MobileChargingSyncSummaryDto {
+                    pending_count: 2,
+                    downloaded: 3,
+                    uploaded: 1,
+                    outcome: MobileChargingSyncOutcome::Finished {
+                        result: MobileChargingSyncResult::Synced,
+                    },
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            owner.sync_snapshot().status,
+            MobileChargingCommunitySyncStatusDto::Syncing
+        );
+
+        // Non-synced completions preserve the previously recorded timestamp.
+        let offline = owner
+            .finish_sync_round(
+                first.generation,
+                MobileChargingCommunitySyncStatusDto::Offline,
+                Some(1_700_000_999_000),
+            )
+            .expect("active sync finishes with offline");
+        assert_eq!(
+            offline.status,
+            MobileChargingCommunitySyncStatusDto::Offline
+        );
+        assert_eq!(offline.last_updated_unix_ms, Some(1_700_000_000_000));
+
+        // Synced completion updates timestamp atomically when supplied.
+        let synced = owner
+            .finish_sync_round(
+                first.generation,
+                MobileChargingCommunitySyncStatusDto::Synced,
+                Some(1_700_000_500_000),
+            )
+            .expect("active sync finishes with synced");
+        assert_eq!(synced.status, MobileChargingCommunitySyncStatusDto::Synced);
+        assert_eq!(synced.last_updated_unix_ms, Some(1_700_000_500_000));
+
+        // Persisted readback winning passes None so finish_sync_round preserves it.
+        owner
+            .record_sync_last_updated(first.generation, 1_700_000_400_000)
+            .unwrap();
+        let preserved = owner
+            .finish_sync_round(
+                first.generation,
+                MobileChargingCommunitySyncStatusDto::Synced,
+                None,
+            )
+            .expect("active sync preserves persisted timestamp");
+        assert_eq!(
+            preserved.status,
+            MobileChargingCommunitySyncStatusDto::Synced
+        );
+        assert_eq!(preserved.last_updated_unix_ms, Some(1_700_000_400_000));
+
+        let queued = owner.request_sync(false);
+        assert!(!queued.run_now);
+        let follow_up = owner.next_sync(first.generation).expect("queued follow-up");
+        let follow_up_snapshot = owner.sync_snapshot();
+        assert_eq!(
+            follow_up_snapshot.status,
+            MobileChargingCommunitySyncStatusDto::Syncing
+        );
+        assert_eq!(follow_up_snapshot.pending_count, 2);
+        assert_eq!(
+            follow_up_snapshot.last_updated_unix_ms,
+            Some(1_700_000_400_000)
+        );
+
+        // Stale generation and cancelled runs cannot mutate status or timestamp.
+        assert_owner_rejects_stale_round_updates(&owner, first.generation, follow_up_snapshot);
+        owner.cancel_sync(true);
+        assert_owner_rejects_stale_round_updates(&owner, follow_up.generation, follow_up_snapshot);
+    }
+
+    fn assert_owner_rejects_stale_round_updates(
+        owner: &MobileChargingCommunityOwner,
+        stale_generation: u64,
+        expected: MobileChargingSyncSnapshotDto,
+    ) {
+        assert!(
+            owner
+                .record_sync_last_updated(stale_generation, 1)
+                .is_none()
+        );
+        assert!(
+            owner
+                .finish_sync_round(
+                    stale_generation,
+                    MobileChargingCommunitySyncStatusDto::Conflict,
+                    Some(1),
+                )
+                .is_none()
+        );
+        assert_eq!(owner.sync_snapshot(), expected);
+    }
+
+    #[test]
+    fn community_owner_updates_status_on_deletion_outcomes_and_keeps_it_on_abort() {
+        let owner = MobileChargingCommunityOwner::new();
+        let sync = owner.request_sync(false);
+        owner
+            .record_sync_last_updated(sync.generation, 1_700_000_111_000)
+            .unwrap();
+        owner
+            .finish_sync_round(
+                sync.generation,
+                MobileChargingCommunitySyncStatusDto::Pending,
+                None,
+            )
+            .unwrap();
+        assert_eq!(owner.next_sync(sync.generation), None);
+
+        let aborted = owner.begin_deletion();
+        assert!(owner.abort_deletion(aborted));
+        assert_eq!(
+            owner.sync_snapshot().status,
+            MobileChargingCommunitySyncStatusDto::Pending
+        );
+        assert_eq!(
+            owner.sync_snapshot().last_updated_unix_ms,
+            Some(1_700_000_111_000)
+        );
+
+        let pending = owner.begin_deletion();
+        assert!(owner.finish_deletion(pending, false));
+        assert_eq!(
+            owner.sync_snapshot().status,
+            MobileChargingCommunitySyncStatusDto::DeletionPending
+        );
+
+        let deleted = owner.begin_deletion();
+        assert!(owner.finish_deletion(deleted, true));
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncSnapshotDto {
+                status: MobileChargingCommunitySyncStatusDto::Deleted,
+                last_updated_unix_ms: Some(1_700_000_111_000),
+                ..MobileChargingSyncSnapshotDto::default()
+            }
+        );
     }
 }
