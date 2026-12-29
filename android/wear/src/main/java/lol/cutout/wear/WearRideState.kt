@@ -32,26 +32,19 @@ data class WearRideState(
         nowEpochMs: Long = 0L,
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
     ): Long {
-        if (!connected || stale || receivedAtElapsedMs <= 0L || nowElapsedMs <= 0L) return 0L
-        if (maxAgeMs <= 0L || maxClockSkewMs < 0L) return 0L
-        if (publishedAtEpochMs <= 0L || validUntilEpochMs <= 0L) return 0L
-        val frameLifetime = checkedSubtract(validUntilEpochMs, publishedAtEpochMs) ?: return 0L
-        if (frameLifetime <= 0L || frameLifetime > maxAgeMs) return 0L
-        val elapsed = checkedSubtract(nowElapsedMs, receivedAtElapsedMs) ?: return 0L
-        if (elapsed !in 0L until maxAgeMs) return 0L
-        val monotonicAgeCap = checkedSubtract(maxAgeMs, elapsed) ?: return 0L
-        val monotonicCap = minOf(frameLifetime, monotonicAgeCap)
-        if (validUntilElapsedMs < 0L) return 0L
-        if (validUntilElapsedMs > 0L) {
-            val untilElapsedDeadline = checkedSubtract(validUntilElapsedMs, nowElapsedMs) ?: return 0L
-            return minOf(untilElapsedDeadline, monotonicCap).coerceAtLeast(0L)
+        if (!connected || stale || maxClockSkewMs < 0L || validUntilElapsedMs < 0L) return 0L
+        val lifetime = frameLifetime(publishedAtEpochMs, validUntilEpochMs, maxAgeMs)
+        if (receivedAtElapsedMs <= 0L || nowElapsedMs < receivedAtElapsedMs) return 0L
+        val elapsed = nowElapsedMs - receivedAtElapsedMs
+        if (elapsed >= lifetime) return 0L
+        val remaining = if (validUntilElapsedMs > 0L) {
+            validUntilElapsedMs - nowElapsedMs
+        } else {
+            // Without a pinned deadline, a clock rollback cannot establish freshness.
+            val wallNow = nowEpochMs.takeIf { it != 0L } ?: System.currentTimeMillis()
+            remainingFromWallMs(wallNow, publishedAtEpochMs, validUntilEpochMs, maxAgeMs, 0L)
         }
-        val nowWallMs = nowEpochMs.takeIf { it != 0L } ?: System.currentTimeMillis()
-        val wallAge = checkedSubtract(nowWallMs, publishedAtEpochMs) ?: return 0L
-        if (wallAge !in 0L until maxAgeMs) return 0L
-        val untilWallDeadline = checkedSubtract(validUntilEpochMs, nowWallMs) ?: return 0L
-        val wallAgeCap = checkedSubtract(maxAgeMs, wallAge) ?: return 0L
-        return minOf(untilWallDeadline, wallAgeCap, monotonicCap).coerceAtLeast(0L)
+        return minOf(remaining, lifetime - elapsed).coerceAtLeast(0L)
     }
 
     companion object {
@@ -265,23 +258,21 @@ data class WearRideState(
             if (storedBootCount >= 0 && currentBootCount >= 0 && storedBootCount != currentBootCount) {
                 return 0L
             }
-            val elapsed = checkedSubtract(nowElapsedMs, receivedAtElapsedMs) ?: return 0L
-            if (elapsed !in 0L until maxAgeMs) return 0L
-            // Preferences survive reboot: bound by wall clock as well, and never extend past
-            // the originally stored monotonic deadline or the Rust-provided frame lifetime.
-            val remainingFromWall = remainingFromWallMs(
-                wallNow = wallNow,
-                publishedAt = publishedAtEpochMs,
-                validUntil = validUntilEpochMs,
-                maxAgeMs = maxAgeMs,
-                maxClockSkewMs = maxClockSkewMs,
+            if (nowElapsedMs < receivedAtElapsedMs || nowElapsedMs >= storedDeadlineElapsedMs) return 0L
+            val lifetime = frameLifetime(publishedAtEpochMs, validUntilEpochMs, maxAgeMs)
+            val elapsed = nowElapsedMs - receivedAtElapsedMs
+            if (elapsed >= lifetime) return 0L
+            val wallRemaining = remainingFromWallMs(
+                wallNow, publishedAtEpochMs, validUntilEpochMs, maxAgeMs, maxClockSkewMs,
             )
-            if (remainingFromWall <= 0L) return 0L
-            val frameLifetime = checkedSubtract(validUntilEpochMs, publishedAtEpochMs) ?: return 0L
-            val wallDeadline = checkedAdd(nowElapsedMs, remainingFromWall) ?: return 0L
-            val lifetimeDeadline = checkedAdd(receivedAtElapsedMs, minOf(frameLifetime, maxAgeMs)) ?: return 0L
-            val deadline = minOf(storedDeadlineElapsedMs, wallDeadline, lifetimeDeadline)
-            return if (deadline > nowElapsedMs) deadline else 0L
+            if (wallRemaining == 0L) return 0L
+            // The stored deadline bounds the sum even if the wall clock rolls back.
+            return nowElapsedMs + minOf(storedDeadlineElapsedMs - nowElapsedMs, lifetime - elapsed, wallRemaining)
+        }
+
+        private fun frameLifetime(publishedAt: Long, validUntil: Long, maxAgeMs: Long): Long {
+            if (publishedAt <= 0L || validUntil <= publishedAt) return 0L
+            return (validUntil - publishedAt).takeIf { it <= maxAgeMs } ?: 0L
         }
 
         internal fun remainingFromWallMs(
@@ -291,28 +282,15 @@ data class WearRideState(
             maxAgeMs: Long,
             maxClockSkewMs: Long,
         ): Long {
-            if (publishedAt <= 0L || validUntil <= 0L || maxAgeMs <= 0L || maxClockSkewMs < 0L) {
-                return 0L
-            }
-            val frameLifetime = checkedSubtract(validUntil, publishedAt) ?: return 0L
-            if (frameLifetime <= 0L || frameLifetime > maxAgeMs) return 0L
-            val wallAge = checkedSubtract(wallNow, publishedAt) ?: return 0L
-            // Reject readings too far ahead (beyond Rust clock-skew allowance) or at/past Rust max age.
-            if (wallAge < -maxClockSkewMs || wallAge >= maxAgeMs) return 0L
-            val effectiveWallAge = wallAge.coerceAtLeast(0L)
-            val effectiveNow = checkedAdd(publishedAt, effectiveWallAge) ?: return 0L
-            val untilDeadline = checkedSubtract(validUntil, effectiveNow) ?: return 0L
-            val ageRemaining = checkedSubtract(maxAgeMs, effectiveWallAge) ?: return 0L
-            return minOf(untilDeadline, ageRemaining).coerceAtLeast(0L)
+            val lifetime = frameLifetime(publishedAt, validUntil, maxAgeMs)
+            if (lifetime == 0L || wallNow <= 0L || maxClockSkewMs < 0L) return 0L
+            val age = wallNow - publishedAt
+            if (age < -maxClockSkewMs) return 0L
+            return (lifetime - age.coerceAtLeast(0L)).coerceAtLeast(0L)
         }
 
         private fun currentBootCount(context: Context): Int =
             Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
-
-        private fun checkedSubtract(a: Long, b: Long): Long? {
-            val result = a - b
-            return if (((a xor b) and (a xor result)) < 0L) null else result
-        }
 
         private fun checkedAdd(a: Long, b: Long): Long? {
             val result = a + b
