@@ -1542,7 +1542,7 @@ final class CutoutAppModel {
                 vescApplication: session?.identity?.protocol == .vesc ? session?.identity?.vescApplication : nil
             ),
             chargeMode: telemetry.chargeMode?.mobileValue,
-            batteryPercent: batteryReading?.percent,
+            batteryPercent: batteryReading.map { UInt8($0.percent) },
             packCapacityWh: telemetry.packCapacityWh,
             batteryObservedAtMs: batteryReading?.observedAtMs
         )
@@ -1630,7 +1630,7 @@ final class CutoutAppModel {
 
     private func flushGarageSnapshotOnDisconnect() async {
         guard garageDatabaseOverride != nil || usesDefaultPersistenceStore,
-            device.selectedRideIdentifier?.isEmpty == false
+            core.rideSessionStateHandle.admitGarageDisconnect()
         else { return }
         do {
             let database: RideDatabaseHandle?
@@ -1687,7 +1687,7 @@ final class CutoutAppModel {
             connected: true,
             wallNowMs: wallNow,
             monotonicNowMs: monotonicNow,
-            batteryPercent: battery?.percent,
+            batteryPercent: battery.map { UInt8($0.percent) },
             voltageMv: voltage,
             odometerMm: telemetry.distance?.value,
             batteryFresh: battery != nil,
@@ -3241,7 +3241,7 @@ final class CutoutAppModel {
                 let freshBattery = RideCockpitTelemetryFormatter.horizonBatteryReading(
                     telemetry: telemetry,
                     now: sampleNow
-                ).map { Int($0.percent) }
+                )?.percent
                 operatingProjection = resolveHorizonOperatingProjection(
                     vehicleKind: vehicleKind,
                     telemetry: telemetry,

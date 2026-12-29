@@ -40,28 +40,15 @@ public enum RideCockpitTelemetryFormatter {
         now: MonotonicMilliseconds
     ) -> MobileHorizonRangeLearningInputDto {
         let chargeMode = telemetry?.chargeMode?.mobileValue
-        let batteryReported: MobileHorizonBatteryReadingDto? = telemetry.flatMap { telemetry in
-            guard let reading = telemetry.batteryLevelReported else { return nil }
-            return MobileHorizonBatteryReadingDto(
-                percent: reading.value,
-                observedAtMs: telemetry.batteryLevelReportedObservedAt?.rawValue
-            )
-        }
-        let batteryEstimated: MobileHorizonBatteryReadingDto? = telemetry.flatMap { telemetry in
-            guard let reading = telemetry.batteryLevelEstimated else { return nil }
-            return MobileHorizonBatteryReadingDto(
-                percent: reading.value,
-                observedAtMs: telemetry.batteryLevelEstimatedObservedAt?.rawValue
-            )
-        }
+        let battery = batteryInputs(telemetry)
         return MobileHorizonRangeLearningInputDto(
             isLive: isLive,
             isStale: isStale,
             operatingState: telemetry?.operatingState,
             chargeMode: chargeMode,
             packCapacityWh: telemetry?.packCapacityWh,
-            batteryReported: batteryReported,
-            batteryEstimated: batteryEstimated,
+            batteryReported: battery.reported,
+            batteryEstimated: battery.estimated,
             nowMs: now.rawValue
         )
     }
@@ -98,30 +85,31 @@ public enum RideCockpitTelemetryFormatter {
         }
     }
 
-    /// Selects the newest usable battery provenance by source priority, considering each
-    /// battery source's own observation clock. Aggregate telemetry freshness is not a substitute.
+    private static func batteryInputs(_ telemetry: TelemetrySnapshot?) -> (
+        reported: MobileHorizonBatteryReadingDto?, estimated: MobileHorizonBatteryReadingDto?
+    ) {
+        guard let telemetry else { return (nil, nil) }
+        return (
+            telemetry.batteryLevelReported.map {
+                MobileHorizonBatteryReadingDto(
+                    percent: $0.value, observedAtMs: telemetry.batteryLevelReportedObservedAt?.rawValue)
+            },
+            telemetry.batteryLevelEstimated.map {
+                MobileHorizonBatteryReadingDto(
+                    percent: $0.value, observedAtMs: telemetry.batteryLevelEstimatedObservedAt?.rawValue)
+            }
+        )
+    }
+
+    /// Format the Rust selection for Ride without choosing a second source or clock.
     public static func horizonBatteryReading(
         telemetry: TelemetrySnapshot?,
         now: MonotonicMilliseconds
-    ) -> MobileHorizonBatterySampleDto? {
-        guard let telemetry else { return nil }
-        let batteryReported = telemetry.batteryLevelReported.map {
-            MobileHorizonBatteryReadingDto(
-                percent: $0.value,
-                observedAtMs: telemetry.batteryLevelReportedObservedAt?.rawValue
-            )
-        }
-        let batteryEstimated = telemetry.batteryLevelEstimated.map {
-            MobileHorizonBatteryReadingDto(
-                percent: $0.value,
-                observedAtMs: telemetry.batteryLevelEstimatedObservedAt?.rawValue
-            )
-        }
+    ) -> (percent: Int, isEstimated: Bool, observedAtMs: UInt64)? {
+        let battery = batteryInputs(telemetry)
         return mobileResolveHorizonBattery(
-            reported: batteryReported,
-            estimated: batteryEstimated,
-            nowMs: now.rawValue
-        )
+            reported: battery.reported, estimated: battery.estimated, nowMs: now.rawValue
+        ).map { (Int($0.percent), $0.isEstimated, $0.observedAtMs) }
     }
 
     /// Converts directional controller speed to nonnegative ride distance speed without signed overflow.
@@ -169,7 +157,7 @@ public enum RideCockpitTelemetryFormatter {
         from telemetry: TelemetrySnapshot,
         now: MonotonicMilliseconds
     ) -> MobileRideCockpitValuesDto {
-        let batteryPercent = horizonBatteryReading(telemetry: telemetry, now: now)?.percent
+        let batteryPercent = horizonBatteryReading(telemetry: telemetry, now: now).map { UInt8($0.percent) }
         let currentMilliamps: Int32? = telemetry.batteryCurrent.flatMap { current in
             switch current {
             case .zero: 0

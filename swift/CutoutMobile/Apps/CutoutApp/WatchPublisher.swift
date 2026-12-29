@@ -119,7 +119,7 @@ extension WatchSnapshot {
             telemetry: t,
             now: now
         ), include(MonotonicMilliseconds(selectedBattery.observedAtMs)) {
-            battery = Int(selectedBattery.percent)
+            battery = selectedBattery.percent
         }
         if include(t.voltageObservedAt) {
             voltage = t.voltage.map { RideUnits.voltageText(millivolts: $0.value) + " V" }
