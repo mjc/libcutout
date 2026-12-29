@@ -1297,13 +1297,21 @@ pub struct HorizonWristTiming {
 pub struct HorizonWristAdditionalTimes {
     /// Overall telemetry sample timestamp.
     pub sample_at_ms: Option<u64>,
+    /// Pack voltage observation time.
     pub voltage_at_ms: Option<u64>,
+    /// Battery current observation time.
     pub current_at_ms: Option<u64>,
+    /// Independent power observation time.
     pub power_at_ms: Option<u64>,
+    /// Motor temperature observation time.
     pub motor_temperature_at_ms: Option<u64>,
+    /// Controller temperature observation time.
     pub controller_temperature_at_ms: Option<u64>,
+    /// Footpad contact observation time.
     pub footpad_contact_at_ms: Option<u64>,
+    /// First footpad sensor observation time.
     pub footpad_adc1_at_ms: Option<u64>,
+    /// Second footpad sensor observation time.
     pub footpad_adc2_at_ms: Option<u64>,
 }
 
@@ -1343,67 +1351,37 @@ pub fn resolve_horizon_wrist_timing_with_fields(
     if !connected {
         return HorizonWristTiming::default();
     }
-    let fresh = |at| ride_observation_is_fresh(Some(at), now_ms);
-    let speed = speed_at.filter(|&at| fresh(at));
-    let pwm = pwm_at.filter(|&at| fresh(at));
-    let sample = additional.sample_at_ms.filter(|&at| fresh(at));
-    let additional_fresh = [
-        additional.voltage_at_ms,
-        additional.current_at_ms,
-        additional.power_at_ms,
-        additional.motor_temperature_at_ms,
-        additional.controller_temperature_at_ms,
-        additional.footpad_contact_at_ms,
-        additional.footpad_adc1_at_ms,
-        additional.footpad_adc2_at_ms,
-    ]
-    .map(|at| at.is_some_and(fresh));
     let battery = resolve_horizon_battery(reported, estimated, now_ms);
-    let Some(oldest) = [
-        speed,
-        pwm,
-        sample,
-        battery.map(|reading| reading.observed_at_ms),
-    ]
-    .into_iter()
-    .flatten()
-    .chain(
-        [
-            additional.voltage_at_ms,
-            additional.current_at_ms,
-            additional.power_at_ms,
-            additional.motor_temperature_at_ms,
-            additional.controller_temperature_at_ms,
-            additional.footpad_contact_at_ms,
-            additional.footpad_adc1_at_ms,
-            additional.footpad_adc2_at_ms,
-        ]
-        .into_iter()
-        .zip(additional_fresh)
-        .filter_map(|(at, is_fresh)| is_fresh.then_some(at).flatten()),
-    )
-    .min() else {
-        return HorizonWristTiming::default();
+    let mut oldest = battery.map(|reading| reading.observed_at_ms);
+    let mut include = |clock: Option<u64>| {
+        let Some(at) = clock.filter(|&at| ride_observation_is_fresh(Some(at), now_ms)) else {
+            return false;
+        };
+        oldest = Some(oldest.map_or(at, |previous| previous.min(at)));
+        true
     };
-    let age_ms = now_ms - oldest;
-    HorizonWristTiming {
-        speed_fresh: speed.is_some(),
-        pwm_fresh: pwm.is_some(),
-        sample_fresh: sample.is_some(),
-        voltage_fresh: additional_fresh[0],
-        current_fresh: additional_fresh[1],
-        power_fresh: additional_fresh[2],
-        motor_temperature_fresh: additional_fresh[3],
-        controller_temperature_fresh: additional_fresh[4],
-        footpad_contact_fresh: additional_fresh[5],
-        footpad_adc1_fresh: additional_fresh[6],
-        footpad_adc2_fresh: additional_fresh[7],
+    let mut timing = HorizonWristTiming {
+        speed_fresh: include(speed_at),
+        pwm_fresh: include(pwm_at),
+        sample_fresh: include(additional.sample_at_ms),
+        voltage_fresh: include(additional.voltage_at_ms),
+        current_fresh: include(additional.current_at_ms),
+        power_fresh: include(additional.power_at_ms),
+        motor_temperature_fresh: include(additional.motor_temperature_at_ms),
+        controller_temperature_fresh: include(additional.controller_temperature_at_ms),
+        footpad_contact_fresh: include(additional.footpad_contact_at_ms),
+        footpad_adc1_fresh: include(additional.footpad_adc1_at_ms),
+        footpad_adc2_fresh: include(additional.footpad_adc2_at_ms),
         battery,
-        age_ms,
-        remaining_ms: RIDE_SESSION_STALE_AFTER
+        ..HorizonWristTiming::default()
+    };
+    if let Some(at) = oldest {
+        timing.age_ms = now_ms - at;
+        timing.remaining_ms = RIDE_SESSION_STALE_AFTER
             .as_milliseconds()
-            .saturating_sub(age_ms),
+            .saturating_sub(timing.age_ms);
     }
+    timing
 }
 
 /// Inputs required to determine whether estimated range learning and calculation are eligible.

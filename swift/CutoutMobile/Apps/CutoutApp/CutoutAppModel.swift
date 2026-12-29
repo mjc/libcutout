@@ -3167,7 +3167,8 @@ final class CutoutAppModel {
                 legacyAlarmLimitPercent: phoneAlarmSettings?.pwmDutyPercent,
                 operatingProjection: operatingProjection,
                 isRefloatPackage: isRefloat,
-                isDemoTelemetryLost: isDemoTelemetryLost
+                isDemoTelemetryLost: isDemoTelemetryLost,
+                connection: isDemoActive ? nil : core.connectionSnapshot
             )
             let peaks = cockpitSessionPeaks
             frame.minimum = peaks.minHeadroomPermille.map { RideUnits.permillePercentText($0) + "%" }

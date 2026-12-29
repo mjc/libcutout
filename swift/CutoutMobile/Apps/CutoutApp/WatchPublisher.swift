@@ -51,7 +51,8 @@ extension WatchSnapshot {
         legacyAlarmLimitPercent: UInt8? = nil,
         operatingProjection: MobileHorizonOperatingProjectionDto? = nil,
         isRefloatPackage: Bool = false,
-        isDemoTelemetryLost: Bool = false
+        isDemoTelemetryLost: Bool = false,
+        connection: ConnectionSnapshot? = nil
     ) {
         operatingState = nil
         isParkedState = nil
@@ -83,12 +84,7 @@ extension WatchSnapshot {
             state = .connecting
             return
         }
-        let batteryReported = t.batteryLevelReported.map {
-            MobileHorizonBatteryReadingDto(percent: $0.value, observedAtMs: t.batteryLevelReportedObservedAt?.rawValue)
-        }
-        let batteryEstimated = t.batteryLevelEstimated.map {
-            MobileHorizonBatteryReadingDto(percent: $0.value, observedAtMs: t.batteryLevelEstimatedObservedAt?.rawValue)
-        }
+        let inputs = RideCockpitTelemetryFormatter.batteryInputs(t)
         let powerObservedAt: MonotonicMilliseconds?
         switch t.powerPresentation {
         case .calculatedPackCurrent:
@@ -100,15 +96,15 @@ extension WatchSnapshot {
         }
         let wristFrame = mobileResolveHorizonWristFrame(
             input: MobileHorizonWristInputDto(
-                displayIsLive: true,
-                connection: nil,
+                displayIsLive: connection == nil,
+                connection: connection,
                 speedMmPerS: t.speed?.value,
                 speedAtMs: t.speedObservedAt?.rawValue,
                 pwmPermille: t.pwm?.permille,
                 pwmAtMs: t.pwmObservedAt?.rawValue,
                 tripDistanceMm: nil,
-                reported: batteryReported,
-                estimated: batteryEstimated,
+                reported: inputs.reported,
+                estimated: inputs.estimated,
                 sampleAtMs: observed.rawValue,
                 voltageAtMs: t.voltage == nil ? nil : t.voltageObservedAt?.rawValue,
                 currentAtMs: t.batteryCurrent == nil ? nil : t.batteryCurrentObservedAt?.rawValue,

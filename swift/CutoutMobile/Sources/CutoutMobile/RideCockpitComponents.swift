@@ -85,7 +85,7 @@ public enum RideCockpitTelemetryFormatter {
         }
     }
 
-    private static func batteryInputs(_ telemetry: TelemetrySnapshot?) -> (
+    public static func batteryInputs(_ telemetry: TelemetrySnapshot?) -> (
         reported: MobileHorizonBatteryReadingDto?, estimated: MobileHorizonBatteryReadingDto?
     ) {
         guard let telemetry else { return (nil, nil) }
