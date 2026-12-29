@@ -471,7 +471,7 @@ final class ChargingCommunitySync {
     private let readLastUpdated: ReadLastUpdated?
     private let sleep: Sleep
     private let enabled: @MainActor () -> Bool
-    private let owner = MobileChargingCommunityOwner()
+    let owner = MobileChargingCommunityOwner()
     private var activeTask: Task<ChargingCommunitySyncStatus, Never>?
     private var deletionGeneration: UInt64?
     private var syncRunState = MobileChargingSyncRunState(

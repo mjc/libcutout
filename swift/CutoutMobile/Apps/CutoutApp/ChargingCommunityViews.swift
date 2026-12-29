@@ -19,13 +19,20 @@ final class ChargingContentReportModel {
 
     var details = ""
     private(set) var state: State = .editing
-    private(set) var preparedReport: MobileChargingContentReport?
+    private let owner: MobileChargingCommunityOwner
+    var hasPendingReport: Bool { owner.pendingReportMessage(spotId: remoteID) != nil }
     private let remoteID: String
     private let submit: Submit
 
-    init(remoteID: String, submit: @escaping Submit = submitToCommunity) {
+    init(
+        remoteID: String,
+        owner: MobileChargingCommunityOwner = ChargingCommunitySync.shared.owner,
+        submit: @escaping Submit = submitToCommunity
+    ) {
         self.remoteID = remoteID
+        self.owner = owner
         self.submit = submit
+        details = owner.pendingReportMessage(spotId: remoteID) ?? ""
     }
 
     static func submitToCommunity(_ report: MobileChargingContentReport) async throws -> MobileChargingReportReceiptDto
@@ -38,15 +45,13 @@ final class ChargingContentReportModel {
         guard state != .submitting else { return }
         if case .sent = state { return }
         do {
-            let report: MobileChargingContentReport
-            if let preparedReport {
-                report = preparedReport
-            } else {
-                report = try MobileChargingContentReport(spotId: remoteID, message: details)
-                preparedReport = report
-            }
+            let generation = owner.currentGeneration()
+            let report = try owner.prepareReport(spotId: remoteID, message: details)
             state = .submitting
             let receipt = try await submit(report)
+            guard owner.acceptReportReceipt(generation: generation, report: report) else {
+                throw MobileChargingError.Unavailable
+            }
             state = .sent(receipt.reportId)
         } catch let error as MobileChargingError {
             let key: String
@@ -96,14 +101,14 @@ struct ChargingContentReportView: View {
                     } else {
                         TextField(localizedAppText("charging.report.details"), text: $model.details, axis: .vertical)
                             .lineLimit(3...6)
-                            .disabled(model.preparedReport != nil)
+                            .disabled(model.hasPendingReport)
                             .accessibilityIdentifier("charging.report.details")
                         if case .failed(let key) = model.state {
                             Text(localizedAppText(key)).foregroundStyle(.red)
                                 .accessibilityIdentifier("charging.report.error")
                         }
                         HorizonPrimaryButton(
-                            localizedAppText(model.preparedReport == nil ? "charging.report.send" : "charging.retry"),
+                            localizedAppText(!model.hasPendingReport ? "charging.report.send" : "charging.retry"),
                             isEnabled: model.state != .submitting
                         ) {
                             Task { await model.send() }

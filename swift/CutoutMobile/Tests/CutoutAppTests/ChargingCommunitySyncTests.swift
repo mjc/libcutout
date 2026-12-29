@@ -907,9 +907,29 @@ final class ChargingContentReportTests: XCTestCase {
         await model.send()
         XCTAssertEqual(model.state, .sent("confirmed-report"))
         XCTAssertEqual(requests.count, 2)
-        XCTAssertTrue(requests[0] === requests[1])
+        XCTAssertEqual(requests[0].operationId(), requests[1].operationId())
         await model.send()
         XCTAssertEqual(requests.count, 2)
+    }
+
+    func testReopenedSheetUsesRustPendingReportAndRejectsDeletedAccountReceipt() async {
+        let owner = MobileChargingCommunityOwner()
+        let spot = UUID().uuidString
+        let first = ChargingContentReportModel(remoteID: spot, owner: owner) { _ in
+            throw MobileChargingError.Network
+        }
+        first.details = "Access changed"
+        await first.send()
+        let next = ChargingContentReportModel(remoteID: spot, owner: owner) { _ in
+            let generation = owner.beginDeletion()
+            XCTAssertTrue(owner.finishDeletion(generation: generation, deleted: true))
+            return MobileChargingReportReceiptDto(reportId: "late")
+        }
+        XCTAssertTrue(next.hasPendingReport)
+        XCTAssertEqual(next.details, "Access changed")
+        await next.send()
+        XCTAssertFalse(next.hasPendingReport)
+        XCTAssertEqual(next.state, .failed("charging.report.unavailable"))
     }
 
     func testInvalidReportDetailsRemainEditableWithoutSending() async {
@@ -921,7 +941,7 @@ final class ChargingContentReportTests: XCTestCase {
         model.details = String(repeating: "é", count: 501)
         await model.send()
         XCTAssertEqual(model.state, .failed("charging.report.invalid_details"))
-        XCTAssertNil(model.preparedReport)
+        XCTAssertFalse(model.hasPendingReport)
         XCTAssertEqual(submissions, 0)
     }
 
