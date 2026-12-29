@@ -85,6 +85,20 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var resolvedHeadroomSeverity: HeadroomSeverity?
     var showsWarningRing: Bool?
     var notice: Notice?
+    var complication: ComplicationPlan?
+
+    struct ComplicationPlan: Codable, Equatable, Sendable {
+        let lifecycleID: String
+        let observationID: String
+        let publishReadings: Bool
+        let reloadInterval: UInt32
+        let writeInterval: UInt32
+
+        func reloadDelay(lastReload: Date, now: Date) -> TimeInterval {
+            let elapsed = now.timeIntervalSince(lastReload)
+            return elapsed < 0 ? 0 : max(0, TimeInterval(reloadInterval) - elapsed)
+        }
+    }
 
     enum ComplicationInstrument: String, CaseIterable, Sendable {
         case battery = "Battery"
@@ -216,6 +230,7 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         resolvedHeadroomSeverity = try c.decodeIfPresent(HeadroomSeverity.self, forKey: .resolvedHeadroomSeverity)
         showsWarningRing = try c.decodeIfPresent(Bool.self, forKey: .showsWarningRing)
         notice = try c.decodeIfPresent(Notice.self, forKey: .notice)
+        complication = try c.decodeIfPresent(ComplicationPlan.self, forKey: .complication)
     }
 
     var isParked: Bool {
@@ -259,39 +274,13 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
         return self
     }
 
-    var hasObservedComplicationValue: Bool {
-        speed != nil || battery != nil || margin != nil || voltage != nil || current != nil || watts != nil
-            || duration != nil
-    }
-
     func hasComplicationReading(for instrument: ComplicationInstrument) -> Bool {
         switch instrument {
         case .battery: battery != nil
-        case .margin: rideMode == .balance && margin != nil
+        case .margin: margin != nil
         case .speed: speed != nil
         case .time: duration != nil
         }
-    }
-
-    static func complicationReloadDelay(lastReload: Date, now: Date, minimumInterval: TimeInterval) -> TimeInterval {
-        max(0, minimumInterval - now.timeIntervalSince(lastReload))
-    }
-
-    func complicationObservationChanged(comparedTo previous: Self?) -> Bool {
-        guard let previous else { return true }
-        return previous.state != state
-            || previous.rideMode != rideMode
-            || previous.unit != unit
-            || previous.speed != speed
-            || previous.battery != battery
-            || previous.voltage != voltage
-            || previous.power != power
-            || previous.watts != watts
-            || previous.margin != margin
-            || previous.duration != duration
-            || previous.distance != distance
-            || previous.operatingState != operatingState
-            || previous.isParkedState != isParkedState
     }
 
     static func receive(_ data: Data, after previous: Self?, at date: Date) -> Self? {

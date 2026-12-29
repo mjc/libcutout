@@ -3,6 +3,28 @@ import CutoutMobileFFI
 import Foundation
 
 extension WatchSnapshot {
+    mutating func prepareComplications(using delivery: MobileWatchDeliveryHandle) {
+        let frameState: MobileWatchFrameStateDto =
+            switch state {
+            case .idle: .idle
+            case .connecting: .connecting
+            case .disconnected: .disconnected
+            case .live: .live
+            case .charging: .charging
+            case .delayed: .delayed
+            }
+        let plan = delivery.complicationPlan(
+            observation: .init(
+                lifecycle: .init(state: frameState, recording: recording, operatingState: operatingState?.rawValue),
+                rideMode: rideMode.rawValue, unit: unit, speed: speed, battery: battery.map { UInt8(clamping: $0) },
+                voltage: voltage, current: current, power: power, watts: watts, margin: margin,
+                duration: duration, distance: distance, parked: isParkedState))
+        complication = ComplicationPlan(
+            lifecycleID: plan.lifecycleId, observationID: plan.observationId,
+            publishReadings: plan.publishReadings, reloadInterval: plan.reloadIntervalSeconds,
+            writeInterval: plan.writeIntervalSeconds)
+    }
+
     mutating func setRideMode(vehicleKind: MobileVehicleKindDto) {
         switch mobileHorizonRideMode(vehicleKind: vehicleKind) {
         case .unavailable: rideMode = .unavailable
@@ -248,7 +270,7 @@ extension WatchSnapshot {
 
             guard decision.updateApplicationContext || decision.sendMessage else { return }
             if decision.includeNotice { frame.notice = notice }
-            guard let frameData = try? JSONEncoder().encode(frame) else { return }
+            guard let frameData = encodeFrame(frame) else { return }
             if decision.updateApplicationContext {
                 do {
                     try session.updateApplicationContext([WatchSnapshot.key: frameData])
@@ -263,6 +285,12 @@ extension WatchSnapshot {
             guard decision.sendMessage else { return }
             Self.sendFrameData(frameData, session: session, log: log)
             delivery.recordMessageDispatched(nowMs: now)
+        }
+
+        private func encodeFrame(_ snapshot: WatchSnapshot) -> Data? {
+            var frame = snapshot
+            frame.prepareComplications(using: delivery)
+            return try? JSONEncoder().encode(frame)
         }
 
         private static var monotonicMilliseconds: UInt64 {
@@ -304,7 +332,7 @@ extension WatchSnapshot {
             }
             let reply = UncheckedReply(handler: replyHandler)
             Task { @MainActor in
-                if let frame = self.snapshot(), let encoded = try? JSONEncoder().encode(frame) {
+                if let frame = self.snapshot(), let encoded = self.encodeFrame(frame) {
                     reply.handler(encoded)
                     self.delivery.recordMessageDispatched(nowMs: Self.monotonicMilliseconds)
                 } else {

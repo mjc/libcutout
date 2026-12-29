@@ -4,6 +4,7 @@ import WidgetKit
 private struct RideEntry: TimelineEntry {
     let date: Date
     let snapshot: WatchSnapshot?
+    var isPlaceholder = false
 
     func observed(for instrument: Instrument) -> WatchSnapshot? {
         guard let snapshot, snapshot.hasComplicationReading(for: instrument.snapshotInstrument) else { return nil }
@@ -11,7 +12,7 @@ private struct RideEntry: TimelineEntry {
     }
 
     var rectangularObserved: WatchSnapshot? {
-        guard let snapshot, snapshot.hasObservedComplicationValue else { return nil }
+        guard let snapshot, isPlaceholder || snapshot.complication?.publishReadings == true else { return nil }
         return snapshot
     }
 }
@@ -26,7 +27,7 @@ private struct RideProvider: TimelineProvider {
         sample.battery = 76
         sample.margin = 38
         sample.duration = "32:18"
-        return RideEntry(date: .now, snapshot: sample)
+        return RideEntry(date: .now, snapshot: sample, isPlaceholder: true)
     }
 
     private func entry() -> RideEntry {

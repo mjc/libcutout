@@ -24,21 +24,12 @@ final class WatchLink: NSObject, WCSessionDelegate {
     private var lastRequest = Date.distantPast
     private(set) var reconnectedUntil = Date.distantPast
     private var lastReload = UserDefaults.standard.object(forKey: "complicationLastReloadAt") as? Date ?? .distantPast
-    @ObservationIgnored private var lastReloadedObservation = UserDefaults.standard.data(
-        forKey: "complicationLastReloadedObservation"
-    )
-    .flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
+    @ObservationIgnored private var lastReloadedID = UserDefaults.standard.string(forKey: "complicationLastReloadedID")
     @ObservationIgnored private var pendingSnapshot = UserDefaults.standard.data(forKey: "complicationPendingSnapshot")
         .flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
-    @ObservationIgnored private var lastObservedSnapshot = UserDefaults.standard.data(
-        forKey: "complicationLastObservedSnapshot"
-    )
-    .flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
-    @ObservationIgnored private var observationReloadPending = UserDefaults.standard.bool(
-        forKey: "complicationObservationReloadPending")
+        .flatMap { $0.complication == nil ? nil : $0 }
     @ObservationIgnored private var pendingReloadTask: Task<Void, Never>?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
-    private let complicationReloadInterval: TimeInterval = 15 * 60
     private var player: AVAudioPlayer?
     private var active = false
     private var sessionEpoch: UInt64 = 0
@@ -72,8 +63,9 @@ final class WatchLink: NSObject, WCSessionDelegate {
         if clearNotice { notice = nil }
         if let frame {
             let now = Date()
-            let target = sharedComplicationSnapshot(for: frame, at: now)
-            writeSharedSnapshot(target, at: now)
+            if let target = sharedComplicationSnapshot(for: frame, at: now) {
+                writeSharedSnapshot(target, at: now)
+            }
         }
         pendingReloadTask?.cancel()
         pendingReloadTask = nil
@@ -165,66 +157,48 @@ final class WatchLink: NSObject, WCSessionDelegate {
             samples.append(next)
             if samples.count > 40 { samples.removeFirst() }
         }
-        let sharedTarget = sharedComplicationSnapshot(for: next, at: now)
-        let lifecycleChanged =
-            previous?.state != next.state
-            || previous?.recording != next.recording
-            || previous?.operatingState != next.operatingState
-        let observationChanged = sharedTarget.complicationObservationChanged(comparedTo: lastReloadedObservation)
-        if lifecycleChanged || observationChanged || observationReloadPending {
-            observationReloadPending = true
-            pendingSnapshot = sharedTarget
-            persistPendingReload()
+        if let plan = next.complication, let target = sharedComplicationSnapshot(for: next, at: now) {
+            let lifecycleChanged = previous?.complication?.lifecycleID != plan.lifecycleID
+            if lifecycleChanged || target.complication?.observationID != lastReloadedID || pendingSnapshot != nil {
+                pendingSnapshot = target
+                if let data = try? JSONEncoder().encode(target) {
+                    UserDefaults.standard.set(data, forKey: "complicationPendingSnapshot")
+                }
+            }
+            if !active || lifecycleChanged || now.timeIntervalSince(lastWrite) >= TimeInterval(plan.writeInterval) {
+                writeSharedSnapshot(target, at: now)
+            }
+            servicePendingReload(at: now)
         }
-        // WidgetKit can request a timeline independently while a reload is deferred.
-        // Background delivery may be the last update before suspension.
-        if !active || lifecycleChanged || now.timeIntervalSince(lastWrite) >= 1 {
-            writeSharedSnapshot(sharedTarget, at: now)
-        }
-        servicePendingReload(at: now)
         guard active, let event = next.notice, event.visible(on: next, at: now) else { return }
         notice = event
         if !event.saved { play(critical: event.critical) }
     }
 
-    private func persistPendingReload() {
-        let defaults = UserDefaults.standard
-        defaults.set(observationReloadPending, forKey: "complicationObservationReloadPending")
-        if let pendingSnapshot, let data = try? JSONEncoder().encode(pendingSnapshot) {
-            defaults.set(data, forKey: "complicationPendingSnapshot")
-        }
-    }
-
     private func servicePendingReload(at now: Date) {
-        guard active, observationReloadPending else { return }
-        let remaining = WatchSnapshot.complicationReloadDelay(
-            lastReload: lastReload, now: now, minimumInterval: complicationReloadInterval)
+        guard active, let pendingSnapshot, let plan = pendingSnapshot.complication else { return }
+        let remaining = plan.reloadDelay(lastReload: lastReload, now: now)
         guard remaining <= 0 else {
             schedulePendingReload(after: remaining)
             return
         }
-        guard let pendingSnapshot, writeSharedSnapshot(pendingSnapshot, at: now) else { return }
+        guard writeSharedSnapshot(pendingSnapshot, at: now) else { return }
         WidgetCenter.shared.reloadAllTimelines()
         lastReload = now
-        lastReloadedObservation = pendingSnapshot
-        observationReloadPending = false
+        lastReloadedID = plan.observationID
         self.pendingSnapshot = nil
         let defaults = UserDefaults.standard
         defaults.set(now, forKey: "complicationLastReloadAt")
-        if let data = try? JSONEncoder().encode(pendingSnapshot) {
-            defaults.set(data, forKey: "complicationLastReloadedObservation")
-        }
-        defaults.set(false, forKey: "complicationObservationReloadPending")
+        defaults.set(plan.observationID, forKey: "complicationLastReloadedID")
         defaults.removeObject(forKey: "complicationPendingSnapshot")
         pendingReloadTask?.cancel()
         pendingReloadTask = nil
     }
 
     private func schedulePendingReload(after delay: TimeInterval) {
-        guard active, observationReloadPending, pendingReloadTask == nil else { return }
-        let boundedDelay = min(max(0, delay), complicationReloadInterval)
+        guard active, pendingSnapshot != nil, pendingReloadTask == nil else { return }
         pendingReloadTask = Task { [weak self] in
-            let nanoseconds = UInt64(boundedDelay * 1_000_000_000)
+            let nanoseconds = UInt64(delay * 1_000_000_000)
             try? await Task.sleep(nanoseconds: nanoseconds)
             guard !Task.isCancelled else { return }
             self?.pendingReloadTask = nil
@@ -232,23 +206,23 @@ final class WatchLink: NSObject, WCSessionDelegate {
         }
     }
 
-    private func sharedComplicationSnapshot(for next: WatchSnapshot, at now: Date) -> WatchSnapshot {
-        if next.hasObservedComplicationValue, [.live, .charging].contains(next.state) {
-            lastObservedSnapshot = next
-            if let data = try? JSONEncoder().encode(next) {
-                UserDefaults.standard.set(data, forKey: "complicationLastObservedSnapshot")
-            }
-            return next
+    private func sharedComplicationSnapshot(for next: WatchSnapshot, at now: Date) -> WatchSnapshot? {
+        guard let plan = next.complication else { return nil }
+        if plan.publishReadings {
+            var copy = next
+            copy.notice = nil
+            return copy
         }
-        if let retained = [lastObservedSnapshot, pendingSnapshot, lastReloadedObservation]
-            .compactMap({ $0 })
-            .first(where: { $0.hasObservedComplicationValue })
-        {
-            var expired = retained
-            expired.expires = min(retained.expires, now)
-            return expired
-        }
-        return next
+        // Never extend the lifetime of a retained reading on a loss of telemetry.
+        guard
+            var retained = pendingSnapshot
+                ?? UserDefaults(suiteName: WatchSnapshot.group)?
+                .data(forKey: WatchSnapshot.key)
+                .flatMap({ WatchSnapshot.receive($0, after: nil, at: now) }),
+            retained.complication?.publishReadings == true
+        else { return nil }
+        retained.expires = min(retained.expires, now)
+        return retained
     }
 
     @discardableResult

@@ -131,47 +131,46 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertFalse(frame.fresh(at: now.addingTimeInterval(0.1)))
     }
 
-    func testComplicationObservationComparisonIncludesDurationAndPendingMetrics() {
-        let baseline = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
-        var changed = baseline
-        changed.duration = "00:12"
-        XCTAssertTrue(changed.complicationObservationChanged(comparedTo: baseline))
-        XCTAssertFalse(baseline.complicationObservationChanged(comparedTo: baseline))
-        XCTAssertTrue(changed.complicationObservationChanged(comparedTo: nil))
-
-        var voltageChanged = baseline
-        voltageChanged.voltage = "94.8 V"
-        XCTAssertTrue(voltageChanged.complicationObservationChanged(comparedTo: baseline))
-
-        var powerChanged = baseline
-        powerChanged.power = "0.87 kW"
-        XCTAssertTrue(powerChanged.complicationObservationChanged(comparedTo: baseline))
-
-        var wattsChanged = baseline
-        wattsChanged.watts = 872
-        XCTAssertTrue(wattsChanged.complicationObservationChanged(comparedTo: baseline))
-
-        var parkedChanged = baseline
-        parkedChanged.isParkedState = true
-        XCTAssertTrue(parkedChanged.complicationObservationChanged(comparedTo: baseline))
+    func testComplicationRevisionsSurviveTransmissionAndIncludeChangedReadings() throws {
+        let delivery = MobileWatchDeliveryHandle()
+        var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
+        frame.prepareComplications(using: delivery)
+        let baseline = try XCTUnwrap(frame.complication)
+        XCTAssertFalse(baseline.publishReadings)
+        frame.sent = now.addingTimeInterval(1)
+        frame.prepareComplications(using: delivery)
+        XCTAssertEqual(frame.complication, baseline)
+        let changes: [(inout WatchSnapshot) -> Void] = [
+            { $0.duration = "00:12" }, { $0.voltage = "94.8 V" }, { $0.current = "8 A" },
+            { $0.power = "872 W" }, { $0.watts = 872 }, { $0.isParkedState = true },
+        ]
+        for change in changes {
+            let previous = frame.complication
+            change(&frame)
+            frame.prepareComplications(using: delivery)
+            let plan = try XCTUnwrap(frame.complication)
+            XCTAssertNotEqual(plan.observationID, previous?.observationID)
+            XCTAssertEqual(plan.lifecycleID, baseline.lifecycleID)
+            XCTAssertTrue(plan.publishReadings)
+            let decoded = try JSONDecoder().decode(WatchSnapshot.self, from: JSONEncoder().encode(frame))
+            XCTAssertEqual(decoded.complication, plan)
+        }
+        frame.state = .disconnected
+        frame.prepareComplications(using: delivery)
+        XCTAssertNotEqual(frame.complication?.lifecycleID, baseline.lifecycleID)
+        XCTAssertEqual(frame.complication?.publishReadings, false)
     }
 
-    func testRideTimeMakesAStaleComplicationObservationAvailable() {
+    func testComplicationReloadDelayPreservesThePersistedBudget() throws {
         var frame = WatchSnapshot(sent: now, expires: now.addingTimeInterval(2), state: .live)
         frame.duration = "12:34"
-        XCTAssertTrue(frame.hasObservedComplicationValue)
-    }
-
-    func testComplicationReloadDelayPreservesThePersistedBudget() {
+        frame.prepareComplications(using: MobileWatchDeliveryHandle())
+        let plan = try XCTUnwrap(frame.complication)
+        XCTAssertTrue(plan.publishReadings)
         let lastReload = now.addingTimeInterval(-60)
-        XCTAssertEqual(
-            WatchSnapshot.complicationReloadDelay(
-                lastReload: lastReload, now: now, minimumInterval: 900),
-            840)
-        XCTAssertEqual(
-            WatchSnapshot.complicationReloadDelay(
-                lastReload: lastReload, now: lastReload.addingTimeInterval(901), minimumInterval: 900),
-            0)
+        XCTAssertEqual(plan.reloadDelay(lastReload: lastReload, now: now), 840)
+        XCTAssertEqual(plan.reloadDelay(lastReload: lastReload, now: lastReload.addingTimeInterval(901)), 0)
+        XCTAssertEqual(plan.reloadDelay(lastReload: now, now: lastReload), 0)
     }
 
     func testLaterFramesCannotKeepAnOldWarningOnScreen() {
@@ -264,7 +263,10 @@ final class WatchSnapshotTests: XCTestCase {
 
         var changedDriveFrame = frame
         changedDriveFrame.rideMode = .drive
-        XCTAssertTrue(changedDriveFrame.complicationObservationChanged(comparedTo: frame))
+        let delivery = MobileWatchDeliveryHandle()
+        frame.prepareComplications(using: delivery)
+        changedDriveFrame.prepareComplications(using: delivery)
+        XCTAssertNotEqual(changedDriveFrame.complication?.observationID, frame.complication?.observationID)
 
         // Unavailable mode never selects the Balance footpad sky preset.
         var unavailableWithPad = frame
