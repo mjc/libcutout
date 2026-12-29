@@ -146,7 +146,7 @@ func vescDebugRows(_ snapshot: VescRideSnapshot?, phase: SessionConnectionPhase,
     let protocolText = vescDebugProtocolText(snapshot.application)
     let stateText = vescOperatingStateText(snapshot)
     let notificationText = notificationCount.formatted()
-    return [
+    var rows = [
         RideKeyValueRow(
             id: "phase", label: localizedAppText("vesc.debug.row.session"),
             metricValue: .status(display: phaseText, accessibility: phaseText)),
@@ -168,9 +168,17 @@ func vescDebugRows(_ snapshot: VescRideSnapshot?, phase: SessionConnectionPhase,
         RideKeyValueRow(
             id: "motor-current", label: localizedAppText("vesc.debug.row.motor_current"),
             metricValue: vescDebugMetricValue(snapshot.motorCurrentMetricValue, format: "vesc.debug.value.current")),
-        RideKeyValueRow(
-            id: "footpad", label: localizedAppText("vesc.debug.row.footpad"), metricValue: snapshot.footpadMetricValue),
     ]
+    if mobileRideSupportsFootpad(
+        vehicleKind: snapshot.vehicleKind,
+        isRefloatPackage: snapshot.application == .refloat || snapshot.application == .float
+    ) {
+        rows.append(
+            RideKeyValueRow(
+                id: "footpad", label: localizedAppText("vesc.debug.row.footpad"),
+                metricValue: snapshot.footpadMetricValue))
+    }
+    return rows
 }
 
 func vescMotorConfigurationRows(_ configuration: MobileVescMotorConfigurationDto?) -> [RideKeyValueRow] {

@@ -5943,6 +5943,43 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
+    func testHorizonOperatingProjectionIgnoresSkateboardFootpadTelemetry() {
+        let driver = SessionDriverSpy(rows: [])
+        let model = CutoutAppModel(core: driver)
+        model.start()
+        let projection = model.resolveHorizonOperatingProjection(
+            vehicleKind: .eskate,
+            telemetry: TelemetrySnapshot(
+                at: MonotonicMilliseconds(2_000),
+                speed: Speed(value: 0),
+                operatingState: .riding,
+                footpadContactObservedAt: MonotonicMilliseconds(2_000)
+            ),
+            batteryPercent: 72,
+            footpad: FootpadTelemetry(state: 0x03, contactState: .both),
+            isRefloatPackage: false,
+            isStale: false,
+            linkStage: .live
+        )
+
+        XCTAssertFalse(projection.padGlowEngaged)
+    }
+
+    func testVescDebugFootpadRowFollowsRustVehicleCapability() throws {
+        let skateboard = VescRideSnapshot(
+            title: "Refloat skateboard", vehicleKind: .eskate, application: .refloat,
+            controllerState: .armed, footpad: FootpadTelemetry(state: 3, contactState: .both))
+        let onewheel = VescRideSnapshot(
+            title: "Refloat Onewheel", vehicleKind: .onewheel, application: .refloat,
+            controllerState: .armed, footpad: FootpadTelemetry(state: 3, contactState: .both))
+
+        XCTAssertFalse(
+            vescDebugRows(skateboard, phase: .live, notificationCount: 1).contains { $0.id == "footpad" })
+        XCTAssertTrue(
+            vescDebugRows(onewheel, phase: .live, notificationCount: 1).contains { $0.id == "footpad" })
+    }
+
+    @MainActor
     func testRideRoutesRejectStaleSpeedFieldsDespiteFreshAggregateTelemetry() {
         let now = MonotonicMilliseconds(10_000)
         let staleSpeedAt = MonotonicMilliseconds(1_000)

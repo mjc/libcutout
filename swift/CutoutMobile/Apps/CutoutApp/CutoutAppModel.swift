@@ -1057,7 +1057,11 @@ final class CutoutAppModel {
             return RideDisplayPolicy.telemetryIsFresh(observedAt: stamp ?? fallback, now: freshReadingsAt)
         }
         let footpadActive =
-            telemetry?.footpadContactObservedAt != nil
+            mobileRideSupportsFootpad(
+                vehicleKind: resolvedKind,
+                isRefloatPackage: isRefloatPackage
+            )
+            && telemetry?.footpadContactObservedAt != nil
             && isMetricFresh(telemetry?.footpadContactObservedAt)
             && (footpad?.contactState == .left
                 || footpad?.contactState == .right

@@ -215,6 +215,15 @@ struct VescRideScreenView: View {
         )
     }
 
+    private var supportsFootpad: Bool {
+        if let rideLayoutProjection { return rideLayoutProjection.showsFootpad }
+        guard let liveSnapshot else { return false }
+        return mobileRideSupportsFootpad(
+            vehicleKind: liveSnapshot.vehicleKind,
+            isRefloatPackage: liveSnapshot.application == .refloat || liveSnapshot.application == .float
+        )
+    }
+
     private var effectivePreferences: MobileRideDisplayPreferencesDto {
         displayPreferences
             ?? mobileDefaultRideDisplayPreferences(vehicleKind: liveSnapshot?.vehicleKind ?? .onewheel)
@@ -340,7 +349,7 @@ struct VescRideScreenView: View {
         let packVoltageText = liveSnapshot?.batteryVoltage.map {
             RideUnits.voltageText(millivolts: $0.value, fractionDigits: 1)
         }
-        let showsFootpads = rideLayoutProjection?.showsFootpad == true
+        let showsFootpads = supportsFootpad
         let drivetrainRecoveryNeeded = VescRideScreenPresentation.shouldOfferDrivetrainRecovery(
             phase: phase,
             speedIsAvailable: speedReadout.isAvailable,
@@ -392,7 +401,9 @@ struct VescRideScreenView: View {
         let rideDistanceValue: UInt64? =
             rideDistanceMillimetres ?? (isTelemetryStale ? nil : liveSnapshot?.tripDistance?.value)
         let cockpitFootpad: FootpadTelemetry? =
-            rideLayoutProjection?.footpadAvailable == true && !isTelemetryStale ? liveSnapshot?.footpad : nil
+            supportsFootpad
+                && (rideLayoutProjection?.footpadAvailable ?? (liveSnapshot?.footpad != nil))
+                && !isTelemetryStale ? liveSnapshot?.footpad : nil
         let scenePalette = RideHorizonSceneColors.resolve(scenePreferences)
         let topBar = RideHorizonTopBar(
             title: presentation.title,
@@ -512,7 +523,8 @@ struct VescRideScreenView: View {
     }
 
     var resolvedRefloatReadingsFootpadText: String? {
-        isTelemetryStale ? nil : liveSnapshot?.footpad?.stateDisplayText
+        guard supportsFootpad, !isTelemetryStale else { return nil }
+        return liveSnapshot?.footpad?.stateDisplayText
     }
 
     var refloatCockpitState:
