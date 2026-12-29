@@ -104,10 +104,15 @@ struct GarageReading {
     identity: String,
     battery: Option<u8>,
     voltage: Option<u32>,
-    connected: bool,
 }
 
 impl GarageObservationGate {
+    /// Flush once, even when the last reading just arrived. The next link
+    /// always admits its first reading, including a reconnect to the same board.
+    pub fn disconnect(&mut self) -> bool {
+        self.last.take().is_some()
+    }
+
     /// A restarted monotonic clock also starts a new interval.
     pub fn admit(
         &mut self,
@@ -117,11 +122,13 @@ impl GarageObservationGate {
         connected: bool,
         now_ms: u64,
     ) -> bool {
+        if !connected {
+            return self.disconnect();
+        }
         let reading = GarageReading {
             identity,
             battery,
             voltage,
-            connected,
         };
         if self.last.as_ref() == Some(&reading)
             && now_ms.checked_sub(self.at_ms).is_some_and(|age| age < 1000)
@@ -150,6 +157,19 @@ mod tests {
         assert!(!load.complete(second, true));
         assert!(load.current(write));
         assert_eq!(load.begin(), None);
+    }
+
+    #[test]
+    fn garage_flush_is_independent_of_the_observation_interval() {
+        let mut gate = GarageObservationGate::default();
+        assert!(!gate.disconnect());
+        assert!(gate.admit("a".into(), Some(0), None, true, 100));
+        assert!(!gate.admit("a".into(), Some(0), None, true, 101));
+        assert!(gate.disconnect());
+        assert!(!gate.disconnect());
+        assert!(gate.admit("a".into(), Some(0), None, true, 102));
+        assert!(gate.admit("b".into(), Some(0), None, true, 103));
+        assert!(gate.admit("b".into(), Some(1), None, true, 104));
     }
 
     #[test]

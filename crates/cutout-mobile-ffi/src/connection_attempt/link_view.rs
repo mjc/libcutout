@@ -459,6 +459,11 @@ impl CutoutSessionStateHandle {
             .matches(&identity, lookup.into())
     }
 
+    /// A disconnect is an immediate boundary, even between periodic observations.
+    pub fn admit_garage_disconnect(&self) -> bool {
+        self.lock_inner().link_preferences_mut().garage.disconnect()
+    }
+
     pub fn admit_garage_observation(
         &self,
         observation: crate::MobileGarageSnapshotObservationDto,

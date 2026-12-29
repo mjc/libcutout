@@ -127,6 +127,9 @@ pub struct MobileGarageSnapshotObservationDto {
     /// Monotonic timestamp of the latest voltage delta, when tracked separately.
     #[uniffi(default = None)]
     pub voltage_observed_at_ms: Option<u64>,
+    /// Monotonic time of the selected percentage, independent of other samples.
+    #[uniffi(default = None)]
+    pub battery_observed_at_ms: Option<u64>,
 }
 
 /// Typed persistence outcome returned by [`MobileGarageSnapshotRecorder`].
@@ -525,9 +528,23 @@ fn resolve_battery_freshness(
     same_vehicle_active: Option<&GarageSnapshotState>,
     observation: &MobileGarageSnapshotObservationDto,
     is_newer_sample: bool,
-    battery_still_fresh: bool,
+    telemetry_window_fresh: bool,
 ) -> ReadingFreshness {
-    if !battery_still_fresh {
+    if observation.battery_percent.is_none() || !observation.battery_fresh {
+        return ReadingFreshness::Stale;
+    }
+    if let Some(at) = observation.battery_observed_at_ms {
+        if !telemetry_sample_is_fresh(Some(at), observation.monotonic_now_ms) {
+            return ReadingFreshness::Stale;
+        }
+        return match same_vehicle_active.and_then(|active| active.battery_fresh_monotonic_ms) {
+            Some(previous) if previous > at => ReadingFreshness::Stale,
+            Some(previous) if previous == at => ReadingFreshness::CarriedFresh,
+            _ => ReadingFreshness::ObservedFreshly,
+        };
+    }
+    // Legacy observations have only a packet timestamp.
+    if !telemetry_window_fresh {
         return ReadingFreshness::Stale;
     }
     let observed_freshly = match observation.telemetry_observed_at_ms {
@@ -617,9 +634,6 @@ fn resolve_telemetry(
                     .is_none_or(|prev| ts > prev)
             })
     });
-    let battery_still_fresh = observation.battery_percent.is_some()
-        && observation.battery_fresh
-        && telemetry_window_fresh;
     let voltage = resolve_voltage_freshness(
         same_vehicle_active,
         observation,
@@ -630,7 +644,7 @@ fn resolve_telemetry(
         same_vehicle_active,
         observation,
         is_newer_sample,
-        battery_still_fresh,
+        telemetry_window_fresh,
     );
     let (battery_percent, voltage_mv) =
         resolve_battery_and_voltage_values(same_vehicle_active, observation, battery, voltage);
@@ -671,7 +685,8 @@ fn resolve_telemetry(
         battery_fresh_monotonic_ms: if battery.is_observed_freshly() {
             Some(
                 observation
-                    .telemetry_observed_at_ms
+                    .battery_observed_at_ms
+                    .or(observation.telemetry_observed_at_ms)
                     .unwrap_or(observation.monotonic_now_ms),
             )
         } else {
@@ -883,6 +898,42 @@ mod tests {
     }
 
     #[test]
+    fn garage_uses_the_battery_clock_across_speed_updates_and_disconnect() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (db_path, handle) = open_test_database();
+        let recorder = handle.garage_snapshot_recorder();
+        let mut observation = MobileGarageSnapshotObservationDto {
+            platform_identifier: "board".to_owned(),
+            display_name: "Board".to_owned(),
+            vehicle_kind: MobileVehicleKindDto::Onewheel,
+            connected: true,
+            wall_now_ms: 10_000,
+            monotonic_now_ms: 1_000,
+            battery_percent: Some(0),
+            voltage_mv: None,
+            odometer_mm: None,
+            battery_fresh: true,
+            voltage_fresh: false,
+            telemetry_observed_at_ms: Some(1_000),
+            voltage_observed_at_ms: None,
+            battery_observed_at_ms: Some(1_000),
+        };
+        recorder.record_observation(observation.clone()).unwrap();
+        observation.wall_now_ms = 11_000;
+        observation.monotonic_now_ms = 2_000;
+        observation.telemetry_observed_at_ms = Some(2_000);
+        recorder.record_observation(observation).unwrap();
+        recorder.disconnect(12_000, 3_000).unwrap();
+        let saved = handle.list_garage_vehicles().unwrap().remove(0);
+        assert_eq!(saved.last_battery_percent, Some(0));
+        assert_eq!(saved.battery_observed_at_ms, Some(10_000));
+        handle.shutdown().unwrap();
+        let _ = std::fs::remove_file(db_path);
+    }
+
+    #[test]
     fn recorder_initial_connection_and_re_render_do_not_restamp_battery() {
         let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
             .lock()
@@ -904,6 +955,7 @@ mod tests {
             voltage_fresh: true,
             telemetry_observed_at_ms: Some(1_000),
             voltage_observed_at_ms: None,
+            battery_observed_at_ms: None,
         };
         let initial = recorder.record_observation(voltage_only.clone()).unwrap();
         let MobileGarageRecordOutcomeDto::Recorded { record: rec1 } = initial else {
@@ -941,6 +993,7 @@ mod tests {
                 voltage_fresh: false,
                 telemetry_observed_at_ms: None,
                 voltage_observed_at_ms: None,
+                battery_observed_at_ms: None,
             })
             .unwrap();
         let MobileGarageRecordOutcomeDto::Recorded { record: rec3 } = disconnected else {
@@ -981,6 +1034,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(2_000),
                 voltage_observed_at_ms: Some(2_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         assert!(matches!(
@@ -1003,6 +1057,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(2_500),
                 voltage_observed_at_ms: Some(2_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         let MobileGarageRecordOutcomeDto::Recorded { record: rec_bat } = battery_only else {
@@ -1029,6 +1084,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(2_800),
                 voltage_observed_at_ms: Some(2_600),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         assert_eq!(throttled_voltage, MobileGarageRecordOutcomeDto::Unchanged);
@@ -1048,6 +1104,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(3_000),
                 voltage_observed_at_ms: Some(2_600),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         assert_eq!(speed_only, MobileGarageRecordOutcomeDto::Unchanged);
@@ -1091,6 +1148,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(1_000),
                 voltage_observed_at_ms: Some(1_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         let voltage_later = recorder
@@ -1108,6 +1166,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(10_000),
                 voltage_observed_at_ms: Some(10_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         assert_eq!(voltage_later, MobileGarageRecordOutcomeDto::Unchanged);
@@ -1137,6 +1196,7 @@ mod tests {
                 voltage_fresh: false,
                 telemetry_observed_at_ms: None,
                 voltage_observed_at_ms: None,
+                battery_observed_at_ms: None,
             })
             .unwrap();
         let sibling_voltage = recorder
@@ -1154,6 +1214,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: None,
                 voltage_observed_at_ms: None,
+                battery_observed_at_ms: None,
             })
             .unwrap();
         assert_eq!(sibling_voltage, MobileGarageRecordOutcomeDto::Unchanged);
@@ -1194,6 +1255,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(monotonic_now_ms),
                 voltage_observed_at_ms: Some(monotonic_now_ms),
+                battery_observed_at_ms: None,
             }
         };
 
@@ -1261,6 +1323,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(1_000),
                 voltage_observed_at_ms: Some(1_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
 
@@ -1279,6 +1342,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(5_000),
                 voltage_observed_at_ms: Some(5_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         assert_eq!(throttled, MobileGarageRecordOutcomeDto::Unchanged);
@@ -1315,6 +1379,7 @@ mod tests {
                 voltage_fresh: false,
                 telemetry_observed_at_ms: Some(12_000),
                 voltage_observed_at_ms: None,
+                battery_observed_at_ms: None,
             })
             .unwrap();
         let MobileGarageRecordOutcomeDto::Recorded {
@@ -1357,6 +1422,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(1_000),
                 voltage_observed_at_ms: Some(1_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         handle
@@ -1378,6 +1444,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(5_000),
                 voltage_observed_at_ms: Some(5_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         assert_eq!(throttled, MobileGarageRecordOutcomeDto::Unchanged);
@@ -1398,6 +1465,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(6_000),
                 voltage_observed_at_ms: Some(6_000),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         let MobileGarageRecordOutcomeDto::Switched {
@@ -1453,6 +1521,7 @@ mod tests {
                 voltage_fresh: true,
                 telemetry_observed_at_ms: Some(2_700),
                 voltage_observed_at_ms: Some(2_700),
+                battery_observed_at_ms: None,
             })
             .unwrap();
         assert!(matches!(
@@ -1490,6 +1559,7 @@ mod tests {
                 voltage_fresh: false,
                 telemetry_observed_at_ms: Some(40_000),
                 voltage_observed_at_ms: None,
+                battery_observed_at_ms: None,
             })
             .unwrap()
         else {
@@ -1534,6 +1604,7 @@ mod tests {
                 voltage_fresh: false,
                 telemetry_observed_at_ms: None,
                 voltage_observed_at_ms: None,
+                battery_observed_at_ms: None,
             }),
             Err(MobileRideDatabaseError::StorageFailure)
         ));
@@ -1552,6 +1623,7 @@ mod tests {
                 voltage_fresh: false,
                 telemetry_observed_at_ms: Some(42_000),
                 voltage_observed_at_ms: None,
+                battery_observed_at_ms: None,
             }),
             Err(MobileRideDatabaseError::StorageFailure)
         ));
