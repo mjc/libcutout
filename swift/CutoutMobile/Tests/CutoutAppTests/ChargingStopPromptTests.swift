@@ -153,11 +153,10 @@ final class ChargingStopPromptTests: XCTestCase {
         let suggestion = suggestion
         let entered = expectation(description: "persistence acknowledgement entered")
         var continuation: CheckedContinuation<Bool, Never>?
-        var shouldSuspend = true
         let model = ChargingStopPromptModel(
             query: { _, _ in .offer(prompt: suggestion) },
             acknowledge: { _ in
-                guard shouldSuspend else { return true }
+                guard continuation == nil else { return true }
                 return await withCheckedContinuation {
                     continuation = $0
                     entered.fulfill()
@@ -175,7 +174,6 @@ final class ChargingStopPromptTests: XCTestCase {
         let replacementGeneration = try XCTUnwrap(model.promptGeneration)
         XCTAssertNotEqual(firstGeneration, replacementGeneration)
 
-        shouldSuspend = false
         continuation?.resume(returning: true)
         let staleReceipt = await receipt.value
         XCTAssertFalse(staleReceipt)
