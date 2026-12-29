@@ -7,6 +7,9 @@
 //! via [`mobile_battery_estimator_subsystem_statuses`] so native UI layers do not duplicate
 //! eligibility or staleness logic.
 
+mod storage;
+pub use storage::*;
+
 use std::{
     sync::PoisonError,
     time::{Duration, Instant},
