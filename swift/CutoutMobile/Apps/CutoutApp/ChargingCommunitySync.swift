@@ -627,7 +627,7 @@ final class ChargingCommunitySync {
     }
 
     private func perform(explicitRetry: Bool, generation: UInt64) async -> ChargingCommunitySyncStatus {
-        guard owner.resetSyncSnapshot(generation: generation, preservePending: true) else {
+        guard owner.isSyncCurrent(generation: generation) else {
             return .notStarted
         }
         status = .syncing

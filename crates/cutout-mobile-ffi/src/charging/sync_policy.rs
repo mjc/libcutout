@@ -70,6 +70,31 @@ struct CommunityOwnerState {
     deleted: bool,
 }
 
+impl CommunityOwnerState {
+    fn owns_sync(&self, generation: u64) -> bool {
+        self.sync_in_flight
+            && self.sync_generation == generation
+            && !self.deletion_in_progress
+            && !self.deleted
+    }
+
+    fn start_sync(&mut self, explicit_retry: bool) -> MobileChargingCommunitySyncPlan {
+        self.sync_generation = self.sync_generation.wrapping_add(1);
+        self.sync_in_flight = true;
+        self.sync_queued = false;
+        self.sync_run_state = MobileChargingSyncRunState {
+            pending_count: self.sync_run_state.pending_count,
+            ..MobileChargingSyncRunState::default()
+        };
+        let retry = std::mem::take(&mut self.retry_queued);
+        MobileChargingCommunitySyncPlan {
+            run_now: true,
+            generation: self.sync_generation,
+            explicit_retry: explicit_retry || retry,
+        }
+    }
+}
+
 /// Rust owner for cross-platform admission, cancellation and account-deletion ordering.
 #[derive(uniffi::Object, Default)]
 pub struct MobileChargingCommunityOwner {
@@ -180,31 +205,17 @@ impl MobileChargingCommunityOwner {
                 explicit_retry: state.retry_queued,
             };
         }
-        state.sync_generation = state.sync_generation.wrapping_add(1);
-        state.sync_in_flight = true;
-        state.sync_run_state = MobileChargingSyncRunState {
-            pending_count: state.sync_run_state.pending_count,
-            ..MobileChargingSyncRunState::default()
-        };
-        let retry = explicit_retry || std::mem::take(&mut state.retry_queued);
-        MobileChargingCommunitySyncPlan {
-            run_now: true,
-            generation: state.sync_generation,
-            explicit_retry: retry,
-        }
+        state.start_sync(explicit_retry)
     }
 
-    /// Advances a queued sync run or releases the in-flight slot for a current generation.
-    pub fn next_sync(&self, generation: u64) -> Option<bool> {
+    /// Finish this request. A coalesced follow-up gets its own callback identity and retry budget.
+    pub fn next_sync(&self, generation: u64) -> Option<MobileChargingCommunitySyncPlan> {
         let mut state = self.lock();
-        if state.deleted || state.deletion_in_progress || state.sync_generation != generation {
+        if !state.owns_sync(generation) {
             return None;
         }
-        if std::mem::take(&mut state.sync_queued) {
-            return Some(std::mem::take(&mut state.retry_queued));
-        }
         state.sync_in_flight = false;
-        None
+        state.sync_queued.then(|| state.start_sync(false))
     }
 
     /// Cancels active and optionally queued sync work, invalidating older callbacks.
@@ -223,24 +234,6 @@ impl MobileChargingCommunityOwner {
         self.lock().sync_run_state
     }
 
-    /// Resets progress for a current sync run, optionally retaining queued work count.
-    pub fn reset_sync_snapshot(&self, generation: u64, preserve_pending: bool) -> bool {
-        let mut state = self.lock();
-        if state.sync_generation != generation || state.deletion_in_progress || state.deleted {
-            return false;
-        }
-        let pending_count = if preserve_pending {
-            state.sync_run_state.pending_count
-        } else {
-            0
-        };
-        state.sync_run_state = MobileChargingSyncRunState {
-            pending_count,
-            ..MobileChargingSyncRunState::default()
-        };
-        true
-    }
-
     /// Applies a summary only while the supplied generation still owns this sync run.
     pub fn observe_sync_summary(
         &self,
@@ -248,7 +241,7 @@ impl MobileChargingCommunityOwner {
         summary: MobileChargingSyncSummaryDto,
     ) -> Option<MobileChargingSyncStep> {
         let mut state = self.lock();
-        if state.sync_generation != generation || state.deletion_in_progress || state.deleted {
+        if !state.owns_sync(generation) {
             return None;
         }
         let step = mobile_charging_sync_observe_summary(state.sync_run_state, summary);
@@ -263,7 +256,7 @@ impl MobileChargingCommunityOwner {
         error: MobileChargingError,
     ) -> Option<MobileChargingSyncStep> {
         let mut state = self.lock();
-        if state.sync_generation != generation || state.deletion_in_progress || state.deleted {
+        if !state.owns_sync(generation) {
             return None;
         }
         let step = mobile_charging_sync_observe_error(state.sync_run_state, error);
@@ -278,8 +271,7 @@ impl MobileChargingCommunityOwner {
         error: MobileChargingError,
     ) -> Option<MobileChargingSyncResult> {
         let state = self.lock();
-        (state.sync_generation == generation && !state.deletion_in_progress && !state.deleted)
-            .then(|| result_for_error(error))
+        state.owns_sync(generation).then(|| result_for_error(error))
     }
 
     /// Reports whether work still belongs to the current account lifecycle.
@@ -301,8 +293,7 @@ impl MobileChargingCommunityOwner {
 
     /// Reports whether a sync run still owns the current sync generation.
     pub fn is_sync_current(&self, generation: u64) -> bool {
-        let state = self.lock();
-        state.sync_generation == generation && !state.deletion_in_progress && !state.deleted
+        self.lock().owns_sync(generation)
     }
 
     /// Invalidates previous work and begins the account deletion fence.
@@ -636,8 +627,27 @@ mod tests {
         assert!(first.run_now);
         assert!(!queued.run_now);
         assert!(queued.explicit_retry);
-        assert_eq!(owner.next_sync(first.generation), Some(true));
+        owner
+            .observe_sync_error(first.generation, MobileChargingError::Network)
+            .unwrap();
+        let next = owner.next_sync(first.generation).expect("queued retry");
+        assert!(next.explicit_retry && next.run_now);
+        assert_ne!(next.generation, first.generation);
+        assert_eq!(owner.sync_snapshot(), MobileChargingSyncRunState::default());
         assert_eq!(owner.next_sync(first.generation), None);
+        assert!(
+            owner
+                .observe_sync_error(first.generation, MobileChargingError::Network)
+                .is_none()
+        );
+        assert!(owner.is_sync_current(next.generation));
+        assert_eq!(owner.next_sync(next.generation), None);
+        assert!(!owner.is_sync_current(next.generation));
+        assert!(
+            owner
+                .observe_sync_error(next.generation, MobileChargingError::Network)
+                .is_none()
+        );
 
         let ticket = owner.admit_credential(MobileChargingSyncCredentialState::Ready, false);
         let deletion_generation = owner.begin_deletion();
@@ -666,7 +676,6 @@ mod tests {
     fn community_owner_sync_snapshots_own_counters_and_retry_decisions() {
         let owner = MobileChargingCommunityOwner::new();
         let plan = owner.request_sync(false);
-        assert!(owner.reset_sync_snapshot(plan.generation, false));
         let observed = owner
             .observe_sync_summary(
                 plan.generation,
