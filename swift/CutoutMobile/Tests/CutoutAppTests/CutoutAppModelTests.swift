@@ -4724,7 +4724,9 @@ private final class SessionDriverSpy: CutoutSessionDriving {
         if let retry = fixtureRetry {
             guard phase != .live else { return }
             if phase == .subscribing, rideSessionStateHandle.linkView().stage == .failed {
-                _ = rideSessionStateHandle.applyLinkEvent(event: .select(identifier: retry.platformIdentifier))
+                _ = rideSessionStateHandle.observeLink(
+                    event: .select(identifier: retry.platformIdentifier),
+                    label: rideSessionStateHandle.linkView().label, diagnostic: nil)
             }
             fixtureRetry = nil
         }
