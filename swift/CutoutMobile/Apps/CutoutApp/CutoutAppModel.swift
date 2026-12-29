@@ -2622,19 +2622,16 @@ final class CutoutAppModel {
     }
 
     private var currentRecordingSnapshot: MobileRideMapSnapshotDto? {
-        let displayed = platformDisplay
-        let recording: MobileRideMapSnapshotDto?
-        if let commandSnapshot = liveRide.snapshot, let displayedSnapshot = displayed.logicalRide,
-            commandSnapshot.revision > displayedSnapshot.revision
-                || (commandSnapshot.revision == displayedSnapshot.revision
-                    && (commandSnapshot.liveActivityStatistics?.durationMilliseconds ?? 0)
-                        > (displayedSnapshot.liveActivityStatistics?.durationMilliseconds ?? 0))
-        {
-            recording = commandSnapshot
-        } else {
-            recording = displayed.logicalRide ?? liveRide.snapshot
+        let displayed = platformDisplay.logicalRide
+        let command = liveRide.snapshot
+        switch mobileChooseRideRecordingSource(
+            displayed: displayed?.liveCursor,
+            command: command?.liveCursor
+        ) {
+        case .some(.displayed): return displayed
+        case .some(.command): return command
+        case .none: return nil
         }
-        return recording
     }
 
     #if os(iOS)
@@ -2728,7 +2725,11 @@ final class CutoutAppModel {
 
     private func currentLiveActivitySnapshot() -> LiveActivityRideSnapshot? {
         let displayed = platformDisplay
-        let statistics = currentRecordingSnapshot?.liveActivityStatistics
+        let recording = currentRecordingSnapshot
+        let eligible = mobileLiveActivityRecordingEligible(
+            input: recordingMetricsInput(recording: recording, boardTripDistanceMm: nil, telemetryFresh: false),
+            hasVehicleIdentity: device.deviceSessionSnapshot?.identity != nil)
+        let statistics = eligible ? recording?.liveActivityStatistics : nil
         return liveActivityIdentity.map {
             LiveActivityRideSnapshot(
                 identity: $0,

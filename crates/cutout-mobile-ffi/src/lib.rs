@@ -11291,15 +11291,7 @@ impl MobileRideMapCoreInner {
                 ride_id: mobile_ride_id_string(&mobile_ride_id(token.ride_id)),
                 generation: token.generation,
             });
-        let has_live_activity = match lifecycle {
-            ride_maps::RideLifecycleState::Active | ride_maps::RideLifecycleState::Paused => true,
-            ride_maps::RideLifecycleState::Interrupted
-            | ride_maps::RideLifecycleState::Stopped
-            | ride_maps::RideLifecycleState::Saved
-            | ride_maps::RideLifecycleState::Discarded
-            | ride_maps::RideLifecycleState::Draft
-            | ride_maps::RideLifecycleState::Imported => false,
-        };
+        let has_live_activity = mobile_ride_is_open(state);
         let live_activity_statistics =
             has_live_activity.then_some(MobileRideMapLiveActivityStatisticsDto {
                 duration_milliseconds: recording.duration_milliseconds,

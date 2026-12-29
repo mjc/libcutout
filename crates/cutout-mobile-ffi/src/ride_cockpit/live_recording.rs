@@ -25,6 +25,7 @@ pub struct MobileLiveRideCursorDto {
     pub ride_id: String,
     pub revision: u64,
     pub point_count: u64,
+    pub duration_milliseconds: Option<u64>,
     pub state: MobileRideLifecycleStateDto,
 }
 
@@ -102,6 +103,7 @@ mod tests {
                     ride_id: id.to_owned(),
                     revision,
                     point_count,
+                    duration_milliseconds: None,
                     state,
                 }
             };

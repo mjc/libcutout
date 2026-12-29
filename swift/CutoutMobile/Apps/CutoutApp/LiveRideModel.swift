@@ -3,6 +3,14 @@ import CutoutMobileFFI
 import Foundation
 import Observation
 
+extension MobileRideMapSnapshotDto {
+    var liveCursor: MobileLiveRideCursorDto {
+        .init(
+            rideId: rideID, revision: revision, pointCount: summary.pointCount,
+            durationMilliseconds: liveActivityStatistics?.durationMilliseconds, state: state)
+    }
+}
+
 /// The Rust-owned ride snapshot and bounded route queries used by live presentation.
 protocol LiveRideQuerying: Sendable {
     func currentSnapshot() -> MobileRideMapSnapshotDto?
@@ -353,12 +361,9 @@ final class LiveRideModel {
         _ next: MobileRideMapSnapshotDto,
         update: MobileLiveRideSnapshotUpdateDto
     ) -> MobileLiveRideSnapshotPolicyDto {
-        func cursor(_ ride: MobileRideMapSnapshotDto) -> MobileLiveRideCursorDto {
-            .init(rideId: ride.rideID, revision: ride.revision, pointCount: ride.summary.pointCount, state: ride.state)
-        }
         return mobileLiveRideSnapshotPolicy(
-            current: snapshot.map(cursor),
-            next: cursor(next),
+            current: snapshot?.liveCursor,
+            next: next.liveCursor,
             update: update,
             sceneActive: isSceneActive,
             mapVisible: isMapVisible

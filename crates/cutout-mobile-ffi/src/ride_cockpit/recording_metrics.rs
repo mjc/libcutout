@@ -7,6 +7,65 @@ use crate::{
     ride_activity_work::recording_matches_connected_vehicle,
 };
 
+/// Which native ride snapshot owns the current recording presentation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileRideRecordingSourceDto {
+    Displayed,
+    Command,
+}
+
+/// Choose the authoritative recording snapshot when native presentation and command reads race.
+///
+/// A newer revision wins. Equal revisions preserve command-read duration precedence only when
+/// the same ride is in the same open state in both snapshots.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_choose_ride_recording_source(
+    displayed: Option<crate::MobileLiveRideCursorDto>,
+    command: Option<crate::MobileLiveRideCursorDto>,
+) -> Option<MobileRideRecordingSourceDto> {
+    match (displayed, command) {
+        (None, None) => None,
+        (Some(_), None) => Some(MobileRideRecordingSourceDto::Displayed),
+        (None, Some(_)) => Some(MobileRideRecordingSourceDto::Command),
+        (Some(displayed), Some(command)) => {
+            if command.revision > displayed.revision {
+                return Some(MobileRideRecordingSourceDto::Command);
+            }
+            if command.revision < displayed.revision {
+                return Some(MobileRideRecordingSourceDto::Displayed);
+            }
+
+            let same_open_ride = command.ride_id == displayed.ride_id
+                && mobile_ride_is_open(command.state)
+                && command.state == displayed.state;
+            let command_has_longer_duration = command.duration_milliseconds.unwrap_or_default()
+                > displayed.duration_milliseconds.unwrap_or_default();
+            if same_open_ride && command_has_longer_duration {
+                Some(MobileRideRecordingSourceDto::Command)
+            } else {
+                Some(MobileRideRecordingSourceDto::Displayed)
+            }
+        }
+    }
+}
+
+/// A GPS-only activity has no connected vehicle to match. A vehicle
+/// activity must never reuse a different vehicle's recording statistics.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_live_activity_recording_eligible(
+    input: MobileRideRecordingMetricsInputDto,
+    has_vehicle_identity: bool,
+) -> bool {
+    if input.is_demo || !has_vehicle_identity {
+        return input
+            .recording
+            .is_some_and(|r| mobile_ride_is_open(r.state));
+    }
+    mobile_project_ride_recording_metrics(input, None).recording_eligible
+}
+
 /// Recording fields required to evaluate dashboard/Watch eligibility and trip distance.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct MobileRideRecordingInputDto {
@@ -165,6 +224,82 @@ mod tests {
             is_refloat_package: false,
             footpad_active: false,
         }
+    }
+
+    fn source_candidate(
+        ride_id: &str,
+        revision: u64,
+        state: MobileRideLifecycleStateDto,
+        duration_milliseconds: Option<u64>,
+    ) -> crate::MobileLiveRideCursorDto {
+        crate::MobileLiveRideCursorDto {
+            ride_id: ride_id.to_owned(),
+            revision,
+            point_count: 0,
+            state,
+            duration_milliseconds,
+        }
+    }
+
+    #[test]
+    fn recording_source_rejects_late_reads_and_accepts_newer_replacements() {
+        let displayed =
+            source_candidate("ride-b", 8, MobileRideLifecycleStateDto::Active, Some(20));
+        let late_read =
+            source_candidate("ride-a", 7, MobileRideLifecycleStateDto::Active, Some(90));
+        // Even a longer old-ride read cannot replace the newer displayed revision.
+        assert_eq!(
+            mobile_choose_ride_recording_source(Some(displayed.clone()), Some(late_read)),
+            Some(MobileRideRecordingSourceDto::Displayed)
+        );
+
+        let replacement =
+            source_candidate("ride-c", 10, MobileRideLifecycleStateDto::Active, Some(1));
+        assert_eq!(
+            mobile_choose_ride_recording_source(Some(displayed), Some(replacement)),
+            Some(MobileRideRecordingSourceDto::Command)
+        );
+    }
+
+    #[test]
+    fn recording_source_handles_missing_candidates_and_equal_revision_ties() {
+        let command = source_candidate("ride-a", 4, MobileRideLifecycleStateDto::Active, Some(80));
+        assert_eq!(
+            mobile_choose_ride_recording_source(None, Some(command.clone())),
+            Some(MobileRideRecordingSourceDto::Command)
+        );
+        assert_eq!(mobile_choose_ride_recording_source(None, None), None);
+
+        let displayed =
+            source_candidate("ride-a", 4, MobileRideLifecycleStateDto::Paused, Some(40));
+        // A later elapsed time may not undo a pause at the same revision.
+        assert_eq!(
+            mobile_choose_ride_recording_source(Some(displayed.clone()), Some(command)),
+            Some(MobileRideRecordingSourceDto::Displayed)
+        );
+        let command = source_candidate("ride-a", 4, MobileRideLifecycleStateDto::Paused, Some(80));
+        assert_eq!(
+            mobile_choose_ride_recording_source(Some(displayed), Some(command)),
+            Some(MobileRideRecordingSourceDto::Command)
+        );
+    }
+
+    #[test]
+    fn equal_revision_duration_cannot_revive_a_replacement_or_ended_ride() {
+        let displayed =
+            source_candidate("ride-b", 7, MobileRideLifecycleStateDto::Active, Some(10));
+        let different_ride =
+            source_candidate("ride-a", 7, MobileRideLifecycleStateDto::Active, Some(90));
+        assert_eq!(
+            mobile_choose_ride_recording_source(Some(displayed.clone()), Some(different_ride)),
+            Some(MobileRideRecordingSourceDto::Displayed)
+        );
+
+        let ended = source_candidate("ride-b", 7, MobileRideLifecycleStateDto::Stopped, Some(90));
+        assert_eq!(
+            mobile_choose_ride_recording_source(Some(displayed), Some(ended)),
+            Some(MobileRideRecordingSourceDto::Displayed)
+        );
     }
 
     #[test]
@@ -456,5 +591,34 @@ mod tests {
             }
         );
         assert_eq!(tracker.retained_trip_mm(), None);
+    }
+
+    #[test]
+    fn activity_uses_gps_stats_but_never_another_vehicles_ride() {
+        let input = base_input(
+            Some("wheel-a"),
+            Some(recording(
+                MobileRideLifecycleStateDto::Active,
+                Some("wheel-b"),
+                4,
+                Some(800),
+                Some(200),
+            )),
+        );
+        assert!(!mobile_live_activity_recording_eligible(
+            input.clone(),
+            true
+        ));
+        assert!(mobile_live_activity_recording_eligible(
+            input.clone(),
+            false
+        ));
+        assert!(mobile_live_activity_recording_eligible(
+            MobileRideRecordingMetricsInputDto {
+                is_demo: true,
+                ..input
+            },
+            true
+        ));
     }
 }
