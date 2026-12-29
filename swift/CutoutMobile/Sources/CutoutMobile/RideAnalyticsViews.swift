@@ -355,20 +355,7 @@ public enum RideDetailTimelineBuilder {
     public static func thumbnailInputPoints(
         from points: [MobileRideDetailPointDto]
     ) -> [MobileRouteThumbnailInputPointDto] {
-        var syntheticSegmentId: UInt32 = 0
-        var lastOriginalSegmentId: UInt32?
-        return points.map { point in
-            if let last = lastOriginalSegmentId, !point.connectedToPrevious || point.segmentId != last {
-                syntheticSegmentId &+= 1
-            }
-            lastOriginalSegmentId = point.segmentId
-            return MobileRouteThumbnailInputPointDto(
-                latitudeE7: point.latitudeE7,
-                longitudeE7: point.longitudeE7,
-                speedMmPerS: point.speedMmPerS,
-                segmentId: syntheticSegmentId
-            )
-        }
+        mobileHistoryThumbnailPoints(points: points)
     }
 
     public static func thumbnailInputPoints(

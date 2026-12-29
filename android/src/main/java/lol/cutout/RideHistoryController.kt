@@ -14,12 +14,12 @@ import uniffi.cutout_mobile_ffi.MobileRideDetailBundleDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailPointDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTelemetryAggregatesDto
 import uniffi.cutout_mobile_ffi.MobileRideDetailTimelineDto
-import uniffi.cutout_mobile_ffi.MobileRideElapsedTimeDto
+import uniffi.cutout_mobile_ffi.MobileHistorySelectionActionDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryOwner
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPeriodDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryPersonalRecordsDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupDto
-import uniffi.cutout_mobile_ffi.MobileRideHistoryRollupInputDto
+import uniffi.cutout_mobile_ffi.mobileHistoryThumbnailPoints
 import uniffi.cutout_mobile_ffi.MobileRideHistoryVehicleOptionDto
 import uniffi.cutout_mobile_ffi.MobileRideHistoryWeeklyBucketDto
 import uniffi.cutout_mobile_ffi.MobileRideIdDto
@@ -36,7 +36,6 @@ import uniffi.cutout_mobile_ffi.mobileShouldFitHistoryRoute
 data class RideHistoryState(
     val rides: List<MobileRideRecordDto> = emptyList(),
     val rollups: Map<MobileRideHistoryPeriodDto, MobileRideHistoryRollupDto> = emptyMap(),
-    val rollupItems: List<MobileRideHistoryRollupInputDto> = emptyList(),
     val weeklyBuckets: List<MobileRideHistoryWeeklyBucketDto> = emptyList(),
     val personalRecords: MobileRideHistoryPersonalRecordsDto? = null,
     val selectedWeek: MobileRideHistoryWeeklyBucketDto? = null,
@@ -67,20 +66,6 @@ data class RideHistoryState(
 internal fun rideIdKey(id: MobileRideIdDto): String =
     id.bytes.joinToString("") { "%02x".format(Locale.ROOT, it) }
 
-internal fun toRollupInput(ride: MobileRideRecordDto): MobileRideHistoryRollupInputDto {
-    val durationMs = ride.durationMilliseconds.takeIf { it > 0uL } ?: when (val elapsed = ride.summary.elapsedTime) {
-        is MobileRideElapsedTimeDto.Complete -> elapsed.durationMilliseconds
-        is MobileRideElapsedTimeDto.Partial -> elapsed.durationMilliseconds
-        MobileRideElapsedTimeDto.Unavailable -> 0uL
-    }
-    return MobileRideHistoryRollupInputDto(
-        startedAtMs = ride.createdAtMilliseconds,
-        distanceMm = ride.summary.distanceMillimetres,
-        durationMs = durationMs,
-        maxSpeedMmPerS = null,
-    )
-}
-
 internal fun <T> restoreRideSelection(
     previousIdentity: ByteArray?,
     rows: List<T>,
@@ -99,30 +84,9 @@ internal fun historyRouteMatchesRide(projectedIdentity: ByteArray?, selectedIden
 internal fun shouldFitHistoryRoute(previousIdentity: ByteArray?, currentIdentity: ByteArray, explicitFit: Boolean): Boolean =
     mobileShouldFitHistoryRoute(previousIdentity, currentIdentity, explicitFit)
 
-/** Split detail timeline points into thumbnail segments on explicit discontinuities as well as segment ID changes. */
 internal fun buildThumbnailInputPointsFromTimeline(
     points: List<MobileRideDetailPointDto>,
-): List<MobileRouteThumbnailInputPointDto> {
-    if (points.isEmpty()) return emptyList()
-    var syntheticSegmentId = 0u
-    var lastOriginalSegmentId: UInt? = null
-    val result = ArrayList<MobileRouteThumbnailInputPointDto>(points.size)
-    for ((index, pt) in points.withIndex()) {
-        if (index > 0 && (!pt.connectedToPrevious || pt.segmentId != lastOriginalSegmentId)) {
-            syntheticSegmentId += 1u
-        }
-        lastOriginalSegmentId = pt.segmentId
-        result.add(
-            MobileRouteThumbnailInputPointDto(
-                latitudeE7 = pt.latitudeE7,
-                longitudeE7 = pt.longitudeE7,
-                speedMmPerS = pt.speedMmPerS,
-                segmentId = syntheticSegmentId,
-            ),
-        )
-    }
-    return result
-}
+): List<MobileRouteThumbnailInputPointDto> = mobileHistoryThumbnailPoints(points)
 
 private fun toHistoryListItem(ride: MobileRideRecordDto): MobileHistoryListItemDto =
     MobileHistoryListItemDto(
@@ -168,7 +132,6 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
 
     private data class RefreshPayload(
         val rides: List<MobileRideRecordDto>,
-        val retainedRide: MobileRideRecordDto?,
         val nextCursor: MobileRideCursorDto?,
         val vehicles: List<MobileRideHistoryVehicleOptionDto>,
         val rollups: Map<MobileRideHistoryPeriodDto, MobileRideHistoryRollupDto>,
@@ -189,7 +152,6 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         }
         val selected = state.selected.takeIf { preserveSelection }
         val preview = state.listPreviewRide.takeIf { preserveSelection }
-        val retainedRide = selected ?: preview
         val retainedCount = if (preserveSelection) state.rides.size.toUInt() else 0u
         val ticket = owner.beginReload(
             nowWallClockMs = currentWallClockMs(),
@@ -219,16 +181,9 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
         notifyChanged()
 
         runtime.withDatabase({ db ->
-            val rides = mutableListOf<MobileRideRecordDto>()
-            var cursor: MobileRideCursorDto? = null
-            val snapshot = db.rideHistorySnapshot(cursor, ticket.limit, ticket.nowWallClockMs, ticket.filter)
-            var page = snapshot.page
-            rides.addAll(page.rides)
-            while (page.nextCursor != null && rides.size.toUInt() < ticket.retainCount) {
-                cursor = page.nextCursor
-                page = db.listRidesFiltered(cursor, ticket.filter, ticket.limit)
-                rides.addAll(page.rides)
-            }
+            val snapshot = db.reloadRideHistory(ticket)
+            val page = snapshot.page
+            val rides = page.rides
             val vehicles = snapshot.vehicles
             val rollups = mapOf(
                 MobileRideHistoryPeriodDto.LAST7_DAYS to snapshot.last7Days,
@@ -256,7 +211,6 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             }
             RefreshPayload(
                 rides = rides,
-                retainedRide = retainedRide?.let { db.findRideFiltered(it.id, ticket.filter) },
                 nextCursor = page.nextCursor,
                 vehicles = vehicles,
                 rollups = rollups,
@@ -284,7 +238,6 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                     state = state.copy(
                         rides = orderedRides,
                         rollups = payload.rollups,
-                        rollupItems = orderedRides.map(::toRollupInput),
                         weeklyBuckets = payload.weeklyBuckets,
                         personalRecords = payload.personalRecords,
                         nextCursor = outcome.nextCursor,
@@ -296,15 +249,14 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                         error = state.error.takeIf { outcome.selectionChanged },
                     )
                     if (outcome.selectionChanged) return@fold
-                    val retained = payload.retainedRide
+                    val action = outcome.selectionAction
                     when {
-                        selected != null && retained != null -> {
+                        action is MobileHistorySelectionActionDto.Select -> {
                             delegatedToSelect = true
-                            select(retained)
+                            select(orderedRides.first { rideIdKey(it.id) == action.rideId })
                         }
-                        selected != null -> {
+                        outcome.clearSelected -> {
                             runtime.clearHistorySelection()
-                            owner.clearSelection()
                             val closedSnap = owner.snapshot()
                             state = state.copy(
                                 selected = null,
@@ -324,8 +276,8 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                             )
                         }
                         preview != null -> state = state.copy(
-                            listPreviewRide = retained,
-                            listPreviewRoute = state.listPreviewRoute.takeIf { retained != null },
+                            listPreviewRide = orderedRides.firstOrNull { rideIdKey(it.id) == afterSnap.previewRideId },
+                            listPreviewRoute = state.listPreviewRoute.takeUnless { outcome.clearPreview },
                         )
                     }
                 },
@@ -381,7 +333,6 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                     val afterSnap = owner.snapshot()
                     state = state.copy(
                         rides = updated,
-                        rollupItems = updated.map(::toRollupInput),
                         nextCursor = outcome.nextCursor,
                         projectedThumbnails = state.projectedThumbnails + thumbs,
                         loadingMore = afterSnap.loadingMore,

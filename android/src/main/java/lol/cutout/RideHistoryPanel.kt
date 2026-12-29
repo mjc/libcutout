@@ -54,7 +54,6 @@ import uniffi.cutout_mobile_ffi.MobileMusicHistoryStateDto
 import uniffi.cutout_mobile_ffi.MobileMusicRideEventKindDto
 import uniffi.cutout_mobile_ffi.MobileMusicProviderDto
 import uniffi.cutout_mobile_ffi.mobileComputeRideDetailAggregates
-import uniffi.cutout_mobile_ffi.mobileComputeWeeklyRideSeries
 import uniffi.cutout_mobile_ffi.rideElevationDisplayForUnits
 import uniffi.cutout_mobile_ffi.spotifyContentUrl
 import kotlin.math.abs
@@ -404,9 +403,7 @@ class RideHistoryPanel(
 
     private fun renderRollup(state: RideHistoryState) {
         val rollup = state.rollups[selectedPeriod] ?: MobileRideHistoryRollupDto(0u, 0uL, 0uL, null, null, null)
-        val weeklySeries = state.weeklyBuckets.ifEmpty {
-            mobileComputeWeeklyRideSeries(controller.currentWallClockMs(), state.rollupItems)
-        }
+        val weeklySeries = state.weeklyBuckets
         val unavailable = context.getString(R.string.unavailable)
         rollupCountView.text = rollup.rideCount.toString()
         rollupDistanceView.text = if (rollup.rideCount == 0u) unavailable

@@ -704,6 +704,57 @@ impl RideDatabaseHandle {
         })
     }
 
+    /// Restores the loaded page depth and any off-page detail or preview. An explicit
+    /// deep link may bypass the current filter. A refresh must respect it.
+    pub fn reload_ride_history(
+        &self,
+        ticket: MobileHistoryQueryTicketDto,
+    ) -> Result<MobileRideHistorySnapshotDto, MobileRideDatabaseError> {
+        let mut snapshot = self.ride_history_snapshot(
+            None,
+            ticket.limit,
+            ticket.now_wall_clock_ms,
+            ticket.filter.clone(),
+        )?;
+        let page = &mut snapshot.page;
+        while page.rides.len() < ticket.retain_count as usize {
+            let Some(cursor) = page.next_cursor.take() else {
+                break;
+            };
+            let more =
+                self.list_rides_filtered(Some(cursor), ticket.filter.clone(), ticket.limit)?;
+            page.rides.extend(more.rides);
+            page.next_cursor = more.next_cursor;
+        }
+
+        let Some(key) = ticket
+            .requested_ride_id
+            .as_ref()
+            .or(ticket.selection_to_preserve.as_ref())
+            .or(ticket.preview_to_preserve.as_ref())
+        else {
+            return Ok(snapshot);
+        };
+        let id = Uuid::parse_str(key).map_err(|_| MobileRideDatabaseError::InvalidIdentifier)?;
+        let ride_id = MobileRideIdDto {
+            bytes: id.into_bytes().to_vec(),
+        };
+        if !page.rides.iter().any(|ride| ride.id == ride_id) {
+            let retained = if ticket.requested_ride_id.is_some() {
+                self.find_ride(ride_id)?
+            } else {
+                self.find_ride_filtered(ride_id, ticket.filter)?
+            };
+            if let Some(ride) = retained {
+                let index = page.rides.partition_point(|row| {
+                    row.created_at_milliseconds >= ride.created_at_milliseconds
+                });
+                page.rides.insert(index, ride);
+            }
+        }
+        Ok(snapshot)
+    }
+
     /// Loads the first history page, filter vehicles, period totals, weekly buckets, and personal
     /// records through one native boundary using the same filter and wall-clock snapshot.
     #[allow(
@@ -1202,6 +1253,31 @@ pub struct MobileRouteThumbnailInputPointDto {
     pub segment_id: u32,
 }
 
+/// Keep route breaks even when a device reuses a segment ID after a gap.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_history_thumbnail_points(
+    points: Vec<MobileRideDetailPointDto>,
+) -> Vec<MobileRouteThumbnailInputPointDto> {
+    let mut segment_id = 0u32;
+    let mut previous = None;
+    points
+        .into_iter()
+        .map(|point| {
+            if previous.is_some_and(|id| id != point.segment_id || !point.connected_to_previous) {
+                segment_id = segment_id.saturating_add(1);
+            }
+            previous = Some(point.segment_id);
+            MobileRouteThumbnailInputPointDto {
+                latitude_e7: point.latitude_e7,
+                longitude_e7: point.longitude_e7,
+                speed_mm_per_s: point.speed_mm_per_s,
+                segment_id,
+            }
+        })
+        .collect()
+}
+
 impl From<MobileRouteThumbnailInputPointDto> for RouteThumbnailInputPoint {
     fn from(value: MobileRouteThumbnailInputPointDto) -> Self {
         Self {
@@ -1372,6 +1448,32 @@ pub fn mobile_compute_ride_detail_aggregates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_segments_break_on_gaps_and_source_changes_once() {
+        let point = |segment_id, connected_to_previous| MobileRideDetailPointDto {
+            elapsed_ms: 10,
+            latitude_e7: 1,
+            longitude_e7: 2,
+            speed_mm_per_s: Some(0),
+            headroom_permille: None,
+            battery_percent: None,
+            segment_id,
+            connected_to_previous,
+        };
+        let result = mobile_history_thumbnail_points(vec![
+            point(7, false),
+            point(7, true),
+            point(7, false),
+            point(8, true),
+            point(9, false),
+        ]);
+        assert_eq!(
+            result.iter().map(|p| p.segment_id).collect::<Vec<_>>(),
+            [0, 0, 1, 2, 3]
+        );
+        assert_eq!(result[0].speed_mm_per_s, Some(0));
+    }
 
     #[test]
     fn rollup_ffi_computes_windowed_totals_and_speeds() {
@@ -1767,6 +1869,46 @@ mod tests {
         assert_eq!(snapshot.vehicles.len(), 0);
         assert_eq!(snapshot.all_time.ride_count, 2);
         assert_eq!(snapshot.analytics.weekly_buckets.len(), 8);
+
+        let mut ticket =
+            MobileRideHistoryOwner::new().begin_reload(1_750_000_030_000, None, false, 0);
+        ticket.filter = history_filter_before(None);
+        ticket.limit = 1;
+        let first_page_id = &snapshot.page.rides[0].id;
+        let other_id = if first_page_id == &parse_mobile_ride_id_to_dto(&first_ride_uuid) {
+            second_ride_uuid.clone()
+        } else {
+            first_ride_uuid.clone()
+        };
+        ticket.selection_to_preserve = Some(other_id.replace('-', ""));
+        let retained = db.reload_ride_history(ticket.clone()).unwrap();
+        assert_eq!(retained.page.rides.len(), 2);
+        assert_eq!(retained.page.next_cursor, snapshot.page.next_cursor);
+        ticket.preview_to_preserve = ticket.selection_to_preserve.take();
+        assert_eq!(
+            db.reload_ride_history(ticket.clone())
+                .unwrap()
+                .page
+                .rides
+                .len(),
+            2
+        );
+        ticket.preview_to_preserve = None;
+        ticket.retain_count = 2;
+        let restored = db.reload_ride_history(ticket.clone()).unwrap();
+        assert_eq!(restored.page.rides.len(), 2);
+        assert!(restored.page.next_cursor.is_none());
+        ticket.filter = history_filter_before(Some(0));
+        ticket.selection_to_preserve = Some(other_id.clone());
+        assert!(
+            db.reload_ride_history(ticket.clone())
+                .unwrap()
+                .page
+                .rides
+                .is_empty()
+        );
+        ticket.requested_ride_id = Some(other_id);
+        assert_eq!(db.reload_ride_history(ticket).unwrap().page.rides.len(), 1);
 
         let selection = Arc::clone(&db).create_history_selection();
         let compact_hex = first_ride_uuid.replace('-', "");

@@ -11,22 +11,12 @@ protocol RideHistoryQuerying: Sendable {
         privacy: MobileRideMapRoutePrivacyPolicy,
         cancellation: MobileRideMapProjectionCancellation?
     ) throws -> MobileRideMapRouteProjection
-    func storedHistoryRide(rideID: String) throws -> MobileRideMapHistorySummaryDto?
-    func storedHistoryRide(
-        rideID: String,
-        filter: MobileRideHistoryFilterDto
-    ) throws -> MobileRideMapHistorySummaryDto?
     func storedHistoryPage(
         cursor: MobileRideCursorDto?,
         limit: UInt32,
         filter: MobileRideHistoryFilterDto?
     ) throws -> MobileRideMapHistoryPageDto
-    func storedHistorySnapshot(
-        cursor: MobileRideCursorDto?,
-        limit: UInt32,
-        nowWallClockMs: UInt64,
-        filter: MobileRideHistoryFilterDto
-    ) throws -> RideHistoryRefreshSnapshot
+    func storedHistorySnapshot(ticket: MobileHistoryQueryTicketDto) throws -> RideHistoryRefreshSnapshot
     func projectRouteThumbnails(
         rideIDs: [String],
         maxPointsPerRide: UInt32
@@ -195,64 +185,31 @@ final class RideHistoryModel {
             return
         }
 
-        let filter = ticket.filter
-        let nowWallClockMs = ticket.nowWallClockMs
-        let limit = ticket.limit
-        let selectionToPreserve = ticket.selectionToPreserve
         loadTask = Task { [weak self] in
             do {
                 let result = try await Self.runCancellableDetached(priority: .userInitiated) {
-                    let snapshot = try state.storedHistorySnapshot(
-                        cursor: nil,
-                        limit: limit,
-                        nowWallClockMs: nowWallClockMs,
-                        filter: filter
-                    )
-                    var summaries = snapshot.page.summaries
-                    var retainedRide: MobileRideMapHistorySummaryDto?
-                    if let requestedRideID,
-                        summaries.contains(where: { $0.rideID == requestedRideID }) == false
-                    {
-                        retainedRide = try state.storedHistoryRide(rideID: requestedRideID)
-                    } else if let selectionToPreserve,
-                        summaries.contains(where: { $0.rideID == selectionToPreserve }) == false
-                    {
-                        retainedRide = try state.storedHistoryRide(
-                            rideID: selectionToPreserve,
-                            filter: filter
-                        )
-                    }
-                    if let retainedRide {
-                        let insertionIndex =
-                            summaries.firstIndex {
-                                $0.createdAtMilliseconds < retainedRide.createdAtMilliseconds
-                            } ?? summaries.endIndex
-                        summaries.insert(retainedRide, at: insertionIndex)
-                    }
-                    return (
-                        summaries, snapshot.page.nextCursor, snapshot.vehicles, snapshot.rollups, snapshot.analytics
-                    )
+                    try state.storedHistorySnapshot(ticket: ticket)
                 }
                 guard let self else { return }
                 let outcome = self.owner.commitReload(
                     ticket: ticket,
-                    items: result.0.map(Self.listItem),
-                    nextCursor: result.1,
+                    items: result.page.summaries.map(Self.listItem),
+                    nextCursor: result.page.nextCursor,
                     thumbnailRideIds: [],
                     autoSelectFirst: true,
                     isCancelled: Task.isCancelled
                 )
                 guard outcome.admitted else { return }
                 self.loadTask = nil
-                self.rides = Self.orderSummaries(result.0, by: outcome.uniqueRideIds)
-                self.periodRollups = result.3
-                self.weeklyBuckets = result.4.weeklyBuckets
-                self.personalRecords = result.4.personalRecords
+                self.rides = Self.orderSummaries(result.page.summaries, by: outcome.uniqueRideIds)
+                self.periodRollups = result.rollups
+                self.weeklyBuckets = result.analytics.weeklyBuckets
+                self.personalRecords = result.analytics.personalRecords
                 self.vehicleIdentities = Self.mergeVehicleIdentities(
-                    existing: result.2.map(\.platformIdentifier),
+                    existing: result.vehicles.map(\.platformIdentifier),
                     incoming: self.rides.flatMap { [$0.associatedVehicle, $0.candidateVehicle].compactMap { $0 } }
                 )
-                self.vehicleNames = Self.vehicleNames(result.2, summaries: self.rides)
+                self.vehicleNames = Self.vehicleNames(result.vehicles, summaries: self.rides)
                 self.error = nil
                 self.syncFromOwner()
                 if outcome.selectedRideMissing {

@@ -68,6 +68,8 @@ pub struct MobileHistoryQueryTicketDto {
     pub requested_ride_id: Option<String>,
     /// Previously selected ride ID to preserve if still matching the filter.
     pub selection_to_preserve: Option<String>,
+    /// A list preview is retained without opening a detail screen.
+    pub preview_to_preserve: Option<String>,
     /// Row count to reload when preserving paginated list depth.
     pub retain_count: u32,
 }
@@ -711,6 +713,7 @@ impl MobileRideHistoryOwner {
             limit: DEFAULT_HISTORY_PAGE_LIMIT,
             requested_ride_id,
             selection_to_preserve,
+            preview_to_preserve: state.preview_ride_id.clone(),
             retain_count,
         }
     }
@@ -937,6 +940,7 @@ impl MobileRideHistoryOwner {
             limit: DEFAULT_HISTORY_PAGE_LIMIT,
             requested_ride_id: None,
             selection_to_preserve: None,
+            preview_to_preserve: None,
             retain_count: 0,
         })
     }

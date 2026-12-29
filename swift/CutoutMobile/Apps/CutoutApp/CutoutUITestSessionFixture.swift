@@ -6,6 +6,11 @@ import Foundation
     // Only fixtures synthesize history from separate fake queries. The app requires
     // a complete Rust snapshot and a complete Rust-selected detail bundle.
     protocol FixtureRideHistoryQuerying: RideHistoryQuerying {
+        func storedHistoryRide(rideID: String) throws -> MobileRideMapHistorySummaryDto?
+        func storedHistoryRide(
+            rideID: String,
+            filter: MobileRideHistoryFilterDto
+        ) throws -> MobileRideMapHistorySummaryDto?
         func storedMusicHistoryAsync(rideID: String) async throws -> MobileMusicHistoryDto
         func storedHistoryVehicleOptions() throws -> [MobileRideMapHistoryVehicleOptionDto]
         func storedPointsAfter(
@@ -32,13 +37,22 @@ import Foundation
     }
 
     extension FixtureRideHistoryQuerying {
-        func storedHistorySnapshot(
-            cursor: MobileRideCursorDto?,
-            limit: UInt32,
-            nowWallClockMs: UInt64,
-            filter: MobileRideHistoryFilterDto
-        ) throws -> RideHistoryRefreshSnapshot {
-            let page = try storedHistoryPage(cursor: cursor, limit: limit, filter: filter)
+        func storedHistorySnapshot(ticket: MobileHistoryQueryTicketDto) throws -> RideHistoryRefreshSnapshot {
+            let filter = ticket.filter
+            let nowWallClockMs = ticket.nowWallClockMs
+            var page = try storedHistoryPage(cursor: nil, limit: ticket.limit, filter: filter)
+            if let id = ticket.requestedRideId ?? ticket.selectionToPreserve ?? ticket.previewToPreserve,
+                !page.summaries.contains(where: { $0.rideID == id })
+            {
+                let extra =
+                    try ticket.requestedRideId == nil
+                    ? storedHistoryRide(rideID: id, filter: filter)
+                    : storedHistoryRide(rideID: id)
+                if let extra {
+                    let rows = (page.summaries + [extra]).sorted { $0.createdAtMilliseconds > $1.createdAtMilliseconds }
+                    page = MobileRideMapHistoryPageDto(summaries: rows, nextCursor: page.nextCursor)
+                }
+            }
             let rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [
                 .last7Days: try rideHistoryRollup(period: .last7Days, nowWallClockMs: nowWallClockMs, filter: filter),
                 .last30Days: try rideHistoryRollup(period: .last30Days, nowWallClockMs: nowWallClockMs, filter: filter),

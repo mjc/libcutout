@@ -577,9 +577,7 @@ class LocalPhase2AnalyticsAndDemoTest {
             assertEquals(RideMapLayerMode.STANDARD, controller.state.mapLayerMode)
 
             // Changing search/date/vehicle filters clears any active week selection.
-            controller.toggleWeekFilter(controller.state.rollupItems.let { items ->
-                mobileComputeWeeklyRideSeries(controller.currentWallClockMs(), items).lastOrNull()
-            })
+            controller.toggleWeekFilter(controller.state.weeklyBuckets.lastOrNull())
             assertNotNull(controller.state.selectedWeek)
             controller.setSearch("week-clear")
             assertNull(controller.state.selectedWeek)

@@ -2107,19 +2107,9 @@ public final class MobileRideMapState: @unchecked Sendable {
     }
 
     /// Loads a first history page and its overview analytics through one Rust database boundary.
-    public func storedHistorySnapshot(
-        cursor: MobileRideCursorDto?,
-        limit: UInt32,
-        nowWallClockMs: UInt64,
-        filter: MobileRideHistoryFilterDto
-    ) throws -> RideHistoryRefreshSnapshot {
+    public func storedHistorySnapshot(ticket: MobileHistoryQueryTicketDto) throws -> RideHistoryRefreshSnapshot {
         try withDatabase { database in
-            let snapshot = try database.rideHistorySnapshot(
-                cursor: cursor,
-                limit: limit,
-                nowWallClockMs: nowWallClockMs,
-                filter: filter
-            )
+            let snapshot = try database.reloadRideHistory(ticket: ticket)
             return RideHistoryRefreshSnapshot(
                 page: mapHistoryPage(snapshot.page),
                 vehicles: snapshot.vehicles.map(mapHistoryVehicle),
