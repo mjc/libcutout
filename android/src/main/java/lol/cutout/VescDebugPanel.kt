@@ -13,7 +13,6 @@ import uniffi.cutout_mobile_ffi.MobileLinkStageDto
 import uniffi.cutout_mobile_ffi.MobileProtocolFamilyDto
 import uniffi.cutout_mobile_ffi.MobileRiderHeadroomValueDto
 import uniffi.cutout_mobile_ffi.MobileRiderSafetyMetricDescriptorDto
-import uniffi.cutout_mobile_ffi.mobileRideSupportsFootpad
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.rideAngleDisplay
 import uniffi.cutout_mobile_ffi.rideCurrentDisplay
@@ -156,7 +155,7 @@ internal class VescDebugPanel(context: Context) : HorizonPageView(
         unavailableInfo.text = if (stale) staleLabel else UNAVAILABLE_MESSAGE
         unavailableInfo.setTextColor(if (stale) HorizonChromeColors.PEACH else HorizonChromeColors.MUTED_INK)
         unavailableInfo.visibility = if (showLive) View.GONE else View.VISIBLE
-        val showsFootpad = session?.identity?.let { mobileRideSupportsFootpad(it.vehicleKind, it.isRefloat) } == true
+        val showsFootpad = session?.identity?.rideVehicle?.showsFootpad == true
         rows.forEach { (key, row) ->
             row.first.visibility = if (
                 key == "session" ||

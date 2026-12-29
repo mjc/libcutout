@@ -94,7 +94,7 @@ import uniffi.cutout_mobile_ffi.MobileTelemetrySnapshotDto
 import uniffi.cutout_mobile_ffi.MobileValueSourceDto
 import uniffi.cutout_mobile_ffi.MobileVehicleClassificationRequirementDto
 import uniffi.cutout_mobile_ffi.MobileVehicleKindDto
-import uniffi.cutout_mobile_ffi.MobileVescApplicationDiscoveryDto
+import uniffi.cutout_mobile_ffi.MobileRideDisplayKindDto as DisplayKind
 import uniffi.cutout_mobile_ffi.MobileVescApplicationQueryStateDto
 import uniffi.cutout_mobile_ffi.VescBatteryType
 import uniffi.cutout_mobile_ffi.MobileVescRideOperatingModeDto
@@ -106,7 +106,8 @@ import uniffi.cutout_mobile_ffi.mobileRideLinkProjection
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonMarginSeverity
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonRangeSlotDecision
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonRideLayout
-import uniffi.cutout_mobile_ffi.mobileResolveHorizonVehicleKind
+import uniffi.cutout_mobile_ffi.mobileRideVehicle
+import uniffi.cutout_mobile_ffi.mobileRideDisplaySpeed
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidgeTimed
@@ -127,23 +128,14 @@ import kotlin.math.roundToInt
 
 internal data class RideDetailReading(val label: String, val value: String)
 
-internal val MobileDeviceIdentityDto?.isRefloat: Boolean
-    get() = this?.protocol == MobileProtocolFamilyDto.VESC &&
-        (vescApplication == MobileVescApplicationDiscoveryDto.REFLOAT ||
-            vescApplication == MobileVescApplicationDiscoveryDto.FLOAT)
+internal val MobileDeviceIdentityDto.rideVehicle
+    get() = mobileRideVehicle(vehicleKind, protocol, vescApplication)
 
-internal fun Long.rideDisplaySpeed(identity: MobileDeviceIdentityDto?): Long =
-    if (identity.isRefloat) kotlin.math.abs(this) else this
+internal fun resolveHorizonVehicleKind(identity: MobileDeviceIdentityDto?): MobileVehicleKindDto? =
+    identity?.rideVehicle?.vehicleKind
 
-/** Resolves the single authoritative Horizon vehicle kind without promoting `Unknown` from footpad data. */
-internal fun resolveHorizonVehicleKind(identity: MobileDeviceIdentityDto?): MobileVehicleKindDto? {
-    identity ?: return null
-    return mobileResolveHorizonVehicleKind(
-        vehicleKind = identity.vehicleKind,
-        isRefloatPackage = identity.isRefloat,
-        hasFootpad = false,
-    )
-}
+internal fun Int.rideDisplaySpeed(identity: MobileDeviceIdentityDto?): Long =
+    mobileRideDisplaySpeed(this, identity?.rideVehicle?.displayKind ?: DisplayKind.UNKNOWN).toLong()
 
 /** Assigns only when the content differs; auto-sizing TextViews relayout on every assignment. */
 private fun TextView?.setTextIfChanged(value: CharSequence?) {
@@ -279,8 +271,6 @@ class RideDashboardView(
     private var demoBannerView: LinearLayout? = null
     private var demoParkedButton: TextView? = null
     private var demoChargingButton: TextView? = null
-
-    private enum class DisplayKind { EUC, STANDARD_VESC, VESC, UNKNOWN }
 
     init {
         setBackgroundColor(HorizonTokens.CANVAS)
@@ -550,7 +540,8 @@ class RideDashboardView(
             activeTracker
         }
 
-        val incomingVehicleKind = resolveHorizonVehicleKind(identity) ?: MobileVehicleKindDto.UNKNOWN
+        val vehicle = identity?.rideVehicle
+        val incomingVehicleKind = vehicle?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN
         if (trackedAttemptToken == token && trackedResolvedVehicleKind != null &&
             trackedResolvedVehicleKind != incomingVehicleKind
         ) {
@@ -600,27 +591,7 @@ class RideDashboardView(
             null,
             -> false
         }
-        displayKind = when (identity?.protocol) {
-            MobileProtocolFamilyDto.VETERAN_LEAPERKIM_NOSFET,
-            MobileProtocolFamilyDto.BEGODE_GOTWAY -> DisplayKind.EUC
-            MobileProtocolFamilyDto.VESC -> when (identity.vescApplication) {
-                MobileVescApplicationDiscoveryDto.REFLOAT,
-                MobileVescApplicationDiscoveryDto.FLOAT -> DisplayKind.VESC
-                MobileVescApplicationDiscoveryDto.ABSENT -> DisplayKind.STANDARD_VESC
-                MobileVescApplicationDiscoveryDto.PENDING, null -> DisplayKind.UNKNOWN
-            }
-            MobileProtocolFamilyDto.CATALOG -> when (identity.vehicleKind) {
-                MobileVehicleKindDto.ELECTRIC_UNICYCLE -> DisplayKind.EUC
-                MobileVehicleKindDto.ONEWHEEL,
-                MobileVehicleKindDto.ESKATE,
-                MobileVehicleKindDto.SCOOTER,
-                MobileVehicleKindDto.EBIKE,
-                MobileVehicleKindDto.EMOTO,
-                MobileVehicleKindDto.UNKNOWN,
-                -> DisplayKind.UNKNOWN
-            }
-            MobileProtocolFamilyDto.BACKFIRE, null -> DisplayKind.UNKNOWN
-        }
+        displayKind = vehicle?.displayKind ?: DisplayKind.UNKNOWN
         val traceProjection: MobileHeadroomTraceProjectionDto
         val sessionPeaks: MobileRideSessionPeaksDto
         val headroomStale: Boolean
@@ -726,7 +697,7 @@ class RideDashboardView(
                 context.getString(R.string.ride_cockpit_telemetry_lost)
             verified && liveSnapshot != null -> when (displayKind) {
                 DisplayKind.EUC, DisplayKind.STANDARD_VESC, DisplayKind.UNKNOWN -> eucStatus(liveSnapshot.operatingState)
-                DisplayKind.VESC -> frame.diagnosticTitleKey?.let { ui.label(it) } ?: vescStatus(liveSnapshot)
+                DisplayKind.BALANCE_VESC -> frame.diagnosticTitleKey?.let { ui.label(it) } ?: vescStatus(liveSnapshot)
             }
             verified -> ui.label("euc.status.connected")
             readiness == MobileConnectionReadinessDto.RECORD_ONLY -> context.getString(R.string.record_only)
@@ -767,7 +738,7 @@ class RideDashboardView(
         val rideLayoutInput = MobileHorizonRideLayoutInputDto(
             connectionGeneration = token?.generation ?: 0uL,
             vehicleKind = identity?.vehicleKind ?: MobileVehicleKindDto.UNKNOWN,
-            isRefloatPackage = identity.isRefloat,
+            isRefloatPackage = displayKind == DisplayKind.BALANCE_VESC,
             speedAvailable = speedFresh,
             batteryAvailable = batterySample != null,
             headroomAvailable = headroomFresh && measuredHeadroom is MobileRiderHeadroomValueDto.Available,
@@ -792,8 +763,9 @@ class RideDashboardView(
 
         val useMetricUnits = displayPreferences.useMetricUnits
         val rideSpeedUnit = RideMetricFormatting.rideSpeedUnit(context, useMetricUnits)
-        val speedMmPerSecond = frame.speedMmPerS?.toLong()
-        val speed = speedMmPerSecond?.let { RideMetricFormatting.rideSpeed(it.rideDisplaySpeed(identity), useMetricUnits) } ?: "—"
+        val speed = frame.speedMmPerS?.let {
+            RideMetricFormatting.rideSpeed(mobileRideDisplaySpeed(it, displayKind).toLong(), useMetricUnits)
+        } ?: "—"
         val batteryText = batterySample?.let { (if (it.isEstimated) "≈" else "") + it.percent }
             ?: context.getString(R.string.unavailable)
         val unavailable = context.getString(R.string.unavailable)
@@ -849,7 +821,7 @@ class RideDashboardView(
         )
         val footpadText = footpadTelemetry?.let { horizonFootpadContactLabel(ridgeProjection.contactSummary) }
         val vescMotorConfiguration = value.vescMotorConfiguration.takeIf {
-            displayKind in setOf(DisplayKind.VESC, DisplayKind.STANDARD_VESC) && value.session?.connection?.token != null &&
+            displayKind in setOf(DisplayKind.BALANCE_VESC, DisplayKind.STANDARD_VESC) && value.session?.connection?.token != null &&
                 verified
         }
         val efficiencyProjection = efficiencyTrackerForFrame?.rideProjection(
@@ -924,7 +896,7 @@ class RideDashboardView(
             if (liveTelemetryFresh && horizonRideMode == MobileHorizonRideModeDto.BALANCE) {
                 add(RideDetailReading(context.getString(R.string.pwm_headroom), headroomText))
             }
-            if (displayKind == DisplayKind.VESC) {
+            if (displayKind == DisplayKind.BALANCE_VESC) {
                 add(RideDetailReading(ui.label("vesc.metric.battery_voltage"), vescVoltageText))
                 add(RideDetailReading(ui.label("vesc.metric.motor_current"), motorCurrentText))
                 add(RideDetailReading(ui.label("vesc.metric.board_angle"), boardAngleText))
@@ -2209,7 +2181,7 @@ class RideDashboardView(
                 ?.let { kotlin.math.abs(it).toUInt() },
             powerMilliwatts = operatingPowerMw,
             batteryPercent = batterySample?.percent,
-            isRefloatPackage = displayKind == DisplayKind.VESC,
+            isRefloatPackage = displayKind == DisplayKind.BALANCE_VESC,
             footpadActive = ridgeProjection.leftContact || ridgeProjection.rightContact,
         )
         val tracker = operatingTracker ?: MobileHorizonOperatingTrackerHandle().also { operatingTracker = it }
@@ -2344,7 +2316,7 @@ class RideDashboardView(
                 effectiveMissing = effectiveMissing,
                 batteryPercent = batteryPercent,
                 batteryEstimated = batterySample?.isEstimated == true,
-                voltageText = if (displayKind == DisplayKind.VESC) vescVoltage else voltageText,
+                voltageText = if (displayKind == DisplayKind.BALANCE_VESC) vescVoltage else voltageText,
                 cellSpreadMv = bms?.cellDelta?.value?.value,
                 liveHeadroomPermille = liveHeadroom,
                 alarmBoundaryPermille = alarmBoundary,

@@ -1560,7 +1560,7 @@ class MainActivity : Activity() {
                     (!demoActive && !isVerifiedConnection(presentation)) ||
                     presentation.session?.connection?.token != previewToken
                 ) null else uniffi.cutout_mobile_ffi.mobileRidePreviewSpeed(
-                    speed = snapshot?.speed?.value?.value?.toLong()?.rideDisplaySpeed(presentation.session?.identity),
+                    speed = snapshot?.speed?.value?.value?.rideDisplaySpeed(presentation.session?.identity),
                     aggregateAt = snapshot?.atMs?.milliseconds,
                     observedAt = snapshot?.speedObservedAtMs?.milliseconds,
                     now = now,
