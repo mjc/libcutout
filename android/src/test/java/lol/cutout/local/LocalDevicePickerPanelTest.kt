@@ -49,6 +49,33 @@ import uniffi.cutout_mobile_ffi.mobileDiscoveryCandidateFromAdvertisement
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LocalDevicePickerPanelTest : DevicePickerPanelTest() {
     @Test
+    fun activityCanReadTheGarageRowsCurrentVehicleWithoutKeepingACopy() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val panel = DevicePickerPanel(host.get(), onScan = {}, onOpenSettings = {}, onConnect = {})
+            val saved = MobileGarageVehicleDto(
+                platformIdentifier = "AA:BB:CC:DD:EE:02",
+                displayName = "Commuter board",
+                nickname = "Daily",
+                vehicleKind = MobileVehicleKindDto.ESKATE,
+                lastConnectedAtMs = null,
+                lastBatteryPercent = null,
+                lastVoltageMv = null,
+                lastOdometerMm = null,
+                batteryObservedAtMs = null,
+            )
+
+            panel.setGarageVehicles(listOf(saved))
+            assertEquals(saved, panel.garageVehicle("aa:bb:cc:dd:ee:02"))
+
+            panel.setGarageVehicles(emptyList())
+            assertNull(panel.garageVehicle(saved.platformIdentifier))
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun recordingPreferenceUsesPersistedReadbackAndNeverConnects() {
         val host = Robolectric.buildActivity(Activity::class.java).setup()
         try {

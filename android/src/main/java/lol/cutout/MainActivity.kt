@@ -174,8 +174,6 @@ class MainActivity : Activity() {
     private var failedDisplayVehicle: ActiveDisplayVehicle? = null
     private var restoreMusicRow: View? = null
     private var restoreMusicDivider: View? = null
-    private var garageVehicles: List<MobileGarageVehicleDto> = emptyList()
-    private var garageVehiclesById: Map<String, MobileGarageVehicleDto> = emptyMap()
     private var garageSnapshotRecorder: MobileGarageSnapshotRecorder? = null
     private var garageSessionMaybeActive = false
     private var lastGarageObserveAtMs = 0UL
@@ -313,7 +311,9 @@ class MainActivity : Activity() {
             onFindAnother = {
                 scanStoppedByUser = false
                 client.browseNearby()
-            })
+            },
+            presentationProvider = ::activePresentation,
+        )
         picker.onScanFromFindAnother = {
             scanStoppedByUser = false
             // Nearby renders the inline recovery card with an explicit Open app settings button.
@@ -1277,7 +1277,7 @@ class MainActivity : Activity() {
         val id = value.session?.connection?.token?.platformIdentifier
             ?: value.selectedVehicleIdentifier
             ?: return null
-        return garageVehiclesById[id]?.nickname?.trim()?.takeIf(String::isNotBlank)
+        return picker.garageVehicle(id)?.nickname?.trim()?.takeIf(String::isNotBlank)
     }
 
     internal fun startDemoMode(profile: MobileDemoVehicleProfileDto) {
@@ -1387,8 +1387,6 @@ class MainActivity : Activity() {
 
     private fun applyGarageVehicles(vehicles: List<MobileGarageVehicleDto>) {
         if (isFinishing || isDestroyed) return
-        garageVehicles = vehicles
-        garageVehiclesById = vehicles.associateBy { it.platformIdentifier }
         picker.setGarageVehicles(vehicles)
         if (!demoController.isActive) {
             renderTuneContext(latest)
@@ -1561,7 +1559,7 @@ class MainActivity : Activity() {
             return
         }
         val knownDisplayName = value.session?.connection?.token?.platformIdentifier?.let { id ->
-            garageVehiclesById[id]?.displayName
+            picker.garageVehicle(id)?.displayName
         }
         val observation = garageObservationForPresentation(
             value = value,
@@ -1932,7 +1930,7 @@ class MainActivity : Activity() {
                     resolveVehicleName = { identifier ->
                         latest.session?.takeIf { it.connection.token?.platformIdentifier == identifier }?.identity?.model
                             ?: latest.devices.firstOrNull { it.id == identifier }?.name
-                            ?: garageVehiclesById[identifier]?.let { it.nickname?.takeIf(String::isNotBlank) ?: it.displayName }
+                            ?: picker.garageVehicle(identifier)?.let { it.nickname?.takeIf(String::isNotBlank) ?: it.displayName }
                     },
                     onOpenLocationSettings = ::openAppSettings,
                     onOpenLocationSourceSettings = {
@@ -2704,7 +2702,7 @@ class MainActivity : Activity() {
         return activeVehicleNickname(value)
             ?: value.session?.identity?.model?.trim()?.takeIf(String::isNotBlank)
             ?: id?.let { target -> value.devices.firstOrNull { it.id == target }?.name?.trim()?.takeIf(String::isNotBlank) }
-            ?: id?.let { target -> garageVehiclesById[target]?.displayName?.trim()?.takeIf(String::isNotBlank) }
+            ?: id?.let { target -> picker.garageVehicle(target)?.displayName?.trim()?.takeIf(String::isNotBlank) }
             ?: if (value.session?.identity?.protocol == MobileProtocolFamilyDto.VESC) {
                 getString(R.string.ride_vesc_default_title)
             } else {

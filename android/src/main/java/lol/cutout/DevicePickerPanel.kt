@@ -78,6 +78,7 @@ class DevicePickerPanel(
     private val onFindAnother: () -> Unit = {},
     private val onStopScan: () -> Unit = {},
     private val onToggleRecordOnConnect: (Boolean) -> Unit = {},
+    private val presentationProvider: (() -> BlePresentation)? = null,
 ) : ScrollView(context), HorizonTopInsetTarget {
     private val appContext = context
     private val ui = CutoutUi(appContext)
@@ -306,7 +307,7 @@ class DevicePickerPanel(
         "Stop scan",
         tag = "picker_scan_stop",
     ) {
-        if (lastPresentation.scanning) {
+        if (currentPresentation().scanning) {
             onStopScan()
             if (pageMode == PageMode.SCAN) {
                 navigateTo(PageMode.DEVICES)
@@ -367,11 +368,13 @@ class DevicePickerPanel(
     private val garageRowViews = linkedMapOf<String, GarageRow>()
     private var garageVehicles: List<MobileGarageVehicleDto> = emptyList()
     private var renderedGarageOrder: List<String> = emptyList()
-    private var lastPresentation = BlePresentation()
+    private var fallbackPresentation = BlePresentation()
     private var lastPermitted = true
     private var lastEnabled = true
     private var lastHasScanned = false
     private var hasRendered = false
+
+    private fun currentPresentation(): BlePresentation = presentationProvider?.invoke() ?: fallbackPresentation
 
     private val status = ui.row()
     private val rows = ui.column()
@@ -678,9 +681,13 @@ class DevicePickerPanel(
         garageVehicles = vehicles
         renderGarage()
         if (hasRendered) {
-            renderNearby(lastPresentation, lastPermitted, lastEnabled, lastHasScanned)
+            renderNearby(currentPresentation(), lastPermitted, lastEnabled, lastHasScanned)
         }
     }
+
+    /** Returns the saved vehicle already used to render Garage, without a second activity cache. */
+    internal fun garageVehicle(platformIdentifier: String): MobileGarageVehicleDto? =
+        garageVehicles.firstOrNull { it.platformIdentifier.equals(platformIdentifier, ignoreCase = true) }
 
     /** Updates the persisted Auto-connect toggle without triggering a save callback. */
     fun setAutoConnect(enabled: Boolean) {
@@ -749,7 +756,7 @@ class DevicePickerPanel(
 
     /** Refreshes visible presentation while retaining row views for stable device identities. */
     fun render(value: BlePresentation, permitted: Boolean, enabled: Boolean, hasScanned: Boolean) {
-        lastPresentation = value
+        if (presentationProvider == null) fallbackPresentation = value
         lastPermitted = permitted
         lastEnabled = enabled
         lastHasScanned = hasScanned
@@ -855,7 +862,7 @@ class DevicePickerPanel(
 
     fun handleBack(): Boolean {
         if (pageMode == PageMode.DEVICES) return false
-        if (pageMode == PageMode.SCAN && lastPresentation.scanning) {
+        if (pageMode == PageMode.SCAN && currentPresentation().scanning) {
             onStopScan()
         }
         val target = if (pageMode == PageMode.DEMO) demoReturnMode else PageMode.DEVICES
@@ -896,7 +903,7 @@ class DevicePickerPanel(
 
     private fun navigateTo(next: PageMode) {
         if (pageMode == next) {
-            if (next == PageMode.SCAN && !lastPresentation.scanning) {
+            if (next == PageMode.SCAN && !currentPresentation().scanning) {
                 onFindAnother()
                 (onScanFromFindAnother ?: onScan)()
             }
@@ -910,7 +917,7 @@ class DevicePickerPanel(
         applyPageVisibility()
         if (next == PageMode.SCAN) {
             onFindAnother()
-            if (!lastPresentation.scanning) {
+            if (!currentPresentation().scanning) {
                 (onScanFromFindAnother ?: onScan)()
             }
         }
@@ -934,7 +941,7 @@ class DevicePickerPanel(
         } else if (isScan) {
             detailHeader.updateTitle("Nearby")
             detailHeader.updateSubtitle(
-                if (lastPresentation.scanning) "Scanning for vehicles…" else lastSubtitleText,
+                if (currentPresentation().scanning) "Scanning for vehicles…" else lastSubtitleText,
             )
         } else if (isDemo) {
             detailHeader.updateTitle("Demo")
@@ -959,10 +966,11 @@ class DevicePickerPanel(
         nearbyHeader.visibility = View.GONE
         val showScanStream = isScan || showInlineScanOnDevices
         status.visibility = if (showScanStream) {
-            val hideIdleDone = isScan && !lastPresentation.scanning &&
+            val presentation = currentPresentation()
+            val hideIdleDone = isScan && !presentation.scanning &&
                 !lastRecoveryVisible &&
                 lastPermitted && lastEnabled && lastHasScanned &&
-                lastPresentation.session?.connection?.readiness == null
+                presentation.session?.connection?.readiness == null
             if (hideIdleDone) View.GONE else View.VISIBLE
         } else {
             View.GONE
@@ -993,7 +1001,7 @@ class DevicePickerPanel(
                 },
             )
         }
-        scanToggleButton.text = if (lastPresentation.scanning) {
+        scanToggleButton.text = if (currentPresentation().scanning) {
             "Stop scan"
         } else {
             appContext.getString(R.string.picker_scan_again)
@@ -1270,9 +1278,10 @@ class DevicePickerPanel(
         lastVehicleSubtitle.visibility = View.VISIBLE
 
         val heroId = hero.platformIdentifier
-        val isNearby = lastPresentation.session?.connection?.token?.platformIdentifier
+        val presentation = currentPresentation()
+        val isNearby = presentation.session?.connection?.token?.platformIdentifier
             ?.equals(heroId, ignoreCase = true) == true ||
-            lastPresentation.devices.any { it.id.equals(heroId, ignoreCase = true) }
+            presentation.devices.any { it.id.equals(heroId, ignoreCase = true) }
         lastVehiclePresenceDot.visibility = if (isNearby) View.VISIBLE else View.GONE
         lastVehiclePresence.text = if (isNearby) {
             appContext.getString(R.string.picker_nearby_status)
@@ -1368,23 +1377,24 @@ class DevicePickerPanel(
     }
 
     private fun garageActionState(platformId: String): GarageActionState {
-        val connection = lastPresentation.session?.connection
+        val presentation = currentPresentation()
+        val connection = presentation.session?.connection
         val tokenId = connection?.token?.platformIdentifier
         val readiness = connection?.readiness
         if (tokenId.equals(platformId, ignoreCase = true)) {
             return when {
                 readiness == MobileConnectionReadinessDto.PENDING ||
-                    (readiness == null && lastPresentation.phase != NativePhase.IDLE) -> GarageActionState.CONNECTING
+                    (readiness == null && presentation.phase != NativePhase.IDLE) -> GarageActionState.CONNECTING
                 readiness == MobileConnectionReadinessDto.FAILED ||
                     readiness == MobileConnectionReadinessDto.CONFLICTED ||
                     readiness == MobileConnectionReadinessDto.RECORD_ONLY ||
-                    (lastPresentation.problem && readiness != MobileConnectionReadinessDto.VERIFIED) -> GarageActionState.RETRY
+                    (presentation.problem && readiness != MobileConnectionReadinessDto.VERIFIED) -> GarageActionState.RETRY
                 else -> GarageActionState.CONNECT
             }
         }
-        if (tokenId == null && lastPresentation.selectedVehicleIdentifier.equals(platformId, ignoreCase = true)) {
-            if (lastPresentation.phase == NativePhase.CONNECTING) return GarageActionState.CONNECTING
-            if (lastPresentation.problem) return GarageActionState.RETRY
+        if (tokenId == null && presentation.selectedVehicleIdentifier.equals(platformId, ignoreCase = true)) {
+            if (presentation.phase == NativePhase.CONNECTING) return GarageActionState.CONNECTING
+            if (presentation.problem) return GarageActionState.RETRY
         }
         return GarageActionState.CONNECT
     }
