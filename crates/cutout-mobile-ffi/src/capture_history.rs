@@ -8,7 +8,291 @@ use crate::{
     map_ride_database_error, mobile_pevcap_receipt, mobile_query_limit, mobile_ride_id,
     persistence,
 };
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+/// Opaque identity for one native-scheduled history read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileLiveCaptureHistoryRequestDto {
+    pub generation: u64,
+}
+
+/// Rust decision for whether a bounded history query should be scheduled.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileLiveCaptureHistoryRequestDecisionDto {
+    pub request: Option<MobileLiveCaptureHistoryRequestDto>,
+    pub cursor: Option<MobileLiveCaptureHistoryCursorDto>,
+}
+
+/// Owner decision to update the native rendered snapshot after a history event.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileLiveCaptureHistoryUpdateDto {
+    pub captures: Vec<MobileLiveCaptureHistoryEntryDto>,
+    pub next_cursor: Option<MobileLiveCaptureHistoryCursorDto>,
+    pub publish_saved_lifecycle: bool,
+    pub history_error: Option<String>,
+}
+
+#[derive(Default)]
+struct LiveCaptureHistoryState {
+    generation: u64,
+    in_flight: Option<(u64, Option<MobileLiveCaptureHistoryCursorDto>)>,
+    captures: Vec<MobileLiveCaptureHistoryEntryDto>,
+    next_cursor: Option<MobileLiveCaptureHistoryCursorDto>,
+    pending_saved_lifecycle_publish: bool,
+}
+
+/// Rust owner for history pagination, stale completion rejection and save publication ordering.
+#[derive(uniffi::Object)]
+pub struct MobileLiveCaptureHistoryClient {
+    state: Mutex<LiveCaptureHistoryState>,
+}
+
+#[uniffi::export]
+impl MobileLiveCaptureHistoryClient {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::default(),
+        })
+    }
+
+    /// Starts or supersedes a history query. Duplicate continuation requests are suppressed.
+    pub fn begin_request(
+        &self,
+        cursor: Option<MobileLiveCaptureHistoryCursorDto>,
+    ) -> MobileLiveCaptureHistoryRequestDecisionDto {
+        let mut state = self.state.lock().expect("capture history state poisoned");
+        if cursor.is_some()
+            && state
+                .in_flight
+                .as_ref()
+                .is_some_and(|(_, active)| active == &cursor || active.is_none())
+        {
+            return MobileLiveCaptureHistoryRequestDecisionDto {
+                request: None,
+                cursor,
+            };
+        }
+        state.generation = state.generation.wrapping_add(1);
+        let generation = state.generation;
+        state.in_flight = Some((generation, cursor.clone()));
+        MobileLiveCaptureHistoryRequestDecisionDto {
+            request: Some(MobileLiveCaptureHistoryRequestDto { generation }),
+            cursor,
+        }
+    }
+
+    /// Delays the SAVED lifecycle projection until a matching history completion publishes its row.
+    pub fn saved_capture_waiting_for_history(&self) {
+        self.state
+            .lock()
+            .expect("capture history state poisoned")
+            .pending_saved_lifecycle_publish = true;
+    }
+
+    /// Accepts a successful page only when it still owns the current request.
+    pub fn complete_success(
+        &self,
+        request: MobileLiveCaptureHistoryRequestDto,
+        cursor: Option<MobileLiveCaptureHistoryCursorDto>,
+        page: MobileLiveCaptureHistoryPageDto,
+    ) -> Option<MobileLiveCaptureHistoryUpdateDto> {
+        let mut state = self.state.lock().expect("capture history state poisoned");
+        if state.in_flight.as_ref() != Some(&(request.generation, cursor.clone())) {
+            return None;
+        }
+        state.in_flight = None;
+        if cursor.is_none() {
+            let mut seen = std::collections::HashSet::new();
+            state.captures = page
+                .captures
+                .into_iter()
+                .filter(|capture| seen.insert(capture.live_capture_id.clone()))
+                .collect();
+        } else {
+            let mut seen: std::collections::HashSet<_> = state
+                .captures
+                .iter()
+                .map(|capture| capture.live_capture_id.clone())
+                .collect();
+            state.captures.extend(
+                page.captures
+                    .into_iter()
+                    .filter(|capture| seen.insert(capture.live_capture_id.clone())),
+            );
+        }
+        state.next_cursor = page.next_cursor;
+        Some(MobileLiveCaptureHistoryUpdateDto {
+            captures: state.captures.clone(),
+            next_cursor: state.next_cursor.clone(),
+            publish_saved_lifecycle: std::mem::take(&mut state.pending_saved_lifecycle_publish),
+            history_error: None,
+        })
+    }
+
+    /// Finishes the current request with a visible read or enqueue error.
+    pub fn complete_failure(
+        &self,
+        request: MobileLiveCaptureHistoryRequestDto,
+        cursor: Option<MobileLiveCaptureHistoryCursorDto>,
+        message: String,
+    ) -> Option<MobileLiveCaptureHistoryUpdateDto> {
+        let mut state = self.state.lock().expect("capture history state poisoned");
+        if state.in_flight.as_ref() != Some(&(request.generation, cursor)) {
+            return None;
+        }
+        state.in_flight = None;
+        Some(MobileLiveCaptureHistoryUpdateDto {
+            captures: state.captures.clone(),
+            next_cursor: state.next_cursor.clone(),
+            publish_saved_lifecycle: std::mem::take(&mut state.pending_saved_lifecycle_publish),
+            history_error: Some(message),
+        })
+    }
+}
+
+#[cfg(test)]
+mod live_history_owner_tests {
+    use super::*;
+
+    fn cursor(id: &str) -> MobileLiveCaptureHistoryCursorDto {
+        MobileLiveCaptureHistoryCursorDto {
+            started_at_milliseconds: 42,
+            live_capture_id: id.to_owned(),
+        }
+    }
+
+    fn capture(id: &str) -> MobileLiveCaptureHistoryEntryDto {
+        MobileLiveCaptureHistoryEntryDto {
+            live_capture_id: id.to_owned(),
+            interrupted: false,
+            integrity: crate::MobileCaptureIntegrityDto::Complete,
+            recording: None,
+            platform_identifier: "device".to_owned(),
+            started_at_milliseconds: 42,
+            finished_at_milliseconds: Some(43),
+            event_count: 1,
+            stored_bytes: 8,
+            submission: MobileCaptureHistorySubmissionDto {
+                source: MobileCaptureSubmissionSourceDto::LiveCapture { id: id.to_owned() },
+                source_artifact_id: id.to_owned(),
+                status: None,
+            },
+        }
+    }
+
+    fn page(
+        ids: &[&str],
+        next: Option<MobileLiveCaptureHistoryCursorDto>,
+    ) -> MobileLiveCaptureHistoryPageDto {
+        MobileLiveCaptureHistoryPageDto {
+            captures: ids.iter().map(|id| capture(id)).collect(),
+            next_cursor: next,
+        }
+    }
+
+    #[test]
+    fn duplicate_continuation_is_suppressed_but_first_page_supersedes() {
+        let owner = MobileLiveCaptureHistoryClient::new();
+        let first = owner.begin_request(Some(cursor("older")));
+        assert!(first.request.is_some());
+        assert!(owner.begin_request(Some(cursor("older"))).request.is_none());
+
+        let replacement = owner.begin_request(None);
+        assert!(replacement.request.is_some());
+        assert!(
+            owner
+                .complete_success(first.request.unwrap(), first.cursor, page(&["stale"], None))
+                .is_none()
+        );
+        let update = owner
+            .complete_success(
+                replacement.request.unwrap(),
+                replacement.cursor,
+                page(&["current"], None),
+            )
+            .unwrap();
+        assert_eq!(
+            update
+                .captures
+                .iter()
+                .map(|item| item.live_capture_id.as_str())
+                .collect::<Vec<_>>(),
+            ["current"]
+        );
+    }
+
+    #[test]
+    fn page_merge_deduplicates_and_saved_lifecycle_waits_for_matching_completion() {
+        let owner = MobileLiveCaptureHistoryClient::new();
+        let first = owner.begin_request(None);
+        owner.saved_capture_waiting_for_history();
+        let initial = owner
+            .complete_success(
+                first.request.unwrap(),
+                first.cursor,
+                page(&["new", "old"], Some(cursor("older"))),
+            )
+            .unwrap();
+        assert!(initial.publish_saved_lifecycle);
+        assert_eq!(initial.captures.len(), 2);
+
+        let older = owner.begin_request(initial.next_cursor.clone());
+        owner.saved_capture_waiting_for_history();
+        let stale = owner.begin_request(None);
+        assert!(
+            owner
+                .complete_success(
+                    older.request.unwrap(),
+                    older.cursor,
+                    page(&["old", "older"], None)
+                )
+                .is_none()
+        );
+        let refreshed = owner
+            .complete_success(
+                stale.request.unwrap(),
+                stale.cursor,
+                page(&["new", "old"], None),
+            )
+            .unwrap();
+        assert!(refreshed.publish_saved_lifecycle);
+        assert_eq!(refreshed.captures.len(), 2);
+    }
+
+    #[test]
+    fn failure_keeps_visible_error_and_releases_saved_lifecycle_once() {
+        let owner = MobileLiveCaptureHistoryClient::new();
+        let request = owner.begin_request(None);
+        owner.saved_capture_waiting_for_history();
+        let failed = owner
+            .complete_failure(
+                request.request.unwrap(),
+                request.cursor,
+                "queue full".to_owned(),
+            )
+            .unwrap();
+        assert_eq!(failed.history_error.as_deref(), Some("queue full"));
+        assert!(failed.publish_saved_lifecycle);
+
+        let next = owner.begin_request(None);
+        let failed_again = owner
+            .complete_failure(
+                next.request.unwrap(),
+                next.cursor,
+                "database unavailable".to_owned(),
+            )
+            .unwrap();
+        assert_eq!(
+            failed_again.history_error.as_deref(),
+            Some("database unavailable")
+        );
+        assert!(!failed_again.publish_saved_lifecycle);
+    }
+}
 
 /// Bounded count and byte summary from managed capture-file deduplication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]

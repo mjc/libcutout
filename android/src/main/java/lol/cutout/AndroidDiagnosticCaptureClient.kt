@@ -37,6 +37,7 @@ import uniffi.cutout_mobile_ffi.MobileCaptureWriterStatusDto
 import uniffi.cutout_mobile_ffi.MobileConnectionAttemptTokenDto
 import uniffi.cutout_mobile_ffi.MobileGattFingerprintDto
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryCursorDto
+import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryClient
 import uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryEntryDto
 import uniffi.cutout_mobile_ffi.MobileMonotonicMillisDto
 import uniffi.cutout_mobile_ffi.MobilePevcapCaptureBuilder
@@ -109,6 +110,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
     private val observers = CopyOnWriteArrayList<(DiagnosticCapturePresentation) -> Unit>()
     private val managedCaptureDeduplicationQueued = AtomicBoolean(false)
     private val managedCaptureDeduplicationRerunRequested = AtomicBoolean(false)
+    private val historyOwner = MobileLiveCaptureHistoryClient()
     private val io = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(16),
         { Thread(it, "CutoutCaptureIO") }, ThreadPoolExecutor.AbortPolicy(),
@@ -120,10 +122,6 @@ class AndroidDiagnosticCaptureClient internal constructor(
     private var closeBarrierQueued = false
     private var closeComplete = false
     private val closeWaiters = mutableListOf<() -> Unit>()
-    private var historyRequestGeneration = 0L // Owner-only.
-    private var inFlightHistoryRequest = false // Owner-only.
-    private var inFlightHistoryCursor: MobileLiveCaptureHistoryCursorDto? = null // Owner-only.
-    private var pendingSavedLifecyclePublish = false // Owner-only.
     @Volatile private var presentation = DiagnosticCapturePresentation()
 
     fun current(): DiagnosticCapturePresentation = presentation
@@ -153,68 +151,37 @@ class AndroidDiagnosticCaptureClient internal constructor(
 
     fun refreshHistory(cursor: MobileLiveCaptureHistoryCursorDto? = null) {
         postOwner {
-            if (cursor != null && inFlightHistoryRequest &&
-                (inFlightHistoryCursor == cursor || inFlightHistoryCursor == null)
-            ) {
-                return@postOwner
-            }
-            val requestGeneration = ++historyRequestGeneration
-            inFlightHistoryRequest = true
-            inFlightHistoryCursor = cursor
+            val decision = historyOwner.beginRequest(cursor)
+            val request = decision.request ?: return@postOwner
             publish(presentation.copy(loading = true))
             try {
                 enqueueIo {
-                    val result = runCatching { database().listLiveCaptureHistory(cursor, 50u) }
+                    val result = runCatching { database().listLiveCaptureHistory(decision.cursor, 50u) }
                     postOwner {
-                        if (requestGeneration != historyRequestGeneration) return@postOwner
-                        inFlightHistoryRequest = false
-                        inFlightHistoryCursor = null
-                        val nextLifecycle = if (pendingSavedLifecyclePublish) {
-                            pendingSavedLifecyclePublish = false
-                            state().captureLifecycleSnapshot()
-                        } else {
-                            presentation.lifecycle
-                        }
-                        result.onSuccess { page ->
-                            val merged = if (cursor == null) {
-                                page.captures.distinctBy { it.liveCaptureId }
-                            } else {
-                                val existing = presentation.captures
-                                val seen = existing.mapTo(HashSet()) { it.liveCaptureId }
-                                existing + page.captures.filter { seen.add(it.liveCaptureId) }
-                            }
-                            publish(presentation.copy(
-                                lifecycle = nextLifecycle,
-                                captures = merged,
-                                nextCursor = page.nextCursor,
-                                loading = false,
-                                historyError = null,
-                            ))
-                        }.onFailure { error ->
-                            publish(presentation.copy(
-                                lifecycle = nextLifecycle,
-                                loading = false,
-                                historyError = error.message ?: error.toString(),
-                            ))
-                        }
+                        result.fold(
+                            onSuccess = { page -> historyOwner.completeSuccess(request, decision.cursor, page)?.let(::publishHistoryUpdate) },
+                            onFailure = { error -> historyOwner.completeFailure(
+                                request, decision.cursor, error.message ?: error.toString(),
+                            )?.let(::publishHistoryUpdate) },
+                        )
                     }
                 }
             } catch (error: java.util.concurrent.RejectedExecutionException) {
-                inFlightHistoryRequest = false
-                inFlightHistoryCursor = null
-                val nextLifecycle = if (pendingSavedLifecyclePublish) {
-                    pendingSavedLifecyclePublish = false
-                    state().captureLifecycleSnapshot()
-                } else {
-                    presentation.lifecycle
-                }
-                publish(presentation.copy(
-                    lifecycle = nextLifecycle,
-                    loading = false,
-                    historyError = error.message ?: context.getString(R.string.capture_error),
-                ))
+                historyOwner.completeFailure(
+                    request, decision.cursor, error.message ?: context.getString(R.string.capture_error),
+                )?.let(::publishHistoryUpdate)
             }
         }
+    }
+
+    private fun publishHistoryUpdate(update: uniffi.cutout_mobile_ffi.MobileLiveCaptureHistoryUpdateDto) {
+        publish(presentation.copy(
+            lifecycle = if (update.publishSavedLifecycle) state().captureLifecycleSnapshot() else presentation.lifecycle,
+            captures = update.captures,
+            nextCursor = update.nextCursor,
+            loading = false,
+            historyError = update.historyError,
+        ))
     }
 
     /** Reconciles only app-managed capture files with Rust's exact durable SQLite bytes. */
@@ -644,7 +611,7 @@ class AndroidDiagnosticCaptureClient internal constructor(
         if (nextLifecycle.attempt?.stage == MobileCaptureStageDto.SAVED) {
             // Delay publishing SAVED until refreshHistory() completes so observers see the saved row.
             // Clearing fileName immediately keeps activeCameraCaptureIdentity() null.
-            pendingSavedLifecyclePublish = true
+            historyOwner.savedCaptureWaitingForHistory()
             update(
                 lifecycle = presentation.lifecycle,
                 writerStatus = null,
