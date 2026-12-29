@@ -207,6 +207,7 @@ pub struct ConnectionAttemptSnapshot {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ConnectionAttemptLifecycle {
     view: LinkView,
+    preferences: LinkPreferences,
     snapshot: ConnectionAttemptSnapshot,
     retry_scope: ConnectionRetryScope,
     retry_attempt: u8,
@@ -244,6 +245,10 @@ impl ConnectionAttemptLifecycle {
     ) -> ConnectionAttemptToken {
         self.snapshot.generation = self.snapshot.generation.wrapping_add(1);
         let token = ConnectionAttemptToken::new(self.snapshot.generation, platform_identifier);
+        if !self.view.matches(token.platform_identifier()) {
+            self.view.label = None;
+        }
+        self.view.diagnostic = None;
         self.view.platform_identifier = Some(token.platform_identifier().to_owned());
         self.view.stage = LinkStage::Connecting;
         self.snapshot.token = Some(token.clone());
@@ -485,7 +490,9 @@ impl ConnectionAttemptLifecycle {
         }
         if self.snapshot.readiness == ConnectionReadiness::Verified {
             let failed = token.clone();
+            let label = self.view.label.take();
             self.disconnect();
+            self.view.label = label;
             self.retry_scope = ConnectionRetryScope::EstablishedConnection;
             self.view.platform_identifier = Some(failed.platform_identifier().to_owned());
             self.view.stage = LinkStage::Failed;

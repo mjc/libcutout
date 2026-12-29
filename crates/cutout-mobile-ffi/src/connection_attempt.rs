@@ -97,16 +97,22 @@ pub enum MobileConnectionRetryDecisionDto {
     Rejected,
 }
 
+impl From<&cutout_core::ConnectionRetry> for MobileConnectionRetryDto {
+    fn from(retry: &cutout_core::ConnectionRetry) -> Self {
+        Self {
+            token: retry.token().value(),
+            attempt: u32::from(retry.attempt()),
+            platform_identifier: retry.platform_identifier().to_owned(),
+            deadline_ms: retry.deadline().get(),
+        }
+    }
+}
+
 impl From<ConnectionRetryDecision> for MobileConnectionRetryDecisionDto {
     fn from(value: ConnectionRetryDecision) -> Self {
         match value {
             ConnectionRetryDecision::Scheduled(retry) => Self::Scheduled {
-                retry: MobileConnectionRetryDto {
-                    token: retry.token().value(),
-                    attempt: u32::from(retry.attempt()),
-                    platform_identifier: retry.platform_identifier().to_owned(),
-                    deadline_ms: retry.deadline().get(),
-                },
+                retry: (&retry).into(),
             },
             ConnectionRetryDecision::Exhausted { attempt } => Self::Exhausted {
                 attempt: u32::from(attempt),

@@ -89,13 +89,24 @@ impl ApplicationDeviceSession {
         self.protocol.session_state()
     }
 
-    /// Apply an explicit target request or transport observation to the session owner.
-    #[must_use]
-    pub fn apply_link_event(&mut self, event: cutout_core::LinkEvent) -> cutout_core::LinkEffect {
+    /// Connection preferences persist independently of the peripheral generation.
+    pub fn link_preferences_mut(&mut self) -> &mut cutout_core::LinkPreferences {
         self.protocol
             .session_state_mut()
             .connection
-            .apply_link_event(event)
+            .preferences_mut()
+    }
+
+    pub fn observe_link(
+        &mut self,
+        event: cutout_core::LinkEvent,
+        label: Option<cutout_core::LinkLabel>,
+        diagnostic: Option<cutout_core::LinkDiagnostic>,
+    ) -> cutout_core::LinkEffect {
+        self.protocol
+            .session_state_mut()
+            .connection
+            .observe_link(event, label, diagnostic)
     }
 
     /// One atomic connection and identity snapshot.

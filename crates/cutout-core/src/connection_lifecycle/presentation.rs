@@ -32,6 +32,78 @@ pub enum LinkStage {
     Capturing,
 }
 
+/// An unverified picker hint. Never used to admit a protocol.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinkFamily {
+    /// Veteran, Leaperkim or NOSFET telemetry.
+    VeteranLeaperkimNosfet,
+    /// Begode or Gotway telemetry.
+    BegodeGotway,
+    /// VESC UART, including Refloat.
+    Vesc,
+    /// Backfire telemetry.
+    Backfire,
+    /// Catalog-backed device.
+    Catalog,
+}
+
+/// Display information supplied before a decoder has established identity.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LinkLabel {
+    /// User-visible name at selection.
+    pub title: String,
+    /// Suggested screen before a protocol is identified.
+    pub route: Option<crate::DiscoveryConnectionRoute>,
+    /// Suggested decoder family, never proof of admission.
+    pub family: Option<LinkFamily>,
+}
+
+/// Native transport detail for the accepted progress event.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LinkDiagnostic {
+    /// Platform Bluetooth state code.
+    Unavailable(i32),
+    /// Model reported by the transport.
+    Connecting(crate::DiscoveryElectricUnicycleModel),
+    /// No usable notification characteristic.
+    MissingNotifyChannel,
+    /// No usable write characteristic.
+    MissingWriteChannel,
+    /// Session initialization failed.
+    SessionFailed(String),
+    /// Native connection failed.
+    ConnectFailed(String),
+    /// BLE service query failed.
+    ServiceDiscoveryFailed(String),
+    /// BLE characteristic query failed.
+    CharacteristicDiscoveryFailed(String),
+    /// Notification subscription failed.
+    NotificationFailed(String),
+    /// Notification could not be processed.
+    NotificationIngestFailed(String),
+    /// Identification deadline expired.
+    TimedOut,
+    /// Invalid probe reply.
+    MalformedResponse,
+    /// Incompatible protocol observations.
+    ConflictingEvidence,
+    /// No supported decoder.
+    Unsupported,
+}
+
+/// Preferences persist across individual attempts and explicit disconnects.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LinkPreferences {
+    /// Last saved peripheral, independent of the active selection.
+    pub saved_identifier: Option<String>,
+    /// User preference for automatic connection.
+    pub auto_connect: bool,
+    /// Whether this session may restore saved peripherals.
+    pub permits_restoration: bool,
+    /// Names keyed by normalized platform identifier.
+    pub names: std::collections::BTreeMap<String, String>,
+}
+
 /// Selection and progress on the existing attempt owner.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LinkView {
@@ -39,8 +111,14 @@ pub struct LinkView {
     pub platform_identifier: Option<String>,
     /// Current progress.
     pub stage: LinkStage,
+    /// Picker metadata for the current target.
+    pub label: Option<LinkLabel>,
+    /// Detail accompanying the accepted transport observation.
+    pub diagnostic: Option<LinkDiagnostic>,
     /// Restoration or an explicit action controls automatic pairing.
     pub auto_pair_allowed: bool,
+    /// The most recent explicit picker action targeted an unavailable device.
+    pub unavailable_selection: bool,
 }
 
 impl LinkView {
@@ -61,7 +139,7 @@ impl LinkView {
     }
 }
 
-/// Observations and explicit user intents. Native labels stay with the renderer.
+/// Observations and explicit user intents.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LinkEvent {
     /// Select a nearby or saved target.
@@ -77,8 +155,14 @@ pub enum LinkEvent {
     Retry(String),
     /// An explicit disconnect or manual capture released selection.
     Clear,
-    /// Startup restoration policy changed.
-    AutoPair(bool),
+    /// Wait until both platform and persisted ride restoration finish.
+    RestorationStarted,
+    /// Restoration finished without an active peripheral.
+    RestorationFinished,
+    /// A transport refused to start.
+    Refused,
+    /// A fresh scan replaces the previous action error.
+    ScanUpdated,
     /// Transport progress scoped to the original attempt.
     Progress {
         /// Generation captured before queueing the observation.
@@ -108,6 +192,60 @@ impl ConnectionAttemptLifecycle {
         &self.view
     }
 
+    /// Choose a saved peripheral only after restoration and a matching usable scan.
+    #[must_use]
+    pub fn automatic_target<'a>(&self, available: &'a [String]) -> Option<&'a str> {
+        if !self.preferences.auto_connect || !self.view.can_auto_pair() {
+            return None;
+        }
+        let saved = self.preferences.saved_identifier.as_deref()?;
+        available
+            .iter()
+            .find(|id| id.eq_ignore_ascii_case(saved))
+            .map(String::as_str)
+    }
+
+    #[must_use]
+    /// Persistent selection and automatic connection preferences.
+    pub fn preferences(&self) -> &LinkPreferences {
+        &self.preferences
+    }
+
+    /// Apply an explicit preference or storage readback.
+    pub fn preferences_mut(&mut self) -> &mut LinkPreferences {
+        &mut self.preferences
+    }
+
+    #[must_use]
+    /// Only a pending timer for this selection can be displayed.
+    pub fn scheduled_retry(&self) -> Option<&super::ConnectionRetry> {
+        self.pending_retry.as_ref().filter(|retry| {
+            self.view.stage == LinkStage::Retrying && self.view.matches(retry.platform_identifier())
+        })
+    }
+
+    /// Labels and diagnostics have the same generation fence as progress.
+    pub fn observe_link(
+        &mut self,
+        event: LinkEvent,
+        label: Option<LinkLabel>,
+        diagnostic: Option<LinkDiagnostic>,
+    ) -> LinkEffect {
+        let effect = self.apply_link_event(event);
+        if effect == LinkEffect::Applied {
+            if let Some(mut label) = label {
+                if let Some(previous) = &self.view.label {
+                    label.title.clone_from(&previous.title);
+                }
+                self.view.label = Some(label);
+            }
+            if let Some(detail) = diagnostic {
+                self.view.diagnostic = Some(detail);
+            }
+        }
+        effect
+    }
+
     /// Apply one event. This method never initiates transport or changes a ride.
     #[must_use]
     pub fn apply_link_event(&mut self, event: LinkEvent) -> LinkEffect {
@@ -125,9 +263,12 @@ impl ConnectionAttemptLifecycle {
                 {
                     return Ignored;
                 }
+                self.view.unavailable_selection = false;
+                self.view.label = None;
+                self.view.diagnostic = None;
                 self.view.platform_identifier = Some(identifier);
                 self.view.stage = S::Discovering;
-                self.view.auto_pair_allowed = true;
+                self.view.auto_pair_allowed = false;
             }
             LinkEvent::Identify(id) => {
                 if self.view.platform_identifier.is_some() {
@@ -154,7 +295,15 @@ impl ConnectionAttemptLifecycle {
                     ..LinkView::default()
                 }
             }
-            LinkEvent::AutoPair(allowed) => self.view.auto_pair_allowed = allowed,
+            LinkEvent::RestorationStarted => self.view.auto_pair_allowed = false,
+            LinkEvent::Refused => {
+                self.view.auto_pair_allowed = false;
+                self.view.unavailable_selection = true;
+            }
+            LinkEvent::ScanUpdated => self.view.unavailable_selection = false,
+            LinkEvent::RestorationFinished => {
+                self.view.auto_pair_allowed = self.preferences.permits_restoration
+            }
             LinkEvent::Progress {
                 generation,
                 token,
@@ -176,7 +325,10 @@ impl ConnectionAttemptLifecycle {
         let previous = self.view.stage;
         match stage {
             S::Starting | S::Scanning if selected => return Ignored,
-            S::Unavailable | S::PermissionDenied => self.view.platform_identifier = None,
+            S::Unavailable | S::PermissionDenied => {
+                self.view.platform_identifier = None;
+                self.view.label = None;
+            }
             S::Failed if !selected => return Ignored,
             S::Capturing if selected => {
                 self.view.stage = S::Failed;
@@ -247,6 +399,22 @@ mod tests {
         owner.disconnect();
         assert_eq!(owner.apply_link_event(late), LinkEffect::Ignored);
         assert_eq!(owner.link_view().platform_identifier, None);
+    }
+
+    #[test]
+    fn restoration_is_order_independent_and_disconnect_does_not_rearm_it() {
+        let mut owner = ConnectionAttemptLifecycle::default();
+        owner.preferences.saved_identifier = Some("ABC".into());
+        owner.preferences.auto_connect = true;
+        owner.preferences.permits_restoration = true;
+        let nearby = vec!["abc".into()];
+        assert_eq!(owner.automatic_target(&nearby), None);
+        let _ = owner.apply_link_event(LinkEvent::RestorationFinished);
+        assert_eq!(owner.automatic_target(&nearby), Some("abc"));
+        let _ = owner.begin("abc".into(), MonotonicTimestamp::new(0));
+        assert_eq!(owner.automatic_target(&nearby), None);
+        owner.disconnect();
+        assert_eq!(owner.automatic_target(&nearby), None);
     }
 
     #[test]
