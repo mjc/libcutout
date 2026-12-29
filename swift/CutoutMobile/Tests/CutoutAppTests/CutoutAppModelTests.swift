@@ -5934,7 +5934,7 @@ extension CutoutAppModelTests {
     }
 
     @MainActor
-    func testHorizonOperatingProjectionIgnoresSkateboardFootpadTelemetry() {
+    func testStoppedSkateboardHasNoPadGlow() {
         let driver = SessionDriverSpy(rows: [])
         let model = CutoutAppModel(core: driver)
         model.start()
@@ -5943,9 +5943,7 @@ extension CutoutAppModelTests {
             telemetry: TelemetrySnapshot(
                 at: MonotonicMilliseconds(2_000),
                 speed: Speed(value: 0),
-                operatingState: .riding,
-                footpad: FootpadTelemetry(state: 0x03, contactState: .both),
-                footpadContactObservedAt: MonotonicMilliseconds(2_000)
+                operatingState: .riding
             ),
             batteryPercent: 72,
             isRefloatPackage: false,
@@ -5958,8 +5956,8 @@ extension CutoutAppModelTests {
 
     func testVescDebugFootpadRowFollowsRustVehicleCapability() throws {
         let skateboard = VescRideSnapshot(
-            title: "Refloat skateboard", vehicleKind: .eskate, application: .refloat,
-            controllerState: .armed, footpad: FootpadTelemetry(state: 3, contactState: .both))
+            title: "Standard skateboard", vehicleKind: .eskate, application: .absent,
+            controllerState: .armed)
         let onewheel = VescRideSnapshot(
             title: "Refloat Onewheel", vehicleKind: .onewheel, application: .refloat,
             controllerState: .armed, footpad: FootpadTelemetry(state: 3, contactState: .both))

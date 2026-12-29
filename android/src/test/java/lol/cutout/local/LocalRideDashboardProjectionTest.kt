@@ -583,13 +583,13 @@ class LocalHorizonClassificationAndInvalidationTest {
         assertNull(privateField<MobileHorizonOperatingInputDto?>(ride, "lastOperatingInput")?.speedMmPerS)
     }
 
-    private fun refloatPresentation(kind: MobileVehicleKindDto): BlePresentation {
-        val base = freshAeroPresentation()
+    private fun refloatPresentation(): BlePresentation {
+        val base = freshAeroPresentation(platformIdentifier = "refloat-board")
         val session = checkNotNull(base.session)
         val identity = checkNotNull(session.identity).copy(
             protocol = MobileProtocolFamilyDto.VESC,
-            vehicleKind = kind,
-            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            vehicleKind = MobileVehicleKindDto.ONEWHEEL,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.PROTOCOL,
             classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
             vescApplication = MobileVescApplicationDiscoveryDto.REFLOAT,
             vescApplicationQuery = null,
@@ -599,7 +599,7 @@ class LocalHorizonClassificationAndInvalidationTest {
 
     @Test
     fun skateboardDropsFootpadDetailsAccessibilityAndDiagnosticsAfterOnewheel() = withRide { activity, ride ->
-        val base = refloatPresentation(MobileVehicleKindDto.ONEWHEEL)
+        val base = refloatPresentation()
         val telemetry = checkNotNull(base.telemetry).copy(
             footpad = footpadBothActive(),
             footpadContactObservedAtMs = MobileMonotonicMillisDto(SystemClock.elapsedRealtime().toULong()),
@@ -608,19 +608,28 @@ class LocalHorizonClassificationAndInvalidationTest {
         )
         val debug = VescDebugPanel(activity)
         val label = CutoutUi(activity).label("footpad.title")
-        fun render(value: BlePresentation) {
-            val presentation = value.copy(telemetry = telemetry)
+        fun render(presentation: BlePresentation) {
             ride.render(presentation)
             layoutRide(ride)
             debug.render(presentation)
         }
 
-        render(base)
+        render(base.copy(telemetry = telemetry))
         val debugRow = checkNotNull(findTag(debug, "vesc.debug.row.footpad")).parent as View
         assertEquals(View.VISIBLE, debugRow.visibility)
         assertTrue(ride.currentDetailsSnapshot().any { it.label == label })
 
-        render(refloatPresentation(MobileVehicleKindDto.ESKATE))
+        val skate = freshAeroPresentation(platformIdentifier = "standard-skateboard", generation = 2UL)
+        val session = checkNotNull(skate.session)
+        val identity = checkNotNull(session.identity).copy(
+            protocol = MobileProtocolFamilyDto.VESC,
+            vehicleKind = MobileVehicleKindDto.ESKATE,
+            classificationProvenance = MobileVehicleClassificationProvenanceDto.USER_PROVIDED,
+            classificationRequirement = MobileVehicleClassificationRequirementDto.RESOLVED,
+            vescApplication = MobileVescApplicationDiscoveryDto.ABSENT,
+            vescApplicationQuery = null,
+        )
+        render(skate.copy(link = fixtureLink(session.copy(identity = identity))))
         assertEquals(View.GONE, debugRow.visibility)
         assertFalse(ride.currentDetailsSnapshot().any { it.label == label })
         assertNull(privateField<View?>(ride, "horizonBackdropAccessibilityHost")?.contentDescription)
@@ -630,7 +639,7 @@ class LocalHorizonClassificationAndInvalidationTest {
 
     @Test
     fun freshAmbiguousFootpadContactDoesNotExposeRawStateInDetails() = withRide { activity, ride ->
-        val base = refloatPresentation(MobileVehicleKindDto.ONEWHEEL)
+        val base = refloatPresentation()
         val nowMs = SystemClock.elapsedRealtime().coerceAtLeast(0L).toULong()
         val telemetry = checkNotNull(base.telemetry).copy(
             footpad = MobileFootpadTelemetryDto(

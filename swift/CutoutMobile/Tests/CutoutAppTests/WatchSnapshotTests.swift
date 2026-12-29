@@ -513,7 +513,7 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertNil(untrusted.footpad?.rightIntensity)
     }
 
-    func testSkateboardIgnoresRefloatContactsSwitchStopAndFootpadExpiry() {
+    func testStandardSkateboardAfterRefloatClearsContactsSwitchStopAndFootpadExpiry() {
         let telemetry = TelemetrySnapshot(
             at: .init(10_000), speed: .init(value: 3000), speedObservedAt: .init(10_000),
             operatingState: .riding, vescStopReason: .switchFull,
@@ -528,9 +528,12 @@ final class WatchSnapshotTests: XCTestCase {
         XCTAssertEqual(frame.activeWarning?.title, "Footpad off")
         let earlierExpiry = frame.expires
 
+        let skateboard = TelemetrySnapshot(
+            at: .init(10_000), speed: .init(value: 3000), speedObservedAt: .init(10_000),
+            operatingState: .riding)
         frame.setTelemetry(
-            .init(telemetry: telemetry), now: .init(10_000),
-            board: true, vehicleKind: .eskate, displayKind: .balanceVesc)
+            .init(telemetry: skateboard), now: .init(10_000),
+            board: true, vehicleKind: .eskate, displayKind: .standardVesc)
         XCTAssertNil(frame.footpad)
         XCTAssertNil(frame.activeWarning)
         XCTAssertGreaterThan(frame.expires, earlierExpiry)

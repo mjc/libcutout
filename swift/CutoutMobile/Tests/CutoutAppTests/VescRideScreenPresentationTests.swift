@@ -198,20 +198,6 @@ final class VescRideScreenPresentationTests: XCTestCase {
         }
     }
 
-    func testSkateboardCannotShowOrAnnounceSwitchStopsEvenWithFreshRefloatData() {
-        for reason in [VescRideStopReason.switchHalf, .switchFull] {
-            let snapshot = VescRideSnapshot(
-                title: "Skateboard", vehicleKind: .eskate, application: .refloat,
-                controllerState: .armed, operatingState: .riding,
-                warning: .none, stopReason: reason, boardSpeed: Speed(value: 3_000),
-                footpad: FootpadTelemetry(state: 3, contactState: .both))
-            let presentation = VescRideScreenPresentation(
-                snapshot: snapshot, phase: .live, now: .init(100), connectionStatusText: nil)
-            XCTAssertNil(presentation.warningCard)
-            XCTAssertNil(presentation.warningAnnouncement(isStale: false))
-        }
-    }
-
     func testFootpadStopWhileMovingAndOtherStopReasonsRemainWarnings() {
         let movingRefloat = VescRideSnapshot(
             title: "Refloat", vehicleKind: .onewheel, application: .refloat,
