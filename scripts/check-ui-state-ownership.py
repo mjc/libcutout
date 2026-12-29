@@ -26,6 +26,20 @@ FORBIDDEN_IOS_LINK_NAMES = frozenset(
         "phase",
         "pickerPhase",
         "lastLivePhase",
+        "selectedModel",
+        "suppressReconnect",
+        "pendingReconnectToken",
+        "pendingSavedConnect",
+        "pendingSavedConnectGeneration",
+        "selectionRestored",
+        "rideSessionRestorationState",
+        "pendingBluetoothRestoration",
+        "activeCockpitDeviceIdentity",
+        "activeCockpitVehicleKind",
+        "activeCockpitPresentationVehicleKind",
+        "lastGarageObservationAtMs",
+        "vescMotorConfigurationToken",
+        "vescMotorConfigurationRevision",
     }
 )
 FORBIDDEN_IOS_LINK_TYPE_RE = re.compile(
@@ -45,7 +59,8 @@ SWIFT_LIVE_ACTIVITY_RETRY_RE = re.compile(
     r"\bmayRetryCurrentSelection\s*:\s*[^,)]*\bliveActivityError\b"
 )
 ANDROID_DUPLICATE_CONNECT_RE = re.compile(
-    r"\b(pendingGarageConnectId|autoConnectAttemptedId)\b"
+    r"\b(pendingGarageConnectId|autoConnectAttemptedId|pendingConnectId|pendingRetry|"
+    r"selectionLoadInFlight|selectionLoaded|restoreSuppressed|recoverySuppressed)\b"
 )
 NEARBY_VIEW_FORBIDDEN_RE = re.compile(
     r"\b(onStartScan|disconnectAndScan|resetConnection|startScanningForNearbyVehicles)\b"
@@ -242,24 +257,30 @@ def is_forbidden_ios_link_property(name: str, type_annotation: str, initializer:
 
 def check_ios_stored_link_state(root: Path) -> list[Violation]:
     violations: list[Violation] = []
-    for rel_path in IOS_LINK_STATE_FILES:
-        path = root / rel_path
-        if not path.is_file():
-            continue
+    paths = (file for area in ("Apps", "Sources") for file in (root / "swift/CutoutMobile" / area).rglob("*.swift"))
+    for path in sorted(paths):
+        rel_path = path.relative_to(root).as_posix()
+        # Navigation values and immutable inputs in view structs are projections.
+        # Check new classes too, even when a duplicate snapshot has a different name.
+        owner = rel_path in IOS_LINK_STATE_FILES
         cleaned = strip_comments(path.read_text(encoding="utf-8"))
         depth = 0
         in_protocol = False
+        in_class = False
         offset = 0
         for raw_line in cleaned.splitlines(keepends=True):
             if depth == 0 and re.search(r"\bprotocol\b", raw_line):
                 in_protocol = True
-            if depth == 1 and not in_protocol:
+            if depth == 0 and re.search(r"\b(?:class|actor)\s+\w+", raw_line):
+                in_class = True
+            if depth == 1 and not in_protocol and (owner or in_class):
                 match = SWIFT_MEMBER_DECL_RE.match(raw_line)
                 if match:
                     name = match.group(2)
                     after_name = offset + match.end(2)
                     is_stored, type_ann, init = classify_swift_property(cleaned, after_name)
-                    if is_stored and is_forbidden_ios_link_property(name, type_ann, init):
+                    specific = owner or name not in {"phase", "link", "linkView", "connectionState"}
+                    if is_stored and is_forbidden_ios_link_property(name if specific else "", type_ann, init):
                         violations.append(
                             Violation(
                                 rule="ios-stored-link-state",
@@ -275,6 +296,7 @@ def check_ios_stored_link_state(root: Path) -> list[Violation]:
             if depth <= 0:
                 depth = 0
                 in_protocol = False
+                in_class = False
             offset += len(raw_line)
     return violations
 
@@ -446,7 +468,7 @@ final class CutoutAppModel {
     private(set) var liveActivityError: Error?
     func startScanningForNearbyVehicles() { core.beginNearbyScan() }
     func pair() {
-        _ = device.pair(platformIdentifier: id, mayRetryCurrentSelection: false)
+        _ = device.pair(platformIdentifier: id)
     }
 }
 """,
@@ -627,6 +649,20 @@ final class CutoutAppModel {
             },
         ),
     ]
+
+    for field in ("pendingSavedConnect", "suppressReconnect", "rideSessionRestorationState", "activeCockpitDeviceIdentity"):
+        cases.append((field, "ios-stored-link-state", {
+            "swift/CutoutMobile/Apps/CutoutApp/NewOwner.swift":
+                f"final class NewOwner {{\n    @ObservationIgnored private var {field}: String?\n}}"
+        }))
+    cases.append(("renamed-link-copy", "ios-stored-link-state", {
+        "swift/CutoutMobile/Sources/CutoutMobile/AnotherOwner.swift":
+            "final class AnotherOwner {\n    var cached: MobileLinkViewDto?\n}"
+    }))
+    cases.append(("android-replacement", "android-duplicate-connect-state", {
+        "android/src/main/java/lol/cutout/AnotherOwner.kt":
+            "class AnotherOwner { private var pendingConnectId: String? = null }"
+    }))
 
     for case_name, expected_rule, files in cases:
         with tempfile.TemporaryDirectory(prefix=f"cutout-ui-ownership-{case_name}-") as tmp:
