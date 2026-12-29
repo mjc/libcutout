@@ -1471,25 +1471,27 @@ struct VescDebugRouteView: View {
 }
 
 extension MelkLightingPeripheralState {
-    fileprivate var persistedConnectionState: MobileRgbLightingConnectionStateDto? {
+    fileprivate var routeLinkState: MobileRgbLightingLinkStateDto {
         switch self {
-        case .idle:
-            nil
-        case .disconnected:
-            .disconnected
-        case .ready:
-            .ready
-        case .scanning, .connecting, .discovering, .retrying, .failed:
-            .unknown
+        case .idle: .idle
+        case .scanning: .scanning
+        case .connecting: .connecting
+        case .retrying: .retrying
+        case .discovering: .discovering
+        case .ready: .ready
+        case .disconnected: .disconnected
+        case .failed: .failed
         }
     }
+}
 
-    fileprivate var invalidatesPendingCommand: Bool {
+extension MobileMelkLightingCommandStatusDto {
+    fileprivate var routeCommandStatus: MelkLightingCommandStatus {
         switch self {
-        case .retrying, .disconnected, .failed:
-            true
-        case .idle, .scanning, .connecting, .discovering, .ready:
-            false
+        case .idle: .idle
+        case .requested: .requested
+        case .confirmed: .confirmed
+        case .unconfirmed: .unconfirmed
         }
     }
 }
@@ -1501,12 +1503,13 @@ final class LightingRouteModel {
 
     private let session: any MelkLightingPeripheralSessionProtocol
     private let persistence: LightingAccessoryPersistence
+    private let routeOwner: MobileRgbLightingRouteOwner
 
+    private var routeSnapshot: MobileRgbLightingRouteSnapshotDto
     private(set) var connectionState: MelkLightingPeripheralState = .idle
     private(set) var peripheralName: String?
     private(set) var peripheralIdentifier: String?
     private(set) var candidates: [MelkLightingPeripheralCandidate] = []
-    private(set) var commandStatus: MelkLightingCommandStatus = .idle
     private(set) var restoreEnabled: Bool
     private(set) var accessoryAlias: String?
     private(set) var vehicleIdentifier: String?
@@ -1515,27 +1518,15 @@ final class LightingRouteModel {
     private(set) var notificationCount = 0
     private(set) var controlError: String?
     private var isRunning = false
-    private var currentVehicleIdentifier: String?
-    private var requestedState = MobileMelkLightingRestoreStateDto(
-        powerOn: false,
-        red: 255,
-        green: 0,
-        blue: 0,
-        brightness: 100
-    )
-    private var restoreAttempted = false
-    private var lastColorPreviewAt: TimeInterval = 0
     private var callbackGeneration = 0
-    private enum PendingCommandScope: Equatable {
-        case none
-        case power
-        case color
-        case brightness
-        case effectSpeed
-        case schedule
-        case completeState
+
+    var commandStatus: MelkLightingCommandStatus {
+        routeSnapshot.commandStatus.routeCommandStatus
     }
-    private var pendingCommandScope: PendingCommandScope = .none
+
+    private var requestedState: MobileMelkLightingRestoreStateDto {
+        routeSnapshot.requestedState
+    }
 
     init(
         session: any MelkLightingPeripheralSessionProtocol = MelkLightingPeripheralSession(),
@@ -1543,16 +1534,20 @@ final class LightingRouteModel {
     ) {
         self.session = session
         self.persistence = persistence
+        let owner = MobileRgbLightingRouteOwner(
+            initialRequested: persistence.requestedState ?? persistence.confirmedState
+        )
+        routeOwner = owner
+        routeSnapshot = owner.snapshot()
         restoreEnabled = persistence.restoreEnabled
         accessoryAlias = persistence.alias
         vehicleIdentifier = persistence.vehicleIdentifier
         refreshPresets()
-        if let requested = persistence.requestedState {
-            requestedState = requested
-        } else if let confirmed = persistence.confirmedState {
-            requestedState = confirmed
-        }
         installSessionCallbacks(for: callbackGeneration)
+    }
+
+    private func syncRouteSnapshot() {
+        routeSnapshot = routeOwner.snapshot()
     }
 
     func start() {
@@ -1597,17 +1592,9 @@ final class LightingRouteModel {
         vehicleIdentifier = nil
         refreshPresets()
         restoreEnabled = false
-        requestedState = MobileMelkLightingRestoreStateDto(
-            powerOn: false,
-            red: 255,
-            green: 0,
-            blue: 0,
-            brightness: 100
-        )
-        commandStatus = .idle
-        pendingCommandScope = .none
         candidates.removeAll()
-        restoreAttempted = true
+        routeOwner.resetAfterForget()
+        syncRouteSnapshot()
     }
 
     private func installSessionCallbacks(for generation: Int) {
@@ -1663,31 +1650,24 @@ final class LightingRouteModel {
 
     @discardableResult
     func setPower(_ on: Bool) -> Bool {
-        var state = requestedState
-        state.powerOn = on
+        let state = routeOwner.plannedPowerState(powerOn: on)
         guard session.setPower(on) else {
             controlError = localizedAppText("lighting.error.power_not_ready")
             return false
         }
         controlError = nil
-        requestedState = state
+        routeOwner.recordCommandSent(requestedState: state, scope: .power)
+        syncRouteSnapshot()
         updatePersistedRequestedState()
-        commandStatus = .requested
-        pendingCommandScope = .power
         return true
     }
 
     @discardableResult
     func setSolidColor(red: UInt8, green: UInt8, blue: UInt8) -> Bool {
-        let wasSolid = requestedPlayback == .solid
-        var state = requestedState
-        state.playback = nil
-        state.red = red
-        state.green = green
-        state.blue = blue
+        let plan = routeOwner.planSolidColor(red: red, green: green, blue: blue)
         let sent: Bool
-        if !wasSolid {
-            sent = sendSessionCommand("applyState(solidColor)") { try session.applyState(state) }
+        if plan.requiresFullState {
+            sent = sendSessionCommand("applyState(solidColor)") { try session.applyState(plan.state) }
         } else {
             sent = session.setSolidColor(red: red, green: green, blue: blue)
         }
@@ -1696,56 +1676,45 @@ final class LightingRouteModel {
             return false
         }
         controlError = nil
-        requestedState = state
+        routeOwner.recordCommandSent(requestedState: plan.state, scope: plan.scope)
+        syncRouteSnapshot()
         updatePersistedRequestedState()
-        commandStatus = .requested
-        pendingCommandScope = !wasSolid ? .completeState : .color
         return true
     }
 
     func previewSolidColor(red: UInt8, green: UInt8, blue: UInt8) {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastColorPreviewAt >= 1.0 / 30.0 else { return }
-        let wasSolid = requestedPlayback == .solid
-        guard sendSolidColor(red: red, green: green, blue: blue) else { return }
+        let nowMs = UInt64(max(0.0, (ProcessInfo.processInfo.systemUptime * 1_000.0).rounded()))
+        guard let plan = routeOwner.planColorPreview(red: red, green: green, blue: blue, nowMs: nowMs) else {
+            return
+        }
+        guard sendSolidColor(plan: plan) else { return }
         controlError = nil
-        requestedState.playback = nil
-        lastColorPreviewAt = now
-        requestedState.red = red
-        requestedState.green = green
-        requestedState.blue = blue
-        commandStatus = .requested
-        pendingCommandScope = wasSolid ? .color : .completeState
+        routeOwner.recordColorPreviewSent(requestedState: plan.state, scope: plan.scope, nowMs: nowMs)
+        syncRouteSnapshot()
     }
 
     @discardableResult
     func setBrightness(_ percentage: UInt8) -> Bool {
-        var state = requestedState
-        state.brightness = percentage
+        let state = routeOwner.plannedBrightnessState(brightness: percentage)
         guard sendSessionCommand("setBrightness", { try session.setBrightness(percentage) }) else {
             controlError = localizedAppText("lighting.error.brightness_not_ready")
             return false
         }
         controlError = nil
-        requestedState = state
+        routeOwner.recordCommandSent(requestedState: state, scope: .brightness)
+        syncRouteSnapshot()
         updatePersistedRequestedState()
-        commandStatus = .requested
-        pendingCommandScope = .brightness
         return true
     }
 
-    var requestedPlayback: MobileLightingPlaybackDto { requestedState.playback ?? .solid }
+    var requestedPlayback: MobileLightingPlaybackDto { routeSnapshot.requestedPlayback }
 
-    private func sendSolidColor(red: UInt8, green: UInt8, blue: UInt8) -> Bool {
-        if requestedPlayback == .solid {
-            return session.setSolidColor(red: red, green: green, blue: blue)
+    private func sendSolidColor(plan: MobileRgbLightingColorCommandPlanDto) -> Bool {
+        if !plan.requiresFullState {
+            return session.setSolidColor(red: plan.state.red, green: plan.state.green, blue: plan.state.blue)
         }
-        var state = requestedState
-        state.red = red
-        state.green = green
-        state.blue = blue
-        state.playback = .solid
-        guard sendSessionCommand("applyState(previewSolidColor)", { try session.applyState(state) }) else {
+        guard sendSessionCommand("applyState(previewSolidColor)", { try session.applyState(plan.transportState) })
+        else {
             controlError = localizedAppText("lighting.error.color_not_ready")
             return false
         }
@@ -1753,33 +1722,25 @@ final class LightingRouteModel {
     }
 
     func setPlayback(_ playback: MobileLightingPlaybackDto) {
-        var state = requestedState
-        state.playback = playback
-        if playback != .solid { state.powerOn = true }
-        applyState(state)
+        applyState(routeOwner.plannedPlaybackState(playback: playback))
     }
 
     func stopMusic() {
-        guard case .music = requestedPlayback else { return }
-        var state = requestedState
-        state.playback = .solid
+        guard let state = routeOwner.planStopMusic() else { return }
         applyState(state)
     }
 
     @discardableResult
     func setEffectSpeed(_ speed: UInt8) -> Bool {
-        guard case .effect(let pattern, _) = requestedPlayback else { return false }
-        var state = requestedState
-        state.playback = .effect(pattern: pattern, speed: speed)
+        guard let state = routeOwner.planEffectSpeed(speed: speed) else { return false }
         guard session.setEffectSpeed(speed) else {
             controlError = localizedAppText("lighting.error.effect_speed_failed")
             return false
         }
         controlError = nil
-        requestedState = state
+        routeOwner.recordCommandSent(requestedState: state, scope: .effectSpeed)
+        syncRouteSnapshot()
         updatePersistedRequestedState()
-        commandStatus = .requested
-        pendingCommandScope = .effectSpeed
         return true
     }
 
@@ -1789,10 +1750,9 @@ final class LightingRouteModel {
             return
         }
         controlError = nil
-        requestedState = state
+        routeOwner.recordCommandSent(requestedState: state, scope: .completeState)
+        syncRouteSnapshot()
         updatePersistedRequestedState()
-        commandStatus = .requested
-        pendingCommandScope = .completeState
     }
 
     @discardableResult
@@ -1810,43 +1770,44 @@ final class LightingRouteModel {
             return false
         }
         controlError = nil
-        commandStatus = .requested
-        pendingCommandScope = .schedule
+        routeOwner.recordScheduleSent()
+        syncRouteSnapshot()
         return true
     }
 
     func markConfirmed() {
-        guard commandStatus == .requested, pendingCommandScope != .none else { return }
+        guard let scope = routeOwner.beginConfirmation() else { return }
         guard session.markLastCommandConfirmed() else { return }
-        switch pendingCommandScope {
+        let persisted: Bool
+        switch scope {
         case .none:
-            break
+            persisted = true
         case .power:
-            commandStatus = confirmPartialState(field: .power) ? .confirmed : .unconfirmed
+            persisted = confirmPartialState(field: .power)
         case .color:
-            commandStatus = confirmPartialState(field: .color) ? .confirmed : .unconfirmed
+            persisted = confirmPartialState(field: .color)
         case .brightness:
-            commandStatus = confirmPartialState(field: .brightness) ? .confirmed : .unconfirmed
+            persisted = confirmPartialState(field: .brightness)
         case .effectSpeed:
-            commandStatus = confirmPartialState(field: .effectSpeed) ? .confirmed : .unconfirmed
+            persisted = confirmPartialState(field: .effectSpeed)
         case .schedule:
             persistence.markScheduleConfirmed()
-            commandStatus = .confirmed
+            persisted = true
         case .completeState:
             do {
                 try persistence.confirm(requestedState)
-                commandStatus = .confirmed
+                persisted = true
             } catch {
                 Self.logger.error(
                     "Failed to persist lighting confirmation: \(String(describing: error), privacy: .public)"
                 )
                 persistence.markUnconfirmed()
-                commandStatus = .unconfirmed
                 controlError = localizedAppText("lighting.error.state_failed")
+                persisted = false
             }
         }
-        pendingCommandScope = .none
-        restoreAttempted = true
+        routeOwner.finishConfirmation(persisted: persisted)
+        syncRouteSnapshot()
     }
 
     private func confirmPartialState(field: MobileRgbLightingPartialStateDto) -> Bool {
@@ -1866,8 +1827,8 @@ final class LightingRouteModel {
         }
     }
 
-    private func markPendingCommandUnconfirmed() {
-        switch pendingCommandScope {
+    private func markPendingCommandUnconfirmed(scope: MobileRgbLightingPendingCommandScopeDto) {
+        switch scope {
         case .power, .color, .brightness, .effectSpeed, .completeState:
             persistence.markUnconfirmed()
         case .none:
@@ -1878,11 +1839,10 @@ final class LightingRouteModel {
     }
 
     func markUnconfirmed() {
-        guard commandStatus == .requested else { return }
+        guard let scope = routeOwner.markUnconfirmed() else { return }
         session.markLastCommandUnconfirmed()
-        markPendingCommandUnconfirmed()
-        commandStatus = .unconfirmed
-        pendingCommandScope = .none
+        markPendingCommandUnconfirmed(scope: scope)
+        syncRouteSnapshot()
     }
 
     var isReady: Bool { connectionState == .ready }
@@ -1962,24 +1922,22 @@ final class LightingRouteModel {
     }
 
     func selectVehicle(_ identifier: String?) {
-        guard currentVehicleIdentifier != identifier else { return }
+        guard routeOwner.shouldSelectVehicle(vehicleIdentifier: identifier) else { return }
         let wasRunning = isRunning
         stop()
-        currentVehicleIdentifier = identifier
         persistence.selectVehicle(identifier)
+        routeOwner.completeVehicleSelection(
+            vehicleIdentifier: identifier,
+            restoredState: persistence.requestedState ?? persistence.confirmedState
+        )
+        syncRouteSnapshot()
         connectionState = .idle
         peripheralName = nil
         peripheralIdentifier = nil
         accessoryAlias = persistence.alias
         vehicleIdentifier = persistence.vehicleIdentifier
         restoreEnabled = persistence.restoreEnabled
-        restoreAttempted = false
-        commandStatus = .idle
-        pendingCommandScope = .none
         controlError = nil
-        requestedState =
-            persistence.requestedState ?? persistence.confirmedState
-            ?? MobileMelkLightingRestoreStateDto(powerOn: false, red: 255, green: 0, blue: 0, brightness: 100)
         refreshPresets()
         if wasRunning || persistence.platformIdentifier != nil { start() }
     }
@@ -2015,24 +1973,21 @@ final class LightingRouteModel {
     }
 
     private func handleStateChange(_ state: MelkLightingPeripheralState) {
-        if state.resetsRestoreEligibility {
-            restoreAttempted = false
-        }
-        if state == .scanning {
+        let outcome = routeOwner.onLinkStateChanged(linkState: state.routeLinkState)
+        if outcome.clearsPeripheralIdentity {
             peripheralName = nil
             peripheralIdentifier = nil
         }
         connectionState = state
-        if state.invalidatesPendingCommand, commandStatus == .requested {
-            commandStatus = .unconfirmed
-            markPendingCommandUnconfirmed()
-            pendingCommandScope = .none
+        if let scope = outcome.invalidatedCommandScope {
+            markPendingCommandUnconfirmed(scope: scope)
         }
-        if state == .ready {
+        syncRouteSnapshot()
+        if outcome.checksRestore {
             ensureRecordForConnectedAccessory()
             restoreIfEligible()
         }
-        if let persistedConnectionState = state.persistedConnectionState {
+        if let persistedConnectionState = outcome.persistedConnectionState {
             persistence.setConnection(persistedConnectionState)
         }
     }
@@ -2090,41 +2045,39 @@ final class LightingRouteModel {
     }
 
     private func restoreIfEligible() {
-        guard restoreEnabled, !restoreAttempted,
-            let peripheralIdentifier,
-            persistence.platformIdentifier == peripheralIdentifier
-        else {
+        let decision = routeOwner.evaluateRestore(
+            restoreEnabled: restoreEnabled,
+            connectedIdentifier: peripheralIdentifier,
+            persistedIdentifier: persistence.platformIdentifier,
+            candidate: persistence.restoreCandidate(),
+            profileCompatible: persistence.isCompatibleWithCurrentProfile
+        )
+        switch decision {
+        case .skip:
+            syncRouteSnapshot()
             return
-        }
-        guard let candidate = persistence.restoreCandidate(),
-            candidate.platformIdentifier == peripheralIdentifier
-        else {
-            if !persistence.isCompatibleWithCurrentProfile {
-                restoreAttempted = true
-                controlError = localizedAppText("lighting.error.restore_incompatible")
-                append("restore=skipped incompatible-profile")
+        case .skipIncompatibleProfile:
+            controlError = localizedAppText("lighting.error.restore_incompatible")
+            append("restore=skipped incompatible-profile")
+            syncRouteSnapshot()
+            return
+        case .attempt(let stateToRestore):
+            let sent: Bool
+            do {
+                sent = try session.applyState(stateToRestore)
+            } catch {
+                Self.logger.error(
+                    "Failed to apply restored lighting state: \(String(describing: error), privacy: .public)"
+                )
+                controlError = localizedAppText("lighting.error.state_failed")
+                sent = false
             }
-            return
+            routeOwner.finishRestoreAttempt(requestedState: stateToRestore, sent: sent)
+            syncRouteSnapshot()
+            if sent {
+                records = Array((records + [MelkLightingLogEntry(text: "restore=requested")]).suffix(12))
+            }
         }
-        restoreAttempted = true
-        let sent: Bool
-        do {
-            sent = try session.applyState(candidate.requestedState)
-        } catch {
-            Self.logger.error(
-                "Failed to apply restored lighting state: \(String(describing: error), privacy: .public)"
-            )
-            controlError = localizedAppText("lighting.error.state_failed")
-            sent = false
-        }
-        guard sent else {
-            restoreAttempted = false
-            return
-        }
-        requestedState = candidate.requestedState
-        commandStatus = .requested
-        pendingCommandScope = .completeState
-        records = Array((records + [MelkLightingLogEntry(text: "restore=requested")]).suffix(12))
     }
 }
 

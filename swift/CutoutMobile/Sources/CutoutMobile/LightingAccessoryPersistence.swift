@@ -7,8 +7,9 @@ public typealias LightingAccessoryRestoreCandidate = MobileRgbLightingRestoreCan
 /// Platform storage adapter for the Rust-owned RGB lighting accessory store.
 ///
 /// Rust owns record decoding, legacy envelope and restore-key migration, vehicle selection,
-/// fingerprint compatibility, and corrupt-store recovery. This class only reads `UserDefaults`
-/// and executes Rust storage receipts.
+/// fingerprint compatibility, and corrupt-store recovery. Production stores persist through the
+/// shared Rust SQLite database and remove legacy `UserDefaults` keys only after SQLite succeeds;
+/// isolated non-standard `UserDefaults` suites stay preference-backed for tests.
 public final class LightingAccessoryPersistence {
     private enum Key {
         static let store = "lighting.accessories.store"
@@ -36,6 +37,7 @@ public final class LightingAccessoryPersistence {
     private static let logger = Logger(subsystem: "io.cutout.mobile", category: "lighting-persistence")
 
     private let defaults: UserDefaults
+    private let database: RideDatabaseHandle?
     private let store: MobileRgbLightingAccessoryStore
     private var lastWriteError: String?
 
@@ -43,8 +45,78 @@ public final class LightingAccessoryPersistence {
         lastWriteError ?? store.loadErrorMessage()
     }
 
-    public init(defaults: UserDefaults = .standard) {
+    public convenience init(defaults: UserDefaults = .standard) {
+        self.init(
+            defaults: defaults,
+            database: defaults === UserDefaults.standard ? RustPersistenceStore.shared : nil
+        )
+    }
+
+    public convenience init(database: RideDatabaseHandle, defaults: UserDefaults = .standard) {
+        self.init(defaults: defaults, database: Optional(database))
+    }
+
+    private init(defaults: UserDefaults, database: RideDatabaseHandle?) {
         self.defaults = defaults
+        self.database = database
+
+        if let database {
+            let legacyStoreBytes = defaults.data(forKey: Key.store)
+            let reconciled: MobileRgbLightingReconciledStoreDto
+            do {
+                reconciled = try database.reconcileRgbLightingAccessoryStore(
+                    legacyStoreBytes: legacyStoreBytes
+                )
+            } catch {
+                let message = String(describing: error)
+                Self.logger.error(
+                    "Failed to open lighting accessory database: \(message, privacy: .public)"
+                )
+                store =
+                    openRgbLightingAccessoryStore(
+                        snapshot: MobileRgbLightingStorageSnapshot(
+                            storeBytes: nil,
+                            legacyRecordBytes: nil,
+                            legacyRestore: nil,
+                            identifierPolicy: .uuidOnly
+                        )
+                    ).store
+                lastWriteError = message
+                return
+            }
+            if reconciled.clearLegacy {
+                defaults.removeObject(forKey: Key.store)
+            }
+            let hasAuthoritativeStore = reconciled.storeBytes != nil
+            let opened = openRgbLightingAccessoryStore(
+                snapshot: MobileRgbLightingStorageSnapshot(
+                    storeBytes: reconciled.storeBytes,
+                    legacyRecordBytes: hasAuthoritativeStore ? nil : defaults.data(forKey: Key.record),
+                    legacyRestore: hasAuthoritativeStore ? nil : Self.readLegacyRestore(from: defaults),
+                    identifierPolicy: .uuidOnly
+                )
+            )
+            store = opened.store
+            _ = execute(opened.receipt)
+            return
+        }
+
+        if defaults === UserDefaults.standard {
+            let message = "Lighting accessory database is unavailable"
+            Self.logger.error("\(message, privacy: .public)")
+            store =
+                openRgbLightingAccessoryStore(
+                    snapshot: MobileRgbLightingStorageSnapshot(
+                        storeBytes: nil,
+                        legacyRecordBytes: nil,
+                        legacyRestore: nil,
+                        identifierPolicy: .uuidOnly
+                    )
+                ).store
+            lastWriteError = message
+            return
+        }
+
         let opened = openRgbLightingAccessoryStore(
             snapshot: MobileRgbLightingStorageSnapshot(
                 storeBytes: defaults.data(forKey: Key.store),
@@ -54,14 +126,14 @@ public final class LightingAccessoryPersistence {
             )
         )
         store = opened.store
-        execute(opened.receipt)
+        _ = execute(opened.receipt)
     }
 
     /// The Rust collection chooses the accessory installed on the selected vehicle.
     public func selectVehicle(_ identifier: String?) {
         let receipt = store.switchVehicle(vehicleIdentifier: identifier)
         lastWriteError = nil
-        execute(receipt)
+        _ = execute(receipt)
     }
 
     public var platformIdentifier: String? {
@@ -132,7 +204,7 @@ public final class LightingAccessoryPersistence {
         } else if receipt.storage.storeBytesToWrite != nil {
             lastWriteError = nil
         }
-        execute(receipt.storage)
+        _ = execute(receipt.storage)
         return receipt.created
     }
 
@@ -166,7 +238,7 @@ public final class LightingAccessoryPersistence {
         if receipt.storeBytesToWrite != nil {
             lastWriteError = nil
         }
-        execute(receipt)
+        _ = execute(receipt)
     }
 
     public func updateRequestedState(_ state: MobileMelkLightingRestoreStateDto) throws {
@@ -269,9 +341,30 @@ public final class LightingAccessoryPersistence {
         )
     }
 
-    private func execute(_ receipt: MobileRgbLightingStorageReceipt) {
+    @discardableResult
+    private func execute(_ receipt: MobileRgbLightingStorageReceipt) -> Bool {
         if let bytes = receipt.storeBytesToWrite {
-            defaults.set(bytes, forKey: Key.store)
+            if let database {
+                do {
+                    try database.saveRgbLightingAccessoryStoreBytes(bytes: bytes)
+                    lastWriteError = nil
+                } catch {
+                    let message = String(describing: error)
+                    Self.logger.error(
+                        "Failed to persist lighting accessory store: \(message, privacy: .public)"
+                    )
+                    lastWriteError = message
+                    return false
+                }
+            } else if defaults !== UserDefaults.standard {
+                defaults.set(bytes, forKey: Key.store)
+                lastWriteError = nil
+            } else {
+                let message = "Lighting accessory database is unavailable"
+                Self.logger.error("\(message, privacy: .public)")
+                lastWriteError = message
+                return false
+            }
         }
         if receipt.removeLegacyRecordKeys {
             defaults.removeObject(forKey: Key.record)
@@ -280,20 +373,19 @@ public final class LightingAccessoryPersistence {
         if receipt.removeLegacyRestoreKeys {
             Key.legacy.forEach(defaults.removeObject(forKey:))
         }
+        return true
     }
 
     @discardableResult
     private func persist() -> Bool {
         do {
-            execute(
+            return execute(
                 MobileRgbLightingStorageReceipt(
                     storeBytesToWrite: try store.encode(),
                     removeLegacyRecordKeys: true,
                     removeLegacyRestoreKeys: false
                 )
             )
-            lastWriteError = nil
-            return true
         } catch {
             Self.logger.error(
                 "Failed to persist lighting accessory store: \(String(describing: error), privacy: .public)"

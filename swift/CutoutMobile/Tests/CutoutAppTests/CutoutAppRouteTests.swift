@@ -2060,6 +2060,37 @@ final class CutoutAppRouteTests: XCTestCase {
     }
 
     @MainActor
+    func testLightingPreviewLeavesEffectModeAndVehicleSwitchResetsRouteState() throws {
+        let suiteName = "CutoutAppRouteTests.previewAndSwitch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let identifier = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"
+        let persistence = LightingAccessoryPersistence(defaults: defaults)
+        persistence.selectVehicle("aero")
+        XCTAssertTrue(persistence.ensureRecord(platformIdentifier: identifier))
+        let fake = TestLightingSession()
+        let model = LightingRouteModel(session: fake, persistence: persistence)
+        model.selectVehicle("aero")
+        model.setPlayback(.effect(pattern: 16, speed: 80))
+        model.previewSolidColor(red: 12, green: 34, blue: 56)
+
+        XCTAssertEqual(fake.stateRequests.last?.playback, .solid)
+        XCTAssertEqual(model.requestedPlayback, .solid)
+        XCTAssertEqual(model.requestedRed, 12)
+        XCTAssertEqual(model.requestedGreen, 34)
+        XCTAssertEqual(model.requestedBlue, 56)
+        XCTAssertEqual(model.commandStatus, .requested)
+        XCTAssertEqual(persistence.requestedState?.playback, .effect(pattern: 16, speed: 80))
+
+        model.markUnconfirmed()
+        XCTAssertEqual(model.commandStatus, .unconfirmed)
+
+        model.selectVehicle("pev")
+        XCTAssertEqual(model.commandStatus, .idle)
+        XCTAssertEqual(model.requestedPlayback, .solid)
+    }
+
+    @MainActor
     func testMusicRouteUsesNativeNavigationBar() {
         XCTAssertTrue(ContentView.usesNativeNavigationBar(.music))
         XCTAssertTrue(ContentView.usesNativeNavigationBar(.capture))

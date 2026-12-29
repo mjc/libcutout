@@ -66,7 +66,9 @@ open class CutoutApplication : Application() {
         if (!phoneAlarmOwner.isInitialized()) return
         rides.withDatabase({ phoneAlarms.refreshAuthorization(sessionStateForNativeOwner()) }) { }
     }
-    private val lightingOwner = lazy { AndroidMelkLightingClient(this) }
+    private val lightingOwner = lazy {
+        AndroidMelkLightingClient(this) { rides.databaseForNativeOwner() }
+    }
     val lighting: AndroidMelkLightingClient get() = lightingOwner.value
     val existingLighting: AndroidMelkLightingClient? get() = if (lightingOwner.isInitialized()) lighting else null
 

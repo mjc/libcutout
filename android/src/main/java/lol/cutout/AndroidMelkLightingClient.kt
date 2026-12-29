@@ -48,6 +48,7 @@ import uniffi.cutout_mobile_ffi.MobileRgbLightingPartialStateDto
 import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
 import uniffi.cutout_mobile_ffi.MobileRgbLightingStorageReceipt
 import uniffi.cutout_mobile_ffi.MobileRgbLightingStorageSnapshot
+import uniffi.cutout_mobile_ffi.RideDatabaseHandle
 import uniffi.cutout_mobile_ffi.mobileMelkCommandStatus
 import uniffi.cutout_mobile_ffi.openRgbLightingAccessoryStore
 import java.util.UUID
@@ -74,7 +75,10 @@ data class LightingPresentation(
 )
 
 /** Native BLE effects for the Rust-owned MELK session reducer. No MELK frames or retry policy live here. */
-class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
+class AndroidMelkLightingClient(
+    private val context: Context,
+    databaseProvider: (() -> RideDatabaseHandle)? = null,
+) : AutoCloseable {
     private val thread = HandlerThread("CutoutMelkLighting").apply {
         isDaemon = true
         start()
@@ -83,21 +87,20 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val core = MobileMelkLightingSessionCore()
-    private val preferences = context.getSharedPreferences("lighting.accessories", Context.MODE_PRIVATE)
-    private val store: MobileRgbLightingAccessoryStore = openRgbLightingAccessoryStore(
+    private val preferences = context.getSharedPreferences(LEGACY_PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val databaseProvider: (() -> RideDatabaseHandle)? =
+        databaseProvider ?: (context.applicationContext as? CutoutApplication)?.let { app ->
+            { app.rides.databaseForNativeOwner() }
+        }
+    private val databaseRef = AtomicReference<RideDatabaseHandle?>(null)
+    @Volatile private var store: MobileRgbLightingAccessoryStore = openRgbLightingAccessoryStore(
         MobileRgbLightingStorageSnapshot(
-            storeBytes = preferences.getString("store", null)?.let { encoded ->
-                runCatching { Base64.decode(encoded, Base64.NO_WRAP) }.getOrElse { ByteArray(0) }
-            },
+            storeBytes = null,
             legacyRecordBytes = null,
             legacyRestore = null,
             identifierPolicy = MobileRgbLightingIdentifierPolicy.PLATFORM_SCOPED,
         )
-    ).let { opened ->
-        opened.store.loadErrorMessage()?.let { Log.w(TAG, it) }
-        applyReceipt(opened.receipt)
-        opened.store
-    }
+    ).store
     private val candidates = linkedMapOf<String, Pair<BluetoothDevice, MobileMelkLightingSessionCandidateDto>>()
     private var activeGatt: BluetoothGatt? = null
     private var activeId: String? = null
@@ -127,6 +130,52 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
 
     init {
         context.applicationContext.registerReceiver(adapterReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+        postOnOwner { loadStoreOnOwner() }
+    }
+
+    private fun resolveDatabaseOnOwner(): RideDatabaseHandle? {
+        databaseRef.get()?.let { return it }
+        val provider = databaseProvider ?: return null
+        return provider.invoke().also { databaseRef.set(it) }
+    }
+
+    private fun loadStoreOnOwner() {
+        val legacyEncoded = preferences.getString(LEGACY_STORE_KEY, null)
+        val legacyBytes = legacyEncoded?.let { encoded ->
+            runCatching { Base64.decode(encoded, Base64.NO_WRAP) }.getOrElse { ByteArray(0) }
+        }
+        val authoritativeBytes: ByteArray?
+        val clearLegacy: Boolean
+        if (databaseProvider != null) {
+            val reconciled = try {
+                val database = checkNotNull(resolveDatabaseOnOwner())
+                database.reconcileRgbLightingAccessoryStore(legacyBytes)
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to load lighting accessory store from SQLite", error)
+                publish(error = error.message ?: "Unable to load lighting accessory store")
+                return
+            }
+            authoritativeBytes = reconciled.storeBytes
+            clearLegacy = reconciled.clearLegacy
+        } else {
+            authoritativeBytes = legacyBytes
+            clearLegacy = false
+        }
+        val opened = openRgbLightingAccessoryStore(
+            MobileRgbLightingStorageSnapshot(
+                storeBytes = authoritativeBytes,
+                legacyRecordBytes = null,
+                legacyRestore = null,
+                identifierPolicy = MobileRgbLightingIdentifierPolicy.PLATFORM_SCOPED,
+            )
+        )
+        store = opened.store
+        opened.store.loadErrorMessage()?.let { Log.w(TAG, it) }
+        val applied = applyReceipt(opened.receipt)
+        if (clearLegacy && applied) {
+            preferences.edit().remove(LEGACY_STORE_KEY).apply()
+        }
+        publish()
     }
 
     private fun postOnOwner(action: () -> Unit): Boolean {
@@ -417,9 +466,16 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
         try { selected.setRequestedState(state); selected.setConfirmation(MobileRgbLightingConfirmationStateDto.UNKNOWN); persist() }
         catch (error: Exception) { Log.w(TAG, "Unable to persist requested light state", error) }
     }
-    private fun applyReceipt(receipt: MobileRgbLightingStorageReceipt) {
-        receipt.storeBytesToWrite?.let { bytes ->
-            preferences.edit().putString("store", Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
+    private fun applyReceipt(receipt: MobileRgbLightingStorageReceipt): Boolean {
+        val bytes = receipt.storeBytesToWrite ?: return true
+        if (databaseProvider == null) return true
+        return try {
+            val database = checkNotNull(resolveDatabaseOnOwner())
+            database.saveRgbLightingAccessoryStoreBytes(bytes)
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to persist lighting accessory store to SQLite", error)
+            false
         }
     }
     private fun persist() {
@@ -700,6 +756,8 @@ class AndroidMelkLightingClient(private val context: Context) : AutoCloseable {
     companion object {
         private const val TAG = "CutoutLighting"
         private const val SCHEDULE_TIMEOUT_SECONDS = 5L
+        private const val LEGACY_PREFERENCES_NAME = "lighting.accessories"
+        private const val LEGACY_STORE_KEY = "store"
     }
 }
 

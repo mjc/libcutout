@@ -1,10 +1,12 @@
 package lol.cutout.local
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
@@ -36,9 +38,16 @@ import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingSessionStateDto
 import uniffi.cutout_mobile_ffi.MobileMelkLightingRestoreStateDto
 import uniffi.cutout_mobile_ffi.MobileMelkScheduleDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingIdentifierPolicy
 import uniffi.cutout_mobile_ffi.MobileRgbLightingPresetDto
+import uniffi.cutout_mobile_ffi.MobileRgbLightingStorageSnapshot
 import uniffi.cutout_mobile_ffi.mobileMelkLightingPatternCatalog
+import uniffi.cutout_mobile_ffi.openRgbLightingAccessoryStore
+import uniffi.cutout_mobile_ffi.openRideDatabase
+import java.io.File
 import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h852dp-xhdpi")
@@ -376,6 +385,98 @@ class LocalLightingPanelTest {
             }
         } finally {
             client.stop()
+            host.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sqlitePersistenceMigratesLegacyStoreOnceAndNeverOverwritesExistingRow() {
+        val host = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = host.get()
+        val context = activity.applicationContext
+        val preferences = context.getSharedPreferences("lighting.accessories", Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+
+        fun encodeStore(identifier: String, alias: String): ByteArray {
+            val opened = openRgbLightingAccessoryStore(
+                MobileRgbLightingStorageSnapshot(
+                    storeBytes = null,
+                    legacyRecordBytes = null,
+                    legacyRestore = null,
+                    identifierPolicy = MobileRgbLightingIdentifierPolicy.PLATFORM_SCOPED,
+                ),
+            )
+            opened.store.ensureRecord(identifier, MobileRgbLightingIdentifierPolicy.PLATFORM_SCOPED)
+            opened.store.activeRecord()?.setAlias(alias)
+            return opened.store.encode()
+        }
+
+        val firstBytes = encodeStore("AA:BB:CC:DD:EE:01", "First strip")
+        val secondBytes = encodeStore("AA:BB:CC:DD:EE:02", "Second strip")
+        val dbDir = File(context.cacheDir, "lighting-sqlite-${System.nanoTime()}").apply { mkdirs() }
+        val dbFile = File(dbDir, "ride.sqlite")
+        val database = openRideDatabase(dbFile.absolutePath)
+        var firstClient: AndroidMelkLightingClient? = null
+        var secondClient: AndroidMelkLightingClient? = null
+        try {
+            preferences.edit()
+                .putString("store", Base64.encodeToString(firstBytes, Base64.NO_WRAP))
+                .commit()
+
+            val firstLoaded = CountDownLatch(1)
+            firstClient = AndroidMelkLightingClient(context) { database }
+            val firstObserver = firstClient.addObserver { state ->
+                if (state.pairedIdentifier == "AA:BB:CC:DD:EE:01" && state.alias == "First strip") {
+                    firstLoaded.countDown()
+                }
+            }
+            assertTrue(awaitWithMainLooper(firstLoaded, 5, TimeUnit.SECONDS))
+            firstObserver.close()
+            assertNull(preferences.getString("store", null))
+            assertTrue(database.rgbLightingAccessoryStoreBytes()?.contentEquals(firstBytes) == true)
+
+            preferences.edit()
+                .putString("store", Base64.encodeToString(secondBytes, Base64.NO_WRAP))
+                .commit()
+
+            val secondLoaded = CountDownLatch(1)
+            secondClient = AndroidMelkLightingClient(context) { database }
+            val secondObserver = secondClient.addObserver { state ->
+                if (state.pairedIdentifier == "AA:BB:CC:DD:EE:01" && state.alias == "First strip") {
+                    secondLoaded.countDown()
+                }
+            }
+            assertTrue(awaitWithMainLooper(secondLoaded, 5, TimeUnit.SECONDS))
+            assertNull(preferences.getString("store", null))
+
+            val renamed = CountDownLatch(1)
+            val renameObserver = secondClient.addObserver { state ->
+                if (state.pairedIdentifier == "AA:BB:CC:DD:EE:01" && state.alias == "Updated strip") {
+                    renamed.countDown()
+                }
+            }
+            secondClient.setAlias("Updated strip")
+            assertTrue(awaitWithMainLooper(renamed, 5, TimeUnit.SECONDS))
+            renameObserver.close()
+            secondObserver.close()
+            assertNull(preferences.getString("store", null))
+
+            val persistedBytes = checkNotNull(database.rgbLightingAccessoryStoreBytes())
+            val reopened = openRgbLightingAccessoryStore(
+                MobileRgbLightingStorageSnapshot(
+                    storeBytes = persistedBytes,
+                    legacyRecordBytes = null,
+                    legacyRestore = null,
+                    identifierPolicy = MobileRgbLightingIdentifierPolicy.PLATFORM_SCOPED,
+                ),
+            )
+            assertEquals("AA:BB:CC:DD:EE:01", reopened.store.activeRecord()?.platformIdentifier())
+            assertEquals("Updated strip", reopened.store.activeRecord()?.alias())
+        } finally {
+            secondClient?.close()
+            firstClient?.close()
+            preferences.edit().clear().commit()
+            dbDir.deleteRecursively()
             host.pause().stop().destroy()
         }
     }

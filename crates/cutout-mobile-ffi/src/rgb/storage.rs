@@ -12,6 +12,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{MobileRgbLightingAccessoryStore, MobileRgbLightingRecordError};
+use crate::{MobileRideDatabaseError, RideDatabaseHandle};
 
 pub(super) const INVALID_IDENTIFIER_ERROR: &str = "Invalid lighting accessory identifier";
 
@@ -94,6 +95,96 @@ pub struct MobileRgbLightingOpenResult {
     pub store: Arc<MobileRgbLightingAccessoryStore>,
     /// Platform storage writes and removals to execute.
     pub receipt: MobileRgbLightingStorageReceipt,
+}
+
+/// Result of reconciling SQLite lighting accessory storage with optional legacy preference bytes.
+#[derive(Clone, Debug, Default, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRgbLightingReconciledStoreDto {
+    /// Authoritative store bytes loaded from SQLite, if a row exists.
+    pub store_bytes: Option<Vec<u8>>,
+    /// `true` when supplied legacy store bytes were processed and the platform may remove its
+    /// legacy store key.
+    pub clear_legacy: bool,
+}
+
+#[uniffi::export]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI exports owned boundary inputs"
+)]
+impl RideDatabaseHandle {
+    /// Loads the durable RGB lighting accessory store bytes from SQLite, returning `None` when no
+    /// row exists.
+    ///
+    /// # Errors
+    /// Returns [`MobileRideDatabaseError`] when the store cannot be queried.
+    pub fn rgb_lighting_accessory_store_bytes(
+        &self,
+    ) -> Result<Option<Vec<u8>>, MobileRideDatabaseError> {
+        self.inner
+            .rgb_lighting_accessory_store_bytes()
+            .map_err(crate::map_ride_database_error)
+    }
+
+    /// Replaces the durable RGB lighting accessory store bytes in SQLite.
+    ///
+    /// # Errors
+    /// Returns [`MobileRideDatabaseError`] when the bytes are invalid or cannot be committed.
+    pub fn save_rgb_lighting_accessory_store_bytes(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<(), MobileRideDatabaseError> {
+        self.inner
+            .save_rgb_lighting_accessory_store_bytes(bytes)
+            .map_err(crate::map_ride_database_error)
+    }
+
+    /// Performs a one-time legacy migration into SQLite. Writes only when no row exists yet and
+    /// returns the authoritative stored bytes.
+    ///
+    /// # Errors
+    /// Returns [`MobileRideDatabaseError`] when the bytes are invalid or the store cannot be
+    /// queried or committed.
+    pub fn import_legacy_rgb_lighting_accessory_store_bytes(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>, MobileRideDatabaseError> {
+        self.inner
+            .import_legacy_rgb_lighting_accessory_store_bytes(bytes)
+            .map_err(crate::map_ride_database_error)
+    }
+
+    /// Reconciles SQLite lighting accessory storage with optional legacy preference bytes.
+    ///
+    /// When `legacy_store_bytes` is `Some`, attempts a one-time insert-if-absent so an existing
+    /// SQLite row always wins, and returns `clear_legacy = true` only after SQLite succeeds.
+    ///
+    /// # Errors
+    /// Returns [`MobileRideDatabaseError`] when the bytes are invalid or SQLite fails.
+    pub fn reconcile_rgb_lighting_accessory_store(
+        &self,
+        legacy_store_bytes: Option<Vec<u8>>,
+    ) -> Result<MobileRgbLightingReconciledStoreDto, MobileRideDatabaseError> {
+        if let Some(bytes) = legacy_store_bytes {
+            let authoritative = self
+                .inner
+                .import_legacy_rgb_lighting_accessory_store_bytes(bytes)
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileRgbLightingReconciledStoreDto {
+                store_bytes: authoritative,
+                clear_legacy: true,
+            })
+        } else {
+            let authoritative = self
+                .inner
+                .rgb_lighting_accessory_store_bytes()
+                .map_err(crate::map_ride_database_error)?;
+            Ok(MobileRgbLightingReconciledStoreDto {
+                store_bytes: authoritative,
+                clear_legacy: false,
+            })
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -779,5 +870,93 @@ mod tests {
         );
         assert_eq!(corrupt.store.load_error_message(), None);
         assert!(corrupt.store.active_record().is_none());
+    }
+
+    fn temp_database_path(label: &str) -> std::path::PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        std::env::temp_dir().join(format!("cutout-rgb-storage-{label}-{nonce}.sqlite"))
+    }
+
+    fn open_temp_database(path: &std::path::Path) -> Arc<RideDatabaseHandle> {
+        crate::open_ride_database(path.to_string_lossy().into_owned())
+            .expect("open isolated test database")
+    }
+
+    #[test]
+    fn sqlite_store_round_trips_and_reconciles_legacy_bytes_without_overwriting_existing_row() {
+        let _guard = crate::tests::RIDE_DATABASE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = temp_database_path("reconcile");
+        {
+            let database = open_temp_database(&path);
+            assert_eq!(
+                database
+                    .rgb_lighting_accessory_store_bytes()
+                    .expect("read empty"),
+                None
+            );
+            assert_eq!(
+                database
+                    .reconcile_rgb_lighting_accessory_store(None)
+                    .expect("reconcile empty"),
+                MobileRgbLightingReconciledStoreDto {
+                    store_bytes: None,
+                    clear_legacy: false,
+                }
+            );
+            assert_eq!(
+                database
+                    .reconcile_rgb_lighting_accessory_store(Some(b"first".to_vec()))
+                    .expect("import first"),
+                MobileRgbLightingReconciledStoreDto {
+                    store_bytes: Some(b"first".to_vec()),
+                    clear_legacy: true,
+                }
+            );
+            assert_eq!(
+                database
+                    .import_legacy_rgb_lighting_accessory_store_bytes(b"second".to_vec())
+                    .expect("ignore second"),
+                Some(b"first".to_vec())
+            );
+        }
+        {
+            let reopened = open_temp_database(&path);
+            assert_eq!(
+                reopened
+                    .reconcile_rgb_lighting_accessory_store(Some(b"third".to_vec()))
+                    .expect("existing row wins"),
+                MobileRgbLightingReconciledStoreDto {
+                    store_bytes: Some(b"first".to_vec()),
+                    clear_legacy: true,
+                }
+            );
+            assert_eq!(
+                reopened
+                    .reconcile_rgb_lighting_accessory_store(None)
+                    .expect("read persisted"),
+                MobileRgbLightingReconciledStoreDto {
+                    store_bytes: Some(b"first".to_vec()),
+                    clear_legacy: false,
+                }
+            );
+            reopened
+                .save_rgb_lighting_accessory_store_bytes(Vec::new())
+                .expect("save empty row");
+            assert_eq!(
+                reopened
+                    .reconcile_rgb_lighting_accessory_store(Some(b"legacy".to_vec()))
+                    .expect("empty row still wins over legacy"),
+                MobileRgbLightingReconciledStoreDto {
+                    store_bytes: Some(Vec::new()),
+                    clear_legacy: true,
+                }
+            );
+        }
+        let _ = std::fs::remove_file(path);
     }
 }

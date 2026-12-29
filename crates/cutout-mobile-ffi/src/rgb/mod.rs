@@ -5,6 +5,7 @@
 
 mod accessory;
 mod melk;
+mod route_owner;
 mod storage;
 mod store;
 
@@ -13,5 +14,6 @@ mod tests;
 
 pub use accessory::*;
 pub use melk::*;
+pub use route_owner::*;
 pub use storage::*;
 pub use store::*;

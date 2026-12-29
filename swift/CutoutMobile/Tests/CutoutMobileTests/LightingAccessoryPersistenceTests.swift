@@ -515,4 +515,119 @@ final class LightingAccessoryPersistenceTests: XCTestCase {
         XCTAssertNotNil(defaults.string(forKey: "lighting.restore.platformIdentifier"))
     }
 
+    func testDatabasePersistenceMigratesLegacyStoreOnceWithoutOverwritingExistingRow() throws {
+        let fixtureDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "LightingAccessoryPersistenceTests-sqlite-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: fixtureDirectory,
+            withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: fixtureDirectory) }
+        let databasePath = fixtureDirectory.appendingPathComponent("lighting.sqlite").path
+
+        let firstSuite = "LightingAccessoryPersistenceTests-sqlite-first-\(UUID().uuidString)"
+        let firstDefaults = try XCTUnwrap(UserDefaults(suiteName: firstSuite))
+        defer { firstDefaults.removePersistentDomain(forName: firstSuite) }
+
+        let legacySeed = LightingAccessoryPersistence(defaults: firstDefaults)
+        XCTAssertTrue(legacySeed.ensureRecord(platformIdentifier: "11111111-1111-1111-1111-111111111111"))
+        try legacySeed.setAlias("Migrated strip")
+        legacySeed.setRestoreEnabled(true)
+        XCTAssertNotNil(firstDefaults.data(forKey: "lighting.accessories.store"))
+
+        let database = try openRideDatabase(path: databasePath)
+        defer { try? database.shutdown() }
+
+        let migrated = LightingAccessoryPersistence(database: database, defaults: firstDefaults)
+        XCTAssertEqual(migrated.platformIdentifier, "11111111-1111-1111-1111-111111111111")
+        XCTAssertEqual(migrated.alias, "Migrated strip")
+        XCTAssertTrue(migrated.restoreEnabled)
+        XCTAssertNil(firstDefaults.data(forKey: "lighting.accessories.store"))
+        XCTAssertNotNil(try database.rgbLightingAccessoryStoreBytes())
+
+        try migrated.setAlias("Updated in SQLite")
+        XCTAssertNil(firstDefaults.data(forKey: "lighting.accessories.store"))
+
+        let secondSuite = "LightingAccessoryPersistenceTests-sqlite-second-\(UUID().uuidString)"
+        let secondDefaults = try XCTUnwrap(UserDefaults(suiteName: secondSuite))
+        defer { secondDefaults.removePersistentDomain(forName: secondSuite) }
+
+        let competingSeed = LightingAccessoryPersistence(defaults: secondDefaults)
+        XCTAssertTrue(competingSeed.ensureRecord(platformIdentifier: "22222222-2222-2222-2222-222222222222"))
+        try competingSeed.setAlias("Stale legacy strip")
+        XCTAssertNotNil(secondDefaults.data(forKey: "lighting.accessories.store"))
+
+        let reopened = LightingAccessoryPersistence(database: database, defaults: secondDefaults)
+        XCTAssertEqual(reopened.platformIdentifier, "11111111-1111-1111-1111-111111111111")
+        XCTAssertEqual(reopened.alias, "Updated in SQLite")
+        XCTAssertTrue(reopened.restoreEnabled)
+        XCTAssertNil(secondDefaults.data(forKey: "lighting.accessories.store"))
+    }
+
+    func testDatabaseMigratesLegacyRecordOnlyIntoSQLite() throws {
+        let fixtureDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "LightingAccessoryPersistenceTests-sqlite-record-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: fixtureDirectory,
+            withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: fixtureDirectory) }
+        let databasePath = fixtureDirectory.appendingPathComponent("lighting.sqlite").path
+
+        let suiteName = "LightingAccessoryPersistenceTests-sqlite-legacy-record-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let record = try MobileRgbLightingAccessoryRecord(
+            platformIdentifier: "33333333-3333-3333-3333-333333333333",
+            profile: .melkOc21,
+            profileVersion: LightingAccessoryPersistence.currentProfileVersion
+        )
+        defaults.set(try record.encode(), forKey: "lighting.accessory.record")
+
+        let database = try openRideDatabase(path: databasePath)
+        defer { try? database.shutdown() }
+
+        let store = LightingAccessoryPersistence(database: database, defaults: defaults)
+        XCTAssertEqual(store.platformIdentifier, "33333333-3333-3333-3333-333333333333")
+        XCTAssertNil(defaults.data(forKey: "lighting.accessory.record"))
+        XCTAssertNil(defaults.data(forKey: "lighting.accessories.store"))
+        XCTAssertNotNil(try database.rgbLightingAccessoryStoreBytes())
+    }
+
+    func testDatabaseEmptyRowPreventsLegacyStoreOverwrite() throws {
+        let fixtureDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "LightingAccessoryPersistenceTests-sqlite-empty-row-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: fixtureDirectory,
+            withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: fixtureDirectory) }
+        let databasePath = fixtureDirectory.appendingPathComponent("lighting.sqlite").path
+
+        let suiteName = "LightingAccessoryPersistenceTests-sqlite-empty-legacy-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let seed = LightingAccessoryPersistence(defaults: defaults)
+        XCTAssertTrue(seed.ensureRecord(platformIdentifier: "44444444-4444-4444-4444-444444444444"))
+        XCTAssertNotNil(defaults.data(forKey: "lighting.accessories.store"))
+
+        let database = try openRideDatabase(path: databasePath)
+        defer { try? database.shutdown() }
+        try database.saveRgbLightingAccessoryStoreBytes(bytes: Data())
+
+        let store = LightingAccessoryPersistence(database: database, defaults: defaults)
+        XCTAssertNil(store.platformIdentifier)
+        XCTAssertNotNil(store.lastPersistenceError)
+        XCTAssertEqual(try database.rgbLightingAccessoryStoreBytes(), Data())
+        XCTAssertNil(defaults.data(forKey: "lighting.accessories.store"))
+    }
+
 }
