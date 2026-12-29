@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.util.Base64
@@ -14,6 +15,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import lol.cutout.AndroidMelkLightingClient
+import lol.cutout.CutoutApplication
 import lol.cutout.CutoutUi
 import lol.cutout.LightingPanel
 import lol.cutout.LightingPresentation
@@ -413,8 +415,30 @@ class LocalLightingPanelTest {
 
         val firstBytes = encodeStore("AA:BB:CC:DD:EE:01", "First strip")
         val secondBytes = encodeStore("AA:BB:CC:DD:EE:02", "Second strip")
-        val dbDir = File(context.cacheDir, "lighting-sqlite-${System.nanoTime()}").apply { mkdirs() }
-        val dbFile = File(dbDir, "ride.sqlite")
+        val dbFile = context.getDatabasePath("ride.sqlite")
+        dbFile.parentFile?.mkdirs()
+        val app = context as CutoutApplication
+        val readyLatch = CountDownLatch(1)
+        app.rides.withDatabase({ db ->
+            try {
+                db.rgbLightingAccessoryStoreBytes()
+            } finally {
+                readyLatch.countDown()
+            }
+        }) { }
+        assertTrue(readyLatch.await(5, TimeUnit.SECONDS))
+        openRideDatabase(dbFile.absolutePath).use { it.shutdown() }
+        val flags = SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
+        val previousStoreBytes: ByteArray? = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, flags).use { sqlDb ->
+            val current = sqlDb.rawQuery(
+                "SELECT store_bytes FROM lighting_accessory_store WHERE id = 1",
+                null,
+            ).use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getBlob(0) else null
+            }
+            sqlDb.execSQL("DELETE FROM lighting_accessory_store WHERE id = 1")
+            current
+        }
         val database = openRideDatabase(dbFile.absolutePath)
         var firstClient: AndroidMelkLightingClient? = null
         var secondClient: AndroidMelkLightingClient? = null
@@ -475,8 +499,20 @@ class LocalLightingPanelTest {
         } finally {
             secondClient?.close()
             firstClient?.close()
+            database.close()
+            openRideDatabase(dbFile.absolutePath).use { it.shutdown() }
+            SQLiteDatabase.openDatabase(dbFile.absolutePath, null, flags).use { sqlDb ->
+                if (previousStoreBytes == null) {
+                    sqlDb.execSQL("DELETE FROM lighting_accessory_store WHERE id = 1")
+                } else {
+                    sqlDb.execSQL(
+                        "INSERT INTO lighting_accessory_store (id, store_bytes) VALUES (1, ?) " +
+                            "ON CONFLICT(id) DO UPDATE SET store_bytes = excluded.store_bytes",
+                        arrayOf<Any>(previousStoreBytes),
+                    )
+                }
+            }
             preferences.edit().clear().commit()
-            dbDir.deleteRecursively()
             host.pause().stop().destroy()
         }
     }

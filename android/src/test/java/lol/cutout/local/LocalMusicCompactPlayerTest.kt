@@ -8,6 +8,7 @@ import lol.cutout.AndroidMusicClient
 import lol.cutout.AndroidMusicPresentation
 import lol.cutout.CutoutApplication
 import lol.cutout.MusicCompactPlayer
+import lol.cutout.RideMapRuntime
 import lol.cutout.ffitest.MusicCompactPlayerTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -155,6 +156,11 @@ class LocalMusicCompactPlayerTest : MusicCompactPlayerTest() {
         val previousOptOut = preferences.getBoolean("spotify_monitoring_opt_out", false)
         val file = context.getDatabasePath("ride.sqlite")
         file.parentFile?.mkdirs()
+        // Wait for Application.onCreate()'s WearablePhoneBridge database init, then shut down the
+        // process-wide Rust owner before touching ride.sqlite directly so Robolectric SQLite does
+        // not unlink the live WAL/SHM files underneath rusqlite.
+        flushDatabase(context.rides)
+        openRideDatabase(file.absolutePath).use { it.shutdown() }
         val flags = SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
         val savedDb = arrayOfNulls<Any?>(5)
         SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { sqlDb ->
@@ -181,58 +187,72 @@ class LocalMusicCompactPlayerTest : MusicCompactPlayerTest() {
             )
         }
         val lifecycle = MobileMusicProviderLifecycle()
+        var firstRuntime: RideMapRuntime? = null
+        var firstClient: AndroidMusicClient? = null
+        var reopenedRuntime: RideMapRuntime? = null
+        var reopenedClient: AndroidMusicClient? = null
         try {
             preferences.edit()
                 .putString("selected_provider", "future_provider")
                 .putString("music_history_policy_default", "opaque-item")
                 .putBoolean("spotify_monitoring_opt_out", true)
                 .commit()
-            val client = AndroidMusicClient(context, lifecycle, context.rides)
-            try {
-                flushDatabase(context)
-                assertEquals(MobileMusicProviderDto.APPLE_MUSIC, client.latestPresentation.selectedProvider)
-                assertEquals(MobileMusicHistoryPolicyDto.DISABLED, client.historyPolicyForNewRide())
-                assertNull(preferences.getString("selected_provider", null))
-                assertNull(preferences.getString("music_history_policy_default", null))
-                assertFalse(preferences.contains("spotify_monitoring_opt_out"))
+            firstRuntime = RideMapRuntime(context)
+            firstClient = AndroidMusicClient(context, lifecycle, firstRuntime)
+            flushDatabase(firstRuntime)
+            assertEquals(MobileMusicProviderDto.APPLE_MUSIC, firstClient.latestPresentation.selectedProvider)
+            assertEquals(MobileMusicHistoryPolicyDto.DISABLED, firstClient.historyPolicyForNewRide())
+            assertNull(preferences.getString("selected_provider", null))
+            assertNull(preferences.getString("music_history_policy_default", null))
+            assertFalse(preferences.contains("spotify_monitoring_opt_out"))
 
-                SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { sqlDb ->
-                    sqlDb.rawQuery(
-                        "SELECT music_selected_provider, music_selected_provider_initialized, spotify_monitoring_opt_out " +
-                            "FROM app_preferences WHERE id = 1",
-                        null,
-                    ).use { cursor ->
-                        assertTrue(cursor.moveToFirst())
-                        assertEquals("future_provider", cursor.getString(0))
-                        assertEquals(1L, cursor.getLong(1))
-                        assertEquals(1L, cursor.getLong(2))
-                    }
+            firstClient.close()
+            firstClient = null
+            firstRuntime.close()
+            firstRuntime = null
+            openRideDatabase(file.absolutePath).use { it.shutdown() }
+
+            SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { sqlDb ->
+                sqlDb.rawQuery(
+                    "SELECT music_selected_provider, music_selected_provider_initialized, spotify_monitoring_opt_out " +
+                        "FROM app_preferences WHERE id = 1",
+                    null,
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals("future_provider", cursor.getString(0))
+                    assertEquals(1L, cursor.getLong(1))
+                    assertEquals(1L, cursor.getLong(2))
                 }
-
-                client.selectProvider(MobileMusicProviderDto.SPOTIFY)
-                flushDatabase(context)
-                assertNull(preferences.getString("selected_provider", null))
-                assertEquals(MobileMusicProviderDto.SPOTIFY, client.latestPresentation.selectedProvider)
-
-                val savedProvider = arrayOfNulls<MobileMusicProviderDto>(1)
-                val savedOptOut = BooleanArray(1)
-                val readLatch = CountDownLatch(1)
-                context.rides.withDatabase({ db ->
-                    try {
-                        savedProvider[0] = db.musicSelectedProvider()
-                        savedOptOut[0] = db.spotifyMonitoringOptOut()
-                    } finally {
-                        readLatch.countDown()
-                    }
-                }) { }
-                assertTrue(readLatch.await(5, TimeUnit.SECONDS))
-                Shadows.shadowOf(Looper.getMainLooper()).idle()
-                assertEquals(MobileMusicProviderDto.SPOTIFY, savedProvider[0])
-                assertTrue(savedOptOut[0])
-            } finally {
-                client.close()
             }
+
+            reopenedRuntime = RideMapRuntime(context)
+            reopenedClient = AndroidMusicClient(context, lifecycle, reopenedRuntime)
+            flushDatabase(reopenedRuntime)
+            reopenedClient.selectProvider(MobileMusicProviderDto.SPOTIFY)
+            flushDatabase(reopenedRuntime)
+            assertNull(preferences.getString("selected_provider", null))
+            assertEquals(MobileMusicProviderDto.SPOTIFY, reopenedClient.latestPresentation.selectedProvider)
+
+            val savedProvider = arrayOfNulls<MobileMusicProviderDto>(1)
+            val savedOptOut = BooleanArray(1)
+            val readLatch = CountDownLatch(1)
+            reopenedRuntime.withDatabase({ db ->
+                try {
+                    savedProvider[0] = db.musicSelectedProvider()
+                    savedOptOut[0] = db.spotifyMonitoringOptOut()
+                } finally {
+                    readLatch.countDown()
+                }
+            }) { }
+            assertTrue(readLatch.await(5, TimeUnit.SECONDS))
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(MobileMusicProviderDto.SPOTIFY, savedProvider[0])
+            assertTrue(savedOptOut[0])
         } finally {
+            reopenedClient?.close()
+            reopenedRuntime?.close()
+            firstClient?.close()
+            firstRuntime?.close()
             preferences.edit().apply {
                 if (previousProvider == null) remove("selected_provider")
                 else putString("selected_provider", previousProvider)
@@ -241,6 +261,7 @@ class LocalMusicCompactPlayerTest : MusicCompactPlayerTest() {
                 if (!previousOptOutExists) remove("spotify_monitoring_opt_out")
                 else putBoolean("spotify_monitoring_opt_out", previousOptOut)
             }.commit()
+            openRideDatabase(file.absolutePath).use { it.shutdown() }
             SQLiteDatabase.openDatabase(file.absolutePath, null, flags).use { sqlDb ->
                 sqlDb.execSQL(
                     "UPDATE app_preferences SET music_selected_provider = ?, " +
@@ -254,9 +275,9 @@ class LocalMusicCompactPlayerTest : MusicCompactPlayerTest() {
         }
     }
 
-    private fun flushDatabase(context: CutoutApplication) {
+    private fun flushDatabase(runtime: RideMapRuntime) {
         val latch = CountDownLatch(1)
-        context.rides.withDatabase({ latch.countDown() }) { }
+        runtime.withDatabase({ latch.countDown() }) { }
         assertTrue(latch.await(5, TimeUnit.SECONDS))
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
