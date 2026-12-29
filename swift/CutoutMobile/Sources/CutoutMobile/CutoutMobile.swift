@@ -716,36 +716,8 @@ public struct FaultCode: Equatable, Hashable, Sendable {
     }
 }
 
-public enum ReadbackSource: Equatable, Hashable, Sendable {
-    case reported
-    case calculated
-    case estimated
-
-    fileprivate init(_ dto: MobileValueSourceDto) {
-        switch dto {
-        case .reported:
-            self = .reported
-        case .calculated:
-            self = .calculated
-        case .estimated:
-            self = .estimated
-        }
-    }
-}
-
-public enum ReadbackQuality: Equatable, Hashable, Sendable {
-    case known
-    case inferred
-
-    fileprivate init(_ dto: MobileValueQualityDto) {
-        switch dto {
-        case .known:
-            self = .known
-        case .inferred:
-            self = .inferred
-        }
-    }
-}
+public typealias ReadbackSource = CutoutMobileFFI.MobileValueSourceDto
+public typealias ReadbackQuality = CutoutMobileFFI.MobileValueQualityDto
 
 public enum VerificationState: Equatable, Hashable, Sendable {
     case unverified
@@ -1028,8 +1000,8 @@ public struct ChargeVoltageSagEstimate: Equatable, Hashable, Sendable {
     fileprivate init(_ dto: MobileVoltageSagEstimateDto) {
         self.deltaMillivolts = dto.deltaMillivolts
         self.loadCurrent = dto.loadCurrent.value
-        self.loadCurrentSource = ReadbackSource(dto.loadCurrent.source)
-        self.loadCurrentQuality = ReadbackQuality(dto.loadCurrent.quality)
+        self.loadCurrentSource = dto.loadCurrent.source
+        self.loadCurrentQuality = dto.loadCurrent.quality
         self.loadCurrentVerification = VerificationState(dto.loadCurrent.verification)
         self.effectiveResistanceMilliohms = dto.effectiveResistanceMilliohms
         self.observations = dto.observations
@@ -1299,8 +1271,8 @@ public struct FaultHistoryEntry: Equatable, Hashable, Sendable {
 
     fileprivate init(_ dto: MobileFaultHistoryEntryDto) {
         self.code = FaultCode(dto.code)
-        self.source = ReadbackSource(dto.source)
-        self.quality = ReadbackQuality(dto.quality)
+        self.source = dto.source
+        self.quality = dto.quality
         self.verification = VerificationState(dto.verification)
     }
 }
@@ -1634,8 +1606,8 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             speedObservedAt: dto.speedObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
-            speedSource: dto.speed.map { ReadbackSource($0.source) },
-            speedQuality: dto.speed.map { ReadbackQuality($0.quality) },
+            speedSource: dto.speed?.source,
+            speedQuality: dto.speed?.quality,
             operatingState: dto.operatingState,
             vescOperatingMode: dto.vescOperatingMode.map(VescRideOperatingMode.init),
             vescWarning: dto.vescWarning,
@@ -1647,8 +1619,8 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             ebikeAssistLevelObservedAt: dto.ebikeAssistLevelObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
-            ebikeAssistLevelSource: dto.ebikeAssistLevel.map { ReadbackSource($0.source) },
-            ebikeAssistLevelQuality: dto.ebikeAssistLevel.map { ReadbackQuality($0.quality) },
+            ebikeAssistLevelSource: dto.ebikeAssistLevel?.source,
+            ebikeAssistLevelQuality: dto.ebikeAssistLevel?.quality,
             voltage: dto.voltage?.value,
             batteryCurrent: dto.batteryCurrent?.value,
             batteryCurrentObservedAt: dto.batteryCurrentObservedAtMs.map {
@@ -1679,20 +1651,20 @@ public struct TelemetrySnapshot: Equatable, Hashable, Sendable {
             controllerTemperatureObservedAt: dto.controllerTemperatureObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
-            controllerTemperatureSource: dto.controllerTemperature.map { ReadbackSource($0.source) },
-            controllerTemperatureQuality: dto.controllerTemperature.map { ReadbackQuality($0.quality) },
+            controllerTemperatureSource: dto.controllerTemperature?.source,
+            controllerTemperatureQuality: dto.controllerTemperature?.quality,
             motorTemperature: dto.motorTemperature?.value,
             motorTemperatureObservedAt: dto.motorTemperatureObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
-            motorTemperatureSource: dto.motorTemperature.map { ReadbackSource($0.source) },
-            motorTemperatureQuality: dto.motorTemperature.map { ReadbackQuality($0.quality) },
+            motorTemperatureSource: dto.motorTemperature?.source,
+            motorTemperatureQuality: dto.motorTemperature?.quality,
             batteryTemperature: dto.batteryTemperature?.value,
             batteryTemperatureObservedAt: dto.batteryTemperatureObservedAtMs.map {
                 MonotonicMilliseconds($0.milliseconds)
             },
-            batteryTemperatureSource: dto.batteryTemperature.map { ReadbackSource($0.source) },
-            batteryTemperatureQuality: dto.batteryTemperature.map { ReadbackQuality($0.quality) },
+            batteryTemperatureSource: dto.batteryTemperature?.source,
+            batteryTemperatureQuality: dto.batteryTemperature?.quality,
             pwm: dto.pwm,
             distance: dto.distance?.value,
             tripDistance: dto.tripDistance?.value,
@@ -3206,7 +3178,7 @@ public struct BmsSnapshot: Equatable, Hashable, Sendable {
             pageKind: dto.pageKind,
             pageVerification: dto.pageVerification.map(VerificationState.init),
             energyPercent: dto.energyPercent?.value,
-            energyPercentSource: dto.energyPercent.map { ReadbackSource($0.source) },
+            energyPercentSource: dto.energyPercent?.source,
             voltage: dto.voltage?.value,
             current: dto.current?.value,
             bmsPackCurrent0: dto.bmsPackCurrent0?.value,
