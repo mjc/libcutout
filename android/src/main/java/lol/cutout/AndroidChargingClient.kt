@@ -22,13 +22,10 @@ import uniffi.cutout_mobile_ffi.MobileChargingReportReceiptDto
 import uniffi.cutout_mobile_ffi.MobileChargingSyncAction
 import uniffi.cutout_mobile_ffi.MobileChargingSyncCredentialState
 import uniffi.cutout_mobile_ffi.MobileChargingSyncResult
-import uniffi.cutout_mobile_ffi.MobileChargingSyncRunState
 import uniffi.cutout_mobile_ffi.MobileChargingSyncStep
 import uniffi.cutout_mobile_ffi.MobileChargingSyncSummaryDto
 import uniffi.cutout_mobile_ffi.MobileCommunityAccountDeletionReceiptDto
 import uniffi.cutout_mobile_ffi.RideDatabaseHandle
-import uniffi.cutout_mobile_ffi.mobileChargingSyncObserveError
-import uniffi.cutout_mobile_ffi.mobileChargingSyncObserveSummary
 import uniffi.cutout_mobile_ffi.mobileRegisterChargingIdentity
 import java.io.Closeable
 import java.util.concurrent.ArrayBlockingQueue
@@ -169,9 +166,8 @@ class AndroidChargingClient(
     ) {
         withDatabase({ database -> synchronize(database, explicitRetry, generation) }) { result ->
             completed(result)
-            when (val nextRetry = communityOwner.nextSync(generation)) {
-                null -> Unit
-                else -> runSyncGeneration(generation, nextRetry, {})
+            communityOwner.nextSync(generation)?.let { next ->
+                runSyncGeneration(next.generation, next.explicitRetry, {})
             }
         }
     }
@@ -196,8 +192,9 @@ class AndroidChargingClient(
             check(communityOwner.isCurrent(lifecycleGeneration)) {
                 "Charging sync was superseded"
             }
-            val step = refreshUnauthenticatedDirectory(database)
+            val step = refreshUnauthenticatedDirectory(syncGeneration, database)
             return publishRefresh(
+                syncGeneration,
                 database, MobileChargingSyncCredentialState.UNREADABLE, step, error.message,
             )
         }
@@ -216,13 +213,14 @@ class AndroidChargingClient(
                     ChargingCredentialRecord.Deleted,
                     null,
                     -> {
-                        val step = refreshUnauthenticatedDirectory(database)
+                        val step = refreshUnauthenticatedDirectory(syncGeneration, database)
                         val message = if (raced == ChargingCredentialRecord.RegistrationStarted) {
                             "Registration needs an explicit retry."
                         } else {
                             null
                         }
                         return publishRefresh(
+                            syncGeneration,
                             database,
                             credentialState(raced),
                             step,
@@ -238,12 +236,13 @@ class AndroidChargingClient(
                 MobileChargingIdentityDto(ready.identityId, ready.token)
             }
             MobileChargingRegistrationAdmission.PUBLIC_REFRESH -> {
-                val step = refreshUnauthenticatedDirectory(database)
-                return publishRefresh(database, credentialState(stored), step)
+                val step = refreshUnauthenticatedDirectory(syncGeneration, database)
+                return publishRefresh(syncGeneration, database, credentialState(stored), step)
             }
             MobileChargingRegistrationAdmission.REQUIRE_EXPLICIT_RETRY -> {
-                val step = refreshUnauthenticatedDirectory(database)
+                val step = refreshUnauthenticatedDirectory(syncGeneration, database)
                 return publishRefresh(
+                    syncGeneration,
                     database,
                     MobileChargingSyncCredentialState.REGISTRATION_STARTED,
                     step,
@@ -261,8 +260,9 @@ class AndroidChargingClient(
                 null
             }
             if (current == ChargingCredentialRecord.RegistrationStarted) {
-                val step = refreshUnauthenticatedDirectory(database)
+                val step = refreshUnauthenticatedDirectory(syncGeneration, database)
                 return publishRefresh(
+                    syncGeneration,
                     database,
                     MobileChargingSyncCredentialState.REGISTRATION_STARTED,
                     step,
@@ -275,89 +275,89 @@ class AndroidChargingClient(
             error("Charging identity operation was superseded")
         }
 
-        var runState = MobileChargingSyncRunState(0u, 0u, 0u, 0u, 0u)
-        while (true) {
-            val step = observeAuthenticated(database, credential.token, runState)
-            runState = step.state
-            when (val action = step.action) {
-                MobileChargingSyncAction.NextRound -> continue
-                is MobileChargingSyncAction.Retry -> delay(action.afterSeconds.toLong() * 1_000L)
-                is MobileChargingSyncAction.Finished -> {
-                    check(communityOwner.isSyncCurrent(syncGeneration) && communityOwner.isCurrent(ticket.generation)) {
-                        "Charging sync was superseded"
-                    }
-                    if (action.result == MobileChargingSyncResult.AUTHENTICATION_REQUIRED) {
-                        refreshUnauthenticatedDirectory(database, runState)
-                    }
-                    return publishRefresh(
-                        database, MobileChargingSyncCredentialState.READY, step,
-                    )
-                }
-            }
+        val step = driveSyncEffect(syncGeneration) { database.synchronizeChargingSpots(credential.token) }
+        check(communityOwner.isCurrent(ticket.generation)) { "Charging identity operation was superseded" }
+        val result = (step.action as? MobileChargingSyncAction.Finished)?.result
+        if (result == MobileChargingSyncResult.AUTHENTICATION_REQUIRED) {
+            refreshUnauthenticatedDirectory(syncGeneration, database)
         }
+        return publishRefresh(syncGeneration, database, MobileChargingSyncCredentialState.READY, step)
     }
 
-    /** Public directory refresh using Rust's bounded retry. `delay` stays cancellable. */
+    /** Public and authenticated requests share Rust's generation-scoped sync policy. */
     private suspend fun refreshUnauthenticatedDirectory(
+        generation: ULong,
         database: RideDatabaseHandle,
-        initial: MobileChargingSyncRunState = MobileChargingSyncRunState(0u, 0u, 0u, 0u, 0u),
+    ): MobileChargingSyncStep = driveSyncEffect(generation) { database.refreshChargingDirectory() }
+
+    private suspend fun driveSyncEffect(
+        generation: ULong,
+        request: suspend () -> MobileChargingSyncSummaryDto,
     ): MobileChargingSyncStep {
-        var runState = initial
         while (true) {
-            val step = observeRefresh(database, runState)
-            runState = step.state
+            coroutineContext.ensureActive()
+            check(!closed && communityOwner.isSyncCurrent(generation)) {
+                "Charging sync was superseded"
+            }
+            val step = try {
+                val summary = request()
+                coroutineContext.ensureActive()
+                check(!closed && communityOwner.isSyncCurrent(generation)) {
+                    "Charging sync was superseded"
+                }
+                communityOwner.observeSyncSummary(generation, summary)
+                    ?: throw IllegalStateException("Charging sync was superseded")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: MobileChargingException) {
+                coroutineContext.ensureActive()
+                check(!closed && communityOwner.isSyncCurrent(generation)) {
+                    "Charging sync was superseded"
+                }
+                communityOwner.observeSyncError(generation, error)
+                    ?: throw IllegalStateException("Charging sync was superseded")
+            } catch (_: Exception) {
+                coroutineContext.ensureActive()
+                check(!closed && communityOwner.isSyncCurrent(generation)) {
+                    "Charging sync was superseded"
+                }
+                communityOwner.observeSyncError(generation, MobileChargingException.StorageFailure())
+                    ?: throw IllegalStateException("Charging sync was superseded")
+            }
             when (val action = step.action) {
                 MobileChargingSyncAction.NextRound -> continue
-                is MobileChargingSyncAction.Retry -> delay(action.afterSeconds.toLong() * 1_000L)
+                is MobileChargingSyncAction.Retry -> {
+                    delay(action.afterSeconds.toLong() * 1_000L)
+                    coroutineContext.ensureActive()
+                    check(!closed && communityOwner.isSyncCurrent(generation)) {
+                        "Charging sync was superseded"
+                    }
+                }
                 is MobileChargingSyncAction.Finished -> return step
             }
         }
     }
 
-    private suspend fun observeRefresh(
-        database: RideDatabaseHandle,
-        runState: MobileChargingSyncRunState,
-    ): MobileChargingSyncStep = observe(runState) { database.refreshChargingDirectory() }
-
-    private suspend fun observeAuthenticated(
-        database: RideDatabaseHandle,
-        token: String,
-        runState: MobileChargingSyncRunState,
-    ): MobileChargingSyncStep = observe(runState) { database.synchronizeChargingSpots(token) }
-
-    private suspend fun observe(
-        runState: MobileChargingSyncRunState,
-        request: suspend () -> MobileChargingSyncSummaryDto,
-    ): MobileChargingSyncStep {
-        coroutineContext.ensureActive()
-        check(!closed) { "Charging client is closed" }
-        return try {
-            val summary = request()
-            coroutineContext.ensureActive()
-            mobileChargingSyncObserveSummary(runState, summary)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: MobileChargingException) {
-            mobileChargingSyncObserveError(runState, error)
-        } catch (_: Exception) {
-            mobileChargingSyncObserveError(runState, MobileChargingException.StorageFailure())
-        }
-    }
-
     private suspend fun publishRefresh(
+        generation: ULong,
         database: RideDatabaseHandle,
         credential: MobileChargingSyncCredentialState,
         step: MobileChargingSyncStep,
         message: String? = null,
     ): ChargingClientStatus {
         val result = (step.action as? MobileChargingSyncAction.Finished)?.result
+        val timestamp = directoryTimestamp(database)
+        coroutineContext.ensureActive()
+        check(!closed && communityOwner.isSyncCurrent(generation)) {
+            "Charging sync was superseded"
+        }
         return publish(ChargingClientStatus(
             credential,
             result,
             step.state.pendingCount,
             step.state.downloaded,
             step.state.uploaded,
-            directoryTimestamp(database),
+            timestamp,
             message,
         ))
     }
