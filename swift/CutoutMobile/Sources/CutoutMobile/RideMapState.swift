@@ -2086,6 +2086,23 @@ public final class MobileRideMapState: @unchecked Sendable {
         }
     }
 
+    /// Loads a first history page and its overview analytics through one Rust database boundary.
+    public func rideHistorySnapshot(
+        cursor: MobileRideCursorDto?,
+        limit: UInt32,
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> MobileRideHistorySnapshotDto {
+        try withDatabase { database in
+            try database.rideHistorySnapshot(
+                cursor: cursor,
+                limit: limit,
+                nowWallClockMs: nowWallClockMs,
+                filter: filter
+            )
+        }
+    }
+
     public func projectRouteThumbnails(
         rideIDs: [String],
         maxPointsPerRide: UInt32 = 32

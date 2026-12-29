@@ -189,23 +189,20 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
             val pageLimit = limits.historyPageLimit
             val rides = mutableListOf<MobileRideRecordDto>()
             var cursor: MobileRideCursorDto? = null
-            var page = db.listRidesFiltered(cursor, currentFilter, pageLimit)
+            val snapshot = db.rideHistorySnapshot(cursor, pageLimit, chartClockMs, currentFilter)
+            var page = snapshot.page
             rides.addAll(page.rides)
             while (page.nextCursor != null && rides.size < retainedCount) {
                 cursor = page.nextCursor
                 page = db.listRidesFiltered(cursor, currentFilter, pageLimit)
                 rides.addAll(page.rides)
             }
-            val vehicles = db.listRideHistoryVehicleOptions()
-            val rollups = MobileRideHistoryPeriodDto.entries.associateWith { period ->
-                db.rideHistoryRollup(period, chartClockMs, currentFilter)
-            }
-            val analytics = try {
-                db.rideHistoryAnalytics(chartClockMs, currentFilter)
-            } catch (error: MobileRideDatabaseException) {
-                Log.w(TAG, "Failed to compute SQLite ride history analytics", error)
-                null
-            }
+            val vehicles = snapshot.vehicles
+            val rollups = mapOf(
+                MobileRideHistoryPeriodDto.LAST7_DAYS to snapshot.last7Days,
+                MobileRideHistoryPeriodDto.LAST30_DAYS to snapshot.last30Days,
+                MobileRideHistoryPeriodDto.ALL_TIME to snapshot.allTime,
+            )
             val vehicleKinds = try {
                 db.listGarageVehicles().associate { it.platformIdentifier to it.vehicleKind }
             } catch (error: MobileRideDatabaseException) {
@@ -235,8 +232,8 @@ class RideHistoryController(private val runtime: RideMapRuntime, private val now
                 nextCursor = page.nextCursor,
                 vehicles = vehicles,
                 rollups = rollups,
-                weeklyBuckets = analytics?.weeklyBuckets.orEmpty(),
-                personalRecords = analytics?.personalRecords,
+                weeklyBuckets = snapshot.analytics.weeklyBuckets,
+                personalRecords = snapshot.analytics.personalRecords,
                 vehicleKindsByPlatformId = vehicleKinds,
                 projectedThumbnails = projectedThumbnails,
                 thumbnailPointCounts = updatedCounts,

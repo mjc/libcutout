@@ -15,6 +15,13 @@ private struct RideHistoryDetailViewportRequest: Sendable {
     let viewportGeneration: UInt64
 }
 
+struct RideHistoryRefreshSnapshot: Sendable {
+    let page: MobileRideMapHistoryPageDto
+    let vehicles: [MobileRideMapHistoryVehicleOptionDto]
+    let rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto]
+    let analytics: MobileRideHistoryAnalyticsDto
+}
+
 protocol RideHistoryQuerying: Sendable {
     func projectStoredPoints(
         rideID: String,
@@ -56,6 +63,12 @@ protocol RideHistoryQuerying: Sendable {
         nowWallClockMs: UInt64,
         filter: MobileRideHistoryFilterDto
     ) throws -> MobileRideHistoryAnalyticsDto
+    func storedHistorySnapshot(
+        cursor: MobileRideCursorDto?,
+        limit: UInt32,
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> RideHistoryRefreshSnapshot
     func projectRouteThumbnails(
         rideIDs: [String],
         maxPointsPerRide: UInt32
@@ -69,6 +82,26 @@ protocol RideHistoryQuerying: Sendable {
 }
 
 extension RideHistoryQuerying {
+    func storedHistorySnapshot(
+        cursor: MobileRideCursorDto?,
+        limit: UInt32,
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> RideHistoryRefreshSnapshot {
+        let page = try storedHistoryPage(cursor: cursor, limit: limit, filter: filter)
+        let rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [
+            .last7Days: try rideHistoryRollup(period: .last7Days, nowWallClockMs: nowWallClockMs, filter: filter),
+            .last30Days: try rideHistoryRollup(period: .last30Days, nowWallClockMs: nowWallClockMs, filter: filter),
+            .allTime: try rideHistoryRollup(period: .allTime, nowWallClockMs: nowWallClockMs, filter: filter),
+        ]
+        return RideHistoryRefreshSnapshot(
+            page: page,
+            vehicles: try storedHistoryVehicleOptions(),
+            rollups: rollups,
+            analytics: try rideHistoryAnalytics(nowWallClockMs: nowWallClockMs, filter: filter)
+        )
+    }
+
     func storedPointsAfter(
         rideId: String,
         afterCursor: UInt64?,
@@ -218,6 +251,56 @@ extension RideHistoryQuerying {
 }
 
 extension MobileRideMapState: RideHistoryQuerying {
+    func storedHistorySnapshot(
+        cursor: MobileRideCursorDto?,
+        limit: UInt32,
+        nowWallClockMs: UInt64,
+        filter: MobileRideHistoryFilterDto
+    ) throws -> RideHistoryRefreshSnapshot {
+        let snapshot = try rideHistorySnapshot(
+            cursor: cursor,
+            limit: limit,
+            nowWallClockMs: nowWallClockMs,
+            filter: filter
+        )
+        return RideHistoryRefreshSnapshot(
+            page: MobileRideMapHistoryPageDto(
+                summaries: snapshot.page.rides.map { ride in
+                    MobileRideMapHistorySummaryDto(
+                        rideID: rideIDString(ride.id),
+                        state: mapState(ride.state),
+                        summary: MobileRideMapSummaryDto(
+                            pointCount: ride.summary.pointCount,
+                            distanceMeters: Double(ride.summary.distanceMillimetres) / 1_000,
+                            durationMilliseconds: ride.durationMilliseconds,
+                            averageSpeedMillimetresPerSecond: ride.summary.averageSpeedMillimetresPerSecond,
+                            movingTime: MobileRideMapMovingTimeDto(ride.summary.movingTime),
+                            elapsedTime: ride.summary.elapsedTime
+                        ),
+                        segmentCount: ride.segmentCount,
+                        createdAtMilliseconds: ride.createdAtMilliseconds,
+                        candidateVehicle: ride.candidateVehicle,
+                        associatedVehicle: ride.associatedVehicle,
+                        candidateVehicleName: ride.candidateVehicleName,
+                        associatedVehicleName: ride.associatedVehicleName,
+                        telemetryState: ride.associatedVehicle == nil
+                            ? .gpsOnly
+                            : (ride.lastTelemetryAtMilliseconds == nil ? .associatedNoTelemetry : .associatedStale)
+                    )
+                },
+                nextCursor: snapshot.page.nextCursor
+            ),
+            vehicles: snapshot.vehicles.map {
+                MobileRideMapHistoryVehicleOptionDto(
+                    platformIdentifier: $0.platformIdentifier,
+                    displayName: $0.displayName
+                )
+            },
+            rollups: [.last7Days: snapshot.last7Days, .last30Days: snapshot.last30Days, .allTime: snapshot.allTime],
+            analytics: snapshot.analytics
+        )
+    }
+
     func projectRideDetailMeasurements(
         rideID: String
     ) throws -> MobileRideMeasurementsDto? {
@@ -917,35 +1000,14 @@ final class RideHistoryModel {
         loadTask = Task { [weak self] in
             do {
                 let result = try await Self.runCancellableDetached(priority: .userInitiated) {
-                    let page = try state.storedHistoryPage(
+                    let snapshot = try state.storedHistorySnapshot(
                         cursor: nil,
                         limit: Self.limits.historyPageLimit,
-                        filter: filter
-                    )
-                    let vehicleOptions = try state.storedHistoryVehicleOptions()
-                    let rollups: [MobileRideHistoryPeriodDto: MobileRideHistoryRollupDto] = [
-                        .last7Days: try state.rideHistoryRollup(
-                            period: .last7Days,
-                            nowWallClockMs: nowWallClockMs,
-                            filter: filter
-                        ),
-                        .last30Days: try state.rideHistoryRollup(
-                            period: .last30Days,
-                            nowWallClockMs: nowWallClockMs,
-                            filter: filter
-                        ),
-                        .allTime: try state.rideHistoryRollup(
-                            period: .allTime,
-                            nowWallClockMs: nowWallClockMs,
-                            filter: filter
-                        ),
-                    ]
-                    let analytics = try state.rideHistoryAnalytics(
                         nowWallClockMs: nowWallClockMs,
                         filter: filter
                     )
 
-                    var summaries = page.summaries
+                    var summaries = snapshot.page.summaries
                     var retainedRide: MobileRideMapHistorySummaryDto?
                     if let requestedRideID,
                         summaries.contains(where: { $0.rideID == requestedRideID }) == false
@@ -966,7 +1028,9 @@ final class RideHistoryModel {
                             } ?? summaries.endIndex
                         summaries.insert(retainedRide, at: insertionIndex)
                     }
-                    return (summaries, page.nextCursor, vehicleOptions, rollups, analytics)
+                    return (
+                        summaries, snapshot.page.nextCursor, snapshot.vehicles, snapshot.rollups, snapshot.analytics
+                    )
                 }
                 guard let self,
                     self.accepts(generation: generation, isCancelled: Task.isCancelled)

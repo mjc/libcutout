@@ -443,6 +443,18 @@ pub struct MobileRideHistoryAnalyticsDto {
     pub personal_records: MobileRideHistoryPersonalRecordsDto,
 }
 
+/// One Rust-assembled first-page history refresh, including all overview analytics.
+/// Keeping this in one FFI call gives both native clients the same filter and clock snapshot.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct MobileRideHistorySnapshotDto {
+    pub page: crate::MobileRidePageDto,
+    pub vehicles: Vec<crate::MobileRideHistoryVehicleOptionDto>,
+    pub last_7_days: MobileRideHistoryRollupDto,
+    pub last_30_days: MobileRideHistoryRollupDto,
+    pub all_time: MobileRideHistoryRollupDto,
+    pub analytics: MobileRideHistoryAnalyticsDto,
+}
+
 /// Bounded, speed-colored route thumbnail projected for one stored ride.
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileRideRouteThumbnailDto {
@@ -673,6 +685,47 @@ impl RideDatabaseHandle {
             database: self,
             generation: AtomicU64::new(0),
             active: Mutex::new(None),
+        })
+    }
+
+    /// Loads the first history page, filter vehicles, period totals, weekly buckets, and personal
+    /// records through one native boundary using the same filter and wall-clock snapshot.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI owns boundary filter DTOs"
+    )]
+    pub fn ride_history_snapshot(
+        &self,
+        cursor: Option<crate::MobileRideCursorDto>,
+        limit: u32,
+        now_wall_clock_ms: u64,
+        filter: MobileRideHistoryFilterDto,
+    ) -> Result<MobileRideHistorySnapshotDto, MobileRideDatabaseError> {
+        let page = self.list_rides_filtered(cursor, filter.clone(), limit)?;
+        let vehicles = self.list_ride_history_vehicle_options()?;
+        let last_7_days = self.ride_history_rollup(
+            MobileRideHistoryPeriodDto::Last7Days,
+            now_wall_clock_ms,
+            filter.clone(),
+        )?;
+        let last_30_days = self.ride_history_rollup(
+            MobileRideHistoryPeriodDto::Last30Days,
+            now_wall_clock_ms,
+            filter.clone(),
+        )?;
+        let all_time = self.ride_history_rollup(
+            MobileRideHistoryPeriodDto::AllTime,
+            now_wall_clock_ms,
+            filter.clone(),
+        )?;
+        let analytics = self.ride_history_analytics(now_wall_clock_ms, filter)?;
+        Ok(MobileRideHistorySnapshotDto {
+            page,
+            vehicles,
+            last_7_days,
+            last_30_days,
+            all_time,
+            analytics,
         })
     }
 
@@ -1702,6 +1755,15 @@ mod tests {
         let _ = core.stop(25_000).unwrap();
         let _ = core.save().unwrap();
 
+        let snapshot = db
+            .ride_history_snapshot(None, 1, 1_750_000_030_000, history_filter_before(None))
+            .unwrap();
+        assert_eq!(snapshot.page.rides.len(), 1);
+        assert!(snapshot.page.next_cursor.is_some());
+        assert_eq!(snapshot.vehicles.len(), 0);
+        assert_eq!(snapshot.all_time.ride_count, 2);
+        assert_eq!(snapshot.analytics.weekly_buckets.len(), 8);
+
         let selection = Arc::clone(&db).create_history_selection();
         let compact_hex = first_ride_uuid.replace('-', "");
         let first_token = selection.begin_selection_by_id_string(compact_hex).unwrap();
@@ -1759,6 +1821,17 @@ mod tests {
             .list_rides_filtered(None, history_filter_before(Some(earliest_ms)), 10)
             .unwrap();
         assert_eq!(before_earliest.rides, Vec::new());
+
+        let next_page = db
+            .ride_history_snapshot(
+                snapshot.page.next_cursor,
+                10,
+                1_750_000_030_000,
+                history_filter_before(None),
+            )
+            .unwrap();
+        assert_eq!(next_page.page.rides.len(), 1);
+        assert!(next_page.page.next_cursor.is_none());
 
         db.shutdown().unwrap();
         let _ = std::fs::remove_file(db_path);
