@@ -1498,6 +1498,28 @@ impl MobileChargingMapOwner {
         }
     }
 
+    /// Returns follow-up local refresh work for a completed sync round unless the map is disposed.
+    #[must_use]
+    pub fn community_sync_round_plan(
+        &self,
+        result: MobileChargingCommunitySyncStatusDto,
+        downloaded_count: u32,
+    ) -> MobileChargingSyncStepPlanDto {
+        if self.lock_state().disposed {
+            return MobileChargingSyncStepPlanDto {
+                should_refresh_cache: false,
+                should_load_blocked: false,
+            };
+        }
+        MobileChargingSyncStepPlanDto {
+            should_refresh_cache: mobile_charging_sync_should_refresh_cache(
+                result,
+                downloaded_count,
+            ),
+            should_load_blocked: true,
+        }
+    }
+
     /// Returns follow-up local refresh work for a completed sync round if its generation matches.
     #[must_use]
     pub fn finish_community_sync_round(
@@ -2118,6 +2140,43 @@ mod tests {
     }
 
     #[test]
+    fn community_sync_round_plan_respects_dispose_and_refresh_policy() {
+        let owner = MobileChargingMapOwner::new(MobileChargingFilterDto::default());
+        assert_eq!(
+            owner.community_sync_round_plan(MobileChargingCommunitySyncStatusDto::Offline, 0),
+            MobileChargingSyncStepPlanDto {
+                should_refresh_cache: false,
+                should_load_blocked: true,
+            }
+        );
+        assert_eq!(
+            owner.community_sync_round_plan(MobileChargingCommunitySyncStatusDto::Offline, 2),
+            MobileChargingSyncStepPlanDto {
+                should_refresh_cache: true,
+                should_load_blocked: true,
+            }
+        );
+        assert_eq!(
+            owner.community_sync_round_plan(
+                MobileChargingCommunitySyncStatusDto::RegistrationUncertain,
+                0
+            ),
+            MobileChargingSyncStepPlanDto {
+                should_refresh_cache: false,
+                should_load_blocked: true,
+            }
+        );
+        owner.dispose();
+        assert_eq!(
+            owner.community_sync_round_plan(MobileChargingCommunitySyncStatusDto::Synced, 5),
+            MobileChargingSyncStepPlanDto {
+                should_refresh_cache: false,
+                should_load_blocked: false,
+            }
+        );
+    }
+
+    #[test]
     fn community_sync_coalesces_requests_and_drops_cancelled_background_run() {
         let owner = MobileChargingMapOwner::new(MobileChargingFilterDto::default());
         let first = owner.request_community_sync(false);
@@ -2151,6 +2210,38 @@ mod tests {
             Some(true)
         );
         assert_eq!(owner.next_community_sync_round(second.generation), None);
+    }
+
+    #[test]
+    fn community_sync_queued_map_rounds_preserve_retry_across_background_cancel() {
+        let owner = MobileChargingMapOwner::new(MobileChargingFilterDto::default());
+        let first = owner.request_community_sync(false);
+        assert!(first.run_now);
+        assert!(!first.explicit_retry);
+
+        let overlap_plain = owner.request_community_sync(false);
+        assert!(!overlap_plain.run_now);
+        assert!(!overlap_plain.explicit_retry);
+
+        let overlap_retry = owner.request_community_sync(true);
+        assert!(!overlap_retry.run_now);
+        assert!(overlap_retry.explicit_retry);
+
+        let overlap_after_retry = owner.request_community_sync(false);
+        assert!(!overlap_after_retry.run_now);
+        assert!(overlap_after_retry.explicit_retry);
+
+        owner.cancel_community_sync(false);
+        let resumed = owner.request_community_sync(false);
+        assert!(resumed.run_now);
+        assert!(resumed.explicit_retry);
+        assert_ne!(resumed.generation, first.generation);
+
+        assert!(!owner.request_community_sync(false).run_now);
+        owner.cancel_community_sync(true);
+        let fresh = owner.request_community_sync(false);
+        assert!(fresh.run_now);
+        assert!(!fresh.explicit_retry);
     }
 
     #[test]

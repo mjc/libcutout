@@ -357,6 +357,17 @@ final class ChargingCommunitySync {
     typealias RefreshDirectory = @MainActor () async throws -> ChargingCommunitySyncCounts
     typealias ReadLastUpdated = @MainActor () async throws -> UInt64?
     typealias Sleep = @MainActor (Duration) async throws -> Void
+    typealias RoundObserver = @MainActor (UInt64, ChargingCommunitySyncStatus, UInt32) async -> Void
+
+    private final class WeakRoundObserver {
+        weak var owner: AnyObject?
+        let handler: RoundObserver
+
+        init(owner: AnyObject, handler: @escaping RoundObserver) {
+            self.owner = owner
+            self.handler = handler
+        }
+    }
 
     static let shared = makeShared()
 
@@ -472,7 +483,8 @@ final class ChargingCommunitySync {
     private let sleep: Sleep
     private let enabled: @MainActor () -> Bool
     let owner = MobileChargingCommunityOwner()
-    private var activeTask: Task<ChargingCommunitySyncStatus, Never>?
+    private var activeLoop: (id: UUID, task: Task<ChargingCommunitySyncStatus, Never>)?
+    private var roundObservers: [WeakRoundObserver] = []
 
     private(set) var status: ChargingCommunitySyncStatus = .notStarted
     var pendingCount: UInt32 { owner.syncSnapshot().pendingCount }
@@ -498,21 +510,77 @@ final class ChargingCommunitySync {
         self.enabled = enabled
     }
 
+    func observeRounds(owner: AnyObject, handler: @escaping RoundObserver) {
+        roundObservers.removeAll { $0.owner == nil }
+        roundObservers.append(WeakRoundObserver(owner: owner, handler: handler))
+    }
+
+    @discardableResult
+    func start(explicitRetry: Bool = false) -> Bool {
+        guard enabled() else { return false }
+        let plan = owner.requestSync(explicitRetry: explicitRetry)
+        guard plan.runNow else { return false }
+        _ = startLoop(startingWith: plan)
+        return true
+    }
+
     @discardableResult
     func run(explicitRetry: Bool = false) async -> ChargingCommunitySyncStatus {
         guard enabled() else { return status }
-        if let activeTask { return await activeTask.value }
         let plan = owner.requestSync(explicitRetry: explicitRetry)
-        guard plan.runNow else { return status }
-        let generation = plan.generation
-        let task = Task { await self.perform(explicitRetry: plan.explicitRetry, generation: generation) }
-        activeTask = task
-        let result = await task.value
-        guard owner.isSyncCurrent(generation: generation) else { return result }
-        activeTask = nil
-        _ = owner.nextSync(generation: generation)
-        status = result
-        return result
+        guard plan.runNow else {
+            if let activeTask = activeLoop?.task { return await activeTask.value }
+            return status
+        }
+        let task = startLoop(startingWith: plan)
+        return await task.value
+    }
+
+    private func startLoop(
+        startingWith initialPlan: MobileChargingCommunitySyncPlan
+    ) -> Task<ChargingCommunitySyncStatus, Never> {
+        let loopID = UUID()
+        let task = Task { [weak self] () -> ChargingCommunitySyncStatus in
+            guard let self else { return .notStarted }
+            defer {
+                if self.activeLoop?.id == loopID { self.activeLoop = nil }
+            }
+            var currentPlan = initialPlan
+            while true {
+                let result = await self.perform(
+                    explicitRetry: currentPlan.explicitRetry,
+                    generation: currentPlan.generation
+                )
+                guard self.owner.isSyncCurrent(generation: currentPlan.generation) else {
+                    return result
+                }
+                self.status = result
+                await self.notifyRoundObservers(
+                    generation: currentPlan.generation,
+                    result: result,
+                    downloadedCount: self.downloaded
+                )
+                guard let nextPlan = self.owner.nextSync(generation: currentPlan.generation) else {
+                    return result
+                }
+                currentPlan = nextPlan
+            }
+        }
+        activeLoop = (id: loopID, task: task)
+        return task
+    }
+
+    private func notifyRoundObservers(
+        generation: UInt64,
+        result: ChargingCommunitySyncStatus,
+        downloadedCount: UInt32
+    ) async {
+        roundObservers.removeAll { $0.owner == nil }
+        let handlers = roundObservers.map(\.handler)
+        for handler in handlers {
+            guard owner.isSyncCurrent(generation: generation), !Task.isCancelled else { return }
+            await handler(generation, result, downloadedCount)
+        }
     }
 
     /// An explicit report can register a contributor without uploading queued edits.
@@ -577,15 +645,16 @@ final class ChargingCommunitySync {
         return selectedCredential
     }
 
-    func cancel() {
-        activeTask?.cancel()
-        activeTask = nil
-        owner.cancelSync(clearQueued: true)
+    func cancel(clearQueued: Bool = true) {
+        let task = activeLoop?.task
+        activeLoop = nil
+        owner.cancelSync(clearQueued: clearQueued)
+        task?.cancel()
     }
 
     func cancelAndWait() async {
-        let task = activeTask
-        cancel()
+        let task = activeLoop?.task
+        cancel(clearQueued: true)
         if let task { _ = await task.value }
     }
 
@@ -600,8 +669,8 @@ final class ChargingCommunitySync {
     @discardableResult
     func pauseForAccountDeletion() async -> UInt64 {
         let generation = owner.beginDeletion()
-        let task = activeTask
-        activeTask = nil
+        let task = activeLoop?.task
+        activeLoop = nil
         task?.cancel()
         if let task { _ = await task.value }
         return generation
@@ -633,47 +702,76 @@ final class ChargingCommunitySync {
         status = .syncing
         await refreshPersistedLastUpdated(generation: generation)
         guard !Task.isCancelled else { return .notStarted }
-        let credential: ChargingCommunityCredential
+        let stored: ChargingCredentialRecord?
         do {
-            let stored = try await credentialStore.load()
+            stored = try await credentialStore.load()
             try Task.checkCancellation()
-            let ticket = owner.admitCredential(
-                credential: credentialState(stored), explicitRetry: explicitRetry
+        } catch is CancellationError {
+            return .notStarted
+        } catch {
+            return await reconcileRegistrationFailure(
+                generation: generation, persisted: .unreadable, error: error
             )
-            guard owner.isSyncCurrent(generation: generation), owner.isCurrent(generation: ticket.generation) else {
+        }
+        let ticket = owner.admitCredential(
+            credential: credentialState(stored), explicitRetry: explicitRetry
+        )
+        guard owner.isSyncCurrent(generation: generation), owner.isCurrent(generation: ticket.generation) else {
+            return .notStarted
+        }
+        let credential: ChargingCommunityCredential
+        switch ticket.admission {
+        case .synchronize:
+            guard case .ready(let saved) = stored else { return .storageUnavailable }
+            credential = saved
+        case .registerIdentity:
+            switch await registerForSync(generation: generation, ticketGeneration: ticket.generation) {
+            case .ready(let saved): credential = saved
+            case .finished(let terminal): return terminal
+            }
+        case .beginRegistration:
+            let beganRegistration: Bool
+            do {
+                beganRegistration = try await credentialStore.beginRegistration()
+                try Task.checkCancellation()
+            } catch is CancellationError {
+                return .notStarted
+            } catch {
+                return await reconcileRegistrationFailure(generation: generation, error: error)
+            }
+            if beganRegistration {
+                switch await registerForSync(generation: generation, ticketGeneration: ticket.generation) {
+                case .ready(let saved): credential = saved
+                case .finished(let terminal): return terminal
+                }
+            } else {
+                let (currentRecord, persisted) = await reloadCredentialState()
+                guard !Task.isCancelled, owner.isSyncCurrent(generation: generation) else { return .notStarted }
+                guard
+                    let resolution = owner.reconcileLostRegistrationClaim(
+                        generation: generation, persisted: persisted
+                    )
+                else {
+                    return .notStarted
+                }
+                if case .useReadyCredential = resolution, case .ready(let saved) = currentRecord {
+                    credential = saved
+                } else {
+                    return await finishRegistrationResolution(resolution, generation: generation)
+                }
+            }
+        case .publicRefresh:
+            guard
+                let resolution = owner.reconcilePublicRefresh(
+                    generation: generation, persisted: credentialState(stored)
+                )
+            else {
                 return .notStarted
             }
-            switch ticket.admission {
-            case .synchronize:
-                guard case .ready(let saved) = stored else { return .storageUnavailable }
-                credential = saved
-            case .registerIdentity:
-                credential = try await registerAndPersist(generation: ticket.generation)
-            case .beginRegistration:
-                let beganRegistration = try await credentialStore.beginRegistration()
-                try Task.checkCancellation()
-                if beganRegistration {
-                    credential = try await registerAndPersist(generation: ticket.generation)
-                } else {
-                    let currentRecord = try await credentialStore.load()
-                    guard case .ready(let saved) = currentRecord else {
-                        await refreshUnauthenticatedDirectory(generation: generation)
-                        return .registrationUncertain
-                    }
-                    credential = saved
-                }
-            case .publicRefresh:
-                await refreshUnauthenticatedDirectory(generation: generation)
-                if case .deleted = stored { return .deleted }
-                if case .deletionPending = stored { return .deletionPending }
-                return .storageUnavailable
-            case .requireExplicitRetry:
-                await refreshUnauthenticatedDirectory(generation: generation)
-                return .registrationUncertain
-            }
-        } catch {
+            return await finishRegistrationResolution(resolution, generation: generation)
+        case .requireExplicitRetry:
             await refreshUnauthenticatedDirectory(generation: generation)
-            return status(for: error, generation: generation)
+            return .registrationUncertain
         }
 
         do {
@@ -734,6 +832,73 @@ final class ChargingCommunitySync {
             lastUpdated = Date(timeIntervalSince1970: Double(timestamp) / 1_000)
         } catch {
             // Keep the last known cache date when the local database cannot be read.
+        }
+    }
+
+    private enum RegistrationStepOutcome {
+        case ready(ChargingCommunityCredential)
+        case finished(ChargingCommunitySyncStatus)
+    }
+
+    private func registerForSync(
+        generation: UInt64, ticketGeneration: UInt64
+    ) async -> RegistrationStepOutcome {
+        do {
+            let saved = try await registerAndPersist(generation: ticketGeneration)
+            return .ready(saved)
+        } catch is CancellationError {
+            return .finished(.notStarted)
+        } catch {
+            return .finished(await reconcileRegistrationFailure(generation: generation, error: error))
+        }
+    }
+
+    private func reloadCredentialState() async -> (ChargingCredentialRecord?, MobileChargingSyncCredentialState) {
+        do {
+            let record = try await credentialStore.load()
+            return (record, credentialState(record))
+        } catch {
+            return (nil, .unreadable)
+        }
+    }
+
+    private func reconcileRegistrationFailure(
+        generation: UInt64, persisted: MobileChargingSyncCredentialState? = nil, error: Error
+    ) async -> ChargingCommunitySyncStatus {
+        let observed: MobileChargingSyncCredentialState
+        if let persisted {
+            observed = persisted
+        } else {
+            (_, observed) = await reloadCredentialState()
+        }
+        guard !Task.isCancelled, owner.isSyncCurrent(generation: generation) else { return .notStarted }
+        let failure = (error as? MobileChargingError) ?? .StorageFailure
+        guard
+            let resolution = owner.reconcileRegistrationFailure(
+                generation: generation, persisted: observed, error: failure
+            )
+        else {
+            return .notStarted
+        }
+        return await finishRegistrationResolution(resolution, generation: generation)
+    }
+
+    private func finishRegistrationResolution(
+        _ resolution: MobileChargingRegistrationResolution, generation: UInt64
+    ) async -> ChargingCommunitySyncStatus {
+        await refreshUnauthenticatedDirectory(generation: generation)
+        guard owner.isSyncCurrent(generation: generation) else { return .notStarted }
+        switch resolution {
+        case .useReadyCredential:
+            return .storageUnavailable
+        case .registrationUncertain:
+            return .registrationUncertain
+        case .deletionPending:
+            return .deletionPending
+        case .deleted:
+            return .deleted
+        case .publicRefresh(let result):
+            return status(for: result)
         }
     }
 

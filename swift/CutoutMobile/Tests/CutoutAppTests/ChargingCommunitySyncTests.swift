@@ -276,7 +276,7 @@ final class ChargingCommunitySyncTests: XCTestCase {
         XCTAssertEqual(recorder.tokens, ["secret"])
     }
 
-    func testConcurrentRequestsShareOneSyncAndUnauthorizedKeepsCredential() async throws {
+    func testConcurrentRequestsCoalesceIntoFollowUpAndUnauthorizedKeepsCredential() async throws {
         let credential = ChargingCommunityCredential(identityID: "identity", token: "secret")
         let store = MemoryChargingCredentialStore(initial: .ready(credential))
         let recorder = SyncRecorder()
@@ -297,14 +297,171 @@ final class ChargingCommunitySyncTests: XCTestCase {
 
         async let first = sync.run()
         async let second = sync.run()
-        let results = await (first, second)
+        async let third = sync.run()
+        let results = await (first, second, third)
 
         XCTAssertEqual(results.0, .authenticationRequired)
         XCTAssertEqual(results.1, .authenticationRequired)
-        XCTAssertEqual(recorder.syncCalls, 1)
+        XCTAssertEqual(results.2, .authenticationRequired)
+        XCTAssertEqual(recorder.syncCalls, 2)
         XCTAssertEqual(recorder.registrations, 0)
         let stored = try await store.load()
         XCTAssertEqual(stored, .ready(credential))
+    }
+
+    func testOverlappingExplicitRetryUpgradesQueuedNextSync() async {
+        let store = MemoryChargingCredentialStore(initial: .registrationStarted)
+        let recorder = SyncRecorder()
+        let gate = SyncRunGate()
+        let sync = ChargingCommunitySync(
+            credentialStore: store,
+            registerIdentity: {
+                recorder.registrations += 1
+                return ChargingCommunityCredential(identityID: "identity", token: "secret")
+            },
+            synchronize: { token in
+                recorder.syncCalls += 1
+                recorder.tokens.append(token)
+                return ChargingCommunitySyncCounts(
+                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            refreshDirectory: {
+                recorder.directoryRefreshes += 1
+                await gate.suspend()
+                return ChargingCommunitySyncCounts(
+                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            sleep: { _ in },
+            enabled: { true }
+        )
+
+        let first = Task { await sync.run(explicitRetry: false) }
+        await gate.waitUntilStarted()
+        let startedImmediately = sync.start(explicitRetry: true)
+        XCTAssertFalse(startedImmediately)
+        await gate.resume()
+        let result = await first.value
+
+        XCTAssertEqual(result, .synced)
+        XCTAssertEqual(recorder.directoryRefreshes, 1)
+        XCTAssertEqual(recorder.registrations, 1)
+        XCTAssertEqual(recorder.syncCalls, 1)
+        XCTAssertEqual(recorder.tokens, ["secret"])
+    }
+
+    func testRegistrationFailureWithPersistedStartedRecordReconcilesToUncertain() async throws {
+        let store = MemoryChargingCredentialStore()
+        let recorder = SyncRecorder()
+        let sync = ChargingCommunitySync(
+            credentialStore: store,
+            registerIdentity: {
+                recorder.registrations += 1
+                throw MobileChargingError.Network
+            },
+            synchronize: { _ in
+                recorder.syncCalls += 1
+                return ChargingCommunitySyncCounts(
+                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            refreshDirectory: {
+                recorder.directoryRefreshes += 1
+                return ChargingCommunitySyncCounts(
+                    pendingCount: 0, downloaded: 2, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            sleep: { _ in },
+            enabled: { true }
+        )
+
+        let result = await sync.run()
+
+        XCTAssertEqual(result, .registrationUncertain)
+        XCTAssertEqual(recorder.registrations, 1)
+        XCTAssertEqual(recorder.syncCalls, 0)
+        XCTAssertEqual(recorder.directoryRefreshes, 1)
+        let persisted = try await store.load()
+        XCTAssertEqual(persisted, .registrationStarted)
+    }
+
+    func testRegistrationFailureWithUnreadableReloadReconcilesToStorageUnavailable() async {
+        let store = MemoryChargingCredentialStore(failLoadOnCall: 2)
+        let recorder = SyncRecorder()
+        let sync = ChargingCommunitySync(
+            credentialStore: store,
+            registerIdentity: {
+                recorder.registrations += 1
+                throw MobileChargingError.Network
+            },
+            synchronize: { _ in
+                recorder.syncCalls += 1
+                return ChargingCommunitySyncCounts(
+                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            refreshDirectory: {
+                recorder.directoryRefreshes += 1
+                return ChargingCommunitySyncCounts(
+                    pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            sleep: { _ in },
+            enabled: { true }
+        )
+
+        let result = await sync.run()
+
+        XCTAssertEqual(result, .storageUnavailable)
+        XCTAssertEqual(recorder.registrations, 1)
+        XCTAssertEqual(recorder.syncCalls, 0)
+        XCTAssertEqual(recorder.directoryRefreshes, 1)
+    }
+
+    func testLostRegistrationClaimReconcilesDeletedAndPendingDeletionRecords() async {
+        let credential = ChargingCommunityCredential(identityID: "identity", token: "secret")
+        let cases: [(ChargingCredentialRecord, ChargingCommunitySyncStatus)] = [
+            (.deleted, .deleted),
+            (.deletionPending(credential), .deletionPending),
+        ]
+        for (record, expected) in cases {
+            let store = MemoryChargingCredentialStore(
+                loseRegistrationClaim: true,
+                recordAfterLostClaim: record
+            )
+            let recorder = SyncRecorder()
+            let sync = ChargingCommunitySync(
+                credentialStore: store,
+                registerIdentity: {
+                    recorder.registrations += 1
+                    return credential
+                },
+                synchronize: { _ in
+                    recorder.syncCalls += 1
+                    return ChargingCommunitySyncCounts(
+                        pendingCount: 0, downloaded: 0, uploaded: 0,
+                        outcome: .finished(result: .synced)
+                    )
+                },
+                refreshDirectory: {
+                    recorder.directoryRefreshes += 1
+                    return ChargingCommunitySyncCounts(
+                        pendingCount: 0, downloaded: 0, uploaded: 0,
+                        outcome: .finished(result: .synced)
+                    )
+                },
+                sleep: { _ in },
+                enabled: { true }
+            )
+
+            let result = await sync.run()
+
+            XCTAssertEqual(result, expected)
+            XCTAssertEqual(recorder.registrations, 0)
+            XCTAssertEqual(recorder.syncCalls, 0)
+            XCTAssertEqual(recorder.directoryRefreshes, 1)
+        }
     }
 
     func testNetworkRetriesAreBounded() async {
@@ -691,6 +848,8 @@ private actor MemoryDeletionCredentialStore: ChargingCredentialStore {
 private actor MemoryChargingCredentialStore: ChargingCredentialStore {
     private var record: ChargingCredentialRecord?
     private let loadFailure: ChargingCredentialStoreError?
+    private let failLoadOnCall: Int?
+    private var loadCalls = 0
     private let loseRegistrationClaim: Bool
     private let recordAfterLostClaim: ChargingCredentialRecord?
     private let beforeLoad: (@Sendable () async -> Void)?
@@ -698,19 +857,25 @@ private actor MemoryChargingCredentialStore: ChargingCredentialStore {
     init(
         initial: ChargingCredentialRecord? = nil,
         failLoad: ChargingCredentialStoreError? = nil,
+        failLoadOnCall: Int? = nil,
         loseRegistrationClaim: Bool = false,
         recordAfterLostClaim: ChargingCredentialRecord? = nil,
         beforeLoad: (@Sendable () async -> Void)? = nil
     ) {
         record = initial
         loadFailure = failLoad
+        self.failLoadOnCall = failLoadOnCall
         self.loseRegistrationClaim = loseRegistrationClaim
         self.recordAfterLostClaim = recordAfterLostClaim
         self.beforeLoad = beforeLoad
     }
 
     func load() async throws -> ChargingCredentialRecord? {
+        loadCalls += 1
         if let loadFailure { throw loadFailure }
+        if let failLoadOnCall, loadCalls == failLoadOnCall {
+            throw ChargingCredentialStoreError.unavailable
+        }
         let snapshot = record
         await beforeLoad?()
         return snapshot
@@ -1177,6 +1342,31 @@ final class ChargingContentReportTests: XCTestCase {
             }
             XCTAssertEqual(registrations, 0)
         }
+    }
+}
+
+private actor SyncRunGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var started: CheckedContinuation<Void, Never>?
+    private var isStarted = false
+
+    func suspend() async {
+        await withCheckedContinuation {
+            continuation = $0
+            isStarted = true
+            started?.resume()
+            started = nil
+        }
+    }
+
+    func waitUntilStarted() async {
+        if isStarted { return }
+        await withCheckedContinuation { started = $0 }
+    }
+
+    func resume() {
+        continuation?.resume()
+        continuation = nil
     }
 }
 

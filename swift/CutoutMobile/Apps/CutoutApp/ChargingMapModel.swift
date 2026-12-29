@@ -55,7 +55,6 @@ final class ChargingMapModel {
     private let owner: MobileChargingMapOwner
     private var loadingTask: Task<Void, Never>?
     private var discoveryTask: Task<Void, Never>?
-    private var communitySyncTask: Task<Void, Never>?
     private var snapshot: MobileChargingMapSnapshotDto
 
     var spots: [MobileChargingSpotDto] { snapshot.spots }
@@ -118,6 +117,15 @@ final class ChargingMapModel {
         self.queryBlockedOperations = queryBlockedOperations
         self.resolveOperation = resolveOperation
         self.communitySync = communitySync
+        if let communitySync {
+            communitySync.observeRounds(owner: self) { [weak self] generation, result, downloadedCount in
+                await self?.handleCommunitySyncRound(
+                    generation: generation,
+                    result: result,
+                    downloadedCount: downloadedCount
+                )
+            }
+        }
     }
 
     convenience init(
@@ -178,10 +186,7 @@ final class ChargingMapModel {
     }
 
     func communityAccountDeletionCompleted() {
-        owner.cancelCommunitySync(clearQueued: true)
-        communitySync?.cancel()
-        communitySyncTask?.cancel()
-        communitySyncTask = nil
+        communitySync?.cancel(clearQueued: true)
         Task { [weak self] in
             guard let self else { return }
             await refreshLocalCacheAfterSync()
@@ -198,10 +203,7 @@ final class ChargingMapModel {
     }
 
     func applicationDidEnterBackground() {
-        owner.cancelCommunitySync(clearQueued: false)
-        communitySync?.cancel()
-        communitySyncTask?.cancel()
-        communitySyncTask = nil
+        communitySync?.cancel(clearQueued: false)
     }
 
     func loadBlockedOperations() async {
@@ -260,36 +262,30 @@ final class ChargingMapModel {
     }
 
     private func requestCommunitySync(explicitRetry: Bool) {
-        guard let communitySync else { return }
-        let plan = owner.requestCommunitySync(explicitRetry: explicitRetry)
-        guard plan.runNow else { return }
-        let requestGeneration = plan.generation
-        var retry = plan.explicitRetry
-        communitySyncTask = Task { [weak self] in
-            guard let self else { return }
-            while true {
-                let result = await communitySync.run(explicitRetry: retry)
-                guard !Task.isCancelled else { return }
-                let step = owner.finishCommunitySyncRound(
-                    generation: requestGeneration,
-                    result: Self.displaySyncStatus(result),
-                    downloadedCount: communitySyncDownloaded
-                )
-                guard step.shouldLoadBlocked || step.shouldRefreshCache else { return }
-                if step.shouldRefreshCache {
-                    await refreshLocalCacheAfterSync()
-                    guard !Task.isCancelled else { return }
-                }
-                if step.shouldLoadBlocked {
-                    await loadBlockedOperations()
-                    guard !Task.isCancelled else { return }
-                }
-                guard let nextRetry = owner.nextCommunitySyncRound(generation: requestGeneration) else {
-                    break
-                }
-                retry = nextRetry
+        communitySync?.start(explicitRetry: explicitRetry)
+    }
+
+    private func handleCommunitySyncRound(
+        generation: UInt64,
+        result: ChargingCommunitySyncStatus,
+        downloadedCount: UInt32
+    ) async {
+        guard let communitySync, communitySync.owner.isSyncCurrent(generation: generation) else {
+            return
+        }
+        let step = owner.communitySyncRoundPlan(
+            result: Self.displaySyncStatus(result),
+            downloadedCount: downloadedCount
+        )
+        guard step.shouldLoadBlocked || step.shouldRefreshCache else { return }
+        if step.shouldRefreshCache {
+            await refreshLocalCacheAfterSync()
+            guard !Task.isCancelled, communitySync.owner.isSyncCurrent(generation: generation) else {
+                return
             }
-            communitySyncTask = nil
+        }
+        if step.shouldLoadBlocked {
+            await loadBlockedOperations()
         }
     }
 

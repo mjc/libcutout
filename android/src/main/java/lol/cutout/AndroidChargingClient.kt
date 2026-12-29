@@ -18,6 +18,7 @@ import uniffi.cutout_mobile_ffi.MobileChargingCommunityOwner
 import uniffi.cutout_mobile_ffi.MobileChargingException
 import uniffi.cutout_mobile_ffi.MobileChargingIdentityDto
 import uniffi.cutout_mobile_ffi.MobileChargingRegistrationAdmission
+import uniffi.cutout_mobile_ffi.MobileChargingRegistrationResolution
 import uniffi.cutout_mobile_ffi.MobileChargingReportReceiptDto
 import uniffi.cutout_mobile_ffi.MobileChargingSyncAction
 import uniffi.cutout_mobile_ffi.MobileChargingSyncCredentialState
@@ -203,41 +204,60 @@ class AndroidChargingClient(
         check(communityOwner.isSyncCurrent(syncGeneration) && communityOwner.isCurrent(ticket.generation)) {
             "Charging sync was superseded"
         }
-        val credential = try { when (admission) {
+        val credential = when (admission) {
             MobileChargingRegistrationAdmission.BEGIN_REGISTRATION -> {
-                if (credentials.beginRegistration()) registerAndPersist(ticket.generation)
-                else when (val raced = credentials.load()) {
-                    is ChargingCredentialRecord.Ready -> MobileChargingIdentityDto(raced.identityId, raced.token)
-                    ChargingCredentialRecord.RegistrationStarted,
-                    is ChargingCredentialRecord.DeletionPending,
-                    ChargingCredentialRecord.Deleted,
-                    null,
-                    -> {
-                        val step = refreshUnauthenticatedDirectory(syncGeneration, database)
-                        val message = if (raced == ChargingCredentialRecord.RegistrationStarted) {
+                val began = try {
+                    credentials.beginRegistration()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    return reconcileRegistrationFailure(syncGeneration, database, error)
+                }
+                if (began) {
+                    try {
+                        registerAndPersist(ticket.generation)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        return reconcileRegistrationFailure(syncGeneration, database, error)
+                    }
+                } else {
+                    val (raced, persisted) = reloadCredentialState()
+                    val resolution = communityOwner.reconcileLostRegistrationClaim(syncGeneration, persisted)
+                        ?: error("Charging sync was superseded")
+                    if (resolution == MobileChargingRegistrationResolution.UseReadyCredential &&
+                        raced is ChargingCredentialRecord.Ready
+                    ) {
+                        MobileChargingIdentityDto(raced.identityId, raced.token)
+                    } else {
+                        val message = if (resolution == MobileChargingRegistrationResolution.RegistrationUncertain) {
                             "Registration needs an explicit retry."
                         } else {
                             null
                         }
-                        return publishRefresh(
-                            syncGeneration,
-                            database,
-                            credentialState(raced),
-                            step,
-                            message,
+                        return finishRegistrationResolution(
+                            syncGeneration, database, resolution, persisted, message,
                         )
                     }
                 }
             }
-            MobileChargingRegistrationAdmission.REGISTER_IDENTITY -> registerAndPersist(ticket.generation)
+            MobileChargingRegistrationAdmission.REGISTER_IDENTITY -> try {
+                registerAndPersist(ticket.generation)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                return reconcileRegistrationFailure(syncGeneration, database, error)
+            }
             MobileChargingRegistrationAdmission.SYNCHRONIZE -> {
                 val ready = stored as? ChargingCredentialRecord.Ready
                     ?: error("Ready charging credential was unavailable")
                 MobileChargingIdentityDto(ready.identityId, ready.token)
             }
             MobileChargingRegistrationAdmission.PUBLIC_REFRESH -> {
-                val step = refreshUnauthenticatedDirectory(syncGeneration, database)
-                return publishRefresh(syncGeneration, database, credentialState(stored), step)
+                val persisted = credentialState(stored)
+                val resolution = communityOwner.reconcilePublicRefresh(syncGeneration, persisted)
+                    ?: error("Charging sync was superseded")
+                return finishRegistrationResolution(syncGeneration, database, resolution, persisted)
             }
             MobileChargingRegistrationAdmission.REQUIRE_EXPLICIT_RETRY -> {
                 val step = refreshUnauthenticatedDirectory(syncGeneration, database)
@@ -249,27 +269,6 @@ class AndroidChargingClient(
                     "Registration outcome is uncertain. Retry to continue.",
                 )
             }
-        } } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            val current = try {
-                credentials.load()
-            } catch (loadError: CancellationException) {
-                throw loadError
-            } catch (_: Exception) {
-                null
-            }
-            if (current == ChargingCredentialRecord.RegistrationStarted) {
-                val step = refreshUnauthenticatedDirectory(syncGeneration, database)
-                return publishRefresh(
-                    syncGeneration,
-                    database,
-                    MobileChargingSyncCredentialState.REGISTRATION_STARTED,
-                    step,
-                    "Registration outcome is uncertain. Retry to continue.",
-                )
-            }
-            throw error
         }
         if (!communityOwner.isCurrent(ticket.generation)) {
             error("Charging identity operation was superseded")
@@ -338,14 +337,63 @@ class AndroidChargingClient(
         }
     }
 
+    private fun reloadCredentialState(): Pair<ChargingCredentialRecord?, MobileChargingSyncCredentialState> = try {
+        val record = credentials.load()
+        record to credentialState(record)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null to MobileChargingSyncCredentialState.UNREADABLE
+    }
+
+    private suspend fun reconcileRegistrationFailure(
+        syncGeneration: ULong,
+        database: RideDatabaseHandle,
+        error: Exception,
+    ): ChargingClientStatus {
+        val (_, persisted) = reloadCredentialState()
+        val mapped = error as? MobileChargingException ?: MobileChargingException.StorageFailure()
+        val resolution = communityOwner.reconcileRegistrationFailure(syncGeneration, persisted, mapped)
+            ?: error("Charging sync was superseded")
+        val message = if (resolution == MobileChargingRegistrationResolution.RegistrationUncertain) {
+            "Registration outcome is uncertain. Retry to continue."
+        } else {
+            null
+        }
+        return finishRegistrationResolution(syncGeneration, database, resolution, persisted, message)
+    }
+
+    private suspend fun finishRegistrationResolution(
+        syncGeneration: ULong,
+        database: RideDatabaseHandle,
+        resolution: MobileChargingRegistrationResolution,
+        persisted: MobileChargingSyncCredentialState,
+        message: String? = null,
+    ): ChargingClientStatus {
+        val step = refreshUnauthenticatedDirectory(syncGeneration, database)
+        val (credential, resultOverride) = when (resolution) {
+            MobileChargingRegistrationResolution.UseReadyCredential ->
+                MobileChargingSyncCredentialState.UNREADABLE to MobileChargingSyncResult.STORAGE_UNAVAILABLE
+            MobileChargingRegistrationResolution.RegistrationUncertain ->
+                MobileChargingSyncCredentialState.REGISTRATION_STARTED to null
+            MobileChargingRegistrationResolution.DeletionPending ->
+                MobileChargingSyncCredentialState.DELETION_PENDING to null
+            MobileChargingRegistrationResolution.Deleted ->
+                MobileChargingSyncCredentialState.DELETED to null
+            is MobileChargingRegistrationResolution.PublicRefresh -> persisted to resolution.result
+        }
+        return publishRefresh(syncGeneration, database, credential, step, message, resultOverride)
+    }
+
     private suspend fun publishRefresh(
         generation: ULong,
         database: RideDatabaseHandle,
         credential: MobileChargingSyncCredentialState,
         step: MobileChargingSyncStep,
         message: String? = null,
+        resultOverride: MobileChargingSyncResult? = null,
     ): ChargingClientStatus {
-        val result = (step.action as? MobileChargingSyncAction.Finished)?.result
+        val result = resultOverride ?: (step.action as? MobileChargingSyncAction.Finished)?.result
         val timestamp = directoryTimestamp(database)
         coroutineContext.ensureActive()
         check(!closed && communityOwner.isSyncCurrent(generation)) {

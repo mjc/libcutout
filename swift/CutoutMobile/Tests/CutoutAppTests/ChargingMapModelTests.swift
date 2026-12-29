@@ -681,6 +681,56 @@ final class ChargingMapModelTests: XCTestCase {
         XCTAssertEqual(queryCount, 3)
     }
 
+    func testQueuedRetrySurvivesBackgroundingThroughSingleCommunityOwner() async {
+        let refreshGate = ChargingSyncRunGate()
+        let registrations = ChargingPageQueryCounter()
+        let syncCalls = ChargingPageQueryCounter()
+        let sync = ChargingCommunitySync(
+            credentialStore: ChargingModelCredentialStore(initial: .registrationStarted),
+            registerIdentity: {
+                await registrations.record()
+                return .init(identityID: "identity", token: "token")
+            },
+            synchronize: { _ in
+                await syncCalls.record()
+                return .init(
+                    pendingCount: 0, downloaded: 1, uploaded: 0, outcome: .finished(result: .synced)
+                )
+            },
+            refreshDirectory: { try await refreshGate.run() },
+            sleep: { _ in },
+            enabled: { true }
+        )
+        let model = ChargingMapModel(
+            queryPage: { _, _, _, _ in Self.page([], cursor: nil) },
+            readSpot: { _ in nil },
+            writeVote: { _, _, _ in },
+            communitySync: sync
+        )
+
+        model.communitySyncRequested()
+        await refreshGate.waitForCallCount(1)
+        model.retryCommunitySync()
+        model.applicationDidEnterBackground()
+        model.applicationDidBecomeActive()
+        for _ in 0..<100 where sync.status != .synced {
+            await Task.yield()
+        }
+        await refreshGate.release(
+            1,
+            counts: .init(
+                pendingCount: 0, downloaded: 0, uploaded: 0, outcome: .finished(result: .synced)
+            )
+        )
+
+        let registrationCount = await registrations.count()
+        let syncCount = await syncCalls.count()
+        XCTAssertEqual(registrationCount, 1)
+        XCTAssertEqual(syncCount, 1)
+        XCTAssertEqual(sync.status, .synced)
+        XCTAssertEqual(model.communitySyncDownloaded, 1)
+    }
+
     func testPendingSyncSurfacesDurableConflictAndRejectionStatuses() async {
         for reason in [MobileChargingBlockReasonDto.conflict, .invalid] {
             let blocked = MobileChargingSyncConflictDto(

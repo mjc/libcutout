@@ -41,6 +41,17 @@ pub enum MobileChargingRegistrationAdmission {
     RequireExplicitRetry,
 }
 
+/// Result selected after reconciling a lost registration claim, failed registration attempt,
+/// or public-refresh admission against persisted credential state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum MobileChargingRegistrationResolution {
+    UseReadyCredential,
+    RegistrationUncertain,
+    DeletionPending,
+    Deleted,
+    PublicRefresh { result: MobileChargingSyncResult },
+}
+
 /// Admission and generation ticket returned by the shared charging operation owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct MobileChargingCommunityTicket {
@@ -272,6 +283,40 @@ impl MobileChargingCommunityOwner {
     ) -> Option<MobileChargingSyncResult> {
         let state = self.lock();
         state.owns_sync(generation).then(|| result_for_error(error))
+    }
+
+    /// Reconciles a lost registration claim against persisted credential state while this sync owns the slot.
+    pub fn reconcile_lost_registration_claim(
+        &self,
+        generation: u64,
+        persisted: MobileChargingSyncCredentialState,
+    ) -> Option<MobileChargingRegistrationResolution> {
+        self.lock()
+            .owns_sync(generation)
+            .then(|| mobile_charging_reconcile_lost_registration_claim(persisted))
+    }
+
+    /// Reconciles a failed registration attempt against persisted credential state while this sync owns the slot.
+    pub fn reconcile_registration_failure(
+        &self,
+        generation: u64,
+        persisted: MobileChargingSyncCredentialState,
+        error: MobileChargingError,
+    ) -> Option<MobileChargingRegistrationResolution> {
+        self.lock()
+            .owns_sync(generation)
+            .then(|| mobile_charging_reconcile_registration_failure(persisted, error))
+    }
+
+    /// Maps a public-refresh admission to its user-visible status while this sync owns the slot.
+    pub fn reconcile_public_refresh(
+        &self,
+        generation: u64,
+        persisted: MobileChargingSyncCredentialState,
+    ) -> Option<MobileChargingRegistrationResolution> {
+        self.lock()
+            .owns_sync(generation)
+            .then(|| mobile_charging_reconcile_public_refresh(persisted))
     }
 
     /// Reports whether work still belongs to the current account lifecycle.
@@ -519,6 +564,82 @@ pub fn mobile_charging_registration_admission(
     explicit_retry: bool,
 ) -> MobileChargingRegistrationAdmission {
     application::registration_admission(state.into(), explicit_retry).into()
+}
+
+/// Reconciles a lost registration claim against the latest persisted credential state.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_charging_reconcile_lost_registration_claim(
+    persisted: MobileChargingSyncCredentialState,
+) -> MobileChargingRegistrationResolution {
+    match persisted {
+        MobileChargingSyncCredentialState::Ready => {
+            MobileChargingRegistrationResolution::UseReadyCredential
+        }
+        MobileChargingSyncCredentialState::RegistrationStarted
+        | MobileChargingSyncCredentialState::Missing => {
+            MobileChargingRegistrationResolution::RegistrationUncertain
+        }
+        MobileChargingSyncCredentialState::DeletionPending => {
+            MobileChargingRegistrationResolution::DeletionPending
+        }
+        MobileChargingSyncCredentialState::Deleted => MobileChargingRegistrationResolution::Deleted,
+        MobileChargingSyncCredentialState::Unreadable => {
+            MobileChargingRegistrationResolution::PublicRefresh {
+                result: MobileChargingSyncResult::StorageUnavailable,
+            }
+        }
+    }
+}
+
+/// Reconciles a failed registration attempt against the latest persisted credential state.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_charging_reconcile_registration_failure(
+    persisted: MobileChargingSyncCredentialState,
+    error: MobileChargingError,
+) -> MobileChargingRegistrationResolution {
+    match persisted {
+        MobileChargingSyncCredentialState::RegistrationStarted => {
+            MobileChargingRegistrationResolution::RegistrationUncertain
+        }
+        MobileChargingSyncCredentialState::DeletionPending => {
+            MobileChargingRegistrationResolution::DeletionPending
+        }
+        MobileChargingSyncCredentialState::Deleted => MobileChargingRegistrationResolution::Deleted,
+        MobileChargingSyncCredentialState::Unreadable => {
+            MobileChargingRegistrationResolution::PublicRefresh {
+                result: MobileChargingSyncResult::StorageUnavailable,
+            }
+        }
+        MobileChargingSyncCredentialState::Missing | MobileChargingSyncCredentialState::Ready => {
+            MobileChargingRegistrationResolution::PublicRefresh {
+                result: result_for_error(error),
+            }
+        }
+    }
+}
+
+/// Maps a public-refresh admission to its terminal sync status.
+#[uniffi::export]
+#[must_use]
+pub fn mobile_charging_reconcile_public_refresh(
+    persisted: MobileChargingSyncCredentialState,
+) -> MobileChargingRegistrationResolution {
+    match persisted {
+        MobileChargingSyncCredentialState::Deleted => MobileChargingRegistrationResolution::Deleted,
+        MobileChargingSyncCredentialState::DeletionPending => {
+            MobileChargingRegistrationResolution::DeletionPending
+        }
+        MobileChargingSyncCredentialState::Missing
+        | MobileChargingSyncCredentialState::RegistrationStarted
+        | MobileChargingSyncCredentialState::Ready
+        | MobileChargingSyncCredentialState::Unreadable => {
+            MobileChargingRegistrationResolution::PublicRefresh {
+                result: MobileChargingSyncResult::StorageUnavailable,
+            }
+        }
+    }
 }
 
 /// Adds one Rust sync result and selects the next run action.
@@ -934,5 +1055,240 @@ mod tests {
         assert_eq!(step.state.pending_count, 3);
         assert_eq!(step.state.downloaded, 4);
         assert_eq!(step.state.uploaded, 5);
+    }
+
+    #[test]
+    fn overlapping_sync_callers_coalesce_and_preserve_next_sync_and_explicit_retry() {
+        let owner = MobileChargingCommunityOwner::new();
+        let first = owner.request_sync(false);
+        assert!(first.run_now);
+        assert!(!first.explicit_retry);
+
+        let overlap_one = owner.request_sync(false);
+        assert!(!overlap_one.run_now);
+        assert_eq!(overlap_one.generation, first.generation);
+        assert!(!overlap_one.explicit_retry);
+
+        let overlap_retry = owner.request_sync(true);
+        assert!(!overlap_retry.run_now);
+        assert_eq!(overlap_retry.generation, first.generation);
+        assert!(overlap_retry.explicit_retry);
+
+        let overlap_after_retry = owner.request_sync(false);
+        assert!(!overlap_after_retry.run_now);
+        assert!(overlap_after_retry.explicit_retry);
+
+        let observed = owner
+            .observe_sync_summary(
+                first.generation,
+                MobileChargingSyncSummaryDto {
+                    pending_count: 5,
+                    downloaded: 2,
+                    uploaded: 1,
+                    outcome: MobileChargingSyncOutcome::Finished {
+                        result: MobileChargingSyncResult::Pending,
+                    },
+                },
+            )
+            .expect("first sync owns summary");
+        assert_eq!(observed.state.pending_count, 5);
+
+        let follow_up = owner.next_sync(first.generation).expect("queued follow-up");
+        assert!(follow_up.run_now);
+        assert!(follow_up.explicit_retry);
+        assert_ne!(follow_up.generation, first.generation);
+        assert_eq!(
+            owner.sync_snapshot(),
+            MobileChargingSyncRunState {
+                pending_count: 5,
+                ..MobileChargingSyncRunState::default()
+            }
+        );
+        assert_eq!(owner.next_sync(first.generation), None);
+        assert_eq!(owner.next_sync(follow_up.generation), None);
+        assert!(!owner.is_sync_current(follow_up.generation));
+    }
+
+    #[test]
+    fn cancel_sync_controls_whether_queued_retry_survives_next_request() {
+        let owner = MobileChargingCommunityOwner::new();
+        let first = owner.request_sync(false);
+        let queued = owner.request_sync(true);
+        assert!(!queued.run_now);
+        assert!(queued.explicit_retry);
+
+        owner.cancel_sync(false);
+        assert!(!owner.is_sync_current(first.generation));
+        let resumed = owner.request_sync(false);
+        assert!(resumed.run_now);
+        assert!(resumed.explicit_retry);
+        assert_ne!(resumed.generation, first.generation);
+
+        let queued_again = owner.request_sync(true);
+        assert!(!queued_again.run_now);
+        owner.cancel_sync(true);
+        let fresh = owner.request_sync(false);
+        assert!(fresh.run_now);
+        assert!(!fresh.explicit_retry);
+    }
+
+    #[test]
+    fn registration_reconciliation_handles_every_persisted_state() {
+        let lost_claim_cases = [
+            (
+                MobileChargingSyncCredentialState::Ready,
+                MobileChargingRegistrationResolution::UseReadyCredential,
+            ),
+            (
+                MobileChargingSyncCredentialState::RegistrationStarted,
+                MobileChargingRegistrationResolution::RegistrationUncertain,
+            ),
+            (
+                MobileChargingSyncCredentialState::Missing,
+                MobileChargingRegistrationResolution::RegistrationUncertain,
+            ),
+            (
+                MobileChargingSyncCredentialState::DeletionPending,
+                MobileChargingRegistrationResolution::DeletionPending,
+            ),
+            (
+                MobileChargingSyncCredentialState::Deleted,
+                MobileChargingRegistrationResolution::Deleted,
+            ),
+            (
+                MobileChargingSyncCredentialState::Unreadable,
+                MobileChargingRegistrationResolution::PublicRefresh {
+                    result: MobileChargingSyncResult::StorageUnavailable,
+                },
+            ),
+        ];
+        for (persisted, expected) in lost_claim_cases {
+            assert_eq!(
+                mobile_charging_reconcile_lost_registration_claim(persisted),
+                expected,
+                "{persisted:?}"
+            );
+        }
+
+        let failure_cases = [
+            (
+                MobileChargingSyncCredentialState::RegistrationStarted,
+                MobileChargingError::Network,
+                MobileChargingRegistrationResolution::RegistrationUncertain,
+            ),
+            (
+                MobileChargingSyncCredentialState::RegistrationStarted,
+                MobileChargingError::StorageFailure,
+                MobileChargingRegistrationResolution::RegistrationUncertain,
+            ),
+            (
+                MobileChargingSyncCredentialState::DeletionPending,
+                MobileChargingError::Network,
+                MobileChargingRegistrationResolution::DeletionPending,
+            ),
+            (
+                MobileChargingSyncCredentialState::Deleted,
+                MobileChargingError::Unauthorized,
+                MobileChargingRegistrationResolution::Deleted,
+            ),
+            (
+                MobileChargingSyncCredentialState::Unreadable,
+                MobileChargingError::Network,
+                MobileChargingRegistrationResolution::PublicRefresh {
+                    result: MobileChargingSyncResult::StorageUnavailable,
+                },
+            ),
+            (
+                MobileChargingSyncCredentialState::Missing,
+                MobileChargingError::Network,
+                MobileChargingRegistrationResolution::PublicRefresh {
+                    result: MobileChargingSyncResult::Offline,
+                },
+            ),
+            (
+                MobileChargingSyncCredentialState::Ready,
+                MobileChargingError::StorageFailure,
+                MobileChargingRegistrationResolution::PublicRefresh {
+                    result: MobileChargingSyncResult::StorageUnavailable,
+                },
+            ),
+        ];
+        for (persisted, error, expected) in failure_cases {
+            assert_eq!(
+                mobile_charging_reconcile_registration_failure(persisted, error),
+                expected,
+                "{persisted:?} / {error:?}"
+            );
+        }
+
+        assert_eq!(
+            mobile_charging_reconcile_public_refresh(MobileChargingSyncCredentialState::Deleted),
+            MobileChargingRegistrationResolution::Deleted
+        );
+        assert_eq!(
+            mobile_charging_reconcile_public_refresh(
+                MobileChargingSyncCredentialState::DeletionPending
+            ),
+            MobileChargingRegistrationResolution::DeletionPending
+        );
+        assert_eq!(
+            mobile_charging_reconcile_public_refresh(MobileChargingSyncCredentialState::Unreadable),
+            MobileChargingRegistrationResolution::PublicRefresh {
+                result: MobileChargingSyncResult::StorageUnavailable,
+            }
+        );
+    }
+
+    #[test]
+    fn community_owner_fences_registration_reconciliation_to_active_sync_generation() {
+        let owner = MobileChargingCommunityOwner::new();
+        let sync = owner.request_sync(false);
+        assert_eq!(
+            owner.reconcile_registration_failure(
+                sync.generation,
+                MobileChargingSyncCredentialState::RegistrationStarted,
+                MobileChargingError::Network,
+            ),
+            Some(MobileChargingRegistrationResolution::RegistrationUncertain)
+        );
+        assert_eq!(
+            owner.reconcile_lost_registration_claim(
+                sync.generation,
+                MobileChargingSyncCredentialState::Ready,
+            ),
+            Some(MobileChargingRegistrationResolution::UseReadyCredential)
+        );
+        assert_eq!(
+            owner.reconcile_public_refresh(
+                sync.generation,
+                MobileChargingSyncCredentialState::DeletionPending,
+            ),
+            Some(MobileChargingRegistrationResolution::DeletionPending)
+        );
+
+        let deletion = owner.begin_deletion();
+        assert_eq!(
+            owner.reconcile_registration_failure(
+                sync.generation,
+                MobileChargingSyncCredentialState::RegistrationStarted,
+                MobileChargingError::Network,
+            ),
+            None
+        );
+        assert_eq!(
+            owner.reconcile_lost_registration_claim(
+                sync.generation,
+                MobileChargingSyncCredentialState::Ready,
+            ),
+            None
+        );
+        assert_eq!(
+            owner.reconcile_public_refresh(
+                sync.generation,
+                MobileChargingSyncCredentialState::Deleted,
+            ),
+            None
+        );
+        assert!(owner.finish_deletion(deletion, true));
     }
 }
