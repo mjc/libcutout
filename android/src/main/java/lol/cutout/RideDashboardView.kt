@@ -85,6 +85,8 @@ import uniffi.cutout_mobile_ffi.MobileRideDisplayStore
 import uniffi.cutout_mobile_ffi.MobileRideMapCoreSnapshotDto
 import uniffi.cutout_mobile_ffi.MobileRideSessionPeaksDto
 import uniffi.cutout_mobile_ffi.MobileRideTelemetryTileKindDto
+import uniffi.cutout_mobile_ffi.MobileRideTemperatureComponentDto
+import uniffi.cutout_mobile_ffi.MobileRideTemperatureInputDto
 import uniffi.cutout_mobile_ffi.MobileRiderAccelerationGuidanceDto
 import uniffi.cutout_mobile_ffi.MobileRiderDashboardMetricDescriptorDto
 import uniffi.cutout_mobile_ffi.MobileRiderDashboardProjectionDto
@@ -113,6 +115,7 @@ import uniffi.cutout_mobile_ffi.mobileResolveHorizonRideLayout
 import uniffi.cutout_mobile_ffi.mobileResolveHorizonVehicleKind
 import uniffi.cutout_mobile_ffi.mobileRiderDashboardProjection
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonPowerFlow
+import uniffi.cutout_mobile_ffi.mobileProjectRideTemperature
 import uniffi.cutout_mobile_ffi.mobileProjectHorizonFootpadRidgeTimed
 import uniffi.cutout_mobile_ffi.mobileRideShowsFootpadStop
 import uniffi.cutout_mobile_ffi.recordingMatchesConnectedVehicle
@@ -867,10 +870,9 @@ class RideDashboardView(
             MobileRideTemperatureComponentDto.CONTROLLER -> ui.label("vesc.metric.controller_temperature")
             else -> context.getString(R.string.temperature)
         }
-        val fallbackTemperatureValue = temperatureProjection.valueMillicelsius
-        val fallbackTemperatureText = if (liveTelemetryFresh) {
-            fallbackTemperatureValue?.let { rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" } } ?: unavailable
-        } else unavailable
+        val fallbackTemperatureText = temperatureProjection.valueMillicelsius?.let {
+            rideTemperatureDisplay(it).let { d -> "${d.text} ${d.unitSymbol}" }
+        } ?: unavailable
         val headroomText = (headroom as? MobileRiderHeadroomValueDto.Available)?.let {
             "${ridePermillePercentLabel(it.permille.toLong()).text}%"
         } ?: unavailable

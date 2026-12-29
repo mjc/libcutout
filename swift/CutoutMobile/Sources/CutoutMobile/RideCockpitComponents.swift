@@ -702,12 +702,12 @@ public enum RideCockpitTelemetryFormatter {
             guard let value, let source, let quality else { return (nil, nil) }
             return (
                 TemperatureReading(
-                    value: Temperature(value: value.value),
+                    value: value,
                     source: source,
                     quality: quality,
                     verification: .unverified
                 ),
-                observedAt.map { MobileMonotonicMillisDto(milliseconds: $0.rawValue) }
+                observedAt?.dto
             )
         }
 
@@ -729,9 +729,6 @@ public enum RideCockpitTelemetryFormatter {
             quality: telemetry?.batteryTemperatureQuality,
             observedAt: telemetry?.batteryTemperatureObservedAt
         )
-        let legacyObservedAt = vescSnapshot?.lastUpdate.map {
-            MobileMonotonicMillisDto(milliseconds: $0.rawValue)
-        }
         let projection = mobileProjectRideTemperature(
             input: MobileRideTemperatureInputDto(
                 warning: warning,
@@ -744,7 +741,7 @@ public enum RideCockpitTelemetryFormatter {
                 batteryTemperatureObservedAtMs: battery.1,
                 legacyControllerTemperatureMillicelsius: vescSnapshot?.controllerTemperature?.value,
                 legacyMotorTemperatureMillicelsius: vescSnapshot?.motorTemperature?.value,
-                legacyObservedAtMs: legacyObservedAt
+                legacyObservedAtMs: vescSnapshot?.lastUpdate?.dto
             ),
             isStale: isStale,
             nowMs: now.rawValue
