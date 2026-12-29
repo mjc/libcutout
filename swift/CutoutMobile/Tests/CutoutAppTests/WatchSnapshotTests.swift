@@ -121,7 +121,7 @@ final class WatchSnapshotTests: XCTestCase {
             at: .init(4900),
             speed: Speed(value: 5000),
             speedObservedAt: .init(4900),
-            motorTemperature: Temperature(millicelsius: 52_000),
+            motorTemperature: Temperature(value: 52_000),
             motorTemperatureObservedAt: .init(3100))
 
         frame.setTelemetry(.init(telemetry: telemetry), now: .init(5000), board: false)
