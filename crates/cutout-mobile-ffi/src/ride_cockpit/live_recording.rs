@@ -52,10 +52,24 @@ pub fn mobile_live_ride_snapshot_policy(
     let duration_refresh_is_current = match update {
         MobileLiveRideSnapshotUpdateDto::Snapshot => true,
         MobileLiveRideSnapshotUpdateDto::DurationRefresh => {
+            let next_duration_state = next_state == MobileRideLifecycleStateDto::Active
+                || (next_state == MobileRideLifecycleStateDto::Paused && map_visible);
+            let current_pause_allows_refresh =
+                current_state != Some(MobileRideLifecycleStateDto::Paused) || map_visible;
+            // A duration read may observe a pause that happened while it was in flight, but it
+            // must not revive a ride that was already paused when the read was requested.
+            let paused_ride_is_not_resumed = !(current_state
+                == Some(MobileRideLifecycleStateDto::Paused)
+                && next_state == MobileRideLifecycleStateDto::Active);
+            let refresh_preserves_ride = current_ride_id
+                .as_deref()
+                .map_or(true, |ride_id| ride_id == next_ride_id);
+
             scene_active
-                && (current_state != Some(MobileRideLifecycleStateDto::Paused) || map_visible)
-                && (next_state == MobileRideLifecycleStateDto::Active
-                    || (next_state == MobileRideLifecycleStateDto::Paused && map_visible))
+                && current_pause_allows_refresh
+                && next_duration_state
+                && paused_ride_is_not_resumed
+                && refresh_preserves_ride
         }
     };
 
@@ -221,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn paused_duration_refresh_stops_when_map_is_hidden_or_ride_changes() {
+    fn duration_refresh_does_not_resume_a_paused_ride_or_change_ride_identity() {
         let paused = Some(("ride-a", 8, 4, MobileRideLifecycleStateDto::Paused));
         assert!(
             !decide(
@@ -243,9 +257,10 @@ mod tests {
             )
             .accepted
         );
+        let active = Some(("ride-a", 8, 4, MobileRideLifecycleStateDto::Active));
         assert!(
             !decide(
-                paused,
+                active,
                 ("ride-b", 9, 0, MobileRideLifecycleStateDto::Active),
                 DurationRefresh,
                 true,
